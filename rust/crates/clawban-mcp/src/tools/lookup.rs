@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 
 use clawban_domain::board::Board;
+use clawban_domain::board::column::{Column, ColumnRole};
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Card;
 use clawban_domain::ids::{BoardId, CardId};
@@ -29,6 +30,14 @@ pub(crate) enum LookupError {
         "Missing `card`. Pass a card id, Linear identifier (ENG-12), exact title, or a GitHub PR/branch URL."
     )]
     MissingCard,
+    #[error("No column \"{name}\" on \"{board}\". Columns: {columns}.")]
+    NoColumn {
+        name: String,
+        board: String,
+        columns: String,
+    },
+    #[error("Board \"{0}\" has no columns yet{1}.")]
+    NoColumns(String, &'static str),
     #[error("Several cards have an agent on {0}: {1}. Use the card id.")]
     SeveralOnRef(String, String),
     #[error("Several cards are titled \"{0}\". Use the card id: {1}")]
@@ -42,7 +51,7 @@ pub(crate) enum LookupError {
 }
 
 /// Letters without regard to case.
-fn is_same(a: &str, b: &str) -> bool {
+pub(super) fn is_same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
@@ -54,8 +63,67 @@ fn quoted(boards: &[&Board]) -> String {
     list(boards, |b| format!("\"{}\"", b.name))
 }
 
-fn given(text: Option<&str>) -> Option<&str> {
+pub(super) fn given(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|t| !t.is_empty())
+}
+
+/// Letters and digits only, without regard to case.
+pub(super) fn plain(text: &str) -> String {
+    let kept = text.chars().filter(|c| c.is_alphanumeric());
+    kept.flat_map(char::to_lowercase).collect()
+}
+
+/// As agents and saved boards spell it.
+const fn role_name(role: ColumnRole) -> &'static str {
+    match role {
+        ColumnRole::Triage => "triage",
+        ColumnRole::Backlog => "backlog",
+        ColumnRole::Todo => "todo",
+        ColumnRole::InProgress => "inprogress",
+        ColumnRole::Review => "review",
+        ColumnRole::Done => "done",
+        ColumnRole::Canceled => "canceled",
+    }
+}
+
+fn role_named(name: &str) -> Option<ColumnRole> {
+    let mut all = ColumnRole::ALL.into_iter();
+    let is_named = |r: &ColumnRole| role_name(*r) == name || plain(r.label()) == name;
+    all.find(is_named).or(match name {
+        "doing" | "wip" | "started" => Some(ColumnRole::InProgress),
+        "unstarted" => Some(ColumnRole::Todo),
+        "completed" => Some(ColumnRole::Done),
+        "cancelled" => Some(ColumnRole::Canceled),
+        _ => None,
+    })
+}
+
+/// The column `text` means: its id, its name or its role. Without one, where new cards go.
+pub(super) fn column<'b>(text: Option<&str>, board: &'b Board) -> Result<&'b Column, LookupError> {
+    let shown = || board.columns.iter().filter(|c| !c.hidden);
+    let Some(text) = given(text) else {
+        let usual = [ColumnRole::Todo, ColumnRole::Backlog];
+        let usual = usual.into_iter().find_map(|r| board.column_for(r));
+        return usual.or_else(|| shown().next()).ok_or_else(|| {
+            let why = if board.linear.is_some() {
+                " (Linear sync hasn't run; check the Linear connection in Settings)"
+            } else {
+                ""
+            };
+            LookupError::NoColumns(board.name.clone(), why)
+        });
+    };
+    let id = text.parse().ok();
+    let by_id = board.columns.iter().find(|c| Some(c.id) == id);
+    let name = plain(text);
+    by_id
+        .or_else(|| board.columns.iter().find(|c| plain(&c.name) == name))
+        .or_else(|| board.column_for(role_named(&name)?))
+        .ok_or_else(|| LookupError::NoColumn {
+            name: text.to_owned(),
+            board: board.name.clone(),
+            columns: list(&shown().collect::<Vec<_>>(), |c| c.name.clone()),
+        })
 }
 
 impl Ask<'_> {
@@ -120,15 +188,13 @@ impl Ask<'_> {
         Ok(board)
     }
 
-    /// The board `text` means; without one, the caller's own.
+    /// The board `text` means. Without one it is the board the caller works on, and an agent of no board has to say.
     pub(super) fn board_or_own(&self, text: Option<&str>) -> Result<&Board, ToolError> {
         let own = self.guard.caller.who.board();
-        if text.is_none()
-            && let Some(board) = own.and_then(|id| self.view.board(id))
-        {
-            return Ok(board);
+        match (given(text), own) {
+            (None, Some(own)) => Ok(self.view.board(own).ok_or(LookupError::OwnBoardGone)?),
+            (text, _) => self.board_in_scope(text),
         }
-        self.board_in_scope(text)
     }
 
     /// The card `card` means, on `board` if that is given, when the caller may touch it. A caller that is held to its
@@ -148,7 +214,11 @@ impl Ask<'_> {
         Ok(card)
     }
 
-    fn find_card(&self, text: Option<&str>, board: Option<&Board>) -> Result<&Card, LookupError> {
+    pub(super) fn find_card(
+        &self,
+        text: Option<&str>,
+        board: Option<&Board>,
+    ) -> Result<&Card, LookupError> {
         let text = given(text).ok_or(LookupError::MissingCard)?;
         let id = match DeepLink::parse(text) {
             Some(DeepLink::Card(id)) => Some(id),

@@ -7,9 +7,10 @@ use clawban_domain::ids::BoardId;
 use clawban_engine::engine::Engine;
 use clawban_engine::services::Config;
 use clawban_integrations::rex::audit::{AuditLog, Entry};
+use clawban_integrations::rex::redact::Redactor;
 use clawban_mcp::authz::Denial;
 use clawban_mcp::profile::ProfileError;
-use clawban_mcp::wiring::Audit;
+use clawban_mcp::wiring::{Audit, Secrets};
 use clawban_mcp::{McpProfile, ServeError, Wiring};
 
 /// Why agents can't reach Clawban.
@@ -35,17 +36,35 @@ impl Server {
     }
 }
 
-struct Denials(Arc<AuditLog>);
+struct Denials {
+    log: Arc<AuditLog>,
+    redactor: Arc<Redactor>,
+}
 
 impl Audit for Denials {
     fn denied(&self, denial: &Denial) {
         let who = denial.caller.who;
         let entry = Entry::new("auth_deny")
             .role(who.role())
-            .tool(&denial.tool)
+            // It is the caller's word, and can be anything.
+            .tool(self.redactor.redact(&denial.tool))
             .reason(denial.reason.as_str());
         let on = |board: BoardId| entry.clone().on(board, who.card());
-        self.0.record(who.board().map_or_else(|| entry.clone(), on));
+        self.log
+            .record(who.board().map_or_else(|| entry.clone(), on));
+    }
+}
+
+/// What keeps the server's token out of logs and of what Rex shows.
+struct Hidden(Arc<Redactor>);
+
+impl Secrets for Hidden {
+    fn register(&self, secret: &str) {
+        self.0.register(secret);
+    }
+
+    fn unregister(&self, secret: &str) {
+        self.0.unregister(secret);
     }
 }
 
@@ -69,10 +88,20 @@ fn serve(engine: &Engine) -> Result<clawban_mcp::Server, Trouble> {
         // Tests run side by side, and beside a dev build.
         profile = profile.on_port(0)?;
     }
-    let wiring = Wiring {
-        audit: Arc::new(Denials(audit_log(engine))),
+    let outside = engine.ports().outside.as_ref();
+    let redactor = outside.map(|o| o.redactor()).unwrap_or_default();
+    let mut wiring = Wiring {
+        audit: Arc::new(Denials {
+            log: audit_log(engine),
+            redactor: redactor.clone(),
+        }),
+        secrets: Arc::new(Hidden(redactor)),
+        home: std::env::home_dir(),
         ..Wiring::default()
     };
+    if let Some(tokens) = engine.tokens() {
+        wiring.panes = tokens;
+    }
     Ok(clawban_mcp::serve(engine, profile, wiring)?)
 }
 
@@ -203,5 +232,23 @@ mod tests {
         let engine = demo::empty(&folder, &fakes).unwrap();
         // The engine's own tests show that Rex holds the same one.
         assert!(Arc::ptr_eq(&audit_log(&engine), &mac.audit()));
+    }
+
+    #[test]
+    fn the_servers_token_is_kept_out_of_logs_while_it_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        let mut fakes = Fakes::at(demo::NOW);
+        let mac = Arc::new(this_mac(&DataRoot::new(&folder).unwrap(), &fakes));
+        fakes.outside = Some(mac.clone());
+        let engine = demo::empty(&folder, &fakes).unwrap();
+        let server = start(&engine, Config { live: false });
+        let config = std::fs::read(folder.join("mcp.json")).unwrap();
+        let config: serde_json::Value = serde_json::from_slice(&config).unwrap();
+        let token = config["token"].as_str().unwrap();
+        let line = format!("said {token} aloud");
+        assert!(!mac.redactor().redact(&line).contains(token));
+        server.stop();
+        assert!(mac.redactor().redact(&line).contains(token));
     }
 }

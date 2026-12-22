@@ -87,7 +87,8 @@ impl Priority {
         }
     }
 
-    pub(crate) const fn icon(self) -> Option<&'static Icon> {
+    /// `None` has none.
+    pub const fn icon(self) -> Option<&'static Icon> {
         match self {
             Self::None => None,
             Self::Urgent => Some(&icons::PRIORITY_URGENT),
@@ -97,7 +98,7 @@ impl Priority {
         }
     }
 
-    pub(crate) fn ink(self, theme: &Theme) -> ThemeColor {
+    pub fn ink(self, theme: &Theme) -> ThemeColor {
         match self {
             Self::Urgent => theme.p.red_text,
             Self::High => theme.p.amber_text,

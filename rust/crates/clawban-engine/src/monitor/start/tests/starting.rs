@@ -13,7 +13,7 @@ use clawban_domain::mission::plan::MissionStage;
 use clawban_domain::mission::strings::refusals::StartRefusal;
 use clawban_domain::pr::PrState;
 
-use crate::command::{BoardCommand, BoardField, CardCommand};
+use crate::command::{BoardCommand, BoardField, CardCommand, SettingsCommand};
 use crate::monitor::fakes::Watch;
 use crate::monitor::start::{StartError, StartOptions, branch};
 use crate::outbound::{Answer, Outbound};
@@ -337,6 +337,38 @@ fn a_new_agent_in_rex_keeps_the_pull_requests_and_lets_go_of_the_old_pane() {
         calls.contains(&"let go rex:block:1".to_owned()),
         "{calls:?}"
     );
+}
+
+#[test]
+fn a_start_in_rex_without_a_cli_takes_the_boards_then_the_users_default_for_cards() {
+    let watch = Watch::new();
+    let board = watch.project("Rex");
+    watch.use_rex(board);
+    watch.hands.runs_in_rex();
+    let mut rex = watch.engine.settings().rex.clone();
+    rex.default_cli.card = RexCli::Codex;
+    watch.run(SettingsCommand::Rex(Box::new(rex)));
+    let started_with = |title| {
+        let card = watch.add(board, ColumnRole::Todo, title);
+        watch.monitor.start_agent(card, &usual()).unwrap();
+        let start = watch.hands.starts.lock().unwrap().last().cloned();
+        let StartIn::Rex { cli, model, .. } = start.unwrap().start_in else {
+            panic!("it starts in Rex")
+        };
+        (cli, model)
+    };
+    assert_eq!(started_with("One"), (RexCli::Codex, None));
+
+    watch.put(|work| {
+        let board = work.boards.get_mut(board).unwrap();
+        let choice = RexCliChoice {
+            cli: RexCli::Agy,
+            model: None,
+        };
+        let models = &mut board.rex.as_mut().unwrap().models;
+        models.get_or_insert_default().agent = Some(choice);
+    });
+    assert_eq!(started_with("Two"), (RexCli::Agy, None));
 }
 
 // MissionTests

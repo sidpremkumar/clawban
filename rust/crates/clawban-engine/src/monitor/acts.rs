@@ -204,16 +204,18 @@ impl Monitor {
         })
     }
 
-    /// Takes the agent off the card. Its thread or pane goes on.
-    pub fn detach(&self, card: CardId) -> Result<(), ActError> {
+    /// Takes the agent off the card. Its thread or pane goes on. A dry run says whether a pane would have been let go of;
+    /// a thread in T3 isn't touched.
+    pub fn detach(&self, card: CardId) -> Result<Answer<()>, ActError> {
         let agent = self.agent_of(card)?;
         self.flights.forget(card);
         self.herald.forget(card);
-        if agent.effective_runtime() == RuntimeKind::Rex {
-            self.out.let_go(&agent)?;
-        }
+        let answer = match agent.effective_runtime() {
+            RuntimeKind::Rex => self.out.let_go(&agent)?,
+            RuntimeKind::T3 => Answer::Done(()),
+        };
         self.engine.apply(CardCommand::SetAgent(card, None))?;
-        Ok(())
+        Ok(answer)
     }
 
     /// Points the card at another of its threads.

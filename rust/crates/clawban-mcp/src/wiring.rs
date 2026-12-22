@@ -1,6 +1,7 @@
 //! What the tools need besides the engine: who has a pane's token, where denials are written down, and the window. It is
 //! the one seam to what runs around the engine, so a service that isn't there yet is added here and nowhere else.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use clawban_domain::board::link::DeepLink;
@@ -31,11 +32,32 @@ pub trait Window: Send + Sync {
     fn board(&self) -> Option<BoardId>;
 }
 
+/// Keeps secrets out of what is written down.
+pub trait Secrets: Send + Sync {
+    /// `secret` is one from now on.
+    fn register(&self, secret: &str);
+    /// `secret` no longer opens anything.
+    fn unregister(&self, secret: &str);
+}
+
+/// Writes nothing down, so it has nothing to keep out.
+#[derive(Clone, Copy, Debug)]
+pub struct NoSecrets;
+
+impl Secrets for NoSecrets {
+    fn register(&self, _: &str) {}
+    fn unregister(&self, _: &str) {}
+}
+
 /// Passed to [`crate::serve`].
 #[derive(Clone)]
 pub struct Wiring {
     pub panes: Arc<dyn PaneKeys>,
     pub audit: Arc<dyn Audit>,
+    /// Hears the main token, before anybody else does.
+    pub secrets: Arc<dyn Secrets>,
+    /// The user's home folder, for paths that start with `~/`.
+    pub home: Option<PathBuf>,
     /// Without one, the tools that show something say they can't.
     pub window: Option<Arc<dyn Window>>,
 }
@@ -46,6 +68,8 @@ impl Default for Wiring {
         Self {
             panes: Arc::new(NoPanes),
             audit: Arc::new(NoAudit),
+            secrets: Arc::new(NoSecrets),
+            home: None,
             window: None,
         }
     }

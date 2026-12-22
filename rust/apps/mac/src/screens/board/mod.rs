@@ -1,11 +1,11 @@
 //! The board: columns of cards side by side, what waits for the user above them, and what opens over them.
 
-mod agents;
+pub mod agents;
 mod banners;
 mod canvas;
 pub mod columns;
 #[cfg(test)]
-mod desk_tests;
+pub mod desk_tests;
 mod events;
 pub mod face;
 #[cfg(test)]
@@ -13,16 +13,16 @@ mod goldens;
 mod header_drag;
 mod hold;
 mod listing;
-mod menus;
+pub mod menus;
 mod next;
-mod prs;
+pub mod prs;
 mod refs;
-mod scenes;
+pub mod scenes;
 mod state;
 #[cfg(test)]
 mod tests;
 mod tools;
-mod words;
+pub mod words;
 
 use clawban_domain::board::column::Column;
 use clawban_engine::events::Change;
@@ -45,7 +45,12 @@ pub const SCREEN: Screen = Screen {
         states.insert(BoardScreen::default());
         states.insert(agents::Agents::default());
     },
-    on_change: |app, _: &Change, tx| app.board_changed(tx),
+    on_change: |app, change, tx| {
+        if matches!(change, Change::MissionsChanged(_)) {
+            app.say_failures(tx);
+        }
+        app.board_changed(tx);
+    },
     on_command: take,
     poll: AppState::poll_board,
     scenes: scenes::ALL,
