@@ -4,7 +4,7 @@ use rune::{Key, Mods};
 
 use super::chat::rail_width;
 use super::{ROOT, panel, scenes};
-use crate::screens::bridge::tests::{has, settle, tab_reaches_everything};
+use crate::screens::bridge::tests::{command_click, has, settle, tab_reaches_everything};
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::testing::Rig;
@@ -90,6 +90,37 @@ fn the_rows_switch_the_chat() {
     let card = card.unwrap().id;
     rig.click(&format!("yard-agent-{card}"));
     assert_eq!(shown(&rig, board).agent_card, Some(card));
+}
+
+/// A press with ⌘ held names the row in the chat, and the chat on show stays.
+#[test]
+fn a_command_press_names_it_in_the_chat() {
+    let (mut rig, board) = yard("Trailhead");
+    let sharing = mission(&rig, board, "Trail sharing");
+    let view = rig.app().view().unwrap();
+    let mut cards = view.cards_on(board);
+    let card = cards.find(|c| c.title == "Save trails to a wishlist");
+    let card = card.unwrap().id;
+    let before = shown(&rig, board);
+    let keys = [
+        format!("yard-mission-{sharing}"),
+        format!("yard-agent-{card}"),
+    ];
+    for key in keys {
+        command_click(&mut rig, &key);
+    }
+    let now = shown(&rig, board);
+    assert_eq!(
+        (now.mission, now.agent_card),
+        (before.mission, before.agent_card)
+    );
+    assert_eq!(rig.app().main_route(), Some(Route::Yard));
+    rig.update(|app, _| {
+        let on = crate::screens::captain::subject::on_show(app).unwrap();
+        let said = app.chats_mut().chat(on.thread()).draft.markdown();
+        assert!(said.contains("Trail sharing"), "{said}");
+        assert!(said.contains("Save trails to a wishlist"), "{said}");
+    });
 }
 
 #[test]

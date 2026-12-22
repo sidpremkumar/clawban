@@ -14,6 +14,7 @@ use rune::{TextEdit, Tx};
 
 use super::fixtures::Demo;
 use super::github::{Ask, FromGitHub, Pulls, Reading, RepoPulls};
+use super::labels::Labels;
 use super::review::reviewable;
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
@@ -57,6 +58,7 @@ pub struct Prs {
     pub hovered: Option<String>,
     pub is_on_card: bool,
     pub source: Option<Arc<dyn Pulls>>,
+    pub(super) labels: Labels,
     /// A scene's own: made once the screen is up, after what it does as it opens.
     pub scene: Option<fn(&mut Prs)>,
     /// A scene's own: as if no card had a pull request.
@@ -79,6 +81,7 @@ impl Default for Prs {
             hovered: None,
             is_on_card: false,
             source: None,
+            labels: Labels::default(),
             scene: None,
             ignores_cards: false,
         }
@@ -86,10 +89,17 @@ impl Default for Prs {
 }
 
 impl Prs {
-    fn details(&self, url: &str) -> Option<&PrDetails> {
+    pub(super) fn details(&self, url: &str) -> Option<&PrDetails> {
         let read = self.read.iter().flat_map(Reading::details);
         let mut read = read.filter(|pr| pr.url == url);
         read.next().or_else(|| self.known.get(url))
+    }
+
+    /// Wherever something is known of a pull request.
+    pub(super) fn details_mut(&mut self, url: &str) -> impl Iterator<Item = &mut PrDetails> {
+        let read = self.read.iter_mut().flat_map(Reading::details_mut);
+        read.chain(self.known.values_mut())
+            .filter(move |pr| pr.url == url)
     }
 
     fn repos(&self) -> &[RepoPulls] {
@@ -351,7 +361,11 @@ impl AppState {
     }
 
     /// The pointer came to rest on a row, or left it.
-    pub(super) fn point_at_pull(&mut self, url: &str, is_on: bool) {
+    pub(super) fn point_at_pull(&mut self, url: &str, is_on: bool, tx: &mut Tx) {
+        if is_on {
+            // Its menu then has them.
+            self.read_pull_labels(url, tx);
+        }
         let prs = self.prs_mut();
         if is_on {
             prs.hovered = Some(url.to_owned());

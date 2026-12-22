@@ -8,7 +8,7 @@ mod from_ticket;
 #[cfg(test)]
 mod goldens;
 #[cfg(test)]
-mod hands;
+pub mod hands;
 mod header;
 pub mod labels;
 mod menu;

@@ -3,6 +3,7 @@
 use clawban_domain::pr::link::PrLink;
 use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
 
+use super::labels::PICK;
 use crate::shell::command::{Command, PrSite};
 use crate::shell::state::AppState;
 
@@ -28,7 +29,14 @@ pub fn entries(number: u64, url: &str) -> Vec<(String, Pick)> {
     entries
 }
 
-pub fn open(number: u64, url: &str, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
+pub fn open(
+    app: &mut AppState,
+    number: u64,
+    url: &str,
+    anchor: impl Into<PopupAnchor>,
+    tx: &mut Tx,
+) {
+    app.read_pull_labels(url, tx);
     let entries = entries(number, url);
     let mut menu = PopupMenu::new();
     for (index, (title, pick)) in entries.iter().enumerate() {
@@ -37,11 +45,18 @@ pub fn open(number: u64, url: &str, anchor: impl Into<PopupAnchor>, tx: &mut Tx)
         }
         menu = menu.item(PopupItem::new(index.to_string(), title.clone()));
     }
+    if let Some(labels) = app.labels_menu(url) {
+        menu = menu.separator().submenu("Labels", labels);
+    }
     let url = url.to_owned();
     tx.popup_menu(
         menu,
         anchor,
         move |app: &mut AppState, picked: Option<&str>, tx| {
+            if let Some(label) = picked.and_then(|id| id.strip_prefix(PICK)) {
+                app.toggle_pull_label(&url, label, tx);
+                return;
+            }
             let index = picked.and_then(|id| id.parse::<usize>().ok());
             let pick = index.and_then(|index| entries.get(index));
             if let Some((_, pick)) = pick {

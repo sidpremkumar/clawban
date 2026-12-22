@@ -19,7 +19,7 @@ const METHODS: [(&str, MergeMethod, &str); 3] = [
 ];
 
 /// The bots there is a button for, by login.
-const BOTS: [(&str, &str); 9] = [
+pub(in crate::screens) const BOTS: [(&str, &str); 9] = [
     ("cursor", "Bugbot"),
     ("coderabbitai", "CodeRabbit"),
     ("copilot-pull-request-reviewer", "Copilot"),
@@ -32,7 +32,7 @@ const BOTS: [(&str, &str); 9] = [
 ];
 
 /// The icons a button can have: those of the Swift app's list that the kit draws.
-const ICONS: [&str; 13] = [
+pub(in crate::screens) const ICONS: [&str; 13] = [
     "terminal",
     "checkmark.circle",
     "checkmark.seal.fill",
@@ -52,7 +52,7 @@ const ICONS: [&str; 13] = [
 const FILL_INS: &str = "{url} {number} {repo} {owner} {name} {head} {base} {title}";
 
 /// What is said of a command that [`feeds_a_shell`].
-pub(super) const SHELL_WARNING: &str =
+pub(in crate::screens) const SHELL_WARNING: &str =
     "This command hands a value to another shell, which will read it as code.";
 
 /// A button as it is typed.
@@ -152,7 +152,7 @@ pub(super) fn save(app: &mut AppState, tx: &mut Tx) {
 
 /// Whether a command passes a value of the pull request to a second shell. The first one gets it as a variable, which is
 /// only text to it.
-pub(super) fn feeds_a_shell(command: &str) -> bool {
+pub(in crate::screens) fn feeds_a_shell(command: &str) -> bool {
     let Some(pr) = PrId::parse("https://github.com/owner/name/pull/1") else {
         return false;
     };
@@ -352,7 +352,7 @@ fn action_row(shown: &Shown<'_>, at: usize, action: &Action, layer: &mut Vec<El>
 }
 
 /// "arrow.triangle.merge" as a menu shows it: "Merge".
-fn icon_name(symbol: &str) -> String {
+pub(in crate::screens) fn icon_name(symbol: &str) -> String {
     let word = symbol.trim_end_matches(".fill").rsplit('.').next();
     let word = match (symbol, word) {
         ("checkmark.circle", _) => "Checkmark",

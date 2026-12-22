@@ -20,7 +20,7 @@ mod notifications;
 pub mod outside;
 mod readiness;
 pub mod repos;
-mod reviews;
+pub(in crate::screens) mod reviews;
 mod rex;
 mod scenes;
 mod services;

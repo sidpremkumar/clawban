@@ -1,7 +1,7 @@
 //! New session (⌘N): a prompt, the project it works in and the model that does it, and a card on the board for it. For the
 //! whole board it can be a new board instead.
 
-mod controls;
+pub mod controls;
 pub mod files;
 
 #[cfg(test)]
