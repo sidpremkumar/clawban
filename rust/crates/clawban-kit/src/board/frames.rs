@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use rune::Live;
 
-use super::metrics::{CARD_INSET, CARD_WIDTH, LIST_TOP};
+use super::metrics::{CARD_INSET, LIST_TOP};
 use super::model::Id;
 use super::stack::Stack;
 
@@ -33,6 +33,8 @@ pub(crate) struct ColumnProbe {
     /// Its scroll view, under the header.
     pub list: Live<Rect>,
     pub scroll: Rc<Cell<Scroll>>,
+    /// Shown as a strip, without a list.
+    pub collapsed: bool,
 }
 
 /// The probes, by column. Rects are in window points; [`BoardFrames::board`] converts.
@@ -68,6 +70,7 @@ impl BoardFrames {
                     column: Live::new([0.0; 4]),
                     list: Live::new([0.0; 4]),
                     scroll: Rc::default(),
+                    collapsed: false,
                 });
                 (id.clone(), probe)
             })
@@ -76,6 +79,18 @@ impl BoardFrames {
 
     pub(crate) fn probe(&self, column: &str) -> Option<&ColumnProbe> {
         self.columns.get(column)
+    }
+
+    pub(crate) fn set_collapsed(&mut self, column: &str, collapsed: bool) {
+        if let Some(probe) = self.columns.get_mut(column) {
+            probe.collapsed = collapsed;
+        }
+    }
+
+    pub(crate) fn is_collapsed(&self, column: &str) -> bool {
+        self.columns
+            .get(column)
+            .is_some_and(|probe| probe.collapsed)
     }
 
     /// The board's rect in the window.
@@ -88,14 +103,14 @@ impl BoardFrames {
         drawn(&self.columns.get(id)?.column)
     }
 
-    /// The rect in the window of `height` points at `top` in a column's content.
+    /// The rect in the window of `height` points at `top` in a column's content. A collapsed column shows no cards.
     pub(crate) fn in_column(&self, id: &str, top: f32, height: f32) -> Option<Rect> {
-        let probe = self.columns.get(id)?;
-        let [x, y, ..] = drawn(&probe.list)?;
+        let probe = self.columns.get(id).filter(|probe| !probe.collapsed)?;
+        let [x, y, width, _] = drawn(&probe.list)?;
         Some([
             x + CARD_INSET,
             y + LIST_TOP + top - probe.scroll.get().offset,
-            CARD_WIDTH,
+            width - 2.0 * CARD_INSET,
             height,
         ])
     }

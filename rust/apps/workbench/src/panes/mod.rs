@@ -13,6 +13,8 @@ mod store;
 mod t3;
 mod webview_spike;
 
+pub use kit::poll;
+
 use crate::pane::Pane;
 
 pub static ALL: &[Pane] = &[

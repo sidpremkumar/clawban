@@ -9,9 +9,12 @@ use std::time::Duration;
 use rune::machine::Seq;
 use rune::{Live, LiveRegion, Tx};
 
+use super::claw::Grip;
 use super::drag::{Announcement, DragEffect, DragEvent, DragState, Held, step};
+use super::editing::Editing;
+use super::flights::Flights;
 use super::frames::{BoardFrames, Rect, Scroll};
-use super::metrics::CARD_GAP;
+use super::metrics::{CARD_GAP, CARD_WIDTH};
 use super::model::{BoardCard, BoardColumn, CardMove, Id, Slot, apply_move};
 use super::stack::{Hole, Stack};
 use super::swing::CardSwing;
@@ -41,6 +44,11 @@ pub(crate) enum BoardKey {
 #[derive(Debug)]
 pub(crate) struct Carry {
     pub card: Option<BoardCard>,
+    /// The card's width when it was picked up.
+    pub width: f32,
+    /// The claw has closed on it. It closes just after it appears, so that shows.
+    pub gripped: bool,
+    pub grip: Grip,
     pub origin: Live<[f32; 2]>,
     /// Radians, clockwise.
     pub tilt: Live<f32>,
@@ -59,6 +67,9 @@ impl Default for Carry {
     fn default() -> Self {
         Self {
             card: None,
+            width: CARD_WIDTH,
+            gripped: false,
+            grip: Grip::default(),
             origin: Live::new([0.0; 2]),
             tilt: Live::new(0.0),
             scale: Live::new(1.0),
@@ -74,7 +85,7 @@ impl Default for Carry {
 /// One board's columns and interaction. Keep it in the app's state and show it with [`Board`](super::Board).
 #[derive(Debug, Default)]
 pub struct BoardState {
-    columns: Vec<BoardColumn>,
+    pub(super) columns: Vec<BoardColumn>,
     stacks: HashMap<Id, Stack>,
     /// Changes with the cards, so Rune scans a long column's keys and heights again only then.
     version: u64,
@@ -86,6 +97,8 @@ pub struct BoardState {
     focus_ring: bool,
     pub(crate) frames: BoardFrames,
     pub(crate) carry: Carry,
+    pub(crate) flights: Flights,
+    pub(crate) editing: Editing,
 }
 
 impl BoardState {
@@ -171,6 +184,8 @@ impl BoardState {
         self.carry.tilt.snap(tilt_degrees.to_radians());
         self.carry.scale.snap(LIFTED_SCALE);
         self.carry.resting = false;
+        self.carry.gripped = true;
+        self.carry.grip.snap(true);
         self.drag = DragState::Dragging {
             held: Held {
                 card: card.into(),
@@ -204,6 +219,10 @@ impl BoardState {
             .find(|column| column.id == slot.column)?
             .cards
             .get(slot.index)
+    }
+
+    pub(crate) fn shown(&self, card: &str) -> Option<&BoardCard> {
+        self.card(&self.find(card)?)
     }
 
     pub(crate) fn version(&self) -> u64 {
@@ -269,11 +288,15 @@ impl BoardState {
     /// The slot under the floating card's middle, which the pointer places.
     fn target(&self) -> Option<Slot> {
         let height = self.carry.card.as_ref()?.height;
-        let x = self.carry.pointer[0] - self.carry.grab[0] + super::metrics::CARD_WIDTH / 2.0;
+        let x = self.carry.pointer[0] - self.carry.grab[0] + self.carry.width / 2.0;
         let y = self.carry.pointer[1] - self.carry.grab[1] + height / 2.0;
         let column = self.frames.column_near(x)?;
-        let y = self.frames.content_y(column, y)?;
-        let index = self.stack(column)?.slot_at(y, self.hole(column));
+        // A collapsed column takes a card at its top.
+        let index = match self.frames.content_y(column, y) {
+            Some(y) => self.stack(column)?.slot_at(y, self.hole(column)),
+            None if self.frames.is_collapsed(column) => 0,
+            None => return None,
+        };
         Some(Slot {
             column: column.clone(),
             index,
@@ -292,12 +315,25 @@ impl BoardState {
         self.carry.resting = true;
         self.carry.tilt.snap(0.0);
         self.carry.scale.snap(1.0);
-        if let Some([x, y, ..]) = self
+        self.carry.gripped = false;
+        self.carry.grip.snap(false);
+        if let Some([x, y, width, _]) = self
             .stack(&slot.column)
             .and_then(|s| self.frames.card(&slot.column, s, slot.index))
         {
             self.carry.origin.snap(self.in_board([x, y]));
+            self.carry.width = width;
         }
+    }
+
+    /// The claw closes on the card it has just come down to.
+    pub(crate) fn grip(&mut self, tx: &mut Tx) {
+        if self.held().is_none() {
+            return tx.live_only();
+        }
+        self.carry.gripped = true;
+        self.carry.grip.hold(true);
+        self.carry.scale.set(LIFTED_SCALE);
     }
 
     /// Runs one event and its effects. Returns the move for the app to make in its own data; this board's copy has
@@ -331,6 +367,9 @@ impl BoardState {
                 DragEffect::Commit(mv) => {
                     if apply_move(&mut self.columns, &mv) {
                         self.restack();
+                        if mv.from.column != mv.to.column {
+                            self.flights.arrived(Some(&mv.to.column));
+                        }
                         committed = Some(mv);
                     }
                 }
@@ -339,6 +378,8 @@ impl BoardState {
                     tx.instant();
                     self.carry.tilt.set(0.0);
                     self.carry.scale.set(1.0);
+                    self.carry.gripped = false;
+                    self.carry.grip.hold(false);
                     if let DragState::Settling { card, at, .. } = &self.drag {
                         if let Some([x, y, ..]) = self.landing(at) {
                             self.carry.origin.set(self.in_board([x, y]));
@@ -357,7 +398,8 @@ impl BoardState {
 
     /// The pointer went down on `card`, at `at` in the window and `grab` from the card's top left.
     pub(crate) fn pointer_down(&mut self, card: &Id, at: [f32; 2], grab: [f32; 2], tx: &mut Tx) {
-        let Some(from) = self.find(card) else {
+        let from = self.find(card).filter(|_| !self.flights.is_carrying(card));
+        let Some(from) = from else {
             tx.live_only();
             return;
         };

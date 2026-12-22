@@ -70,6 +70,7 @@ icons! {
     CHECK_CIRCLE_FILL "checkmark.circle.fill" solid "M8 1.4a6.6 6.6 0 1 0 0 13.2a6.6 6.6 0 1 0 0-13.2zM4.7 8.3l1-1l1.5 1.5l3.1-3.4l1 1l-4.1 4.4z";
     XMARK_CIRCLE "xmark.circle" line "M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM6 6l4 4M10 6l-4 4";
     XMARK_CIRCLE_FILL "xmark.circle.fill" solid "M8 1.4a6.6 6.6 0 1 0 0 13.2a6.6 6.6 0 1 0 0-13.2zM5.2 6.2l1-1L8 7l1.8-1.8l1 1L9 8l1.8 1.8l-1 1L8 9l-1.8 1.8l-1-1L7 8z";
+    ALERT_CIRCLE_FILL "exclamationmark.circle.fill" solid "M8 1.4a6.6 6.6 0 1 0 0 13.2a6.6 6.6 0 1 0 0-13.2zM7.2 4.2h1.6v5H7.2zM7.2 10.4h1.6V12H7.2z";
     XMARK_OCTAGON_FILL "xmark.octagon.fill" solid "M5.3 1.5h5.4l3.8 3.8v5.4l-3.8 3.8H5.3l-3.8-3.8V5.3zM5.2 6.2l1-1L8 7l1.8-1.8l1 1L9 8l1.8 1.8l-1 1L8 9l-1.8 1.8l-1-1L7 8z";
     ALERT_OCTAGON_FILL "exclamationmark.octagon.fill" solid "M5.3 1.5h5.4l3.8 3.8v5.4l-3.8 3.8H5.3l-3.8-3.8V5.3zM7.2 4.2h1.6v5H7.2zM7.2 10.4h1.6V12H7.2z";
     WARNING "exclamationmark.triangle" line "M8 2.4L14.3 13.2H1.7zM8 6.4v3.2M8 11.3v.1";
@@ -122,6 +123,16 @@ icons! {
     FLAG_FILL "flag.fill" solid "M2.8 1.8h1.4v.6c2.7-.9 5.2 1.3 8.7 0v7.5c-3.5 1.4-5.9-.9-8.7 0V14.3H2.8z";
     PERSON "person.crop.circle" line "M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM5.9 6.6a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0-4.2 0zM4 12.4c.8-1.6 2.2-2.2 4-2.2s3.2.6 4 2.2";
     HAND_RAISED "hand.raised.fill" solid "M7.3 1.2a.9.9 0 0 1 1.8 0V6.8h.5V2.2a.9.9 0 0 1 1.7 0v5.3h.5V4a.8.8 0 0 1 1.6 0v6.2c0 2.9-1.9 4.8-4.7 4.8c-2.2 0-3.4-.9-4.4-2.8L2.4 9.1c-.5-1 .8-1.8 1.5-.9l1.2 1.6V2.5a.9.9 0 0 1 1.7 0v4.3h.5z";
+    PERSON_DASHED "person.crop.circle.dashed" line "M8 2.2a5.8 5.8 0 0 1 2.6.6M12.6 4.4a5.8 5.8 0 0 1 1.1 2.5M13.7 9.1a5.8 5.8 0 0 1-1.1 2.5M5.4 2.8a5.8 5.8 0 0 0-2 1.6M2.3 6.9a5.8 5.8 0 0 0 0 2.2M3.4 11.6a5.8 5.8 0 0 0 9.2 0M6.1 6.7a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0-3.8 0zM4.8 11.6c.8-1 1.9-1.4 3.2-1.4s2.4.4 3.2 1.4";
+    PIN "pin" line "M5.6 2.5h4.8M6.4 2.5v4L4.3 9.3h7.4L9.6 6.5v-4M8 9.3v4.4";
+    PIN_FILL "pin.fill" solid "M5 1.8h6v1.4h-.7v3.1l2.2 2.8v.9H8.7v3.8L8 14.6l-.7-.8V10H3.5v-.9l2.2-2.8V3.2H5z";
+    CLOUD_UP "icloud.and.arrow.up" line "M5.6 11.6H4.7a2.7 2.7 0 0 1-.3-5.4a3.8 3.8 0 0 1 7.3-.6a3 3 0 0 1-.2 6h-1M8 13.8V8.2M6 10l2-2l2 2";
+    CLOUD_SLASH "icloud.slash" line "M5 5a3.8 3.8 0 0 1 6.7.6a3 3 0 0 1 1.5 5M10.6 11.9H4.7a2.7 2.7 0 0 1-.3-5.4M2.5 2.5l11 11.3";
+    PRIORITY_URGENT "exclamationmark.square.fill" solid "M4 1.8h8A2.2 2.2 0 0 1 14.2 4v8a2.2 2.2 0 0 1-2.2 2.2H4A2.2 2.2 0 0 1 1.8 12V4A2.2 2.2 0 0 1 4 1.8zM7.2 4.2h1.6v5H7.2zM7.2 10.4h1.6V12H7.2z";
+    PRIORITY_HIGH "chart.bar.fill" solid "M2 9h3v4.5H2zM6.5 5.8h3v7.7h-3zM11 2.5h3v11h-3z";
+    PRIORITY_MEDIUM "chart.bar" line "M2.6 9.6h2v3.2h-2zM7 6.4h2v6.4H7zM11.4 3.2h2v9.6h-2z";
+    PRIORITY_LOW "chart.bar.xaxis" line "M2 13.3h12M4 10.5v-1.7M8 10.5V9.6M12 10.5V9.6";
+    CIRCLE_DASHED "circle.dashed" line "M6.6 2.2a6 6 0 0 1 2.8 0M11.9 3.5a6 6 0 0 1 1.7 2.3M13.9 8.6a6 6 0 0 1-1 2.8M10.8 13.3a6 6 0 0 1-2.8.7M5.2 13.3A6 6 0 0 1 3 11.3M2.1 8.6a6 6 0 0 1 .3-2.8";
     SPARKLES "sparkles" solid "M6.5 3l1.2 3.3L11 7.5L7.7 8.7L6.5 12L5.3 8.7L2 7.5l3.3-1.2zM12 1.5l.6 1.7l1.7.6l-1.7.6L12 6.1l-.6-1.7l-1.7-.6l1.7-.6zM11.8 10.5l.5 1.4l1.4.5l-1.4.5l-.5 1.4l-.5-1.4l-1.4-.5l1.4-.5z";
     BOLT "bolt.fill" solid "M9.2 1L3 9h4.2L6.3 15L13 6.5H8.5z";
     BRAIN "brain" line "M8 3.5v9.5M8 3.7a1.9 1.9 0 0 0-3.7.5A2.2 2.2 0 0 0 2.8 7.6A2.3 2.3 0 0 0 4 11.3A2.1 2.1 0 0 0 8 12M8 3.7a1.9 1.9 0 0 1 3.7.5a2.2 2.2 0 0 1 1.5 3.4a2.3 2.3 0 0 1-1.2 3.7A2.1 2.1 0 0 1 8 12";

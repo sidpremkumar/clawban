@@ -3,6 +3,7 @@
 //! Run the tests with `CLAWBAN_BLESS=1` to write the goldens instead of checking them. `README.md` beside this file
 //! has the rules every golden follows.
 
+mod cards;
 mod compare;
 
 use std::fs;
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use rune::App;
 
+pub use cards::cards;
 pub use compare::{Difference, Tolerance};
 
 /// Whether this build blesses goldens. Read at compile time, because the environment is off limits at run time

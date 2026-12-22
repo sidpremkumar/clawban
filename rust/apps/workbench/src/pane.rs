@@ -41,6 +41,29 @@ impl Pane {
     }
 }
 
+/// An app that shows one pane and nothing else, so that a golden of it changes only when that pane does.
+#[cfg(test)]
+pub fn alone(id: &'static str) -> rune::App<Workbench> {
+    let pane = panes::ALL
+        .iter()
+        .find(|pane| pane.id == id)
+        .unwrap_or_else(|| panic!("no pane is called `{id}`"));
+    let mut spec = rune::AppSpec::without_init("Pane", (900.0, 600.0), |w: &Workbench, cx| {
+        let kit = Kit::neutral(true);
+        rune::col()
+            .w_full()
+            .h_full()
+            .child((w.pane().view)(w, cx, &kit))
+    });
+    spec.scenes = pane.scenes;
+    spec.families = ("Inter", clawban_kit::testing::MONO_FAMILY);
+    rune::App::new(spec).init(move || {
+        let mut workbench = Workbench::new(None);
+        workbench.open(id);
+        workbench
+    })
+}
+
 fn not_built_yet(w: &Workbench, _: &mut Cx<Workbench>, k: &Kit) -> El {
     empty_state(
         k,

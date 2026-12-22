@@ -45,11 +45,14 @@ pub fn running_border(color: ThemeColor, radius: f32, face: El) -> El {
         (0.95, ThemeColor::WHITE.faded(0.9)),
         (1.0, color.faded(0.28)),
     ];
-    el().padding(COMET)
+    let light = el()
+        .padding(COMET)
         .radius(radius)
         .conic_gradient([0.5, 0.5], 0.0, stops)
         .looping(LoopSpec::conic_angle(2.4))
-        .child(face.radius((radius - COMET).max(0.0)))
+        .child(face.radius((radius - COMET).max(0.0)));
+    // What loops can't also be moved, and a card with this border has to step aside for another.
+    el().child(light)
 }
 
 /// A dot that pulses outwards.

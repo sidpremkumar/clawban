@@ -1,5 +1,6 @@
 //! The design kit's gallery: every component of `clawban-kit`, in any theme.
 
+mod board;
 mod primitives;
 mod states;
 #[cfg(test)]
@@ -7,13 +8,15 @@ mod tests;
 
 use std::rc::Rc;
 
+use clawban_kit::board::LinearNote;
 use clawban_kit::theme::{Appearance, Palette, Theme, ThemeDefinition};
 use clawban_kit::tokens::{Platform, Tokens, TypeRole, Zoom};
 use clawban_kit::ui::{Button, segmented};
-use rune::{Cx, El, ScrollSpec, col, el, row};
+use rune::{Cx, El, ScrollSpec, Tx, col, el, row};
 use rune_kit::Kit;
 
 use crate::pane::{Pane, Scene, Workbench};
+use board::BoardDemo;
 use primitives::Primitives;
 
 pub const PANE: Pane = Pane {
@@ -43,6 +46,29 @@ const SCENES: &[Scene] = &[
         show(w, Page::Primitives, Look::CLASSIC);
         gallery(w).primitives.color_open = true;
     }),
+    ("kit/board", |w| show(w, Page::Board, Look::CLASSIC)),
+    ("kit/board-iris", |w| show(w, Page::Board, Look::IRIS)),
+    ("kit/board-light", |w| {
+        show(w, Page::Board, Look::LIGHT);
+        gallery(w).board.tinted = true;
+    }),
+    ("kit/board-narrow", |w| {
+        show(w, Page::Board, Look::CLASSIC);
+        let board = &mut gallery(w).board;
+        board.state.set_collapsed("backlog", true);
+        board.bar.linear = Some(LinearNote::Failed {
+            error: "401 Unauthorized".into(),
+        });
+        board.owed.open = true;
+    }),
+    ("kit/board-drag", |w| {
+        show(w, Page::Board, Look::CLASSIC);
+        gallery(w).board.pose_drag();
+    }),
+    ("kit/board-flight", |w| {
+        show(w, Page::Board, Look::CLASSIC);
+        gallery(w).board.pose_flight();
+    }),
     ("kit/states", |w| show(w, Page::States, Look::CLASSIC)),
     ("kit/states-iris", |w| show(w, Page::States, Look::IRIS)),
 ];
@@ -50,12 +76,16 @@ const SCENES: &[Scene] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Primitives,
+    Board,
     States,
 }
 
 impl Page {
-    const ALL: [(Self, &'static str); 2] =
-        [(Self::Primitives, "Primitives"), (Self::States, "States")];
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Primitives, "Primitives"),
+        (Self::Board, "Board"),
+        (Self::States, "States"),
+    ];
 }
 
 /// What the gallery is drawn in. Theme 0 is the app's own; the rest are the built-in ones.
@@ -100,6 +130,7 @@ struct Gallery {
     look: Look,
     theme: Rc<Theme>,
     primitives: Primitives,
+    board: BoardDemo,
 }
 
 impl Default for Gallery {
@@ -109,6 +140,7 @@ impl Default for Gallery {
             look: Look::CLASSIC,
             theme: Look::CLASSIC.build(),
             primitives: Primitives::default(),
+            board: BoardDemo::default(),
         }
     }
 }
@@ -117,6 +149,7 @@ impl Gallery {
     fn set_look(&mut self, look: Look) {
         self.look = look;
         self.theme = look.build();
+        self.board.resize(look.tokens);
     }
 }
 
@@ -140,7 +173,15 @@ fn gallery(w: &mut Workbench) -> &mut Gallery {
         .expect("the gallery was just put there")
 }
 
-fn view(w: &Workbench, _: &mut Cx<Workbench>, _: &Kit) -> El {
+/// Moves on what is timed: the claw's cards.
+pub fn poll(w: &mut Workbench, now: f64, tx: &mut Tx) -> bool {
+    let board = &mut gallery(w).board.state;
+    let changed = board.poll(now);
+    board.arm(tx);
+    changed
+}
+
+fn view(w: &Workbench, cx: &mut Cx<Workbench>, _: &Kit) -> El {
     let Some(state) = w.states.get::<Gallery>() else {
         return el();
     };
@@ -148,6 +189,7 @@ fn view(w: &Workbench, _: &mut Cx<Workbench>, _: &Kit) -> El {
     let mut layer = Vec::new();
     let page = match state.page {
         Page::Primitives => primitives::view(theme, &state.primitives, &mut layer),
+        Page::Board => board::view(&state.theme, &state.board, cx, &mut layer),
         Page::States => states::view(theme),
     };
     let body = col()

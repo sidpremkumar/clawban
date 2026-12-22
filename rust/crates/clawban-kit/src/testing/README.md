@@ -11,8 +11,8 @@ made the same way, so the same code gives the same picture on every Mac:
   change. Pass `Tolerance::default()` and never a looser one: when two Macs disagree, find what differs.
 - **Time: settled.** The picture is the one Rune shows at rest (`--settle`). Loops stand at their first pose.
 
-Keep other panes out of your golden, so that adding one doesn't change yours: give the test an app that shows only your
-pane (`panes/kit/tests.rs` in the Workbench does).
+Keep other panes out of your golden, so that adding one doesn't change yours: in the Workbench, render
+`pane::alone("your_pane")` and not the whole window.
 
 To write goldens instead of checking them, run `CLAWBAN_BLESS=1 cargo test -p clawban-workbench` and look at every
 picture that changed before you commit it. A picture that failed is in `rust/target/goldens/`.

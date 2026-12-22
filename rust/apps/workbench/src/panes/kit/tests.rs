@@ -1,24 +1,10 @@
-use clawban_kit::testing::{Golden, MONO_FAMILY, Tolerance, assert_golden};
-use rune::{App, AppSpec, col};
-use rune_kit::Kit;
+use clawban_kit::testing::{Golden, Tolerance, assert_golden};
 
-use super::{PANE, SCENES};
-use crate::pane::Workbench;
-
-/// The gallery alone, so that no other pane's change shows in its goldens.
-fn app() -> App<Workbench> {
-    let mut spec = AppSpec::without_init("Kit", (900.0, 600.0), |w: &Workbench, cx| {
-        let kit = Kit::neutral(true);
-        col().w_full().h_full().child((PANE.view)(w, cx, &kit))
-    });
-    spec.scenes = SCENES;
-    spec.families = ("Inter", MONO_FAMILY);
-    App::new(spec).init(|| Workbench::new(None))
-}
+use crate::pane::alone;
 
 fn check(name: &str, size: (u32, u32)) {
     assert_golden(
-        app(),
+        alone("kit"),
         &Golden {
             area: "kit",
             name,
@@ -36,6 +22,20 @@ fn the_primitives_match_their_goldens() {
     check("primitives-light", (1040, 840));
     check("primitives-iphone", (1040, 1100));
     check("popover", (1040, 840));
+}
+
+#[test]
+fn the_board_matches_its_goldens() {
+    check("board", (1240, 800));
+    check("board-iris", (1240, 800));
+    check("board-light", (1240, 800));
+}
+
+#[test]
+fn a_carried_card_matches_its_goldens() {
+    check("board-drag", (1240, 800));
+    check("board-flight", (1240, 800));
+    check("board-narrow", (720, 800));
 }
 
 #[test]

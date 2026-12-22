@@ -13,6 +13,7 @@ pub struct Field<'a> {
     edit: &'a TextEdit,
     placeholder: String,
     role: TypeRole,
+    weight: Option<f32>,
     lines: (usize, usize),
     fill: Option<ThemeColor>,
     pad: (f32, f32),
@@ -33,6 +34,7 @@ impl<'a> Field<'a> {
             edit,
             placeholder: String::new(),
             role: TypeRole::Body,
+            weight: None,
             lines: (1, 1),
             fill: None,
             pad: (8.0, 6.0),
@@ -50,6 +52,12 @@ impl<'a> Field<'a> {
 
     pub fn role(mut self, role: TypeRole) -> Self {
         self.role = role;
+        self
+    }
+
+    /// Another weight than the role's own, for a name edited where it stands.
+    pub fn weight(mut self, weight: f32) -> Self {
+        self.weight = Some(weight);
         self
     }
 
@@ -103,7 +111,7 @@ impl<'a> Field<'a> {
     }
 
     /// For a field whose text is gone once it closes.
-    pub(super) fn on_optional_edit<S: 'static>(
+    pub(crate) fn on_optional_edit<S: 'static>(
         self,
         f: impl for<'s> Fn(&'s mut S) -> Option<&'s mut TextEdit> + 'static,
     ) -> Self {
@@ -124,7 +132,10 @@ impl<'a> Field<'a> {
 
     pub fn build(self, theme: &Theme) -> El {
         let p = &theme.p;
-        let style = theme.t.font(self.role);
+        let style = match self.weight {
+            Some(weight) => theme.t.font_weight(self.role, weight),
+            None => theme.t.font(self.role),
+        };
         let line = style.line_px();
         let (min, max) = self.lines;
         let mut input = text_input(self.edit, style)
