@@ -5,6 +5,7 @@
 
 pub mod live;
 mod real;
+mod threads;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -15,18 +16,20 @@ use clawban_domain::board::Board;
 use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
-use clawban_domain::ids::{BoardId, CardId, ThreadId};
+use clawban_domain::ids::{BoardId, CardId, ThreadId, TranscriptItemId};
 use clawban_domain::time::{Span, Timestamp};
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::linear::sync::Executed;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::runtime::RemoveWorktree;
+use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
 use crate::ports::PortError;
 use live::{LiveRefused, Permit};
 
 pub use real::{RealHands, RealHandsParts};
+pub use threads::{ThreadAct, ThreadError};
 
 /// How many acts are remembered to show.
 const REMEMBERED: usize = 500;
@@ -94,6 +97,15 @@ pub trait Hands: Send + Sync {
     fn regenerate_title(&self, thread: &ThreadId) -> Result<(), RuntimeError>;
     /// Makes the thread's next message start a fresh agent session. Returns how many were ended.
     fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError>;
+    /// Does what only T3 can to one of its threads.
+    fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Result<(), ThreadError>;
+    /// Answers a request that a thread in T3 waits on.
+    fn answer(
+        &self,
+        thread: &ThreadId,
+        request: &PendingRequest,
+        response: &Response,
+    ) -> Result<(), AnswerError>;
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
     /// Makes a sync's changes in Linear.
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError>;
@@ -128,6 +140,15 @@ pub enum Act {
     },
     RegenerateTitle(ThreadId),
     RestartSession(ThreadId),
+    ChangeThread {
+        thread: ThreadId,
+        act: ThreadAct,
+    },
+    /// Which request was answered. The answer can be a secret, so it is left out.
+    Answer {
+        thread: ThreadId,
+        request: TranscriptItemId,
+    },
     AddLabels {
         pull: String,
         labels: Vec<String>,
@@ -152,6 +173,8 @@ impl fmt::Display for Act {
             Self::Rename { thread, title } => write!(f, "rename {thread} to {title}"),
             Self::RegenerateTitle(thread) => write!(f, "have T3 title {thread}"),
             Self::RestartSession(thread) => write!(f, "restart the session of {thread}"),
+            Self::ChangeThread { thread, act } => write!(f, "in {thread}: {act}"),
+            Self::Answer { thread, request } => write!(f, "answer {request} in {thread}"),
             Self::AddLabels { pull, labels } => {
                 write!(f, "label {pull} with {}", labels.join(", "))
             }

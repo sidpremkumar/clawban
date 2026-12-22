@@ -12,9 +12,10 @@ use clawban_domain::ids::ThreadId;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::linear::sync::Executed;
 use clawban_integrations::linear::sync::Plan;
+use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
 use super::live::{Origin, Permit, ShippedApp};
-use super::{Hands, Outbound, Settle, StartCoordinator};
+use super::{Hands, Outbound, Settle, StartCoordinator, ThreadAct, ThreadError};
 use crate::ports::PortError;
 use crate::testing::T0;
 
@@ -202,6 +203,21 @@ impl Hands for FakeHands {
 
     fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError> {
         self.call(format!("restart {thread}")).map(|()| 1)
+    }
+
+    fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Result<(), ThreadError> {
+        let _ = self.call(format!("in {thread}: {act}"));
+        Ok(())
+    }
+
+    fn answer(
+        &self,
+        thread: &ThreadId,
+        request: &PendingRequest,
+        _response: &Response,
+    ) -> Result<(), AnswerError> {
+        let _ = self.call(format!("answer {} in {thread}", request.id));
+        Ok(())
     }
 
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError> {
