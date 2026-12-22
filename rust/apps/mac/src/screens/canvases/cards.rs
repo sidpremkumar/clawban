@@ -241,11 +241,12 @@ pub fn page(
         col().w_full().child(title).child(rule(theme))
     });
     let id = page.attachment_id.clone();
+    let file = (thread.clone(), id.clone());
+    let read = own.and_then(|own| own.pages.get(&file));
     let reader = el()
         .key(format!("reads-page-{id}"))
         .a11y_hidden()
-        .on_mount(move |app: &mut AppState, tx| app.read_page(&id, tx));
-    let read = own.and_then(|own| own.pages.get(&page.attachment_id));
+        .on_mount(move |app: &mut AppState, tx| app.read_page(&file, tx));
     let body = match read {
         Some(Loadable::Ready(html)) => {
             let label = match page.title.as_str() {
@@ -324,15 +325,18 @@ fn read(folder: &Path, id: &str) -> Option<String> {
 
 impl AppState {
     /// Reads a page an agent drew. One that wasn't there is looked for again each time it comes on show.
-    fn read_page(&mut self, id: &str, tx: &mut Tx) {
+    fn read_page(&mut self, file: &(ThreadId, String), tx: &mut Tx) {
         let pages = &mut self.canvases_mut().pages;
-        if matches!(pages.get(id), Some(Loadable::Ready(_) | Loadable::Loading)) {
+        if matches!(
+            pages.get(file),
+            Some(Loadable::Ready(_) | Loadable::Loading)
+        ) {
             return;
         }
-        pages.insert(id.to_owned(), Loadable::Loading);
+        pages.insert(file.clone(), Loadable::Loading);
         let lookups = self.engine().map(|e| Arc::clone(&e.ports().lookups));
-        let id = id.to_owned();
-        let asked = id.clone();
+        let file = file.clone();
+        let asked = file.1.clone();
         self.in_background(
             move || read(&lookups?.t3_transcripts()?.attachments, &asked),
             move |app, html, _| {
@@ -340,7 +344,10 @@ impl AppState {
                     || Loadable::Failed(GONE.to_owned()),
                     |html| Loadable::Ready(html.into()),
                 );
-                app.canvases_mut().pages.insert(id, page);
+                // Its chat may have been let go of meanwhile.
+                if let Some(read) = app.canvases_mut().pages.get_mut(&file) {
+                    *read = page;
+                }
             },
             tx,
         );

@@ -581,4 +581,8 @@ fn a_dry_run_lets_a_mate_go_on_paper_once() {
     crew.farewell.check();
     assert_eq!(crew.tools.out.entries().len(), 1);
     assert!(crew.now().live_mate().is_some());
+    assert_eq!(crew.farewell.held(), 1);
+    crew.run(BoardCommand::Delete(crew.board));
+    crew.farewell.check();
+    assert_eq!(crew.farewell.held(), 0, "its mission is gone");
 }

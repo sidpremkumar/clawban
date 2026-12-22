@@ -33,7 +33,7 @@ impl Links {
     /// Adds one, and lets go of those that lead to something that is gone.
     fn add(&mut self, id: &str, link: DeepLink, view: Option<&View>) {
         if let Some(view) = view {
-            self.0.retain(|_, link| leads_somewhere(link, view));
+            self.0.retain(|_, link| view.has_link(*link));
         }
         self.0.insert(id.to_owned(), link);
     }
@@ -48,16 +48,6 @@ impl Links {
         for id in ids {
             self.0.remove(id);
         }
-    }
-}
-
-fn leads_somewhere(link: &DeepLink, view: &View) -> bool {
-    match link {
-        DeepLink::Board(id) | DeepLink::Captain(id) | DeepLink::Inbox(id) => {
-            view.board(*id).is_some()
-        }
-        DeepLink::Card(id) | DeepLink::AgentChat(id) => view.card(*id).is_some(),
-        DeepLink::Mission(id) => view.mission(*id).is_some(),
     }
 }
 
