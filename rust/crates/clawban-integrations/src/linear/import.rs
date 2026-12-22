@@ -8,12 +8,14 @@ use clawban_domain::board::{Board, LinearLink};
 use clawban_domain::card::{Card, LinearIssueLink};
 use clawban_domain::ids::{CardId, ColumnId};
 use clawban_domain::time::Timestamp;
-use url::Url;
 
 use super::dates::LocalTime;
 use super::model::{IssueDetail, IssueHit};
 use super::sync::columns::enter_column;
-use super::urls::is_identifier;
+
+/// The identifier ("ENG-123") in what the user typed: an identifier in any case, or an issue's address. `None` for
+/// anything else, which is text to search for.
+pub use clawban_domain::pr::link::linear_identifier as parse_reference;
 
 /// Why an issue can't become, or join, a card.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -56,28 +58,6 @@ pub enum ImportError {
 
 /// Notes on a personal board are cut to this many characters; the full text stays in Linear.
 pub const NOTES_LIMIT: usize = 4000;
-
-/// The identifier ("ENG-123") in what the user typed: an identifier in any case, or an issue's address. `None` for
-/// anything else, which is text to search for.
-pub fn parse_reference(input: &str) -> Option<String> {
-    let text = input.trim();
-    if is_identifier(text) {
-        return Some(text.to_uppercase());
-    }
-    let url = if text.contains("://") {
-        Url::parse(text)
-    } else {
-        Url::parse(&format!("https://{text}"))
-    };
-    let url = url.ok()?;
-    let host = url.host_str()?;
-    if host != "linear.app" && !host.ends_with(".linear.app") {
-        return None;
-    }
-    let mut parts = url.path_segments()?.skip_while(|p| *p != "issue").skip(1);
-    let id = parts.next()?;
-    is_identifier(id).then(|| id.to_uppercase())
-}
 
 /// A description as notes, cut to `limit` characters at a line or word break, with a pointer to the full text.
 pub fn notes(description: &str, url: &str, limit: usize) -> String {

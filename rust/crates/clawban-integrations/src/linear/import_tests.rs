@@ -59,6 +59,7 @@ fn parse_reference_reads_identifiers_and_addresses() {
         read("linear.app/acme/issue/eng-10/slug?foo=bar#c"),
         "ENG-10"
     );
+    assert_eq!(read("https://linear.app/acme/issue//ENG-11"), "ENG-11");
     for other in [
         "",
         "login bug",

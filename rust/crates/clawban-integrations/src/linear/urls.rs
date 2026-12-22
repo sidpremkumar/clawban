@@ -3,6 +3,7 @@
 use url::Url;
 
 /// Where the user wants Linear links to open.
+// The saved setting is `clawban_store::settings::LinearTarget`, which this crate can't import; the engine maps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     /// Donzo for a ticket it tracks, else the Linear app, else the browser.
