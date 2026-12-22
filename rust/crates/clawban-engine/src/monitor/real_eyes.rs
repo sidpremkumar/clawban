@@ -1,0 +1,167 @@
+//! Eyes on the real T3, Rex and GitHub.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use clawban_domain::agent_runtime::{RexAgentRef, RuntimeError, RuntimeKind, RuntimeRegistry};
+use clawban_domain::card::agent::{AgentStatus, CardAgent};
+use clawban_domain::ids::ThreadId;
+use clawban_domain::pr::ids::RepoId;
+use clawban_domain::pr::{PrDetails, PullRequestRef};
+use clawban_domain::time::{Clock, Span, Timestamp};
+use clawban_integrations::git::Git;
+use clawban_integrations::github::Client;
+use clawban_integrations::github::cache::{PrCache, Refreshed};
+use clawban_integrations::github::discovery::discover;
+use clawban_integrations::process::ProcessRunner;
+use clawban_integrations::rex::RexRuntime;
+use clawban_integrations::rex::telemetry::Telemetry;
+use clawban_integrations::t3::db::Database;
+use clawban_integrations::t3::db::runs::RunSignature;
+use clawban_integrations::t3::server::TokenStore;
+
+use super::agent::{FailureSeen, Sighting};
+use super::eyes::{Eyes, together};
+use crate::command::Visit;
+
+/// How long a folder's repo on GitHub is remembered.
+const REMEMBER_REPO: Span = Span::minutes(15);
+
+pub struct RealEyesParts {
+    pub runtimes: Arc<dyn Fn() -> RuntimeRegistry + Send + Sync>,
+    pub database: Arc<Database>,
+    pub tokens: Arc<dyn TokenStore>,
+    pub telemetry: Arc<Telemetry>,
+    /// `None` while Rex is turned off.
+    pub rex: Arc<dyn Fn() -> Option<Arc<RexRuntime>> + Send + Sync>,
+    pub github: Arc<Client>,
+    pub pulls: Arc<PrCache>,
+    pub runner: Arc<dyn ProcessRunner>,
+    pub clock: Arc<dyn Clock>,
+}
+
+pub struct RealEyes {
+    parts: RealEyesParts,
+    repos: Mutex<HashMap<String, (Option<RepoId>, Timestamp)>>,
+}
+
+impl RealEyes {
+    pub fn new(parts: RealEyesParts) -> Self {
+        Self {
+            parts,
+            repos: Mutex::default(),
+        }
+    }
+
+    fn has_exited(&self, agent: &CardAgent) -> bool {
+        let exit = |rex: &RexAgentRef| self.parts.telemetry.exit_of(&rex.block_id);
+        agent.rex.as_ref().and_then(exit).is_some()
+    }
+
+    fn repo(&self, folder: &str) -> Option<RepoId> {
+        let now = Timestamp::from(self.parts.clock.now());
+        let repos = || self.repos.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((repo, at)) = repos().get(folder)
+            && now.since(*at) < REMEMBER_REPO
+        {
+            return repo.clone();
+        }
+        let origin = Git::new(&*self.parts.runner, folder).origin_url();
+        let repo = origin.ok().and_then(|url| RepoId::from_remote(&url));
+        repos().insert(folder.to_owned(), (repo.clone(), now));
+        repo
+    }
+}
+
+impl Eyes for RealEyes {
+    fn look(&self, agent: &CardAgent) -> Result<Sighting, RuntimeError> {
+        let snapshot = (self.parts.runtimes)().for_agent(agent)?.status(agent)?;
+        let is_t3 = agent.effective_runtime() == RuntimeKind::T3;
+        // Without a reason the run still failed.
+        let failure = if is_t3 && snapshot.status == AgentStatus::Failed {
+            let failure = self.parts.database.latest_failure(&agent.thread_id);
+            failure.ok().flatten().map(|why| FailureSeen {
+                text: why.describe(),
+                at: why.failed_at,
+            })
+        } else {
+            None
+        };
+        Ok(Sighting {
+            has_exited: self.has_exited(agent),
+            failure,
+            snapshot,
+        })
+    }
+
+    /// Asks Rex once about each session, however many of the agents are in it.
+    fn look_at(&self, agents: &[CardAgent]) -> Vec<Result<Sighting, RuntimeError>> {
+        let rex = (self.parts.rex)();
+        let session = |agent: &CardAgent| match (&agent.rex, agent.effective_runtime()) {
+            (Some(pane), RuntimeKind::Rex) => Some(pane.session_id.clone()),
+            _ => None,
+        };
+        let sessions: BTreeSet<_> = agents.iter().filter_map(session).collect();
+        let sessions = sessions.iter().filter_map(|id| {
+            let inspection = rex.as_ref()?.client().inspect(id);
+            Some((id.clone(), inspection))
+        });
+        let sessions: BTreeMap<_, _> = sessions.collect();
+        let look = |agent: &CardAgent| {
+            let inspection = session(agent).and_then(|id| sessions.get(&id));
+            let (Some(rex), Some(inspection)) = (&rex, inspection) else {
+                return self.look(agent);
+            };
+            Ok(Sighting {
+                snapshot: rex.status_in(agent, inspection)?,
+                failure: None,
+                has_exited: self.has_exited(agent),
+            })
+        };
+        together(agents, look)
+    }
+
+    fn latest_runs(&self, threads: &[ThreadId]) -> HashMap<ThreadId, RunSignature> {
+        let runs = self.parts.database.latest_runs_of(threads);
+        runs.unwrap_or_default()
+    }
+
+    fn unsettled(&self, threads: &[ThreadId]) -> HashSet<ThreadId> {
+        let threads = self.parts.database.unsettled_of(threads);
+        threads.unwrap_or_default()
+    }
+
+    fn visits(&self) -> Vec<Visit> {
+        let visits = self.parts.database.recent_visits().unwrap_or_default();
+        let visits = visits.into_iter().map(|(thread, visit)| Visit {
+            thread,
+            finished_at: visit.finished_at,
+            visited_at: visit.visited_at,
+        });
+        visits.collect()
+    }
+
+    fn is_connected_to_t3(&self) -> bool {
+        self.parts.tokens.load().is_some()
+    }
+
+    fn refresh_pulls(&self, urls: &[String], working: &HashSet<String>, force: bool) -> Refreshed {
+        self.parts.pulls.refresh(urls, working, force)
+    }
+
+    fn pull(&self, url: &str) -> Option<PrDetails> {
+        self.parts.pulls.details(url)
+    }
+
+    fn find_pulls(
+        &self,
+        folder: &str,
+        branches: &[String],
+    ) -> HashMap<String, Vec<PullRequestRef>> {
+        let Some(repo) = self.repo(folder) else {
+            return HashMap::new();
+        };
+        // One that couldn't be asked is asked again soon.
+        discover(&self.parts.github, &repo, branches).unwrap_or_default()
+    }
+}

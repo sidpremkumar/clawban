@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use clawban_domain::ids::{ThreadId, TranscriptItemId};
 use rusqlite::{Row, params};
 
-use super::{Database, DbError, integer, text};
+use super::{ChangeStamp, Database, DbError, Reading, integer, text};
 
 const LATEST: &str = include_str!("sql/turn_items_latest.sql");
 const SINCE: &str = include_str!("sql/turn_items_since.sql");
@@ -46,6 +46,8 @@ pub struct TurnItemReader {
     cursor: Option<String>,
     /// The items stamped with `cursor`, which the next read gets again.
     at_cursor: HashMap<TranscriptItemId, TurnItem>,
+    /// The database at the last [`Self::read_changes`].
+    stamp: Option<ChangeStamp>,
 }
 
 impl TurnItemReader {
@@ -55,6 +57,7 @@ impl TurnItemReader {
             limit,
             cursor: None,
             at_cursor: HashMap::new(),
+            stamp: None,
         }
     }
 
@@ -78,5 +81,21 @@ impl TurnItemReader {
         let mut changed = fetched;
         changed.retain(|item| before.get(&item.id) != Some(item));
         Ok(changed)
+    }
+
+    /// Like [`Self::read`], but says so when there is nothing new, and doesn't look for the thread's items at all while
+    /// T3 has written nothing. The first one is always `Changed`.
+    pub fn read_changes(&mut self, database: &Database) -> Result<Reading<Vec<TurnItem>>, DbError> {
+        let stamp = database.change_stamp()?;
+        if self.stamp == Some(stamp) {
+            return Ok(Reading::Unchanged);
+        }
+        let changed = self.read(database)?;
+        let is_first = self.stamp.replace(stamp).is_none();
+        Ok(if changed.is_empty() && !is_first {
+            Reading::Unchanged
+        } else {
+            Reading::Changed(changed)
+        })
     }
 }

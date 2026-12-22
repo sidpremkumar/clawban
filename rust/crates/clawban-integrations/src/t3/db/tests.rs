@@ -5,6 +5,7 @@ use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::ids::ProjectId;
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::PrState;
+use clawban_domain::time::SystemClock;
 use serde_json::json;
 
 use super::runs::{RunSignature, needs_refresh};
@@ -680,4 +681,165 @@ fn open_requests_by_thread() {
     assert_eq!(cleanup.title, "Approve: rm -rf build/old-photos");
     assert_eq!(request("thread-weather").unwrap().title, "Weather API key");
     assert_eq!(request("thread-sharing"), None);
+}
+
+/// The thread queries a poll would make are not made at all: one stamp answers for every thread.
+#[test]
+fn an_unchanged_database_costs_one_query() {
+    let (_home, database) = sample(Layout::Current);
+    let Reading::Changed(Some(stamp)) = database.changed_since(None) else {
+        panic!("a first look is a change");
+    };
+    database.threads().unwrap();
+    database.latest_runs().unwrap();
+    take_queries();
+    for _ in 0..2 {
+        assert_eq!(database.changed_since(Some(stamp)), Reading::Unchanged);
+        let queries = take_queries();
+        assert_eq!(queries.len(), 1);
+        assert!(queries[0].ends_with("PRAGMA data_version\n"));
+    }
+}
+
+#[test]
+fn a_write_changes_the_stamp() {
+    let (home, database) = sample(Layout::Current);
+    let writer = Connection::open(home.database()).unwrap();
+    for mode in ["delete", "wal"] {
+        writer.pragma_update(None, "journal_mode", mode).unwrap();
+        let before = database.change_stamp().unwrap();
+        assert_eq!(database.change_stamp(), Ok(before));
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let rename = "UPDATE projection_projects SET title = 'renamed ' || title";
+        writer.execute(rename, []).unwrap();
+        assert_eq!(
+            database.changed_since(Some(before)),
+            Reading::Unchanged,
+            "{mode}: nobody can see it yet"
+        );
+        writer.execute_batch("COMMIT").unwrap();
+        let after = database.change_stamp().unwrap();
+        assert_ne!(before, after, "{mode}");
+        assert_eq!(database.changed_since(Some(after)), Reading::Unchanged);
+    }
+}
+
+#[test]
+fn in_doubt_the_database_has_changed() {
+    let (home, database) = sample(Layout::Current);
+    let stamp = database.change_stamp().unwrap();
+    let is_new = |database: &Database| match database.changed_since(Some(stamp)) {
+        Reading::Changed(Some(now)) => now != stamp,
+        _ => false,
+    };
+    let other = Database::new(home.database(), TestClock::sample());
+    assert!(is_new(&other), "a stamp of another connection");
+    database.close();
+    assert!(is_new(&database), "reopened");
+    fs::remove_file(home.database()).unwrap();
+    assert_eq!(database.changed_since(Some(stamp)), Reading::Changed(None));
+    assert!(database.change_stamp().is_err());
+}
+
+#[test]
+fn turn_items_say_when_nothing_is_new() {
+    let home = TestHome::new();
+    let say = |name: &str, ordinal| {
+        home.item(
+            "t",
+            TestItem {
+                id: name,
+                ordinal,
+                kind: "assistant_message",
+                status: "completed",
+                at: "2026-12-07T10:00:00.000Z",
+                payload: json!({"text": name}),
+            },
+        );
+    };
+    say("a", 1);
+    let database = home.database();
+    let mut reader = turn_items::TurnItemReader::new(id("t"), turn_items::FIRST_READ);
+    let mut read = || match reader.read_changes(&database).unwrap() {
+        Reading::Unchanged => None,
+        Reading::Changed(items) => Some(items.iter().map(|i| i.id.to_string()).collect::<Vec<_>>()),
+    };
+    assert_eq!(read(), Some(vec!["a".to_owned()]));
+    take_queries();
+    assert_eq!((read(), read()), (None, None));
+    assert_eq!(take_queries().len(), 2, "one stamp each");
+    say("b", 2);
+    assert_eq!(read(), Some(vec!["b".to_owned()]));
+}
+
+/// The numbers in the pull request: `cargo test --release -p clawban-integrations polling_200 -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn polling_200_unchanged_threads() {
+    const ROUNDS: u32 = 20;
+    let home = TestHome::new();
+    let writer = Connection::open(home.paths().database()).unwrap();
+    writer.pragma_update(None, "journal_mode", "wal").unwrap();
+    writer.execute_batch("BEGIN").unwrap();
+    let table = "orchestration_v2_projection";
+    for thread in 0..200 {
+        writer
+            .execute_batch(&format!(
+                "INSERT INTO {table}_threads (thread_id, project_id, payload_json)
+                 VALUES ('t{thread}', 'p', '{{\"title\":\"T\"}}');
+                 INSERT INTO {table}_runs (run_id, thread_id, ordinal, status, payload_json)
+                 VALUES ('t{thread}-r', 't{thread}', 1, 'completed', '{{}}');"
+            ))
+            .unwrap();
+        for item in 0..50 {
+            writer
+                .execute_batch(&format!(
+                    "INSERT INTO {table}_turn_items
+                     (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+                     VALUES ('t{thread}-{item}', 't{thread}', 't{thread}-r', {item}, 'assistant_message', 'completed',
+                             '2026-12-07T10:00:{item:02}.000Z', '{{\"text\":\"hello\"}}');"
+                ))
+                .unwrap();
+        }
+    }
+    writer.execute_batch("COMMIT").unwrap();
+
+    let database = home.database();
+    let threads: Vec<_> = (0..200).map(|n| id(&format!("t{n}"))).collect();
+    let attachments = home.paths().attachments();
+    let new_reader = |id: &ThreadId| crate::t3::transcript::TranscriptReader::new(id.clone());
+    let mut readers: Vec<_> = threads.iter().map(new_reader).collect();
+    for reader in &mut readers {
+        reader.read_changes(&database, &attachments).unwrap();
+    }
+    let stamp = database.change_stamp().unwrap();
+    let measure = |what: &str, poll: &mut dyn FnMut()| {
+        take_queries();
+        let start = SystemClock.instant();
+        (0..ROUNDS).for_each(|_| poll());
+        let each = start.elapsed() / ROUNDS;
+        let queries = take_queries().len() / ROUNDS as usize;
+        println!("{what}: {each:?} and {queries} queries for 200 threads");
+    };
+    measure("before, status reads", &mut || {
+        for thread in &threads {
+            database.thread_snapshot(thread).unwrap();
+            database.waiting_requests(thread).unwrap();
+            database.background_work(thread).unwrap();
+        }
+    });
+    measure("before, transcripts with read", &mut || {
+        for reader in &mut readers {
+            assert_eq!(reader.read(&database, &attachments).unwrap().items, []);
+        }
+    });
+    measure("after, transcripts with read_changes", &mut || {
+        for reader in &mut readers {
+            let read = reader.read_changes(&database, &attachments).unwrap();
+            assert_eq!(read, Reading::Unchanged);
+        }
+    });
+    measure("after, changed_since", &mut || {
+        assert_eq!(database.changed_since(Some(stamp)), Reading::Unchanged);
+    });
 }
