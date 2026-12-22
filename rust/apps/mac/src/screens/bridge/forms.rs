@@ -23,6 +23,8 @@ use rune::{El, Tx, col, el, row};
 use super::act::Reply;
 use super::queue::item_key;
 use super::state::Bridge;
+use crate::screens::canvases::cards;
+use crate::screens::canvases::state::Place;
 use crate::screens::captain::subject;
 use crate::shell::command::{Command, PrSite};
 use crate::shell::route::Route;
@@ -466,8 +468,16 @@ fn inbox_icon(kind: InboxKind) -> &'static rune::Icon {
     }
 }
 
-/// Something the minion raised: its options, a reply, and what else can be done with it.
-pub fn inbox(app: &AppState, theme: &Theme, item: &Item, inbox: &InboxItem, width: f32) -> El {
+/// Something the minion raised: its page, its options, a reply, and what else can be done with it. `place` is where its
+/// page goes.
+pub fn inbox(
+    app: &AppState,
+    theme: &Theme,
+    item: &Item,
+    (inbox, place): (&InboxItem, Place),
+    width: f32,
+) -> El {
+    let page = cards::item(app, theme, place, inbox);
     let p = &theme.p;
     let id = item.id();
     let view = app.view();
@@ -552,6 +562,7 @@ pub fn inbox(app: &AppState, theme: &Theme, item: &Item, inbox: &InboxItem, widt
         .gap(8.0)
         .child(heading)
         .children(links)
+        .children(page)
         .children(is_open.then(|| message(app, theme, inbox, width - 42.0)))
         .children(options)
         .child(reply_field(

@@ -19,7 +19,7 @@ mod on_show;
 mod picker;
 mod pictures;
 mod recovery;
-mod scenes;
+pub mod scenes;
 mod source;
 pub mod starts;
 pub mod subject;

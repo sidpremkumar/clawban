@@ -7,14 +7,14 @@ use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSEvent, NSResponder, NSView};
 use objc2_foundation::{
     NSError, NSNumber, NSObjectNSKeyValueCoding, NSObjectProtocol, NSPoint, NSRect, NSSize,
     NSString, NSURL,
 };
 use objc2_web_kit::{
-    WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKUIDelegate,
+    WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
+    WKNavigationDelegate, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
     WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
@@ -26,6 +26,7 @@ use super::WebViewError;
 use super::gate::{self, Gate, Target};
 use super::json;
 use super::message::{self, PageEvent};
+use super::wheel::{self, Room, Wheel};
 
 const BLANK: &str = "about:blank";
 
@@ -38,6 +39,52 @@ pub(super) struct DelegateState {
     /// The newest load, to tell its end from that of one it replaced.
     latest: RefCell<Option<Retained<WKNavigation>>>,
     handler: RefCell<Option<Handler>>,
+    room: Rc<Cell<Room>>,
+}
+
+pub(super) struct WheelState {
+    rule: Cell<Wheel>,
+    room: Rc<Cell<Room>>,
+}
+
+define_class!(
+    // SAFETY: WKWebView may be subclassed, and the class doesn't implement `Drop`.
+    #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = WheelState]
+    pub(super) struct PageView;
+
+    impl PageView {
+        // SAFETY: the signature matches NSResponder's.
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let (dx, dy) = (event.scrollingDeltaX(), event.scrollingDeltaY());
+            let WheelState { rule, room } = self.ivars();
+            if wheel::passes(rule.get(), room.get(), dx, dy) {
+                // SAFETY: a responder's next one is live or nil, on the main thread.
+                if let Some(next) = unsafe { self.nextResponder() } {
+                    next.scrollWheel(event);
+                }
+                return;
+            }
+            // SAFETY: WKWebView's own handling of the event AppKit passed.
+            unsafe { msg_send![super(self), scrollWheel: event] }
+        }
+    }
+);
+
+impl PageView {
+    fn new(
+        main: MainThreadMarker,
+        frame: NSRect,
+        configuration: &WKWebViewConfiguration,
+        room: Rc<Cell<Room>>,
+    ) -> Retained<Self> {
+        let rule = Cell::default();
+        let this = Self::alloc(main).set_ivars(WheelState { rule, room });
+        // SAFETY: WKWebView's designated initializer, with a live configuration on the main thread.
+        unsafe { msg_send![super(this), initWithFrame: frame, configuration: configuration] }
+    }
 }
 
 define_class!(
@@ -128,14 +175,19 @@ define_class!(
                 .then(|| json::from_object(&body))
                 .flatten()
                 .unwrap_or(Value::Null);
+            if main_frame && name.to_string() == wheel::ROOM {
+                self.ivars().room.set(Room::decode(body));
+                return;
+            }
             self.send(message::decode(&name.to_string(), main_frame, body));
         }
     }
 );
 
 impl PageDelegate {
-    fn new(main: MainThreadMarker) -> Retained<Self> {
+    fn new(main: MainThreadMarker, room: Rc<Cell<Room>>) -> Retained<Self> {
         let this = Self::alloc(main).set_ivars(DelegateState {
+            room,
             gate: Cell::default(),
             base: RefCell::new(BLANK.to_owned()),
             latest: RefCell::default(),
@@ -202,6 +254,12 @@ impl PageDelegate {
     }
 }
 
+/// Where the app's own scripts run.
+fn world(main: MainThreadMarker) -> Retained<WKContentWorld> {
+    // SAFETY: makes or finds the world of that name, on the main thread.
+    unsafe { WKContentWorld::worldWithName(&NSString::from_str("clawban"), main) }
+}
+
 fn is_main(frame: &WKFrameInfo) -> bool {
     // SAFETY: reads a property of a live object, on the main thread.
     unsafe { frame.isMainFrame() }
@@ -219,7 +277,7 @@ fn address(action: &WKNavigationAction) -> String {
 
 /// Closes the page when dropped.
 pub(super) struct Page {
-    web: Retained<WKWebView>,
+    web: Retained<PageView>,
     delegate: Retained<PageDelegate>,
 }
 
@@ -228,38 +286,61 @@ pub(super) struct Page {
 pub(super) enum Backdrop {
     /// The window, so a page doesn't flash white while it loads.
     Clear,
-    /// WebKit's own, light or dark with the page: a picture has nothing behind it.
+    /// WebKit's own, light or dark with the page: for a picture, which has nothing behind it, and a page that expects a
+    /// browser's white.
     Opaque,
 }
 
 impl Page {
     pub(super) fn new(main: MainThreadMarker, width: f64, height: f64, backdrop: Backdrop) -> Self {
-        let delegate = PageDelegate::new(main);
+        let room = Rc::new(Cell::new(Room::UNKNOWN));
+        let delegate = PageDelegate::new(main, room.clone());
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(width, height));
-        // SAFETY: all of these are live objects used on the main thread. `drawsBackground` is a key WKWebView has on
-        // macOS and takes a boolean number.
+        // SAFETY: all of these are live objects used on the main thread.
         let web = unsafe {
             let configuration = WKWebViewConfiguration::new(main);
             configuration.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(main));
             let controller = configuration.userContentController();
             let handler = ProtocolObject::from_ref(&*delegate);
-            for name in [message::CLAWBAN, message::PICK] {
-                controller.addScriptMessageHandler_name(handler, &NSString::from_str(name));
+            let clawban = NSString::from_str(message::CLAWBAN);
+            controller.addScriptMessageHandler_name(handler, &clawban);
+            // Only the app's own scripts can post to these: the page's are in another world.
+            for name in [message::PICK, wheel::ROOM] {
+                controller.addScriptMessageHandler_contentWorld_name(
+                    handler,
+                    &world(main),
+                    &NSString::from_str(name),
+                );
             }
-            let web = WKWebView::initWithFrame_configuration(
-                WKWebView::alloc(main),
-                frame,
-                &configuration,
-            );
+            let web = PageView::new(main, frame, &configuration, room);
             web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            web.setValue_forKey(
-                Some(&NSNumber::new_bool(backdrop == Backdrop::Opaque)),
-                &NSString::from_str("drawsBackground"),
-            );
             web
         };
-        Self { web, delegate }
+        let page = Self { web, delegate };
+        page.set_scripts(None);
+        page.set_backdrop(backdrop);
+        page
+    }
+
+    pub(super) fn set_backdrop(&self, backdrop: Backdrop) {
+        let opaque = NSNumber::new_bool(backdrop == Backdrop::Opaque);
+        // SAFETY: a live view on the main thread. `drawsBackground` is a key WKWebView has on macOS and takes a boolean
+        // number.
+        unsafe {
+            self.web
+                .setValue_forKey(Some(&opaque), &NSString::from_str("drawsBackground"));
+        }
+    }
+
+    pub(super) fn set_wheel(&self, rule: Wheel) {
+        self.web.ivars().rule.set(rule);
+    }
+
+    /// How big the page is drawn, next to its own size.
+    pub(super) fn set_zoom(&self, zoom: f64) {
+        // SAFETY: live objects, on the main thread.
+        unsafe { self.web.setPageZoom(zoom) };
     }
 
     pub(super) fn main(&self) -> MainThreadMarker {
@@ -267,7 +348,7 @@ impl Page {
     }
 
     /// The view itself, for the off-screen window.
-    pub(super) fn view(&self) -> &WKWebView {
+    pub(super) fn view(&self) -> &PageView {
         &self.web
     }
 
@@ -297,6 +378,7 @@ impl Page {
             .and_then(|url| url.absoluteString())
             .map_or(BLANK.to_owned(), |url| url.to_string());
         self.delegate.step(&gate::Event::LoadStarted);
+        state.room.set(Room::UNKNOWN);
         // SAFETY: live objects, on the main thread.
         let navigation = unsafe {
             self.web
@@ -305,20 +387,39 @@ impl Page {
         *state.latest.borrow_mut() = navigation;
     }
 
-    /// The only user script a page has, in its main frame, from the next load on.
-    pub(super) fn install_picker(&self, script: &str) {
+    /// The scripts the app adds to a page's main frame, from the next load on. They run in a world of their own: a page
+    /// can neither see them nor say what they say.
+    pub(super) fn set_scripts(&self, picker: Option<&str>) {
         let main = self.main();
         // SAFETY: live objects, on the main thread.
         unsafe {
             let controller = self.web.configuration().userContentController();
             controller.removeAllUserScripts();
-            let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                WKUserScript::alloc(main),
-                &NSString::from_str(script),
-                WKUserScriptInjectionTime::AtDocumentEnd,
-                true,
-            );
-            controller.addUserScript(&script);
+            for script in [Some(wheel::SCRIPT), picker].into_iter().flatten() {
+                let script =
+                    WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                        WKUserScript::alloc(main),
+                        &NSString::from_str(script),
+                        WKUserScriptInjectionTime::AtDocumentEnd,
+                        true,
+                        &world(main),
+                    );
+                controller.addUserScript(&script);
+            }
+        }
+    }
+
+    /// Runs a script beside the app's own ones.
+    pub(super) fn evaluate_in_our_world(&self, js: &str) {
+        // SAFETY: live objects, on the main thread.
+        unsafe {
+            self.web
+                .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                    &NSString::from_str(js),
+                    None,
+                    &world(self.main()),
+                    None,
+                );
         }
     }
 

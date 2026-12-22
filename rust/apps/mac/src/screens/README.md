@@ -12,7 +12,7 @@ Each folder here is one screen, and one stage builds it. A stage writes only ins
 
 ## Filling one
 
-`mod.rs` defines `SCREEN`, which `mod.rs` here already lists in `ALL`. Replace the stub's `view` and set what you need:
+`mod.rs` defines `SCREEN`, which `mod.rs` here already lists in `ALL`. Set what you need:
 
 ```rust
 pub const SCREEN: Screen = Screen {

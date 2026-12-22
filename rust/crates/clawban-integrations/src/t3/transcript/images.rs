@@ -164,10 +164,20 @@ fn tidied(text: &str) -> String {
     lines.join("\n").trim().to_owned()
 }
 
+/// Whether `id` could be one of T3's, and not a way out of its folder.
+fn is_plain(id: &str) -> bool {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    !id.is_empty() && id.chars().all(is_plain)
+}
+
+/// Where T3 keeps a page that an agent drew in the chat. `None` for an id that isn't one of T3's.
+pub fn stored_page(folder: &Path, id: &str) -> Option<PathBuf> {
+    is_plain(id).then(|| folder.join(format!("{id}.html")))
+}
+
 /// An image in T3's folder. `None` for an id that isn't one of T3's, so a message can't name a file elsewhere.
 fn stored_image(id: &str, record: Object<'_>, label: Option<&str>, folder: &Path) -> Option<Image> {
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    if id.is_empty() || !id.chars().all(is_plain) {
+    if !is_plain(id) {
         return None;
     }
     let name = record.text("name").or(label).unwrap_or("image");

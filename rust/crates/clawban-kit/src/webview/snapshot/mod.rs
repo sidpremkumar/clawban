@@ -1,10 +1,11 @@
 //! Draws a page to a PNG: loaded in a web view of its own, in a window off every screen, and drawn whole or in part.
 
+mod apart;
 mod step;
 
 use std::cell::{Cell, RefCell};
 use std::ptr;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -20,7 +21,9 @@ use objc2_web_kit::WKSnapshotConfiguration;
 use self::step::{Drawn, Effect, Event, Measured, Rect, State};
 use super::message::{PageEvent, PageMessage};
 use super::page::{Backdrop, Page};
-use super::{ThemeColor, WebViewError, board_script};
+use super::{ThemeColor, WebViewError, answer_script, board_script};
+
+pub use self::apart::{Answers, Asked, Drawing, draw};
 
 /// What to draw. Sizes are CSS pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,9 +85,18 @@ pub(super) struct Request {
     pub size: SnapshotSize,
 }
 
+/// Hears what a page asks by name, over which time, and answers with [`Job::answer`], at once or later.
+type OnQuery = Box<dyn Fn(&Rc<Job>, u32, String, String)>;
+
+/// What a page is told that no data source stands behind.
+pub(super) fn refuse(job: &Rc<Job>, id: u32, _: String, _: String) {
+    let why = "Queries are not available in pictures yet.";
+    job.answer(id, &Err(why.to_owned()));
+}
+
 type Done = Box<dyn FnOnce(Result<Picture, SnapshotError>)>;
 
-struct Job {
+pub(super) struct Job {
     request: Request,
     state: Cell<State>,
     /// Closed as soon as the job is done; timers may hold the job itself a little longer.
@@ -107,8 +119,9 @@ impl Drop for Stage {
 pub(super) fn take(
     main: MainThreadMarker,
     mut request: Request,
+    on_query: OnQuery,
     done: impl FnOnce(Result<Picture, SnapshotError>) + 'static,
-) {
+) -> Weak<Job> {
     let size = &mut request.size;
     (size.width, size.scale) = (size.width.clamp(1, 10_000), size.scale.clamp(1, 3));
     let job = Rc::new(Job {
@@ -127,18 +140,16 @@ pub(super) fn take(
             match event {
                 PageEvent::Loaded => job.on(Event::Loaded),
                 PageEvent::LoadFailed(reason) => job.on(Event::LoadFailed(reason)),
-                // Not connected to a data source yet; a page waiting for an answer would never settle.
-                PageEvent::Message(PageMessage::Query { id, .. }) => job.with_page(|page| {
-                    let reply = format!(
-                        "window.__clawbanReply({id}, false, 'Queries are not available in pictures yet.')"
-                    );
-                    page.evaluate(&reply, |_| {});
-                }),
+                // One that waits for an answer never settles, so each gets one.
+                PageEvent::Message(PageMessage::Query { id, name, range }) => {
+                    on_query(&job, id, name, range);
+                }
                 _ => {}
             }
         });
         page.load(&job.request.document, None);
     });
+    Rc::downgrade(&job)
 }
 
 impl Stage {
@@ -169,6 +180,10 @@ impl Stage {
 }
 
 impl Job {
+    pub(super) fn answer(&self, id: u32, answer: &Asked) {
+        self.with_page(|page| page.evaluate(&answer_script(id, answer), |_| {}));
+    }
+
     fn with_page(&self, act: impl FnOnce(&Page)) {
         if let Some(stage) = &*self.stage.borrow() {
             act(&stage.page);

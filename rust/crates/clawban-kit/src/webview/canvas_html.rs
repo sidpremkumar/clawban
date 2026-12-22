@@ -110,99 +110,25 @@ pub(super) fn fill(template: &str, values: &[(&str, &str)]) -> String {
     text
 }
 
-/// Puts `head` first in the page's `<head>`, so the policy is in force before anything of the page's own.
-///
-/// A browser ignores a policy that isn't in the real `<head>`, so the page's own tag is used only when nothing but a
-/// doctype, comments and a plain `<html>` tag come before it. Any other page is wrapped whole, after our head.
+/// Ours is always the whole `<head>`, so the policy is in force before anything of the page's own. The page is never
+/// searched for a place to put it. A page that brings its own document is folded into ours by the browser: its `<html>`
+/// and `<body>` add their attributes, its `<head>` tag is ignored, and its styles, title and scripts apply from the body.
 fn inject(head: &str, html: &str) -> String {
-    match place(html) {
-        Place::InHead(at) => format!("{}{head}{}", &html[..at], &html[at..]),
-        Place::AfterHtmlTag(at) => {
-            format!("{}<head>{head}</head>{}", &html[..at], &html[at..])
-        }
-        Place::Around => {
-            format!("<!doctype html><html><head>{head}</head><body>{html}</body></html>")
-        }
-    }
+    format!("<!doctype html><html><head>{head}</head><body>{html}</body></html>")
 }
 
-#[derive(Debug, PartialEq)]
-enum Place {
-    InHead(usize),
-    AfterHtmlTag(usize),
-    Around,
-}
-
-fn place(html: &str) -> Place {
-    let mut at = 0;
-    let mut after_html = None;
-    loop {
-        at += html[at..].len() - html[at..].trim_ascii_start().len();
-        let rest = &html[at..];
-        if let Some(end) = tag(rest, "head") {
-            return Place::InHead(at + end);
-        } else if let Some(end) = tag(rest, "html").filter(|_| after_html.is_none()) {
-            at += end;
-            after_html = Some(at);
-        } else if let Some(end) = comment(rest) {
-            at += end;
-        } else if let Some(end) = doctype(rest).filter(|_| after_html.is_none()) {
-            at += end;
-        } else {
-            return after_html.map_or(Place::Around, Place::AfterHtmlTag);
-        }
-    }
-}
-
-/// The length of a `<name ...>` start tag at the start of `text`, if every attribute is `name`, `name=word` or `name="value"`.
-/// Browsers read odder tags in ways a short parser would get wrong.
-fn tag(text: &str, name: &str) -> Option<usize> {
-    let open = text.get(..name.len() + 1)?;
-    if !open.starts_with('<') || !open[1..].eq_ignore_ascii_case(name) {
-        return None;
-    }
-    let mut rest = &text[open.len()..];
-    loop {
-        let trimmed = rest.trim_ascii_start();
-        if let Some(after) = trimmed.strip_prefix('>') {
-            return Some(text.len() - after.len());
-        }
-        if trimmed.len() == rest.len() {
-            return None;
-        }
-        let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':');
-        let value = trimmed.trim_start_matches(is_name);
-        if value.len() == trimmed.len() {
-            return None;
-        }
-        rest = match value.strip_prefix("=\"") {
-            Some(quoted) => {
-                let end = quoted.find(['"', '<', '>'])?;
-                quoted[end..].strip_prefix('"')?
-            }
-            // `lang=en`; anything odder after the `=` ends in the check for a space or `>` above.
-            None => value
-                .strip_prefix('=')
-                .map_or(value, |bare| bare.trim_start_matches(is_name)),
-        };
-    }
-}
-
-fn comment(text: &str) -> Option<usize> {
-    let body = text.strip_prefix("<!--")?;
-    let end = body.find("-->")?;
-    // `<!-->`, `<!--->` and `--!>` end a comment early.
-    let early = body.starts_with('>') || body.starts_with("->") || body[..end].contains("--!>");
-    (!early).then_some("<!--".len() + end + "-->".len())
-}
-
-fn doctype(text: &str) -> Option<usize> {
-    const OPEN: &str = "<!doctype";
-    text.get(..OPEN.len())?
-        .eq_ignore_ascii_case(OPEN)
-        .then(|| text.find('>'))?
-        .map(|end| end + 1)
-}
+/// Pages that have led a wrapper to put the policy in the wrong place.
+#[cfg(test)]
+pub(super) const PAGES: [&str; 8] = [
+    "<header>Title</header><p>body</p>",
+    "<HEADER class=\"x\">Title</HEADER><p>body</p>",
+    "<!doctype html><html lang=\"en\"><head><title>t</title><style>p{color:red}</style></head><body class=\"b\"><p>x</p></body></html>",
+    "<!-- <head> --><p>real content</p>",
+    "<!--><p>x</p><head> -->",
+    "<html data-a='>'><head></head>",
+    "just some text, no tags",
+    "<htmlx><headline>Hi</headline></htmlx>",
+];
 
 #[cfg(test)]
 mod tests {
@@ -210,58 +136,23 @@ mod tests {
     use crate::theme::{Appearance, DEFAULT_ID, ThemeDefinition};
 
     #[test]
-    fn the_head_goes_first_in_the_pages_own_head() {
-        assert_eq!(
-            inject("H", "<p>x</p>"),
-            "<!doctype html><html><head>H</head><body><p>x</p></body></html>"
-        );
-        assert_eq!(
-            inject("H", "<HTML lang=en><p>x"),
-            "<HTML lang=en><head>H</head><p>x"
-        );
-        assert_eq!(
-            inject(
-                "H",
-                "<!DOCTYPE html>\n<!-- a --><html>\n<head data-a><title>t</title>"
-            ),
-            "<!DOCTYPE html>\n<!-- a --><html>\n<head data-a>H<title>t</title>"
-        );
-    }
-
-    #[test]
-    fn a_head_the_browser_would_not_use_is_not_trusted() {
-        for page in [
-            "<header>a</header>",
-            "<p>a</p><header>b</header>",
-            "<!-- <head> --><script>x</script>",
-            "<!--> <script>x</script> <head> -->",
-            "<!-- --!><script>x</script><head>-->",
-            "<script>x</script><head></head>",
-            "<html data-a=\"<head>\"><script>x</script>",
-            "<html data-a='>'><head>",
-            "<html a=b\" c=\"><head>\">",
-            "<html/><head>",
-            "héad <head>",
-            "",
-        ] {
-            assert_eq!(place(page), Place::Around, "{page}");
-            assert!(
-                inject("H", page).starts_with("<!doctype html><html><head>H</head>"),
-                "{page}"
-            );
-        }
-    }
-
-    #[test]
-    fn every_document_starts_with_the_policy() {
+    fn the_policy_is_there_once_and_first_whatever_the_page() {
+        let policy = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\">");
+        let start = format!("<!doctype html><html><head><meta charset=\"utf-8\">{policy}");
         let light = &Palette::LIGHT;
-        for page in [
-            document("<p>x</p>", light),
-            plain_document("<p>x</p>"),
-            inbox_document("<p>x</p>", light),
-        ] {
-            let policy = page.find(CSP).expect("the policy is in the page");
-            assert!(!page[..policy].contains("<script") && !page[..policy].contains("<style"));
+        for page in PAGES {
+            for shown in [
+                document(page, light),
+                plain_document(page),
+                inbox_document(page, light),
+            ] {
+                assert!(shown.starts_with(&start), "{page}");
+                assert_eq!(shown.matches(&policy).count(), 1, "{page}");
+                assert!(shown.ends_with(&format!("</head><body>{page}</body></html>")));
+            }
+            let canvas = document(page, light);
+            assert_eq!(canvas.matches("id=\"clawban-runtime\"").count(), 1);
+            assert!(!plain_document(page).contains("clawban-runtime"));
         }
     }
 

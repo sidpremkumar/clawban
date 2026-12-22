@@ -9,6 +9,7 @@ use clawban_engine::command::{PanelEdit, UiCommand};
 use clawban_engine::query::View;
 use clawban_integrations::linear::urls::identifier;
 use clawban_kit::markdown::{LinkIndex, LinkedCard, LinkedPullRequest};
+use clawban_kit::webview::picker;
 use rune::Tx;
 
 use super::chats::{FIELD, region};
@@ -108,22 +109,51 @@ impl AppState {
     /// Puts words in the message at its caret, spaced from those around them. A tab without a message box makes way for
     /// the chat.
     pub fn mention_in_chat(&mut self, reference: &str, tx: &mut Tx) {
-        let Some(board) = self.selected else { return };
+        if let Some(thread) = self.chat_for_mention(tx) {
+            self.write_in_chat(&thread, reference, tx);
+        }
+    }
+
+    /// The same for a quote, which gets a line of its own.
+    pub fn quote_in_chat(&mut self, quote: &str, tx: &mut Tx) {
+        if let Some(thread) = self.chat_for_mention(tx) {
+            self.write_quote(&thread, quote, tx);
+        }
+    }
+
+    /// The chat whose message box is on show now.
+    fn chat_for_mention(&mut self, tx: &mut Tx) -> Option<ThreadId> {
+        let board = self.selected?;
         let edit = PanelEdit::ComposerForMention;
         self.apply(UiCommand::Panel { board, edit }, tx);
-        if let Some(on) = subject::on_show(self) {
-            self.write_in_chat(on.thread(), reference, tx);
-        }
+        Some(subject::on_show(self)?.thread().clone())
     }
 
     /// Puts words in the message to `thread`, as [`Self::mention_in_chat`] does, and the keyboard in its box once that is
     /// on show.
     pub fn write_in_chat(&mut self, thread: &ThreadId, words: &str, tx: &mut Tx) {
+        let put = |text: &str, caret| mentions::insert(text, Some(caret), words);
+        self.put_in_chat(thread, put, tx);
+    }
+
+    /// Puts a quote in the message to `thread`, with room for the question under it.
+    pub fn write_quote(&mut self, thread: &ThreadId, quote: &str, tx: &mut Tx) {
+        let put = |text: &str, caret| picker::insert(quote, text, Some(caret));
+        self.put_in_chat(thread, put, tx);
+    }
+
+    /// `put` gives the message with the words in it at the caret, and where they end.
+    fn put_in_chat(
+        &mut self,
+        thread: &ThreadId,
+        put: impl FnOnce(&str, usize) -> (String, usize),
+        tx: &mut Tx,
+    ) {
         let chat = self.chats_mut().chat(thread);
         // A form may stand in the box's place: the message is what the user writes now.
         chat.aside = chat.form.as_ref().map(|(id, _)| id.clone());
         let caret = chat.draft.caret();
-        let (text, end) = mentions::insert(&chat.draft.markdown(), Some(caret), words);
+        let (text, end) = put(&chat.draft.markdown(), caret);
         chat.draft.insert(&text[caret..end]);
         chat.picker = super::chat::Picker::default();
         tx.focus_when_shown_in(region(thread), FIELD, false);
