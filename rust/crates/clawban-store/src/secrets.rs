@@ -1,7 +1,8 @@
 //! The stored `SecretSource`: `secrets.json`, readable only by the user, with the names the Swift app uses.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
@@ -9,15 +10,55 @@ use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
 use crate::atomic::{self, ReadError, WriteError};
 use crate::paths::DataRoot;
 
-/// The user's secrets, one JSON object of names and values. Reads the file every time, so a key saved by hand counts
-/// at once. A missing file is empty. One that can't be read or isn't such an object is never replaced: saving fails and
-/// leaves it as it is, so a slip in a hand edit doesn't cost the user their other secrets.
+/// The user's secrets, one JSON object of names and values. What was read is kept until the file changes, so a key
+/// saved by hand counts at once and asking often costs no more than a look at the file's times. A missing file is empty.
+/// One that can't be read or isn't such an object is never replaced: saving fails and leaves it as it is, so a slip in a
+/// hand edit doesn't cost the user their other secrets.
 #[derive(Debug)]
 pub struct SecretFile {
     folder: DataRoot,
     path: PathBuf,
     /// Held from reading the file to replacing it, so two saves can't undo each other.
     saving: Mutex<()>,
+    kept: Mutex<Option<Kept>>,
+    /// How often the file was read.
+    #[cfg(test)]
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+/// What the file held, and what it looked like then.
+#[derive(Debug)]
+struct Kept {
+    stamp: Stamp,
+    found: Found,
+}
+
+/// The names and values, or the line and column where the file is broken.
+type Found = Result<Redacted<BTreeMap<String, String>>, (usize, usize)>;
+
+/// Differs once a file was written, replaced or given other rights.
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    device: u64,
+    file: u64,
+    size: u64,
+    modified: (i64, i64),
+    /// Moves with the rights too, and when somebody sets the time of the last change back.
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    /// `None` when there is no file or nothing can be said about it.
+    fn of(path: &Path) -> Option<Self> {
+        let file = std::fs::symlink_metadata(path).ok()?;
+        Some(Self {
+            device: file.dev(),
+            file: file.ino(),
+            size: file.size(),
+            modified: (file.mtime(), file.mtime_nsec()),
+            changed: (file.ctime(), file.ctime_nsec()),
+        })
+    }
 }
 
 /// Secrets couldn't be read or saved. What was in the file is still there.
@@ -51,6 +92,9 @@ impl SecretFile {
             folder: root.clone(),
             path: root.secrets(),
             saving: Mutex::new(()),
+            kept: Mutex::default(),
+            #[cfg(test)]
+            reads: std::sync::atomic::AtomicUsize::default(),
         }
     }
 
@@ -63,7 +107,7 @@ impl SecretFile {
 
     /// Forgets `key`. Fine when it isn't there.
     pub fn remove(&self, key: SecretKey) -> Result<(), SecretError> {
-        if self.all()?.contains_key(account(key)) {
+        if self.look(|all| all.contains_key(account(key)))? {
             self.change(|all| {
                 all.remove(account(key));
             })
@@ -75,19 +119,52 @@ impl SecretFile {
     /// The secret kept under `key`, or `None` when the user hasn't set it. `SecretSource::get` can't say that the file is
     /// broken and reports no secret then; this says why.
     pub fn read(&self, key: SecretKey) -> Result<Option<Redacted<String>>, SecretError> {
-        let value = self.all()?.remove(account(key));
+        let value = self.look(|all| all.get(account(key)).cloned())?;
         Ok(value.filter(|v| !v.is_empty()).map(Redacted::new))
     }
 
-    fn all(&self) -> Result<BTreeMap<String, String>, SecretError> {
+    /// Looks at the names and values, which are read again only when the file isn't the one they came from.
+    fn look<T>(&self, look: impl FnOnce(&BTreeMap<String, String>) -> T) -> Result<T, SecretError> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        // Before the file is read: a change during that makes the next look read it again.
+        let stamp = Stamp::of(&self.path);
+        if let Some(known) = kept.as_ref()
+            && stamp.as_ref() == Some(&known.stamp)
+        {
+            return self.found(&known.found, look);
+        }
+        *kept = None;
+        #[cfg(test)]
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let Some(bytes) = atomic::read(&self.path)? else {
-            return Ok(BTreeMap::new());
+            return Ok(look(&BTreeMap::new()));
         };
-        serde_json::from_slice(&bytes).map_err(|error| SecretError::Malformed {
-            path: self.path.clone(),
-            line: error.line(),
-            column: error.column(),
-        })
+        let found = serde_json::from_slice(&bytes);
+        let found = found
+            .map(Redacted::new)
+            .map_err(|error| (error.line(), error.column()));
+        let looked = self.found(&found, look);
+        *kept = stamp.map(|stamp| Kept { stamp, found });
+        looked
+    }
+
+    fn found<T>(
+        &self,
+        found: &Found,
+        look: impl FnOnce(&BTreeMap<String, String>) -> T,
+    ) -> Result<T, SecretError> {
+        match found {
+            Ok(all) => Ok(look(all.expose())),
+            Err((line, column)) => Err(SecretError::Malformed {
+                path: self.path.clone(),
+                line: *line,
+                column: *column,
+            }),
+        }
+    }
+
+    fn forget(&self) {
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn change(
@@ -96,13 +173,17 @@ impl SecretFile {
     ) -> Result<(), SecretError> {
         let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         self.folder.create()?;
-        let mut all = self.all()?;
+        // What is saved again comes from the file itself.
+        self.forget();
+        let mut all = self.look(BTreeMap::clone)?;
         change(&mut all);
         let bytes = serde_json::to_vec_pretty(&all).map_err(|e| WriteError {
             path: self.path.clone(),
             source: e.into(),
         })?;
-        Ok(atomic::write(&self.path, &bytes)?)
+        let written = atomic::write(&self.path, &bytes);
+        self.forget();
+        Ok(written?)
     }
 }
 
@@ -124,6 +205,103 @@ mod tests {
 
     fn secret(text: &str) -> Redacted<String> {
         Redacted::new(text.to_owned())
+    }
+
+    fn reads(file: &SecretFile) -> usize {
+        file.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[test]
+    fn asking_a_thousand_times_reads_the_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = file(&dir);
+        file.folder.create().unwrap();
+        std::fs::write(&file.path, r#"{"linear-api-key":"made-up"}"#).unwrap();
+        for _ in 0..1000 {
+            assert_eq!(file.get(SecretKey::LinearApiKey), Some(secret("made-up")));
+            assert_eq!(file.get(SecretKey::GrafanaToken), None);
+        }
+        assert_eq!(reads(&file), 1);
+        let said = format!("{file:?}");
+        assert!(!said.contains("made-up"), "{said}");
+
+        std::fs::write(&file.path, "{").unwrap();
+        for _ in 0..1000 {
+            assert!(file.read(SecretKey::LinearApiKey).is_err());
+        }
+        assert_eq!(
+            reads(&file),
+            2,
+            "a broken one isn't read over and over either"
+        );
+    }
+
+    #[test]
+    fn a_change_from_outside_counts_the_next_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = file(&dir);
+        file.folder.create().unwrap();
+        let linear = SecretKey::LinearApiKey;
+        let write = |key: &str| {
+            let text = format!(r#"{{"linear-api-key":"{key}"}}"#);
+            std::fs::write(&file.path, text).unwrap();
+        };
+        assert_eq!(file.get(linear), None);
+        write("one");
+        assert_eq!(file.get(linear), Some(secret("one")));
+        write("three");
+        assert_eq!(file.get(linear), Some(secret("three")));
+
+        // Another file in its place, of the same size and with the same time of change.
+        let before = std::fs::metadata(&file.path).unwrap();
+        let other = dir.path().join("other.json");
+        std::fs::write(&other, r#"{"linear-api-key":"seven"}"#).unwrap();
+        let handle = std::fs::File::options().write(true).open(&other).unwrap();
+        handle.set_modified(before.modified().unwrap()).unwrap();
+        std::fs::rename(&other, &file.path).unwrap();
+        let after = std::fs::metadata(&file.path).unwrap();
+        assert_eq!(
+            (after.len(), after.modified().unwrap()),
+            (before.len(), before.modified().unwrap())
+        );
+        assert_eq!(file.get(linear), Some(secret("seven")));
+
+        std::fs::remove_file(&file.path).unwrap();
+        assert_eq!(file.get(linear), None);
+    }
+
+    #[test]
+    fn a_save_counts_at_once_and_keeps_what_was_added_by_hand() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = file(&dir);
+        let (linear, grafana) = (SecretKey::LinearApiKey, SecretKey::GrafanaToken);
+        file.set(linear, &secret("one")).unwrap();
+        assert_eq!(file.get(linear), Some(secret("one")));
+        std::fs::write(
+            &file.path,
+            r#"{"linear-api-key":"one","grafana-api-key":"g"}"#,
+        )
+        .unwrap();
+        file.set(linear, &secret("two")).unwrap();
+        assert_eq!(file.get(linear), Some(secret("two")));
+        assert_eq!(file.get(grafana), Some(secret("g")));
+        file.remove(linear).unwrap();
+        assert_eq!(file.get(linear), None);
+        assert_eq!(file.get(grafana), Some(secret("g")));
+    }
+
+    #[test]
+    fn a_file_that_became_unreadable_is_an_error_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = file(&dir);
+        let linear = SecretKey::LinearApiKey;
+        file.set(linear, &secret("one")).unwrap();
+        assert_eq!(file.get(linear), Some(secret("one")));
+        let rights = std::fs::Permissions::from_mode;
+        std::fs::set_permissions(&file.path, rights(0o000)).unwrap();
+        assert!(matches!(file.read(linear), Err(SecretError::Unreadable(_))));
+        std::fs::set_permissions(&file.path, rights(0o600)).unwrap();
+        assert_eq!(file.get(linear), Some(secret("one")));
     }
 
     // SecretFileTests

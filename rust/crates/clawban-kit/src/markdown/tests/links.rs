@@ -264,3 +264,18 @@ fn an_address_with_brackets_is_left_whole() {
     let text = "https://x.example/PLA-1868_(PLA-1900).";
     assert_eq!(link(text), text);
 }
+
+#[test]
+fn twenty_thousand_pull_requests_in_one_message_are_all_linked() {
+    let text = format!("PRs {}", "#26209, ".repeat(20_000));
+    let linked = web("#26209", 26209) + ", ";
+    assert!(link(&text) == format!("PRs {}", linked.repeat(20_000)));
+}
+
+#[test]
+fn two_hundred_thousand_marks_get_no_link() {
+    for mark in ["<", "<a:", "[", "&", "a"] {
+        let text = mark.repeat(200_000 / mark.len());
+        assert!(link(&text) == text, "{mark} is left as it is");
+    }
+}

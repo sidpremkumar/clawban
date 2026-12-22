@@ -340,7 +340,7 @@ fn content(
                 let on = taken.get(&id(pane)).map(String::as_str);
                 pane_row(theme, pane, on, current == Some(at))
             };
-            list::list(shown.iter().enumerate().map(row))
+            list::choices(shown.iter().enumerate().map(row))
         }
     }
 }
@@ -404,7 +404,7 @@ fn pane_row(theme: &Theme, pane: &Pane, on: Option<&str>, is_highlighted: bool) 
             panes(app).highlighted = Some(id(&pane_));
         }
     };
-    list::row_of(theme, row_key(&id(pane)), is_highlighted, parts)
+    list::choice_of(theme, row_key(&id(pane)), is_highlighted, parts)
         .label(label)
         .on_press(press)
 }

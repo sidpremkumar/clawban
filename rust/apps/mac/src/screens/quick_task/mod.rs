@@ -15,6 +15,7 @@ mod state;
 mod suggest;
 #[cfg(test)]
 mod tests;
+mod ticket;
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_kit::composer::{Composer, ComposerActions, ComposerKey};

@@ -60,6 +60,7 @@ impl<S: 'static> ChatCx<'_, S> {
         let mut spans = Vec::new();
         let mut helps = Vec::new();
         let mut known = Vec::new();
+        let (mut labels, mut bare) = (Vec::new(), Vec::new());
         for index in 0..inline.links.len() {
             let link = inline.links[index].clone();
             let pr = PullRequestUrl::parse(&link.url).and_then(|url| {
@@ -74,16 +75,18 @@ impl<S: 'static> ChatCx<'_, S> {
             // A bare number says little: the start of the title says more.
             let is_bare = is_bare_reference(&inline.text[link.range]);
             match title.filter(|_| is_bare) {
-                Some(title) => inline.relabel(index, &short_title(title)),
-                None if is_bare => {
-                    let range = &inline.links[index].range;
-                    let span = Span::new(range.start, range.end).mono().weight(MEDIUM);
-                    spans.push(span.size(style.size * 0.92));
-                }
+                Some(title) => labels.push((index, short_title(title))),
+                None if is_bare => bare.push(index),
                 None => {}
             }
             helps.push(Some(help(&url, mark.state.label(), title)));
             known.push((index, mark.state));
+        }
+        inline.relabel(&labels);
+        for index in bare {
+            let range = &inline.links[index].range;
+            let span = Span::new(range.start, range.end).mono().weight(MEDIUM);
+            spans.push(span.size(style.size * 0.92));
         }
         for (range, kind) in &inline.styles {
             let span = Span::new(range.start, range.end);

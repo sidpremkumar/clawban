@@ -51,6 +51,11 @@ fn a_similar_session() {
 }
 
 #[test]
+fn a_ticket_to_link() {
+    check("ticket", "quick_task/ticket");
+}
+
+#[test]
 fn attached_files() {
     check("files", "quick_task/files");
 }

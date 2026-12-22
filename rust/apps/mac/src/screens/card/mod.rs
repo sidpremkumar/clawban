@@ -42,6 +42,7 @@ use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
 pub const SCREEN: Screen = Screen {
+    init: pulls::init,
     has_draft: AppState::has_card_draft,
     scenes: scenes::ALL,
     poll: |app, now, tx| app.poll_card_text(now, tx),
