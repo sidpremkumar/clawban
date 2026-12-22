@@ -170,7 +170,7 @@ fn actions(subject: &Subject) -> ComposerActions<AppState> {
     .on_open_file(move |app: &mut AppState, at, tx| {
         let file = app.chats_mut().chat(&opens).files.get(at).cloned();
         if let Some(file) = file
-            && let Err(why) = tx.open_path(&file.path)
+            && let Err(why) = tx.open_path(&file)
         {
             app.warn(why.to_string(), tx);
         }
