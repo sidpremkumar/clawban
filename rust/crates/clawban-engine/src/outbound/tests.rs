@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::sync::Arc;
 
-use clawban_domain::agent_runtime::{SendRequest, SettleRequest, StartIn, StartRequest};
+use clawban_domain::agent_runtime::{SendRequest, StartIn, StartRequest};
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_integrations::linear::sync::Plan;
@@ -32,10 +32,6 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
     let board = rig.board(rig.project("Core"));
     let card = agent("th-1", AgentStatus::Completed);
     let captain = CoordinatorThread::new("captain", T0);
-    let settle = SettleRequest {
-        settled: true,
-        remove_worktree: true,
-    };
     let start = StartRequest {
         card: None,
         board: board.id,
@@ -62,7 +58,7 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
     vec![
         told(out.send(&card, &message("Go on"))),
         told(out.send_to_coordinator(&captain, &message("News"))),
-        told(out.settle(&card, settle)),
+        told(out.settle(&card, &Settle::to(true))),
         told(out.retire(&captain)),
         told(out.start(&start)),
         told(out.start_coordinator(&coordinator)),

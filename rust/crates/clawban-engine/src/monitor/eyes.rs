@@ -1,0 +1,67 @@
+//! What the monitor sees with: everything it reads from T3, Rex and GitHub. Reading changes nothing there, so it is
+//! done in a dry run too.
+
+use std::collections::{HashMap, HashSet};
+
+use clawban_domain::agent_runtime::RuntimeError;
+use clawban_domain::card::agent::CardAgent;
+use clawban_domain::ids::ThreadId;
+use clawban_domain::pr::{PrDetails, PullRequestRef};
+use clawban_integrations::github::cache::Refreshed;
+use clawban_integrations::t3::db::runs::RunSignature;
+
+use super::agent::Sighting;
+use crate::command::Visit;
+
+/// A look ended in a panic, which is a bug, but no reason to stop looking at the others.
+const LOOK_BROKE: &str = "Clawban couldn't read what the agent's app said.";
+
+/// Looks at each on a thread of its own, since most of a look is waiting. The answers come in the order of `agents`.
+pub(super) fn together(
+    agents: &[CardAgent],
+    look: impl Fn(&CardAgent) -> Result<Sighting, RuntimeError> + Sync,
+) -> Vec<Result<Sighting, RuntimeError>> {
+    let look = &look;
+    std::thread::scope(|scope| {
+        let looks = agents.iter().map(|agent| scope.spawn(move || look(agent)));
+        let looks: Vec<_> = looks.collect();
+        let broke = |_| Err(RuntimeError::Failed(LOOK_BROKE.to_owned()));
+        let looks = looks.into_iter();
+        looks
+            .map(|look| look.join().unwrap_or_else(broke))
+            .collect()
+    })
+}
+
+/// Every call blocks.
+pub trait Eyes: Send + Sync {
+    /// How an agent is doing.
+    fn look(&self, agent: &CardAgent) -> Result<Sighting, RuntimeError>;
+
+    /// How several agents are doing, in their order.
+    fn look_at(&self, agents: &[CardAgent]) -> Vec<Result<Sighting, RuntimeError>> {
+        together(agents, |agent| self.look(agent))
+    }
+
+    /// The latest run of each thread that has one: a cheap way to tell that something changed.
+    fn latest_runs(&self, threads: &[ThreadId]) -> HashMap<ThreadId, RunSignature>;
+
+    /// Those of `threads` that T3 shows as taken back out of settled.
+    fn unsettled(&self, threads: &[ThreadId]) -> HashSet<ThreadId>;
+
+    /// When threads last finished and were last looked at, for the ones where that is recent.
+    fn visits(&self) -> Vec<Visit>;
+
+    /// Clawban has what it takes to change threads in T3.
+    fn is_connected_to_t3(&self) -> bool;
+
+    /// Reads the pull requests whose time has come, or with `force` all of them.
+    fn refresh_pulls(&self, urls: &[String], working: &HashSet<String>, force: bool) -> Refreshed;
+
+    /// What GitHub last said about a pull request. Asks nobody.
+    fn pull(&self, url: &str) -> Option<PrDetails>;
+
+    /// The pull requests opened from branches of the repo in a folder, by branch.
+    fn find_pulls(&self, folder: &str, branches: &[String])
+    -> HashMap<String, Vec<PullRequestRef>>;
+}
