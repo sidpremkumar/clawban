@@ -1,3 +1,4 @@
+use clawban_integrations::rex::hooks::HookStatus;
 use clawban_integrations::rex::telemetry::HookState;
 use rune::Env;
 
@@ -69,6 +70,23 @@ fn the_samples_are_read_and_only_added_to() {
         }
         assert!(shown_as_it_was, "{cli:?}: the shipped app's entry");
     }
+}
+
+#[test]
+fn a_hook_that_is_not_told_where_to_write_shows_as_outdated() {
+    let rt = open!("rex/hooks-outdated");
+    assert!(rt.find("diff").is_some());
+    let plans = source::outdated_plans();
+    let statuses = plans.iter().map(|(_, plan)| plan.as_ref().unwrap().status);
+    assert!(statuses.eq([
+        HookStatus::Outdated,
+        HookStatus::NotInstalled,
+        HookStatus::NotInstalled
+    ]));
+    let lines = &plans[0].1.as_ref().unwrap().lines;
+    let removed = lines.iter().filter(|l| matches!(l, Line::Removed(_)));
+    let added = lines.iter().filter(|l| matches!(l, Line::Added(_)));
+    assert_eq!((removed.count(), added.count()), (4, 4));
 }
 
 #[test]

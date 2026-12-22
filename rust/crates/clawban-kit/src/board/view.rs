@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use rune::{Cx, DragAutoScroll, El, Key, KeyEvent, ScrollPos, Tx, el, row};
+use rune::{Cx, DragAutoScroll, El, Key, KeyEvent, ScrollPos, ScrollSnapType, Tx, el, row};
 
 use super::card_view::OnCard;
 use super::column::column;
@@ -16,10 +16,15 @@ use super::drag::DragState;
 use super::face::{CardFace, CardPress};
 use super::floating::{in_flight, in_hand};
 use super::frames::Scroll;
+use super::height::column_width;
 use super::metrics::COLUMN_GAP;
 use super::model::{BoardCard, BoardEvent, CardMove, ColumnLook, ColumnPress, Id};
 use super::state::{BOARD_SCROLL_KEY, BoardKey, BoardState};
 use crate::theme::Theme;
+use crate::tokens::Platform;
+
+/// Beside the first and the last column.
+const SIDE: f32 = 14.0;
 
 type OnMove<S> = Rc<dyn Fn(&mut S, &CardMove, &mut Tx)>;
 type OnEvent<S> = Rc<dyn Fn(&mut S, &BoardEvent, &mut Tx)>;
@@ -40,6 +45,12 @@ pub(super) struct Wiring<S: 'static> {
     pub looks: Rc<dyn Fn(&str) -> ColumnLook>,
     pub selected: Option<Id>,
     pub lively: bool,
+    /// Another width than the theme's, for every column.
+    column_width: Option<f32>,
+    /// Whether columns have their buttons. Cards can be pressed either way.
+    controls: bool,
+    /// What an empty column says.
+    pub empty: Rc<str>,
     pub theme: Rc<Theme>,
 }
 
@@ -53,6 +64,9 @@ impl<S: 'static> Clone for Wiring<S> {
             looks: self.looks.clone(),
             selected: self.selected.clone(),
             lively: self.lively,
+            column_width: self.column_width,
+            controls: self.controls,
+            empty: self.empty.clone(),
             theme: self.theme.clone(),
         }
     }
@@ -72,6 +86,16 @@ impl<S: 'static> Wiring<S> {
         if let Some(mv) = f(board, tx) {
             (self.on_move)(s, &mv, tx);
         }
+    }
+
+    pub fn column_width(&self) -> f32 {
+        self.column_width
+            .unwrap_or_else(|| column_width(self.theme.t))
+    }
+
+    /// Whether columns can be coloured, added to and collapsed: someone has to hear about it.
+    pub fn has_controls(&self) -> bool {
+        self.controls && self.on_event.is_some()
     }
 
     pub fn send(&self, s: &mut S, event: BoardEvent, tx: &mut Tx) {
@@ -135,6 +159,9 @@ impl<S: 'static> Board<S> {
                 looks: Rc::new(|_| ColumnLook::default()),
                 selected: None,
                 lively: false,
+                column_width: None,
+                controls: true,
+                empty: "No cards".into(),
                 theme: Rc::default(),
             },
         }
@@ -177,6 +204,25 @@ impl<S: 'static> Board<S> {
         self
     }
 
+    /// Makes every open column this wide instead of [`column_width`]: a share of the screen, on an iPhone. Work out the
+    /// cards' heights for a card [`CARD_INSET`](super::CARD_INSET) narrower on each side.
+    pub fn column_width(mut self, width: f32) -> Self {
+        self.wiring.column_width = Some(width);
+        self
+    }
+
+    /// `false` leaves out the columns' own buttons (colour, add, collapse, "Add card") and keeps the cards' presses.
+    pub fn column_controls(mut self, shown: bool) -> Self {
+        self.wiring.controls = shown;
+        self
+    }
+
+    /// What a column without cards says, instead of "No cards".
+    pub fn empty_text(mut self, text: impl Into<Rc<str>>) -> Self {
+        self.wiring.empty = text.into();
+        self
+    }
+
     /// Draws the board in this theme rather than the classic one.
     pub fn theme(mut self, theme: Rc<Theme>) -> Self {
         self.wiring.theme = theme;
@@ -189,7 +235,7 @@ impl<S: 'static> Board<S> {
             .columns()
             .iter()
             .map(|each| column(&wiring, state, each));
-        let strip = row()
+        let mut strip = row()
             .key(BOARD_SCROLL_KEY)
             .w_full()
             .h_full()
@@ -200,10 +246,16 @@ impl<S: 'static> Board<S> {
                 row()
                     .h_full()
                     .gap(COLUMN_GAP)
-                    .px(14.0)
+                    .px(SIDE)
                     .py(12.0)
                     .children(columns),
             );
+        // A finger's scroll comes to rest on a column, but not while a held card scrolls the board.
+        if wiring.theme.t.platform == Platform::IPhone && state.floating().is_none() {
+            strip = strip
+                .scroll_snap_type(ScrollSnapType::x_mandatory())
+                .scroll_padding(SIDE);
+        }
         let (keys, focus) = (wiring.clone(), wiring.clone());
         el().key("board")
             .role("group")

@@ -46,6 +46,8 @@ mod column_tests;
 #[cfg(test)]
 mod sortable_probe;
 #[cfg(test)]
+mod touch_tests;
+#[cfg(test)]
 mod view_tests;
 
 pub use card_view::CardView;
@@ -61,6 +63,7 @@ pub use health_pills::{
     PressureLevel, PressurePress, Recycling,
 };
 pub use height::{card_height, card_width, column_width};
+pub use metrics::CARD_INSET;
 pub use model::{
     BoardCard, BoardColumn, BoardEvent, CardMove, ColumnLook, ColumnPress, Id, Slot, apply_move,
 };
@@ -73,6 +76,7 @@ pub use view::Board;
 pub(crate) mod metrics {
     pub const COLUMN_WIDTH: f32 = 292.0;
     pub const COLUMN_GAP: f32 = 10.0;
+    /// Between a column's side and its cards.
     pub const CARD_INSET: f32 = 8.0;
     pub const CARD_WIDTH: f32 = COLUMN_WIDTH - 2.0 * CARD_INSET;
     pub const CARD_GAP: f32 = 8.0;

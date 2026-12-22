@@ -37,6 +37,12 @@ const SCENES: &[Scene] = &[
     ("rex/hooks", |w| {
         show(w, |pane| pane.picked = Some(Picked::Hooks(RexCli::Claude)))
     }),
+    ("rex/hooks-outdated", |w| {
+        show(w, |pane| {
+            pane.plans = source::outdated_plans();
+            pane.picked = Some(Picked::Hooks(RexCli::Claude));
+        });
+    }),
     ("rex/worktree", |w| {
         show(w, |pane| pane.picked = Some(Picked::Worktree(2)))
     }),

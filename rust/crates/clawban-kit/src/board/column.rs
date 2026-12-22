@@ -1,20 +1,22 @@
 //! One column: its header, its cards and what is under them.
 
-use rune::{Cursor, El, GrowthSpec, Phase, ScrollSpec, Transition, Tx, col, el, row};
+use rune::{
+    Cursor, Drag, El, GrowthSpec, Haptic, ImpactStrength, Phase, ScrollSnapAlign, ScrollSpec,
+    Transition, Tx, col, el, row,
+};
 
 use super::card_view::{CardView, landing_outline};
-use super::drag::DragState;
+use super::drag::{DragEvent, DragState};
 use super::editing::NEW_CARD_KEY;
 use super::flights::SPRINGY;
-use super::height::column_width;
 use super::metrics::{CARD_GAP, CARD_INSET, LIST_BOTTOM, LIST_TOP};
-use super::model::{BoardCard, BoardColumn, BoardEvent, ColumnLook, ColumnPress};
+use super::model::{BoardCard, BoardColumn, BoardEvent, ColumnLook, ColumnPress, Id};
 use super::stack::Stack;
 use super::state::{BoardKey, BoardState, list_key};
 use super::view::{Wiring, edge_scroll, scroll_handler};
 use crate::effects::done_spark;
 use crate::theme::Theme;
-use crate::tokens::{REGULAR, SEMIBOLD, TypeRole, radius};
+use crate::tokens::{Platform, REGULAR, SEMIBOLD, TypeRole, radius};
 use crate::ui::icons::{self, glyph};
 use crate::ui::{Button, Field, name_field};
 
@@ -55,7 +57,7 @@ pub(super) fn column<S: 'static>(
         .w(if collapsed {
             STRIP
         } else {
-            column_width(theme.t)
+            wiring.column_width()
         })
         .shrink_by(0.0)
         .h_full()
@@ -71,6 +73,9 @@ pub(super) fn column<S: 'static>(
             .child(header(wiring, state, column, look))
             .child(list(wiring, state, column, look, gap))
     };
+    if theme.t.platform == Platform::IPhone {
+        shell = shell.scroll_snap_align_xy(ScrollSnapAlign::Start, ScrollSnapAlign::None);
+    }
     if let Some(probe) = state.frames.probe(&column.id) {
         shell = shell.drawn_rect_into(&probe.column);
     }
@@ -96,7 +101,7 @@ fn header<S: 'static>(
     let theme = &*wiring.theme;
     let p = &theme.p;
     let dot = dot(theme, state, column, look);
-    let block = if wiring.on_event.is_some() {
+    let block = if wiring.has_controls() {
         let label = format!("Change {} color", column.title);
         let button = el()
             .key(format!("{}-color", column.id))
@@ -141,7 +146,7 @@ fn header<S: 'static>(
     let tool = |icon, help: &str, part: &str| {
         Button::icon(icon, help).key(format!("{}-{part}", column.id))
     };
-    let tools = wiring.on_event.as_ref().map(|_| {
+    let tools = wiring.has_controls().then(|| {
         let (rename, id) = (wiring.clone(), column.id.clone());
         let pencil = (look.renames && editing.is_none()).then(|| {
             let button = tool(&icons::PENCIL, "Rename column", "rename");
@@ -233,7 +238,7 @@ fn list<S: 'static>(
     gap: Option<usize>,
 ) -> El {
     let theme = &wiring.theme;
-    let width = column_width(theme.t) - 2.0 * CARD_INSET;
+    let width = wiring.column_width() - 2.0 * CARD_INSET;
     let stack = state.stack(&column.id).cloned().unwrap_or_default();
     let hole = state.hole(&column.id);
     // A settling card is back in the column; its outline shows where, but nothing has to make room.
@@ -340,12 +345,11 @@ fn list<S: 'static>(
                 .children(outline)
                 .child(rows),
         )
-        .children(empty.then(|| no_cards(theme)))
+        .children(empty.then(|| no_cards(theme, &wiring.empty)))
         .children(
             wiring
-                .on_event
-                .as_ref()
-                .map(|_| foot(wiring, state, column, look)),
+                .has_controls()
+                .then(|| foot(wiring, state, column, look)),
         );
     let mut list = col()
         .key(list_key(&column.id))
@@ -366,7 +370,7 @@ fn list<S: 'static>(
     list
 }
 
-fn no_cards(theme: &Theme) -> El {
+fn no_cards(theme: &Theme, text: &str) -> El {
     let p = &theme.p;
     let hint = row()
         .w_full()
@@ -375,7 +379,7 @@ fn no_cards(theme: &Theme) -> El {
         .radius(radius::LG)
         .border(1.0, p.hairline.color())
         .border_dash(4.0, 4.0)
-        .child(theme.text("No cards", TypeRole::Meta, p.text_faint));
+        .child(theme.text(text, TypeRole::Meta, p.text_faint));
     col().w_full().pb(CARD_GAP).child(hint)
 }
 
@@ -482,6 +486,43 @@ fn title_editor<S: 'static>(
     )
 }
 
+/// Drags the card and opens it. A mouse picks it up as soon as it moves; a finger that moves scrolls, so on an iPhone
+/// (`touch`) the card has to be held first.
+fn held_by_hand<S: 'static>(face: El, wiring: &Wiring<S>, card: &Id, touch: bool) -> El {
+    let (drag, id) = (wiring.clone(), card.clone());
+    let dragged = move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+        let mut clicked = false;
+        drag.run(s, tx, |board, tx| match d.phase {
+            Phase::Down => {
+                board.pointer_down(&id, d.window_point(), [d.x, d.y], tx);
+                if touch && matches!(board.drag(), DragState::Pressed(_)) {
+                    // It has been held already: it comes up now, not once the finger moves.
+                    board.dispatch(DragEvent::Start, tx);
+                    tx.haptic(Haptic::Impact(ImpactStrength::Medium));
+                }
+                None
+            }
+            Phase::Move => {
+                board.pointer_moved(d.window_point(), tx);
+                None
+            }
+            Phase::Up => {
+                clicked = !d.cancelled() && matches!(board.drag(), DragState::Pressed(_));
+                board.pointer_up(d.cancelled(), tx)
+            }
+        });
+        if clicked {
+            drag.open(s, &id, tx);
+        }
+    };
+    if !touch {
+        return face.on_drag(dragged);
+    }
+    let (open, id) = (wiring.clone(), card.clone());
+    face.on_long_press_drag(dragged)
+        .on_press(move |s: &mut S, tx: &mut Tx| open.open(s, &id, tx))
+}
+
 /// The card's row: what drags it, and what a screen reader hears and does.
 fn card<S: 'static>(face: El, wiring: &Wiring<S>, column: &BoardColumn, index: usize) -> El {
     let card = &column.cards[index];
@@ -491,39 +532,23 @@ fn card<S: 'static>(face: El, wiring: &Wiring<S>, column: &BoardColumn, index: u
             wiring.run(s, tx, |board, tx| board.nudge(&card, key, tx));
         })
     };
-    let (drag, id) = (wiring.clone(), card.id.clone());
     let spoken = wiring.face(card).spoken();
     let label = if spoken.is_empty() {
         format!("{}, {}", card.title, column.title)
     } else {
         format!("{}, {}, {spoken}", card.title, column.title)
     };
-    let face = face
-        .key(&*card.id)
-        .on_drag(move |s: &mut S, d, tx| {
-            let mut clicked = false;
-            drag.run(s, tx, |board, tx| match d.phase {
-                Phase::Down => {
-                    board.pointer_down(&id, d.window_point(), [d.x, d.y], tx);
-                    None
-                }
-                Phase::Move => {
-                    board.pointer_moved(d.window_point(), tx);
-                    None
-                }
-                Phase::Up => {
-                    clicked = !d.cancelled() && matches!(board.drag(), DragState::Pressed(_));
-                    board.pointer_up(d.cancelled(), tx)
-                }
-            });
-            if clicked {
-                drag.open(s, &id, tx);
-            }
-        })
+    let touch = wiring.theme.t.platform == Platform::IPhone;
+    let pick_up = if touch {
+        "Touch and hold to pick up"
+    } else {
+        "Press Space to pick up"
+    };
+    let face = held_by_hand(face.key(&*card.id), wiring, &card.id, touch)
         .role("listitem")
         .role_description("card")
         .label(label)
-        .description("Press Space to pick up")
+        .description(pick_up)
         .position_in_set(index + 1, column.cards.len())
         .transition(Transition::none());
     let face = action(face, "up", "Move up", BoardKey::Up);

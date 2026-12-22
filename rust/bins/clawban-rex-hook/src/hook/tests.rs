@@ -217,6 +217,22 @@ fn without_a_state_folder_it_writes_nothing_under_the_home_folder() {
 }
 
 #[test]
+fn a_relative_or_empty_state_folder_writes_nothing_where_the_agent_works() {
+    let home = folder("relative");
+    let repo = home.join("repo");
+    fs::create_dir_all(repo.join("rel/x")).unwrap();
+    fs::write(repo.join("README.md"), "the user's").unwrap();
+    let before = tree(&home);
+    // The whole test process moves there. No other test here uses a relative path.
+    std::env::set_current_dir(&repo).unwrap();
+    for state in ["rel/x", "rel/new", "./rel/x", ".", "..", "../x", "", " "] {
+        run_at_home(&home, &["--state-dir", state]);
+        run_at_home(&home, &[&format!("--state-dir={state}")]);
+        assert_eq!(tree(&home), before, "{state:?}");
+    }
+}
+
+#[test]
 fn the_shipped_apps_state_folder_is_left_as_it_was() {
     let home = folder("shipped");
     let shipped = home.join("Library/Application Support/Clawban/rex-state");

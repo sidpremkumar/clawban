@@ -12,7 +12,7 @@ use clawban_domain::ids::{CanvasId, ThreadId, TranscriptItemId};
 use serde_json::Value;
 
 use super::db::turn_items::{TurnItem, TurnItemReader};
-use super::db::{Database, DbError};
+use super::db::{ChangeStamp, Database, DbError, Reading};
 use super::json::{self, Document, Object};
 use super::legacy;
 use super::requests::{Form, PendingRequest, Questions, request_kind};
@@ -457,6 +457,8 @@ pub fn inline_canvases(items: &[ThreadItem]) -> HashMap<TranscriptItemId, Canvas
 pub struct TranscriptReader {
     rows: TurnItemReader,
     thread: ThreadId,
+    /// The database and the latest run at the last [`Self::read_changes`].
+    last: Option<(ChangeStamp, Option<AgentStatus>)>,
 }
 
 /// What changed in a thread since the last read.
@@ -474,19 +476,49 @@ impl TranscriptReader {
         Self {
             rows: TurnItemReader::new(thread.clone(), super::db::turn_items::FIRST_READ),
             thread,
+            last: None,
         }
     }
 
     /// `attachments` is [`super::paths::T3Paths::attachments`].
     pub fn read(&mut self, database: &Database, attachments: &Path) -> Result<Batch, DbError> {
+        Ok(Batch {
+            items: self.items(database, attachments)?,
+            latest_run: database.latest_run_status(&self.thread)?,
+        })
+    }
+
+    /// Like [`Self::read`], but says so when neither the items nor the latest run changed. While T3 has written
+    /// nothing at all, that takes one small query and reads no row of the thread. The first one is always `Changed`.
+    pub fn read_changes(
+        &mut self,
+        database: &Database,
+        attachments: &Path,
+    ) -> Result<Reading<Batch>, DbError> {
+        let stamp = database.change_stamp()?;
+        if self.last.is_some_and(|(last, _)| last == stamp) {
+            return Ok(Reading::Unchanged);
+        }
+        // The items last: the reader has moved past them then, so nothing after it may fail.
+        let latest_run = database.latest_run_status(&self.thread)?;
+        let items = self.items(database, attachments)?;
+        let last = self.last.replace((stamp, latest_run));
+        if items.is_empty() && last.is_some_and(|(_, run)| run == latest_run) {
+            return Ok(Reading::Unchanged);
+        }
+        Ok(Reading::Changed(Batch { items, latest_run }))
+    }
+
+    fn items(
+        &mut self,
+        database: &Database,
+        attachments: &Path,
+    ) -> Result<Vec<ThreadItem>, DbError> {
         let rows = self.rows.read(database)?;
         let items = rows
             .iter()
             .filter_map(|row| ThreadItem::read(row, attachments));
-        Ok(Batch {
-            items: items.collect(),
-            latest_run: database.latest_run_status(&self.thread)?,
-        })
+        Ok(items.collect())
     }
 }
 

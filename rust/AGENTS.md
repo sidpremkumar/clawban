@@ -102,7 +102,9 @@ Dev builds use `~/Library/Application Support/Clawban-RuneDev`, or `$CLAWBAN_HOM
 `~/Library/Application Support/Clawban` or to the preferences domain `com.sidpremkumar.clawban`: those are the user's
 real boards. Reading them for an import is fine; open them read-only.
 
-`clawban-rex-hook` has no default folder: without `--state-dir` it writes nothing. `HookInstaller` always passes one, and
+Logs go in the data folder too, under `logs/`: `~/Library/Logs/Clawban` is the shipped app's.
+
+`clawban-rex-hook` has no default folder: without an absolute `--state-dir` it writes nothing. `HookInstaller` always passes one, and
 changes only the entries that run its own `program`; those of the shipped app, or of any other copy, stay as they are.
 
 ## The Workbench

@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::t3::db::sample::{Layout, SampleHome};
+use crate::t3::db::take_queries;
 use crate::t3::db::turn_items::TurnItem;
 use crate::t3::fixture::{TestClock, TestHome, TestItem, id};
 
@@ -479,6 +480,68 @@ fn a_reader_gets_only_what_changed() {
         "2026-12-07T10:00:02.000Z",
     );
     assert_eq!(texts(&read()), ["one, changed"]);
+}
+
+#[test]
+fn a_reader_says_when_nothing_changed() {
+    let home = TestHome::new();
+    home.run("t", 1, "running", json!({}));
+    let say = |thread: &str, name: &str, ordinal| {
+        let item = TestItem {
+            id: name,
+            ordinal,
+            kind: "assistant_message",
+            status: "completed",
+            at: "2026-12-07T10:00:00.000Z",
+            payload: json!({"text": name}),
+        };
+        home.item(thread, item);
+    };
+    say("t", "a", 1);
+    let database = home.database();
+    let mut reader = TranscriptReader::new(id("t"));
+    let mut read = || {
+        let read = reader.read_changes(&database, Path::new(ATTACHMENTS));
+        match read.unwrap() {
+            Reading::Unchanged => None,
+            Reading::Changed(batch) => {
+                let texts = batch.items.iter().map(|i| message(i).0.to_owned());
+                Some((texts.collect::<Vec<_>>(), batch.latest_run))
+            }
+        }
+    };
+    let running = Some(AgentStatus::Running);
+    assert_eq!(read(), Some((vec!["a".to_owned()], running)));
+    take_queries();
+    assert_eq!((read(), read()), (None, None));
+    assert_eq!(
+        take_queries().len(),
+        2,
+        "one stamp each, and no row of T3's"
+    );
+
+    say("t", "b", 2);
+    assert_eq!(read(), Some((vec!["b".to_owned()], running)));
+    say("other", "c", 1);
+    assert_eq!(read(), None, "another thread's");
+    let runs = "orchestration_v2_projection_runs";
+    home.update(runs, ("thread_id", "t"), "status", "completed");
+    assert_eq!(read(), Some((vec![], Some(AgentStatus::Completed))));
+    assert_eq!(read(), None);
+}
+
+#[test]
+fn the_first_read_of_an_empty_thread_is_a_change() {
+    let home = TestHome::new();
+    let database = home.database();
+    let mut reader = TranscriptReader::new(id("t"));
+    let mut read = || reader.read_changes(&database, Path::new(ATTACHMENTS));
+    let empty = Batch {
+        items: vec![],
+        latest_run: None,
+    };
+    assert_eq!(read(), Ok(Reading::Changed(empty)));
+    assert_eq!(read(), Ok(Reading::Unchanged));
 }
 
 #[test]

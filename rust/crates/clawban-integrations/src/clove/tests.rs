@@ -1,3 +1,7 @@
+use std::cell::RefCell;
+use std::ffi::OsString;
+use std::os::unix::fs::{PermissionsExt, symlink};
+
 use super::*;
 
 const T3CODE_FILE: &str = r#"{
@@ -112,7 +116,6 @@ fn other_layouts_and_broken_files_are_refused() {
 
 #[test]
 fn switching_writes_and_removes_the_file() {
-    use std::os::unix::fs::PermissionsExt;
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
     let file = root.join(PROJECT_FILE);
@@ -140,6 +143,72 @@ fn switching_writes_and_removes_the_file() {
         unreadable,
         "it is never written over"
     );
+}
+
+/// A repo whose t3.json holds "old".
+fn repo() -> (tempfile::TempDir, PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join(PROJECT_FILE);
+    fs::write(&file, "old").unwrap();
+    (folder, file)
+}
+
+fn names(folder: &Path) -> Vec<OsString> {
+    let entries = fs::read_dir(folder).unwrap();
+    entries.map(|e| e.unwrap().file_name()).collect()
+}
+
+#[test]
+fn the_file_is_synced_before_the_rename_and_its_folder_after() {
+    let (folder, file) = repo();
+    // Through a link, it's the folder of the file itself that counts.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let link = elsewhere.path().join(PROJECT_FILE);
+    symlink(&file, &link).unwrap();
+    for (path, before, after) in [(&file, "old", "newer"), (&link, "newer", "newest")] {
+        let synced = RefCell::new(Vec::new());
+        write(path, after, |opened| {
+            let about = opened.metadata()?;
+            let size = about.is_file().then_some(about.len());
+            synced.borrow_mut().push((size, fs::read_to_string(&file)?));
+            if about.is_dir() {
+                use std::os::unix::fs::MetadataExt;
+                assert_eq!(about.ino(), fs::metadata(folder.path())?.ino());
+            }
+            opened.sync_all()
+        })
+        .unwrap();
+        let size = after.len() as u64;
+        assert_eq!(
+            synced.into_inner(),
+            [(Some(size), before.to_owned()), (None, after.to_owned())]
+        );
+    }
+    assert!(link.is_symlink());
+    assert_eq!(names(folder.path()), [PROJECT_FILE]);
+}
+
+#[test]
+fn a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else() {
+    let (folder, file) = repo();
+    let refused = write(&file, "newer", |_| Err(io::ErrorKind::StorageFull.into()));
+    assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::StorageFull);
+    assert_eq!(fs::read(&file).unwrap(), b"old");
+    assert_eq!(names(folder.path()), [PROJECT_FILE]);
+}
+
+#[test]
+fn a_folder_that_cannot_be_synced_is_no_failed_change() {
+    let (folder, file) = repo();
+    write(&file, "newer", |opened| {
+        if opened.metadata()?.is_dir() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        opened.sync_all()
+    })
+    .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"newer");
+    assert_eq!(names(folder.path()), [PROJECT_FILE]);
 }
 
 #[test]

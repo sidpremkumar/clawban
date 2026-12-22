@@ -16,8 +16,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
 
-# Paths the iOS app is built from. Extended regex, matched per file. Add shared code here if the app grows some.
-IOS_APP='^Sources/ClawbanIOS/|^project\.yml$'
+# Paths the iOS app is built from. Extended regex, matched per file.
+IOS_APP='^rust/(apps/ios|crates)/|^rust/(Cargo\.(toml|lock)|rust-toolchain\.toml)$|^rust/scripts/build-ios-xcframework\.sh$|^Sources/ClawbanIOS/|^project\.yml$'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 
