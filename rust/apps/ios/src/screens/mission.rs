@@ -33,18 +33,25 @@ pub fn plan(ui: &Ui<'_>, mission: &Mission) -> El {
     };
     let goal = ui.dim(&mission.goal);
     let goal = if open { goal } else { goal.max_lines(1) };
+    // Together, so they go to the next line together.
+    let more_or_less = row()
+        .shrink_by(0.0)
+        .center_y()
+        .gap(6.0)
+        .child(ui.strong_small(more, ACCENT_TEXT))
+        .child(glyph(&ui.theme, chevron, TypeRole::Meta, ACCENT_TEXT));
     let summary = col()
         .w_full()
         .gap(8.0)
         .child(
             row()
                 .w_full()
+                .flex_wrap()
                 .center_y()
                 .gap(6.0)
                 .child(phase(ui, mission, &cards))
                 .child(el().grow(1.0))
-                .child(ui.strong_small(more, ACCENT_TEXT))
-                .child(glyph(&ui.theme, chevron, TypeRole::Meta, ACCENT_TEXT)),
+                .child(more_or_less),
         )
         .child(goal)
         .children((!cards.is_empty()).then(|| stage_bar(ui, &cards)));
@@ -82,7 +89,12 @@ pub fn plan(ui: &Ui<'_>, mission: &Mission) -> El {
                 TypeRole::Meta,
                 p.text_faint,
             ))
-            .child(ui.small(autonomy_label(mission.autonomy), p.text_faint));
+            .child(
+                ui.small(autonomy_label(mission.autonomy), p.text_faint)
+                    .shrink()
+                    .min_w(0.0)
+                    .wrap(),
+            );
         col()
             .w_full()
             .gap(10.0)
@@ -135,9 +147,11 @@ fn steps(ui: &Ui<'_>, current: MissionPhase) -> El {
             None => ui.theme.t.font(TypeRole::Meta),
         };
         let line = (i > 0).then(|| {
-            el().w(12.0)
+            // It takes what is left, so the steps go to a second line only when they don't fit without it.
+            el().w(0.0)
+                .grow(1.0)
+                .max_w(12.0)
                 .h(1.0)
-                .shrink_by(1.0)
                 .fill(p.hairline.color())
                 .a11y_hidden()
         });
@@ -153,6 +167,7 @@ fn steps(ui: &Ui<'_>, current: MissionPhase) -> El {
         .role("group")
         .label(format!("At {}", phase_label(current)))
         .w_full()
+        .flex_wrap()
         .center_y()
         .gap(6.0)
         .children(parts)
@@ -211,7 +226,7 @@ fn stage(ui: &Ui<'_>, number: usize, card: &WorkItem) -> El {
                 .min_w(0.0)
                 .gap(2.0)
                 .child(ui.theme.strong(&*title, TypeRole::Body, ink).wrap())
-                .child(state),
+                .child(state.wrap()),
         )
         .child(ui.chevron());
     let id = card.id.clone();

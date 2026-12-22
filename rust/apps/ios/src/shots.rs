@@ -34,6 +34,9 @@ type Scene = (&'static str, fn(&mut App));
 /// The screens the goldens are of.
 pub const SCENES: &[Scene] = &[
     ("home", |_| {}),
+    ("home-empty", |app| {
+        open(app, Some("mate"), Some("personal"))
+    }),
     ("mission", |app| {
         open(app, Some("mission:review-gate"), None);
         app.plan_open = true;
@@ -72,6 +75,10 @@ pub const SCENES: &[Scene] = &[
         }
     }),
     ("switcher", |app| open(app, Some("switcher"), None)),
+    ("switcher-none", |app| {
+        open(app, Some("switcher"), None);
+        app.drafts.search = rune::TextEdit::new("zzz");
+    }),
     ("settings", |app| open(app, Some("settings"), None)),
     ("rail", |app| app.insets = Some(RAIL)),
     ("rail-card", |app| {

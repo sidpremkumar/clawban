@@ -34,6 +34,8 @@ const GUTTER: f32 = 20.0;
 /// An inset at least this wide on the right is a column for the clock, not a landscape phone's notch: the rail goes
 /// there.
 const RAIL: f32 = 64.0;
+/// With less than this over the keyboard, as in landscape, a chat has it to itself.
+const CRAMPED: f32 = 300.0;
 
 /// What every part of a screen is drawn with.
 pub struct Ui<'a> {
@@ -45,6 +47,8 @@ pub struct Ui<'a> {
     height: f32,
     /// The rail is there, so the screen leaves getting around to it.
     rail: bool,
+    /// The keyboard leaves too little for more than a chat and what is being typed.
+    cramped: bool,
 }
 
 pub fn root(app: &App, cx: &mut Cx<App>) -> El {
@@ -54,12 +58,15 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
     let [top, right, bottom, left] = app.insets.unwrap_or_else(|| cx.safe_area());
     let rail = right >= RAIL;
     let width = window - left - right;
+    let keyboard = cx.keyboard_inset();
+    let cramped = keyboard > 0.0 && height - top - keyboard < theme.t.scaled(CRAMPED);
     let ui = Ui {
         app,
         theme: theme.clone(),
         width,
         height,
         rail,
+        cramped,
     };
     let screen = if app.nav.canvas {
         canvas::cover(&ui)
@@ -84,7 +91,7 @@ pub fn root(app: &App, cx: &mut Cx<App>) -> El {
             row()
                 .w_full()
                 .h_full()
-                .pb(bottom.max(cx.keyboard_inset()))
+                .pb(bottom.max(keyboard))
                 .child(el().w(left).shrink_by(0.0))
                 .child(main)
                 .children(side),

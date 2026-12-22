@@ -92,6 +92,78 @@ fn text_follows_dynamic_type() {
     assert!(after > before, "a larger header moves what is under it");
 }
 
+/// The app at a text size, with where an element is: x, y, width and height.
+fn scaled(size: (f32, f32), scale: f32, pose: impl Fn(&mut App)) -> Runtime<App> {
+    let mut rt = posed(size, pose);
+    rt.set_system_text_scale(scale);
+    settle(&mut rt);
+    rt
+}
+
+fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+    let mut found = rt.elements().into_iter();
+    let element = found.find(|e| e.key.as_deref() == Some(key));
+    element.unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+const NARROW: (f32, f32) = (375.0, 667.0);
+
+/// On the narrowest phone, at the largest text.
+#[test]
+fn nothing_is_cut_off_at_the_largest_text() {
+    let rt = scaled(NARROW, 3.0, App::open_switcher);
+    let name = rect(&rt, "board-name-clawban");
+    assert!(name[2] > 200.0, "the name has {} points", name[2]);
+    let rt = scaled(NARROW, 3.0, |app| app.open_card("CLW-212"));
+    for key in ["pr-lines-170", "card-mission-stage"] {
+        let [x, _, width, _] = rect(&rt, key);
+        assert!(x + width <= NARROW.0, "{key} ends at {}", x + width);
+    }
+}
+
+#[test]
+fn two_buttons_go_one_under_the_other_where_they_dont_fit() {
+    let stacked = |size, scale| {
+        let rt = scaled(size, scale, |_| {});
+        let approve = rect(&rt, "chat-4-waiting-CLW-208-approve");
+        let look = rect(&rt, "chat-4-waiting-CLW-208-look");
+        look[1] >= approve[1] + approve[3]
+    };
+    assert!(!stacked(NARROW, 1.0));
+    assert!(stacked(NARROW, 3.0));
+    // Beside the canvas, the chat has 290 of these 600 points.
+    let two_panes = (600.0, 852.0);
+    assert!(!stacked(two_panes, 1.0));
+    assert!(stacked(two_panes, 1.1));
+}
+
+#[test]
+fn an_unfolded_plan_stays_inside_its_pane_at_every_text_size() {
+    for (size, pane) in [(NARROW, 375.0), ((600.0, 852.0), 290.0)] {
+        for scale in [1.0, 1.1, 1.3, 1.8, 3.0] {
+            let rt = scaled(size, scale, |app| {
+                app.open_thread(Thread::Mission("review-gate".into()));
+                app.plan_open = true;
+            });
+            let plan = "plan-review-gate";
+            let words: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.path.contains(plan) && e.text.is_some())
+                .collect();
+            assert!(words.len() > 10, "only {} texts in the plan", words.len());
+            for e in words {
+                let end = e.rect[0] + e.rect[2];
+                let text = e.text.unwrap_or_default();
+                assert!(
+                    end <= pane - 16.0 + 0.5,
+                    "{text:?} ends at {end} of {pane}, at {scale}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_message_is_typed_over_the_keyboard_and_sent() {
     let mut rt = phone();
@@ -113,6 +185,39 @@ fn a_message_is_typed_over_the_keyboard_and_sent() {
     settle(&mut rt);
     settle(&mut rt);
     assert_eq!(rt.state.store.messages(&chat).len(), sent + 1);
+}
+
+#[test]
+fn in_landscape_the_keyboard_covers_nothing_of_what_you_type() {
+    const LOW: f32 = 207.0;
+    let size = (874.0, 402.0);
+    let mut rt = posed(size, |app| {
+        app.open_thread(Thread::Mission("review-gate".into()));
+    });
+    rt.set_safe_area([0.0, 62.0, 20.0, 62.0]);
+    settle(&mut rt);
+    assert!(rt.find("switch-board").is_some());
+    tap(&mut rt, "captain-composer");
+    rt.set_keyboard_inset(LOW);
+    settle(&mut rt);
+    let (_, middle) = rt.find("captain-composer").expect("the field");
+    assert!(middle + 22.0 <= size.1 - LOW, "the field is at {middle}");
+    rt.key(KeyEvent::from(Key::Text("Ship it".into())));
+    settle(&mut rt);
+    assert_eq!(rt.state.drafts.captain.text, "Ship it");
+    rt.set_keyboard_inset(0.0);
+    settle(&mut rt);
+    assert!(rt.find("switch-board").is_some(), "the header is back");
+}
+
+#[test]
+fn a_board_nobody_has_written_on_says_so_until_you_write() {
+    let mut rt = posed(SIZE, |app| app.switch_board("rex"));
+    assert!(shows(&rt, "No messages yet"));
+    type_into(&mut rt, "captain-composer", "Where are we?");
+    tap(&mut rt, "captain-composer-send");
+    assert!(shows(&rt, "Where are we?"));
+    assert!(!shows(&rt, "No messages yet"));
 }
 
 #[test]
@@ -184,6 +289,15 @@ fn a_board_is_found_by_name_and_picked() {
 }
 
 #[test]
+fn a_search_that_finds_no_board_says_so() {
+    let mut rt = phone();
+    tap(&mut rt, "switch-board");
+    assert!(!shows(&rt, "No boards found"));
+    type_into(&mut rt, "board-search", "zzz");
+    assert!(shows(&rt, "No boards found"));
+}
+
+#[test]
 fn a_failed_canvas_says_so_and_can_be_tried_again() {
     let rt = posed(SIZE, |app| {
         let host = |_: &rune::NativeView, _: &str, _| Err("There is no web view.".to_owned());
@@ -247,6 +361,7 @@ const WIDE: (u32, u32) = (600, 852);
 #[test]
 fn the_captain_matches_its_goldens() {
     check("home", "home", PHONE);
+    check("home-empty", "home-empty", PHONE);
     check("home-wide", "home", WIDE);
     check("home-landscape", "home", (956, 440));
     check("mission", "mission", PHONE);
@@ -288,6 +403,7 @@ fn the_canvas_matches_its_goldens() {
 #[test]
 fn the_sheets_match_their_goldens() {
     check("switcher", "switcher", PHONE);
+    check("switcher-none", "switcher-none", PHONE);
     check("switcher-wide", "switcher", WIDE);
     check("settings", "settings", PHONE);
     check("settings-wide", "settings", WIDE);

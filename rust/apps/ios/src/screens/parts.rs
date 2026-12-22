@@ -12,10 +12,17 @@ use crate::state::model::PullRequest;
 
 /// Beside everything on a screen.
 pub const SIDE: f32 = 16.0;
+/// In less room than this, counted at actual text size, what stands side by side goes one under the other.
+const NARROW: f32 = 290.0;
 /// The least a finger needs.
 pub const TOUCH: f32 = 44.0;
 
 impl Ui<'_> {
+    /// There is too little room for two things side by side: the text is large, or the screen is one of two panes.
+    pub fn narrow(&self) -> bool {
+        self.width / self.theme.t.zoom.get() < NARROW
+    }
+
     /// The name of a board or a card, where it is what the screen is about.
     pub fn headline(&self, text: &str) -> El {
         let style = self.theme.t.sized(22.0, BOLD);
@@ -162,6 +169,8 @@ impl Ui<'_> {
         let number = format!("#{}", pr.number);
         let lines = format!("+{} −{}", pr.additions, pr.deletions);
         row()
+            .w_full()
+            .flex_wrap()
             .role("group")
             .label(format!(
                 "Pull request {}, {checks}, {} added, {} removed",
@@ -177,7 +186,11 @@ impl Ui<'_> {
             .child(mark(icon, tint))
             .child(self.small(checks, p.text_dim))
             .child(self.small("·", p.text_dim))
-            .child(self.theme.text(lines, TypeRole::Mono, p.text_dim))
+            .child(
+                self.theme
+                    .text(lines, TypeRole::Mono, p.text_dim)
+                    .key(format!("pr-lines-{}", pr.number)),
+            )
     }
 
     /// A chip in a colour, with its words in another when that one is hard to read.

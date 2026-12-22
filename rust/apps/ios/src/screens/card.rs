@@ -99,6 +99,7 @@ fn about(ui: &Ui<'_>, item: &WorkItem) -> El {
         let stage = stage.map(|at| format!("· stage {} of {}", at + 1, mission.cards.len()));
         let stage = stage.unwrap_or_default();
         let face = row()
+            .flex_wrap()
             .min_h(TOUCH)
             .center_y()
             .gap(5.0)
@@ -109,7 +110,7 @@ fn about(ui: &Ui<'_>, item: &WorkItem) -> El {
                 WORKING_TEXT,
             ))
             .child(ui.strong_small(&mission.title, WORKING_TEXT))
-            .child(ui.small(&stage, WORKING_TEXT));
+            .child(ui.small(&stage, WORKING_TEXT).key("card-mission-stage"));
         let thread = Thread::Mission(mission.id.clone());
         let label = format!("Mission {} {stage}", mission.title);
         ui.tap(face, "card-mission", label, move |app, _| {
