@@ -124,7 +124,7 @@ fn sort<'a>(
             continue;
         }
         if let Some(agent) = &card.agent {
-            if agent.needs_input() {
+            if agent.awaits_user() {
                 out.waiting.push(card);
             } else if agent.status.is_active() || agent.is_waiting_on_work() {
                 // One that is held for its pull request or a background task is still on the job.

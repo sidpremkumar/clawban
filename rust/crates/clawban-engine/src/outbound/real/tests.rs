@@ -17,14 +17,14 @@ use clawban_integrations::t3::models::{ModelSelection, OptionSelection, OptionVa
 use clawban_integrations::t3::requests::{
     Approval, ApprovalOption, Form, Question, Questions, RequestKind, SecretPrompt,
 };
-use clawban_integrations::t3::server::TokenStore;
+use clawban_integrations::t3::server::{ServerError, TokenStore};
 use clawban_integrations::t3::ws::fake::{FakeServer, TOKEN};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::*;
 use crate::outbound::live::{Origin, Permit};
-use crate::outbound::{Answer, Outbound};
+use crate::outbound::{Answer, Asker, Outbound, OutboundError};
 use crate::ports::fakes::Fakes;
 use crate::testing::T0;
 
@@ -115,7 +115,7 @@ impl Desk {
 
     /// Does it, and returns what T3 heard: the payload of each call, without the ids Clawban makes up.
     fn hears(self, act: &ThreadAct) -> Vec<Value> {
-        let done = self.out.change_thread(&"t".into(), act);
+        let done = self.out.change_thread(&"t".into(), act, Asker::User);
         assert_eq!(done, Ok(Answer::Done(())));
         self.heard()
     }
@@ -332,6 +332,25 @@ fn clawban_connects_to_t3_before_its_first_act() {
     let cli = desk.cli.clone();
     assert_eq!(kinds(&desk.hears(&ThreadAct::Stop)), ["run.interrupt"]);
     assert_eq!(cli.calls().len(), 1, "it asked for a token");
+}
+
+#[test]
+fn an_agent_cant_have_clawban_connect_to_t3() {
+    let not_connected = || {
+        Err(OutboundError::Failed(ThreadError::T3(
+            ServerError::NotConnected,
+        )))
+    };
+    let desk = Desk::with(0, None);
+    let tried = |act| desk.out.change_thread(&"t".into(), &act, Asker::Tool);
+    assert_eq!(tried(send_now(Push::Steer)), not_connected());
+    assert!(desk.cli.calls().is_empty(), "nobody asked for a token");
+    // With a token it works as for the user.
+    let desk = Desk::new(1);
+    let act = send_now(Push::Steer);
+    let done = desk.out.change_thread(&"t".into(), &act, Asker::Tool);
+    assert_eq!(done, Ok(Answer::Done(())));
+    assert_eq!(kinds(&desk.heard()), ["message.dispatch"]);
 }
 
 #[test]

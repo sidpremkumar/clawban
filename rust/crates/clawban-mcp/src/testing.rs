@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use clawban_domain::agent_runtime::RexAgentRef;
 use clawban_domain::board::column::ColumnRole;
@@ -18,7 +19,7 @@ use clawban_engine::command::{
 use clawban_engine::demo;
 use clawban_engine::engine::Engine;
 use clawban_engine::for_mcp::{PaneRole, TokenOwner};
-use clawban_engine::ports::fakes::{FakeLookups, Fakes, Quiet};
+use clawban_engine::ports::fakes::{FakeHands, FakeLookups, FakeNotifier, Fakes, Quiet};
 use clawban_engine::services::{self, Config, Services};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -26,7 +27,7 @@ use tempfile::TempDir;
 use crate::auth::{Bearer, PaneCaller};
 use crate::authz::Denial;
 use crate::registry::{Call, Reply, Router};
-use crate::wiring::{Audit, Window, Wiring};
+use crate::wiring::{Audit, Patience, Window, Wiring};
 
 /// Remembers who was refused.
 #[derive(Default)]
@@ -82,6 +83,8 @@ pub(crate) struct Rig {
     pub router: Router,
     pub log: Arc<Log>,
     pub window: Arc<Opened>,
+    pub hands: Arc<FakeHands>,
+    pub notifier: Arc<FakeNotifier>,
     // Stopped before its folder goes.
     services: Option<Services>,
     _dir: TempDir,
@@ -101,10 +104,31 @@ impl Rig {
 
     /// With services in a dry run, beside `world`.
     pub(crate) fn dry_run(world: Quiet) -> Self {
+        Self::dry_run_beside(world, FakeLookups::sample())
+    }
+
+    /// The same, with this in T3, Rex and Linear.
+    pub(crate) fn dry_run_beside(world: Quiet, lookups: FakeLookups) -> Self {
         let mut fakes = Fakes::at(demo::NOW);
+        fakes.lookups = Arc::new(lookups);
         fakes.outside = Some(Arc::new(world));
         let mut rig = Self::on(demo::empty, &fakes);
         rig.services = Some(services::start(&rig.engine, Config::default()).unwrap());
+        rig
+    }
+
+    /// With services that act, with hands that only write it down, beside `lookups`.
+    pub(crate) fn live(lookups: FakeLookups) -> Self {
+        let hands = FakeHands::shared();
+        let mut fakes = Fakes::at(demo::NOW);
+        fakes.lookups = Arc::new(lookups);
+        fakes.outside = Some(Arc::new(Quiet {
+            hands: Some(hands.clone()),
+            ..Quiet::default()
+        }));
+        let mut rig = Self::on(demo::empty, &fakes);
+        rig.hands = hands;
+        rig.services = Some(services::start(&rig.engine, Config { live: true }).unwrap());
         rig
     }
 
@@ -120,6 +144,10 @@ impl Rig {
         let wiring = Wiring {
             audit: log.clone(),
             window: Some(window.clone()),
+            patience: Patience {
+                pause: Duration::from_millis(5),
+                looks: 200,
+            },
             ..Wiring::default()
         };
         Self {
@@ -127,6 +155,8 @@ impl Rig {
             engine,
             log,
             window,
+            hands: FakeHands::shared(),
+            notifier: fakes.notifier.clone(),
             services: None,
             _dir: dir,
         }

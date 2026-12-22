@@ -62,6 +62,7 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
         title: "Captain",
         prompt: "Lead",
         model: None,
+        rex: None,
         window: None,
     };
     vec![
@@ -128,7 +129,7 @@ fn state() -> LinearState {
 }
 
 fn in_thread(out: &Outbound, act: ThreadAct) -> bool {
-    told(out.change_thread(&"th-1".into(), &act))
+    told(out.change_thread(&"th-1".into(), &act, Asker::User))
 }
 
 fn send_now(how: Push) -> ThreadAct {
@@ -246,7 +247,7 @@ fn an_answer_is_written_down_without_what_it_says() {
 fn what_only_t3_can_do_is_refused_for_a_pane_in_rex() {
     let hands = FakeHands::shared();
     let out = hands.live(Arc::new(FakeClock::at(T0)));
-    let refused = out.change_thread(&"rex:block-1".into(), &ThreadAct::Stop);
+    let refused = out.change_thread(&"rex:block-1".into(), &ThreadAct::Stop, Asker::User);
     assert_eq!(refused, Err(OutboundError::Failed(ThreadError::InRex)));
     assert!(hands.take().is_empty() && out.entries().is_empty());
 }

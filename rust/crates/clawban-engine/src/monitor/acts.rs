@@ -18,7 +18,7 @@ use crate::automation::moves;
 use crate::automation::settle::{Attempts, Verdict, verdict};
 use crate::command::{BoardCommand, CardCommand, CommandError, SessionCommand};
 use crate::events::Errand;
-use crate::outbound::{Answer, OutboundError, Settle};
+use crate::outbound::{Answer, Asker, OutboundError, Settle};
 use crate::query::{Seen, View};
 
 /// Why something couldn't be done to an agent.
@@ -52,6 +52,14 @@ pub enum Worktree {
         /// Keep the Clove clones made from it.
         keep_forks: bool,
     },
+}
+
+/// Why the card of a thread that was taken back out moves.
+const fn why_unsettled(by: Asker) -> &'static str {
+    match by {
+        Asker::User => "you unsettled its thread",
+        Asker::Tool => "a clawban_settle_thread tool call unsettled its thread",
+    }
 }
 
 /// What came of something the user did: whether it happened, and what followed.
@@ -110,22 +118,23 @@ impl Monitor {
         progress
     }
 
-    /// The user files the card's thread away as done, or takes it back out.
+    /// Files the card's thread away as done, or takes it back out.
     pub fn set_settled(
         &self,
         card: CardId,
         settled: bool,
         worktree: Worktree,
+        by: Asker,
     ) -> Result<Did, ActError> {
         let agent = self.agent_of(card)?;
         let is_t3 = agent.effective_runtime() == RuntimeKind::T3;
         if !settled && !is_t3 {
             return Err(ActError::RexStaysSettled);
         }
-        if is_t3 {
+        if is_t3 && by == Asker::User {
             self.connect_to_t3()?;
         }
-        self.settle(card, &agent, settled, Policy::LocalOnly, worktree)
+        self.settle(card, &agent, settled, Policy::LocalOnly, worktree, by)
     }
 
     fn connect_to_t3(&self) -> Result<(), ActError> {
@@ -142,6 +151,7 @@ impl Monitor {
         settled: bool,
         policy: Policy,
         worktree: Worktree,
+        by: Asker,
     ) -> Result<Did, ActError> {
         self.flights.interrupt(card);
         let unsettling = (!settled).then(|| self.flights.unsettle(card));
@@ -155,7 +165,7 @@ impl Monitor {
             // A finished thread is looked at rarely, and a merged one never, so it is noted here.
             progress = self.happened_quietly(card, &Event::Settled(settled), true);
             if !settled && agent.settled {
-                self.reopen(card);
+                self.reopen(card, why_unsettled(by));
             }
         }
         drop(unsettling);
@@ -166,12 +176,12 @@ impl Monitor {
         self.agent_of(card).is_ok_and(|a| a.thread_id == *thread)
     }
 
-    fn reopen(&self, card: CardId) {
+    fn reopen(&self, card: CardId, why: &str) {
         self.carry_out(|work, _, _| {
             let card = work.cards.get(card);
             let moves = card.and_then(|card| {
                 let board = work.boards.get(card.board_id)?;
-                let moves = moves::reopened(card, board, "you unsettled its thread");
+                let moves = moves::reopened(card, board, why);
                 Some(Plan {
                     log: moves.suppressed.clone(),
                     commands: moves.commands(card.id).collect(),
@@ -266,7 +276,14 @@ impl Monitor {
         }
         let mut failures = self.settle_threads(&threads, true);
         for (card, agent) in agents {
-            let settled = self.settle(card, &agent, true, Policy::Merged, Worktree::Keep);
+            let settled = self.settle(
+                card,
+                &agent,
+                true,
+                Policy::Merged,
+                Worktree::Keep,
+                Asker::User,
+            );
             failures.extend(settled.err());
         }
         outcome(WHAT, failures)

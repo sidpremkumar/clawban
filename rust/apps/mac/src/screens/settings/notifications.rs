@@ -232,6 +232,7 @@ fn send_test(app: &mut AppState, tx: &mut Tx) {
         title: "Clawban test notification".to_owned(),
         body: "Agent notifications will look like this.".to_owned(),
         target: None,
+        card: None,
         sound: true,
     });
     let alerts = alerts(app);

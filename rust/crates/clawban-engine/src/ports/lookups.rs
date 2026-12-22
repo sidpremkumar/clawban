@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::agent_runtime::{RuntimeKind, ThreadMessage};
 use clawban_domain::board::workspace::T3Project;
-use clawban_domain::ids::{ProjectId, RexSessionId, ThreadId};
+use clawban_domain::ids::{ProjectId, RexBlockId, RexSessionId, ThreadId};
 use clawban_domain::pr::labels::Label;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::{Image, ImageError};
@@ -14,7 +14,8 @@ use clawban_integrations::rex::client::Inspection;
 use clawban_integrations::rex::import::Pane;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::transcript::TranscriptSources;
-use clawban_integrations::t3::cli::ThreadListing;
+use clawban_integrations::t3::cli::{CliError, ThreadListing};
+use clawban_integrations::t3::db::state::ThreadSnapshot;
 use clawban_integrations::t3::db::threads::ThreadModelState;
 use clawban_integrations::t3::db::{Database, DbError};
 use clawban_integrations::t3::models::{ModelSelection, Provider};
@@ -69,6 +70,16 @@ pub trait Lookups: Send + Sync {
     /// The picture for a board's icon at `address`, which an agent may have chosen: only a public one is asked, and only
     /// by a live app.
     fn picture(&self, address: &str) -> Result<Image, PictureError>;
+
+    /// How `thread` in T3 is doing, and its latest `limit` messages, oldest first, without the user's secrets. A thread
+    /// that is gone is [`Missing`](clawban_domain::card::agent::AgentStatus::Missing) and has none.
+    fn t3_conversation(
+        &self,
+        thread: &ThreadId,
+        limit: usize,
+    ) -> Result<(ThreadSnapshot, Vec<ThreadMessage>), CliError>;
+    /// The text on a Rex pane's screen and in its scrollback, without the user's secrets.
+    fn rex_text(&self, session: &RexSessionId, block: &RexBlockId) -> Result<String, RexError>;
 
     /// What a [`TranscriptReader`](clawban_integrations::t3::transcript::TranscriptReader) of a T3 thread reads. `None`
     /// where there are no transcripts.

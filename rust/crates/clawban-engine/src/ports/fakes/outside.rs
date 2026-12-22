@@ -27,18 +27,22 @@ use crate::engine::Engine;
 use crate::monitor::agent::Sighting;
 use crate::monitor::eyes::{Eyes, Recent};
 use crate::outbound::Hands;
+use crate::outbound::fakes::{FakeApp, FakeHands};
 use crate::outbound::live::ShippedApp;
 use crate::ports::Outside;
 use crate::sync::LinearReader;
 
 /// For services in a dry run: no agent answers, and there is only what is put in here. Asking for the hands that would
-/// send something panics, so a test in which something would really be sent fails.
+/// send something panics, unless there are some that only write it down, so a test in which something would really be
+/// sent fails.
 #[derive(Clone, Debug, Default)]
 pub struct Quiet {
     /// What GitHub says.
     pub pulls: Vec<PrDetails>,
     /// `None` isn't connected.
     pub linear: Option<Arc<SampleLinear>>,
+    /// What live services act with.
+    pub hands: Option<Arc<FakeHands>>,
 }
 
 impl Outside for Quiet {
@@ -47,11 +51,14 @@ impl Outside for Quiet {
     }
 
     fn hands(&self, _: &Engine) -> Arc<dyn Hands> {
-        panic!("nothing may be sent here")
+        let hands = self.hands.clone();
+        hands.unwrap_or_else(|| panic!("nothing may be sent here"))
     }
 
     fn shipped(&self) -> Arc<dyn ShippedApp> {
-        panic!("a dry run doesn't ask about the installed app")
+        let is_live = self.hands.is_some();
+        assert!(is_live, "a dry run doesn't ask about the installed app");
+        Arc::new(FakeApp::default())
     }
 
     fn redactor(&self) -> Arc<Redactor> {

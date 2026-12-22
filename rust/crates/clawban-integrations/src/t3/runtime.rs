@@ -50,7 +50,7 @@ pub struct T3Runtime {
 }
 
 impl T3Runtime {
-    /// `redactor` masks what a card says its thread waits for.
+    /// `redactor` masks what was said in a thread and what a card says it waits for.
     pub fn new(server: Server, redactor: Arc<Redactor>) -> Self {
         Self {
             server,
@@ -89,7 +89,10 @@ impl T3Runtime {
                 return Ok(stored.clone());
             }
         }
-        let (told, _) = self.server.cli.conversation(thread, LATEST_MESSAGES)?;
+        let (told, _) = self
+            .server
+            .cli
+            .conversation(thread, LATEST_MESSAGES, &self.redactor)?;
         let mut reads = self.reads();
         // The database's status, so a lasting disagreement doesn't send every read to the CLI.
         let status = stored.as_ref().map_or(told.status, |stored| stored.status);
@@ -211,7 +214,10 @@ impl AgentRuntime for T3Runtime {
         request: ReadRequest,
     ) -> Result<Vec<ThreadMessage>, RuntimeError> {
         let thread = &agent.thread_id;
-        let (snapshot, messages) = self.server.cli.conversation(thread, request.limit)?;
+        let (snapshot, messages) =
+            self.server
+                .cli
+                .conversation(thread, request.limit, &self.redactor)?;
         if snapshot.status == AgentStatus::Missing {
             return Err(RuntimeError::ThreadMissing(thread.clone()));
         }

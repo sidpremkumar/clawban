@@ -16,6 +16,7 @@ use clawban_engine::monitor::acts::{ActError, Worktree};
 use clawban_engine::monitor::start::{StartError, StartOptions};
 use clawban_engine::monitor::{Health, Reach};
 use clawban_engine::notify::OnShow;
+use clawban_engine::outbound::Asker;
 use clawban_engine::outbound::{Act, Answer};
 use clawban_engine::services::Desk;
 use clawban_kit::ui::DryRunNotice;
@@ -215,7 +216,7 @@ impl AppState {
         };
         self.ask(
             move |desk| {
-                let did = desk.monitor.set_settled(id, settled, worktree);
+                let did = desk.monitor.set_settled(id, settled, worktree, Asker::User);
                 did.map(|did| did.0)
             },
             done,

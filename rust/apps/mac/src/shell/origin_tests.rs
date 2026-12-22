@@ -102,6 +102,7 @@ fn note(target: Option<Target>) -> Notification {
         title: "Captain has a question".to_owned(),
         body: "Ship it?".to_owned(),
         target,
+        card: None,
         sound: true,
     }
 }

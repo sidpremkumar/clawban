@@ -11,7 +11,7 @@ use clawban_domain::ids::{BoardId, CanvasId, ThreadId};
 use clawban_domain::pr::PrDetails;
 use clawban_engine::command::{Digest, InboxCommand, InboxMark};
 use clawban_engine::events::Change;
-use clawban_engine::outbound::ThreadAct;
+use clawban_engine::outbound::{Asker, ThreadAct};
 use clawban_engine::ports::Lookups;
 use clawban_engine::services::Desk;
 use clawban_integrations::t3::db::queue::Push;
@@ -372,7 +372,7 @@ impl AppState {
                 message,
                 how: Push::Steer,
             };
-            out.change_thread(&thread, &act)
+            out.change_thread(&thread, &act, Asker::User)
                 .map_err(|why| why.to_string())
         };
         let sent = move |app: &mut Self, outcome, tx: &mut Tx| {
@@ -388,7 +388,11 @@ impl AppState {
         if std::mem::replace(&mut chat.is_stopping, true) {
             return;
         }
-        let stop = move |desk: &Desk| desk.tools.out.change_thread(&thread, &ThreadAct::Stop);
+        let stop = move |desk: &Desk| {
+            desk.tools
+                .out
+                .change_thread(&thread, &ThreadAct::Stop, Asker::User)
+        };
         let stopped = move |app: &mut Self, outcome, tx: &mut Tx| {
             app.chats_mut().chat(on.thread()).is_stopping = false;
             let would = format!("Stop the {}'s turn", on.who.name());
@@ -420,7 +424,7 @@ impl AppState {
             return;
         }
         let would = format!("{would} {}", on.who.name());
-        let push = move |desk: &Desk| desk.tools.out.change_thread(&thread, &act);
+        let push = move |desk: &Desk| desk.tools.out.change_thread(&thread, &act, Asker::User);
         let pushed = move |app: &mut Self, outcome, tx: &mut Tx| {
             app.chats_mut().chat(on.thread()).pushing.remove(&run);
             app.acted(&on, &outcome, would, failed, tx);

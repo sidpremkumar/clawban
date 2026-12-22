@@ -173,7 +173,7 @@ impl DueToday {
                 if starts_captain
                     && made.wants_captain
                     && self.engine.settings().due_today.start_captain
-                    && let Err(why) = start_captain(&self.engine, &self.out, made.board)
+                    && let Err(why) = start_captain(&self.engine, &self.out, made.board, None)
                 {
                     let why = format!("Built the board, but the captain didn't start: {why}");
                     report.error = Some(why);
