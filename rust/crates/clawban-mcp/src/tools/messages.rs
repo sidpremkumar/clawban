@@ -8,7 +8,7 @@ use clawban_domain::card::Card;
 use clawban_domain::card::agent::{AgentStatus, CardAgent, RequestKind};
 use clawban_domain::ids::ThreadId;
 use clawban_engine::for_mcp::{self, Form, PendingRequest, Push, Questions, Response, ServerError};
-use clawban_engine::outbound::{self, OutboundError, ThreadAct, ThreadError};
+use clawban_engine::outbound::{self, Asker, OutboundError, ThreadAct, ThreadError};
 use clawban_engine::query::Seen;
 use clawban_engine::services::Desk;
 use serde::{Deserialize, Serialize};
@@ -67,7 +67,9 @@ fn send_in_t3(
     let push = |how| {
         let message = message.to_owned();
         let act = ThreadAct::SendNow { message, how };
-        desk.tools.out.change_thread(&agent.thread_id, &act)
+        desk.tools
+            .out
+            .change_thread(&agent.thread_id, &act, Asker::Tool)
     };
     let queue = || {
         let sent = desk.tools.out.send(agent, &automated(message));

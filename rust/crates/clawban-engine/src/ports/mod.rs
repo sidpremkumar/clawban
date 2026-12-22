@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
+use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::{BoardId, CanvasId, CardId, MissionId};
 use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
 use clawban_domain::time::Clock;
@@ -77,6 +78,19 @@ pub enum Target {
     Inbox(BoardId),
     Card(CardId),
     Mission(MissionId),
+}
+
+impl Target {
+    /// The link the click follows.
+    pub const fn link(self) -> DeepLink {
+        match self {
+            // The board's captain is who speaks for it.
+            Self::Board(id) => DeepLink::Captain(id),
+            Self::Inbox(id) => DeepLink::Inbox(id),
+            Self::Card(id) => DeepLink::Card(id),
+            Self::Mission(id) => DeepLink::Mission(id),
+        }
+    }
 }
 
 /// A notification for the user.

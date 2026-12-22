@@ -6,10 +6,10 @@ use std::collections::HashSet;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_engine::automation::guard;
-use clawban_engine::command::Seat;
+use clawban_engine::command::{CommandError, Seat};
 use clawban_engine::crew;
 use clawban_engine::monitor::start::StartOptions;
-use clawban_engine::outbound::Answer;
+use clawban_engine::outbound::{Acted, Answer};
 use clawban_engine::recycle::swap::{self, Recycled};
 use clawban_engine::services::Desk;
 use clawban_kit::board::ObligationsPress;
@@ -20,6 +20,8 @@ use super::chat::body;
 use super::subject::{Subject, Who};
 use crate::screens::bridge::act::Sent;
 use crate::shell::state::AppState;
+
+type Emptied = Result<Option<Acted<()>>, CommandError>;
 
 /// Starts a session, off the UI thread. The board has the new thread when this is done.
 pub type Opening = Box<dyn FnOnce(&Desk) -> Result<Answer<()>, String> + Send>;
@@ -144,6 +146,30 @@ impl AppState {
             }
         };
         self.reach_outside(start, done, tx);
+    }
+
+    /// Takes the captain or the minion off the board, and lets go of its pane when it is in Rex.
+    pub fn empty_seat(&mut self, board: BoardId, seat: Seat, tx: &mut Tx) {
+        let Some(engine) = self.engine().cloned() else {
+            return;
+        };
+        let work = move || {
+            let desk = engine.services();
+            let out = desk.as_ref().map(|desk| &desk.tools.out);
+            crew::empty_seat(&engine, out, board, seat)
+        };
+        let done = move |app: &mut Self, pane: Emptied, tx: &mut Tx| match pane {
+            Ok(None | Some(Ok(Answer::Done(())))) => {}
+            Ok(Some(Ok(Answer::DryRun))) => {
+                let whose = crew::name_of(seat);
+                app.say_withheld(format!("Let go of the {whose}'s Rex pane"), tx);
+            }
+            Ok(Some(Err(why))) => {
+                app.warn(format!("Couldn't let go of its Rex pane: {why}"), tx);
+            }
+            Err(why) => app.warn(why.to_string(), tx),
+        };
+        self.in_background(work, done, tx);
     }
 
     pub fn start_minion(&mut self, board: BoardId, tx: &mut Tx) {

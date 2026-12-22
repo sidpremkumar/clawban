@@ -18,7 +18,7 @@ use crate::automation::moves;
 use crate::automation::settle::{Attempts, Verdict, verdict};
 use crate::command::{BoardCommand, CardCommand, CommandError, SessionCommand};
 use crate::events::Errand;
-use crate::outbound::{Answer, OutboundError, Settle};
+use crate::outbound::{Answer, Asker, OutboundError, Settle};
 use crate::query::{Seen, View};
 
 /// Why something couldn't be done to an agent.
@@ -54,21 +54,11 @@ pub enum Worktree {
     },
 }
 
-/// Who files a thread away, or takes it back out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Asker {
-    User,
-    /// An agent, through a tool. It can't have Clawban connect to T3, which is the user's to decide.
-    Tool,
-}
-
-impl Asker {
-    /// Why the card of a thread that was taken back out moves.
-    const fn why(self) -> &'static str {
-        match self {
-            Self::User => "you unsettled its thread",
-            Self::Tool => "a clawban_settle_thread tool call unsettled its thread",
-        }
+/// Why the card of a thread that was taken back out moves.
+const fn why_unsettled(by: Asker) -> &'static str {
+    match by {
+        Asker::User => "you unsettled its thread",
+        Asker::Tool => "a clawban_settle_thread tool call unsettled its thread",
     }
 }
 
@@ -175,7 +165,7 @@ impl Monitor {
             // A finished thread is looked at rarely, and a merged one never, so it is noted here.
             progress = self.happened_quietly(card, &Event::Settled(settled), true);
             if !settled && agent.settled {
-                self.reopen(card, by.why());
+                self.reopen(card, why_unsettled(by));
             }
         }
         drop(unsettling);

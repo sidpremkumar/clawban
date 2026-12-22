@@ -2,7 +2,7 @@
 //! has its model set in its own pane, so there it is only shown.
 
 use clawban_domain::board::workspace::ThreadModel;
-use clawban_engine::outbound::ThreadAct;
+use clawban_engine::outbound::{Asker, ThreadAct};
 use clawban_engine::services::Desk;
 use clawban_integrations::t3::models::{
     ModelOption, ModelSelection, OptionKind, OptionValue, Provider, find_model,
@@ -277,7 +277,7 @@ impl AppState {
         };
         let before = chat.picked_model.replace(next);
         chat.is_changing_model = true;
-        let change = move |desk: &Desk| desk.tools.out.change_thread(&thread, &act);
+        let change = move |desk: &Desk| desk.tools.out.change_thread(&thread, &act, Asker::User);
         let changed = move |app: &mut Self, outcome: Sent<()>, tx: &mut Tx| {
             let chat = app.chats_mut().chat(on.thread());
             chat.is_changing_model = false;

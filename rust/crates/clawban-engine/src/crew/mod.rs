@@ -11,7 +11,7 @@ pub mod upkeep;
 
 pub(crate) use start::launch;
 pub use start::{
-    Started, start_captain, start_captain_with_minion, start_minion, start_mission_mate,
+    Started, empty_seat, start_captain, start_captain_with_minion, start_minion, start_mission_mate,
 };
 
 use clawban_domain::agent_runtime::RuntimeError;

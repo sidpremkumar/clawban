@@ -17,6 +17,7 @@ use super::json::{self, Document, Object};
 use super::legacy;
 use super::models::{ModelSelection, OptionSelection};
 use crate::process::{Invocation, ProcessError, ProcessRunner, Tool};
+use crate::rex::redact::Redactor;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// What `t3 auth session issue` is asked for: reading and changing threads, for a year.
@@ -223,6 +224,7 @@ impl Cli {
         &self,
         thread: &ThreadId,
         limit: usize,
+        redactor: &Redactor,
     ) -> Result<(ThreadSnapshot, Vec<ThreadMessage>), CliError> {
         let limit = limit.to_string();
         let args = [
@@ -240,7 +242,7 @@ impl Cli {
             }
             output => output?,
         };
-        conversation(thread, &output).ok_or_else(|| CliError::Unexpected {
+        conversation(thread, &output, redactor).ok_or_else(|| CliError::Unexpected {
             command: "thread show",
             output: start_of(&output, 200),
         })
@@ -375,8 +377,12 @@ fn listed_model(thread: Object<'_>) -> Option<ThreadModel> {
     })
 }
 
-/// The output of `t3 thread show --json`.
-fn conversation(id: &ThreadId, output: &str) -> Option<(ThreadSnapshot, Vec<ThreadMessage>)> {
+/// The output of `t3 thread show --json`, with what was said masked.
+fn conversation(
+    id: &ThreadId,
+    output: &str,
+    redactor: &Redactor,
+) -> Option<(ThreadSnapshot, Vec<ThreadMessage>)> {
     let document = Document::parse(output)?;
     let thread = document.root().object("thread")?;
     let messages: Vec<_> = document
@@ -388,9 +394,9 @@ fn conversation(id: &ThreadId, output: &str) -> Option<(ThreadSnapshot, Vec<Thre
             Some(ThreadMessage {
                 by_agent,
                 text: if by_agent {
-                    text.to_owned()
+                    redactor.redact(text)
                 } else {
-                    legacy::message(text).into_owned()
+                    redactor.redact(&legacy::message(text))
                 },
                 at: message.time("createdAt"),
             })

@@ -248,7 +248,7 @@ fn reads_a_conversation() {
             {"role": "user", "text": "Thanks"},
         ],
     }));
-    let (thread, messages) = cli.conversation(&id("t"), 3).unwrap();
+    let (thread, messages) = cli.conversation(&id("t"), 3, &Redactor::default()).unwrap();
     assert_eq!(thread.title.as_deref(), Some("[⚓ captain]: Trailhead"));
     assert_eq!(
         (thread.status, thread.pending_request_count),
@@ -273,9 +273,26 @@ fn reads_a_conversation() {
 }
 
 #[test]
+fn a_conversation_comes_without_registered_secrets() {
+    let said = "The key is sample-key.";
+    let cli = says(&json!({
+        "thread": {"status": "completed"},
+        "messages": [{"role": "user", "text": said}, {"role": "assistant", "text": said}],
+    }));
+    let redactor = Redactor::default();
+    redactor.register("sample-key");
+    let (thread, messages) = cli.conversation(&id("t"), 3, &redactor).unwrap();
+    let texts = messages.iter().map(|m| &m.text);
+    for text in texts.chain(&thread.last_message) {
+        assert_eq!(text, "The key is [REDACTED].");
+    }
+    assert_eq!(messages.len(), 2);
+}
+
+#[test]
 fn a_thread_that_is_gone_is_missing() {
     let (_, cli) = cli(Ok(output(1, "", "Thread t was not found")));
-    let (thread, messages) = cli.conversation(&id("t"), 3).unwrap();
+    let (thread, messages) = cli.conversation(&id("t"), 3, &Redactor::default()).unwrap();
     assert_eq!(thread.status, AgentStatus::Missing);
     assert!(messages.is_empty());
 }
@@ -293,7 +310,9 @@ fn errors_say_what_to_do() {
     assert_eq!(failure(output(3, "", "")).to_string(), "t3 exited with 3");
     let down = failure(output(1, "", "connect ECONNREFUSED"));
     assert_eq!(down.to_string(), "connect ECONNREFUSED Is T3 Code running?");
-    let odd = says(&json!([])).conversation(&id("t"), 1).unwrap_err();
+    let odd = says(&json!([]))
+        .conversation(&id("t"), 1, &Redactor::default())
+        .unwrap_err();
     assert_eq!(odd.to_string(), "Unexpected output from t3 thread show: []");
 }
 

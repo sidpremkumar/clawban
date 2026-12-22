@@ -5,8 +5,8 @@ use clawban_domain::board::Board;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::coordinator::Captain;
 use clawban_domain::ids::BoardId;
-use clawban_engine::command::CoordinatorCommand;
-use clawban_engine::crew::{start_captain, start_captain_with_minion};
+use clawban_engine::command::{CoordinatorCommand, Seat};
+use clawban_engine::crew::{empty_seat, start_captain, start_captain_with_minion};
 use clawban_engine::outbound;
 use serde::Deserialize;
 
@@ -81,16 +81,16 @@ pub(super) struct SetArgs {
 
 /// Takes the board's captain away.
 fn clear(board: &Board, ask: &Ask<'_>) -> Result<Answer<BoardInfo>, ToolError> {
-    ask.engine
-        .apply(CoordinatorCommand::SetCaptain(board.id, None))?;
+    let desk = ask.engine.services();
+    let out = desk.as_ref().map(|desk| &desk.tools.out);
+    let pane = empty_seat(ask.engine, out, board.id, Seat::Captain)?;
     let mut said = format!("Removed the captain from \"{}\".", board.name);
-    let captain = board.captain.as_ref().map(|captain| &captain.thread);
-    if let Some(captain) = captain.filter(|c| c.effective_runtime() == RuntimeKind::Rex) {
-        let retired = ask.desk().map(|desk| desk.tools.out.retire(captain));
-        // It is off the board whatever became of its pane.
-        if let Ok(Err(why)) = retired {
-            said += &format!(" Its pane couldn't be let go of: {why}.");
+    match pane {
+        Some(Ok(outbound::Answer::DryRun)) => {
+            said += " This is a dry run, so its pane wasn't let go of.";
         }
+        Some(Err(why)) => said += &format!(" Its pane couldn't be let go of: {why}."),
+        Some(Ok(outbound::Answer::Done(()))) | None => {}
     }
     let link = DeepLink::Board(board.id).markdown();
     ask.board_now(board.id, format!("{said} {link}"))

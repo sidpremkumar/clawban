@@ -26,7 +26,7 @@ use super::Outbound;
 use super::live::ShippedApp;
 use super::real::move_issue;
 use super::{
-    GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
+    Asker, GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
     ThreadAct, ThreadError,
 };
 use crate::ports::PortError;
@@ -65,8 +65,8 @@ pub struct FakeHands {
     pub prompts: Mutex<Vec<String>>,
     /// The models coordinators were started with.
     pub models: Mutex<Vec<Option<ThreadModel>>>,
-    /// The CLIs their boards name for captains in Rex.
-    pub captain_clis: Mutex<Vec<Option<RexCliChoice>>>,
+    /// What they were to run in on Rex boards, when that wasn't the board's usual.
+    pub rex_choices: Mutex<Vec<Option<RexCliChoice>>>,
     /// The agents asked for, those that couldn't start too.
     pub starts: Mutex<Vec<StartRequest>>,
     /// Branches that are there already.
@@ -236,9 +236,7 @@ impl Hands for FakeHands {
     ) -> Result<CoordinatorThread, RuntimeError> {
         self.call(format!("start {}", request.title))?;
         lock(&self.models).push(request.model.cloned());
-        let by_role = request.board.rex.as_ref().and_then(|r| r.models.as_ref());
-        let cli = by_role.and_then(|models| models.captain.clone());
-        lock(&self.captain_clis).push(cli);
+        lock(&self.rex_choices).push(request.rex.cloned());
         lock(&self.prompts).push(request.prompt.to_owned());
         if let Some(run) = &*lock(&self.on_start) {
             run();
@@ -263,7 +261,12 @@ impl Hands for FakeHands {
         self.call(format!("restart {thread}")).map(|()| 1)
     }
 
-    fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Result<(), ThreadError> {
+    fn change_thread(
+        &self,
+        thread: &ThreadId,
+        act: &ThreadAct,
+        _: Asker,
+    ) -> Result<(), ThreadError> {
         let _ = self.call(format!("in {thread}: {act}"));
         lock(&self.thread_failures).pop_front().map_or(Ok(()), Err)
     }

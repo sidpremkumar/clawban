@@ -12,9 +12,10 @@ use std::sync::Arc;
 use super::{merged_pr, open_pr};
 use crate::command::{By, CardCommand, CardField, MoveTo};
 use crate::events::Errand;
-use crate::monitor::acts::{Asker, Worktree};
+use crate::monitor::acts::Worktree;
 use crate::monitor::fakes::{Watch, completed, with_pulls};
 use crate::monitor::schedule::{MERGED, rechecks_merged};
+use crate::outbound::Asker;
 use crate::testing::{T0, agent, errands, pr};
 use clawban_domain::agent_runtime::RuntimeError;
 

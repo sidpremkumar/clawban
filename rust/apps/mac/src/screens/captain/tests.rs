@@ -5,11 +5,13 @@ mod review;
 
 use std::time::Duration;
 
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::card::agent::RequestKind;
 use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus};
+use clawban_domain::coordinator::Minion;
 use clawban_domain::ids::{ThreadId, TranscriptItemId};
 use clawban_domain::time::{Clock, SystemClock};
-use clawban_engine::command::{PanelEdit, UiCommand};
+use clawban_engine::command::{CoordinatorCommand, PanelEdit, UiCommand};
 use clawban_store::settings::ui_state::PanelTab;
 use rune::{Key, Mods};
 
@@ -449,6 +451,40 @@ fn a_captain_starts_a_minion_starts_and_a_lost_chat_starts_again_only_when_live(
     });
     assert!(
         toasts(&rig)[0].contains("Send the captain its inbox again"),
+        "{:?}",
+        toasts(&rig)
+    );
+}
+
+#[test]
+fn a_captain_and_a_minion_are_removed_and_a_dry_run_says_the_pane_stays() {
+    let mut rig = outside::rig();
+    let board = rig.board("Trailhead");
+    let captain = |rig: &Rig| {
+        rig.app()
+            .view()
+            .unwrap()
+            .board(board)
+            .unwrap()
+            .captain
+            .clone()
+    };
+    let mut in_rex = captain(&rig).unwrap();
+    in_rex.thread.runtime = Some(RuntimeKind::Rex);
+    let minion = Box::new(Minion {
+        thread: in_rex.thread.clone(),
+    });
+    rig.update(|app, tx| {
+        app.apply(CoordinatorCommand::SetMinion(board, Some(minion)), tx);
+        app.captain_act(board, "remove", tx);
+    });
+    assert!(captain(&rig).is_none());
+    assert!(toasts(&rig).is_empty(), "a T3 thread just stays");
+    rig.update(|app, tx| app.captain_act(board, "remove-minion", tx));
+    let view = rig.app().view().unwrap();
+    assert!(view.board(board).unwrap().minion.is_none());
+    assert!(
+        toasts(&rig)[0].contains("Let go of the minion's Rex pane"),
         "{:?}",
         toasts(&rig)
     );

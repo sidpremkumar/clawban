@@ -1,6 +1,5 @@
 //! Telling the user something while they look elsewhere.
 
-use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Card;
 use clawban_engine::ports::{Notification, Target};
 use serde::{Deserialize, Serialize};
@@ -36,16 +35,6 @@ pub(super) struct NotifyArgs {
 #[derive(Serialize)]
 pub(super) struct Notified {
     kind: Kind,
-}
-
-/// The link a click on it follows.
-fn link(target: Target) -> DeepLink {
-    match target {
-        Target::Board(id) => DeepLink::Captain(id),
-        Target::Inbox(id) => DeepLink::Inbox(id),
-        Target::Card(id) => DeepLink::Card(id),
-        Target::Mission(id) => DeepLink::Mission(id),
-    }
 }
 
 impl Tool for NotifyUser {
@@ -109,7 +98,7 @@ impl Tool for NotifyUser {
             card: card.map(|card| card.id),
             sound: kind != Kind::Update,
         });
-        let link = target.map(|target| format!(" {}", link(target).markdown()));
+        let link = target.map(|target| format!(" {}", target.link().markdown()));
         let next = match kind {
             Kind::Update => "",
             Kind::Question | Kind::ReplyToAgent => {

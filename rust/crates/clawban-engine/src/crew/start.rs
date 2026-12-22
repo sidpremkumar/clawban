@@ -1,7 +1,7 @@
 //! Starting a board's captain, minion and mission mates. The calls block until the runtime has answered.
 
-use clawban_domain::agent_runtime::SendRequest;
-use clawban_domain::board::workspace::{ByRole, RexCliChoice};
+use clawban_domain::agent_runtime::{RuntimeKind, SendRequest};
+use clawban_domain::board::workspace::RexCliChoice;
 use clawban_domain::coordinator::updates::CURRENT_VERSION;
 use clawban_domain::coordinator::{
     Captain, CoordinatorThread, CrewMember, CrewMessage, Minion, MissionMate,
@@ -14,7 +14,7 @@ use super::prompts::minion_split_note;
 use super::{CrewError, Place, part_of};
 use crate::command::{Command, CommandError, CoordinatorCommand, MissionCommand, Seat};
 use crate::engine::Engine;
-use crate::outbound::{Answer, Outbound, StartCoordinator};
+use crate::outbound::{Acted, Answer, Outbound, StartCoordinator};
 
 /// What came of starting a session.
 pub type Started = Result<Answer<CoordinatorThread>, CrewError>;
@@ -51,24 +51,13 @@ pub(crate) fn launch(
     };
     let model = place.model(&engine.settings());
     let window = place.window();
-    let mut board = place.board.clone();
-    if let (Some(cli), Some(rex)) = (cli, &mut board.rex) {
-        let by_role = rex.models.take().unwrap_or(ByRole {
-            captain: None,
-            minion: None,
-            agent: None,
-        });
-        rex.models = Some(ByRole {
-            captain: Some(cli),
-            ..by_role
-        });
-    }
     let answer = out.start_coordinator(&StartCoordinator {
         part: part_of(seat),
-        board: &board,
+        board: place.board,
         title: &place.title(),
         prompt,
         model: model.as_ref(),
+        rex: cli.as_ref(),
         window: window.as_deref(),
     })?;
     Ok(match answer {
@@ -96,6 +85,29 @@ fn leave_pane(out: &Outbound, old: Option<&CoordinatorThread>) {
     if let Some(old) = old.filter(|old| old.rex.is_some()) {
         let _ = out.retire(old);
     }
+}
+
+/// Takes whoever has the seat off the board, and lets go of its Rex pane. A T3 thread stays, so the user can go back to
+/// it. The seat is empty whatever came of the pane, which is the answer: `None` when there was none to let go of, or no
+/// `out` to do it with.
+pub fn empty_seat(
+    engine: &Engine,
+    out: Option<&Outbound>,
+    board: BoardId,
+    seat: Seat,
+) -> Result<Option<Acted<()>>, CommandError> {
+    let old = current(engine, board, seat);
+    engine.apply(match seat {
+        Seat::Captain => CoordinatorCommand::SetCaptain(board, None),
+        Seat::Minion => CoordinatorCommand::SetMinion(board, None),
+        Seat::MissionMate(mission) => CoordinatorCommand::SetMissionMate {
+            board,
+            mission,
+            mate: None,
+        },
+    })?;
+    let in_rex = old.filter(|old| old.effective_runtime() == RuntimeKind::Rex);
+    Ok(out.zip(in_rex).map(|(out, old)| out.retire(&old)))
 }
 
 fn current(engine: &Engine, board: BoardId, seat: Seat) -> Option<CoordinatorThread> {

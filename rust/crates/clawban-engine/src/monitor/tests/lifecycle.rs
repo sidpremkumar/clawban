@@ -14,9 +14,10 @@ use clawban_integrations::rex::telemetry::RexEvent;
 
 use super::{open_pr, until};
 use crate::command::{By, MoveTo};
-use crate::monitor::acts::{Asker, Worktree};
+use crate::monitor::acts::Worktree;
 use crate::monitor::agent::{Event, Step, step};
 use crate::monitor::fakes::{PANE, Watch};
+use crate::outbound::Asker;
 use crate::testing::{T0, agent, pr};
 use clawban_domain::pr::PrState;
 

@@ -320,4 +320,15 @@ fn a_captains_pane_is_let_go_of_with_its_seat() {
     let clear = json!({"board": "M", "clear": true});
     rig.ok(From::User, "clawban_set_mate", clear);
     assert!(rig.hands.take().contains(&"retire rex:block:1".to_owned()));
+
+    let rig = Rig::dry_run(Quiet::default());
+    let board = rig.board("M");
+    rig.captain(board, in_rex("block:1"));
+    let said = rig.ok(
+        From::User,
+        "clawban_set_mate",
+        json!({"board": "M", "clear": true}),
+    );
+    assert!(said.contains("its pane wasn't let go of"), "{said}");
+    assert!(rig.engine.view().board(board).unwrap().captain.is_none());
 }
