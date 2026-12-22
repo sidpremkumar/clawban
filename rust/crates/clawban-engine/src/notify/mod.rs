@@ -21,7 +21,7 @@ pub use cards::Herald;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use clawban_domain::agent_runtime::{RuntimeError, RuntimeKind, SendRequest};
+use clawban_domain::agent_runtime::{RuntimeKind, SendRequest};
 use clawban_domain::board::{Board, BoardContext};
 use clawban_domain::card::Card;
 use clawban_domain::chat::fence::Fence;
@@ -29,7 +29,6 @@ use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{BoardId, CardId, ThreadId};
 use clawban_domain::mission::model::Mission;
 use clawban_domain::time::Timestamp;
-use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::redact::Redactor;
 
 use crate::engine::Engine;
@@ -79,16 +78,10 @@ impl Sent {
             Ok(Answer::Done(())) => Self::Delivered,
             Ok(Answer::DryRun) => Self::DryRun,
             Err(OutboundError::Held(why)) => Self::NotNow(why.to_string()),
-            Err(OutboundError::Failed(why)) if is_busy(&why) => Self::NotNow(why.to_string()),
+            Err(OutboundError::Busy(why)) => Self::NotNow(why),
             Err(OutboundError::Failed(why)) => Self::Failed(why.to_string()),
         }
     }
-}
-
-/// Rex held an automated message back: the pane is at work, asks the user something, or hasn't said how it is.
-fn is_busy(why: &RuntimeError) -> bool {
-    let blocked = RexError::NotReady(String::new()).to_string();
-    matches!(why, RuntimeError::Failed(why) if why.starts_with(blocked.trim_end()))
 }
 
 impl Tools {

@@ -22,7 +22,7 @@ use super::eyes::Eyes;
 use crate::command::Visit;
 use crate::notify::Tools;
 use crate::outbound::fakes::FakeHands;
-use crate::outbox::{Mail, Outbox};
+use crate::outbox::Mail;
 use crate::testing::{Rig, T0, agent, pane};
 
 /// Holds looks up until it's opened.
@@ -334,7 +334,7 @@ impl Watch {
         let eyes = Arc::<FakeEyes>::default();
         let out = hands.live(rig.engine.ports().clock.clone());
         let engine = rig.engine.clone();
-        let mail = Arc::new(Mail::new(Outbox::default(), T0));
+        let mail = Arc::new(Mail::new(T0));
         let tools = Tools::new(engine, out, mail, eyes.clone());
         let monitor = Arc::new(Monitor::new(tools.clone()));
         Self {

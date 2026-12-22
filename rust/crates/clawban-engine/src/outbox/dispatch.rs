@@ -1,7 +1,7 @@
 //! Sends what is in the outbox, and keeps the outbox on disk.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clawban_domain::card::automation::{AutomationAction, hands_off_line};
 use clawban_domain::coordinator::CoordinatorThread;
@@ -9,7 +9,8 @@ use clawban_domain::ids::{BatchId, BoardId, CardId};
 use clawban_domain::pr::events::Outcome;
 use clawban_domain::time::{Span, Timestamp};
 
-use super::{Batch, Failure, MailState, Outbox, file};
+use super::file::{self, OutboxError};
+use super::{Batch, Failure, MailState, Outbox};
 use crate::events::Errand;
 use crate::notify::{Sent, Tools, coordinator_in, coordinators_on};
 use crate::query::View;
@@ -18,11 +19,11 @@ use crate::query::View;
 pub const BATCH_DELAY: Span = Span::seconds(5);
 
 struct Desk {
-    /// What the file says.
-    saved: Outbox,
+    /// What the file says. `None` until it could be read: until then it isn't written either.
+    saved: Option<Outbox>,
     /// Since when lines wait that no send was tried for.
     waiting_since: Option<Timestamp>,
-    trouble: Option<String>,
+    trouble: Option<Arc<OutboxError>>,
 }
 
 /// Sends what is due. Its calls block for as long as a send takes, so they are made from a thread of its own.
@@ -33,19 +34,32 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
-    /// `path` is the file the outbox was read from.
+    /// Takes in what the file at `path` holds from the last run. When it can't be read, [`Self::trouble`] says why, and
+    /// the file is left alone.
     pub fn new(tools: Tools, path: PathBuf) -> Self {
-        let saved = tools.mail.lock().outbox.clone();
-        let desk = Desk {
-            saved,
-            waiting_since: None,
-            trouble: None,
-        };
-        Self {
+        let post = Self {
             tools,
             path,
-            desk: Mutex::new(desk),
+            desk: Mutex::new(Desk {
+                saved: None,
+                waiting_since: None,
+                trouble: None,
+            }),
+        };
+        {
+            let mut desk = post.desk();
+            desk.trouble = post.read(&mut desk).err().map(Arc::new);
         }
+        post
+    }
+
+    fn read(&self, desk: &mut Desk) -> Result<(), OutboxError> {
+        if desk.saved.is_none() {
+            let saved = file::load(&self.path)?;
+            self.tools.mail.lock().outbox.take_in_older(saved.clone());
+            desk.saved = Some(saved);
+        }
+        Ok(())
     }
 
     fn desk(&self) -> MutexGuard<'_, Desk> {
@@ -170,26 +184,25 @@ impl Dispatcher {
         }
     }
 
-    /// Writes the outbox to its file if it isn't what the file says.
+    /// Writes the outbox to its file if it isn't what the file says. What fails is tried again with the next tick, so a
+    /// broken file that the user corrects is taken in then.
     pub fn save(&self) {
-        let now = self.tools.engine.now();
         let mut desk = self.desk();
-        let outbox = self.tools.mail.lock().outbox.clone();
-        if outbox == desk.saved {
-            return;
-        }
-        match file::save(&outbox, &self.path, now) {
-            Ok(()) => {
-                desk.saved = outbox;
-                desk.trouble = None;
-            }
-            // It is tried again with the next tick.
-            Err(why) => desk.trouble = Some(why.to_string()),
-        }
+        desk.trouble = self.follow(&mut desk).err().map(Arc::new);
     }
 
-    /// Why the outbox couldn't be saved, until it is.
-    pub fn trouble(&self) -> Option<String> {
+    fn follow(&self, desk: &mut Desk) -> Result<(), OutboxError> {
+        self.read(desk)?;
+        let outbox = self.tools.mail.lock().outbox.clone();
+        if desk.saved.as_ref() != Some(&outbox) {
+            file::save(&outbox, &self.path, self.tools.engine.now())?;
+            desk.saved = Some(outbox);
+        }
+        Ok(())
+    }
+
+    /// Why the outbox couldn't be read or saved, until it is. The app shows it.
+    pub fn trouble(&self) -> Option<Arc<OutboxError>> {
         self.desk().trouble.clone()
     }
 }

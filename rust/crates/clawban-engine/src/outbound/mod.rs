@@ -20,6 +20,7 @@ use clawban_domain::time::Timestamp;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::linear::sync::Executed;
 use clawban_integrations::linear::sync::Plan;
+use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::runtime::RemoveWorktree;
 
 use crate::ports::PortError;
@@ -197,8 +198,24 @@ impl<T> Answer<T> {
 pub enum OutboundError<E> {
     #[error(transparent)]
     Held(#[from] LiveRefused),
+    /// Rex held an automated message back: the pane is at work, asks the user something, or hasn't said how it is.
+    #[error("{0}")]
+    Busy(String),
     #[error("{0}")]
     Failed(E),
+}
+
+impl OutboundError<RuntimeError> {
+    /// Tells [`Self::Busy`] from a failure. The runtime hands on only Rex's words, so this one place compares them.
+    fn of_send(self) -> Self {
+        let blocked = RexError::NotReady(String::new()).to_string();
+        match self {
+            Self::Failed(RuntimeError::Failed(why)) if why.starts_with(blocked.trim_end()) => {
+                Self::Busy(why)
+            }
+            other => other,
+        }
+    }
 }
 
 pub type Acted<T, E = RuntimeError> = Result<Answer<T>, OutboundError<E>>;
@@ -318,7 +335,8 @@ impl Outbound {
             thread: agent.thread_id.clone(),
             message: request.message.clone(),
         };
-        self.act(act, |hands| hands.send(agent, request))
+        let sent = self.act(act, |hands| hands.send(agent, request));
+        sent.map_err(OutboundError::of_send)
     }
 
     pub fn send_to_coordinator(&self, to: &CoordinatorThread, request: &SendRequest) -> Acted<()> {
@@ -326,7 +344,8 @@ impl Outbound {
             thread: to.thread_id.clone(),
             message: request.message.clone(),
         };
-        self.act(act, |hands| hands.send_to_coordinator(to, request))
+        let sent = self.act(act, |hands| hands.send_to_coordinator(to, request));
+        sent.map_err(OutboundError::of_send)
     }
 
     pub fn settle(&self, agent: &CardAgent, request: &Settle) -> Acted<()> {

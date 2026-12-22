@@ -10,6 +10,7 @@ use clawban_domain::time::Span;
 use super::{Crew, mins};
 use crate::events::Change;
 use crate::notify::Tools;
+use crate::outbox::file::OutboxError;
 use crate::outbox::{Dispatcher, Line, MAX_ATTEMPTS, Mail, file};
 use crate::testing::changes;
 
@@ -71,7 +72,7 @@ fn what_waits_and_what_was_given_up_on_survive_a_restart() {
     crew.post.flush();
     crew.post.save();
 
-    let mail = Arc::new(Mail::new(file::load(&path).unwrap(), crew.engine.now()));
+    let mail = Arc::new(Mail::new(crew.engine.now()));
     let tools = Tools::new(
         crew.engine.clone(),
         crew.tools.out.clone(),
@@ -108,7 +109,7 @@ fn lines_wait_a_moment_for_others_and_the_file_follows() {
     assert_eq!(sent.len(), 1);
     assert!(sent[0].1.contains("one") && sent[0].1.contains("two"));
     assert!(file::load(&path).unwrap().is_empty());
-    assert_eq!(crew.post.trouble(), None);
+    assert!(crew.post.trouble().is_none());
 }
 
 #[test]
@@ -122,7 +123,63 @@ fn an_outbox_that_cannot_be_saved_says_so_until_it_is() {
     assert!(post.trouble().is_some());
     std::fs::remove_dir_all(&path).unwrap();
     post.save();
-    assert_eq!(post.trouble(), None);
+    assert!(post.trouble().is_none());
+    assert_eq!(file::load(&path).unwrap(), crew.outbox());
+}
+
+#[test]
+fn a_broken_outbox_file_is_left_alone_until_the_user_corrects_it() {
+    let crew = crew();
+    let path = file::path(&crew.root());
+    queue(&crew, "minion", "from before");
+    crew.post.save();
+    let good = std::fs::read(&path).unwrap();
+    let broken = [&good[..good.len() - 1], b",}"].concat();
+    std::fs::write(&path, &broken).unwrap();
+
+    let mail = Arc::new(Mail::new(crew.engine.now()));
+    let tools = Tools {
+        mail: Arc::clone(&mail),
+        ..crew.tools.clone()
+    };
+    let again = Dispatcher::new(tools, path.clone());
+    let is_malformed = || matches!(&*again.trouble().unwrap(), OutboxError::Malformed { .. });
+    assert!(is_malformed(), "said at once");
+    mail.lock()
+        .outbox
+        .queue(&"minion".into(), Line::new("from now"));
+    again.save();
+    again.tick();
+    assert!(is_malformed());
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
+
+    std::fs::write(&path, &good).unwrap();
+    again.save();
+    assert!(again.trouble().is_none());
+    crew.hands.take_sent();
+    again.flush();
+    let sent = crew.hands.take_sent();
+    let [(_, text)] = &sent[..] else {
+        panic!("{sent:?}")
+    };
+    let (before, now) = (text.find("from before"), text.find("from now"));
+    assert!(before.unwrap() < now.unwrap(), "{text}");
+}
+
+#[test]
+fn a_file_that_breaks_while_clawban_runs_is_not_replaced() {
+    let crew = crew();
+    let path = file::path(&crew.root());
+    queue(&crew, "minion", "one");
+    crew.post.save();
+    std::fs::write(&path, "oops").unwrap();
+    queue(&crew, "minion", "two");
+    crew.post.save();
+    assert!(crew.post.trouble().is_some());
+    assert_eq!(std::fs::read(&path).unwrap(), b"oops");
+    std::fs::remove_file(&path).unwrap();
+    crew.post.save();
+    assert!(crew.post.trouble().is_none());
     assert_eq!(file::load(&path).unwrap(), crew.outbox());
 }
 

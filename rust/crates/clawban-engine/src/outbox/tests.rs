@@ -5,6 +5,7 @@ use clawban_domain::pr::PrState;
 use clawban_domain::pr::events::EventLog;
 use proptest::prelude::*;
 
+use super::file::OutboxError;
 use super::*;
 use crate::testing::{T0, pr};
 
@@ -123,8 +124,51 @@ fn it_comes_back_from_disk_as_it_was_in_a_file_only_the_user_can_read() {
             .unwrap()
             .is_empty()
     );
-    std::fs::write(&path, "not json").unwrap();
-    assert!(file::load(&path).is_err(), "a damaged file is no crash");
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_an_error_and_never_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outbox.json");
+    let mut b = Box::default();
+    b.queue("mate", "new");
+    let refused = || {
+        let read = file::load(&path).unwrap_err();
+        let write = file::save(&b.outbox, &path, T0).unwrap_err();
+        assert_eq!(read.to_string(), write.to_string());
+        assert!(!format!("{read} {read:?}").contains("secret"), "{read:?}");
+        read
+    };
+    for broken in [
+        &b""[..],
+        b"not json",
+        b"{}",
+        b"[]",
+        b"{\"later\": 1}",
+        b"{\"version\":2,\"pending\":{\"mate\":\"secret\"},\"batches\":[]}",
+        b"{\"version\":2,\"pending\":{\"mate\":[{\"text\":\"secret\"}]",
+        b"{\"version\":2,\"pending\":{\"mate\":[{\"text\":\"\xff\"}]},\"batches\":[]}",
+    ] {
+        std::fs::write(&path, broken).unwrap();
+        assert!(matches!(refused(), OutboxError::Malformed { .. }));
+        assert_eq!(std::fs::read(&path).unwrap(), broken);
+    }
+    let newer = b"{\"version\":3,\"pending\":{},\"batches\":[]}";
+    std::fs::write(&path, newer).unwrap();
+    assert!(matches!(
+        refused(),
+        OutboxError::OtherVersion { version: 3, .. }
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), newer);
+
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::rename(&path, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+    assert!(matches!(refused(), OutboxError::Read(_)));
+    assert_eq!(std::fs::read(&elsewhere).unwrap(), newer);
+    std::fs::remove_file(&path).unwrap();
+    file::save(&b.outbox, &path, T0).unwrap();
+    assert_eq!(file::load(&path).unwrap(), b.outbox);
 }
 
 #[test]
