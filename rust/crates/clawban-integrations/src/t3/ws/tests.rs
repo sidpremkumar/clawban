@@ -1,3 +1,4 @@
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use clawban_domain::card::agent::AgentStatus;
@@ -69,7 +70,19 @@ fn a_call_waits_for_its_answer() {
     assert_eq!(call(), Err(WsError::Refused("No such thread".to_owned())));
     assert!(matches!(call(), Err(WsError::Dropped(_))));
     assert_eq!(server.finish().len(), 3);
-    assert_eq!(call(), Err(WsError::NotRunning));
+}
+
+#[test]
+fn a_port_nobody_listens_on_means_t3_is_not_running() {
+    // The near end of an open connection: nothing listens on its port, and no other test can be given it meanwhile.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let endpoint = Endpoint {
+        port: held.local_addr().unwrap().port(),
+        token: Redacted::new("sample-token".to_owned()),
+    };
+    let refused = call(&endpoint, &SystemClock, "sample.call", &json!({}));
+    assert_eq!(refused, Err(WsError::NotRunning));
 }
 
 #[test]
