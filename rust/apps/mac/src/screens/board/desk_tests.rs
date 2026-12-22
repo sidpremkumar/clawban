@@ -14,6 +14,7 @@ use clawban_engine::command::Visit;
 use clawban_engine::engine::Engine;
 use clawban_engine::monitor::agent::Sighting;
 use clawban_engine::monitor::eyes::{Eyes, Recent};
+use clawban_engine::notify::OnShow;
 use clawban_engine::outbound::Hands;
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::ports::Outside;
@@ -164,6 +165,22 @@ fn pull_requests_have_the_titles_the_monitor_read() {
     rig.update(AppState::board_changed);
     rig.click("board-prs");
     assert!(rig.says("Title of 42"));
+}
+
+#[test]
+fn triage_hears_what_the_user_looks_at() {
+    let mut rig = trailhead();
+    let board = rig.app().selected;
+    let card = card_that(rig.app(), |c| c.agent.is_none());
+    let told = |rig: &Rig| rig.app().agents().unwrap().on_show;
+    assert_eq!(told(&rig), OnShow::default(), "not in front yet");
+    rig.update(|app, _| app.is_in_front = true);
+    assert_eq!(told(&rig), OnShow { board, card: None });
+    rig.run(Command::OpenCard(card));
+    let card = Some(card);
+    assert_eq!(told(&rig), OnShow { board, card });
+    rig.run(Command::ToggleBridge);
+    assert_eq!(told(&rig), OnShow::default(), "the Bridge lies over it");
 }
 
 #[test]

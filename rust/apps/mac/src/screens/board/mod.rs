@@ -30,7 +30,7 @@ use clawban_engine::events::Change;
 use clawban_kit::theme::Theme;
 use clawban_kit::ui::{ColorChoice, ColorPickerState, status_color_picker};
 use clawban_store::settings::panel_width::Panel;
-use rune::{Cx, El, Tx, col};
+use rune::{Cx, El, Tx, col, el};
 
 use self::state::{BoardScreen, Popover};
 use self::words::Now;
@@ -118,8 +118,24 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(next)
         .children(banners::view(app, &theme))
         .child(columns)
+        .child(on_show(app))
         .children(layer)
         .children(own.popover.and_then(|open| popover(app, &theme, open, own)))
+}
+
+/// Nothing to see. It is another element for everything the user can look at, so triage hears when that changes.
+fn on_show(app: &AppState) -> El {
+    let (front, card) = (app.is_in_front, app.card.map(|id| id.to_string()));
+    let board = app.selected.map(|id| id.to_string());
+    let key = format!(
+        "on-show-{front}-{}-{}",
+        board.unwrap_or_default(),
+        card.unwrap_or_default()
+    );
+    el().key(key)
+        .a11y_hidden()
+        .on_mount(|app: &mut AppState, _| app.note_on_show())
+        .on_unmount(|app: &mut AppState, _| app.note_on_show())
 }
 
 fn popover(app: &AppState, theme: &Theme, open: Popover, own: &BoardScreen) -> Option<El> {

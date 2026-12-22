@@ -331,7 +331,6 @@ impl AppState {
 
     /// Moves the claw on, and the minutes. Called when either is due.
     pub fn poll_board(&mut self, now: f64, tx: &mut Tx) -> bool {
-        self.note_on_show();
         let Some(screen) = self.board_screen_mut() else {
             return false;
         };

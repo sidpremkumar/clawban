@@ -58,7 +58,7 @@ pub struct Agents {
     /// Why settling a card's agent failed.
     pub settle_error: Option<(CardId, String)>,
     /// What triage was last told the user looks at.
-    on_show: OnShow,
+    pub on_show: OnShow,
 }
 
 /// What came of asking the services for something.
