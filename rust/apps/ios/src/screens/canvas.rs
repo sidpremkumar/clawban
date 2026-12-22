@@ -90,7 +90,7 @@ pub fn cover(ui: &Ui<'_>) -> El {
         .key("canvas-close")
         .on_press(|app: &mut App, _| app.nav.canvas = false)
         .build(&ui.theme);
-    let share = Button::icon(&icons::OPEN_OUT, "Share")
+    let share = Button::icon(&icons::SHARE, "Share")
         .key("canvas-share")
         .on_press(|_: &mut App, tx| {
             let share = Share::new().text(CANVAS_TITLE);

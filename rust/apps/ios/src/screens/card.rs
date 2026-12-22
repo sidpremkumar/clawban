@@ -104,7 +104,7 @@ fn about(ui: &Ui<'_>, item: &WorkItem) -> El {
             .gap(5.0)
             .child(glyph(
                 &ui.theme,
-                &icons::FLAG,
+                &icons::MISSION,
                 TypeRole::Micro,
                 WORKING_TEXT,
             ))
