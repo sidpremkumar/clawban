@@ -344,14 +344,19 @@ impl AppState {
 
     /// The queue without what the user hid.
     pub(super) fn review_queue(&self, shown: &Shown) -> Vec<&PrSummary> {
-        let queue = self.reviews().and_then(|r| r.queues.get(&shown.board));
+        let Some(reviews) = self.reviews() else {
+            return Vec::new();
+        };
+        #[cfg(test)]
+        reviews.lists.filtered.set(reviews.lists.filtered.get() + 1);
+        let queue = reviews.queues.get(&shown.board);
         queue.map_or_else(Vec::new, |queue| rules::visible(&queue.prs, &shown.config))
     }
 
     /// The pull request on show: the one picked, else the first of the queue.
     pub(super) fn review_pull(&self, shown: &Shown) -> Option<PrId> {
         let picked = shown.config.selected.as_ref().and_then(rules::id_of);
-        picked.or_else(|| Some(self.review_queue(shown).first()?.id.clone()))
+        picked.or_else(|| self.listed_queue(self.reviews()?, shown).first.clone())
     }
 
     /// The board on show. What was asked for on it and is answered later goes with [`Self::edit_review_on`].

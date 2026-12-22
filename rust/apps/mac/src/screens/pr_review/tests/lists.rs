@@ -10,6 +10,8 @@ use crate::shell::command::{Command, ZoomStep};
 
 /// The lines of the demo's queue: two repos and five pull requests.
 const LINES: usize = 7;
+/// The first one GitHub names.
+const FIRST: u64 = 37;
 
 /// The queue as a screen reader hears it, top to bottom.
 fn listed(rig: &mut Rig) -> Vec<String> {
@@ -78,6 +80,30 @@ fn a_redraw_makes_no_queue_again() {
     let typed = |rig: &mut Rig| rig.rt.paste("search");
     assert_eq!(redone(&mut rig, typed), (1, 2), "a search");
     assert_eq!(listed(&mut rig).len(), 2);
+}
+
+/// With nothing picked, the first of the queue is on show, whatever the search leaves.
+#[test]
+fn a_redraw_looks_for_no_first_pull_request_again() {
+    let mut rig = open();
+    let board = shown(&rig).board;
+    rig.update(|app, tx| app.edit_review_on(board, ReviewEdit::Selected(None), tx));
+    settle(&mut rig);
+    let on_show = |rig: &Rig| rig.app().review_pull(&shown(rig));
+    let filtered = |rig: &Rig| rig.app().reviews().unwrap().lists.filtered.get();
+    let before = filtered(&rig);
+    assert_eq!(redone(&mut rig, |_| {}), (0, 0));
+    assert_eq!(filtered(&rig), before);
+    assert_eq!(on_show(&rig), Some(pr(FIRST)));
+
+    rig.click(SEARCH);
+    rig.rt.paste("grades");
+    rig.redraw();
+    assert_eq!(on_show(&rig), Some(pr(FIRST)));
+    rig.update(|app, tx| app.hide_pull(&pr(FIRST), tx));
+    let next = rig.app().review_queue(&shown(&rig))[0].id.clone();
+    assert_ne!(next, pr(FIRST));
+    assert_eq!(on_show(&rig), Some(next));
 }
 
 #[test]

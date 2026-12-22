@@ -6,6 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use clawban_domain::ids::BoardId;
+use clawban_domain::pr::ids::PrId;
 use clawban_engine::query::View;
 use clawban_integrations::github::review::PrSummary;
 use clawban_store::settings::Settings;
@@ -22,6 +23,9 @@ pub struct Lists {
     /// How many lines were built.
     #[cfg(test)]
     pub built: Cell<usize>,
+    /// How often the queue was filtered apart from that.
+    #[cfg(test)]
+    pub filtered: Cell<usize>,
 }
 
 impl Lists {
@@ -49,6 +53,8 @@ struct Sources {
 pub struct Listing {
     /// How many there are without the search.
     pub count: usize,
+    /// The first of those, in GitHub's order.
+    pub first: Option<PrId>,
     /// The repos in their order.
     pub repos: Rc<[String]>,
     pub lines: Vec<Line>,
@@ -123,6 +129,7 @@ impl Listing {
         }
         Self {
             count: queue.len(),
+            first: queue.first().map(|pr| pr.id.clone()),
             repos,
             lines,
         }
