@@ -468,7 +468,7 @@ fn connecting_t3_and_rexs_hooks_go_through_the_gate_and_are_written_down_there()
             hooks: Some(hooks),
             ..FakeLookups::default()
         })),
-        root: DataRoot::new(home.path().join("data")).unwrap(),
+        secrets: engine.ports().secrets.clone(),
         live: false,
         clock: Arc::new(SystemClock),
     };
@@ -492,7 +492,7 @@ fn what_settings_write_outside_waits_for_the_gate_even_if_the_window_thinks_it_i
     let folder = repo.to_str().unwrap();
     let mac = Outside::Mac {
         lookups: None,
-        root: DataRoot::new(home.path().join("data")).unwrap(),
+        secrets: engine.ports().secrets.clone(),
         live: true,
         clock: Arc::new(SystemClock),
     };
@@ -883,7 +883,7 @@ fn disconnecting_forgets_t3s_token_and_offers_to_connect_again() {
     let engine = &with_tokens(folder.path());
     let mac = Outside::Mac {
         lookups: None,
-        root: DataRoot::new(folder.path().to_owned()).unwrap(),
+        secrets: engine.ports().secrets.clone(),
         live: false,
         clock: Arc::new(SystemClock),
     };
@@ -903,15 +903,14 @@ fn disconnecting_forgets_t3s_token_and_offers_to_connect_again() {
 
 #[test]
 fn on_this_mac_hooks_and_tokens_are_only_touched_by_a_live_app() {
-    let folder = tempfile::tempdir().unwrap();
     let demo = Rig::new();
+    let engine = demo.app().engine().unwrap();
     let mac = Outside::Mac {
         lookups: None,
-        root: DataRoot::new(folder.path().join("data")).unwrap(),
+        secrets: engine.ports().secrets.clone(),
         live: false,
         clock: demo.app().place.clock.clone(),
     };
-    let engine = demo.app().engine().unwrap();
     let held = [
         mac.set_hook(engine, RexCli::Claude, true),
         mac.connect_t3(engine),

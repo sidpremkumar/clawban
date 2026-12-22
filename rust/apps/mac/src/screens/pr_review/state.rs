@@ -421,13 +421,14 @@ impl AppState {
         self.in_background(read, done, tx);
     }
 
-    fn hear_queue(&mut self, board: BoardId, read: Result<Queue, GhError>, tx: &mut Tx) {
+    pub(super) fn hear_queue(&mut self, board: BoardId, read: Result<Queue, GhError>, tx: &mut Tx) {
         let view = self.view();
         let config = view.as_ref().and_then(|v| v.board(board)?.review.clone());
+        // Its board is gone.
+        let Some(config) = config else { return };
         let queue = self.reviews_mut().queues.entry(board).or_default();
         queue.is_reading = false;
         queue.is_read = true;
-        let Some(config) = config else { return };
         match read {
             Ok(read) => {
                 let prs = rules::without_own(read.prs, &read.viewer, &config);
@@ -450,6 +451,16 @@ impl AppState {
         {
             self.edit_review(ReviewEdit::Selected(Some(pr.clone().into())), tx);
             self.open_pull(&pr, tx);
+        }
+    }
+
+    /// Lets go of what was read for boards that are gone.
+    pub fn forget_review_boards(&mut self) {
+        let Some(view) = self.view() else { return };
+        let is_gone = |id: &BoardId| view.board(*id).is_none_or(|b| b.review.is_none());
+        let is_any_gone = |reviews: &Reviews| reviews.queues.keys().any(is_gone);
+        if self.reviews().is_some_and(is_any_gone) {
+            self.forget_pulls();
         }
     }
 

@@ -10,7 +10,8 @@ use clawban_domain::card::threads::ThreadSummary;
 use clawban_domain::ids::LinearTeamId;
 use clawban_domain::secrets::SecretKey;
 use clawban_domain::time::Clock;
-use clawban_engine::ports::Lookups;
+use clawban_engine::engine::Engine;
+use clawban_engine::ports::{Lookups, Secrets};
 use clawban_engine::sync::LinearReader;
 use clawban_integrations::linear::LinearError;
 use clawban_integrations::linear::dates::Day;
@@ -18,7 +19,6 @@ use clawban_integrations::linear::due_today::Due;
 use clawban_integrations::linear::model::{IssueDetail, IssueHit, Project, Team, WorkflowState};
 use clawban_integrations::rex::import::Pane;
 use clawban_kit::ui::DryRunNotice;
-use clawban_store::paths::DataRoot;
 use clawban_store::secrets::SecretFile;
 
 use super::fixtures;
@@ -66,7 +66,8 @@ pub enum Outside {
     Mac {
         /// `None` until the boards are open.
         lookups: Option<Arc<dyn Lookups>>,
-        root: DataRoot,
+        /// The engine's, which keeps what it read.
+        secrets: Arc<dyn Secrets>,
         live: bool,
         clock: Arc<dyn Clock>,
     },
@@ -77,9 +78,13 @@ impl Outside {
         if app.place.is_demo() {
             return Self::Demo;
         }
+        let ports = app.engine().map(Engine::ports);
         Self::Mac {
-            lookups: app.engine().map(|engine| engine.ports().lookups.clone()),
-            root: app.place.root.clone(),
+            lookups: ports.map(|ports| ports.lookups.clone()),
+            secrets: ports.map_or_else(
+                || Arc::new(SecretFile::new(&app.place.root)) as Arc<dyn Secrets>,
+                |ports| ports.secrets.clone(),
+            ),
             live: app.is_live(),
             clock: Arc::clone(&app.place.clock),
         }
@@ -87,10 +92,9 @@ impl Outside {
 
     /// Whether the user connected Linear. An unreadable file of keys says so, rather than looking like no keys.
     pub fn has_linear(&self) -> Result<bool, Refused> {
-        let Self::Mac { root, .. } = self else {
+        let Self::Mac { secrets, .. } = self else {
             return Ok(true);
         };
-        let secrets = SecretFile::new(root);
         let has = |key| secrets.read(key).map_err(Refused::because);
         Ok(has(SecretKey::LinearApiKey)?.is_some() || has(SecretKey::LinearOAuthTokens)?.is_some())
     }

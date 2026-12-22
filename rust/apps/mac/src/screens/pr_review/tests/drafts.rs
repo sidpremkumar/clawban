@@ -1,6 +1,9 @@
 //! What is written on a review board and not sent, and what goes when its pull request leaves the queue.
 
+use clawban_engine::events::Change;
+
 use super::*;
+use crate::screens::pr_review::github::Reads;
 use crate::screens::pr_review::state::Pull;
 
 /// An update that nobody asked for waits for each of these.
@@ -81,4 +84,25 @@ fn what_the_user_wrote_is_never_let_go_of() {
     rig.update(|app, _| app.pull_mut(&pr(43)).comment = TextEdit::default());
     rig.update(|app, tx| app.read_queue(true, tx));
     assert!(!is_kept(&rig, 43), "once it is sent, it goes");
+}
+
+#[test]
+fn a_deleted_board_takes_its_queue_and_pull_requests_with_it() {
+    let mut rig = opened(&[36, 43, 37]);
+    let board = shown(&rig).board;
+    let kept = |rig: &Rig| {
+        let has_queue = rig.app().reviews().unwrap().queues.contains_key(&board);
+        has_queue || [36, 43, 37].iter().any(|n| is_kept(rig, *n))
+    };
+    assert!(kept(&rig));
+    rig.update(|app, tx| {
+        app.apply(BoardCommand::Delete(board), tx).unwrap();
+        app.changed(&Change::BoardsChanged, tx);
+    });
+    assert!(!kept(&rig));
+
+    // An answer that was on its way.
+    let late = Bent::EmptyQueue.queue(&[], &[]);
+    rig.update(|app, tx| app.hear_queue(board, late, tx));
+    assert!(!kept(&rig));
 }
