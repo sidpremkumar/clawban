@@ -47,7 +47,14 @@ fn imported(dir: &Path, name: &str) -> (Engine, Workspace) {
     let root = DataRoot::new(dir.to_owned()).expect("a data folder");
     let locked = LockedRoot::acquire(root).expect("the lock");
     let seed = Seed::fixed([1; 16]);
-    let imported = import_v1::import(&locked, &fixture(name), NOW, seed).expect("an import");
+    let imported = import_v1::import(
+        &locked,
+        &fixture(name),
+        NOW,
+        seed,
+        clawban_store::workspace::Origin::Own,
+    )
+    .expect("an import");
     drop(locked);
     (open(dir, 2), imported.workspace)
 }

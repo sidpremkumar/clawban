@@ -14,11 +14,23 @@ use clawban_domain::ids::BoardId;
 use clawban_domain::mission::model::Mission;
 
 use linear::LinearSnapshots;
+use serde::{Deserialize, Serialize};
 
 pub use boards::Boards;
 pub use cards::{Cards, Place};
 pub use shared::Shared;
 pub use unknown::Unknown;
+
+/// Where a workspace's boards came from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    /// Made here, or a demo.
+    #[default]
+    Own,
+    /// A copy of the boards the user works with in the Swift app, whose agents and issues are real.
+    ImportedFromReal,
+}
 
 /// Everything on the user's boards. An inbox is part of its board.
 ///
@@ -34,6 +46,7 @@ pub struct Workspace {
     pub sections: Vec<BoardSection>,
     /// What the boards and Linear agreed on last.
     pub linear_sync: LinearSnapshots,
+    pub origin: Origin,
     /// What a newer build wrote that this one can't read. Saved back as it was.
     pub(crate) unknown: Shared<Unknown>,
 }
