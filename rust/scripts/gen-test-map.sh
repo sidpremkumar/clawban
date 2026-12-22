@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tracks which Swift tests the Rune port has ported. rust/docs/test-map/README.md explains the format.
 #   gen-test-map.sh           every file in Tests/ClawbanTests/, its test count, and how many are mapped
-#   gen-test-map.sh --check   the Swift test files no stage has claimed, then the ones only partly mapped
+#   gen-test-map.sh --check   fails when a Swift test has no row, and lists the files with one
 # Either way it fails when a stage's file has a malformed row, names a Swift test or a Rust test that doesn't exist, or
 # defers a test without saying which Rust test covers it, that it isn't needed, or that it is an open gap.
 set -euo pipefail
@@ -19,13 +19,16 @@ swift = {}
 for path in sorted(pathlib.Path("Tests/ClawbanTests").rglob("*.swift")):
     swift[path.name] = set(re.findall(r"^\s*(?:@\w+\s+)*func (test\w*)", path.read_text(), re.M))
 
-# The names of what the Rust side has: functions, and the goldens a macro makes tests of.
+# The names of the Rust side's tests, those a macro makes among them. A function that isn't a test proves nothing.
 rust_names = set()
 for folder in ("apps", "bins", "crates", "scripts"):
     for path in pathlib.Path("rust", folder).rglob("*.*"):
         if path.suffix in (".rs", ".py") and "target" not in path.parts:
             text = path.read_text()
-            rust_names.update(re.findall(r"\b(?:fn|def) (\w+)", text))
+            rust_names.update(re.findall(r"#\[test\]\s*(?:#\[[^\n]*\]\s*|//[^\n]*\n\s*)*fn (\w+)", text))
+            rust_names.update(re.findall(r"\bdef (test_\w+)", text))
+            for macro in text.split("\nwebkit_tests! {")[1:]:
+                rust_names.update(re.findall(r"^    fn (\w+)\(\)", macro, re.M))
             if path.name == "goldens.rs":
                 rust_names.update(re.findall(r"^\s+(\w+)(?: =>|:) ", text, re.M))
 
@@ -90,6 +93,8 @@ if sys.argv[1] == "--check":
     for file in partial:
         print(f"{file} (partly mapped: {len(mapped[file])} of {len(swift[file])})")
     print(f"{len(unclaimed)} of {len(tested)} Swift test files unclaimed, {len(partial)} partly mapped", file=sys.stderr)
+    if unclaimed or partial:
+        problems.append("every Swift test needs a row: see rust/docs/test-map/README.md")
 else:
     print("| Swift file | Tests | Mapped |\n| --- | ---: | ---: |")
     for file, tests in swift.items():
