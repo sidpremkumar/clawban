@@ -11,6 +11,7 @@ mod client;
 pub mod diff;
 pub mod discovery;
 pub mod labels;
+pub mod pictures;
 pub mod pr;
 pub mod review;
 pub mod schedule;
