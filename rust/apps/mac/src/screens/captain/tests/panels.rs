@@ -316,6 +316,45 @@ fn a_video_in_a_message_shows_its_still_length_and_size_once_it_was_read() {
 }
 
 #[test]
+fn pressing_a_video_opens_its_file_or_its_page() {
+    use crate::screens::captain::{pictures, source};
+    use clawban_engine::ports::Openable;
+    use clawban_kit::markdown::MediaKind;
+
+    let still = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/getting-started.mp4"
+    );
+    let web = "https://example.com/tour.mp4";
+    let at_home = Openable::File(source::home().join("clips/tour.mp4"));
+    for (named, opens) in [
+        (still, Openable::File(PathBuf::from(still))),
+        ("~/clips/tour.mp4", at_home),
+        (web, Openable::Url(web.to_owned())),
+    ] {
+        let mut rig = scene("captain/chat");
+        let thread = super::shown(&rig);
+        let said = super::demo::said(&format!("![Tour]({named})"));
+        rig.update(|app, tx| app.hear_chat(&thread, said, tx));
+        if named != web {
+            let read = pictures::read(Path::new(still), MediaKind::Video);
+            rig.update(|app, _| app.chats_mut().hear_picture(named.to_owned(), read));
+        }
+        let elements = rig.rt.elements();
+        let play = elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some("Play Tour"));
+        let [x, y, width, height] = play.expect("a video to press").rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        rig.rt.pointer_move(x, y);
+        rig.rt.pointer_down(x, y);
+        rig.rt.pointer_up(x, y);
+        rig.frames();
+        assert_eq!(rig.fakes().opener.opened(), [opens], "{named}");
+    }
+}
+
+#[test]
 fn in_the_shipping_yard_the_chat_leaves_its_bar_to_the_yard() {
     let mut rig = scene("captain/chat");
     let board = rig.app().selected.unwrap();

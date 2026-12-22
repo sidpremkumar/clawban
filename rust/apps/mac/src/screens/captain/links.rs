@@ -6,14 +6,15 @@ use clawban_domain::ids::{BoardId, CardId, ThreadId};
 use clawban_domain::pr::ids::PrId;
 use clawban_domain::search::mentions;
 use clawban_engine::command::{PanelEdit, UiCommand};
+use clawban_engine::ports::Openable;
 use clawban_engine::query::View;
 use clawban_integrations::linear::urls::identifier;
-use clawban_kit::markdown::{LinkIndex, LinkedCard, LinkedPullRequest};
+use clawban_kit::markdown::{LinkIndex, LinkedCard, LinkedPullRequest, Media, Source};
 use clawban_kit::webview::picker;
 use rune::Tx;
 
 use super::chats::{FIELD, region};
-use super::subject;
+use super::{pictures, source, subject};
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
 
@@ -58,6 +59,17 @@ impl AppState {
         } else {
             // Anything that isn't a pull request is opened as it is.
             self.open_pull_request_by_settings(url, tx);
+        }
+    }
+
+    /// Opens a picture or a video in a message: a file in the app that takes it, one on the web in the browser.
+    pub fn open_chat_media(&mut self, media: &Media, tx: &mut Tx) {
+        match &media.source {
+            Source::Local(path) => {
+                let path = pictures::whole(path, Some(&source::home()));
+                self.open_on_mac(&Openable::File(path), tx);
+            }
+            Source::Remote(url) => self.open_web_link(url, |_| url.clone(), tx),
         }
     }
 

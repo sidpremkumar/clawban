@@ -113,7 +113,7 @@ impl Files {
 }
 
 /// The user's folder, for a path that starts with `~/`.
-fn whole(path: &str, home: Option<&Path>) -> PathBuf {
+pub(super) fn whole(path: &str, home: Option<&Path>) -> PathBuf {
     match (path.strip_prefix("~/"), home) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => PathBuf::from(path),

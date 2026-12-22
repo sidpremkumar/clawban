@@ -283,6 +283,27 @@ mod tests {
     }
 
     #[test]
+    fn without_a_lookup_nothing_is_on_its_way_forever() {
+        use crate::chat::{Lookup, NoLookup};
+        use crate::markdown::Source;
+
+        for (kind, says) in [
+            (MediaKind::Image, "picture not shown here"),
+            (MediaKind::Video, "Tour: video not shown here"),
+        ] {
+            let media = Media {
+                kind,
+                alt: "Tour".to_owned(),
+                source: Source::Local("/tmp/tour".to_owned()),
+            };
+            let MediaState::Unavailable(reason) = NoLookup.media(&media) else {
+                panic!("{kind:?} isn't unavailable");
+            };
+            assert_eq!(reason, says);
+        }
+    }
+
+    #[test]
     fn a_picture_is_never_made_larger() {
         assert_eq!(fitted((100.0, 50.0), (760.0, 460.0)), (100.0, 50.0));
         assert_eq!(fitted((1520.0, 460.0), (760.0, 460.0)), (760.0, 230.0));
