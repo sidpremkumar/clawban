@@ -153,3 +153,30 @@ fn clove_repos_in_every_shape() {
     let tilde = parse_repos(br#"["~/dev/x"]"#, Path::new("/home/sam"));
     assert!(tilde.contains(Path::new("/home/sam/dev/x")));
 }
+
+#[test]
+fn a_failed_layout_says_what_to_do() {
+    use crate::t3::db::failures::suggested_fix;
+    use clawban_domain::card::needs_you::failure_summary;
+
+    let cases = [
+        (
+            "Workspace preparation failed: This project lays out its worktrees with its own command (worktreeLayout in \
+             t3.json), which nobody has approved as it is written now. Review and approve it…",
+            "Workspace setup failed: worktree command not approved",
+            "Worktree layout",
+        ),
+        (
+            "Workspace preparation failed: The project's worktree layout command failed: exit 127",
+            "Workspace setup failed: worktree command failed",
+            "clove init",
+        ),
+    ];
+    for (failure, summary, fix) in cases {
+        assert_eq!(failure_summary(Some(failure)).as_deref(), Some(summary));
+        assert!(
+            suggested_fix(Some(failure), None).contains(fix),
+            "{failure}"
+        );
+    }
+}

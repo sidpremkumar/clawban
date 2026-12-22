@@ -293,3 +293,48 @@ fn a_missing_rex_and_a_missing_session_are_told_apart() {
     assert!(RexError::Failed("Session not found".into()).is_session_missing());
     assert!(!RexError::Failed("connection refused".into()).is_session_missing());
 }
+
+/// Opens two windows in the Rex on this Mac and closes them again.
+#[test]
+#[ignore = "needs a running Rex"]
+fn a_real_rex_opens_reads_and_closes_panes() {
+    use crate::process::{ProcessRunner, SystemRunner};
+
+    let runner = Arc::new(SystemRunner::new());
+    let help = runner.run(&Invocation::new(Tool::Rex, ["--help"])).unwrap();
+    assert!(help.stdout_text().contains("--autostart"));
+
+    let client = RexClient::new(runner, "/Users/alice", || {});
+    client.sessions().unwrap();
+    let env = [("CLAWBAN_RUNTIME", "rex".to_owned())];
+    let command = strings(&["/bin/sh", "-c", "echo CLAWBAN_LIVE_OK; sleep 20"]);
+    let window = NewWindow {
+        label: "w1",
+        folder: "/tmp",
+        command: &command,
+        env: &env,
+    };
+    let label = format!("clawban-live-{}", crate::rex::random_hex(4));
+    let first = client.new_session(&label, &window).unwrap();
+    let second = client
+        .new_window(
+            &first.session,
+            &NewWindow {
+                label: "w2",
+                ..window
+            },
+        )
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    let inspection = client.inspect(&first.session).unwrap();
+    let program = client.program(&first.session, &first.block).unwrap();
+    let text = client.capture(&first.session, &first.block).unwrap();
+    for made in [&second, &first] {
+        client.close(&made.session, &made.block).unwrap();
+    }
+    assert_eq!(inspection.windows.len(), 2);
+    assert!(inspection.window_of(&second.block).is_some());
+    assert_eq!(program.exit_code, None);
+    assert!(text.contains("CLAWBAN_LIVE_OK"), "{text}");
+}
