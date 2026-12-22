@@ -72,6 +72,26 @@ pub(super) fn cli(name: &str) -> Result<RexCli, Refusal> {
     }
 }
 
+/// The CLI and model for a session in Rex: what the caller names, else the board's usual, else the user's.
+pub(super) fn rex_choice(
+    named: Option<&str>,
+    model: Option<&str>,
+    usual: Option<&RexCliChoice>,
+    default: RexCli,
+) -> Result<RexCliChoice, Refusal> {
+    let named = given(named).map(cli).transpose()?;
+    let model = given(model);
+    if let Some(model) = model.filter(|m| !is_valid_model(m)) {
+        return Err(Refusal::ModelSlug(model.to_owned()));
+    }
+    Ok(RexCliChoice {
+        cli: named.or(usual.map(|u| u.cli)).unwrap_or(default),
+        model: model
+            .map(str::to_owned)
+            .or_else(|| usual.and_then(|u| u.model.clone())),
+    })
+}
+
 pub(super) struct CreateBoard;
 
 #[derive(Deserialize)]
@@ -173,16 +193,9 @@ impl RexArgs {
         if !is_branch_name(&rex.base_branch) {
             return Err(Refusal::BaseBranch(rex.base_branch));
         }
-        let cli = given(self.cli.as_deref()).map(cli).transpose()?;
-        let model = given(self.model.as_deref());
-        if let Some(model) = model.filter(|m| !is_valid_model(m)) {
-            return Err(Refusal::ModelSlug(model.to_owned()));
-        }
-        if cli.is_some() || model.is_some() {
-            let choice = RexCliChoice {
-                cli: cli.unwrap_or(settings.rex.default_cli.card),
-                model: model.map(str::to_owned),
-            };
+        let (cli, model) = (self.cli.as_deref(), self.model.as_deref());
+        let choice = rex_choice(cli, model, None, settings.rex.default_cli.card)?;
+        if given(cli).or(given(model)).is_some() {
             rex.models = Some(ByRole {
                 captain: Some(choice.clone()),
                 minion: Some(choice.clone()),

@@ -1,4 +1,5 @@
 use clawban_domain::coordinator::{CrewMember, CrewMessage};
+use clawban_domain::inbox::messages::Responder;
 use clawban_domain::mission::model::MissionDraft;
 use clawban_engine::command::{CoordinatorCommand, MissionCommand};
 
@@ -130,6 +131,75 @@ fn only_prose_is_fenced() {
         let line = said.lines().find(|l| l.contains(own)).unwrap();
         assert!(!line.contains("<untrusted-data"), "{line}");
     }
+}
+
+#[test]
+fn open_items_are_listed_in_short_and_the_board_has_them_whole() {
+    let rig = Rig::new();
+    let board = rig.board("Work");
+    let card = rig.card(board, "Fix the export", "");
+    for (id, summary) in [("ib-1", "Pick a DB"), ("ib-2", "Old news")] {
+        let mut item = InboxItem::new(id.into(), InboxKind::Decision, summary, "Why", demo::NOW);
+        item.card_id = Some(card);
+        let item = Box::new(item);
+        rig.run(InboxCommand::Add { board, item });
+    }
+    let (item, by) = ("ib-2".into(), Responder::User);
+    rig.run(InboxCommand::Dismiss { board, item, by });
+    let said = status(&rig, From::User, "Work");
+    for part in [
+        "Inbox (waiting on the user)",
+        "ib-1 [decision]",
+        "Pick a DB",
+        "(Fix the export)",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("Old news"), "{said}");
+    let shown = rig.ok(From::User, "clawban_get_board", json!({"board": "Work"}));
+    let shown = data(&shown);
+    let [item] = shown["inbox"].as_array().unwrap().as_slice() else {
+        panic!("one item: {shown}");
+    };
+    assert_eq!(item["id"], "ib-1");
+    assert!(item["detail"].as_str().unwrap().contains("Why"));
+}
+
+#[test]
+fn missions_and_the_last_messages_are_in_the_status() {
+    let rig = Rig::new();
+    let board = rig.board("Trails");
+    let mission = rig.mission(board, "Offline maps");
+    rig.mission(board, "Search overhaul");
+    rig.mate(board, mission, thread("mate"));
+    for i in 0..12_u8 {
+        let message = CrewMessage {
+            id: clawban_domain::ids::MessageId::from_bytes([i; 16]),
+            from: CrewMember::MissionMate("Offline maps".to_owned()),
+            mission_id: Some(mission),
+            to: Some(CrewMember::Captain),
+            text: format!("note {i}."),
+            created_at: demo::NOW,
+        };
+        rig.run(CoordinatorCommand::Post(board, Box::new(message)));
+    }
+    let said = status(&rig, From::User, "Trails");
+    let line = |of: &str| {
+        said.lines()
+            .find(|l| l.contains(of) && l.contains("clawban://mission/"))
+    };
+    assert!(
+        line("Offline maps").unwrap().contains("has its own mate"),
+        "{said}"
+    );
+    assert!(
+        line("Search overhaul")
+            .unwrap()
+            .contains("no mate of its own"),
+        "{said}"
+    );
+    let has = |note: &str| said.contains(note);
+    assert!(has("note 11.") && has("note 2.") && !has("note 1.") && !has("note 0."));
 }
 
 #[test]

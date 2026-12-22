@@ -1,6 +1,7 @@
 //! Starting a board's captain, minion and mission mates. The calls block until the runtime has answered.
 
 use clawban_domain::agent_runtime::SendRequest;
+use clawban_domain::board::workspace::{ByRole, RexCliChoice};
 use clawban_domain::coordinator::updates::CURRENT_VERSION;
 use clawban_domain::coordinator::{
     Captain, CoordinatorThread, CrewMember, CrewMessage, Minion, MissionMate,
@@ -25,13 +26,15 @@ fn gone(seat: Seat) -> CommandError {
     }
 }
 
-/// Starts a session for the seat, without putting it there. `prompt` is what it is told, when that isn't the usual.
+/// Starts a session for the seat, without putting it there. `prompt` is what it is told, when that isn't the
+/// usual, and `cli` what a captain in Rex runs in.
 pub(crate) fn launch(
     engine: &Engine,
     out: &Outbound,
     (board, seat): (BoardId, Seat),
     brief: MateBrief,
     prompt: Option<&str>,
+    cli: Option<RexCliChoice>,
 ) -> Started {
     let view = engine.view();
     let place = Place::find(&view, board, seat).ok_or_else(|| gone(seat))?;
@@ -48,9 +51,21 @@ pub(crate) fn launch(
     };
     let model = place.model(&engine.settings());
     let window = place.window();
+    let mut board = place.board.clone();
+    if let (Some(cli), Some(rex)) = (cli, &mut board.rex) {
+        let by_role = rex.models.take().unwrap_or(ByRole {
+            captain: None,
+            minion: None,
+            agent: None,
+        });
+        rex.models = Some(ByRole {
+            captain: Some(cli),
+            ..by_role
+        });
+    }
     let answer = out.start_coordinator(&StartCoordinator {
         part: part_of(seat),
-        board: place.board,
+        board: &board,
         title: &place.title(),
         prompt,
         model: model.as_ref(),
@@ -88,9 +103,15 @@ fn current(engine: &Engine, board: BoardId, seat: Seat) -> Option<CoordinatorThr
 }
 
 /// Starts a session for the seat and puts it there.
-fn start(engine: &Engine, out: &Outbound, board: BoardId, seat: Seat, brief: MateBrief) -> Started {
+fn start(
+    engine: &Engine,
+    out: &Outbound,
+    (board, seat): (BoardId, Seat),
+    brief: MateBrief,
+    cli: Option<RexCliChoice>,
+) -> Started {
     let old = current(engine, board, seat);
-    let answer = launch(engine, out, (board, seat), brief, None)?;
+    let answer = launch(engine, out, (board, seat), brief, None, cli)?;
     if let Answer::Done(thread) = &answer {
         let seated = engine.apply(take_seat(board, seat, brief, thread, old.is_some()));
         let has_seat =
@@ -147,15 +168,33 @@ fn take_seat(
     .into()
 }
 
-/// Starts a new captain for the board, in place of the one it has.
-pub fn start_captain(engine: &Engine, out: &Outbound, board: BoardId) -> Started {
-    start(engine, out, board, Seat::Captain, MateBrief::Planning)
+/// Starts a new captain for the board, in place of the one it has. `cli` is what this one runs in on a Rex board, when
+/// that isn't the board's usual.
+pub fn start_captain(
+    engine: &Engine,
+    out: &Outbound,
+    board: BoardId,
+    cli: Option<RexCliChoice>,
+) -> Started {
+    start(
+        engine,
+        out,
+        (board, Seat::Captain),
+        MateBrief::Planning,
+        cli,
+    )
 }
 
 /// Starts a minion, which gets the board's events from then on, and tells a running captain: what it was told when it
 /// started doesn't know of one.
 pub fn start_minion(engine: &Engine, out: &Outbound, board: BoardId) -> Started {
-    let started = start(engine, out, board, Seat::Minion, MateBrief::Planning)?;
+    let started = start(
+        engine,
+        out,
+        (board, Seat::Minion),
+        MateBrief::Planning,
+        None,
+    )?;
     let captain = current(engine, board, Seat::Captain);
     mention(out, captain.as_ref(), minion_split_note());
     Ok(started)
@@ -171,9 +210,16 @@ pub fn start_captain_with_minion(
     let minion = match current(engine, board, Seat::Minion) {
         Some(_) => Ok(()),
         // The captain there is now is replaced in a moment, so it isn't told.
-        None => start(engine, out, board, Seat::Minion, MateBrief::Planning).map(drop),
+        None => start(
+            engine,
+            out,
+            (board, Seat::Minion),
+            MateBrief::Planning,
+            None,
+        )
+        .map(drop),
     };
-    (start_captain(engine, out, board), minion.err())
+    (start_captain(engine, out, board, None), minion.err())
 }
 
 /// Starts the mate of a mission. For one that is under way, the captain and the message board are told too.
@@ -184,7 +230,13 @@ pub fn start_mission_mate(
     mission: MissionId,
     brief: MateBrief,
 ) -> Started {
-    let started = start(engine, out, board, Seat::MissionMate(mission), brief)?;
+    let started = start(
+        engine,
+        out,
+        (board, Seat::MissionMate(mission)),
+        brief,
+        None,
+    )?;
     if brief == MateBrief::Planning {
         return Ok(started);
     }

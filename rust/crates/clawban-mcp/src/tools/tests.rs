@@ -1,8 +1,13 @@
+mod agents;
 mod cards;
 mod config;
 mod icon;
 mod import;
+mod inbox;
+mod messages;
+mod notify;
 mod status;
+mod talk;
 mod watch;
 
 use clawban_domain::card::agent::AgentStatus;

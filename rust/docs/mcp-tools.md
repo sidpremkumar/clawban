@@ -45,22 +45,22 @@ nothing.
 | `clawban_import_rex_session` | Cards | yes | no | no | no | no | yes |
 | `clawban_set_pr_labels` | Cards | yes | yes | yes | yes | no | yes |
 | `clawban_watch_pr` | Cards | yes | yes | yes | yes | no | yes |
-| `clawban_start_agent` | Agents | yes | yes | yes | yes | no | not yet |
-| `clawban_read_agent` | Agents | yes | yes | yes | yes | no | not yet |
-| `clawban_send_to_agent` | Agents | yes | yes | yes | yes | no | not yet |
-| `clawban_answer_agent` | Agents | yes | yes | yes | no | no | not yet |
-| `clawban_detach_agent` | Agents | yes | yes | yes | yes | no | not yet |
-| `clawban_settle_thread` | Agents | yes | yes | yes | yes | no | not yet |
+| `clawban_start_agent` | Agents | yes | yes | yes | yes | no | yes |
+| `clawban_read_agent` | Agents | yes | yes | yes | yes | no | yes |
+| `clawban_send_to_agent` | Agents | yes | yes | yes | yes | no | yes |
+| `clawban_answer_agent` | Agents | yes | yes | yes | no | no | yes |
+| `clawban_detach_agent` | Agents | yes | yes | yes | yes | no | yes |
+| `clawban_settle_thread` | Agents | yes | yes | yes | yes | no | yes |
 | `clawban_start_mate` | Coordinators | yes | no | no | no | no | yes |
-| `clawban_set_mate` | Coordinators | yes | no | no | no | no | not yet |
-| `clawban_tell_mate` | Coordinators | yes | no | no | yes | no | not yet |
-| `clawban_tell_minion` | Coordinators | yes | yes | yes | no | no | not yet |
-| `clawban_tell_mission_mate` | Coordinators | yes | yes | yes | no | no | not yet |
-| `clawban_post_to_board` | Coordinators | yes | yes | yes | no | no | not yet |
-| `clawban_ask_board_mate` | Coordinators | yes | no | no | no | no | not yet |
-| `clawban_notify_user` | Coordinators | yes | yes | yes | no | no | not yet |
-| `clawban_inbox` | Coordinators | yes | yes | yes | yes | no | not yet |
-| `clawban_inbox_resolve` | Coordinators | yes | yes | yes | yes | no | not yet |
+| `clawban_set_mate` | Coordinators | yes | no | no | no | no | yes |
+| `clawban_tell_mate` | Coordinators | yes | no | no | yes | no | yes |
+| `clawban_tell_minion` | Coordinators | yes | yes | yes | no | no | yes |
+| `clawban_tell_mission_mate` | Coordinators | yes | yes | yes | no | no | yes |
+| `clawban_post_to_board` | Coordinators | yes | yes | yes | no | no | yes |
+| `clawban_ask_board_mate` | Coordinators | yes | no | no | no | no | yes |
+| `clawban_notify_user` | Coordinators | yes | yes | yes | no | no | yes |
+| `clawban_inbox` | Coordinators | yes | yes | yes | yes | no | yes |
+| `clawban_inbox_resolve` | Coordinators | yes | yes | yes | yes | no | yes |
 | `clawban_start_mission` | Missions | yes | yes | yes | no | no | not yet |
 | `clawban_mission_ask` | Missions | yes | yes | yes | no | no | not yet |
 | `clawban_update_mission` | Missions | yes | yes | yes | no | no | not yet |
@@ -80,8 +80,12 @@ nothing.
 | `clawban_grafana_datasources` | Grafana | yes | yes | yes | yes | no | not yet |
 | `clawban_grafana_query` | Grafana | yes | yes | yes | yes | no | not yet |
 
-Two things a done tool can't do yet: `clawban_create_board` refuses `create_linear_project`, and `clawban_open` needs the
-app's window, which nothing hands to the server so far.
+Three things a done tool can't do yet: `clawban_create_board` refuses `create_linear_project`, `clawban_tell_mate`
+refuses a `sketch` (`html` works), and `clawban_open` needs the app's window, which nothing hands to the server so far.
+
+Rex can do less than T3. `clawban_send_to_agent` with `deliver: "now"` and `clawban_settle_thread` with `settled: false`
+answer with `{"error": "unsupported_on_rex", "hint": …}`. An agent's question there is answered in its pane, and
+`clawban_ask_board_mate` can ask a captain in Rex but not read its reply.
 
 `clawban_set_master` and `clawban_tell_master` still work, as `clawban_set_mate` and `clawban_tell_mate`: captains were
 called that once, and threads from then use the old names. So do the arguments `make_me_master`, `master_thread_id` and
@@ -97,7 +101,7 @@ instructions. Ids, titles, links and names aren't fenced, since other tools take
 
 A tool that would start or message somebody goes through the engine's gate. In a dry run nobody is started or messaged,
 and the answer says "This is a dry run" and what would have happened. Changes to Clawban's own boards are made as usual.
-Linear and T3 are read as usual; an icon at `image_url` isn't downloaded. In `--demo` nothing runs that could start
+An inbox item whose answer the minion wasn't sent stays open. Linear and T3 are read as usual; an icon at `image_url` isn't downloaded. In `--demo` nothing runs that could start
 anybody, so those tools say that Clawban's services aren't running.
 
 ## The server

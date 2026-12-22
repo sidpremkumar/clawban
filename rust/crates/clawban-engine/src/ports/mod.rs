@@ -87,6 +87,8 @@ pub struct Notification {
     pub title: String,
     pub body: String,
     pub target: Option<Target>,
+    /// The card to point at after the click, when `target` opens something else.
+    pub card: Option<CardId>,
     pub sound: bool,
 }
 

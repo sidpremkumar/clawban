@@ -1,12 +1,14 @@
 //! The clients are made here and asked nothing: no test in this file starts a program or reads the user's files.
 
-use clawban_domain::agent_runtime::RexCli;
+use clawban_domain::agent_runtime::{RexCli, ThreadMessage};
+use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::BoardId;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::ImageError;
 use clawban_integrations::http::{HttpError, Request, Response};
 use clawban_integrations::rex::audit::Entry;
 use clawban_integrations::rex::runtime::{PaneRole, PaneTokens, TokenOwner};
+use clawban_integrations::t3::db::state::ThreadSnapshot;
 use clawban_store::lock::LockedRoot;
 use clawban_store::secrets::SecretFile;
 use clawban_store::seed::Seed;
@@ -222,5 +224,29 @@ fn a_picture_is_only_asked_for_by_a_live_app_and_never_on_this_machine_or_its_ne
         let refused = mac.picture(address);
         let refused = matches!(refused, Err(PictureError::Image(ImageError::Download(_))));
         assert!(refused, "{address}");
+    }
+}
+
+#[test]
+fn what_was_said_in_a_thread_comes_without_the_users_secrets() {
+    let secrets = FakeSecrets::default();
+    secrets.set(SecretKey::LinearApiKey, "sample-linear-key");
+    let redactor = ThisMac::redactor_for(Arc::new(secrets));
+    let said = || "The key is sample-linear-key.".to_owned();
+    let message = ThreadMessage {
+        by_agent: true,
+        text: said(),
+        at: None,
+    };
+    let state = ThreadSnapshot {
+        last_message: Some(said()),
+        ..ThreadSnapshot::new("t-1".into(), AgentStatus::Idle)
+    };
+    let (state, messages) = lookups::without_secrets(state, vec![message], &redactor);
+    for text in [&state.last_message.unwrap(), &messages[0].text] {
+        assert!(
+            text.starts_with("The key is ") && !text.contains("sample-linear-key"),
+            "{text}"
+        );
     }
 }

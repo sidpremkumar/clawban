@@ -17,7 +17,7 @@ use crate::monitor::fakes::{PANE, Watch};
 use crate::notify::Sent;
 use crate::notify::nudges::Nudges;
 use crate::outbox::{Dispatcher, file};
-use crate::ports::Target;
+use crate::ports::{Notification, Target};
 use crate::testing::{T0, agent, errands, pr};
 
 const BRANCH_EXISTS: &str = "Workspace preparation failed during provision worktree: Git command failed in \
@@ -307,6 +307,24 @@ fn the_user_is_reminded_of_a_card_that_is_theirs() {
 }
 
 // HandsOffLockTests
+
+#[test]
+fn a_tools_notification_can_be_silent_and_open_a_chat_about_a_card() {
+    let crew = Crew::new(AgentStatus::Running);
+    let note = Notification {
+        id: "note".to_owned(),
+        title: "Which index?".to_owned(),
+        body: "Bearer sample-token-0123456789abcdef".to_owned(),
+        target: Some(Target::Inbox(crew.board)),
+        card: Some(crew.card),
+        sound: false,
+    };
+    crew.tools.post(note.clone());
+    let posted = crew.fakes.notifier.posted().remove(0);
+    assert!(!posted.body.contains("sample-token"), "{}", posted.body);
+    let body = posted.body.clone();
+    assert_eq!(posted, Notification { body, ..note });
+}
 
 #[test]
 fn hands_off_takes_back_that_cards_nudge_and_no_other() {

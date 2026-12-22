@@ -76,6 +76,7 @@ pub fn recycle(
         (board, seat),
         MateBrief::Handoff,
         Some(&prompt),
+        None,
     )?;
     let Answer::Done(new) = started else {
         return Ok(Recycled::DryRun);

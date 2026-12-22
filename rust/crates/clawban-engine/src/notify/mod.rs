@@ -106,12 +106,22 @@ impl Tools {
 
     /// Tells the user something that isn't about the app itself.
     pub(crate) fn notify(&self, id: String, title: &str, body: &str, target: Target) {
-        let notification = Notification {
+        self.post(Notification {
             id,
-            title: self.redactor.redact(title),
-            body: self.redactor.redact(body),
+            title: title.to_owned(),
+            body: body.to_owned(),
             target: Some(target),
+            card: None,
             sound: true,
+        });
+    }
+
+    /// Shows the user a notification, with the secrets taken out of its words.
+    pub fn post(&self, notification: Notification) {
+        let notification = Notification {
+            title: self.redactor.redact(&notification.title),
+            body: self.redactor.redact(&notification.body),
+            ..notification
         };
         // The notifier says itself when it isn't allowed to show any.
         let _ = self.engine.ports().notifier.post(&notification);

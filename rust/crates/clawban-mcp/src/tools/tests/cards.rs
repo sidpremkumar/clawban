@@ -123,6 +123,39 @@ fn a_card_is_changed_by_its_issues_name() {
 }
 
 #[test]
+fn an_agents_move_leaves_auto_move_alone_and_goes_to_the_top() {
+    let rig = Rig::new();
+    let board = rig.board("Work");
+    let (old, card) = (rig.card(board, "Old", ""), rig.card(board, "CI speed", ""));
+    rig.agent(card, |a| a.status = AgentStatus::Completed);
+    let update = |id: CardId, args: Value| {
+        let mut args = args;
+        args["card"] = json!(id.to_string());
+        data(&rig.ok(From::User, "clawban_update_card", args))
+    };
+    let own = || rig.engine.view().card(card).unwrap().moves_with_agent;
+    update(old, json!({"column": "In Review"}));
+    update(card, json!({"column": "Done"}));
+    let moved = update(card, json!({"column": "In Review"}));
+    assert_eq!((moved["auto_move"].clone(), own()), (json!(true), true));
+    let view = rig.engine.view();
+    let review = view.board(board).unwrap().column_for(ColumnRole::Review);
+    let review = review.unwrap().id;
+    let titles = view.cards_on(board).filter(|c| c.column_id == review);
+    let mut titles: Vec<_> = titles.map(|c| (c.sort_order, c.title.as_str())).collect();
+    titles.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    assert_eq!(
+        titles.iter().map(|t| t.1).collect::<Vec<_>>(),
+        ["CI speed", "Old"]
+    );
+
+    let off = update(card, json!({"auto_move": false}));
+    assert_eq!((off["auto_move"].clone(), own()), (json!(false), false));
+    update(card, json!({"auto_move": true}));
+    assert!(own());
+}
+
+#[test]
 fn an_issue_on_two_boards_means_the_card_on_the_live_one() {
     let rig = Rig::new();
     let (old, today) = (rig.board("Due Fri"), rig.board("Due Wed"));

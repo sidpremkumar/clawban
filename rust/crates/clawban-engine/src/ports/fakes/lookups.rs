@@ -1,22 +1,23 @@
 //! What a made-up user has in T3 Code, Rex, Linear and their repos.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
+use clawban_domain::agent_runtime::{RexCli, RuntimeKind, ThreadMessage};
 use clawban_domain::board::workspace::{T3Project, ThreadModel};
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::color::HexColor;
-use clawban_domain::ids::{ProjectId, RexSessionId, ThreadId};
+use clawban_domain::ids::{ProjectId, RexBlockId, RexSessionId, ThreadId};
 use clawban_domain::pr::labels::Label;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::{Image, MAX_ICON_BYTES};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::{Block, Inspection, Session, Window};
 use clawban_integrations::rex::import::Pane;
-use clawban_integrations::t3::cli::{ThreadListing, ThreadSummary};
+use clawban_integrations::t3::cli::{CliError, ThreadListing, ThreadSummary};
 use clawban_integrations::t3::command::RequestId;
 use clawban_integrations::t3::db::DbError;
+use clawban_integrations::t3::db::state::ThreadSnapshot;
 use clawban_integrations::t3::db::threads::ThreadModelState;
 use clawban_integrations::t3::models::{Model, ModelSelection, Provider};
 use clawban_integrations::t3::requests::{
@@ -24,9 +25,12 @@ use clawban_integrations::t3::requests::{
 };
 use clawban_integrations::t3::skills::{Skill, SkillKind, SkillSource};
 
-use super::SampleLinear;
+use super::{SampleLinear, lock};
 use crate::ports::{Lookups, PictureError};
 use crate::sync::LinearReader;
+
+/// A thread and its messages, oldest first.
+pub type Conversation = (ThreadSnapshot, Vec<ThreadMessage>);
 
 /// Answers from what is in it. [`Default`] has nothing in it.
 #[derive(Clone, Debug, Default)]
@@ -54,6 +58,10 @@ pub struct FakeLookups {
     pub picture: Vec<u8>,
     /// As in a dry run.
     pub is_picture_refused: bool,
+    /// Threads in T3 with what was said in them. Any other can't be read. More can come in while a test runs.
+    pub conversations: Arc<Mutex<Vec<Conversation>>>,
+    /// What stands in Rex panes.
+    pub pane_texts: Vec<(RexBlockId, String)>,
 }
 
 impl FakeLookups {
@@ -160,6 +168,8 @@ impl FakeLookups {
             }],
             linear: Some(Arc::new(SampleLinear::sample())),
             is_picture_refused: false,
+            conversations: Arc::default(),
+            pane_texts: vec![],
             picture: b"\x89PNG\r\n\x1a\nsample".to_vec(),
         }
     }
@@ -277,6 +287,24 @@ impl Lookups for FakeLookups {
             return Err(PictureError::DryRun);
         }
         Ok(Image::check(self.picture.clone(), MAX_ICON_BYTES)?)
+    }
+
+    fn t3_conversation(
+        &self,
+        thread: &ThreadId,
+        limit: usize,
+    ) -> Result<(ThreadSnapshot, Vec<ThreadMessage>), CliError> {
+        let not_running = || CliError::NotRunning("T3 Code isn't running.".to_owned());
+        let conversations = lock(&self.conversations);
+        let found = conversations.iter().find(|(s, _)| s.thread == *thread);
+        let (state, messages) = found.ok_or_else(not_running)?;
+        let start = messages.len().saturating_sub(limit);
+        Ok((state.clone(), messages[start..].to_vec()))
+    }
+
+    fn rex_text(&self, _: &RexSessionId, block: &RexBlockId) -> Result<String, RexError> {
+        let gone = || RexError::NotReady("no such pane".to_owned());
+        of(&self.pane_texts, block).ok_or_else(gone)
     }
 }
 

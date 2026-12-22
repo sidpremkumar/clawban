@@ -9,9 +9,16 @@ pub use clawban_integrations::linear::model::{IssueDetail, Project, Team, Workfl
 pub use clawban_integrations::rex::client::Inspection;
 pub use clawban_integrations::rex::models::is_valid_model;
 pub use clawban_integrations::rex::runtime::{PaneRole, TokenOwner};
+pub use clawban_integrations::t3::command::{Answer, Answers, RequestId};
 pub use clawban_integrations::t3::db::DbError;
 pub use clawban_integrations::t3::db::failures::suggested_fix;
+pub use clawban_integrations::t3::db::queue::Push;
+pub use clawban_integrations::t3::db::state::ThreadSnapshot;
 pub use clawban_integrations::t3::models::{ModelError, resolve};
+pub use clawban_integrations::t3::requests::{
+    AnswerError, Form, PendingRequest, Question, QuestionOption, Questions, Response,
+};
+pub use clawban_integrations::t3::server::ServerError;
 pub use clawban_store::paths::DataRoot;
 
 /// Files only the user may read, never written or read through a link.

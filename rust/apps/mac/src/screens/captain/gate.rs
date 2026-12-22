@@ -147,7 +147,7 @@ impl Gate {
         };
         self.through(|out| {
             Outcome::of(match seat {
-                Seat::Captain => crew::start_captain(engine, out, board),
+                Seat::Captain => crew::start_captain(engine, out, board, None),
                 Seat::Minion => crew::start_minion(engine, out, board),
                 Seat::MissionMate(mission) => {
                     crew::start_mission_mate(engine, out, board, mission, MateBrief::Handoff)

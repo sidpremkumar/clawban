@@ -3,7 +3,8 @@
 use clawban_domain::board::icon::IconError;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Card;
-use clawban_domain::ids::{CardId, RexBlockId, RexSessionId, RexWindowId, ThreadId};
+use clawban_domain::ids::{CardId, InboxItemId, RexBlockId, RexSessionId, RexWindowId, ThreadId};
+use clawban_domain::mission::strings::refusals::StartRefusal;
 use clawban_engine::crew::CrewError;
 use clawban_engine::for_mcp::{DbError, LinearError, ModelError};
 use clawban_engine::ports::PictureError;
@@ -193,6 +194,213 @@ pub(crate) enum Refusal {
         "\"{0}\" already watches {1} PRs; stop watching some first (clawban_watch_pr with stop: true)."
     )]
     TooManyWatches(String, usize),
+
+    #[error("Missing `{0}`.")]
+    Missing(&'static str),
+    #[error("\"{title}\" has no agent. Start one with clawban_start_agent. {link}")]
+    NoAgent { title: String, link: String },
+    #[error("Pass `model` along with `provider`.")]
+    ProviderAlone,
+    #[error(transparent)]
+    AgentModel(#[from] ModelError),
+    #[error(
+        "An agent is already working on \"{title}\" ({state}, thread {thread}). Don't start another: message it with \
+         clawban_send_to_agent, or open it in {app}."
+    )]
+    AgentRunning {
+        title: String,
+        state: String,
+        thread: ThreadId,
+        app: &'static str,
+    },
+    #[error(
+        "An agent is already starting on \"{0}\". Don't start another: wait for it, then check it with clawban_read_agent."
+    )]
+    AgentStarting(String),
+    #[error(transparent)]
+    Start(StartRefusal),
+    #[error(
+        "{name} is a parent of {children}: start agents on the subtasks; pass `parent_ok: true` to start one on the parent \
+         anyway. {link}"
+    )]
+    Parent {
+        name: String,
+        children: String,
+        link: String,
+    },
+    #[error(
+        "\"{title}\" has no T3 Code project and board \"{board}\" isn't linked to one. Pass `project` (see \
+         clawban_list_t3_projects), or link one in Clawban's Board Settings."
+    )]
+    NoProject { title: String, board: String },
+    #[error(
+        "There is no project or repo for an agent on \"{0}\" to work in. Link one in Clawban's Board Settings."
+    )]
+    CardWithoutProject(String),
+    #[error("Couldn't start the agent: {0}.{1}")]
+    NotStarted(String, &'static str),
+    #[error("Couldn't detach the agent: {0}")]
+    NotDetached(String),
+    #[error("The agent on \"{0}\" is still running; settle it once it has finished. {1}")]
+    StillRunning(String, String),
+    #[error("Couldn't {what} thread {thread}: {why}")]
+    NotSettled {
+        what: &'static str,
+        thread: ThreadId,
+        why: String,
+    },
+
+    #[error("{0}")]
+    LoopPaused(String),
+    #[error(
+        "The Rex agent on \"{0}\" is waiting for the user's answer in Rex. Don't answer or steer it. {1}"
+    )]
+    WaitsInRex(String, String),
+    #[error(
+        "The agent on \"{0}\" is waiting for the user's answer to its question, so it can't take messages now. Read the \
+         question with clawban_read_agent, ask the user it with your question tool (same questions and options), then pass \
+         on exactly what they answer with clawban_answer_agent. Never answer it yourself. {1}"
+    )]
+    WaitsForUser(String, String),
+    #[error("Couldn't send to thread {thread}: {why}.{hint}")]
+    NotSent {
+        thread: ThreadId,
+        why: String,
+        hint: &'static str,
+    },
+    #[error("Couldn't send to Rex pane {0}: {1}")]
+    NotSentToPane(ThreadId, String),
+    #[error("Couldn't read thread {thread}: {why}. Is T3 Code running?")]
+    Unread { thread: ThreadId, why: String },
+    #[error("Couldn't read Rex pane {thread}: {why}")]
+    UnreadPane { thread: ThreadId, why: String },
+    #[error(
+        "The minion doesn't answer agents' questions to the user: the captain asks the user and passes their answer on."
+    )]
+    MinionAnswers,
+    #[error("Rex agents are answered directly in Rex, not through clawban_answer_agent.")]
+    AnswerInRex,
+    #[error(
+        "Missing `answers`: question id (from clawban_read_agent's pending_questions) to the user's answer."
+    )]
+    NoAnswers,
+    #[error("Couldn't read the agent's questions from T3. Is T3 Code running?")]
+    UnreadQuestions,
+    #[error(
+        "The agent on \"{title}\" waits on something else ({what}; clawban_read_agent shows it), not a question. Only the \
+         user can answer that, with the card's Answer button in Clawban. {link}"
+    )]
+    NotAQuestion {
+        title: String,
+        what: String,
+        link: String,
+    },
+    #[error(
+        "The agent on \"{0}\" isn't waiting on a question (it may have been answered already). {1}"
+    )]
+    NothingAsked(String, String),
+    #[error(
+        "Unknown question id(s) {0}. The agent's questions: {1}. Use the ids from clawban_read_agent's pending_questions."
+    )]
+    UnknownQuestions(String, String),
+    #[error(
+        "These questions are from two requests. Answer the questions of one request in one call, and the others in the next."
+    )]
+    TwoRequests,
+    #[error(
+        "No answer for {0}. Ask the user every question of the request, then send all their answers together."
+    )]
+    Unanswered(String),
+    #[error("Couldn't send the answer to T3: {0}. Is T3 Code running?")]
+    NotAnswered(String),
+
+    #[error("Pass `thread_id`: this call didn't come from a T3 thread Clawban could identify.")]
+    WhichThread,
+    #[error("clawban_tell_minion is for the board's captain; the minion cannot call it.")]
+    MinionTellsMinion,
+    #[error(
+        "clawban_tell_minion is for the board's captain. You're a mission mate: report to the board with \
+         clawban_post_to_board."
+    )]
+    MateTellsMinion,
+    #[error("\"{0}\" has no minion: you run the board yourself.")]
+    NoMinion(String),
+    #[error("\"{0}\" has no captain. Tell the user with clawban_notify_user instead.")]
+    NoCaptain(String),
+    #[error("\"{0}\" has no minion: clawban_tell_mate is for a board's minion.")]
+    NoMinionToTell(String),
+    #[error(
+        "clawban_tell_mate is for the board's minion; the captain talks with the user directly."
+    )]
+    NotTheMinion,
+    #[error(
+        "clawban_post_to_board is for a mission's own mate. The board's captain talks to the user directly and reaches a \
+         mission mate with clawban_tell_mission_mate."
+    )]
+    NotAMate,
+    #[error(
+        "clawban_tell_mission_mate is for the board's captain. A mission mate reports with clawban_post_to_board."
+    )]
+    NotTheCaptain,
+    #[error("clawban_tell_mission_mate is for \"{0}\"'s captain: the thread the user talks to.")]
+    OtherCaptain(String),
+    #[error("\"{0}\" has no open mission.")]
+    NoOpenMission(String),
+    #[error("Which mission? Pass `mission` (id or name). Open: {0}.")]
+    WhichMission(String),
+    #[error(
+        "\"{0}\" has no mate of its own yet (it starts when the user starts planning, or when they open the mission's \
+         tab). Until then you run it: use the mission tools yourself."
+    )]
+    NoMateYet(String),
+    #[error("Saved on the message board, but couldn't reach \"{0}\"'s mate: {1}.")]
+    MateUnreached(String, String),
+    #[error(
+        "clawban_ask_board_mate is for chats with the user (such as a PR review), not for a board's own agents."
+    )]
+    OnlyForChats,
+    #[error("Several missions match \"{0}\". Use the mission id: {1}")]
+    SeveralMissions(String, String),
+    #[error("No open mission \"{0}\"{1}. Use the id from the link the user gave.")]
+    UnknownMission(String, String),
+    #[error(
+        "Mission \"{0}\" has no mate of its own yet (it starts when the user starts planning). Ask the board's captain \
+         instead, or tell the user."
+    )]
+    NoMateToAsk(String),
+    #[error(
+        "\"{0}\" has no captain to ask. Tell the user, or read its canvases with clawban_canvas_get."
+    )]
+    NobodyToAsk(String),
+    #[error("That's this chat's own thread; you can't ask yourself.")]
+    AsksItself,
+    #[error("Couldn't reach {0}: {1}.")]
+    Unreached(String, String),
+
+    #[error("`kind` must be decision, action or fyi.")]
+    InboxKind,
+    #[error("Each of `options` needs a `label`.")]
+    OptionWithoutLabel,
+    #[error("`pick` needs `options` to pick from.")]
+    PickWithoutOptions,
+    #[error("`pick` must be an option's 0-based index (0…{0}) or its exact label.")]
+    NoSuchPick(usize),
+    #[error("Missing `item`: the inbox item's id (ib-…), from clawban_inbox.")]
+    NoItem,
+    #[error("No inbox item \"{0}\". clawban_inbox lists them.")]
+    UnknownItem(String),
+    #[error("{0} is already resolved. clawban_inbox with include_resolved shows the answer.")]
+    AlreadyResolved(InboxItemId),
+    #[error("Couldn't send the answer to the minion: {0}.")]
+    MinionUnreached(String),
+
+    #[error("Pass `message`: what the user should know or answer.")]
+    NothingToSay,
+    #[error(
+        "You're the minion: you don't notify the user yourself. Put it in their Inbox with clawban_tell_mate (decisions \
+         and actions notify them)."
+    )]
+    MinionNotifies,
 }
 
 fn failed(projects: &[String]) -> String {

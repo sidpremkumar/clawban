@@ -549,7 +549,6 @@ impl Outbound {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod fakes;
+pub mod fakes;
 #[cfg(test)]
 mod tests;

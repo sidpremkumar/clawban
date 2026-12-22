@@ -1,40 +1,50 @@
 //! Hands that act on nothing, for tests of what acts.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clawban_domain::agent_runtime::{
     RuntimeError, RuntimeKind, SendRequest, StartRequest, Started,
 };
-use clawban_domain::board::workspace::ThreadModel;
+use clawban_domain::board::workspace::{RexCliChoice, ThreadModel};
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
 use clawban_domain::mission::linear::RemoteMilestone;
+use clawban_domain::time::Timestamp;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::linear::sync::{Executed, Plan, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
-use super::live::{Origin, Permit, ShippedApp};
+#[cfg(test)]
+use super::Outbound;
+use super::live::ShippedApp;
 use super::real::move_issue;
-use super::{Hands, MilestoneWrite, Outbound, Settle, StartCoordinator, ThreadAct, ThreadError};
+use super::{Hands, MilestoneWrite, Settle, StartCoordinator, ThreadAct, ThreadError};
 use crate::ports::PortError;
-use crate::testing::T0;
+
+/// When everything that is started here starts.
+const T0: Timestamp = Timestamp::from_unix(1_796_904_000);
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The shipped app, doing neither or either.
 #[derive(Default)]
-pub(crate) struct FakeApp {
+pub struct FakeApp {
     pub has_lock: Mutex<bool>,
     pub runs: Mutex<bool>,
 }
 
 impl ShippedApp for FakeApp {
     fn holds_its_lock(&self) -> bool {
-        *self.has_lock.lock().unwrap()
+        *lock(&self.has_lock)
     }
     fn is_running(&self) -> bool {
-        *self.runs.lock().unwrap()
+        *lock(&self.runs)
     }
 }
 
@@ -43,12 +53,14 @@ type OnSettle = Box<dyn Fn(bool) + Send>;
 
 /// Writes down each call. Calls fail with the errors queued in `failures`, first come first served.
 #[derive(Default)]
-pub(crate) struct FakeHands {
+pub struct FakeHands {
     pub calls: Mutex<Vec<String>>,
     pub sent: Mutex<Vec<(ThreadId, SendRequest)>>,
     pub prompts: Mutex<Vec<String>>,
     /// The models coordinators were started with.
     pub models: Mutex<Vec<Option<ThreadModel>>>,
+    /// The CLIs their boards name for captains in Rex.
+    pub captain_clis: Mutex<Vec<Option<RexCliChoice>>>,
     /// The agents asked for, those that couldn't start too.
     pub starts: Mutex<Vec<StartRequest>>,
     /// Branches that are there already.
@@ -57,59 +69,68 @@ pub(crate) struct FakeHands {
     /// The Linear that is written to, in tests of that.
     pub linear: Mutex<Option<Arc<dyn LinearApi>>>,
     pub failures: Mutex<VecDeque<RuntimeError>>,
+    /// The same for what is done to a T3 thread beyond a message that waits its turn.
+    pub thread_failures: Mutex<VecDeque<ThreadError>>,
+    /// The answers to agents' requests.
+    pub answers: Mutex<Vec<Response>>,
     /// Runs while a session is being started.
     pub on_start: Mutex<Option<OnStart>>,
     /// Runs while a thread is being settled, or unsettled.
     pub on_settle: Mutex<Option<OnSettle>>,
 }
 
+impl fmt::Debug for FakeHands {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut hands = f.debug_struct("FakeHands");
+        hands.field("calls", &self.calls).finish_non_exhaustive()
+    }
+}
+
 impl FakeHands {
-    pub(crate) fn shared() -> Arc<Self> {
+    pub fn shared() -> Arc<Self> {
         Arc::default()
     }
 
     /// A gate that is open, with these hands behind it.
+    #[cfg(test)]
     pub(crate) fn live(self: &Arc<Self>, clock: Arc<dyn clawban_domain::time::Clock>) -> Outbound {
+        use super::live::{Origin, Permit};
         let permit = Permit::ask(Arc::new(|| Origin::Own), Arc::new(FakeApp::default())).unwrap();
         Outbound::live(Arc::clone(self) as Arc<dyn Hands>, permit, clock)
     }
 
-    pub(crate) fn fail(&self, error: RuntimeError) {
-        self.failures.lock().unwrap().push_back(error);
+    pub fn fail(&self, error: RuntimeError) {
+        lock(&self.failures).push_back(error);
     }
 
     /// Agents start in Rex from now on.
-    pub(crate) fn runs_in_rex(&self) {
-        *self.is_rex.lock().unwrap() = true;
+    pub fn runs_in_rex(&self) {
+        *lock(&self.is_rex) = true;
     }
 
     /// The calls since the last look.
-    pub(crate) fn take(&self) -> Vec<String> {
-        std::mem::take(&mut self.calls.lock().unwrap())
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut lock(&self.calls))
     }
 
     /// Who was sent what, since the last look.
-    pub(crate) fn take_sent(&self) -> Vec<(String, String)> {
-        let sent = std::mem::take(&mut *self.sent.lock().unwrap());
+    pub fn take_sent(&self) -> Vec<(String, String)> {
+        let sent = std::mem::take(&mut *lock(&self.sent));
         let sent = sent.into_iter();
         sent.map(|(to, request)| (to.to_string(), request.message))
             .collect()
     }
 
     fn call(&self, what: String) -> Result<(), RuntimeError> {
-        self.calls.lock().unwrap().push(what);
-        self.failures
-            .lock()
-            .unwrap()
-            .pop_front()
-            .map_or(Ok(()), Err)
+        lock(&self.calls).push(what);
+        lock(&self.failures).pop_front().map_or(Ok(()), Err)
     }
 }
 
 impl Hands for FakeHands {
     fn send(&self, agent: &CardAgent, request: &SendRequest) -> Result<(), RuntimeError> {
         self.call(format!("send {}", agent.thread_id))?;
-        let mut sent = self.sent.lock().unwrap();
+        let mut sent = lock(&self.sent);
         sent.push((agent.thread_id.clone(), request.clone()));
         Ok(())
     }
@@ -120,7 +141,7 @@ impl Hands for FakeHands {
         request: &SendRequest,
     ) -> Result<(), RuntimeError> {
         self.call(format!("send {}", to.thread_id))?;
-        let mut sent = self.sent.lock().unwrap();
+        let mut sent = lock(&self.sent);
         sent.push((to.thread_id.clone(), request.clone()));
         Ok(())
     }
@@ -132,7 +153,7 @@ impl Hands for FakeHands {
             "unsettle"
         };
         self.call(format!("{what} {}", agent.thread_id))?;
-        if let Some(run) = &*self.on_settle.lock().unwrap() {
+        if let Some(run) = &*lock(&self.on_settle) {
             run(request.settled);
         }
         Ok(())
@@ -155,24 +176,24 @@ impl Hands for FakeHands {
             "start {}",
             request.branch.as_deref().unwrap_or("-")
         ))?;
-        self.starts.lock().unwrap().push(request.clone());
+        lock(&self.starts).push(request.clone());
         if let Some(branch) = &request.branch
-            && self.taken_branches.lock().unwrap().contains(branch)
+            && lock(&self.taken_branches).contains(branch)
         {
             // T3's own words.
             return Err(RuntimeError::Failed(format!(
                 "T3 Code: Branch \"{branch}\" already exists in project \"web-app\". No thread was created."
             )));
         }
-        self.prompts.lock().unwrap().push(request.prompt.clone());
-        if let Some(run) = &*self.on_start.lock().unwrap() {
+        lock(&self.prompts).push(request.prompt.clone());
+        if let Some(run) = &*lock(&self.on_start) {
             run();
         }
-        let count = self.prompts.lock().unwrap().len();
+        let count = lock(&self.prompts).len();
         Ok(Started {
             thread: format!("new-{count}").as_str().into(),
             link: Some(format!("t3://thread/new-{count}")),
-            runtime: if *self.is_rex.lock().unwrap() {
+            runtime: if *lock(&self.is_rex) {
                 RuntimeKind::Rex
             } else {
                 RuntimeKind::T3
@@ -188,12 +209,15 @@ impl Hands for FakeHands {
         request: &StartCoordinator<'_>,
     ) -> Result<CoordinatorThread, RuntimeError> {
         self.call(format!("start {}", request.title))?;
-        self.models.lock().unwrap().push(request.model.cloned());
-        self.prompts.lock().unwrap().push(request.prompt.to_owned());
-        if let Some(run) = &*self.on_start.lock().unwrap() {
+        lock(&self.models).push(request.model.cloned());
+        let by_role = request.board.rex.as_ref().and_then(|r| r.models.as_ref());
+        let cli = by_role.and_then(|models| models.captain.clone());
+        lock(&self.captain_clis).push(cli);
+        lock(&self.prompts).push(request.prompt.to_owned());
+        if let Some(run) = &*lock(&self.on_start) {
             run();
         }
-        let count = self.prompts.lock().unwrap().len();
+        let count = lock(&self.prompts).len();
         let mut thread = CoordinatorThread::new(format!("new-{count}").as_str(), T0);
         if request.board.rex.is_some() {
             thread.runtime = Some(RuntimeKind::Rex);
@@ -215,16 +239,17 @@ impl Hands for FakeHands {
 
     fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Result<(), ThreadError> {
         let _ = self.call(format!("in {thread}: {act}"));
-        Ok(())
+        lock(&self.thread_failures).pop_front().map_or(Ok(()), Err)
     }
 
     fn answer(
         &self,
         thread: &ThreadId,
         request: &PendingRequest,
-        _response: &Response,
+        response: &Response,
     ) -> Result<(), AnswerError> {
         let _ = self.call(format!("answer {} in {thread}", request.id));
+        lock(&self.answers).push(response.clone());
         Ok(())
     }
 
@@ -235,20 +260,20 @@ impl Hands for FakeHands {
 
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError> {
         let _ = self.call(format!("linear {}", plan.ops.len()));
-        let linear = self.linear.lock().unwrap().clone();
+        let linear = lock(&self.linear).clone();
         let linear = linear.ok_or_else(|| PortError("no Linear in this test".to_owned()))?;
         Ok(execute(plan, &*linear))
     }
 
     fn save_milestone(&self, write: &MilestoneWrite) -> Result<RemoteMilestone, LinearError> {
         let _ = self.call(format!("milestone {}", write.name));
-        let linear = self.linear.lock().unwrap().clone();
+        let linear = lock(&self.linear).clone();
         write.run(&*linear.ok_or(LinearError::NotConnected)?)
     }
 
     fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError> {
         let _ = self.call(format!("move {issue} to {to}"));
-        let linear = self.linear.lock().unwrap().clone();
+        let linear = lock(&self.linear).clone();
         move_issue(&*linear.ok_or(LinearError::NotConnected)?, issue, to)
     }
 }

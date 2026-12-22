@@ -13,7 +13,7 @@ use crate::automation::settle::{MAX_ATTEMPTS, RETRY};
 use crate::command::{BoardCommand, BoardField, By, CardCommand, MoveTo};
 use crate::events::Errand;
 use crate::monitor::Monitor;
-use crate::monitor::acts::Worktree;
+use crate::monitor::acts::{Asker, Worktree};
 use crate::monitor::fakes::{PANE, Watch, completed, with_pulls};
 use crate::notify::Tools;
 use crate::outbound::{Answer, Outbound};
@@ -296,7 +296,9 @@ fn settling_by_itself_never_connects_to_t3() {
     watch.eyes.connected(false);
     watch.monitor.poll(true);
     assert_eq!(watch.hands.take(), NOTHING);
-    let settled = watch.monitor.set_settled(card, true, Worktree::Keep);
+    let settled = watch
+        .monitor
+        .set_settled(card, true, Worktree::Keep, Asker::User);
     settled.unwrap();
     assert_eq!(watch.hands.take(), ["connect", "settle t-1"]);
 }
@@ -387,7 +389,8 @@ fn a_dry_run_keeps_the_boards_current_and_reaches_no_agent() {
     dry.poll(true);
     let (answer, progress) = dry.send(pane_card, "Go on").unwrap();
     assert_eq!((answer, progress.len()), (Answer::DryRun, 0));
-    dry.set_settled(card, true, Worktree::Keep).unwrap();
+    dry.set_settled(card, true, Worktree::Keep, Asker::User)
+        .unwrap();
     dry.complete_board(watch.card(card).board_id).unwrap();
     dry.detach(pane_card).unwrap();
     assert!(
@@ -402,4 +405,17 @@ fn a_dry_run_keeps_the_boards_current_and_reaches_no_agent() {
     );
     assert_eq!(out.summary(), "dry-run, 0 sent");
     assert_eq!(watch.hands.take(), NOTHING);
+}
+
+#[test]
+fn an_agent_that_settles_a_thread_doesnt_connect_clawban_to_t3() {
+    let watch = Watch::new();
+    let card = watch.with_card(ColumnRole::Review, completed("t-1"));
+    watch.eyes.connected(false);
+    let settled = watch
+        .monitor
+        .set_settled(card, true, Worktree::Keep, Asker::Tool);
+    settled.unwrap();
+    assert_eq!(watch.hands.take(), ["settle t-1"]);
+    assert!(watch.agent(card).settled);
 }

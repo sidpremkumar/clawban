@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::sync::PoisonError;
 
-use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::agent_runtime::{RuntimeKind, ThreadMessage};
 use clawban_domain::board::workspace::T3Project;
-use clawban_domain::ids::{ProjectId, RexSessionId, ThreadId};
+use clawban_domain::ids::{ProjectId, RexBlockId, RexSessionId, ThreadId};
 use clawban_domain::pr::labels::Label;
 use clawban_integrations::git::Git;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
@@ -11,8 +11,10 @@ use clawban_integrations::http::images::{self, Image};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
 use clawban_integrations::rex::import::{self, Pane};
-use clawban_integrations::t3::cli::ThreadListing;
+use clawban_integrations::rex::redact::Redactor;
+use clawban_integrations::t3::cli::{CliError, ThreadListing};
 use clawban_integrations::t3::db::DbError;
+use clawban_integrations::t3::db::state::ThreadSnapshot;
 use clawban_integrations::t3::db::threads::ThreadModelState;
 use clawban_integrations::t3::models::{self, ModelSelection, Provider};
 use clawban_integrations::t3::requests::PendingRequest;
@@ -29,6 +31,23 @@ impl ThisMac {
         let services = served.upgrade().and_then(|engine| engine.services());
         services.is_some_and(|desk| desk.tools.out.is_live())
     }
+}
+
+/// What was said in a thread, fit to hand to another agent.
+pub(super) fn without_secrets(
+    state: ThreadSnapshot,
+    messages: Vec<ThreadMessage>,
+    redactor: &Redactor,
+) -> (ThreadSnapshot, Vec<ThreadMessage>) {
+    let clean = |message: ThreadMessage| ThreadMessage {
+        text: redactor.redact(&message.text),
+        ..message
+    };
+    let state = ThreadSnapshot {
+        last_message: state.last_message.map(|text| redactor.redact(&text)),
+        ..state
+    };
+    (state, messages.into_iter().map(clean).collect())
 }
 
 impl Lookups for ThisMac {
@@ -99,5 +118,19 @@ impl Lookups for ThisMac {
             return Err(PictureError::DryRun);
         }
         Ok(images::board_icon(&self.web, address)?)
+    }
+
+    fn t3_conversation(
+        &self,
+        thread: &ThreadId,
+        limit: usize,
+    ) -> Result<(ThreadSnapshot, Vec<ThreadMessage>), CliError> {
+        let (state, messages) = self.t3.cli.conversation(thread, limit)?;
+        Ok(without_secrets(state, messages, &self.parts.redactor))
+    }
+
+    fn rex_text(&self, session: &RexSessionId, block: &RexBlockId) -> Result<String, RexError> {
+        let text = self.rex_client.capture(session, block)?;
+        Ok(self.parts.redactor.redact(&text))
     }
 }

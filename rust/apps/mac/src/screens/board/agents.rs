@@ -10,7 +10,7 @@ use clawban_domain::card::agent::CardAgent;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::PrDetails;
 use clawban_engine::command::CardCommand;
-use clawban_engine::monitor::acts::{ActError, Worktree};
+use clawban_engine::monitor::acts::{ActError, Asker, Worktree};
 use clawban_engine::monitor::start::{StartError, StartOptions};
 use clawban_engine::monitor::{Health, Reach};
 use clawban_engine::notify::OnShow;
@@ -208,7 +208,7 @@ impl AppState {
         };
         self.ask(
             move |desk| {
-                let did = desk.monitor.set_settled(id, settled, worktree);
+                let did = desk.monitor.set_settled(id, settled, worktree, Asker::User);
                 did.map(|did| did.0)
             },
             done,

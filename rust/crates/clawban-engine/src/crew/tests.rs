@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use clawban_domain::agent_runtime::RuntimeError;
+use clawban_domain::agent_runtime::{RexCli, RuntimeError};
 use clawban_domain::board::Board;
-use clawban_domain::board::workspace::{ByRole, ThreadModel};
+use clawban_domain::board::workspace::{ByRole, RexCliChoice, ThreadModel};
 use clawban_domain::ids::{BoardId, MissionId, StageId};
 use clawban_domain::mission::mates::MateBrief;
 use clawban_domain::mission::model::Mission;
@@ -305,7 +305,7 @@ fn a_new_captain_takes_the_seat_and_knows_the_instructions() {
     let board = t3_board(&rig);
     let hands = FakeHands::shared();
     let out = hands.live(rig.fakes.clock.clone());
-    start_captain(&rig.engine, &out, board).unwrap();
+    start_captain(&rig.engine, &out, board, None).unwrap();
     assert_eq!(hands.take(), ["start [⚓ captain]: Trailhead"]);
     let captain = rig.board(board).captain.unwrap();
     assert_eq!(captain.thread.thread_id.as_str(), "new-1");
@@ -319,7 +319,7 @@ fn a_board_without_a_project_gets_no_captain() {
     let board = rig.project("Trailhead");
     let hands = FakeHands::shared();
     let out = hands.live(rig.fakes.clock.clone());
-    let error = start_captain(&rig.engine, &out, board).unwrap_err();
+    let error = start_captain(&rig.engine, &out, board, None).unwrap_err();
     assert!(matches!(error, CrewError::NowhereToWork));
     assert!(hands.take().is_empty());
 }
@@ -329,7 +329,7 @@ fn a_dry_run_seats_nobody() {
     let rig = Rig::new();
     let board = t3_board(&rig);
     let out = Outbound::dry_run(rig.fakes.clock.clone());
-    let started = start_captain(&rig.engine, &out, board).unwrap();
+    let started = start_captain(&rig.engine, &out, board, None).unwrap();
     assert_eq!(started, Answer::DryRun);
     assert_eq!(rig.board(board).captain, None);
     assert_eq!(out.entries().len(), 1);
@@ -387,17 +387,34 @@ fn a_rex_captain_is_let_go_of_only_once_its_successor_runs() {
     rig.use_rex(board);
     let hands = FakeHands::shared();
     let out = hands.live(rig.fakes.clock.clone());
-    start_captain(&rig.engine, &out, board).unwrap();
+    start_captain(&rig.engine, &out, board, None).unwrap();
     rig.put(|work| {
         let captain = work.boards.get_mut(board).unwrap().captain.as_mut();
         captain.unwrap().thread.rex = Some(pane("block:1"));
     });
     hands.take();
-    start_captain(&rig.engine, &out, board).unwrap();
+    start_captain(&rig.engine, &out, board, None).unwrap();
     assert_eq!(
         hands.take(),
         ["start [⚓ captain]: Trailhead", "retire new-1"]
     );
+}
+
+#[test]
+fn a_captain_can_start_in_another_cli_than_the_boards() {
+    let rig = Rig::new();
+    let board = rig.project("Trailhead");
+    rig.use_rex(board);
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    let codex = RexCliChoice {
+        cli: RexCli::Codex,
+        model: Some("small".to_owned()),
+    };
+    start_captain(&rig.engine, &out, board, Some(codex.clone())).unwrap();
+    start_captain(&rig.engine, &out, board, None).unwrap();
+    assert_eq!(*hands.captain_clis.lock().unwrap(), [Some(codex), None]);
+    assert_eq!(rig.board(board).rex.unwrap().models, None);
 }
 
 #[test]
