@@ -3,7 +3,7 @@
 mod agents;
 mod banners;
 mod canvas;
-mod columns;
+pub mod columns;
 #[cfg(test)]
 mod desk_tests;
 mod events;
@@ -25,13 +25,13 @@ mod tools;
 mod words;
 
 use clawban_domain::board::column::Column;
-use clawban_domain::color::HexColor;
 use clawban_engine::events::Change;
 use clawban_kit::theme::Theme;
 use clawban_kit::ui::{ColorChoice, ColorPickerState, status_color_picker};
 use clawban_store::settings::panel_width::Panel;
 use rune::{Cx, El, Tx, col, el};
 
+use self::columns::Colors;
 use self::state::{BoardScreen, Popover};
 use self::words::Now;
 use super::Screen;
@@ -158,35 +158,15 @@ fn popover(app: &AppState, theme: &Theme, open: Popover, own: &BoardScreen) -> O
 
 fn color(app: &AppState, theme: &Theme, column: &Column, own: &BoardScreen) -> El {
     let id = column.id;
-    let appearance = app.settings().appearance.clone();
-    let of = |color: HexColor| columns::rgb(color.rgb);
-    let custom = column.custom_color_hex.map(of);
-    let plain = Column {
-        custom_color_hex: None,
-        ..column.clone()
-    };
-    let fallback = columns::accent(&plain, &appearance, theme);
-    let synced = column
-        .synced_color()
-        .filter(|_| appearance.sync_linear_status_colors)
-        .map(of);
-    let subtitle = match (custom, synced) {
-        (Some(_), Some(synced)) => format!("Custom (Linear: {})", synced.hex()),
-        (Some(_), None) => "Custom color".to_owned(),
-        (None, Some(synced)) => format!("Synced from Linear ({})", synced.hex()),
-        (None, None) => format!("Default {} color", column.role.label()),
-    };
+    let picked = (column.custom_color_hex, column.synced_color());
+    let colors = Colors::of(column.role, picked, &app.settings().appearance, theme);
     let choice = ColorChoice {
         title: &column.name,
-        subtitle: Some(&subtitle),
-        color: columns::accent(column, &appearance, theme),
-        custom,
-        fallback,
-        reset_label: if synced.is_some() {
-            "Reset to Linear color"
-        } else {
-            "Reset to default"
-        },
+        subtitle: Some(&colors.subtitle),
+        color: colors.shown,
+        custom: colors.custom,
+        fallback: colors.fallback,
+        reset_label: colors.reset,
     };
     let picker = status_color_picker(
         theme,

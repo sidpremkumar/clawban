@@ -85,17 +85,17 @@ pub fn guess_cli(hints: &[Option<&str>]) -> RexCli {
 pub fn board_with<'a>(
     session: &RexSessionId,
     block: &RexBlockId,
-    boards: &'a [Board],
-    cards: &[Card],
+    boards: impl IntoIterator<Item = &'a Board>,
+    cards: impl IntoIterator<Item = &'a Card>,
 ) -> Option<&'a Board> {
     let is_it = |rex: Option<&RexAgentRef>| {
         rex.is_some_and(|rex| rex.session_id == *session && rex.block_id == *block)
     };
-    let card = cards.iter().find(|card| {
+    let card = cards.into_iter().find(|card| {
         let agent = card.agent.as_ref();
         is_it(agent.and_then(|agent| agent.rex.as_ref()))
     });
-    boards.iter().find(|board| match card {
+    boards.into_iter().find(|board| match card {
         Some(card) => board.id == card.board_id,
         None => [
             board
