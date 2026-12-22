@@ -21,7 +21,7 @@ use clawban_store::settings::ui_state::PanelTab;
 use rune::{Key, Mods};
 
 use super::chat::{Chat, Fate, Status};
-use super::chats::{Chats, FIELD, TRANSCRIPT};
+use super::chats::{Chats, FIELD, TRANSCRIPT, item_key};
 use super::source::{Batch, Facts, Lines, Read};
 use super::subject::{self, Who};
 use super::thread::Line;
@@ -146,7 +146,7 @@ fn gap(rig: &Rig) -> f32 {
         .block
         .id()
         .to_owned();
-    let (row, view) = (of(&format!("chat-{last}")), of(TRANSCRIPT));
+    let (row, view) = (of(&item_key(&shown(rig), &last)), of(TRANSCRIPT));
     (row[1] + row[3]) - (view[1] + view[3])
 }
 
@@ -221,7 +221,7 @@ fn scrolling_to_the_top_builds_earlier_messages_and_keeps_the_place() {
     assert!(hidden > 300);
     scroll(&mut rig, 100_000.0);
     assert!(chat(&rig).hidden() < hidden);
-    let top = top_of(&rig, &format!("chat-{first}"));
+    let top = top_of(&rig, &item_key(&shown(&rig), &first));
     assert!(
         top.is_some_and(|top| top > -400.0 && top < 800.0),
         "{top:?}"
@@ -248,6 +248,17 @@ fn scrolling_to_the_top_builds_earlier_messages_and_keeps_the_place() {
     assert_eq!(chat(&rig).hidden(), hidden);
 }
 
+/// The chat has this one message, of the same id in every chat.
+pub fn start_afresh(rig: &mut Rig, thread: &ThreadId, text: &str) {
+    let lines = Lines::All(vec![message(0, text)]);
+    let facts = Facts::default();
+    rig.update(|app, tx| {
+        *app.chats_mut().chat(thread) = Chat::default();
+        let read = Read::Changed(Box::new(Batch { lines, facts }));
+        app.hear_chat(thread, read, tx);
+    });
+}
+
 /// Item ids are only told apart within a thread.
 #[test]
 fn two_chats_with_the_same_ids_share_no_row() {
@@ -265,13 +276,7 @@ fn two_chats_with_the_same_ids_share_no_row() {
     // Each starts afresh with one message of the same id.
     let says = [(&captain, "From the captain"), (&agents, "From the agent")];
     for (thread, text) in says {
-        let lines = Lines::All(vec![message(0, text)]);
-        let facts = Facts::default();
-        rig.update(|app, tx| {
-            *app.chats_mut().chat(thread) = Chat::default();
-            let read = Read::Changed(Box::new(Batch { lines, facts }));
-            app.hear_chat(thread, read, tx);
-        });
+        start_afresh(&mut rig, thread, text);
     }
     let row = |rig: &Rig| {
         let row = &chat(rig).rows().rows()[0];

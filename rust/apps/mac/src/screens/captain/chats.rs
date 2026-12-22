@@ -57,9 +57,14 @@ pub fn viewport(thread: &ThreadId) -> String {
     format!("transcript-{thread}/{TRANSCRIPT}")
 }
 
+/// The key of one item of its transcript. The item's own name doesn't do: a kept row is found by its key alone.
+pub fn item_key(thread: &ThreadId, item: &str) -> String {
+    format!("chat-{thread}-{item}")
+}
+
 /// One item of its transcript.
 pub fn row(thread: &ThreadId, item: &str) -> String {
-    format!("{}/chat-{item}", viewport(thread))
+    format!("{}/{}", viewport(thread), item_key(thread, item))
 }
 
 pub struct Chats {

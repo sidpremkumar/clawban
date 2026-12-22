@@ -13,6 +13,7 @@ use rune::PhysicalInput;
 
 use super::*;
 use crate::screens::captain::subject::{self, Subject, Who};
+use crate::screens::captain::tests::start_afresh;
 use crate::shell::route::Over;
 
 /// With the services up: a chat about a pull request goes through the gate, which holds it back.
@@ -288,6 +289,22 @@ fn two_chats_beside_each_other_are_both_kept_up() {
     assert!(is_open(&rig, review.thread()));
     let last = rig.app().chats().unwrap().shown.clone();
     assert_eq!(last, Some(review));
+}
+
+#[test]
+fn two_chats_beside_each_other_keep_their_rows_of_the_same_id() {
+    let (mut rig, review, captain) = beside_the_captain();
+    start_afresh(&mut rig, review.thread(), "About the review");
+    start_afresh(&mut rig, captain.thread(), "From the captain");
+    settle(&mut rig);
+    assert!(has(&rig, "About the review") && has(&rig, "From the captain"));
+    let built = |rig: &Rig| rig.app().chats().unwrap().built.get();
+    let before = built(&rig);
+    for _ in 0..10 {
+        rig.rt.invalidate();
+        rig.rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(built(&rig), before);
 }
 
 #[test]
