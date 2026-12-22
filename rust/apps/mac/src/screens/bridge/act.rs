@@ -63,23 +63,7 @@ impl AppState {
         done: impl FnOnce(&mut Self, Sent<T>, &mut Tx) + Send + 'static,
         tx: &mut Tx,
     ) {
-        let Some(desk) = self.engine().and_then(Engine::services) else {
-            // The demo has no outside to act on.
-            if self.is_live() {
-                self.warn(NOT_RUNNING, tx);
-                done(self, Sent::Failed(NOT_RUNNING.to_owned()), tx);
-            } else {
-                self.say_withheld(would_have, tx);
-                done(self, Sent::DryRun, tx);
-            }
-            return;
-        };
         let would_have = would_have.into();
-        let work = move || match act(&desk) {
-            Ok(Answer::Done(made)) => Sent::Done(made),
-            Ok(Answer::DryRun) => Sent::DryRun,
-            Err(why) => Sent::Failed(why.to_string()),
-        };
         let done = move |app: &mut Self, outcome: Sent<T>, tx: &mut Tx| {
             match &outcome {
                 Sent::Done(_) => {}
@@ -87,6 +71,31 @@ impl AppState {
                 Sent::Failed(why) => app.warn(why.clone(), tx),
             }
             done(app, outcome, tx);
+        };
+        self.reach_outside(act, done, tx);
+    }
+
+    /// [`Self::act_outside`] for a screen with its own place for a dry run and a failure: `done` tells the user.
+    pub fn reach_outside<T: Send + 'static, E: Display>(
+        &mut self,
+        act: impl FnOnce(&Desk) -> Result<Answer<T>, E> + Send + 'static,
+        done: impl FnOnce(&mut Self, Sent<T>, &mut Tx) + Send + 'static,
+        tx: &mut Tx,
+    ) {
+        let Some(desk) = self.engine().and_then(Engine::services) else {
+            // The demo has no outside to act on.
+            let outcome = if self.is_live() {
+                Sent::Failed(NOT_RUNNING.to_owned())
+            } else {
+                Sent::DryRun
+            };
+            done(self, outcome, tx);
+            return;
+        };
+        let work = move || match act(&desk) {
+            Ok(Answer::Done(made)) => Sent::Done(made),
+            Ok(Answer::DryRun) => Sent::DryRun,
+            Err(why) => Sent::Failed(why.to_string()),
         };
         self.in_background(work, done, tx);
     }

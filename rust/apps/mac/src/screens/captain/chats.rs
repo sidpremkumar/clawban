@@ -13,6 +13,7 @@ use clawban_engine::command::{Digest, InboxCommand, InboxMark};
 use clawban_engine::events::Change;
 use clawban_engine::outbound::ThreadAct;
 use clawban_engine::ports::Lookups;
+use clawban_engine::services::Desk;
 use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::models::Provider;
 use clawban_integrations::t3::skills::Skill;
@@ -21,15 +22,15 @@ use clawban_kit::ui::{DryRunNotice, Toast, ToastTone};
 use rune::{ClipboardContent, FileDialogOptions, Tx};
 
 use super::chat::{Chat, Fate, Status, attachment};
-use super::gate::{Outcome, message_notice};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
 use super::pictures::{Picture, Pictures};
 use super::recovery::{Problem, notice};
 use super::source::{Follower, Key, Read};
-use super::starts::Starts;
+use super::starts::{Reopen, Starts};
 use super::subject::{self, Subject, Who};
-use super::{demo, links};
+use super::{conversation, demo, links};
+use crate::screens::bridge::act::Sent;
 use crate::screens::bridge::requests::response;
 use crate::screens::quick_task::files::{copied, pasted};
 use crate::shell::state::AppState;
@@ -58,6 +59,8 @@ pub struct Chats {
     /// The models T3 has, once they were read.
     providers: Option<Rc<[Provider]>>,
     pub starts: Starts,
+    /// How the review boards' chats start again. PR Review says so when it opens.
+    pub reopen: Option<Reopen>,
     /// The list of threads to make the captain, while it is up.
     pub picker: Option<ThreadPicker>,
     /// How many times a transcript was given something new, for the tests of a quiet one.
@@ -66,6 +69,11 @@ pub struct Chats {
     /// How many rows of a transcript were built.
     #[cfg(test)]
     pub built: std::cell::Cell<usize>,
+}
+
+/// The notice on a message that wasn't sent.
+pub fn message_notice(who: &str) -> DryRunNotice {
+    DryRunNotice::new(format!("Send a message to the {who}"))
 }
 
 type SkillsOf = (RuntimeKind, Option<PathBuf>);
@@ -90,6 +98,7 @@ impl Default for Chats {
             skills: None,
             providers: None,
             starts: Starts::default(),
+            reopen: None,
             picker: None,
             #[cfg(test)]
             heard: 0,
@@ -346,9 +355,7 @@ impl AppState {
     pub fn send_draft(&mut self, subject: &Subject, steer: bool, tx: &mut Tx) {
         let thread = subject.thread().clone();
         let seen = self.seen();
-        let (Some(view), Some(gate)) = (self.view(), self.gate()) else {
-            return;
-        };
+        let Some(view) = self.view() else { return };
         let chat = self.chats_mut().chat(&thread);
         if !chat.can_send() {
             return;
@@ -360,34 +367,38 @@ impl AppState {
         let to = subject.to.clone();
         let message = message + &rides.text;
         let subject = subject.clone();
-        let send = move || {
+        let send = move |desk: &Desk| {
+            let out = &desk.tools.out;
             if !steer {
-                return gate.send(&to, message);
+                return to.send(out, message).map_err(|why| why.to_string());
             }
-            let how = Push::Steer;
-            gate.change(&thread, &ThreadAct::SendNow { message, how })
+            let act = ThreadAct::SendNow {
+                message,
+                how: Push::Steer,
+            };
+            out.change_thread(&thread, &act)
+                .map_err(|why| why.to_string())
         };
         let sent = move |app: &mut Self, outcome, tx: &mut Tx| {
             app.sent(&subject, post, &outcome, &rides, tx);
         };
-        self.in_background(send, sent, tx);
+        self.reach_outside(send, sent, tx);
     }
 
     /// Stops the turn that runs. What is queued stays queued.
     pub fn stop_turn(&mut self, subject: &Subject, tx: &mut Tx) {
-        let Some(gate) = self.gate() else { return };
         let (thread, on) = (subject.thread().clone(), subject.clone());
         let chat = self.chats_mut().chat(&thread);
         if std::mem::replace(&mut chat.is_stopping, true) {
             return;
         }
-        let stop = move || gate.change(&thread, &ThreadAct::Stop);
+        let stop = move |desk: &Desk| desk.tools.out.change_thread(&thread, &ThreadAct::Stop);
         let stopped = move |app: &mut Self, outcome, tx: &mut Tx| {
             app.chats_mut().chat(on.thread()).is_stopping = false;
             let would = format!("Stop the {}'s turn", on.who.name());
             app.acted(&on, &outcome, would, "Couldn't stop the agent", tx);
         };
-        self.in_background(stop, stopped, tx);
+        self.reach_outside(stop, stopped, tx);
     }
 
     /// Sends a queued message now, or takes it back.
@@ -408,37 +419,36 @@ impl AppState {
             ),
             _ => return,
         };
-        let Some(gate) = self.gate() else { return };
         let (thread, on) = (subject.thread().clone(), subject.clone());
         if !self.chats_mut().chat(&thread).pushing.insert(run.clone()) {
             return;
         }
         let would = format!("{would} {}", on.who.name());
-        let push = move || gate.change(&thread, &act);
+        let push = move |desk: &Desk| desk.tools.out.change_thread(&thread, &act);
         let pushed = move |app: &mut Self, outcome, tx: &mut Tx| {
             app.chats_mut().chat(on.thread()).pushing.remove(&run);
             app.acted(&on, &outcome, would, failed, tx);
         };
-        self.in_background(push, pushed, tx);
+        self.reach_outside(push, pushed, tx);
     }
 
     /// Tells how an act on a thread went, when that isn't seen in the chat by itself.
     pub fn acted(
         &mut self,
         on: &Subject,
-        outcome: &Outcome,
+        outcome: &Sent<()>,
         would: String,
         failed: &str,
         tx: &mut Tx,
     ) {
         match outcome {
-            Outcome::Sent => {
+            Sent::Done(()) => {
                 if let Some(follower) = &self.chats_mut().follower {
                     follower.look();
                 }
             }
-            Outcome::NotSent => self.show_toast(DryRunNotice::new(would).toast(), tx),
-            Outcome::Failed(why) => self.chat_failed(on, &format!("{failed}: {why}"), tx),
+            Sent::DryRun => self.say_withheld(would, tx),
+            Sent::Failed(why) => self.chat_failed(on, &format!("{failed}: {why}"), tx),
         }
     }
 
@@ -446,14 +456,14 @@ impl AppState {
         &mut self,
         on: &Subject,
         post: u64,
-        outcome: &Outcome,
+        outcome: &Sent<()>,
         rides: &Note,
         tx: &mut Tx,
     ) {
         let who = on.who.name();
         let chat = self.chats_mut().chat(on.thread());
         match outcome {
-            Outcome::Sent => {
+            Sent::Done(()) => {
                 chat.settle_post(post, Fate::Sent);
                 if let Some(follower) = &self.chats_mut().follower {
                     follower.look();
@@ -473,11 +483,11 @@ impl AppState {
                     }
                 }
             }
-            Outcome::NotSent => {
+            Sent::DryRun => {
                 let notice = message_notice(who);
                 chat.settle_post(post, Fate::NotSent(notice));
             }
-            Outcome::Failed(why) => {
+            Sent::Failed(why) => {
                 chat.take_back(post);
                 self.chat_failed(on, why, tx);
             }
@@ -487,9 +497,13 @@ impl AppState {
     /// A send, or reading the chat, went wrong. What the user can do about it stands over the message box; what just
     /// failed once is a toast.
     fn chat_failed(&mut self, on: &Subject, why: &str, tx: &mut Tx) {
+        let can_reopen = self.chats_mut().reopen.is_some();
         let can_start = self.view().is_some_and(|view| {
-            let board = view.board(on.board);
-            board.is_some_and(|board| board.t3.is_some() || board.rex.is_some())
+            view.board(on.board).is_some_and(|board| match on.who {
+                // These run in T3 only.
+                Who::PrChat(_) | Who::ReviewBuddy(_) => can_reopen && board.t3.is_some(),
+                _ => conversation::has_workspace(board),
+            })
         });
         let chat = self.chats_mut().chat(on.thread());
         let notice = notice(why, on.who.role(), chat.can_send(), can_start);
@@ -506,36 +520,35 @@ impl AppState {
 
     /// Answers the request a chat's agent waits for.
     pub fn answer_request(&mut self, on: &Subject, reply: &FormReply, tx: &mut Tx) {
-        let gate = self.gate();
         let chat = self.chats_mut().chat(on.thread());
         let Some(request) = chat.facts.request.clone() else {
             return;
         };
-        let (Some(gate), Some(answer)) = (gate, response(&request, reply.clone())) else {
+        let Some(answer) = response(&request, reply.clone()) else {
             return;
         };
         let (thread, id, on) = (on.thread().clone(), request.id.clone(), on.clone());
-        let send = move || gate.answer(&thread, &request, &answer);
-        let sent = move |app: &mut Self, outcome: Outcome, tx: &mut Tx| {
+        let send = move |desk: &Desk| desk.tools.out.answer(&thread, &request, &answer);
+        let sent = move |app: &mut Self, outcome: Sent<()>, tx: &mut Tx| {
             let chat = app.chats_mut().chat(on.thread());
             let is_same = chat.form.as_ref().is_some_and(|(of, _)| *of == id);
             // A failure stands in the form itself, with what was filled in.
             let said = match &outcome {
-                Outcome::Failed(why) => Err(why.clone()),
-                Outcome::Sent | Outcome::NotSent => Ok(()),
+                Sent::Failed(why) => Err(why.clone()),
+                Sent::Done(()) | Sent::DryRun => Ok(()),
             };
             if let Some((_, form)) = chat.form.as_mut().filter(|_| is_same) {
                 form.finish(said);
             }
-            if outcome == Outcome::Sent {
+            if outcome == Sent::Done(()) {
                 chat.request_answered(id);
             }
-            if !matches!(outcome, Outcome::Failed(_)) {
+            if !matches!(outcome, Sent::Failed(_)) {
                 let would = format!("Answer the {}'s request", on.who.name());
                 app.acted(&on, &outcome, would, "", tx);
             }
         };
-        self.in_background(send, sent, tx);
+        self.reach_outside(send, sent, tx);
     }
 
     /// Adds files to the message being written.

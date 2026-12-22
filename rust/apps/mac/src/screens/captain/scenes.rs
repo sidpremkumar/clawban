@@ -12,7 +12,7 @@ use clawban_store::settings::ui_state::PanelTab;
 
 use super::chat::{Chat, Fate, Status};
 use super::demo;
-use super::gate::message_notice;
+use super::chats::message_notice;
 use super::recovery::{Role, notice};
 use super::source::Read;
 use crate::screens::Scene;

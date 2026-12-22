@@ -10,7 +10,7 @@ use clawban_domain::search::mentions;
 use clawban_engine::command::{CardCommand, CoordinatorCommand};
 
 use super::*;
-use crate::screens::captain::gate::Outcome;
+use crate::screens::bridge::act::Sent;
 use crate::screens::captain::note::Note;
 
 /// Opens a card's chat and says whether that worked.
@@ -229,7 +229,7 @@ fn a_message_that_failed_comes_back_each_time_and_says_why() {
             app.sent(
                 &on,
                 post,
-                &Outcome::Failed(LOST.to_owned()),
+                &Sent::Failed(LOST.to_owned()),
                 &Note::default(),
                 tx,
             );
@@ -256,7 +256,7 @@ fn a_new_captain_gets_what_the_lost_one_did_not() {
             CoordinatorCommand::SetCaptain(lost.board, Some(Box::new(captain.clone()))),
             tx,
         );
-        app.recovered(&lost, Outcome::Sent, true, tx);
+        app.recovered(&lost, Sent::Done(()), true, tx);
     });
     assert_eq!(shown(&rig), ThreadId::new("mcp:new-captain"));
     // Nothing is sent from the demo, so it stands there and can be taken back.

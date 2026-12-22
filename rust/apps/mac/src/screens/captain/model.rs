@@ -264,7 +264,6 @@ impl AppState {
 
     /// Changes the model or how hard it thinks. It shows at once, and goes back if T3 won't have it.
     pub fn set_model(&mut self, subject: &Subject, next: ModelSelection, tx: &mut Tx) {
-        let Some(gate) = self.gate() else { return };
         let (thread, on) = (subject.thread().clone(), subject.clone());
         let chat = self.chats_mut().chat(&thread);
         if chat.is_changing_model || chat.model() == Some(&next) {
@@ -276,17 +275,17 @@ impl AppState {
         };
         let before = chat.picked_model.replace(next);
         chat.is_changing_model = true;
-        let change = move || gate.change(&thread, &act);
-        let changed = move |app: &mut Self, outcome: super::gate::Outcome, tx: &mut Tx| {
+        let change = move |desk: &Desk| desk.tools.out.change_thread(&thread, &act);
+        let changed = move |app: &mut Self, outcome: Sent<()>, tx: &mut Tx| {
             let chat = app.chats_mut().chat(on.thread());
             chat.is_changing_model = false;
-            if outcome != super::gate::Outcome::Sent {
+            if outcome != Sent::Done(()) {
                 chat.picked_model = before;
             }
             let would = format!("Change the {}'s model", on.who.name());
             app.acted(&on, &outcome, would, "Couldn't change model", tx);
         };
-        self.in_background(change, changed, tx);
+        self.reach_outside(change, changed, tx);
     }
 }
 
