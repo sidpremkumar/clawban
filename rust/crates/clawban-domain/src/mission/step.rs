@@ -7,6 +7,7 @@
 use super::acceptance::{self, AcceptanceDraft};
 use super::amendment::{AmendmentDraft, EscapeDraft};
 use super::build::{self, NoteKind, StageStatus};
+use super::cancel::{self, CancelPreview};
 use super::checks::{CheckDraft, CheckState, MissionCheck, RunBy};
 use super::decisions::QuestionDraft;
 use super::mates::MateBrief;
@@ -34,6 +35,12 @@ pub enum MissionEvent {
     },
     /// The user pressed Not now on the proposal.
     Cancelled,
+    /// The user cancelled it, in any open phase, and perhaps wants the cards nothing was started on gone. The caller
+    /// takes the cards of the [`CancelPreview`] it had before out of the mission, approved stages' too, and then
+    /// deletes the unstarted ones if asked to.
+    CancelConfirmed {
+        delete_unstarted: bool,
+    },
     /// Its own mate started.
     MateStarted {
         mate: MissionMate,
@@ -186,7 +193,8 @@ pub fn step(
 fn apply(m: &mut Mission, event: MissionEvent, site: &Site<'_>) -> Result<Effects, MissionError> {
     match event {
         MissionEvent::PlanningStarted { autonomy } => start_planning(m, autonomy, site),
-        MissionEvent::Cancelled => cancel(m, site),
+        MissionEvent::Cancelled => decline(m, site),
+        MissionEvent::CancelConfirmed { delete_unstarted } => cancel(m, delete_unstarted, site),
         MissionEvent::MateStarted { mate, brief } => Ok(mate_started(m, mate, brief, site)),
         MissionEvent::MateFailed { brief, reason } => Ok(mate_failed(m, brief, &reason)),
         MissionEvent::MateSettled => {
@@ -323,11 +331,29 @@ fn start_planning(
     ])
 }
 
-fn cancel(m: &mut Mission, site: &Site<'_>) -> Result<Effects, MissionError> {
+fn decline(m: &mut Mission, site: &Site<'_>) -> Result<Effects, MissionError> {
     in_phase(m, MissionPhase::Proposed)?;
     m.phase = MissionPhase::Cancelled;
     m.updated_at = site.now;
     Ok(vec![Effect::tell(planning::declined(m))])
+}
+
+/// Closes the mission. Agents and pull requests are left alone.
+fn cancel(
+    m: &mut Mission,
+    delete_unstarted: bool,
+    site: &Site<'_>,
+) -> Result<Effects, MissionError> {
+    if !m.phase.is_open() {
+        return Err(wrong_phase(m));
+    }
+    let mut preview = CancelPreview::new(m, site.cards, site.board);
+    if !delete_unstarted {
+        preview.unstarted.clear();
+    }
+    let text = cancel::message(m, preview.unstarted.len(), &preview.running);
+    m.cancel(site.now);
+    Ok(vec![Effect::tell(text)])
 }
 
 /// The mission is with its own mate from now on; one that just started is told so, and the captain hears of it.

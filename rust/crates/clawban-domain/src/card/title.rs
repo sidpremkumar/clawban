@@ -24,6 +24,13 @@ fn safe_board_name(name: &str) -> String {
     }
 }
 
+/// What the user typed as a name: pasted line breaks become spaces. `None` when nothing is left.
+pub fn typed(name: &str) -> Option<String> {
+    let lines: Vec<_> = name.lines().filter(|l| !l.is_empty()).collect();
+    let name = lines.join(" ").trim().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
 /// `title` with the board's mark, replacing any mark it already has.
 pub fn prefixed(title: &str, board: &str) -> String {
     format!(

@@ -420,6 +420,10 @@ fn inbox_deep_link_round_trip() {
         DeepLink::parse(&format!("clawban://board/{id}/INBOX")),
         Some(DeepLink::Inbox(id))
     );
+    for name in ["mate", "captain"] {
+        let link = format!("clawban://board/{id}/{name}");
+        assert_eq!(DeepLink::parse(&link), Some(DeepLink::Captain(id)));
+    }
     for link in [
         DeepLink::Inbox(id),
         DeepLink::Captain(id),
@@ -459,4 +463,48 @@ fn canvas_links_escape_and_parse() {
         format!("clawban://canvas/{id}/a%2Fb")
     );
     assert_eq!(DeepLink::parse(&link), Some(DeepLink::Board(id)));
+}
+
+/// The parts of a card, a board and a canvas that came later, from the tests of what they're for.
+#[test]
+fn later_fields_are_saved_and_left_out_when_unset() {
+    fn round<T: serde::Serialize + serde::de::DeserializeOwned>(value: &T) -> (String, T) {
+        let json = serde_json::to_string(value).unwrap();
+        let back = serde_json::from_str(&json).unwrap();
+        (json, back)
+    }
+    let mut board = personal_board("Old");
+    let mut card = card_in(&board, ColumnRole::Todo, "Old");
+    let (json, old) = round(&card);
+    assert_eq!(old, card);
+    for later in [
+        "t3",
+        "prLabels",
+        "prLabelOverride",
+        "titleFollowsThread",
+        "autoMove",
+    ] {
+        assert!(!json.contains(&format!("\"{later}\"")), "{later}: {json}");
+    }
+    assert!(old.moves_with_agent && !old.title_follows_thread);
+    card.pr_labels = vec!["bug".to_owned(), "help wanted".to_owned()];
+    card.pr_label_override = Some(vec![]);
+    assert_eq!(round(&card).1, card, "no labels is not the board's labels");
+
+    let (json, old) = round(&board);
+    assert_eq!(old, board);
+    for later in ["lastTaskProjectID", "captainInstructions", "canvases"] {
+        assert!(!json.contains(&format!("\"{later}\"")), "{later}: {json}");
+    }
+    let canvas = r#"{"id":"abc","title":"Status","version":3,"updatedAt":"2026-12-10T12:00:00Z"}"#;
+    let mut canvas: Canvas = serde_json::from_str(canvas).unwrap();
+    assert!(!canvas.favorite && canvas.summary.is_none() && canvas.mission_id.is_none());
+    canvas.summary = Some("Plan and status".to_owned());
+    canvas.favorite = true;
+    canvas.mission_id = Some(mission_id());
+    let (json, back) = round(&canvas);
+    assert!(json.contains(r#""description":"Plan and status""#) && json.contains("\"mission\""));
+    assert_eq!(back, canvas);
+    board.canvases = vec![canvas];
+    assert_eq!(round(&board).1, board);
 }
