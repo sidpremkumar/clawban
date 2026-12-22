@@ -3,6 +3,7 @@
 mod config;
 mod lab;
 mod leaving_beta;
+mod waiting;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -24,6 +25,7 @@ pub use lab::LabArgs;
 
 use crate::identity::Identity;
 use crate::platform;
+use crate::repeat::repeat;
 use leaving_beta::Build;
 
 /// The helper binaries beside the app. An update must not end them: agents talk through the bridge, which is there under
@@ -48,6 +50,8 @@ pub struct Updates {
     service: UpdaterService,
     track: Track,
     is_automatic: bool,
+    /// Whether a ready update installs when the Mac is idle or the app quits.
+    installs_by_itself: bool,
     install: Option<Ticket>,
     /// Why the last install didn't happen. Cleared by the next request.
     refused: Option<String>,
@@ -64,12 +68,15 @@ impl Updates {
         lab: &LabArgs,
         handle: &AppHandle<S>,
         poll: fn(&mut S, &mut Tx),
+        idle: fn(&mut S, &mut Tx),
     ) -> Result<Self, NoUpdates> {
         let settings = Settings::of(identity)?;
         let track = Track::from_beta(platform::beta_updates());
         let build = leaving_beta::build_number(&identity.build);
         let feed = settings.feed(track, may_go_back(track, build));
         let mut config = settings.updater(identity, track, platform::automatic_updates());
+        let installs_by_itself = platform::installs_updates();
+        config.install_on_quit = installs_by_itself;
         if lab.install || lab.log.is_some() {
             config.auto_install_on_ready = lab.install;
             config.initial_delay = std::time::Duration::from_secs(1);
@@ -101,6 +108,7 @@ impl Updates {
             service,
             track,
             is_automatic: config.auto_check,
+            installs_by_itself,
             install: None,
             refused: None,
             version: identity.version.clone(),
@@ -111,6 +119,7 @@ impl Updates {
         if let Some(track) = lab.track.filter(|asked| *asked != track) {
             updates.switch(track);
         }
+        watch_idle(handle.clone(), idle);
         Ok(updates)
     }
 
@@ -127,6 +136,22 @@ impl Updates {
         self.is_automatic = on;
         platform::set_automatic_updates(on);
         self.service.set_auto_check_enabled(on);
+    }
+
+    pub fn installs_by_itself(&self) -> bool {
+        self.installs_by_itself
+    }
+
+    /// Whether an update that is ready goes in when the Mac is idle or the app quits, or waits to be asked.
+    pub fn install_by_itself(&mut self, on: bool) {
+        self.installs_by_itself = on;
+        platform::set_installs_updates(on);
+        self.service.set_install_on_quit(on);
+    }
+
+    /// Installs a waiting update if nobody is at the Mac.
+    pub fn look_if_idle(&mut self) {
+        waiting::look(self, rune::system_idle_time());
     }
 
     pub fn line(&self) -> String {
@@ -180,8 +205,14 @@ impl Updates {
         }
     }
 
+    /// Starts installing a waiting update, if it goes in by itself.
     pub fn quitting(&mut self) {
         self.service.quitting();
+    }
+
+    /// Waits until what [`Self::quitting`] started is handed over, which has to be before the process ends.
+    pub fn finish_quit(&mut self) {
+        self.service.finish_quit();
     }
 
     fn write_log(&mut self) {
@@ -191,6 +222,33 @@ impl Updates {
             log.send(line.clone()).ok();
             self.logged = line;
         }
+    }
+}
+
+impl waiting::Waiting for Updates {
+    fn is_waiting(&self) -> bool {
+        let is_ready = matches!(self.service.snapshot().state, View::Ready(_));
+        is_ready && self.install.is_none() && self.refused.is_none()
+    }
+
+    fn installs_by_itself(&self) -> bool {
+        self.installs_by_itself
+    }
+
+    fn install(&mut self) {
+        Self::install(self);
+    }
+}
+
+/// Runs `idle` in the app now and then while nobody is at the Mac.
+fn watch_idle<S: 'static>(handle: AppHandle<S>, idle: fn(&mut S, &mut Tx)) {
+    let look = move || {
+        if rune::system_idle_time().is_some_and(|idle| idle >= waiting::IDLE_LIMIT) {
+            handle.update(idle);
+        }
+    };
+    if let Err(why) = repeat(waiting::LOOK_EVERY, look) {
+        eprintln!("can't watch for an idle Mac: {why}");
     }
 }
 

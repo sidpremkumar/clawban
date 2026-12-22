@@ -22,6 +22,7 @@ const LOCAL_BUILD: &str =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Updater {
     pub is_automatic: bool,
+    pub installs_by_itself: bool,
     pub is_beta: bool,
     /// What it does now, in its own words.
     pub line: String,
@@ -31,6 +32,7 @@ impl Updater {
     fn of(updates: &Updates) -> Self {
         Self {
             is_automatic: updates.checks_by_itself(),
+            installs_by_itself: updates.installs_by_itself(),
             is_beta: updates.track() == Track::Beta,
             line: updates.line(),
         }
@@ -92,6 +94,7 @@ pub(super) fn updates(shown: &Shown<'_>) -> El {
     };
     rows.push(rule(theme));
     rows.push(automatic(theme, &updater));
+    rows.push(installs(theme, &updater));
     rows.push(beta(theme, "Beta updates", &updater));
     rows.push(form::note(
         theme,
@@ -125,10 +128,12 @@ pub(super) fn updates(shown: &Shown<'_>) -> El {
     });
     let restart = restart.into_iter().flatten();
     rows.push(buttons(std::iter::once(check.build(theme)).chain(restart)));
-    let line = if updater.waiting().is_some() {
-        "It installs by itself after 10 minutes without keyboard or mouse input, or when you quit."
-    } else {
-        &updater.line
+    let line = match updater.waiting() {
+        Some(_) if updater.installs_by_itself => {
+            "It installs by itself after 10 minutes without keyboard or mouse input, or when you quit."
+        }
+        Some(_) => "It waits until you restart.",
+        None => &updater.line,
     };
     rows.push(form::note(theme, line).key("update-status").role("status"));
     rows.extend(
@@ -149,6 +154,18 @@ fn automatic(theme: &Theme, updater: &Updater) -> El {
         update(app, would_have, tx, |app, _| {
             if let Ok(updates) = &mut app.build.updates {
                 updates.check_by_itself(!updates.checks_by_itself());
+            }
+        });
+    })
+}
+
+fn installs(theme: &Theme, updater: &Updater) -> El {
+    let (key, label) = ("install-automatically", "Install updates automatically");
+    form::toggle(theme, key, label, updater.installs_by_itself, |app, tx| {
+        let would_have = "change whether updates install by themselves";
+        update(app, would_have, tx, |app, _| {
+            if let Ok(updates) = &mut app.build.updates {
+                updates.install_by_itself(!updates.installs_by_itself());
             }
         });
     })

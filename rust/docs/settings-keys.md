@@ -115,7 +115,8 @@ as not recognised.
 ## Not the app's own
 
 macOS and Sparkle keep keys of their own in the same domain (`NS…`, `Apple…`, `SU…`). The importer counts them and
-leaves them alone. One of them is a choice the user can make in Settings: Sparkle's `SUEnableAutomaticChecks`. It
-belongs to the updater, so the stage that builds the Rune updater's settings has to pick it up.
+leaves them alone. Two of them are choices the user can make in Settings: Sparkle's `SUEnableAutomaticChecks` (look for
+updates) and `SUAutomaticallyUpdate` (install them when the Mac is idle or the app quits; the Swift app's was a checkbox
+in Sparkle's window). They belong to the updater, which reads and writes the same keys.
 
 `AppleInterfaceStyle` also shows up in the search: the app reads it from the system's global domain and never sets it.

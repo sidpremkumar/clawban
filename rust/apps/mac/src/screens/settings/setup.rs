@@ -114,6 +114,7 @@ pub fn pretend(app: &mut AppState, is_done: bool) {
     });
     made.system.updater = is_done.then(|| system::Updater {
         is_automatic: true,
+        installs_by_itself: false,
         is_beta: false,
         line: String::new(),
     });
