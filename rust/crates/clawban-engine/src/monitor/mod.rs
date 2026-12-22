@@ -51,6 +51,8 @@ use start::Starts;
 
 /// How many agents are looked at together.
 const CHUNK: usize = 8;
+/// How often what is known of things that are gone is let go of.
+const TIDY_EVERY: Span = Span::minutes(10);
 
 /// Whether something outside answered the last time, and `E`, why not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -94,6 +96,7 @@ struct Desk {
     searched: HashMap<String, Timestamp>,
     /// When threads that wait for their title were last given it.
     renamed: HashMap<CardId, Attempt>,
+    tidied_at: Option<Timestamp>,
 }
 
 impl Default for Desk {
@@ -107,6 +110,7 @@ impl Default for Desk {
             labelling: Labelling::default(),
             searched: HashMap::new(),
             renamed: HashMap::new(),
+            tidied_at: None,
         }
     }
 }
@@ -205,7 +209,45 @@ impl Monitor {
             self.herald.report_user_messages();
         }
         self.settle_done();
+        self.tidy();
         progress
+    }
+
+    /// Lets go of what is known of cards and threads that are gone, and of folders nobody looked in lately.
+    fn tidy(&self) {
+        let now = self.engine.now();
+        // What is known now, and only then the boards: what is learned meanwhile may be of something newer than they are.
+        let (mut cards, threads) = {
+            let mut desk = self.desk();
+            let last = desk.tidied_at;
+            if last.is_some_and(|last| now.since(last) < TIDY_EVERY) {
+                return;
+            }
+            desk.tidied_at = Some(now);
+            desk.searched
+                .retain(|_, last| now.since(*last) < pulls::SEARCH);
+            let cards = desk.settling.keys().chain(&desk.left_alone);
+            let cards = cards.chain(desk.renamed.keys()).copied();
+            let cards: HashSet<_> = cards.chain(desk.labelling.cards()).collect();
+            (cards, desk.runs.keys().cloned().collect::<Vec<_>>())
+        };
+        cards.extend(self.flights.cards());
+        let view = self.engine.view();
+        cards.retain(|card| view.card(*card).is_none());
+        self.flights.drop_landed(&cards);
+        {
+            let mut desk = self.desk();
+            for thread in threads {
+                if view.card_with_thread(&thread).is_none() {
+                    desk.runs.remove(&thread);
+                }
+            }
+            desk.settling.retain(|card, _| !cards.contains(card));
+            desk.left_alone.retain(|card| !cards.contains(card));
+            desk.renamed.retain(|card, _| !cards.contains(card));
+            desk.labelling.forget(&cards);
+        }
+        self.herald.tidy();
     }
 
     /// Since when T3 has written nothing, or `None` when there may be news.

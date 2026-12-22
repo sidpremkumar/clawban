@@ -168,7 +168,10 @@ pub fn with_pages(app: &mut AppState, canvas: &CanvasId) -> Option<ThreadId> {
     let page = "<h3>GPX and FIT</h3><table><tr><th>Format</th><th>Read by</th></tr><tr><td>GPX</td><td>every app</td>\
                 </tr><tr><td>FIT</td><td>watches</td></tr></table>";
     let pages = &mut app.canvases_mut().pages;
-    pages.insert(demo::DRAWN.to_owned(), Loadable::Ready(page.into()));
+    pages.insert(
+        (thread.clone(), demo::DRAWN.to_owned()),
+        Loadable::Ready(page.into()),
+    );
     app.chats_mut()
         .chat(&thread)
         .heard(demo::drawn(canvas), "captain");

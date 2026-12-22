@@ -176,6 +176,17 @@ fn a_dry_run_follows_linear_and_writes_down_once_what_it_would_send() {
     assert!(pair.rig.card(card).dirty);
     assert_eq!(pair.rig.card(card).title, "Offline maps");
     assert_eq!((synced(), pair.error()), (Some(T0), None));
+
+    let held = || {
+        let withheld = pair.syncer.withheld.lock().unwrap();
+        (withheld.boards.len(), withheld.missions.len())
+    };
+    assert_eq!(held(), (1, 1));
+    pair.rig.run(BoardCommand::Delete(pair.board));
+    pair.linear.take();
+    pair.syncer.sync_now();
+    pair.syncer.tick();
+    assert_eq!(held(), (0, 0), "the board is gone, and its mission");
 }
 
 #[test]

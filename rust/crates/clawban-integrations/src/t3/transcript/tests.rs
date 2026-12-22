@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
 use clawban_domain::chat::activity::group;
+use clawban_domain::inbox::messages::busy_note;
+use clawban_domain::inbox::{InboxItem, InboxKind};
+use clawban_domain::time::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -649,4 +652,29 @@ fn a_registered_token_is_masked_in_an_approval_wherever_it_is_read() {
     assert_eq!(form.reason.as_deref(), Some("It sends [REDACTED]."));
     let shown = format!("{:?} {requests:?}", batch.items);
     assert!(!shown.contains("sample-t"), "{shown}");
+}
+
+#[test]
+fn what_clawban_adds_about_the_inbox_stays_out_of_the_users_bubble() {
+    let said = |text: String| {
+        let payload = json!({"createdBy": "user", "text": text});
+        let sent = item("u", "user_message", "completed", payload);
+        let (text, images) = message(&sent);
+        let names: Vec<_> = images.iter().map(|image| image.name.clone()).collect();
+        (text.to_owned(), names)
+    };
+    let ask = InboxItem::new(
+        "ib-1".into(),
+        InboxKind::Decision,
+        "Skip session 3?",
+        "",
+        Timestamp::from_unix(0),
+    );
+    let note = busy_note(&[&ask], &[]);
+    assert!(note.contains("- ib-1 [Decision] Skip session 3?"), "{note}");
+    let image = image_marker(Path::new("/tmp/shot.png"));
+    let (text, images) = said(format!("can we retry it?\n\n{image}{note}"));
+    assert_eq!(text, "can we retry it?");
+    assert_eq!(images, ["shot.png"]);
+    assert_eq!(said("plain".to_owned()).0, "plain");
 }
