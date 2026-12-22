@@ -6,6 +6,7 @@ mod kept;
 #[cfg(test)]
 mod tests;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -80,6 +81,8 @@ struct Inner {
     view: Mutex<Option<Arc<View>>>,
     /// Kept by the running [`Services`](crate::services::Services), which hold the engine.
     services: Mutex<Weak<Desk>>,
+    /// Services run, or are about to.
+    is_served: AtomicBool,
 }
 
 impl Drop for Inner {
@@ -121,6 +124,7 @@ impl Engine {
                 turn: Mutex::new(seed),
                 view: Mutex::new(None),
                 services: Mutex::default(),
+                is_served: AtomicBool::new(false),
                 store,
                 ports,
             }),
@@ -291,6 +295,16 @@ impl Engine {
     /// through this set and no other.
     pub fn services(&self) -> Option<Arc<Desk>> {
         locked(&self.inner.services).upgrade()
+    }
+
+    /// Whether the caller, and nobody else, may start the services now.
+    pub(crate) fn claim_services(&self) -> bool {
+        !self.inner.is_served.swap(true, Ordering::AcqRel)
+    }
+
+    /// Whoever had the claim has stopped them.
+    pub(crate) fn release_services(&self) {
+        self.inner.is_served.store(false, Ordering::Release);
     }
 
     pub(crate) fn offer(&self, desk: &Arc<Desk>) {

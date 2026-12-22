@@ -1,13 +1,15 @@
 //! The threads that keep the services going.
 
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use clawban_integrations::poller::CancelToken;
 
+use super::care::Care;
 use super::desk::Desk;
+use super::pace;
 use crate::ports::Outside;
 
 /// Between two rounds. The monitor decides which agents are due.
@@ -22,11 +24,6 @@ const ERRANDS: Duration = pace(250);
 
 /// Between two looks at the files with T3 Code's theme.
 const THEME: Duration = pace(2000);
-
-/// Tests don't wait for real rounds.
-const fn pace(millis: u64) -> Duration {
-    Duration::from_millis(if cfg!(test) { millis / 100 } else { millis })
-}
 
 /// The stream of what happens in Rex, which only stops when it's told to.
 #[derive(Default)]
@@ -71,18 +68,12 @@ pub(super) struct Runner {
     rex: Arc<RexStream>,
 }
 
-/// Does `work` at once and then `every` so often, until the other end of `stop` is gone.
-fn repeat(stop: &Receiver<()>, every: Duration, mut work: impl FnMut()) {
-    loop {
-        work();
-        if stop.recv_timeout(every) != Err(RecvTimeoutError::Timeout) {
-            return;
-        }
-    }
-}
-
 impl Runner {
-    pub(super) fn start(desk: &Arc<Desk>, outside: Arc<dyn Outside>) -> std::io::Result<Self> {
+    pub(super) fn start(
+        desk: &Arc<Desk>,
+        outside: Arc<dyn Outside>,
+        care: &Arc<Care>,
+    ) -> std::io::Result<Self> {
         let rex = Arc::new(RexStream::default());
         let mut runner = Self {
             stops: Vec::new(),
@@ -91,7 +82,7 @@ impl Runner {
         };
 
         let (at, stream) = (desk.clone(), rex.clone());
-        runner.spawn("clawban-monitor", ROUND, move || {
+        runner.spawn(care, "monitor", ROUND, move || {
             at.round();
             if !is_rex_on(&at) {
                 stream.end(RexState::Quiet);
@@ -99,44 +90,42 @@ impl Runner {
         })?;
 
         let at = desk.clone();
-        runner.spawn("clawban-pulls", PULLS, move || {
-            drop(at.monitor.poll_pulls())
-        })?;
+        runner.spawn(care, "pulls", PULLS, move || drop(at.monitor.poll_pulls()))?;
 
         let at = desk.clone();
-        runner.spawn("clawban-outbox", MAIL, move || at.dispatcher.tick())?;
+        runner.spawn(care, "outbox", MAIL, move || at.dispatcher.tick())?;
 
         let at = desk.clone();
-        runner.spawn("clawban-errands", ERRANDS, move || {
+        runner.spawn(care, "errands", ERRANDS, move || {
             at.errands.send(&at.monitor, &at.dispatcher);
             at.moves.write();
         })?;
 
         let at = desk.clone();
-        runner.spawn("clawban-linear", ERRANDS, move || at.syncer.tick())?;
+        runner.spawn(care, "linear", ERRANDS, move || at.syncer.tick())?;
 
         // Apart from the sync, as it can start a captain.
         let at = desk.clone();
-        runner.spawn("clawban-due-today", MAIL, move || at.due_today.tick())?;
+        runner.spawn(care, "due-today", MAIL, move || at.due_today.tick())?;
 
         let at = desk.clone();
-        runner.spawn("clawban-suggestions", MAIL, move || at.suggestions.tick())?;
+        runner.spawn(care, "suggestions", MAIL, move || at.suggestions.tick())?;
 
         // Apart from the round: a long transcript takes a while to read.
         let at = desk.clone();
-        runner.spawn("clawban-context", MAIL, move || at.gauge.tick())?;
+        runner.spawn(care, "context", MAIL, move || at.gauge.tick())?;
 
         let at = desk.clone();
-        runner.spawn("clawban-theme", THEME, move || at.theme.look())?;
+        runner.spawn(care, "theme", THEME, move || at.theme.look())?;
 
         // On a thread of their own, as a start can take a minute and nobody should wait for it to be told something.
         let at = desk.clone();
-        runner.spawn("clawban-starts", ERRANDS, move || {
+        runner.spawn(care, "starts", ERRANDS, move || {
             at.errands.start(&at.monitor)
         })?;
 
         let at = desk.clone();
-        runner.spawn("clawban-rex", ROUND, move || {
+        runner.spawn(care, "rex", ROUND, move || {
             if is_rex_on(&at)
                 && let Some(cancel) = rex.open()
             {
@@ -148,14 +137,17 @@ impl Runner {
 
     fn spawn(
         &mut self,
-        name: &str,
+        care: &Arc<Care>,
+        name: &'static str,
         every: Duration,
         work: impl FnMut() + Send + 'static,
     ) -> std::io::Result<()> {
         let (stop, stopped) = mpsc::channel();
-        let thread = std::thread::Builder::new().name(name.to_owned());
+        let wait = move |pause| stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout);
+        let patient = care.of(name, every);
+        let thread = std::thread::Builder::new().name(format!("clawban-{name}"));
         self.threads
-            .push(thread.spawn(move || repeat(&stopped, every, work))?);
+            .push(thread.spawn(move || patient.repeat(wait, work))?);
         self.stops.push(stop);
         Ok(())
     }
@@ -170,7 +162,7 @@ impl Drop for Runner {
         self.stops.clear();
         self.rex.end(RexState::Over);
         for thread in self.threads.drain(..) {
-            // One that panicked has stopped too.
+            // A panic in it was caught and written down.
             let _ = thread.join();
         }
     }

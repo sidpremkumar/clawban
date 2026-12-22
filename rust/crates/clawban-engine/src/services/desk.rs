@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use clawban_domain::secrets::SecretKey;
 
+use super::care::Care;
 use crate::automation::log::MovesLog;
 use crate::crew::errands::Errands;
 use crate::crew::finished::Farewell;
@@ -47,13 +48,19 @@ pub struct Desk {
     pub theme: Follower,
     /// `moves.log`.
     pub(super) moves: MovesLog,
+    care: Arc<Care>,
     linear: AskLinear,
     farewell: Farewell,
     badge: Badge,
 }
 
 impl Desk {
-    pub(super) fn new(engine: &Engine, outside: &Arc<dyn Outside>, out: Outbound) -> Self {
+    pub(super) fn new(
+        engine: &Engine,
+        outside: &Arc<dyn Outside>,
+        out: Outbound,
+        care: Arc<Care>,
+    ) -> Self {
         let mail = Arc::new(Mail::new(engine.now()));
         let mut tools = Tools::new(engine.clone(), out, mail, outside.eyes(engine));
         tools.redactor = outside.redactor();
@@ -73,6 +80,7 @@ impl Desk {
             gauge: Gauge::new(engine.clone(), outside.measure()),
             theme: Follower::new(engine.clone(), outside.theme_paths()),
             moves: MovesLog::new(engine),
+            care,
             linear,
             farewell: Farewell::new(tools.clone()),
             badge: Badge::default(),
@@ -98,7 +106,8 @@ impl Desk {
         progress
     }
 
-    /// What is wrong with Clawban's own files, for the app to show. Each is left as it is until the user corrects it.
+    /// What is wrong with Clawban's own files, each of which is left as it is until the user corrects it, and which
+    /// services have stopped. For the app to show.
     pub fn troubles(&self) -> Vec<String> {
         let engine = &self.tools.engine;
         let files = [self.dispatcher.trouble(), self.upkeep.trouble()];
@@ -110,6 +119,7 @@ impl Desk {
         files
             .chain(secrets.err().map(|why| why.to_string()))
             .chain(tokens.map(|why| why.to_string()))
+            .chain(self.care.troubles())
             .collect()
     }
 }
