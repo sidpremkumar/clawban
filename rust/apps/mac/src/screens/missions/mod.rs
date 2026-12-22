@@ -8,6 +8,7 @@ mod approve;
 mod asks;
 mod build;
 mod checks;
+pub mod crew;
 mod header;
 mod overview;
 mod parts;
@@ -21,6 +22,8 @@ mod tabs;
 mod tray;
 
 #[cfg(test)]
+mod crew_tests;
+#[cfg(test)]
 mod goldens;
 #[cfg(test)]
 mod tests;
@@ -29,7 +32,7 @@ use clawban_domain::board::Board;
 use clawban_domain::mission::Mission;
 use clawban_engine::query::View;
 use clawban_kit::theme::Theme;
-use rune::El;
+use rune::{El, col};
 
 use self::state::Missions;
 use super::{Screen, captain};
@@ -43,6 +46,24 @@ pub const SCREEN: Screen = Screen {
     scenes: scenes::ALL,
     ..Screen::new(Route::Missions, ("missions", "Missions"), captain::view)
 };
+
+/// The message board under the tabs, in a panel `width` wide.
+pub fn message_board(
+    app: &AppState,
+    theme: &Theme,
+    (view, board): (&View, &Board),
+    width: f32,
+    layer: &mut Vec<El>,
+) -> El {
+    let in_yard = captain::subject::panel(app, board.id).shipping_yard;
+    let tabs = (!in_yard).then(|| tabs::view(app, theme, (view, board), None));
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .children(tabs.flatten())
+        .child(crew::view(app, theme, (view, board), width, layer))
+}
 
 /// The tabs, and what the mission or the board has to say, over a chat in a panel `height` tall. The Shipping Yard lists
 /// the missions itself, so there are no tabs in it.

@@ -8,6 +8,8 @@ pub struct Inbox {
     pub is_open: bool,
     /// The resolved items in the tab.
     pub shows_resolved: bool,
+    /// The tab shows the message board instead of what waits on the user.
+    pub shows_posts: bool,
 }
 
 impl AppState {

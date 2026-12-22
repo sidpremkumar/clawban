@@ -3,8 +3,8 @@
 
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
-use clawban_domain::coordinator::{Minion, MissionMate};
-use clawban_domain::ids::{BoardId, MissionId};
+use clawban_domain::coordinator::{CrewMember, CrewMessage, Minion, MissionMate};
+use clawban_domain::ids::{BoardId, MessageId, MissionId};
 use clawban_domain::mission::amendment::{AmendmentDraft, SupersessionDraft};
 use clawban_domain::mission::build::NoteKind;
 use clawban_domain::mission::checks::{CheckDraft, RunBy};
@@ -13,6 +13,7 @@ use clawban_domain::mission::plan::{PlanDraft, StageDraft, stage_tag};
 use clawban_domain::mission::proof::ProofDraft;
 use clawban_domain::mission::step::MissionEvent;
 use clawban_domain::pr::{PrDetails, PrState, PullRequestRef};
+use clawban_domain::time::Span;
 use clawban_engine::command::{
     By, CardCommand, Command, CoordinatorCommand, MissionCommand, MoveTo, Observed, PanelEdit,
     UiCommand,
@@ -63,6 +64,14 @@ pub const ALL: &[Scene] = &[
     ("missions/cancel", |app| {
         if let Some((_, id)) = building(app) {
             app.ask_to_cancel(id);
+        }
+    }),
+    ("missions/crew", |app| {
+        posted(app);
+    }),
+    ("missions/crew-empty", |app| {
+        if let Some((board, _)) = open(app, None) {
+            panel(app, board, PanelEdit::ShowCrew(true));
         }
     }),
     ("missions/approve-anyway", |app| {
@@ -189,6 +198,56 @@ pub fn building(app: &mut AppState) -> Option<(BoardId, MissionId)> {
     };
     step(app, at, MissionEvent::ProofRecorded(proof));
     Some(at)
+}
+
+/// The message board of a mission being built, after its mate and the captain wrote to each other.
+pub fn posted(app: &mut AppState) -> Option<(BoardId, MissionId)> {
+    let at = building(app)?;
+    post_crew(app, at.0, Some(at.1));
+    panel(app, at.0, PanelEdit::ShowCrew(true));
+    Some(at)
+}
+
+/// What a mission's mate, the captain and the user told each other.
+pub fn post_crew(app: &AppState, board: BoardId, mission: Option<MissionId>) {
+    let mate = CrewMember::MissionMate(PLANNED.to_owned());
+    let said = [
+        (
+            mate.clone(),
+            Some(CrewMember::Captain),
+            mission,
+            "S1 is up for review as #61. S2 can start once it merges.",
+        ),
+        (
+            CrewMember::Captain,
+            Some(mate.clone()),
+            mission,
+            "Thanks. Offline mode touches the same store, so tell me before S3 changes how links are saved.",
+        ),
+        (
+            CrewMember::User,
+            Some(mate),
+            mission,
+            "Please keep the public page free of the app's fonts.",
+        ),
+        (
+            CrewMember::Captain,
+            None,
+            None,
+            "CI is slow today: run the tests here before you push.",
+        ),
+    ];
+    for ((from, to, mission_id, text), n) in said.into_iter().zip(1u8..) {
+        let message = CrewMessage {
+            id: MessageId::random_from([n; 16]),
+            from,
+            mission_id,
+            to,
+            text: text.to_owned(),
+            created_at: app.now() - Span::minutes(i64::from(5 - n) * 9),
+        };
+        run(app, CoordinatorCommand::Post(board, Box::new(message)));
+    }
 }
 
 /// The first stage's agent put its pull request up.

@@ -7,9 +7,11 @@ use clawban_domain::mission::model::Progress;
 use clawban_engine::query::View;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{MEDIUM, SEMIBOLD, TypeRole, radius};
+use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{rule, status_dot};
-use rune::{Color, El, Key, KeyEvent, Tx, col, row};
+use rune::{Color, El, Key, KeyEvent, Tx, col, el, row};
 
+use crate::screens::captain::subject;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -40,9 +42,11 @@ pub fn view(
 ) -> Option<El> {
     let missions = view.missions_on(board.id).iter();
     let missions: Vec<_> = missions.filter(|m| m.phase.is_started()).collect();
-    if missions.is_empty() {
+    let posts = board.crew_messages.len();
+    if missions.is_empty() && posts == 0 {
         return None;
     }
+    let is_crew = subject::panel(app, board.id).crew_open;
     let p = &theme.p;
     let on = on.map(|mission| mission.id);
     let first = Tab {
@@ -50,7 +54,7 @@ pub fn view(
         mission: None,
         dot: None,
         badge: None,
-        is_on: on.is_none(),
+        is_on: on.is_none() && !is_crew,
     };
     let missions = missions.into_iter().map(|mission| {
         let asks = !mission.questions.is_empty();
@@ -61,7 +65,7 @@ pub fn view(
             mission: Some(mission.id),
             dot: Some(if asks { p.amber } else { p.green }),
             badge: badge(asks, progress),
-            is_on: on == Some(mission.id),
+            is_on: on == Some(mission.id) && !is_crew,
         }
     });
     let tabs = std::iter::once(first).chain(missions);
@@ -69,12 +73,20 @@ pub fn view(
         .key("mission-tabs")
         .role("tablist")
         .label("Missions")
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .gap(6.0)
         .px(12.0)
         .py(6.0)
         .scroll_x()
         .children(tabs.map(|tab| chip(theme, board.id, tab)));
+    let hairline = el().w(1.0).h(16.0).shrink_by(0.0).fill(p.hairline.color());
+    let strip = row()
+        .w_full()
+        .center_y()
+        .child(strip)
+        .child(hairline)
+        .child(crew_chip(theme, board.id, posts, is_crew));
     Some(col().w_full().child(strip).child(rule(theme)))
 }
 
@@ -133,6 +145,44 @@ fn chip(theme: &Theme, board: BoardId, tab: Tab<'_>) -> El {
             }
             is_menu
         })
+}
+
+/// The way to the message board, after the tabs.
+fn crew_chip(theme: &Theme, board: BoardId, posts: usize, is_on: bool) -> El {
+    let p = &theme.p;
+    let weight = if is_on { SEMIBOLD } else { MEDIUM };
+    let style = theme.t.font_weight(TypeRole::Meta, weight);
+    let ink = if is_on { p.text } else { p.text_dim };
+    let (fill, border) = if is_on {
+        (p.selection_fill.color(), p.selection_border.color())
+    } else {
+        (Color::TRANSPARENT, Color::TRANSPARENT)
+    };
+    let count = (posts > 0).then(|| theme.text(posts.to_string(), TypeRole::Micro, p.text_faint));
+    let chip = ring(theme, row())
+        .key("tab-crew")
+        .role("button")
+        .label(format!("Crew, {posts} messages"))
+        .a11y_selected(is_on)
+        .help(
+            "The message board: what the mission mates and the board's captain tell each other. You can write to any of \
+             them.",
+        )
+        .shrink_by(0.0)
+        .center_y()
+        .gap(4.0)
+        .px(8.0)
+        .py(4.0)
+        .radius(radius::MD)
+        .fill(fill)
+        .border(1.0, border)
+        .child(glyph(theme, &icons::BUBBLE, TypeRole::Micro, ink))
+        .child(theme.styled("Crew", style, ink))
+        .children(count)
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |app: &mut AppState, tx: &mut Tx| app.show_message_board(board, tx));
+    row().px(8.0).shrink_by(0.0).child(chip)
 }
 
 #[cfg(test)]

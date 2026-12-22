@@ -460,6 +460,7 @@ reached_with_tab! {
     tab_reaches_a_plan_to_approve => "missions/awaits-review";
     tab_reaches_an_amendment => "missions/amendment";
     tab_reaches_the_closing_checks => "missions/checks";
+    tab_reaches_the_message_board => "missions/crew";
     tab_reaches_what_is_asked_first => "missions/cancel";
 }
 

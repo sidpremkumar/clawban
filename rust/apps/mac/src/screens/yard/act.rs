@@ -62,10 +62,6 @@ impl AppState {
         self.apply(UiCommand::OpenAgentChat(card), tx);
     }
 
-    pub(super) fn show_crew(&mut self, board: BoardId, tx: &mut Tx) {
-        self.yard_edit(board, PanelEdit::ShowCrew(true), tx);
-    }
-
     pub(super) fn hide_board_canvas(&mut self, board: BoardId, is_hidden: bool, tx: &mut Tx) {
         self.yard_edit(board, PanelEdit::HideBoardCanvas(is_hidden), tx);
     }
