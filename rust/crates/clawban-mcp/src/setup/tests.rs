@@ -362,19 +362,28 @@ fn what_claude_says_when_it_fails_is_passed_on() {
     let setup = home.setup(BRIDGE);
     let why = setup.register(AgentCli::Claude).unwrap_err().to_string();
     assert!(why.contains("claude isn't installed"), "{why}");
+}
+
+#[test]
+fn asking_how_the_clis_stand_starts_no_process() {
+    let home = Home::new();
+    let setup = home.setup(BRIDGE);
+    for cli in AgentCli::ALL {
+        assert_eq!(setup.status(cli).unwrap(), CliStatus::NotRegistered);
+    }
+    home.write(
+        ".codex/config.toml",
+        "[mcp_servers.clawban]\ncommand = \"/old\"\n",
+    );
+    assert_eq!(setup.status(AgentCli::Codex).unwrap(), CliStatus::Outdated);
     let setup = Setup {
         programs: Arc::new(Installed(false)),
         ..setup
     };
-    let calls = home.runner.calls().len();
     for cli in AgentCli::ALL {
         assert_eq!(setup.status(cli).unwrap(), CliStatus::NotInstalled);
     }
-    assert_eq!(
-        home.runner.calls().len(),
-        calls,
-        "nothing is started to find out"
-    );
+    assert_eq!(home.runner.calls().len(), 0);
 }
 
 #[test]
