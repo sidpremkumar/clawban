@@ -192,6 +192,7 @@ impl AppState {
         self.history.visit(self.here());
         self.listen();
         self.let_agents_open();
+        screens::diagnostics::boards_opened(self);
     }
 
     /// Agents open boards and cards in this window from here on.

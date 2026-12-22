@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::time::{Clock, Timestamp};
 use clawban_integrations::rex::private_files;
+use clawban_store::paths::DataRoot;
 
 use crate::engine::Engine;
 use crate::events::{Errand, Event};
@@ -20,9 +21,13 @@ pub struct Log {
 
 impl Log {
     pub fn new(engine: &Engine, name: &str) -> Self {
+        Self::at(engine.root(), engine.ports().clock.clone(), name)
+    }
+
+    pub(crate) fn at(root: &DataRoot, clock: Arc<dyn Clock>, name: &str) -> Self {
         Self {
-            file: engine.root().path().join("logs").join(name),
-            clock: engine.ports().clock.clone(),
+            file: root.path().join("logs").join(name),
+            clock,
         }
     }
 
