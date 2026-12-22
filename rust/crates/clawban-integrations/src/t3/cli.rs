@@ -6,6 +6,7 @@ use std::time::Duration;
 use clawban_domain::agent_runtime::ThreadMessage;
 use clawban_domain::board::workspace::{T3Project, ThreadModel};
 use clawban_domain::card::agent::AgentStatus;
+use clawban_domain::card::threads;
 use clawban_domain::ids::{ProjectId, ThreadId};
 use clawban_domain::pr::PullRequestRef;
 use clawban_domain::secrets::Redacted;
@@ -131,6 +132,24 @@ pub struct ThreadSummary {
     pub updated_at: Option<Timestamp>,
     /// The thread that started this one.
     pub parent: Option<ThreadId>,
+}
+
+impl From<ThreadSummary> for threads::ThreadSummary {
+    /// A thread that T3 says nothing about isn't settled.
+    fn from(thread: ThreadSummary) -> Self {
+        Self {
+            id: thread.id,
+            title: thread.title,
+            status: thread.status,
+            link: thread.link,
+            created_at: thread.created_at,
+            updated_at: thread.updated_at,
+            project_id: thread.project,
+            pull_requests: thread.pull_requests,
+            settled: thread.settled == Some(true),
+            parent: thread.parent,
+        }
+    }
 }
 
 /// The threads of several projects.

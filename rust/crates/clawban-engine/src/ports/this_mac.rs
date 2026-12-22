@@ -1,5 +1,7 @@
 //! T3 Code, Rex, GitHub and Linear as they are for the user of this Mac.
 
+mod lookups;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
@@ -7,6 +9,8 @@ use clawban_domain::secrets::{Redacted, SecretKey};
 use clawban_domain::time::Clock;
 use clawban_integrations::github::Client;
 use clawban_integrations::github::cache::PrCache;
+use clawban_integrations::github::labels::LabelLists;
+use clawban_integrations::http::guarded::GuardedClient;
 use clawban_integrations::http::{HttpClient, UreqClient};
 use clawban_integrations::linear::{self, LinearApi};
 use clawban_integrations::poller::CancelToken;
@@ -57,10 +61,14 @@ pub struct ThisMac {
     parts: ThisMacParts,
     t3: Server,
     rex: Arc<RexRuntime>,
+    rex_client: RexClient,
     telemetry: Arc<Telemetry>,
     audit: Arc<AuditLog>,
     github: Arc<Client>,
+    labels: Mutex<LabelLists>,
     linear: Arc<Linear>,
+    /// For addresses somebody else chose.
+    web: GuardedClient,
     runtimes: RuntimeRegistry,
     /// Whose settings Rex starts panes with, once there is one.
     engine: Arc<Mutex<WeakEngine>>,
@@ -102,8 +110,9 @@ impl ThisMac {
         let engine: Arc<Mutex<WeakEngine>> = Arc::default();
         let asked = engine.clone();
         let show_rex = parts.show_rex.clone();
+        let rex_client = RexClient::new(runner.clone(), &home, move || show_rex());
         let rex = Arc::new(RexRuntime::new(RexParts {
-            client: RexClient::new(runner.clone(), &home, move || show_rex()),
+            client: rex_client.clone(),
             programs: runner.clone(),
             worktrees: Worktrees::new(runner.clone(), &home),
             telemetry: telemetry.clone(),
@@ -122,9 +131,12 @@ impl ThisMac {
         Self {
             t3,
             rex,
+            rex_client,
             telemetry,
             audit,
             github: Arc::new(Client::new(runner.clone(), clock.clone())),
+            labels: Mutex::default(),
+            web: GuardedClient::new(),
             linear: Arc::new(Linear {
                 secrets: parts.secrets.clone(),
                 http,
