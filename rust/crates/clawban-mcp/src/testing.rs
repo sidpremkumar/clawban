@@ -10,7 +10,7 @@ use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Priority;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::coordinator::{Captain, CoordinatorThread, Minion, MissionMate};
-use clawban_domain::ids::{BoardId, CardId, MissionId, RexBlockId};
+use clawban_domain::ids::{BatchId, BoardId, CardId, MissionId, RexBlockId};
 use clawban_domain::mission::model::MissionDraft;
 use clawban_engine::command::{
     BoardCommand, BoardDraft, CardCommand, CardDraft, ColumnsDraft, Command, CoordinatorCommand,
@@ -89,7 +89,7 @@ pub(crate) struct Rig {
     pub notifier: Arc<FakeNotifier>,
     pub canvases: Arc<FakeCanvasRenderer>,
     // Stopped before its folder goes.
-    services: Option<Services>,
+    services: Mutex<Option<Services>>,
     _dir: TempDir,
 }
 
@@ -124,8 +124,8 @@ impl Rig {
     pub(crate) fn dry_run_beside(world: Quiet, lookups: FakeLookups) -> Self {
         let mut fakes = fakes(lookups);
         fakes.outside = Some(Arc::new(world));
-        let mut rig = Self::on(demo::empty, &fakes);
-        rig.services = Some(services::start(&rig.engine, Config::default()).unwrap());
+        let rig = Self::on(demo::empty, &fakes);
+        rig.serve(Config::default());
         rig
     }
 
@@ -139,7 +139,7 @@ impl Rig {
         }));
         let mut rig = Self::on(demo::empty, &fakes);
         rig.hands = hands;
-        rig.services = Some(services::start(&rig.engine, Config { live: true }).unwrap());
+        rig.serve(Config { live: true });
         rig
     }
 
@@ -169,9 +169,41 @@ impl Rig {
             hands: FakeHands::shared(),
             notifier: fakes.notifier.clone(),
             canvases: fakes.canvases.clone(),
-            services: None,
+            services: Mutex::default(),
             _dir: dir,
         }
+    }
+
+    fn serve(&self, config: Config) {
+        *self.services.lock().unwrap() = Some(services::start(&self.engine, config).unwrap());
+    }
+
+    /// Who was told what since the last look. A thread of the services sends what a mission leaves to say a moment
+    /// later, and it waits in the outbox while T3 is silent, as it is here once an agent was looked at. All of that
+    /// counts.
+    #[track_caller]
+    pub(crate) fn all_sent(&self) -> Vec<(String, String)> {
+        let desk = self.engine.services().unwrap();
+        desk.errands.send(&desk.monitor, &desk.dispatcher);
+        // What the thread had taken already is sent once it has stopped.
+        let services = self.services.lock().unwrap().take().unwrap();
+        let config = services.config();
+        services.stop();
+        self.serve(config);
+        let mut sent = self.hands.take_sent();
+        let desk = self.engine.services().unwrap();
+        let mut mail = desk.tools.mail.lock();
+        let mut count = 0;
+        let new_id = || {
+            count += 1;
+            BatchId::from_bytes([count; 16])
+        };
+        for batch in mail.outbox.take_due(self.engine.now(), new_id) {
+            let to = batch.thread.to_string();
+            sent.extend(batch.lines.into_iter().map(|line| (to.clone(), line.text)));
+            mail.outbox.succeeded(batch.id);
+        }
+        sent
     }
 
     #[track_caller]

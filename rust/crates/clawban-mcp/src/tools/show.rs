@@ -659,3 +659,30 @@ impl InboxInfo {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use clawban_domain::card::Assignee;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_issue_says_whose_it_is() {
+        let shown = |assignee| {
+            let link = LinearIssueLink {
+                assignee,
+                ..serde_json::from_value(json!({"issueID": "i", "identifier": "TRL-1", "url": "u"}))
+                    .unwrap()
+            };
+            serde_json::to_value(issue(&link)).unwrap()["assignee"].clone()
+        };
+        assert_eq!(shown(None), "unassigned");
+        let ada = Assignee {
+            name: "Ada".to_owned(),
+            is_you: false,
+            avatar_url: None,
+        };
+        assert_eq!(shown(Some(ada)), json!({"name": "Ada", "is_you": false}));
+    }
+}

@@ -205,3 +205,61 @@ fn a_rex_pane_becomes_a_card_when_rex_is_on() {
         ("block:de30", Some(2))
     );
 }
+
+#[test]
+fn a_thread_on_a_linear_board_gets_a_ticket_unless_told_not_to() {
+    let rig = Rig::new();
+    let new = json!({"name": "Eng", "kind": "linear", "linear_team": "TRL"});
+    rig.ok(From::User, "clawban_create_board", new);
+    let view = rig.engine.view();
+    let board = view.boards().into_iter().find(|b| b.name == "Eng").unwrap();
+    let (board, remembered) = (board.id, board.create_ticket_for_sessions);
+    let thread = "demo-elevation";
+    let import = |ticket: Value| {
+        let mut args = json!({"thread": thread, "board": "Eng"});
+        if !ticket.is_null() {
+            args["create_linear_issue"] = ticket;
+        }
+        rig.call(From::User, "clawban_import_t3_thread", args)
+    };
+    assert!(import(json!("no")).is_error);
+
+    let local = import(json!(false));
+    assert!(local.text.contains("local-only"), "{}", local.text);
+    let shown = data(&local.text);
+    assert_eq!(shown["local_only"], true);
+    assert!(shown["linear"].is_null());
+    let card = only_card(&rig, board);
+    assert!(card.local_only);
+
+    rig.run(CardCommand::Delete(card.id));
+    let synced = import(Value::Null);
+    assert!(!synced.is_error, "{}", synced.text);
+    assert_eq!(data(&synced.text)["linear"], "pending sync");
+    let now = rig
+        .engine
+        .view()
+        .board(board)
+        .unwrap()
+        .create_ticket_for_sessions;
+    assert_eq!(
+        now, remembered,
+        "a tool doesn't change what the user chose last"
+    );
+}
+
+#[test]
+fn an_imported_issue_is_shown_and_found_by_its_name() {
+    let rig = Rig::new();
+    let board = rig.board("Home");
+    let link = "https://linear.app/example/issue/trl-42/slug";
+    let args = json!({"issue": link, "board": "Home", "column": "in progress"});
+    let shown = data(&rig.ok(From::User, "clawban_import_linear_issue", args));
+    assert_eq!(shown["added"], true);
+    assert_eq!(shown["card"]["imported_from"]["identifier"], "TRL-42");
+    assert_eq!(shown["card"]["column"], "In Progress");
+    assert!(shown["card"]["linear"].is_null());
+    let renamed = json!({"card": "trl-42", "title": "Found"});
+    rig.ok(From::User, "clawban_update_card", renamed);
+    assert_eq!(only_card(&rig, board).title, "Found");
+}

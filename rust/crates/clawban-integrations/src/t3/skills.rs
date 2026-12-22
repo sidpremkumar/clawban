@@ -39,21 +39,25 @@ pub struct Skill {
     pub source: SkillSource,
 }
 
+/// The config folder set for Claude in T3's own settings, if there is one.
+pub fn config_dir_in_t3(paths: &T3Paths, home: &Path) -> Option<PathBuf> {
+    let settings = read_json(&paths.settings()).unwrap_or_default();
+    ["providerInstances", "claudeAgent", "config"]
+        .iter()
+        .try_fold(settings.root(), |object, key| object.object(key))
+        .and_then(|config| config.trimmed("homePath"))
+        .map(|dir| without_tilde(dir, home))
+}
+
 /// The config folder T3 runs Claude with: the one set in T3, else `claude_config_dir` (`$CLAUDE_CONFIG_DIR`), else
 /// `~/.claude`.
 pub fn config_dir(paths: &T3Paths, claude_config_dir: Option<&str>, home: &Path) -> PathBuf {
-    let settings = read_json(&paths.settings()).unwrap_or_default();
-    let in_t3 = ["providerInstances", "claudeAgent", "config"]
-        .iter()
-        .try_fold(settings.root(), |object, key| object.object(key))
-        .and_then(|config| config.trimmed("homePath"));
     let in_environment = claude_config_dir
         .map(str::trim)
         .filter(|dir| !dir.is_empty());
-    match in_t3.or(in_environment) {
-        Some(dir) => without_tilde(dir, home),
-        None => home.join(".claude"),
-    }
+    config_dir_in_t3(paths, home)
+        .or_else(|| in_environment.map(|dir| without_tilde(dir, home)))
+        .unwrap_or_else(|| home.join(".claude"))
 }
 
 fn without_tilde(path: &str, home: &Path) -> PathBuf {

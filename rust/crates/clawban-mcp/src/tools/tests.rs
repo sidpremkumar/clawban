@@ -11,6 +11,7 @@ mod missions;
 mod notify;
 mod picture;
 mod status;
+mod subtasks;
 mod talk;
 mod watch;
 

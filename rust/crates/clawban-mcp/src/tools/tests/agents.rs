@@ -159,7 +159,7 @@ fn a_detached_agent_is_off_the_card_and_goes_on() {
     assert!(said.contains("The session stays in T3 Code"), "{said}");
     assert_eq!(data(&said)["detached_thread_id"], "t3-card");
     assert!(rig.engine.view().card(card).unwrap().agent.is_none());
-    assert!(rig.hands.take_sent().is_empty());
+    assert_eq!(rig.all_sent(), []);
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn what_rex_cant_do_is_said_in_a_form_to_act_on() {
         let said = rig.refused(From::User, tool, args);
         assert_eq!(data(&said)["error"], "unsupported_on_rex", "{said}");
     }
-    assert!(rig.hands.take_sent().is_empty());
+    assert_eq!(rig.all_sent(), []);
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn a_hands_off_cards_agent_is_the_users() {
         let said = rig.refused(From::T3("captain"), &format!("clawban_{tool}"), args);
         assert!(is_hands_off(&said), "{tool}: {said}");
     }
-    assert!(rig.hands.take_sent().is_empty());
+    assert_eq!(rig.all_sent(), []);
     assert!(rig.engine.view().card(card).unwrap().agent.is_some());
 }
 

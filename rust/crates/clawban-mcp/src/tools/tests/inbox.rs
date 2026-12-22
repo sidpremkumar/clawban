@@ -118,7 +118,7 @@ fn a_plain_message_is_a_decision_with_a_summary_of_its_own() {
     assert_eq!(item.summary, "Blocked on the prod login");
     assert_eq!(item.pick, Some(1));
     assert!(item.detail.contains("More here."));
-    assert!(rig.hands.take_sent().is_empty());
+    assert_eq!(rig.all_sent(), []);
 }
 
 #[test]

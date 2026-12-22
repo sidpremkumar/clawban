@@ -162,7 +162,7 @@ fn a_mission_without_a_mate_or_an_unknown_one_cant_be_asked() {
     assert!(refused(&mission.to_string()).contains("has no mate of its own yet"));
     let unknown = refused("00000000-0000-4000-8000-000000000000");
     assert!(unknown.starts_with("No open mission"), "{unknown}");
-    assert!(rig.hands.take_sent().is_empty());
+    assert_eq!(rig.all_sent(), []);
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn a_board_without_a_minion_has_none_to_tell() {
     };
     assert!(tell("captain").contains("has no minion"));
     assert!(tell("mate").contains("clawban_post_to_board"));
-    assert!(rig.hands.take_sent().is_empty());
+    assert_eq!(rig.all_sent(), []);
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn only_a_mission_mate_posts_and_only_its_captain_answers() {
     assert!(said.contains("has no mate of its own yet"), "{said}");
     let view = rig.engine.view();
     assert!(view.board(board).unwrap().crew_messages.is_empty());
-    assert!(rig.hands.take_sent().is_empty());
+    assert_eq!(rig.all_sent(), []);
 }
 
 #[test]

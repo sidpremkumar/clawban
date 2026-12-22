@@ -7,8 +7,11 @@
 //! Clawban installs a `clawban-rex-hook` too, in the same files: its entries, or any other copy's, are somebody else's.
 
 mod codex_trust;
-pub(crate) mod json_edit;
+pub mod json_edit;
 
+use std::fs::{self, DirBuilder};
+use std::io::ErrorKind;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use clawban_domain::agent_runtime::RexCli;
@@ -133,7 +136,7 @@ impl HookInstaller {
     /// The changes that install the hook. None when it's there already.
     pub fn plan_install(&self, cli: RexCli) -> Result<Vec<Edit>, HookError> {
         let path = self.files.hooks_of(cli);
-        let before = read(path)?;
+        let before = read_through_links(path)?;
         let text = before.as_deref().filter(|text| !text.trim().is_empty());
         let after = self.installed_in(cli, text.unwrap_or("{}\n"))?;
         Ok(edit(path, before, after))
@@ -165,7 +168,7 @@ impl HookInstaller {
     /// The changes that take the hook out. None when it isn't there.
     pub fn plan_uninstall(&self, cli: RexCli) -> Result<Vec<Edit>, HookError> {
         let path = self.files.hooks_of(cli);
-        let Some(before) = read(path)?.filter(|text| !text.trim().is_empty()) else {
+        let Some(before) = read_through_links(path)?.filter(|text| !text.trim().is_empty()) else {
             return Ok(Vec::new());
         };
         let ours = self.ours();
@@ -181,7 +184,7 @@ impl HookInstaller {
         }
         let mut edits = edit(path, Some(before), file.text);
         if !trusted.is_empty()
-            && let Some(config) = read(&self.files.codex_config)?
+            && let Some(config) = read_through_links(&self.files.codex_config)?
         {
             let after = codex_trust::without(&config, &trusted)
                 .map_err(|reason| unreadable(&self.files.codex_config, reason))?;
@@ -203,7 +206,7 @@ impl HookInstaller {
     /// Whether the hook is installed as [`Self::install`] would do it now, and trusted.
     pub fn status(&self, cli: RexCli) -> Result<HookStatus, HookError> {
         let path = self.files.hooks_of(cli);
-        let Some(text) = read(path)?.filter(|text| !text.trim().is_empty()) else {
+        let Some(text) = read_through_links(path)?.filter(|text| !text.trim().is_empty()) else {
             return Ok(HookStatus::NotInstalled);
         };
         let ours = self.ours();
@@ -223,7 +226,7 @@ impl HookInstaller {
         }
         if cli == RexCli::Codex {
             let keys = codex_trust::keys(path, root, &ours);
-            let config = read(&self.files.codex_config)?.unwrap_or_default();
+            let config = read_through_links(&self.files.codex_config)?.unwrap_or_default();
             let trusted = codex_trust::trusted(&config)
                 .map_err(|reason| unreadable(&self.files.codex_config, reason))?;
             if !keys.iter().all(|key| trusted.contains(key)) {
@@ -238,11 +241,16 @@ impl HookInstaller {
 /// written when a file isn't what the plan was made from.
 pub fn apply(edits: &[Edit]) -> Result<bool, HookError> {
     for edit in edits {
-        if read(&edit.path)? != edit.before {
+        if read_through_links(&edit.path)? != edit.before {
             return Err(HookError::Changed(edit.path.clone()));
         }
     }
     for edit in edits {
+        if let Some(folder) = edit.path.parent() {
+            let mut private = DirBuilder::new();
+            let made = private.recursive(true).mode(0o700).create(folder);
+            made.map_err(|why| FileError::io(folder, why))?;
+        }
         if let Some(before) = &edit.before {
             let backup = backup_of(&edit.path);
             if private_files::read(&backup, u64::MAX)?.is_none() {
@@ -280,7 +288,15 @@ fn quoted(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
 }
 
-fn read(path: &Path) -> Result<Option<String>, HookError> {
+/// The user's settings file, or `None` when there is none yet. One that lies under a linked folder is refused.
+pub fn read(path: &Path) -> Result<Option<String>, HookError> {
+    no_links_to(path)?;
+    read_through_links(path)
+}
+
+/// The same, for the hooks, which accept a link higher up, such as `~/.gemini` for `~/.gemini/config/hooks.json`.
+/// Nothing is written into a folder that is a link itself: [`private_files`] refuses that.
+fn read_through_links(path: &Path) -> Result<Option<String>, HookError> {
     let Some(bytes) = private_files::read(path, LARGEST_FILE)? else {
         return Ok(None);
     };
@@ -289,7 +305,27 @@ fn read(path: &Path) -> Result<Option<String>, HookError> {
         .map_err(|_| unreadable(path, "it isn't UTF-8 text"))
 }
 
-fn unreadable(path: &Path, reason: impl ToString) -> HookError {
+/// Refuses a file that a link in any folder above it leads elsewhere. macOS has three such links of its own.
+fn no_links_to(path: &Path) -> Result<(), FileError> {
+    const OF_THE_SYSTEM: [&str; 3] = ["/var", "/tmp", "/etc"];
+    for folder in path.ancestors().skip(1) {
+        let found = match fs::symlink_metadata(folder) {
+            Ok(found) => found,
+            Err(why) if why.kind() == ErrorKind::NotFound => continue,
+            Err(why) => return Err(FileError::io(folder, why)),
+        };
+        let is_known = found.is_symlink()
+            && found.uid() == 0
+            && OF_THE_SYSTEM.iter().any(|known| folder == Path::new(known));
+        if !found.is_dir() && !is_known {
+            return Err(FileError::Unsafe(folder.to_owned()));
+        }
+    }
+    Ok(())
+}
+
+/// What is at `path` isn't what the CLI expects there.
+pub fn unreadable(path: &Path, reason: impl ToString) -> HookError {
     HookError::Unreadable {
         path: path.to_owned(),
         reason: reason.to_string(),

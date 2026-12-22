@@ -554,3 +554,23 @@ fn a_rex_board_works_in_a_registered_repo() {
     let saved = serde_json::to_string(&named(&rig, "T3 Board")).unwrap();
     assert!(!saved.contains("\"rex\""), "{saved}");
 }
+
+#[test]
+fn a_boards_labels_and_that_it_is_finished_are_shown() {
+    let rig = Rig::new();
+    let new = json!({"name": "L", "kind": "personal", "pr_labels": ["ai-generated", " ai-generated", ""]});
+    let made = data(&rig.ok(From::User, "clawban_create_board", new));
+    assert_eq!(made["pr_labels"], json!(["ai-generated"]));
+    let set = |labels: Value| {
+        let args = json!({"board": "L", "labels": labels});
+        data(&rig.ok(From::User, "clawban_set_pr_labels", args))
+    };
+    let both = json!(["security-audit", "ai-generated"]);
+    assert_eq!(set(both.clone())["pr_labels"], both);
+    assert!(set(json!([]))["pr_labels"].is_null());
+
+    let shown = || data(&rig.ok(From::User, "clawban_get_board", json!({"board": "L"})));
+    assert!(shown()["completed"].is_null());
+    rig.run(BoardCommand::SetCompleted(named(&rig, "L").id, true));
+    assert_eq!(shown()["completed"], true);
+}
