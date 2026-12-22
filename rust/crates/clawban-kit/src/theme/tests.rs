@@ -149,6 +149,17 @@ fn selection_and_focus_are_neutral_never_amber() {
 }
 
 #[test]
+fn a_light_theme_has_faint_lines_unless_it_names_its_border() {
+    let lines = |border: Option<&'static str>| {
+        let color = |key: &str| border.filter(|_| key == "border");
+        let p = Palette::from_t3_colors("l", "L", Appearance::Light, color);
+        [p.hairline, p.toolbar_border, p.sidebar_border].map(|line| (line.a * 1000.0).round())
+    };
+    assert_eq!(lines(None), [75.0, 75.0, 70.0]);
+    assert_eq!(lines(Some("#cccccc")), [750.0, 750.0, 700.0]);
+}
+
+#[test]
 fn light_is_the_theme_without_colours_of_its_own() {
     let derived = Palette::from_t3_colors("light", "Light", Appearance::Light, |_| None);
     let near = |a: ThemeColor, b: ThemeColor| a.distance(b) < 0.0001 && (a.a - b.a).abs() < 0.0001;

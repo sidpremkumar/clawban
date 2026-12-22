@@ -43,7 +43,12 @@ impl ThemeColor {
 
     /// For drawing, with its opacity multiplied by `opacity`, as SwiftUI's `Color.opacity`.
     pub fn faded(self, opacity: f64) -> Color {
-        self.with_alpha(self.a * opacity).color()
+        self.thinned(opacity).color()
+    }
+
+    /// With its opacity multiplied by `by`.
+    pub(super) const fn thinned(self, by: f64) -> Self {
+        self.with_alpha(self.a * by)
     }
 
     pub const fn with_alpha(self, a: f64) -> Self {
