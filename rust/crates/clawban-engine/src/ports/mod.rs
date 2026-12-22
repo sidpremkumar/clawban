@@ -1,10 +1,12 @@
 //! The traits through which the engine reaches the outside world. Each has a fake in [`fakes`].
 
 pub mod fakes;
+mod later;
 mod lookups;
 mod outside;
 mod this_mac;
 
+pub use later::{AtOnce, Later, OnThread, Work};
 pub use lookups::{Lookups, PictureError, T3Transcripts};
 pub use outside::Outside;
 pub use this_mac::{ThisMac, ThisMacParts};
@@ -44,6 +46,8 @@ pub struct Ports {
     pub outside: Option<Arc<dyn Outside>>,
     /// Lists to choose from. The screens and the tools share it.
     pub lookups: Arc<dyn Lookups>,
+    /// Reads the canvases' pages.
+    pub later: Arc<dyn Later>,
 }
 
 /// The user's keys. [`SecretSource::get`] can't say that they can't be read; [`Self::read`] does.

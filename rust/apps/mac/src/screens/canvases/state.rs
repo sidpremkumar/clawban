@@ -8,10 +8,9 @@ use clawban_domain::board::canvas_data::CanvasBoardData;
 use clawban_domain::ids::{BoardId, CanvasId, InboxItemId, ThreadId, TranscriptItemId};
 use clawban_domain::time::{Span, Timestamp};
 use clawban_engine::query::Loadable;
-#[cfg(test)]
-use clawban_kit::webview::Asked;
 use clawban_kit::webview::WebView;
 
+use super::web::Web;
 use crate::shell::state::AppState;
 
 /// Where a page stands. Each place has one web view at most.
@@ -76,16 +75,13 @@ pub struct Open {
     /// Which load it is: what comes from an older one is ignored.
     pub load: u64,
     pub what: What,
-    /// `None` without a window, as in tests.
-    pub web: Option<WebView>,
+    /// `None` when none could be made.
+    pub web: Option<Web>,
     pub status: Status,
     /// How many of its queries are out.
     pub asking: usize,
     /// The board it was last given, without the time it was made.
     pub board: Option<CanvasBoardData>,
-    /// What it was answered, for the tests.
-    #[cfg(test)]
-    pub answers: Vec<(u32, Asked)>,
 }
 
 /// An answer to a query is good for this long, so a page that refreshes itself stays cheap.
@@ -112,9 +108,13 @@ pub struct Canvases {
     pub pages: HashMap<String, Loadable<Arc<str>>>,
     /// The canvas the user is asked about before it goes.
     pub deleting: Option<(BoardId, CanvasId)>,
-    /// Stands in the place of web views, which tests can't make.
-    #[cfg(test)]
-    pub stand_in: Option<rune::NativeView>,
+}
+
+impl Open {
+    /// Its web view, when it has a real one.
+    pub fn real(&self) -> Option<&WebView> {
+        self.web.as_ref()?.real()
+    }
 }
 
 impl Canvases {

@@ -29,7 +29,7 @@ use crate::command::{
 use crate::engine::Engine;
 use crate::events::{Change, Errand, Event};
 use crate::ports::Outside;
-use crate::ports::fakes::Fakes;
+use crate::ports::fakes::{Fakes, HeldBack};
 use crate::query::{Seen, View};
 
 pub(crate) const T0: Timestamp = Timestamp::from_unix(1_796_904_000);
@@ -57,6 +57,14 @@ impl Rig {
         let mut fakes = Fakes::at(T0);
         fakes.outside = Some(outside);
         Self::over(fakes)
+    }
+
+    /// A rig that reads pages only when the second is told to.
+    pub(crate) fn held_back() -> (Self, std::sync::Arc<HeldBack>) {
+        let later = std::sync::Arc::new(HeldBack::default());
+        let mut fakes = Fakes::at(T0);
+        fakes.later = later.clone();
+        (Self::over(fakes), later)
     }
 
     fn over(fakes: Fakes) -> Self {

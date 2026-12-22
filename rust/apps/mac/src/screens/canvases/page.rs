@@ -20,6 +20,7 @@ use rune::{El, Tx, el};
 
 use super::query;
 use super::state::{Canvases, Doc, Open, Place, Status, What};
+use super::web::{StandIn, Web};
 use crate::shell::state::AppState;
 
 /// Runs every live query of the page again.
@@ -27,17 +28,8 @@ const REFRESH: &str = "window.__clawbanRefresh && window.__clawbanRefresh()";
 
 /// A canvas, however far it is with loading.
 pub fn canvas(app: &AppState, theme: &Theme, place: &Place, board: BoardId, canvas: &Canvas) -> El {
-    let read = || Some(app.engine()?.canvas_page(board, &canvas.id));
-    // Nothing tells a window without a screen that the page was read since, so a test waits for it here.
-    #[cfg(test)]
-    for waited in 0.. {
-        if !matches!(read(), Some(Loadable::Loading)) {
-            break;
-        }
-        assert!(waited < 10_000, "the canvas's page was never read");
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    let page = read();
+    let engine = app.engine();
+    let page = engine.map(|engine| engine.canvas_page(board, &canvas.id));
     match page.unwrap_or(Loadable::Loading) {
         Loadable::Loading => LoadingState::Spinner("Loading canvas…".to_owned()).build(theme),
         Loadable::Failed(why) => {
@@ -90,7 +82,7 @@ pub fn refresh(app: &AppState, theme: &Theme, canvas: &Canvas) -> El {
             .on_press(move |app: &mut AppState, _| {
                 let own = app.canvases_mut();
                 own.forget_answers(&id);
-                if let Some(web) = own.open.get(&Place::Tab).and_then(|open| open.web.as_ref()) {
+                if let Some(web) = own.open.get(&Place::Tab).and_then(Open::real) {
                     web.evaluate(REFRESH);
                 }
             })
@@ -151,16 +143,10 @@ pub fn host(app: &AppState, theme: &Theme, place: &Place, doc: Doc, label: Strin
             };
             Some(failed(theme, why, again))
         }
-        Some((_, web)) => {
-            let web = web.as_ref().map(WebView::element_under);
-            #[cfg(test)]
-            let web =
-                web.or_else(|| Some(el().native_view_under(app.canvases()?.stand_in.as_ref()?)));
-            web.map(|web| {
-                let page = web.w_full().h_full();
-                if is_covered(app) { page.inert() } else { page }
-            })
-        }
+        Some((_, web)) => web.as_ref().map(|web| {
+            let page = web.element().w_full().h_full();
+            if is_covered(app) { page.inert() } else { page }
+        }),
         None => None,
     };
     let (at, left) = (place.clone(), place.clone());
@@ -182,13 +168,15 @@ impl AppState {
         let own = self.canvases_mut();
         own.last_load += 1;
         let load = own.last_load;
-        let before = own.open.remove(place).and_then(|open| open.web);
+        let before = own.open.remove(place).and_then(|open| match open.web? {
+            Web::Real(web) => Some(web),
+            Web::StandIn(_) => None,
+        });
         let mut status = Status::Loading;
         let web = match (handle, before) {
-            // Nothing can load a page without a window.
             (None, _) => {
                 status = Status::Ready;
-                None
+                Some(Web::StandIn(StandIn::default()))
             }
             (Some(handle), before) => match before.map_or_else(WebView::new, Ok) {
                 Ok(web) => {
@@ -197,7 +185,7 @@ impl AppState {
                         app.hear_page(&at, load, event, tx);
                     });
                     load_in(&web, doc, &theme);
-                    Some(web)
+                    Some(Web::Real(web))
                 }
                 Err(why) => {
                     status = Status::Failed(why.to_string());
@@ -213,8 +201,6 @@ impl AppState {
             status,
             asking: 0,
             board: None,
-            #[cfg(test)]
-            answers: Vec::new(),
         };
         self.canvases_mut().open.insert(place.clone(), open);
         self.give_board(place);
@@ -231,7 +217,7 @@ impl AppState {
     fn zoom_page(&mut self, place: &Place, zoom: f32) {
         let open = self.canvases().and_then(|own| own.open.get(place));
         if let Some(open) = open
-            && let Some(web) = &open.web
+            && let Some(web) = open.real()
         {
             web.set_zoom(zoom);
             if open.status == Status::Ready {
@@ -244,7 +230,7 @@ impl AppState {
     pub fn tell_pages_of_command(&mut self, is_down: bool) {
         let own = self.canvases_mut();
         own.command = is_down;
-        for web in own.open.values().filter_map(|open| open.web.as_ref()) {
+        for web in own.open.values().filter_map(Open::real) {
             web.set_command_key(is_down);
         }
     }
@@ -255,7 +241,7 @@ impl AppState {
         let Some((open, handle)) = open.zip(self.handle.clone()) else {
             return;
         };
-        let Some(web) = &open.web else { return };
+        let Some(web) = open.real() else { return };
         if matches!(open.what, What::Canvas { .. }) {
             return;
         }
@@ -285,7 +271,7 @@ impl AppState {
         match event {
             PageEvent::Loaded => {
                 open.status = Status::Ready;
-                if let Some(web) = &open.web {
+                if let Some(web) = open.real() {
                     web.set_command_key(is_command_down);
                 }
                 self.measure_page(place);
@@ -359,14 +345,10 @@ impl AppState {
     }
 
     fn reply_to_page(&mut self, place: &Place, load: u64, number: u32, answer: &Asked) {
-        let Some(open) = self.open_at(place, load) else {
-            return;
-        };
-        if let Some(web) = &open.web {
-            web.reply_json(number, answer);
+        let open = self.open_at(place, load);
+        if let Some(web) = open.and_then(|open| open.web.as_mut()) {
+            web.reply(number, answer);
         }
-        #[cfg(test)]
-        open.answers.push((number, answer.clone()));
     }
 
     /// The user ⌘-clicked a part of the page: it goes in the message of the chat the page is in, or of the board's.
@@ -415,7 +397,7 @@ impl AppState {
         let own: &mut Canvases = self.canvases_mut();
         if let Some(open) = own.open.get_mut(place) {
             open.board = same;
-            if let (Some(web), Some(fresh)) = (&open.web, fresh) {
+            if let (Some(web), Some(fresh)) = (open.real(), fresh) {
                 web.push_board_json(fresh.json());
             }
         }

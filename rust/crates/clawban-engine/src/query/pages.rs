@@ -1,10 +1,12 @@
-//! Canvas pages, read from disk on another thread and kept for a while.
+//! Canvas pages, read from disk later and kept for a while.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::ids::CanvasId;
 use clawban_store::files::Files;
+
+use crate::ports::Work;
 
 /// Something that takes a while to get and may not be there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,27 +41,33 @@ pub(crate) struct Pages {
     kept: Mutex<VecDeque<(Key, Page)>>,
 }
 
+/// The page if it was asked for before. It is then the last one asked for.
+fn known(kept: &mut VecDeque<(Key, Page)>, key: &Key) -> Option<Page> {
+    let place = kept.iter().position(|(k, _)| k == key)?;
+    let entry = kept.remove(place)?;
+    let page = entry.1.clone();
+    kept.push_back(entry);
+    Some(page)
+}
+
 impl Pages {
-    /// The page as far as it is known. When nobody asked before, `read_later` gets the work.
+    /// The page as far as it is known. When nobody asked before, `read_later` gets the work, and may do it at once.
     pub(crate) fn get(
         self: &Arc<Self>,
         key: Key,
         files: &Files,
-        read_later: impl FnOnce(Box<dyn FnOnce() + Send>),
+        read_later: impl FnOnce(Work),
     ) -> Page {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(place) = kept.iter().position(|(k, _)| *k == key) {
-            let entry = kept.remove(place);
-            let page = entry.as_ref().map(|(_, page)| page.clone());
-            kept.extend(entry);
-            return page.unwrap_or(Page::Loading);
+        if let Some(page) = known(&mut kept, &key) {
+            return page;
         }
         kept.push_back((key.clone(), Page::Loading));
         if kept.len() > KEPT {
             kept.pop_front();
         }
         drop(kept);
-        let (pages, files) = (Arc::clone(self), files.clone());
+        let (pages, files, asked) = (Arc::clone(self), files.clone(), key.clone());
         read_later(Box::new(move || {
             let page = match files.canvas_page(&key.0) {
                 Ok(html) => Page::Ready(html.into()),
@@ -67,7 +75,8 @@ impl Pages {
             };
             pages.set(&key, page);
         }));
-        Page::Loading
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        known(&mut kept, &asked).unwrap_or(Page::Loading)
     }
 
     fn set(&self, key: &Key, page: Page) {
