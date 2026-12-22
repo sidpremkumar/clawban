@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use crate::auth::{self, Bearer, PaneKeys};
 use crate::authz::{Caller, Context, Guard};
 use crate::fencing;
+use crate::profile::Kind;
 use crate::server::http::{Response, Status};
 use crate::tools::{self, Ask, ToolError};
 use crate::wiring::{Secrets, Wiring};
@@ -157,11 +158,16 @@ pub fn broke() -> Response {
 pub struct Router {
     engine: Engine,
     wiring: Wiring,
+    build: Kind,
 }
 
 impl Router {
-    pub const fn new(engine: Engine, wiring: Wiring) -> Self {
-        Self { engine, wiring }
+    pub const fn new(engine: Engine, wiring: Wiring, build: Kind) -> Self {
+        Self {
+            engine,
+            wiring,
+            build,
+        }
     }
 
     pub fn panes(&self) -> &dyn PaneKeys {
@@ -186,6 +192,7 @@ impl Router {
         let ask = Ask {
             engine: &self.engine,
             wiring: &self.wiring,
+            build: self.build,
             view,
             guard,
             thread: call.context.thread.as_ref(),
