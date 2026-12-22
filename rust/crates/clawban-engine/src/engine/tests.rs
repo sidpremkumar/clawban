@@ -146,43 +146,47 @@ fn publish(rig: &Rig, html: &str) -> (clawban_domain::ids::BoardId, CanvasId) {
     (board, "status".into())
 }
 
-/// Waits until a page was read.
-fn wait_for_page(rig: &Rig) {
-    let wait = std::time::Duration::from_secs(10);
-    loop {
-        let event = rig.events.recv_timeout(wait).unwrap();
-        if matches!(event, Event::Change(Change::PageRead(_))) {
-            return;
-        }
-    }
-}
-
 #[test]
 fn a_canvas_page_loads_later_and_a_new_version_loads_anew() {
-    let rig = Rig::new();
+    let (rig, later) = Rig::held_back();
     for html in ["one", "two"] {
         let (board, canvas) = publish(&rig, html);
         let page = || rig.engine.canvas_page(board, &canvas);
+        rig.heard();
         assert_eq!(page(), Loadable::Loading);
-        wait_for_page(&rig);
+        assert_eq!(page(), Loadable::Loading);
+        assert_eq!(rig.heard(), []);
+        assert_eq!(later.catch_up(), 1, "it is read once");
+        assert_eq!(changes(&rig.heard()), [Change::PageRead(board)]);
         assert_eq!(page(), Loadable::Ready(html.into()));
     }
 }
 
 #[test]
-fn a_page_that_cannot_be_read_says_so_and_can_be_tried_again() {
+fn a_page_that_is_read_at_once_is_there_on_the_first_ask() {
     let rig = Rig::new();
+    let (board, canvas) = publish(&rig, "one");
+    let page = || rig.engine.canvas_page(board, &canvas);
+    assert_eq!(page(), Loadable::Ready("one".into()));
+    publish(&rig, "two");
+    rig.engine.files().remove_canvas(&canvas);
+    assert!(matches!(page(), Loadable::Failed(_)));
+}
+
+#[test]
+fn a_page_that_cannot_be_read_says_so_and_can_be_tried_again() {
+    let (rig, later) = Rig::held_back();
     let (board, canvas) = publish(&rig, "one");
     rig.engine.files().remove_canvas(&canvas);
     let page = || rig.engine.canvas_page(board, &canvas);
     assert_eq!(page(), Loadable::Loading);
-    wait_for_page(&rig);
+    later.catch_up();
     assert!(matches!(page(), Loadable::Failed(_)));
     rig.engine.files().write_canvas(&canvas, "back").unwrap();
     assert!(matches!(page(), Loadable::Failed(_)), "not by itself");
     rig.engine.retry_canvas_page(&canvas);
     assert_eq!(page(), Loadable::Loading);
-    wait_for_page(&rig);
+    later.catch_up();
     assert_eq!(page(), Loadable::Ready("back".into()));
     let unknown = rig.engine.canvas_page(board, &"other".into());
     assert!(matches!(unknown, Loadable::Failed(_)));

@@ -102,19 +102,6 @@ pub fn publish(app: &AppState, board: BoardId, id: &str) {
     };
     let canvas = Box::new(canvas);
     run(app, CanvasCommand::Publish { board, canvas });
-    // A picture is taken once: it must not be of the page being read.
-    if let Some(engine) = app.engine() {
-        let id = CanvasId::new(id);
-        for _ in 0..500 {
-            if !matches!(
-                engine.canvas_page(board, &id),
-                clawban_engine::query::Loadable::Loading
-            ) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-    }
 }
 
 /// The sample page in the Canvas tab.

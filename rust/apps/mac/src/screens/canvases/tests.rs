@@ -11,12 +11,13 @@ use clawban_domain::time::Span;
 use clawban_engine::command::{
     CanvasCommand, CanvasDraft, CoordinatorCommand, InboxCommand, PanelEdit, UiCommand,
 };
-use clawban_kit::webview::{MessageError, PageEvent, PageMessage, Pick};
+use clawban_kit::webview::{Asked, MessageError, PageEvent, PageMessage, Pick};
 use clawban_store::settings::ui_state::PanelTab;
-use rune::{Key, NativeView, PhysicalInput};
+use rune::{Key, PhysicalInput};
 
 use super::scenes::{self, PLAN};
 use super::state::Place;
+use super::web::Web;
 use crate::screens::bridge::tests::{
     CMD, command_click, has, settle, tab_reaches_everything, type_text,
 };
@@ -49,6 +50,14 @@ fn is_on(rig: &Rig, id: &str) -> bool {
 fn page_does(rig: &mut Rig, place: &Place, event: PageEvent) {
     let load = rig.app().canvases().unwrap().open[place].load;
     rig.update(|app, tx| app.hear_page(place, load, event, tx));
+}
+
+/// What the page at `place` was answered.
+fn answers(rig: &Rig, place: &Place) -> Vec<(u32, Asked)> {
+    match &rig.app().canvases().unwrap().open[place].web {
+        Some(Web::StandIn(web)) => web.answers.clone(),
+        _ => panic!("there is no window for a real one"),
+    }
 }
 
 fn asks(number: u32, name: &str) -> PageEvent {
@@ -210,9 +219,9 @@ fn a_page_gets_an_answer_to_each_query_or_why_there_is_none() {
     page_does(&mut rig, &place, asks(2, "secrets"));
     let own = rig.app().canvases().unwrap();
     assert!(!own.is_asking(&place), "it still says that it loads");
-    let answers = own.open[&place].answers.clone();
-    assert_eq!((answers[0].0, answers[1].0), (1, 2));
-    let why = |at: usize| answers[at].1.clone().unwrap_err();
+    let got = answers(&rig, &place);
+    assert_eq!((got[0].0, got[1].0), (1, 2));
+    let why = |at: usize| got[at].1.clone().unwrap_err();
     assert!(why(0).contains("Grafana"), "{}", why(0));
     assert!(why(1).starts_with("No query \"secrets\" was declared"));
 
@@ -220,11 +229,7 @@ fn a_page_gets_an_answer_to_each_query_or_why_there_is_none() {
     let load = own.open[&place].load;
     rig.update(|app, _| scenes::publish(app, board, PLAN));
     rig.update(|app, tx| app.hear_page(&place, load, asks(3, "errors"), tx));
-    assert!(
-        rig.app().canvases().unwrap().open[&place]
-            .answers
-            .is_empty()
-    );
+    assert!(answers(&rig, &place).is_empty());
 }
 
 #[test]
@@ -348,7 +353,13 @@ fn owe(rig: &mut Rig, board: BoardId) {
 fn a_page_under_a_popover_gets_no_clicks() {
     let (mut rig, board) = rig(scenes::page);
     owe(&mut rig, board);
-    rig.update(|app, _| app.canvases_mut().stand_in = Some(NativeView::new()));
+    rig.update(|app, _| {
+        let page = app.canvases_mut().open.get_mut(&Place::Tab).unwrap();
+        let Some(Web::StandIn(web)) = &mut page.web else {
+            panic!("there is no window for a real one");
+        };
+        web.is_beneath = true;
+    });
     let is_inert = |rig: &Rig| {
         let views = rig.rt.native_views();
         assert_eq!(views.len(), 1);
@@ -533,18 +544,11 @@ fn a_query_that_was_answered_is_not_asked_again_at_once() {
     rig.update(|app, _| {
         let canvas = Box::new(canvas);
         scenes::run(app, CanvasCommand::Publish { board, canvas });
-        while !matches!(
-            app.engine()
-                .unwrap()
-                .canvas_page(board, &CanvasId::new(PLAN)),
-            clawban_engine::query::Loadable::Ready(_)
-        ) {}
         let now = app.now();
         let question = (CanvasId::new(PLAN), 3, "up".to_owned(), "1h".to_owned());
         app.canvases_mut()
             .keep_answer(question, "[1]".to_owned(), now);
     });
     page_does(&mut rig, &Place::Tab, asks(7, "up"));
-    let own = rig.app().canvases().unwrap();
-    assert_eq!(own.open[&Place::Tab].answers, [(7, Ok("[1]".to_owned()))]);
+    assert_eq!(answers(&rig, &Place::Tab), [(7, Ok("[1]".to_owned()))]);
 }

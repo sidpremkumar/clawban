@@ -14,8 +14,9 @@ use clawban_domain::time::{Clock, Span, SystemClock, Timestamp};
 use clawban_integrations::linear::dates::UTC;
 
 use super::{
-    AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, DrawnCanvas, Notification,
-    Notifier, Openable, Opener, Outside, PortError, Ports, Secrets, Sound, SoundPlayer,
+    AgentCli, AtOnce, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, DrawnCanvas,
+    Later, Notification, Notifier, Openable, Opener, Outside, PortError, Ports, Secrets, Sound,
+    SoundPlayer, Work,
 };
 
 pub use crate::outbound::fakes::FakeHands;
@@ -25,6 +26,28 @@ pub use outside::Quiet;
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps the work until it is told to do it.
+#[derive(Default)]
+pub struct HeldBack {
+    work: Mutex<Vec<Work>>,
+}
+
+impl HeldBack {
+    /// Does all there is, and says how much that was.
+    pub fn catch_up(&self) -> usize {
+        let work = std::mem::take(&mut *lock(&self.work));
+        let done = work.len();
+        work.into_iter().for_each(|work| work());
+        done
+    }
+}
+
+impl Later for HeldBack {
+    fn run(&self, work: Work) {
+        lock(&self.work).push(work);
+    }
 }
 
 /// A clock that stands still until it is moved.
@@ -252,6 +275,7 @@ pub struct Fakes {
     pub clis: Arc<FakeClis>,
     pub outside: Option<Arc<dyn Outside>>,
     pub lookups: Arc<FakeLookups>,
+    pub later: Arc<dyn Later>,
 }
 
 impl Fakes {
@@ -267,6 +291,7 @@ impl Fakes {
             clis: Arc::default(),
             outside: None,
             lookups: Arc::new(FakeLookups::sample()),
+            later: Arc::new(AtOnce),
         }
     }
 
@@ -285,6 +310,7 @@ impl Fakes {
             tokens: None,
             outside: self.outside.clone(),
             lookups: self.lookups.clone(),
+            later: self.later.clone(),
         }
     }
 }

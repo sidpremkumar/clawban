@@ -11,6 +11,7 @@ pub mod scenes;
 mod sheet;
 pub mod state;
 mod tabs;
+mod web;
 
 #[cfg(test)]
 mod goldens;

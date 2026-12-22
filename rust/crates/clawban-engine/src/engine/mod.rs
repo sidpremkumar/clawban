@@ -313,7 +313,7 @@ impl Engine {
         runtimes
     }
 
-    /// The page of a board's canvas. The first time it is asked for, it is read on another thread, and
+    /// The page of a board's canvas. The first time it is asked for, it may be read later, and
     /// [`Change::PageRead`] says when to ask again.
     pub fn canvas_page(&self, board: BoardId, canvas: &CanvasId) -> Loadable<Arc<str>> {
         let inner = &*self.inner;
@@ -325,13 +325,10 @@ impl Engine {
         let key = (canvas.clone(), found.version);
         let hub = Arc::clone(&inner.hub);
         inner.pages.get(key, &inner.files, move |read| {
-            let read = move || {
+            inner.ports.later.run(Box::new(move || {
                 read();
                 hub.publish(&[Change::PageRead(board)], &[]);
-            };
-            // Without a thread it stays "loading", and nothing else would work either.
-            let thread = std::thread::Builder::new().name("clawban-page".to_owned());
-            drop(thread.spawn(read));
+            }));
         })
     }
 

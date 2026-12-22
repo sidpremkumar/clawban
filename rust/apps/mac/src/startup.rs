@@ -177,6 +177,7 @@ impl Place {
             (PortsFor::Demo(fakes), _) => Ports {
                 // Pictures are drawn here and reach nothing outside.
                 canvases: Arc::new(OffScreen::new(fakes.lookups.clone())),
+                later: ports::later(),
                 ..fakes.ports()
             },
             (PortsFor::ThisMac, notifier) => ports::real(

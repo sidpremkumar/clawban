@@ -8,7 +8,8 @@ use std::sync::Arc;
 use clawban_domain::time::SystemClock;
 use clawban_engine::outbound::live::{Permit, ShippedApp};
 use clawban_engine::ports::{
-    AgentCli, CliRegistration, CliStatus, Outside, PortError, Ports, ThisMac, ThisMacParts,
+    AgentCli, AtOnce, CliRegistration, CliStatus, Later, OnThread, Outside, PortError, Ports,
+    ThisMac, ThisMacParts,
 };
 use clawban_engine::tokens::{TokenError, Tokens};
 use clawban_integrations::process::SystemRunner;
@@ -59,6 +60,7 @@ pub fn real(
         clis: Arc::new(LaterStage),
         tokens: Some(tokens),
         lookups: mac.clone(),
+        later: later(),
         outside: works_outside().then_some(mac as Arc<dyn Outside>),
     })
 }
@@ -66,6 +68,15 @@ pub fn real(
 /// Whether the services look at this Mac's agents. Never in a test, nor in a run without a window.
 fn works_outside() -> bool {
     !cfg!(test) && !rune::is_headless()
+}
+
+/// How the canvases' pages are read. Without a window nothing tells the app that one was, so there it is done at once.
+pub fn later() -> Arc<dyn Later> {
+    if cfg!(test) || rune::is_headless() {
+        Arc::new(AtOnce)
+    } else {
+        Arc::new(OnThread)
+    }
 }
 
 /// Which build this is. One without a bundle is always the same.
