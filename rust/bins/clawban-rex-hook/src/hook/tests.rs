@@ -3,22 +3,13 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use clawban_rex_protocol::state::{HookState, StateFile, file_name};
+use tempfile::tempdir;
 
 use super::run as run_hook;
 use crate::args::Args;
 
 const AGENT: &str = "cb_0123456789abcdef0123456789abcdef";
 const BLOCK: &str = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0001";
-
-/// A folder of its own for each test, emptied first.
-fn folder(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/tmp/clawban-rex-hook")
-        .join(name);
-    let _ = fs::remove_dir_all(&path);
-    fs::create_dir_all(&path).unwrap();
-    path
-}
 
 /// What the hook answers.
 fn run(args: &[&str], pane: Option<(&str, &str)>, payload: &[u8]) -> Vec<u8> {
@@ -54,7 +45,8 @@ fn mode(path: &Path) -> u32 {
 
 #[test]
 fn outside_a_managed_pane_it_does_nothing() {
-    let state = folder("outside").join("state");
+    let folder = tempdir().unwrap();
+    let state = folder.path().join("state");
     let args = [
         "--provider",
         "claude",
@@ -87,7 +79,8 @@ fn outside_a_managed_pane_it_does_nothing() {
 
 #[test]
 fn a_sibling_pane_does_not_write_over_the_agents_own() {
-    let state = folder("sibling").join("a/state");
+    let folder = tempdir().unwrap();
+    let state = folder.path().join("a/state");
     let sibling = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0002";
     let asks = r#"{"hook_event_name":"PermissionRequest","message":"Approve git push?"}"#;
     assert!(hook("claude", &state, BLOCK, asks).is_empty());
@@ -110,7 +103,8 @@ fn a_sibling_pane_does_not_write_over_the_agents_own() {
 
 #[test]
 fn antigravity_always_gets_an_empty_answer() {
-    let state = folder("agy").join("state");
+    let folder = tempdir().unwrap();
+    let state = folder.path().join("state");
     let later = r#"{"hookEventName":"PreInvocation","invocationNum":2}"#;
     assert_eq!(hook("agy", &state, BLOCK, later), b"{}\n");
     assert_eq!(state_of(&state, BLOCK), None);
@@ -128,7 +122,8 @@ fn antigravity_always_gets_an_empty_answer() {
 
 #[test]
 fn it_never_writes_through_a_link() {
-    let root = folder("links");
+    let folder = tempdir().unwrap();
+    let root = folder.path();
     let real = root.join("real");
     fs::create_dir(&real).unwrap();
     symlink(&real, root.join("linked")).unwrap();
@@ -151,7 +146,8 @@ fn it_never_writes_through_a_link() {
 fn it_writes_the_same_bytes_as_the_swift_hook() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/clawban-integrations/fixtures/rex");
-    let state = folder("swift");
+    let folder = tempdir().unwrap();
+    let state = folder.path();
     let (mut written, mut silent) = (0, 0);
     for input in fs::read_dir(fixtures.join("hook-inputs")).unwrap() {
         let input = input.unwrap().path();
@@ -207,44 +203,49 @@ fn run_at_home(home: &Path, args: &[&str]) {
 
 #[test]
 fn without_a_state_folder_it_writes_nothing_under_the_home_folder() {
-    let home = folder("no-state-dir");
+    let folder = tempdir().unwrap();
+    let home = folder.path();
     fs::create_dir_all(home.join("Library/Application Support")).unwrap();
-    let before = tree(&home);
+    let before = tree(home);
     for args in [&[][..], &["--state-dir"], &["--state-dir="]] {
-        run_at_home(&home, args);
-        assert_eq!(tree(&home), before, "{args:?}");
+        run_at_home(home, args);
+        assert_eq!(tree(home), before, "{args:?}");
     }
 }
 
 #[test]
 fn a_relative_or_empty_state_folder_writes_nothing_where_the_agent_works() {
-    let home = folder("relative");
+    let folder = tempdir().unwrap();
+    let home = folder.path();
     let repo = home.join("repo");
     fs::create_dir_all(repo.join("rel/x")).unwrap();
     fs::write(repo.join("README.md"), "the user's").unwrap();
-    let before = tree(&home);
+    let before = tree(home);
     // The whole test process moves there. No other test here uses a relative path.
+    let was = std::env::current_dir().unwrap();
     std::env::set_current_dir(&repo).unwrap();
     for state in ["rel/x", "rel/new", "./rel/x", ".", "..", "../x", "", " "] {
-        run_at_home(&home, &["--state-dir", state]);
-        run_at_home(&home, &[&format!("--state-dir={state}")]);
-        assert_eq!(tree(&home), before, "{state:?}");
+        run_at_home(home, &["--state-dir", state]);
+        run_at_home(home, &[&format!("--state-dir={state}")]);
+        assert_eq!(tree(home), before, "{state:?}");
     }
+    std::env::set_current_dir(was).unwrap();
 }
 
 #[test]
 fn the_shipped_apps_state_folder_is_left_as_it_was() {
-    let home = folder("shipped");
+    let folder = tempdir().unwrap();
+    let home = folder.path();
     let shipped = home.join("Library/Application Support/Clawban/rex-state");
     fs::create_dir_all(&shipped).unwrap();
     fs::write(shipped.join(file_name(AGENT, BLOCK)), "the shipped app's").unwrap();
-    let before = tree(&home);
-    run_at_home(&home, &[]);
-    assert_eq!(tree(&home), before);
+    let before = tree(home);
+    run_at_home(home, &[]);
+    assert_eq!(tree(home), before);
 
     let ours = home.join("ours");
-    run_at_home(&home, &["--state-dir", ours.to_str().unwrap()]);
+    run_at_home(home, &["--state-dir", ours.to_str().unwrap()]);
     assert_eq!(state_of(&ours, BLOCK), Some(HookState::Completed));
     fs::remove_dir_all(&ours).unwrap();
-    assert_eq!(tree(&home), before);
+    assert_eq!(tree(home), before);
 }
