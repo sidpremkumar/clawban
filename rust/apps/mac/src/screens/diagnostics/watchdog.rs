@@ -135,37 +135,59 @@ impl Watchdog {
     ) -> std::io::Result<Self> {
         let is_over = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&is_over);
-        let reporter = Arc::new(Reporter { clock, build, log });
+        let every = pace.every;
+        let mut round = Round::new(watched, pace, Reporter { clock, build, log });
         // A thread of its own: it sleeps for as long as the app runs, which would keep one of the pool's.
         std::thread::Builder::new()
             .name("clawban-watchdog".to_owned())
-            .spawn(move || watch(&*watched, pace, &reporter, &stop))?;
+            .spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(every);
+                    round.go();
+                }
+            })?;
         Ok(Self { is_over })
     }
 }
 
-fn watch(watched: &dyn Watched, pace: Pace, reporter: &Arc<Reporter>, is_over: &AtomicBool) {
-    /// Later than this isn't the watched thread's doing.
-    const LATE: Duration = Duration::from_secs(1);
-    let every = pace.every;
-    let mut last = reporter.clock.instant();
-    let watch = Arc::new(Mutex::new(Watch::new(pace, last)));
-    while !is_over.load(Ordering::Relaxed) {
-        std::thread::sleep(every);
+/// What the watchdog does each time it wakes.
+struct Round {
+    watched: Arc<dyn Watched>,
+    every: Duration,
+    reporter: Arc<Reporter>,
+    watch: Arc<Mutex<Watch>>,
+    last: Instant,
+}
+
+impl Round {
+    fn new(watched: Arc<dyn Watched>, pace: Pace, reporter: Reporter) -> Self {
         let now = reporter.clock.instant();
-        let slept = now.saturating_duration_since(last);
-        last = now;
-        let mut known = watch.lock().unwrap_or_else(PoisonError::into_inner);
-        if slept > every + LATE {
+        Self {
+            watched,
+            every: pace.every,
+            reporter: Arc::new(reporter),
+            watch: Arc::new(Mutex::new(Watch::new(pace, now))),
+            last: now,
+        }
+    }
+
+    fn go(&mut self) {
+        /// Later than this isn't the watched thread's doing.
+        const LATE: Duration = Duration::from_secs(1);
+        let now = self.reporter.clock.instant();
+        let slept = now.saturating_duration_since(self.last);
+        self.last = now;
+        let mut known = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        if slept > self.every + LATE {
             known.start_over(now);
-            continue;
+            return;
         }
         let must_ask = !std::mem::replace(&mut known.is_asked, true);
         let stuck = known.look(now);
         drop(known);
         if must_ask {
-            let (watch, reporter) = (Arc::clone(&watch), Arc::clone(reporter));
-            watched.ask(Box::new(move || {
+            let (watch, reporter) = (Arc::clone(&self.watch), Arc::clone(&self.reporter));
+            self.watched.ask(Box::new(move || {
                 let now = reporter.clock.instant();
                 let ended = watch
                     .lock()
@@ -180,15 +202,15 @@ fn watch(watched: &dyn Watched, pace: Pace, reporter: &Arc<Reporter>, is_over: &
         }
         if let Some(stuck) = stuck {
             let says = format!("Main thread blocked for {:.1} s", stuck.as_secs_f64());
-            reporter.write(says, watched.stack());
+            self.reporter.write(says, self.watched.stack());
         }
     }
 }
 
-/// `HangWatchdogTests`, on a thread that stands in for the main one.
+/// `HangWatchdogTests`, on a made-up thread and with time that passes when a test says so.
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::{Sender, channel};
+    use std::time::SystemTime;
 
     use clawban_domain::time::SystemClock;
 
@@ -197,21 +219,20 @@ mod tests {
 
     type Job = Box<dyn FnOnce() + Send>;
 
-    /// A thread that does one job after the other.
-    struct Worker(Mutex<Sender<Job>>);
+    /// A thread that gets to what it is asked when a test lets it.
+    #[derive(Default)]
+    struct Busy(Mutex<Vec<Job>>);
 
-    impl Worker {
-        fn new() -> Arc<Self> {
-            let (jobs, work) = channel::<Job>();
-            std::thread::spawn(move || work.into_iter().for_each(|job| job()));
-            Arc::new(Self(Mutex::new(jobs)))
+    impl Busy {
+        fn get_to_it(&self) {
+            let jobs = std::mem::take(&mut *self.0.lock().unwrap());
+            jobs.into_iter().for_each(|job| job());
         }
     }
 
-    impl Watched for Worker {
+    impl Watched for Busy {
         fn ask(&self, answer: Job) {
-            // Nobody answers once the test is over.
-            let _ = self.0.lock().unwrap().send(answer);
+            self.0.lock().unwrap().push(answer);
         }
 
         fn stack(&self) -> Vec<String> {
@@ -219,55 +240,125 @@ mod tests {
         }
     }
 
-    const fn ms(millis: u64) -> Duration {
-        Duration::from_millis(millis)
+    struct Hands {
+        start: Instant,
+        passed: Mutex<Duration>,
     }
 
-    fn watched(threshold: Duration) -> (Arc<Worker>, Watchdog, PathBuf, tempfile::TempDir) {
-        let folder = tempfile::tempdir().unwrap();
-        let log = folder.path().join("logs/hangs.log");
-        let worker = Worker::new();
-        let pace = Pace {
-            every: ms(50),
-            threshold,
-            again_at: Vec::new(),
-        };
-        let (clock, build) = (Arc::new(SystemClock), "lab 1 (1)".to_owned());
-        let dog = Watchdog::start(worker.clone(), pace, clock, build, log.clone()).unwrap();
-        (worker, dog, log, folder)
+    impl Clock for Hands {
+        fn now(&self) -> SystemTime {
+            SystemTime::UNIX_EPOCH
+        }
+
+        fn instant(&self) -> Instant {
+            self.start + *self.passed.lock().unwrap()
+        }
+    }
+
+    struct Lab {
+        thread: Arc<Busy>,
+        clock: Arc<Hands>,
+        round: Round,
+        log: PathBuf,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Lab {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let log = folder.path().join("logs/hangs.log");
+            let thread = Arc::new(Busy::default());
+            let clock = Arc::new(Hands {
+                start: SystemClock.instant(),
+                passed: Mutex::default(),
+            });
+            let reporter = Reporter {
+                clock: clock.clone(),
+                build: "lab 1 (1)".to_owned(),
+                log: log.clone(),
+            };
+            Self {
+                round: Round::new(thread.clone(), Pace::default(), reporter),
+                thread,
+                clock,
+                log,
+                _folder: folder,
+            }
+        }
+
+        /// The next round, half a second later.
+        fn go(&mut self) {
+            *self.clock.passed.lock().unwrap() += Pace::default().every;
+            self.round.go();
+        }
+
+        fn written(&self) -> Vec<Entry> {
+            logs::hangs(&self.log).unwrap()
+        }
     }
 
     #[test]
     fn a_blocked_thread_is_reported_with_its_stack_and_then_its_recovery() {
-        let (worker, _dog, log, _folder) = watched(ms(300));
-        std::thread::sleep(ms(300));
-        assert_eq!(logs::hangs(&log).unwrap(), [], "an idle thread isn't stuck");
-        worker.ask(Box::new(|| std::thread::sleep(ms(900))));
-        // On a busy machine the end of it can take a while to be written.
-        let written = || logs::hangs(&log).unwrap();
-        let looks = std::iter::repeat_with(|| {
-            std::thread::sleep(ms(100));
-            written()
-        });
-        let found = looks.take(100).find(|f| f.len() > 1);
-        let found = found.unwrap_or_else(written);
-        let [over, blocked] = found.as_slice() else {
-            panic!("not one hang and its end: {found:?}");
-        };
-        assert!(blocked.says.starts_with("Main thread blocked for 0."));
-        assert_eq!(blocked.stack, ["0  here +0x1"]);
-        let ended = "Main thread answered again after a ";
-        assert!(over.says.starts_with(ended), "{}", over.says);
+        let mut lab = Lab::new();
+        for _ in 0..20 {
+            lab.go();
+            lab.thread.get_to_it();
+        }
+        assert_eq!(lab.written(), [], "a thread that answers isn't stuck");
+        for _ in 0..5 {
+            lab.go();
+        }
+        let blocked = lab.written();
+        assert_eq!(blocked.len(), 1, "{blocked:?}");
+        assert_eq!(blocked[0].says, "Main thread blocked for 2.0 s");
+        assert_eq!(blocked[0].stack, ["0  here +0x1"]);
+        lab.go();
+        lab.thread.get_to_it();
+        let all = lab.written();
+        assert_eq!(all.len(), 2, "{all:?}");
+        let ended = "Main thread answered again after a 3.0 s hang";
+        assert!(all.iter().any(|entry| entry.says == ended), "{all:?}");
     }
 
     #[test]
     fn short_stalls_are_not_reported() {
-        let (worker, _dog, log, _folder) = watched(ms(800));
+        let mut lab = Lab::new();
         for _ in 0..3 {
-            worker.ask(Box::new(|| std::thread::sleep(ms(200))));
-            std::thread::sleep(ms(300));
+            for _ in 0..4 {
+                lab.go();
+            }
+            lab.thread.get_to_it();
         }
-        assert_eq!(logs::hangs(&log).unwrap(), []);
+        assert_eq!(lab.written(), []);
+    }
+
+    #[test]
+    fn it_watches_on_a_thread_of_its_own_until_it_is_dropped() {
+        struct Rings(Mutex<std::sync::mpsc::Sender<Option<String>>>);
+        impl Watched for Rings {
+            fn ask(&self, _: Job) {
+                let name = std::thread::current().name().map(str::to_owned);
+                self.0.lock().unwrap().send(name).unwrap();
+            }
+
+            fn stack(&self) -> Vec<String> {
+                Vec::new()
+            }
+        }
+        let (ring, rang) = std::sync::mpsc::channel();
+        let folder = tempfile::tempdir().unwrap();
+        let pace = Pace {
+            every: Duration::from_millis(1),
+            threshold: Duration::MAX,
+            again_at: Vec::new(),
+        };
+        let watched = Arc::new(Rings(Mutex::new(ring)));
+        let (clock, log) = (Arc::new(SystemClock), folder.path().join("hangs.log"));
+        let dog = Watchdog::start(watched, pace, clock, "lab".to_owned(), log).unwrap();
+        let name = rang.recv().unwrap();
+        assert_eq!(name.as_deref(), Some("clawban-watchdog"));
+        drop(dog);
+        assert!(rang.recv().is_err(), "the thread ended");
     }
 
     #[test]

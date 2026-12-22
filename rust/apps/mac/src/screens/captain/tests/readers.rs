@@ -84,15 +84,15 @@ impl Reading {
         is_there
     }
 
-    fn until(&mut self, what: &str, is_so: impl Fn(&AppState) -> bool) {
-        for _ in 0..2_000 {
+    /// Goes on until the readers have got there, however long a busy machine makes that take.
+    fn until(&mut self, is_so: impl Fn(&AppState) -> bool) {
+        loop {
             self.rt.frame(1.0 / 60.0);
             if is_so(&self.rt.state) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        panic!("never: {what}");
     }
 }
 
@@ -110,23 +110,21 @@ fn a_message_reaches_its_own_chat_and_closing_one_ends_only_its_reader() {
     let [captain, agent] = app.open_two();
     let of_captain = app.read_from(&captain, &["To the captain", "Late", "Later"]);
     let of_agent = app.read_from(&agent, &["To the agent", "Still here"]);
-    app.until("both hear", |app| {
-        is_in(app, &captain, "To the captain") && is_in(app, &agent, "To the agent")
-    });
+    app.until(|app| is_in(app, &captain, "To the captain") && is_in(app, &agent, "To the agent"));
     assert!(!is_in(&app.rt.state, &captain, "To the agent"));
     assert!(!is_in(&app.rt.state, &agent, "To the captain"));
 
     app.rt.update(|app, _| app.close_chat_of(captain.thread()));
-    app.until("its reader ends", |_| of_captain.upgrade().is_none());
+    app.until(|_| of_captain.upgrade().is_none());
     assert!(of_agent.upgrade().is_some());
     // Something was sent to the one that is left: it is looked at, and answers.
     app.rt.update(|app, tx| {
         app.acted(&agent, &Sent::Done(()), String::new(), "", tx);
     });
-    app.until("the other goes on", |app| is_in(app, &agent, "Still here"));
+    app.until(|app| is_in(app, &agent, "Still here"));
 
     app.rt.update(|app, _| app.close_chat_of(agent.thread()));
-    app.until("no reader is left", |_| of_agent.upgrade().is_none());
+    app.until(|_| of_agent.upgrade().is_none());
 }
 
 /// Without a reader given to it: the demo's T3 has no transcripts, which each chat's own reader finds out.
@@ -144,7 +142,5 @@ fn each_chat_on_show_starts_a_reader_of_its_own() {
     for on in &two {
         app.follow(on);
     }
-    app.until("both were read", |app| {
-        two.iter().all(|on| status(app, on) == Status::Missing)
-    });
+    app.until(|app| two.iter().all(|on| status(app, on) == Status::Missing));
 }

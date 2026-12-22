@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::symlink;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Barrier, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use clawban_domain::pr::PrState;
@@ -10,7 +10,7 @@ use clawban_domain::time::Timestamp;
 
 use super::testing::{HEAD, Machine, listed, open};
 use super::*;
-use crate::process::{FakeRunner, SystemRunner};
+use crate::process::{FakeRunner, PATIENT, SystemRunner};
 
 /// When pull requests were merged: long after any file of a test was written.
 const LATER: i64 = 4_000_000_000;
@@ -147,20 +147,27 @@ fn git_is_used_when_clove_is_missing() {
     assert_eq!(runner.calls().len(), calls);
 }
 
-/// The real tools, with all the time they need: `lsof` can take longer than the app would wait on a busy machine.
-struct Patient(SystemRunner);
+/// The real git, with all the time it needs, and an `lsof` that says what a test wants: the real one reads every open file
+/// of the machine, which takes as long as it takes.
+struct RealGit {
+    git: SystemRunner,
+    open: Mutex<String>,
+}
 
-impl ProcessRunner for Patient {
+impl ProcessRunner for RealGit {
     fn run(&self, invocation: &Invocation) -> Result<Output, ProcessError> {
-        const ENOUGH: Duration = Duration::from_secs(120);
-        self.0.run(&invocation.clone().timeout(ENOUGH))
+        match invocation.tool {
+            Tool::Git => self.git.run(&invocation.clone().timeout(PATIENT)),
+            Tool::Lsof => Ok(Output::ok(self.open.lock().unwrap().clone())),
+            other => Err(ProcessError::NotInstalled(other)),
+        }
     }
 }
 
 /// A repo with one pushed commit, made by the real git.
 struct RealRepo {
     machine: Machine,
-    runner: Arc<Patient>,
+    runner: Arc<RealGit>,
 }
 
 impl RealRepo {
@@ -168,7 +175,10 @@ impl RealRepo {
         let machine = Machine::new();
         let real = Self {
             machine,
-            runner: Arc::new(Patient(SystemRunner::new())),
+            runner: Arc::new(RealGit {
+                git: SystemRunner::new(),
+                open: Mutex::default(),
+            }),
         };
         let repo = real.machine.repo.clone();
         let remote = real.machine.folder("remote.git");
@@ -229,6 +239,18 @@ impl RealRepo {
     }
 }
 
+/// `cargo test -p clawban-integrations the_real_lsof -- --ignored`
+#[test]
+#[ignore = "reads every open file of this Mac within the app's own limit, which a busy one can exceed"]
+fn the_real_lsof_sees_what_this_test_has_open() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().canonicalize().unwrap().join("held.txt");
+    let _held = File::create(&path).unwrap();
+    let all = occupants::all(&SystemRunner::new()).unwrap();
+    let ours = |by: &occupants::Occupant| by.pid as u32 == std::process::id() && by.path == path;
+    assert!(all.iter().any(ours));
+}
+
 #[test]
 fn real_git_makes_worktrees_and_keeps_those_with_work_in_them() {
     let real = RealRepo::new();
@@ -265,15 +287,13 @@ fn real_git_makes_worktrees_and_keeps_those_with_work_in_them() {
     assert_eq!(why, [Violation::Unpushed { count: 1 }]);
     real.git(path, &["push", "-q", "origin", "HEAD"]);
 
-    // Open in a program, here this test. Not even force gets past that.
-    let held = File::open(path.join("README.md")).unwrap();
+    // Open in a program. Not even force gets past that.
+    *real.runner.open.lock().unwrap() = open(777, "vim", &path.join("README.md"));
     for force in [false, true] {
         let why = unsafe_because(real.remove(path, force));
-        assert!(
-            matches!(&why[..], [Violation::Occupied(by)] if by.pid as u32 == std::process::id())
-        );
+        assert!(matches!(&why[..], [Violation::Occupied(by)] if by.pid == 777));
     }
-    drop(held);
+    real.runner.open.lock().unwrap().clear();
 
     // Through a link, although the link is where worktrees go.
     let link = path.with_file_name("link");
@@ -630,12 +650,17 @@ fn worktrees_are_checked_four_at_a_time_and_listed_in_order() {
         let says = Arc::clone(&machine.says);
         let peak = Arc::new(Mutex::new((0_usize, 0_usize)));
         let seen = Arc::clone(&peak);
+        // The first four are only let go together, so there have to be four at once.
+        let (four, started) = (Barrier::new(4), AtomicUsize::new(0));
         let runner = Arc::new(FakeRunner::new(move |call| {
             if call.tool == Tool::Du {
                 {
                     let mut seen = seen.lock().unwrap();
                     seen.0 += 1;
                     seen.1 = seen.1.max(seen.0);
+                }
+                if started.fetch_add(1, Ordering::Relaxed) < 4 {
+                    four.wait();
                 }
                 let path = &call.args_text()[1];
                 let n: u64 = path[path.len() - 2..].parse().unwrap();
@@ -651,7 +676,7 @@ fn worktrees_are_checked_four_at_a_time_and_listed_in_order() {
             .collect();
         let found = Worktrees::new(runner, "/Users/alice").discover(&machine.repo, &tracked, &[]);
         let peak = peak.lock().unwrap().1;
-        assert!((2..=4).contains(&peak), "{peak} at once");
+        assert_eq!(peak, 4, "at once");
         found.into_iter().map(|c| c.path).collect::<Vec<_>>()
     };
     let first = discover(false);

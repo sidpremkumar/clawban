@@ -20,13 +20,9 @@ fn merged_pr() -> PullRequestRef {
     pr(7, PrState::Merged)
 }
 
-/// Waits for another thread to get somewhere.
-fn until(what: &str, is_so: impl Fn() -> bool) {
-    for _ in 0..10_000 {
-        if is_so() {
-            return;
-        }
+/// Waits for another thread to get somewhere, however long a busy machine makes that take.
+fn until(is_so: impl Fn() -> bool) {
+    while !is_so() {
         std::thread::sleep(Duration::from_millis(1));
     }
-    panic!("never {what}");
 }

@@ -10,7 +10,7 @@ use crate::github::body::{Block, blocks, image_urls, proof};
 use crate::github::diff::{self, RowKind, Side};
 use crate::github::review::{ChangedFile, FileStatus};
 use crate::github::tree::{self, Node};
-use crate::process::{ProcessRunner, SystemRunner, Tool};
+use crate::process::{PATIENT, ProcessRunner, SystemRunner, Tool};
 
 fn text(text: &str) -> Block {
     Block::Text(text.to_owned())
@@ -301,7 +301,11 @@ fn values_round_trip_through_zsh_as_one_word_each() {
                 for value in VALUES {
                     let command = expand(template, &context(value));
                     let output = runner
-                        .run(&action::invocation(&command).env("HOME", home))
+                        .run(
+                            &action::invocation(&command)
+                                .env("HOME", home)
+                                .timeout(PATIENT),
+                        )
                         .unwrap();
                     let line = value.replace('\0', "").replace(['\n', '\r'], " ");
                     let label = format!("{value:?} in {template}");

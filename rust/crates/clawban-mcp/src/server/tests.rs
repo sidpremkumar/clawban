@@ -12,13 +12,22 @@ use crate::auth::{PaneCaller, PaneKeys};
 use crate::testing::{Rig, in_rex, token};
 use crate::wiring::Wiring;
 
-/// A clock that jumps when told to.
-#[derive(Default)]
-struct Jumping(Mutex<Duration>);
+/// A clock that stands still, and jumps when told to.
+struct Jumping {
+    start: Instant,
+    by: Mutex<Duration>,
+}
 
 impl Jumping {
+    fn new() -> Self {
+        Self {
+            start: SystemClock.instant(),
+            by: Mutex::default(),
+        }
+    }
+
     fn jump(&self, by: Duration) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
+        *self.by.lock().unwrap_or_else(PoisonError::into_inner) += by;
     }
 }
 
@@ -28,7 +37,7 @@ impl Clock for Jumping {
     }
 
     fn instant(&self) -> Instant {
-        SystemClock.instant() + *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.start + *self.by.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -67,7 +76,7 @@ fn live(connections: usize) -> Live {
         connections,
         ..Limits::default()
     };
-    let clock = Arc::new(Jumping::default());
+    let clock = Arc::new(Jumping::new());
     let router = Router::new(rig.engine.clone(), wiring);
     let profile = profile.on_port(0).unwrap();
     let server = Server::start(router, profile, limits, clock.clone()).unwrap();
@@ -77,11 +86,7 @@ fn live(connections: usize) -> Live {
 
 impl Live {
     fn connect(&self) -> TcpStream {
-        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.server.port())).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        stream
+        TcpStream::connect((Ipv4Addr::LOCALHOST, self.server.port())).unwrap()
     }
 
     /// Everything the server answers.
