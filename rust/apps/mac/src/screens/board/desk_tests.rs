@@ -10,6 +10,7 @@ use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{CardId, ThreadId};
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
+use clawban_domain::time::SystemClock;
 use clawban_engine::command::Visit;
 use clawban_engine::engine::Engine;
 use clawban_engine::monitor::agent::Sighting;
@@ -20,6 +21,7 @@ use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::ports::Outside;
 use clawban_integrations::github::cache::Refreshed;
 use clawban_integrations::poller::CancelToken;
+use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::db::messages::UserMessage;
@@ -105,6 +107,10 @@ impl Outside for Nowhere {
 
     fn redactor(&self) -> Arc<Redactor> {
         Arc::default()
+    }
+
+    fn audit(&self) -> Arc<AuditLog> {
+        Arc::new(AuditLog::new("/nowhere/audit.log", Arc::new(SystemClock)))
     }
 
     fn build(&self) -> String {
