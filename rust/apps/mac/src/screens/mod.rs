@@ -15,6 +15,8 @@ mod pace_tests;
 pub mod pr_review;
 pub mod prs;
 pub mod quick_task;
+#[cfg(test)]
+mod reach_tests;
 pub mod search;
 pub mod settings;
 pub mod tour;
