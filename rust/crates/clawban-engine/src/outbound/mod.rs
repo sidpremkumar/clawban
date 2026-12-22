@@ -3,6 +3,7 @@
 //! It owns the [`Hands`] that can act, and nobody else gets them. Without a [`Permit`] it is a dry run: it writes down
 //! what it would have done, and does nothing.
 
+mod github;
 pub mod live;
 mod real;
 mod threads;
@@ -18,12 +19,14 @@ use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{
-    BoardId, CardId, LinearIssueId, LinearMilestoneId, LinearProjectId, LinearStateId, ThreadId,
-    TranscriptItemId,
+    BoardId, CardId, LinearIssueId, LinearMilestoneId, LinearProjectId, LinearStateId,
+    LinearTeamId, ThreadId, TranscriptItemId,
 };
 use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_domain::time::{Span, Timestamp};
+use clawban_integrations::github::GhError;
 use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan};
 use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::rex::RexError;
@@ -33,6 +36,7 @@ use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 use crate::ports::PortError;
 use live::{LiveRefused, Permit};
 
+pub use github::{GitHubAct, GitHubDone};
 pub use real::{RealHands, RealHandsParts};
 pub use threads::{ThreadAct, ThreadError};
 
@@ -112,9 +116,12 @@ pub trait Hands: Send + Sync {
         response: &Response,
     ) -> Result<(), AnswerError>;
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
+    fn remove_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
+    fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError>;
     /// Makes a sync's changes in Linear.
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError>;
     fn save_milestone(&self, write: &MilestoneWrite) -> Result<RemoteMilestone, LinearError>;
+    fn create_project(&self, draft: &ProjectDraft) -> Result<NewProject, LinearError>;
     fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError>;
 }
 
@@ -144,6 +151,21 @@ impl MilestoneWrite {
             // An empty goal clears the description.
             MilestonePlace::There(id) => linear.update_milestone(id, &self.name, Some(goal)),
         }
+    }
+}
+
+/// A new project for Linear.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectDraft {
+    pub name: String,
+    pub description: Option<String>,
+    /// Linear wants at least one.
+    pub teams: Vec<LinearTeamId>,
+}
+
+impl ProjectDraft {
+    pub(crate) fn run(&self, linear: &dyn LinearApi) -> Result<NewProject, LinearError> {
+        linear.create_project(&self.name, self.description.as_deref(), &self.teams)
     }
 }
 
@@ -189,10 +211,17 @@ pub enum Act {
         pull: String,
         labels: Vec<String>,
     },
+    RemoveLabels {
+        pull: String,
+        labels: Vec<String>,
+    },
+    ChangeGitHub(GitHubAct),
     /// How many changes a sync has for Linear.
     WriteLinear(usize),
     /// Makes the milestone, or changes the one there is.
     SaveMilestone(String),
+    /// Its name.
+    CreateProject(String),
     MoveIssue {
         issue: String,
         state: String,
@@ -220,8 +249,13 @@ impl fmt::Display for Act {
             Self::AddLabels { pull, labels } => {
                 write!(f, "label {pull} with {}", labels.join(", "))
             }
+            Self::RemoveLabels { pull, labels } => {
+                write!(f, "take {} off {pull}", labels.join(", "))
+            }
+            Self::ChangeGitHub(act) => act.fmt(f),
             Self::WriteLinear(count) => write!(f, "make {count} changes in Linear"),
             Self::SaveMilestone(name) => write!(f, "save the Linear milestone {name}"),
+            Self::CreateProject(name) => write!(f, "create the Linear project {name}"),
             Self::MoveIssue { issue, state } => write!(f, "move {issue} to {state} in Linear"),
         }
     }
@@ -528,6 +562,14 @@ impl Outbound {
         self.act(act, |hands| hands.add_labels(pull, labels))
     }
 
+    pub fn remove_labels(&self, pull: &str, labels: &[String]) -> Acted<(), LabelError> {
+        let act = Act::RemoveLabels {
+            pull: pull.to_owned(),
+            labels: labels.to_vec(),
+        };
+        self.act(act, |hands| hands.remove_labels(pull, labels))
+    }
+
     /// Makes a sync's changes in Linear. A plan without any needs no leave and leaves no trace.
     pub fn write_linear(&self, plan: &Plan) -> Acted<Executed, PortError> {
         let pushes = plan.ops.iter().filter(|op| op.is_push()).count();
@@ -537,6 +579,12 @@ impl Outbound {
     pub fn save_milestone(&self, write: &MilestoneWrite) -> Acted<RemoteMilestone, LinearError> {
         self.act(Act::SaveMilestone(write.name.clone()), |hands| {
             hands.save_milestone(write)
+        })
+    }
+
+    pub fn create_project(&self, draft: &ProjectDraft) -> Acted<NewProject, LinearError> {
+        self.act(Act::CreateProject(draft.name.clone()), |hands| {
+            hands.create_project(draft)
         })
     }
 

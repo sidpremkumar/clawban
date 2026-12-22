@@ -60,6 +60,60 @@ fn every_prompt_is_filled_in_completely() {
     }
 }
 
+// InboxTests, SubtaskTests and MissionTests
+
+#[test]
+fn each_role_knows_its_part_of_the_inbox() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [solo, captain, minion] = prompts(&rig, board);
+    has(&captain, &["Inbox triage", "`clawban_inbox_resolve`"]);
+    assert!(!captain.contains("[Minion]` messages"));
+    has(&minion, &["`[User] Re: …`", "`fyi`"]);
+    for prompt in [&solo, &captain] {
+        has(prompt, &["**Sketch it; don't write it.**", "`compare`"]);
+    }
+    assert!(!minion.contains("**Sketch it; don't write it.**"));
+}
+
+#[test]
+fn whoever_runs_the_agents_knows_of_subtasks() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [solo, captain, minion] = prompts(&rig, board);
+    let rule = "never start a T3 agent on the parent";
+    has(&solo, &[rule]);
+    has(&minion, &[rule]);
+    assert!(!captain.contains(rule), "its minion does that");
+}
+
+#[test]
+fn a_captain_knows_how_missions_run() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let tools = [
+        "clawban_start_mission",
+        "clawban_submit_plan",
+        "clawban_stage_proof",
+        "clawban_check_result",
+        "has merged",
+    ];
+    has(&prompt(&rig, board, Seat::Captain), &tools);
+}
+
+// CanvasOrganizeTests
+
+#[test]
+fn version_10_tells_every_role_about_descriptions_and_favorites() {
+    use clawban_domain::coordinator::updates::{self, Role};
+    for role in [Role::Captain, Role::CaptainWithMinion, Role::Minion] {
+        let pending = updates::pending(Some(9), role).into_iter();
+        assert_eq!(pending.filter(|e| e.version == 10).count(), 2, "{role:?}");
+        let told = updates::message(Some(9), role).unwrap();
+        has(&told, &["description", "favorite"]);
+    }
+}
+
 // MateMinionTests
 
 #[test]

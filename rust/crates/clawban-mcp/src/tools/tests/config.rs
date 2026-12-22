@@ -148,8 +148,8 @@ fn a_mistake_leaves_no_board_behind() {
             "No project \"nope\" in team Trailhead.",
         ),
         (
-            json!({"kind": "linear", "linear_team": "TRL", "create_linear_project": {"name": "New"}}),
-            "`create_linear_project` is not available yet",
+            json!({"kind": "linear", "linear_team": "TRL", "create_linear_project": {"name": " "}}),
+            "create_linear_project needs a `name`.",
         ),
     ] {
         let mut args = args;
@@ -179,6 +179,39 @@ fn a_linear_board_has_its_teams_columns() {
     );
     let columns: Vec<_> = board.columns.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(columns, ["Backlog", "Todo", "In Progress", "Done"]);
+}
+
+/// A board for a Linear project that is still to be made.
+fn with_new_project() -> Value {
+    json!({
+        "name": "Maps", "kind": "linear", "linear_team": "TRL", "linear_project_id": "nope",
+        "create_linear_project": {"name": " Trail maps ", "description": "For hikers"},
+    })
+}
+
+#[test]
+fn a_dry_run_makes_neither_the_linear_project_nor_a_board_of_the_whole_team() {
+    let rig = Rig::dry_run(Quiet::default());
+    let said = rig.ok(From::User, "clawban_create_board", with_new_project());
+    let would =
+        "the Linear project \"Trail maps\" and the board \"Maps\" for it would have been made";
+    assert!(said.contains(would), "{said}");
+    assert_eq!(count(&rig), 0);
+    assert_eq!(rig.hands.take(), [""; 0]);
+}
+
+#[test]
+fn a_linear_project_that_cant_be_made_leaves_no_board() {
+    let rig = Rig::live(FakeLookups::sample());
+    *rig.hands.linear.lock().unwrap() = Some(Arc::new(SampleLinear::sample()));
+    let said = rig.refused(From::User, "clawban_create_board", with_new_project());
+    let why = "Couldn't create the Linear project: ";
+    assert!(
+        said.starts_with(why) && said.ends_with(". No board was made."),
+        "{said}"
+    );
+    assert_eq!(rig.hands.take(), ["project Trail maps"]);
+    assert_eq!(count(&rig), 0);
 }
 
 #[test]

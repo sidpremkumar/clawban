@@ -106,12 +106,17 @@ impl Engine {
     pub fn with_seed(store: Store, ports: Ports, seed: Seed) -> Result<Self, StartError> {
         let now = Timestamp::from(ports.clock.now());
         let root = store.root().clone();
+        let hub = Arc::<Hub>::default();
+        if let Some(tokens) = &ports.tokens {
+            let hub = Arc::clone(&hub);
+            tokens.on_t3_change(move || hub.publish(&[Change::T3ConnectionChanged], &[]));
+        }
         Ok(Self {
             inner: Arc::new(Inner {
                 settings: Kept::load(&root, now)?,
                 ui: Kept::load(&root, now)?,
                 files: Files::new(root),
-                hub: Arc::default(),
+                hub,
                 pages: Arc::default(),
                 turn: Mutex::new(seed),
                 view: Mutex::new(None),
@@ -180,6 +185,7 @@ impl Engine {
             seed,
             errands: Vec::new(),
             files: draft::FileChanges::default(),
+            deleted_boards: Vec::new(),
             is_sync: false,
         };
         let mut made = Made::Nothing;
@@ -197,6 +203,7 @@ impl Engine {
             ui: new_ui,
             errands,
             files,
+            deleted_boards,
             ..
         } = draft;
         // First, so a page that can't be written changes nothing.
@@ -207,6 +214,9 @@ impl Engine {
         inner.settings.set(new_settings);
         inner.ui.set(new_ui);
         files.remove(&inner.files);
+        if let Some(tokens) = &inner.ports.tokens {
+            tokens.end_on(&deleted_boards);
+        }
         inner.hub.publish(&changes, &errands);
         Ok(Outcome {
             made,

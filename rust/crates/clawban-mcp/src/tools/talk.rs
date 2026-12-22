@@ -88,7 +88,7 @@ impl Tool for TellMinion {
     type Output = Told;
 
     fn run(args: MinionArgs, ask: &Ask<'_>) -> Result<Answer<Told>, ToolError> {
-        let board = ask.board_of_caller(args.board.as_deref())?;
+        let board = ask.board_or_own(args.board.as_deref())?;
         let message = needed(args.message.as_deref(), "message")?;
         match ask.guard.caller.who {
             Who::Minion { .. } => return Err(Refusal::MinionTellsMinion.into()),
@@ -154,7 +154,7 @@ impl Tool for PostToBoard {
     type Output = Posted;
 
     fn run(args: PostArgs, ask: &Ask<'_>) -> Result<Answer<Posted>, ToolError> {
-        let board = ask.board_of_caller(args.board.as_deref())?;
+        let board = ask.board_or_own(args.board.as_deref())?;
         let own = match ask.guard.caller.who {
             Who::MissionMate { mission, .. } => ask.view.mission(mission),
             _ => None,
@@ -219,7 +219,7 @@ impl Tool for TellMissionMate {
     type Output = ToldMate;
 
     fn run(args: MateArgs, ask: &Ask<'_>) -> Result<Answer<ToldMate>, ToolError> {
-        let board = ask.board_of_caller(args.board.as_deref())?;
+        let board = ask.board_or_own(args.board.as_deref())?;
         match ask.guard.caller.who {
             Who::Captain { board: own } if own == board.id => {}
             Who::Captain { .. } => return Err(Refusal::OtherCaptain(board.name.clone()).into()),

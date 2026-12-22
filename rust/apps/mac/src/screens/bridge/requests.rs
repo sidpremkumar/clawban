@@ -65,7 +65,7 @@ impl Requests {
     }
 }
 
-const fn kind(kind: RequestKind) -> Kind {
+pub const fn kind(kind: RequestKind) -> Kind {
     match kind {
         RequestKind::Approval => Kind::Approval,
         RequestKind::Question => Kind::Question,
@@ -75,7 +75,7 @@ const fn kind(kind: RequestKind) -> Kind {
 }
 
 /// A request as the kit's form shows it.
-fn shown(request: &PendingRequest) -> Request {
+pub fn shown(request: &PendingRequest) -> Request {
     match request.form.clone() {
         Form::Approval(approval) => Request::Approval(Approval {
             question: approval.question().to_owned(),
@@ -123,7 +123,7 @@ fn shown(request: &PendingRequest) -> Request {
 }
 
 /// What was filled in, as T3 takes it. `None` when the form is for something else, which the kit rules out.
-fn response(request: &PendingRequest, reply: FormReply) -> Option<Response> {
+pub fn response(request: &PendingRequest, reply: FormReply) -> Option<Response> {
     Some(match (&request.form, reply) {
         (Form::Approval(approval), FormReply::Decision { option, note }) => {
             let note = note.trim();

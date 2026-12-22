@@ -7,6 +7,7 @@ use clawban_domain::card::agent::CardAgent;
 use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::pr::PrDetails;
 use clawban_domain::search::mentions;
+use clawban_domain::secrets::{Redacted, SecretKey};
 use clawban_engine::command::{CardCommand, CoordinatorCommand};
 
 use super::*;
@@ -187,6 +188,7 @@ fn a_picture_and_files_are_attached_and_words_are_not() {
     let mut rig = scene("captain/chat");
     let thread = shown(&rig);
     let picture = rune::ClipboardImage::from_rgba(2, 2, &[255; 16]).unwrap();
+    let pixels = picture.clone();
     let picture = rune::ClipboardContent::default().with_image(picture);
     let folder = tempfile::tempdir().unwrap();
     let video = folder.path().join("demo.mp4");
@@ -198,12 +200,15 @@ fn a_picture_and_files_are_attached_and_words_are_not() {
         app.attach_to_chat(&thread, files, tx);
         let words = rune::ClipboardContent::new("just words");
         took.push(app.paste_files(&thread, &words, tx));
+        // A copied cell brings a picture of itself.
+        let cell = rune::ClipboardContent::new("42").with_image(pixels);
+        took.push(app.paste_files(&thread, &cell, tx));
     });
-    assert_eq!(took, [true, false]);
+    assert_eq!(took, [true, false, false]);
     let names: Vec<_> = chat(&rig)
         .files
         .iter()
-        .map(|file| crate::screens::captain::attachments::display_name(&file.path))
+        .map(|file| file.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["image.png", "demo.mp4"], "a folder is left out");
     assert!(chat(&rig).can_send(), "files alone can be sent");
@@ -328,4 +333,15 @@ fn whatever_unfolds_does_from_the_keyboard() {
         done.push(key);
     }
     assert!(done.len() > 4, "{done:?}");
+}
+
+#[test]
+fn a_transcript_is_read_without_the_users_keys() {
+    let key = "lin_api_not_a_real_key";
+    let rig = Rig::new();
+    let secrets = &rig.app().engine().unwrap().ports().secrets;
+    let value = Redacted::new(key.to_owned());
+    secrets.save(SecretKey::LinearApiKey, Some(&value)).unwrap();
+    let read = rig.app().redactor().redact(&format!("export KEY={key}"));
+    assert!(!read.contains(key), "{read}");
 }

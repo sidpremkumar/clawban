@@ -1,0 +1,75 @@
+//! The list of an import sheet: rows with one highlighted, which Return imports and the arrow keys move.
+
+use clawban_kit::theme::Theme;
+use clawban_kit::tokens::{TypeRole, radius};
+use rune::{El, Key, KeyEvent, ScrollSpec, col, row};
+
+use crate::shell::views;
+
+/// Up is -1 and down is 1; any other key isn't for the list.
+pub fn step(event: &KeyEvent) -> Option<isize> {
+    match event.key {
+        Key::Up => Some(-1),
+        Key::Down => Some(1),
+        _ => None,
+    }
+}
+
+/// The row that is `step` from the highlighted one, stopping at the ends.
+pub fn moved(rows: usize, current: Option<usize>, step: isize) -> Option<usize> {
+    let last = rows.checked_sub(1)?;
+    Some(current.unwrap_or(0).saturating_add_signed(step).min(last))
+}
+
+pub fn list(rows: impl IntoIterator<Item = El>) -> El {
+    col()
+        .key("import-list")
+        .role("list")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(col().w_full().gap(2.0).children(rows))
+}
+
+/// A line where the rows would be.
+pub fn words(theme: &Theme, words: &str) -> El {
+    theme
+        .text(words, TypeRole::Meta, theme.p.text_dim)
+        .wrap()
+        .py(8.0)
+        .role("status")
+}
+
+/// The frame of a row.
+pub fn row_of(
+    theme: &Theme,
+    key: String,
+    highlighted: bool,
+    parts: impl IntoIterator<Item = El>,
+) -> El {
+    let p = &theme.p;
+    let clear = p.selection_fill.with_alpha(0.0);
+    let (fill, border) = if highlighted {
+        (p.selection_fill, p.selection_border)
+    } else {
+        (clear, clear)
+    };
+    let framed = row()
+        .key(key)
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .px(8.0)
+        .py(6.0)
+        .radius(radius::MD)
+        .fill(fill.color())
+        .border(1.0, border.color())
+        .children(parts);
+    let framed = if highlighted {
+        framed
+    } else {
+        framed.hover_fill(p.ink().with_alpha(0.06).color())
+    };
+    views::ring(theme, framed)
+}

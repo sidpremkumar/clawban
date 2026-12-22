@@ -93,7 +93,6 @@ pub struct AppState {
     pub history: NavStack,
     pub landing: Option<Landing>,
     pub spotlight: Option<Spotlight>,
-    #[allow(dead_code, reason = "the first screen with state of its own reads it")]
     pub screens: ScreenStates,
     pub integrations: Vec<ServiceStatus>,
 

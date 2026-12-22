@@ -14,8 +14,11 @@ use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::chat::fence::Fence;
 use clawban_domain::inbox::{InboxItem, InboxKind};
 use clawban_domain::pr::{PrState, PullRequestRef};
-use clawban_engine::command::{CardCommand, CardField, InboxCommand, ParentRef, SubtaskCommand};
+use clawban_engine::command::{
+    BoardCommand, CardCommand, CardField, InboxCommand, ParentRef, SubtaskCommand,
+};
 use clawban_engine::demo;
+use clawban_engine::for_mcp::PaneRole;
 use serde_json::{Value, json};
 
 use super::*;
@@ -116,6 +119,25 @@ fn boards_are_listed_in_the_users_order() {
     let answer = rig.ok(From::User, "clawban_list_boards", json!({}));
     assert!(answer.contains(&format!("{} board(s).", names.len())));
     assert_eq!(data(&answer)["boards"][0]["selected_in_app"], true);
+}
+
+#[test]
+fn a_blank_board_means_the_callers_own_as_long_as_it_is_there() {
+    let rig = Rig::new();
+    let board = rig.board("Own");
+    rig.board("Other");
+    rig.captain(board, crate::testing::thread("captain"));
+    let captain = From::T3("captain");
+    for tool in ["clawban_get_board", "clawban_board_status"] {
+        for args in [json!({}), json!({"board": " "})] {
+            assert!(rig.ok(captain, tool, args).contains("Board \"Own\""));
+        }
+        rig.refused(From::User, tool, json!({"board": " "}));
+    }
+    let minion = crate::testing::token(PaneRole::Minion, board, None, "block:1");
+    rig.minion(board, crate::testing::in_rex("block:1"));
+    rig.run(BoardCommand::Delete(board));
+    rig.refused(From::Token(&minion), "clawban_get_board", json!({}));
 }
 
 #[test]

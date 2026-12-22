@@ -363,7 +363,7 @@ impl Tool for ShowBoard {
     type Output = PageFile;
 
     fn run(args: ShowArgs, ask: &Ask<'_>) -> Result<Answer<PageFile>, ToolError> {
-        let board = ask.board_of_caller(args.board.as_deref())?;
+        let board = ask.board_or_own(args.board.as_deref())?;
         let folder = ask.engine.root().path().join("board-pages");
         let file = folder.join(format!("{}.html", board.id));
         private_files::write(&file, ask.page_of(board).as_bytes())

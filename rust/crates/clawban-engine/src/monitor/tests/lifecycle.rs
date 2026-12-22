@@ -1,5 +1,6 @@
 //! The eight invariants of an agent's life that were proved for the Swift app with a model checker
-//! (`RexLifecycleR3.tla`). Each is named where it's tested.
+//! (`RexLifecycleR3.tla`). The Swift tests name seven of them, which are named here where they're tested. The model isn't in
+//! the repository, so the eighth goes by what its test says.
 
 use std::thread;
 use std::time::Duration;
@@ -165,7 +166,7 @@ fn a_look_that_comes_home_after_a_message_changes_nothing() {
     assert_eq!(watch.agent(card).status, AgentStatus::Running);
 }
 
-/// `NoRexUnsettle` and `NoSilentMultiPaneSettle`.
+/// The one the Swift tests don't name.
 #[test]
 fn a_pane_stays_settled_and_one_in_a_shared_window_is_not_settled_by_itself() {
     let watch = Watch::new();
@@ -184,7 +185,7 @@ fn a_pane_stays_settled_and_one_in_a_shared_window_is_not_settled_by_itself() {
     assert_eq!(watch.hands.take(), [""; 0]);
 }
 
-/// `SingleFlightMutex` again, between a round and a refresh, and `NoStaleBlockEvent`.
+/// `SingleFlightMutex` again, between a round and a refresh.
 #[test]
 fn a_round_and_a_refresh_take_turns_and_an_old_panes_event_disturbs_neither() {
     let watch = Watch::new();

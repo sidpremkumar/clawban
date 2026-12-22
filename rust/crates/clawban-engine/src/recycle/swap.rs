@@ -3,7 +3,7 @@
 //! The old session keeps the seat until the new one runs, and is let go of only when the new one has the seat.
 
 use clawban_domain::agent_runtime::SendRequest;
-use clawban_domain::coordinator::HandoffDigest;
+use clawban_domain::coordinator::{CoordinatorThread, HandoffDigest};
 use clawban_domain::ids::{BoardId, ThreadId};
 use clawban_domain::mission::mates::MateBrief;
 use clawban_domain::mission::model::Mission;
@@ -70,12 +70,40 @@ pub fn recycle(
     let mut prompt = place.prompt(engine, &view, MateBrief::Handoff);
     prompt.push_str("\n\n");
     prompt.push_str(&handoff(&view, &place, &digest, &text));
+    replace(engine, out, mail, (board, seat), old, Some(&prompt))
+}
+
+/// Puts a new session in the seat of one that can't go on, such as a thread whose worktree is gone. There is no handoff:
+/// the new one starts from what the board says. Blocks until it runs.
+pub fn recover(
+    engine: &Engine,
+    out: &Outbound,
+    mail: &Mail,
+    (board, seat): (BoardId, Seat),
+) -> Result<Recycled, CrewError> {
+    let view = engine.view();
+    let place = Place::find(&view, board, seat).ok_or(CommandError::BoardGone)?;
+    let old = place
+        .thread()
+        .ok_or(CrewError::NobodyThere(name_of(seat)))?;
+    replace(engine, out, mail, (board, seat), old, None)
+}
+
+/// Starts a session, which takes over the seat, the watches and the mail of `old`.
+fn replace(
+    engine: &Engine,
+    out: &Outbound,
+    mail: &Mail,
+    (board, seat): (BoardId, Seat),
+    old: &CoordinatorThread,
+    handed_over: Option<&str>,
+) -> Result<Recycled, CrewError> {
     let started = launch(
         engine,
         out,
         (board, seat),
         MateBrief::Handoff,
-        Some(&prompt),
+        handed_over,
         None,
     )?;
     let Answer::Done(new) = started else {
@@ -102,8 +130,10 @@ pub fn recycle(
     }
     // Whoever changed the seat since may have gone back to the old session.
     let is_current = holder(engine, board, seat).as_ref() == Some(&new_id);
+    // The user may still want to read a thread that broke; a pane is only in the way.
+    let may_retire = is_current && (handed_over.is_some() || old.rex.is_some());
     Ok(Recycled::Replaced {
-        is_old_retired: is_current && matches!(out.retire(old), Ok(Answer::Done(()))),
+        is_old_retired: may_retire && matches!(out.retire(old), Ok(Answer::Done(()))),
         old: old.thread_id.clone(),
         new: new_id,
     })

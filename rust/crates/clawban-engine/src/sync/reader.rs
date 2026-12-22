@@ -22,6 +22,11 @@ impl LinearReader {
         Self(linear)
     }
 
+    /// Whether both are the same connection, made with the same sign-in.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn viewer_name(&self) -> Read<String> {
         self.0.viewer_name()
     }

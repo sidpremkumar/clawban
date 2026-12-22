@@ -195,6 +195,11 @@ pub(crate) enum Refusal {
     )]
     TooManyWatches(String, usize),
 
+    #[error("create_linear_project needs a `name`.")]
+    NoProjectName,
+    #[error("Couldn't create the Linear project: {0}. No board was made.")]
+    ProjectNotMade(String),
+
     #[error("Missing `{0}`.")]
     Missing(&'static str),
     #[error("\"{title}\" has no agent. Start one with clawban_start_agent. {link}")]

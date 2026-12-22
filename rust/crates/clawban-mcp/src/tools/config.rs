@@ -15,13 +15,14 @@ use clawban_engine::command::{
     BoardCommand, BoardDraft, BoardField, ColumnsDraft, Command, CommandError, CoordinatorCommand,
 };
 use clawban_engine::for_mcp::{is_valid_model, resolve};
+use clawban_engine::outbound::{self, ProjectDraft};
 use serde::Deserialize;
 
 use super::args::{Labels, given_null};
 use super::lookup::{given, is_same};
 use super::refusal::Refusal;
 use super::show::BoardInfo;
-use super::{Answer, Ask, Tool, ToolError, icon, outside};
+use super::{Answer, Ask, Tool, ToolError, dry_run, icon, outside, reason};
 
 impl Ask<'_> {
     /// `said`, and the board as it is now, with the prose on it fenced.
@@ -119,7 +120,18 @@ pub(super) struct NewBoardArgs {
 
 /// A Linear project to make for the board.
 #[derive(Deserialize)]
-struct NewProject {}
+struct NewProject {
+    name: Option<String>,
+    description: Option<String>,
+}
+
+/// The team a new board mirrors, and its workflow.
+struct Mirrored {
+    link: LinearLink,
+    columns: ColumnsDraft,
+    /// Still to be made. The board is only for this one then.
+    new: Option<ProjectDraft>,
+}
 
 impl NewBoardArgs {
     /// The T3 project its agents work in, when they are to.
@@ -134,14 +146,22 @@ impl NewBoardArgs {
         Ok(Some(t3))
     }
 
-    /// The team the board mirrors, and its workflow.
-    fn linear(&self, ask: &Ask<'_>) -> Result<(LinearLink, ColumnsDraft), ToolError> {
+    /// What the board mirrors. Makes nothing yet.
+    fn linear(&self, ask: &Ask<'_>) -> Result<Mirrored, ToolError> {
         let linear = ask.linear()?;
         let team = outside::team(&linear, self.linear_team.as_deref())?;
-        if self.create_linear_project.is_some() {
-            return Err(ToolError::NotYet("`create_linear_project`"));
-        }
+        let new = self.create_linear_project.as_ref();
+        let new = new.map(|new| {
+            let name = given(new.name.as_deref()).ok_or(Refusal::NoProjectName)?;
+            Ok::<_, Refusal>(ProjectDraft {
+                name: name.to_owned(),
+                description: new.description.clone(),
+                teams: vec![team.id.clone()],
+            })
+        });
+        let new = new.transpose()?;
         let project = given(self.linear_project_id.as_deref())
+            .filter(|_| new.is_none())
             .map(|text| outside::project(&linear, &team, text))
             .transpose()?;
         let states = linear.states(&team.id).map_err(Refusal::from)?;
@@ -154,7 +174,8 @@ impl NewBoardArgs {
             last_synced_at: None,
             last_sync_error: None,
         };
-        Ok((link, ColumnsDraft::Workflow(states)))
+        let columns = ColumnsDraft::Workflow(states);
+        Ok(Mirrored { link, columns, new })
     }
 }
 
@@ -238,15 +259,40 @@ impl Tool for CreateBoard {
         if starts && !has_project {
             return Err(Refusal::StartNeedsProject.into());
         }
+        let mut notes = Vec::new();
         let (linear, columns) = if kind == "linear" {
-            let (link, columns) = args.linear(ask)?;
+            let Mirrored {
+                mut link,
+                columns,
+                new,
+            } = args.linear(ask)?;
+            // The last thing that can go wrong, as nothing takes a project back.
+            if let Some(new) = new {
+                let made = ask.desk()?.tools.out.create_project(&new);
+                match made.map_err(|why| Refusal::ProjectNotMade(reason(&why)))? {
+                    outbound::Answer::Done(project) => {
+                        let at = project.url.map(|url| format!(" ({url})"));
+                        let at = at.unwrap_or_default();
+                        notes.push(format!("Created Linear project \"{}\"{at}.", project.name));
+                        link.project_id = Some(project.id);
+                        link.project_name = Some(project.name);
+                    }
+                    // Without the project the board would mirror the whole team.
+                    outbound::Answer::DryRun => {
+                        let would = format!(
+                            "the Linear project \"{}\" and the board \"{name}\" for it would have been made",
+                            new.name
+                        );
+                        return Ok(Answer::Said(dry_run(&would)));
+                    }
+                }
+            }
             (Some(link), columns)
         } else {
             (None, ColumnsDraft::Project)
         };
         let is_linear = linear.is_some();
 
-        let mut notes = Vec::new();
         let captain = given(args.mate_thread_id.as_deref())
             .or(ask.thread.map(|t| t.as_str()))
             .filter(|_| !starts && args.make_me_mate != Some(false));

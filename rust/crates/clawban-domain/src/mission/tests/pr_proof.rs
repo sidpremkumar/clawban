@@ -1,7 +1,9 @@
 //! From `PRProofTests`: which section of a pull request's description is its proof.
 
 use super::super::proof::{SECTION_LIMIT, section};
+use crate::color::HexColor;
 use crate::pr::PrDetails;
+use crate::pr::labels::Label;
 
 fn proof(body: &str) -> Option<String> {
     section(Some(body))
@@ -161,7 +163,13 @@ fn details_decode_with_and_without_proof_text() {
         (old.number, &old.proof_text, &old.head_sha),
         (41, &None, &None)
     );
+    assert!(!without.contains("labels") && old.labels.is_empty());
     read.proof_text = Some("Saw it.".to_owned());
+    read.labels = vec![Label {
+        name: "bug".to_owned(),
+        color: HexColor::parse("d73a4a"),
+        description: String::new(),
+    }];
     let json = serde_json::to_string(&read).unwrap();
     assert_eq!(serde_json::from_str::<PrDetails>(&json).unwrap(), read);
 }

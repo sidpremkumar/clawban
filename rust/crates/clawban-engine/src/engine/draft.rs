@@ -26,6 +26,8 @@ pub(crate) struct Draft<'a> {
     pub seed: &'a mut Seed,
     pub errands: Vec<Errand>,
     pub files: FileChanges,
+    /// Whoever had a token on them loses it once the change is made.
+    pub deleted_boards: Vec<BoardId>,
     /// The change comes from Linear, so it isn't pushed back.
     pub is_sync: bool,
 }

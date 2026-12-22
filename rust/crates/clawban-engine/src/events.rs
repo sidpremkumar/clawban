@@ -34,10 +34,16 @@ pub enum Change {
     PullsChanged(BoardId),
     /// Whether T3, Rex or GitHub answers: [`Monitor::health`](crate::monitor::Monitor::health).
     HealthChanged,
+    /// Clawban connected to T3 Code, or was disconnected: [`Tokens::t3_token`](crate::tokens::Tokens::t3_token).
+    T3ConnectionChanged,
     /// T3 Code's theme: [`Follower::theme`](crate::theme::Follower::theme).
     ThemeChanged,
     /// Linear is being synced, or no longer: [`Syncer::is_syncing`](crate::sync::Syncer::is_syncing).
     SyncChanged,
+    /// How full the coordinators' sessions are: [`Gauge::health`](crate::recycle::gauge::Gauge::health).
+    ContextChanged,
+    /// Which Linear projects could use a captain: [`Suggestions::shown`](crate::sync::suggest::Suggestions::shown).
+    SuggestionsChanged,
     /// Which of this board's agents are being started: [`Monitor::starting`](crate::monitor::Monitor::starting).
     StartingChanged(BoardId),
 }

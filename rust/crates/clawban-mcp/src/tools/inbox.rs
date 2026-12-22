@@ -105,7 +105,7 @@ impl Tool for TellMate {
     type Output = InboxInfo;
 
     fn run(args: TellArgs, ask: &Ask<'_>) -> Result<Answer<InboxInfo>, ToolError> {
-        let board = ask.board_of_caller(args.board.as_deref())?;
+        let board = ask.board_or_own(args.board.as_deref())?;
         let message = needed(args.message.as_deref(), "message")?;
         if board.captain.is_none() {
             return Err(Refusal::NoCaptain(board.name.clone()).into());
@@ -179,7 +179,7 @@ impl Tool for ReadInbox {
     type Output = Items;
 
     fn run(args: InboxArgs, ask: &Ask<'_>) -> Result<Answer<Items>, ToolError> {
-        let board = ask.board_of_caller(args.board.as_deref())?;
+        let board = ask.board_or_own(args.board.as_deref())?;
         let info = |item: &InboxItem| InboxInfo::of(item, ask);
         let open: Vec<_> = board.open_inbox().map(info).collect();
         let resolved = args.include_resolved == Some(true);

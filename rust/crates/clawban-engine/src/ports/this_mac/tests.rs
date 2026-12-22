@@ -2,7 +2,7 @@
 
 use clawban_domain::agent_runtime::{RexCli, ThreadMessage};
 use clawban_domain::card::agent::AgentStatus;
-use clawban_domain::ids::BoardId;
+use clawban_domain::ids::{AgentId, BoardId, CardId};
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::ImageError;
 use clawban_integrations::http::{HttpError, Request, Response};
@@ -16,7 +16,7 @@ use clawban_store::store::Store;
 use tempfile::TempDir;
 
 use super::*;
-use crate::command::SettingsCommand;
+use crate::command::{BoardCommand, BoardDraft, ColumnsDraft, SettingsCommand};
 use crate::outbound::fakes::FakeApp;
 use crate::ports::fakes::{FakeSecrets, Fakes};
 use crate::ports::{Lookups, PictureError, Ports};
@@ -93,6 +93,56 @@ fn tokens_for_t3_and_for_a_pane_are_still_good_after_a_restart() {
 }
 
 #[test]
+fn deleting_a_board_ends_the_tokens_of_everybody_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let launched = launch(&dir, 1);
+    let engine = &launched.engine;
+    let board = |name: &str| {
+        let draft = BoardDraft {
+            name: name.to_owned(),
+            columns: ColumnsDraft::Personal,
+            fields: vec![],
+        };
+        let made = engine.apply(BoardCommand::Create(Box::new(draft)));
+        made.unwrap().made.board().unwrap()
+    };
+    let (gone, kept) = (board("Gone"), board("Kept"));
+    let tokens = engine.tokens().unwrap();
+    let issue = |board, role, card, agent: &str| {
+        let agent = AgentId::new(agent);
+        let owner = TokenOwner {
+            role,
+            board,
+            card,
+            agent: agent.clone(),
+        };
+        let file = tokens.issue(&owner).unwrap();
+        let block = format!("block:{agent}");
+        tokens.activate(&agent, &block.as_str().into()).unwrap();
+        let token = std::fs::read_to_string(&file).unwrap();
+        (file, token)
+    };
+    let card = Some(CardId::from_bytes([2; 16]));
+    let ended = [
+        issue(gone, PaneRole::Captain, None, "cb_1"),
+        issue(gone, PaneRole::Minion, None, "cb_2"),
+        issue(gone, PaneRole::Card, card, "cb_3"),
+    ];
+    let (_, other) = issue(kept, PaneRole::Captain, None, "cb_4");
+
+    let refused = [BoardCommand::Delete(gone), BoardCommand::Delete(gone)];
+    assert!(engine.apply_all(refused.map(Into::into)).is_err());
+    assert!(matches!(tokens.whose(&ended[0].1), Bearer::Pane { .. }));
+
+    engine.apply(BoardCommand::Delete(gone)).unwrap();
+    for (file, token) in &ended {
+        assert_eq!(tokens.whose(token), Bearer::Nobody);
+        assert!(!file.exists());
+    }
+    assert!(matches!(tokens.whose(&other), Bearer::Pane { .. }));
+}
+
+#[test]
 fn rex_writes_to_the_log_that_others_are_given() {
     let dir = tempfile::tempdir().unwrap();
     let mac = launch(&dir, 1).mac;
@@ -104,6 +154,29 @@ fn rex_writes_to_the_log_that_others_are_given() {
     mac.audit().record(Entry::new("spawn"));
     assert!(AuditLog::file_in(dir.path()).exists());
     assert!(!dir.path().join("rex/audit.log").exists());
+}
+
+#[test]
+fn whoever_reads_github_waits_for_the_same_rate_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    assert!(Arc::ptr_eq(&mac.github(), &mac.github));
+}
+
+#[test]
+fn the_hook_writes_into_the_data_folder_where_the_telemetry_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    let states = Telemetry::states_dir_in(mac.parts.root.path());
+    assert!(states.is_absolute() && states.starts_with(dir.path()));
+    let read = mac.telemetry.file_of(&"cb_1".into(), &"block:1".into());
+    assert_eq!(read.parent(), Some(states.as_path()));
+    let hooks = mac.hooks("/Applications/Sample.app/clawban-rex-hook");
+    for cli in [RexCli::Claude, RexCli::Codex, RexCli::Agy] {
+        let command = hooks.command(cli);
+        let told = command.split_once(" --state-dir ").unwrap().1;
+        assert!(told.contains(states.to_str().unwrap()), "{command}");
+    }
 }
 
 #[test]

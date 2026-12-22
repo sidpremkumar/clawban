@@ -228,6 +228,8 @@ fn a_parent_is_set_by_title_or_kept_by_name_and_cleared() {
     assert_eq!(now(), (Some(parent), None));
     set("abc-9");
     assert_eq!(now(), (None, Some("ABC-9".to_owned())));
+    set("https://linear.app/example/issue/abc_d-10/a-title");
+    assert_eq!(now(), (None, Some("ABC_D-10".to_owned())));
     set("");
     assert_eq!(now(), (None, None));
     let own = json!({"card": "Child", "parent": "Child"});

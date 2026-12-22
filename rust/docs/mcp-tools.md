@@ -80,8 +80,11 @@ nothing.
 | `clawban_grafana_datasources` | Grafana | yes | yes | yes | yes | no | not yet |
 | `clawban_grafana_query` | Grafana | yes | yes | yes | yes | no | not yet |
 
-Three things a done tool can't do yet: `clawban_create_board` refuses `create_linear_project`, `clawban_tell_mate`
-refuses a `sketch` (`html` works), and `clawban_open` needs the app's window, which nothing hands to the server so far.
+Two things a done tool can't do yet: `clawban_tell_mate` refuses a `sketch` (`html` works), and `clawban_open` needs the
+app's window, which nothing hands to the server so far.
+
+`clawban_create_board` with `create_linear_project` makes the project last, just before the board. A dry run makes
+neither: without its project the board would mirror the whole team.
 
 Rex can do less than T3. `clawban_send_to_agent` with `deliver: "now"` and `clawban_settle_thread` with `settled: false`
 answer with `{"error": "unsupported_on_rex", "hint": …}`. An agent's question there is answered in its pane, and
