@@ -709,7 +709,7 @@ private struct PRReviewBar: View {
             }
             .buttonStyle(ActionButtonStyle(tier: .secondary))
             .disabled(runner.isRunning(key.id, a.id))
-            .help(a.resolved(for: key, detail: detail))
+            .help(a.preview(for: key, detail: detail))
         }
         if !overflow.isEmpty {
             Menu {

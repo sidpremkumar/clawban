@@ -24,9 +24,10 @@ struct PRKey: Codable, Hashable, Identifiable {
 }
 
 /// A button in the review footer that runs a shell command for the open PR (e.g. "Admin Approve").
-/// Placeholders in the command are replaced by the PR's values, shell-quoted: `{url}` `{number}` `{repo}` `{owner}`
-/// `{name}` `{head}` `{base}` `{title}`, or the same as `$PR_URL` `$PR_NUMBER` `$REPO` `$OWNER` `$REPO_NAME`
-/// `$HEAD_BRANCH` `$BASE_BRANCH` `$PR_TITLE` (the names Donzo uses, so a command moves across unchanged).
+/// Placeholders in the command stand for the PR's values: `{url}` `{number}` `{repo}` `{owner}` `{name}` `{head}`
+/// `{base}` `{title}`, or the same as `$PR_URL` `$PR_NUMBER` `$REPO` `$OWNER` `$REPO_NAME` `$HEAD_BRANCH`
+/// `$BASE_BRANCH` `$PR_TITLE` (the names Donzo uses, so a command moves across unchanged). The values go to the shell
+/// as environment variables and each placeholder becomes a quoted reference to one, so a value is never shell code.
 struct ReviewAction: Codable, Hashable, Identifiable {
     var id = UUID()
     var title: String
@@ -54,48 +55,92 @@ struct ReviewAction: Codable, Hashable, Identifiable {
              ("base", "BASE_BRANCH", base), ("title", "PR_TITLE", title)]
                 .sorted { $0.1.count > $1.1.count }
         }
+
+        /// The values as the shell sees them: `CLAWBAN_` + the dollar name (so a login profile's own `REPO` can't
+        /// replace one), each on one line.
+        var environment: [String: String] {
+            Dictionary(uniqueKeysWithValues: tokens.map { (ReviewAction.variable($0.dollar), ReviewAction.oneLine($0.value)) })
+        }
     }
+
+    static func variable(_ dollarName: String) -> String { "CLAWBAN_" + dollarName }
+
+    enum Expansion { case reference, preview }
 
     static let placeholderHelp: [(token: String, meaning: String)] = [
         ("{url}", "the PR's web address"), ("{number}", "its number"), ("{repo}", "owner/name"), ("{owner}", "the owner"),
         ("{name}", "the repo's name"), ("{head}", "the PR's branch"), ("{base}", "the branch it merges into"), ("{title}", "its title"),
     ]
 
-    func resolved(for key: PRKey, detail: PRDetail? = nil) -> String {
-        Self.expand(command, context: Context(key: key, detail: detail))
+    /// The command as `zsh -lc` runs it, with the environment it needs (the current one plus the PR's values).
+    func invocation(for key: PRKey, detail: PRDetail? = nil,
+                    base: [String: String] = ProcessInfo.processInfo.environment) -> (command: String, environment: [String: String]) {
+        let context = Context(key: key, detail: detail)
+        return (Self.expand(command, context: context), base.merging(context.environment) { _, pr in pr })
     }
 
-    /// Fills the placeholders in one left-to-right pass over `template`. Each placeholder becomes its value as one
-    /// shell-quoted word; inserted values are never scanned again, so text inside a value is never read as a placeholder.
-    /// A bare `$NAME` counts only when the next character can't continue a name (`$REPOSITORY` is left alone).
-    static func expand(_ template: String, context: Context) -> String {
-        var spellings: [(spelling: String, needsBoundary: Bool, value: String)] = []
+    /// The command with the PR's values written in (single-quoted), for showing to the user; never run.
+    func preview(for key: PRKey, detail: PRDetail? = nil) -> String {
+        Self.expand(command, context: Context(key: key, detail: detail), as: .preview)
+    }
+
+    /// Fills the placeholders in one left-to-right pass over `template`; the text put in is never scanned again. Each
+    /// placeholder becomes a quoted reference to the environment variable holding its value (`"${CLAWBAN_PR_TITLE}"`),
+    /// written to suit the quotes the user put around it: as is outside quotes, `${…}` inside `"…"`, and `'"${…}"'`
+    /// inside `'…'`. The value itself never reaches the shell's parser, so even a wrong guess about the quotes can only
+    /// change how the reference reads. `.preview` writes the single-quoted value instead, for display. A bare `$NAME`
+    /// counts only when the next character can't continue a name (`$REPOSITORY` is left alone).
+    static func expand(_ template: String, context: Context, as mode: Expansion = .reference) -> String {
+        var spellings: [(spelling: String, needsBoundary: Bool, dollar: String, value: String)] = []
         for t in context.tokens {
-            spellings.append(("{\(t.brace)}", false, t.value))
-            spellings.append(("${\(t.dollar)}", false, t.value))
-            spellings.append(("$\(t.dollar)", true, t.value))
+            spellings.append(("{\(t.brace)}", false, t.dollar, t.value))
+            spellings.append(("${\(t.dollar)}", false, t.dollar, t.value))
+            spellings.append(("$\(t.dollar)", true, t.dollar, t.value))
         }
+        enum Quote { case none, single, double }
+        var quote = Quote.none
         var out = ""
         var rest = Substring(template)
         scan: while let c = rest.first {
-            for (spelling, needsBoundary, value) in spellings where rest.hasPrefix(spelling) {
-                let after = rest.dropFirst(spelling.count)
-                if needsBoundary, let next = after.first, isNameCharacter(next) { continue }
-                out += quoted(value)
+            for s in spellings where rest.hasPrefix(s.spelling) {
+                let after = rest.dropFirst(s.spelling.count)
+                if s.needsBoundary, let next = after.first, isNameCharacter(next) { continue }
+                let ref = "${\(variable(s.dollar))}"
+                switch (mode, quote) {
+                case (.preview, _): out += quoted(s.value)
+                case (.reference, .none): out += "\"\(ref)\""
+                case (.reference, .double): out += ref
+                case (.reference, .single): out += "'\"\(ref)\"'"
+                }
                 rest = after
                 continue scan
             }
-            out.append(c)
             rest = rest.dropFirst()
+            out.append(c)
+            switch (quote, c) {
+            case (.none, "'"): quote = .single
+            case (.single, "'"): quote = .none
+            case (.none, "\""): quote = .double
+            case (.double, "\""): quote = .none
+            case (.none, "\\"), (.double, "\\"):
+                // A backslash keeps the next character as typed (an escaped quote or `$`).
+                if let next = rest.first { out.append(next); rest = rest.dropFirst() }
+            default: break
+            }
         }
         return out
     }
 
-    /// `s` as one single-quoted shell word on one line: NULs dropped, line breaks made spaces, `'` escaped.
-    static func quoted(_ s: String) -> String {
+    /// `s` on one line: NULs dropped, line breaks made spaces.
+    static func oneLine(_ s: String) -> String {
         var line = String.UnicodeScalarView()
         for u in s.unicodeScalars where u != "\0" { line.append(u == "\n" || u == "\r" ? " " : u) }
-        return "'" + String(line).replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return String(line)
+    }
+
+    /// `s` as one single-quoted shell word on one line.
+    static func quoted(_ s: String) -> String {
+        "'" + oneLine(s).replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private static func isNameCharacter(_ c: Character) -> Bool {
