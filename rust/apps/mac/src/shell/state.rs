@@ -33,6 +33,7 @@ use super::integrations::Looked;
 use super::origin::{Landing, Spotlight};
 use super::popover::QuickAdd;
 use super::route::{Over, Route, Sheet};
+use super::sending::Sending;
 use super::sidebar::SidebarState;
 use crate::identity::{Identity, IdentityError};
 use crate::platform::menu;
@@ -125,6 +126,7 @@ pub struct AppState {
     menu: Vec<menu::Entry>,
     /// Agents that are being opened in their own app, which can take a moment.
     pub(super) opening: HashSet<CardId>,
+    pub(super) sending: HashSet<Sending>,
     look: RefCell<Option<(Look, Rc<Theme>)>>,
     /// As the last frame found the Mac.
     system_dark: Cell<bool>,
@@ -165,6 +167,7 @@ impl AppState {
             tray: None,
             menu: Vec::new(),
             opening: HashSet::new(),
+            sending: HashSet::new(),
             look: RefCell::new(None),
             system_dark: Cell::new(false),
         };

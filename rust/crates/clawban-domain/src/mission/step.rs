@@ -283,6 +283,10 @@ fn apply(m: &mut Mission, event: MissionEvent, site: &Site<'_>) -> Result<Effect
         MissionEvent::CheckReported(draft) => report_check(m, &draft, site),
         MissionEvent::ChecksRerun => {
             in_phase(m, MissionPhase::Checks)?;
+            // The last request is repeated until it gets through.
+            if m.check_requested_at.is_none() {
+                return Err(CheckError::AskedAlready(m.title.clone()).into());
+            }
             restart_checks(m, site);
             let mut effects = vec![Effect::tell(checking::rerun(m, build::runner(site)))];
             effects.extend(poll(m, site));

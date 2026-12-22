@@ -10,6 +10,7 @@ use rune::Tx;
 use super::Yard;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 /// Opens the yard of the board on show, or closes it.
@@ -99,6 +100,14 @@ impl AppState {
         };
         let facts = view.facts(board, self.seen());
         let request = board_canvas_request(board.with(&facts), is_there);
-        self.tell_coordinator(&captain.thread, request, what.to_owned(), |_, _| {}, tx);
+        let asks = Sending::BoardCanvas(board.id);
+        self.tell_coordinator(
+            asks,
+            &captain.thread,
+            request,
+            what.to_owned(),
+            |_, _| {},
+            tx,
+        );
     }
 }
