@@ -6,6 +6,7 @@ mod client;
 mod discovery;
 mod labels;
 mod live;
+mod pictures;
 mod pull_requests;
 mod review;
 

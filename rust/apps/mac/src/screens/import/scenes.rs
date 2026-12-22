@@ -27,12 +27,6 @@ pub const ALL: &[Scene] = &[
     ("import/linear-not-connected", |app| {
         linear(app, |state| state.linear.connected = Some(Ok(false)));
     }),
-    ("import/linear-dry-run", |app| {
-        linear(app, |state| {
-            state.linear.query = TextEdit::new("TRL-301");
-            state.linear.error = Some(Refused::dry_run("fetch TRL-301 from Linear"));
-        });
-    }),
     ("import/keys-unreadable", |app| {
         linear(app, |state| {
             let why = "secrets.json isn't valid at line 3, column 1. Correct it or delete it, then try again.";
@@ -82,15 +76,12 @@ pub const ALL: &[Scene] = &[
         fill(app, ImportSource::DueToday, |_| {})
     }),
     ("import/due-none", |app| due(app, Ok(Vec::new()))),
+    ("import/due-failed", |app| {
+        due(app, Err(Refused::because("Linear didn't answer in time.")));
+    }),
     ("import/due-partial", |app| {
         due(app, Ok(missing().split_off(2)));
         state(app).due.error = Some("Added TRL-301, TRL-302. Not added: TRL-303.".to_owned());
-    }),
-    ("import/due-dry-run", |app| {
-        due(
-            app,
-            Err(Refused::dry_run("ask Linear for the tickets due Jul 14")),
-        );
     }),
 ];
 

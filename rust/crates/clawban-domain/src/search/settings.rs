@@ -14,7 +14,9 @@ pub enum SettingsSection {
     Grafana,
     Links,
     CaptainInstructions,
+    Missions,
     DueToday,
+    Reviews,
     Rex,
     T3,
     Models,
@@ -36,13 +38,15 @@ struct About {
 
 impl SettingsSection {
     /// Every section, in order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Appearance,
         Self::Linear,
         Self::Grafana,
         Self::Links,
         Self::CaptainInstructions,
+        Self::Missions,
         Self::DueToday,
+        Self::Reviews,
         Self::Rex,
         Self::T3,
         Self::Models,
@@ -53,6 +57,7 @@ impl SettingsSection {
         Self::Diagnostics,
     ];
 
+    #[expect(clippy::too_many_lines, reason = "a table, one entry for each section")]
     const fn about(self) -> About {
         let (id, title, blurb, keywords): (_, _, _, &[&str]) = match self {
             Self::Appearance => (
@@ -119,11 +124,35 @@ impl SettingsSection {
                     "global instructions",
                 ],
             ),
+            Self::Missions => (
+                "missions",
+                "Missions",
+                "How many of a mission's stages build in parallel",
+                &[
+                    "mission",
+                    "stages",
+                    "parallel",
+                    "concurrency",
+                    "limit",
+                    "wave",
+                    "worktree",
+                    "at once",
+                ],
+            ),
             Self::DueToday => (
                 "dueToday",
                 "Due Today board",
                 "A daily board of Linear tickets due today, with a captain",
                 &["due", "overdue", "daily", "automatic", "today"],
+            ),
+            Self::Reviews => (
+                "reviews",
+                "Pull request reviews",
+                "Your own review buttons, the bots whose open threads are flagged, and how PRs merge",
+                &[
+                    "action", "command", "button", "bugbot", "bot", "merge", "squash", "rebase",
+                    "github",
+                ],
             ),
             Self::Rex => (
                 "rex",
@@ -180,7 +209,15 @@ impl SettingsSection {
                 "diagnostics",
                 "Diagnostics",
                 "Performance timing log",
-                &["perf", "performance", "timing", "log", "slow", "debug"],
+                &[
+                    "perf",
+                    "performance",
+                    "timing",
+                    "log",
+                    "slow",
+                    "debug",
+                    "hang",
+                ],
             ),
         };
         About {
@@ -189,6 +226,11 @@ impl SettingsSection {
             blurb,
             keywords,
         }
+    }
+
+    /// What Claude calls it in an answer.
+    pub const fn id(self) -> &'static str {
+        self.about().id
     }
 
     /// Its heading.
@@ -234,7 +276,7 @@ impl SettingsSection {
 }
 
 /// Claude's answer about where a setting is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SettingsAnswer {
     /// Three at most, the best first.
     pub sections: Vec<SettingsSection>,
@@ -254,9 +296,7 @@ impl SettingsAnswer {
             .flatten()
             .filter_map(Value::as_str)
         {
-            let known = SettingsSection::ALL
-                .into_iter()
-                .find(|s| s.about().id == id);
+            let known = SettingsSection::ALL.into_iter().find(|s| s.id() == id);
             sections.extend(known.filter(|s| !sections.contains(s)));
         }
         sections.truncate(3);
