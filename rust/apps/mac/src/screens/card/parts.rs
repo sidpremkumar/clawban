@@ -149,7 +149,8 @@ pub fn link(theme: &Theme, key: String, label: &str, ink: ThemeColor) -> El {
         .child(theme.styled(label, style, ink))
 }
 
-/// Nothing to see. It is another element for each text of a field, so what is typed is saved as it is typed.
+/// Nothing to see. It is another element for each text of a field, so each key puts off
+/// saving what is typed until the typing rests.
 pub fn saver(app: &AppState, card: CardId, which: Draft) -> Option<El> {
     let typed = app.card_panel(card)?.draft(which)?;
     let mut hash = DefaultHasher::new();
@@ -157,6 +158,6 @@ pub fn saver(app: &AppState, card: CardId, which: Draft) -> Option<El> {
     Some(
         el().key(format!("save-{which:?}-{card}-{:x}", hash.finish()))
             .a11y_hidden()
-            .on_mount(move |app: &mut AppState, tx: &mut Tx| app.save_card_draft(card, which, tx)),
+            .on_mount(move |app: &mut AppState, tx: &mut Tx| app.save_card_text_soon(card, tx)),
     )
 }

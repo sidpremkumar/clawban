@@ -216,6 +216,8 @@ fn buttons(block: &Block<'_>) -> El {
 
 impl AppState {
     fn start_from_panel(&mut self, id: CardId, tx: &mut Tx) {
+        // The agent is told what the card says.
+        self.save_card_text(tx);
         let start = self.card_panel(id).map(|panel| &panel.start);
         let skips_ticket = start.is_some_and(|start| start.skips_ticket);
         let options = start.map_or_else(StartOptions::default, |start| StartOptions {

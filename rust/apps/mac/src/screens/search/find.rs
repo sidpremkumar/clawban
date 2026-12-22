@@ -2,6 +2,7 @@
 
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::search::mentions::{self, BoardMatch};
+use clawban_engine::query::View;
 
 use crate::shell::state::AppState;
 
@@ -27,10 +28,7 @@ impl Found {
 }
 
 /// Agents, then cards without one, then boards. Without a query, only the agents.
-pub fn find(app: &AppState, query: &str) -> Vec<Found> {
-    let Some(view) = app.view() else {
-        return Vec::new();
-    };
+pub fn find(app: &AppState, view: &View, query: &str) -> Vec<Found> {
     let agents = view.search_agents(query, app.seen());
     let mut found: Vec<_> = agents.iter().map(|card| Found::Agent(card.id)).collect();
     if query.trim().is_empty() {

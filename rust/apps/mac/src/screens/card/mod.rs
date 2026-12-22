@@ -43,6 +43,7 @@ use crate::shell::state::AppState;
 
 pub const SCREEN: Screen = Screen {
     scenes: scenes::ALL,
+    poll: |app, now, tx| app.poll_card_text(now, tx),
     ..Screen::new(Route::Card, ("card", "Card"), view)
 };
 

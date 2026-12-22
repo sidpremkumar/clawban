@@ -4,16 +4,17 @@ use clawban_domain::card::session::Workspace;
 use clawban_domain::ids::{CardId, TranscriptItemId};
 use clawban_domain::pr::list::PrFilter;
 use clawban_engine::command::{BoardCommand, BoardField, CardCommand, CardField};
+use clawban_engine::events::{Change, Event};
 use clawban_engine::outbound::Act;
 use clawban_integrations::t3::command::{Answer, RequestId};
 use clawban_integrations::t3::requests::{Form, PendingRequest, Question, Questions, Response};
 use clawban_kit::ui::DryRunNotice;
 
-use rune::{Key, Mods, PopupEntry};
+use rune::{Key, KeyEvent, Mods, PopupEntry, Tx};
 
 use super::hands::{FORKED, live_rig};
 use super::parts::key;
-use super::state::WINDOW;
+use super::state::{Draft, WINDOW};
 use super::{cta, menu, meta, pulls, scenes};
 use crate::screens::board::menus::{Menu, Pick};
 use crate::screens::bridge::outside::{rig as dry_rig, withheld};
@@ -21,6 +22,7 @@ use crate::screens::bridge::tests::{
     CMD, NONE, focus, has, settle, tab_reaches_everything, type_text,
 };
 use crate::shell::command::Command;
+use crate::shell::state::AppState;
 use crate::testing::Rig;
 
 const RUNNING: &str = "Weather forecast for the trip dates";
@@ -286,19 +288,20 @@ fn a_panes_menu_speaks_of_panes() {
     }
 }
 
-/// Typing saves as it goes, so nothing is lost when the panel closes in the middle of a word.
 #[test]
-fn the_title_and_notes_are_saved_as_they_are_typed() {
+fn the_title_and_notes_are_saved_once_the_typing_rests() {
     let mut rig = Rig::new();
     let id = show(&mut rig, IDLE);
     let own = card(&rig, id).notes;
     rig.click(&key("title", id));
     rig.key(Key::Text("a".into()), CMD);
     type_text(&mut rig, "Share by link");
+    settle(&mut rig);
     assert_eq!(card(&rig, id).title, "Share by link");
     // An empty field is the start of another title, not a card without one.
     rig.key(Key::Text("a".into()), CMD);
     rig.key(Key::Backspace, NONE);
+    settle(&mut rig);
     assert_eq!(card(&rig, id).title, "Share by link");
     rig.key(Key::Enter, NONE);
     assert!(has(&rig, "Share by link"));
@@ -307,6 +310,7 @@ fn the_title_and_notes_are_saved_as_they_are_typed() {
     rig.click(&key("notes-text", id));
     rig.key(Key::Text("a".into()), CMD);
     type_text(&mut rig, "Links end after a week.");
+    settle(&mut rig);
     assert_ne!(card(&rig, id).notes, own);
     assert_eq!(card(&rig, id).notes, "Links end after a week.");
     rig.key(Key::Escape, NONE);
@@ -316,6 +320,113 @@ fn the_title_and_notes_are_saved_as_they_are_typed() {
     let other = show(&mut rig, DONE);
     assert_ne!(card(&rig, other).title, "Share by link");
     assert_eq!(card(&rig, id).notes, "Links end after a week.");
+}
+
+const TYPED: &str = "Ten keys!!";
+
+/// The notes of an idle card, open and empty, with the keyboard in them.
+fn in_empty_notes() -> (Rig, CardId) {
+    let mut rig = Rig::new();
+    let id = show(&mut rig, IDLE);
+    rig.click(&key("notes", id));
+    rig.click(&key("notes-text", id));
+    rig.key(Key::Text("a".into()), CMD);
+    rig.key(Key::Backspace, NONE);
+    settle(&mut rig);
+    assert_eq!(card(&rig, id).notes, "");
+    (rig, id)
+}
+
+#[test]
+fn ten_keys_in_the_notes_are_one_edit() {
+    let (mut rig, id) = in_empty_notes();
+    let events = rig.app().engine().unwrap().subscribe();
+    let edits = || {
+        let is_edit = |event: &Event| matches!(event, Event::Change(Change::CardChanged(_)));
+        events.try_iter().filter(is_edit).count()
+    };
+    for letter in TYPED.chars() {
+        type_text(&mut rig, &letter.to_string());
+    }
+    assert_eq!((edits(), card(&rig, id).notes.as_str()), (0, ""));
+    assert!(has(&rig, TYPED), "the field shows it at once");
+    settle(&mut rig);
+    assert_eq!((edits(), card(&rig, id).notes.as_str()), (1, TYPED));
+    settle(&mut rig);
+    assert_eq!(edits(), 0);
+}
+
+/// At the moment of the last key.
+#[test]
+fn what_was_just_typed_is_saved_when_the_notes_are_left() {
+    type Leave = fn(&mut AppState, &mut Tx);
+    let ways: [(&str, Leave); 5] = [
+        ("closed", |app, tx| app.run(Command::ClosePanel, tx)),
+        ("another card", |app, _| {
+            let other = scenes::open(app, DONE).unwrap();
+            app.card_panel_mut(other).notes_open = true;
+        }),
+        ("the field is left", |app, tx| {
+            app.end_card_draft(app.card.unwrap(), Draft::Notes, tx);
+        }),
+        ("a command", |app, tx| app.run(Command::ToggleSidebar, tx)),
+        ("quit", crate::app::quit),
+    ];
+    for (way, leave) in ways {
+        let (mut rig, id) = in_empty_notes();
+        for letter in TYPED.chars() {
+            let key = Key::Text(letter.to_string());
+            rig.rt.key(KeyEvent { key, mods: NONE });
+        }
+        // The app hears of the keys with the next frame. No time passes.
+        rig.rt.frame(0.0);
+        assert_eq!(card(&rig, id).notes, "", "{way}");
+        let typed = rig
+            .app()
+            .card_panel(id)
+            .and_then(|panel| panel.draft(Draft::Notes));
+        assert_eq!(typed.unwrap().text, TYPED, "{way}");
+        rig.rt.update(leave);
+        assert_eq!(card(&rig, id).notes, TYPED, "{way}");
+        if way == "quit" {
+            let saved = std::fs::read_to_string(rig.app().place.root.workspace()).unwrap();
+            assert!(saved.contains(TYPED));
+        }
+    }
+}
+
+/// The board closes a card by itself in places that settle nothing.
+#[test]
+fn what_was_just_typed_is_saved_when_the_card_is_put_away() {
+    let (mut rig, id) = in_empty_notes();
+    type_text(&mut rig, TYPED);
+    rig.update(|app, _| app.card = None);
+    settle(&mut rig);
+    assert_eq!(card(&rig, id).notes, TYPED);
+}
+
+#[test]
+fn notes_an_agent_wrote_meanwhile_are_kept_when_nothing_was_typed_since() {
+    let (mut rig, id) = in_empty_notes();
+    type_text(&mut rig, TYPED);
+    settle(&mut rig);
+    rig.update(|app, tx| {
+        let notes = CardField::Notes("From the agent".to_owned());
+        app.apply(CardCommand::Edit(id, vec![notes]), tx).unwrap();
+        app.run(Command::ToggleSidebar, tx);
+        app.run(Command::ClosePanel, tx);
+    });
+    assert_eq!(card(&rig, id).notes, "From the agent");
+}
+
+#[test]
+fn what_was_typed_for_a_card_that_is_deleted_is_dropped() {
+    let (mut rig, id) = in_empty_notes();
+    type_text(&mut rig, TYPED);
+    let board = card(&rig, id).board_id;
+    rig.update(|app, tx| app.apply(BoardCommand::Delete(board), tx).map_or((), drop));
+    settle(&mut rig);
+    assert_eq!(rig.app().toasts.ids().len(), 0);
 }
 
 #[test]
