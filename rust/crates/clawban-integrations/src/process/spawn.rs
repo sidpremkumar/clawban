@@ -5,13 +5,13 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use rustix::io::Errno;
+use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
 };
@@ -74,6 +74,12 @@ pub(super) fn run(
 pub(super) fn wait_for_exit(pid: Pid) -> Result<(), Errno> {
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
     waitid(WaitId::Pid(pid), options).map(|_| ())
+}
+
+/// Whether `pid` has exited. Leaves it to be reaped, as [`wait_for_exit`] does.
+pub(super) fn has_exited(pid: Pid) -> Result<bool, Errno> {
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    retry_on_intr(|| waitid(WaitId::Pid(pid), options)).map(|status| status.is_some())
 }
 
 /// [`run`], told by `wait` when the process has exited.
@@ -159,6 +165,27 @@ pub(super) fn end_group(leader: Pid, grace: Duration) {
         waited += step;
     }
     let _ = kill_process_group(leader, Signal::KILL);
+}
+
+/// Ends the group a process leads with [`end_group`] and reaps the process, once this goes out of scope: on an early
+/// return and a panic too. The process must not have been reaped before.
+pub(super) struct EndsGroup<'a> {
+    leader: &'a mut Child,
+    grace: Duration,
+}
+
+impl<'a> EndsGroup<'a> {
+    pub(super) fn new(leader: &'a mut Child, grace: Duration) -> Self {
+        Self { leader, grace }
+    }
+}
+
+impl Drop for EndsGroup<'_> {
+    fn drop(&mut self) {
+        end_group(Pid::from_child(self.leader), self.grace);
+        // `Child` keeps the status, and a failed wait fails again for whoever asks for it.
+        let _ = self.leader.wait();
+    }
 }
 
 type Collected = Arc<Mutex<Vec<u8>>>;

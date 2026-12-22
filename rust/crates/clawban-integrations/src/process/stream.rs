@@ -1,14 +1,15 @@
 //! Reading a process's lines as it prints them, for one that runs until it's told to stop.
 
 use std::io::Read;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
+use rustix::io::Errno;
 use rustix::process::Pid;
 
-use super::spawn::end_group;
+use super::spawn::{EndsGroup, has_exited};
 use super::{Invocation, ProcessError, Tool};
 use crate::poller::CancelToken;
 
@@ -29,6 +30,7 @@ pub struct StreamEnd {
 /// Starts processes and hands over their stdout line by line.
 pub trait ProcessStreamer: Send + Sync {
     /// Gives `on_line` each line `invocation` prints, without its newline, until the process ends or `cancel` ends it.
+    /// However it comes to an end, everything the process started ends with it.
     /// What it printed after its last newline counts as a line once the stream ends. A line over `longest_line` bytes is
     /// dropped whole. The invocation's stdin, timeout and output limit don't apply, and its stderr is ignored.
     fn stream(
@@ -91,11 +93,23 @@ impl<'a> Lines<'a> {
 
 /// Runs `command` until it ends or `cancel` ends it.
 pub(super) fn run(
-    mut command: Command,
+    command: Command,
     tool: Tool,
-    mut lines: Lines<'_>,
+    lines: Lines<'_>,
     cancel: &CancelToken,
     kill_grace: Duration,
+) -> Result<StreamEnd, ProcessError> {
+    run_looking(command, tool, lines, cancel, kill_grace, has_exited)
+}
+
+/// [`run`], told by `look` whether the process has exited.
+pub(super) fn run_looking(
+    mut command: Command,
+    tool: Tool,
+    lines: Lines<'_>,
+    cancel: &CancelToken,
+    kill_grace: Duration,
+    look: impl Fn(Pid) -> Result<bool, Errno>,
 ) -> Result<StreamEnd, ProcessError> {
     let cannot_start = |error: std::io::Error| ProcessError::Start {
         tool,
@@ -110,33 +124,51 @@ pub(super) fn run(
     }
     let mut child = command.spawn().map_err(cannot_start)?;
     let chunks = read(child.stdout.take());
+    let leader = Pid::from_child(&child);
+    let followed = {
+        let _ends = EndsGroup::new(&mut child, kill_grace);
+        follow(&chunks, lines, cancel, kill_grace, || look(leader))
+    };
+    let printed = followed.map_err(|error| cannot_start(error.into()))?;
+    // Reaped by now, so this only recalls how it ended.
+    let status = child.wait().map_err(cannot_start)?;
+    Ok(StreamEnd {
+        status: status.code(),
+        printed,
+    })
+}
+
+/// Hands over the lines until the process is over or cancelled, and says whether there was any output. `has_exited` must
+/// not reap the process: its group is still to be ended.
+fn follow(
+    chunks: &Receiver<Vec<u8>>,
+    mut lines: Lines<'_>,
+    cancel: &CancelToken,
+    grace: Duration,
+    has_exited: impl Fn() -> Result<bool, Errno>,
+) -> Result<bool, Errno> {
     let mut printed = false;
-    let mut left = None;
-    loop {
-        if cancel.is_cancelled() {
-            break;
-        }
+    let mut exited = false;
+    let mut closed = false;
+    while !closed && !cancel.is_cancelled() {
         match chunks.recv_timeout(LOOK) {
             Ok(chunk) => {
                 printed = true;
                 lines.push(&chunk);
             }
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => closed = true,
             // Something it started may still hold the stream open; its own end is what counts.
-            Err(RecvTimeoutError::Timeout) if left.is_some() => break,
+            Err(RecvTimeoutError::Timeout) if exited => break,
             // Looks once more after its end: its last words may still be on their way from the reading thread.
-            Err(RecvTimeoutError::Timeout) => left = child.try_wait().map_err(cannot_start)?,
+            Err(RecvTimeoutError::Timeout) => exited = has_exited()?,
         }
     }
     lines.finish();
-    let status = match left {
-        Some(status) => status,
-        None => end(&mut child, cancel, kill_grace).map_err(cannot_start)?,
-    };
-    Ok(StreamEnd {
-        status: status.code(),
-        printed,
-    })
+    // One that closed its stream gets as long to leave as one that was asked to.
+    if closed && !exited && !cancel.is_cancelled() {
+        leaves_within(grace, has_exited)?;
+    }
+    Ok(printed)
 }
 
 /// Reads the stream on a thread of its own, which ends with the stream or once nobody takes the chunks.
@@ -159,28 +191,16 @@ fn read(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
     chunks
 }
 
-/// Sees `child`, not reaped yet, to its end. One that closed its stream gets as long to leave as one that was asked to.
-fn end(child: &mut Child, cancel: &CancelToken, grace: Duration) -> std::io::Result<ExitStatus> {
-    if !cancel.is_cancelled()
-        && let Some(status) = leaves_within(child, grace)?
-    {
-        return Ok(status);
-    }
-    end_group(Pid::from_child(child), grace);
-    child.wait()
-}
-
-fn leaves_within(child: &mut Child, patience: Duration) -> std::io::Result<Option<ExitStatus>> {
+/// Waits for the process to exit, for as long as `patience`.
+fn leaves_within(
+    patience: Duration,
+    has_exited: impl Fn() -> Result<bool, Errno>,
+) -> Result<(), Errno> {
     let step = Duration::from_millis(10);
     let mut waited = Duration::ZERO;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
-        }
-        if waited >= patience {
-            return Ok(None);
-        }
+    while !has_exited()? && waited < patience {
         thread::sleep(step);
         waited += step;
     }
+    Ok(())
 }
