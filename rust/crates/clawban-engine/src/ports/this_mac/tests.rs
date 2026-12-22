@@ -254,6 +254,8 @@ fn transcripts_are_read_with_the_one_set_of_clients_and_without_the_users_keys()
     let value = Redacted::new(key.to_owned());
     let secrets = &mac.parts.secrets;
     secrets.save(SecretKey::LinearApiKey, Some(&value)).unwrap();
-    let read = rex.redactor.redact(&format!("export KEY={key}"));
-    assert!(!read.contains(key), "{read}");
+    for redactor in [&t3.redactor, &rex.redactor] {
+        let read = redactor.redact(&format!("export KEY={key}"));
+        assert!(!read.contains(key), "{read}");
+    }
 }

@@ -106,6 +106,7 @@ impl Lookups for ThisMac {
         Some(T3Transcripts {
             database: self.t3.database.clone(),
             attachments: self.t3.paths.attachments(),
+            redactor: self.parts.redactor.clone(),
         })
     }
 

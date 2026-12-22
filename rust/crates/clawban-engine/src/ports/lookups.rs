@@ -12,6 +12,7 @@ use clawban_integrations::http::images::{Image, ImageError};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
 use clawban_integrations::rex::import::Pane;
+use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::transcript::TranscriptSources;
 use clawban_integrations::t3::cli::ThreadListing;
 use clawban_integrations::t3::db::threads::ThreadModelState;
@@ -83,4 +84,6 @@ pub struct T3Transcripts {
     pub database: Arc<Database>,
     /// The folder of the pictures and files in messages.
     pub attachments: PathBuf,
+    /// Knows the user's keys, to keep them out of what is shown.
+    pub redactor: Arc<Redactor>,
 }

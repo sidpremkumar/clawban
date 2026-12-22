@@ -8,12 +8,14 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 use clawban_domain::agent_runtime::RexAgentRef;
+use clawban_domain::chat::transcript::{Item, ItemKind};
 use clawban_domain::ids::{CanvasId, ThreadId, TranscriptItemId};
 use clawban_domain::inbox::review::LatestRun;
 use clawban_engine::ports::{Lookups, T3Transcripts};
 use clawban_integrations::process::SystemRunner;
+use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::Telemetry;
-use clawban_integrations::rex::transcript::{self as rex, Update};
+use clawban_integrations::rex::transcript::{self as rex, TranscriptSources, Update};
 use clawban_integrations::t3::db::Reading;
 use clawban_integrations::t3::db::queue::Queue;
 use clawban_integrations::t3::db::threads::ThreadModelState;
@@ -104,13 +106,7 @@ impl Library for Arc<dyn Lookups> {
         Some(match &key.rex {
             Some((agent, workspace)) => {
                 let sources = self.rex_transcripts()?;
-                Box::new(InRex {
-                    telemetry: sources.telemetry.clone(),
-                    agent: agent.clone(),
-                    reader: rex::TranscriptReader::new(agent.clone(), workspace.clone(), sources),
-                    read: 0,
-                    run: None,
-                })
+                Box::new(InRex::new(sources, agent.clone(), workspace.clone()))
             }
             None => Box::new(InT3::new(self.t3_transcripts()?, key.thread.clone())),
         })
@@ -150,7 +146,8 @@ impl InT3 {
         is_new.then_some(read)
     }
 
-    fn line(item: &ThreadItem) -> Line {
+    /// `item` as the chat shows it.
+    fn line(&self, item: &ThreadItem) -> Line {
         let ask = item.request.as_ref().map(|request| Ask {
             kind: request.kind,
             form: match &request.form {
@@ -161,10 +158,28 @@ impl InT3 {
         });
         Line {
             ordinal: item.ordinal,
-            item: item.item.clone(),
+            item: masked(&item.item, &self.from.redactor),
             ask,
         }
     }
+}
+
+/// `item` without the user's keys. Files and pages keep their names, which lead to them.
+fn masked(item: &Item, redactor: &Redactor) -> Item {
+    let mut item = item.clone();
+    let clean = |text: &mut String| *text = redactor.redact(text);
+    match &mut item.kind {
+        ItemKind::Message { text, .. }
+        | ItemKind::Notice { text, .. }
+        | ItemKind::Reasoning(text)
+        | ItemKind::Request(text) => clean(text),
+        ItemKind::Tool(tool) => {
+            clean(&mut tool.summary);
+            tool.input.iter_mut().for_each(clean);
+            tool.output.iter_mut().for_each(clean);
+        }
+    }
+    item
 }
 
 impl Transcript for InT3 {
@@ -172,6 +187,7 @@ impl Transcript for InT3 {
         let T3Transcripts {
             database,
             attachments,
+            redactor,
         } = &self.from;
         // The items last: the reader has moved past them then, so nothing after it may fail.
         let model = database.model_selection(&self.thread);
@@ -190,9 +206,12 @@ impl Transcript for InT3 {
             }
             Reading::Unchanged => Vec::new(),
             Reading::Changed(batch) => {
-                let lines = batch.items.iter().map(Self::line).collect();
+                let lines = batch.items.iter().map(|item| self.line(item)).collect();
                 t3::merge(&mut self.items, batch.items);
-                self.facts.run = run_state(batch.latest_run, &self.items);
+                self.facts.run = match run_state(batch.latest_run, &self.items) {
+                    RunState::Failed(Some(why)) => RunState::Failed(Some(redactor.redact(&why))),
+                    run => run,
+                };
                 self.facts.request = pending_request(&self.items).cloned();
                 self.facts.canvases = inline_canvases(&self.items);
                 lines
@@ -224,6 +243,18 @@ struct InRex {
     /// How many items were read so far.
     read: i64,
     run: Option<RunState>,
+}
+
+impl InRex {
+    fn new(sources: TranscriptSources, agent: RexAgentRef, workspace: PathBuf) -> Self {
+        Self {
+            telemetry: sources.telemetry.clone(),
+            agent: agent.clone(),
+            reader: rex::TranscriptReader::new(agent, workspace, sources),
+            read: 0,
+            run: None,
+        }
+    }
 }
 
 impl Transcript for InRex {
@@ -348,7 +379,9 @@ fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&
 mod tests {
     use std::sync::Mutex;
 
+    use clawban_domain::agent_runtime::{RexCli, WorktreeKind};
     use clawban_domain::time::{Clock, SystemClock};
+    use clawban_integrations::rex::RexClient;
     use clawban_integrations::t3::db::Database;
     use clawban_integrations::t3::db::sample::{Layout, SampleHome};
 
@@ -391,6 +424,7 @@ mod tests {
         let from = T3Transcripts {
             database: Arc::new(database),
             attachments: folder.path().to_owned(),
+            redactor: Arc::default(),
         };
         let mut chat = InT3::new(from, ThreadId::new("t"));
         assert!(matches!(chat.read(), Some(Read::Failed(why)) if why.contains("no database")));
@@ -414,6 +448,7 @@ mod tests {
         let from = |file| T3Transcripts {
             database: Arc::new(Database::new(file, Arc::new(SystemClock))),
             attachments: sample.paths().attachments(),
+            redactor: Arc::default(),
         };
         let mut chat = InT3::new(from(broken), ThreadId::new("thread-maps"));
         assert!(matches!(chat.read(), Some(Read::Failed(_))));
@@ -422,6 +457,88 @@ mod tests {
             panic!("it can be read again");
         };
         assert!(matches!(&batch.lines, Lines::Merge(lines) if !lines.is_empty()));
+    }
+
+    /// Everything a first read shows.
+    fn shown(chat: &mut dyn Transcript) -> String {
+        match chat.read() {
+            Some(Read::Changed(batch)) => format!("{:?}", batch.lines),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_registered_token_in_a_t3_thread_is_shown_masked() {
+        let sample = SampleHome::build(Layout::Current).unwrap();
+        let read = |redactor: Redactor| {
+            let database = Database::new(sample.database(), Arc::new(SystemClock));
+            let from = T3Transcripts {
+                database: Arc::new(database),
+                attachments: sample.paths().attachments(),
+                redactor: Arc::new(redactor),
+            };
+            shown(&mut InT3::new(from, ThreadId::new("thread-maps")))
+        };
+        // It is in what a command was given.
+        let token = "TileSource";
+        assert!(read(Redactor::default()).contains(token));
+        let knows = Redactor::default();
+        knows.register(token);
+        let masked = read(knows);
+        assert!(!masked.contains(token), "{masked}");
+        assert!(masked.contains("rg -l [REDACTED] src"), "{masked}");
+    }
+
+    #[test]
+    fn a_registered_token_in_a_rex_pane_is_shown_masked() {
+        const AGENT: &str = "cb_11111111111111111111111111111111";
+        const BLOCK: &str = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0b42";
+        let folder = tempfile::tempdir().unwrap();
+        let workspace = folder.path().join("site");
+        std::fs::create_dir(&workspace).unwrap();
+        let projects = folder.path().join("projects");
+        let own = projects.join(rex::project_folder_name(&workspace));
+        std::fs::create_dir_all(&own).unwrap();
+        let file = own.join("session.jsonl");
+        let token = "sample-token-1234";
+        let said = format!(
+            r#"{{"uuid":"1","type":"assistant","message":{{"role":"assistant","content":"KEY={token}"}}}}"#
+        );
+        std::fs::write(&file, said + "\n").unwrap();
+
+        let agent = RexAgentRef {
+            agent_id: AGENT.into(),
+            session_id: "session:1".into(),
+            window_id: "window:1".into(),
+            block_id: BLOCK.into(),
+            cli: RexCli::Claude,
+            model: None,
+            worktree_kind: WorktreeKind::None,
+            pane_count: None,
+        };
+        let redactor = Arc::new(Redactor::default());
+        redactor.register(token);
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let states = Telemetry::states_dir_in(folder.path());
+        std::fs::create_dir_all(&states).unwrap();
+        let telemetry = Telemetry::new(states, redactor.clone(), clock.clone());
+        let state = format!(
+            r#"{{"agent_id":"{AGENT}","block_id":"{BLOCK}","state":"running","transcript_path":"{}"}}"#,
+            file.display()
+        );
+        let at = telemetry.file_of(&agent.agent_id, &agent.block_id);
+        std::fs::write(at, state).unwrap();
+        let runner = Arc::new(SystemRunner::new());
+        let sources = TranscriptSources {
+            projects,
+            client: RexClient::new(runner, folder.path(), || {}),
+            telemetry: Arc::new(telemetry),
+            redactor,
+            clock,
+        };
+        let masked = shown(&mut InRex::new(sources, agent, workspace));
+        assert!(masked.contains("KEY=[REDACTED]"), "{masked}");
+        assert!(!masked.contains(token), "{masked}");
     }
 
     #[test]
