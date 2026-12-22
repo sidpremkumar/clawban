@@ -1,16 +1,20 @@
 //! Starting one process and seeing it to its end: both streams are read as they fill, and a process that runs too long
-//! or prints too much is ended with SIGTERM, then SIGKILL.
+//! or prints too much is ended with SIGTERM, then SIGKILL, together with everything it started.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
+use rustix::io::Errno;
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
+};
 
 use super::{Invocation, Output, ProcessError};
 
@@ -26,7 +30,8 @@ enum Stop {
     TooLarge,
 }
 
-/// `program`, which has to be a path [`super::tool`] approved, ready to start.
+/// `program`, which has to be a path [`super::tool`] approved, ready to start. It leads a process group of its own, for
+/// [`end_group`].
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place that starts processes"
@@ -47,7 +52,8 @@ pub(super) fn command(
             None => Stdio::null(),
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .process_group(0);
     if let Some(folder) = &invocation.folder {
         command.current_dir(folder);
     }
@@ -60,6 +66,23 @@ pub(super) fn run(
     invocation: &Invocation,
     env: &[(&'static str, OsString)],
     kill_grace: Duration,
+) -> Result<Output, ProcessError> {
+    run_waiting(program, invocation, env, kill_grace, wait_for_exit)
+}
+
+/// Blocks until `pid` has exited. Leaves it to be reaped, so its id can't be reused while it may still be signalled.
+pub(super) fn wait_for_exit(pid: Pid) -> Result<(), Errno> {
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+    waitid(WaitId::Pid(pid), options).map(|_| ())
+}
+
+/// [`run`], told by `wait` when the process has exited.
+pub(super) fn run_waiting(
+    program: &Path,
+    invocation: &Invocation,
+    env: &[(&'static str, OsString)],
+    kill_grace: Duration,
+    wait: impl Fn(Pid) -> Result<(), Errno> + Send + 'static,
 ) -> Result<Output, ProcessError> {
     let tool = invocation.tool;
     let cannot_start = |error: std::io::Error| ProcessError::Start {
@@ -80,21 +103,25 @@ pub(super) fn run(
         thread::spawn(move || pipe.write_all(&bytes).is_ok());
     }
     let pid = Pid::from_child(&child);
+    // `stop` itself stays here: were every sender gone after a failed wait, the timeout would be cut short.
+    let exited = stop.clone();
     thread::spawn(move || {
-        // Leaves the child to be reaped below, so its pid can't be reused while it may still be signalled.
-        let _ = waitid(
-            WaitId::Pid(pid),
-            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-        );
-        let _ = stop.send(Stop::Exited);
+        loop {
+            match wait(pid) {
+                Ok(()) => {
+                    let _ = exited.send(Stop::Exited);
+                    return;
+                }
+                Err(Errno::INTR) => {}
+                // Whether it exited is unknown, so the timeout decides.
+                Err(_) => return,
+            }
+        }
     });
 
     let first = stopped.recv_timeout(invocation.timeout);
     if first != Ok(Stop::Exited) {
-        let _ = kill_process(pid, Signal::TERM);
-        if !exits_within(&stopped, kill_grace) {
-            let _ = kill_process(pid, Signal::KILL);
-        }
+        end_group(pid, kill_grace);
     }
     let status = child.wait().map_err(cannot_start)?;
     let drain = match first {
@@ -120,14 +147,18 @@ pub(super) fn run(
     Ok(output)
 }
 
-fn exits_within(stopped: &Receiver<Stop>, patience: Duration) -> bool {
-    loop {
-        match stopped.recv_timeout(patience) {
-            Ok(Stop::Exited) => return true,
-            Ok(Stop::TooLarge) => {}
-            Err(_) => return false,
-        }
+/// Ends the process group `leader` leads: SIGTERM, then SIGKILL to whatever is left of it after `grace`. `leader` must not
+/// have been reaped yet, so the id is still its own.
+pub(super) fn end_group(leader: Pid, grace: Duration) {
+    let step = Duration::from_millis(10);
+    let mut waited = Duration::ZERO;
+    let _ = kill_process_group(leader, Signal::TERM);
+    // Fails once nothing in the group is running; on macOS an exited process that isn't reaped doesn't count.
+    while waited < grace && test_kill_process_group(leader).is_ok() {
+        thread::sleep(step);
+        waited += step;
     }
+    let _ = kill_process_group(leader, Signal::KILL);
 }
 
 type Collected = Arc<Mutex<Vec<u8>>>;

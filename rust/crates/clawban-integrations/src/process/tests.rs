@@ -1,9 +1,14 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 use tempfile::TempDir;
 
+use super::spawn::{run_waiting, wait_for_exit};
 use super::system::with_tool_folders;
 use super::tool::{find, validated};
 use super::version::{VersionError, parse_clove, parse_rex};
@@ -196,16 +201,105 @@ fn a_process_that_ignores_sigterm_is_killed() {
         runner.run(&run),
         Err(ProcessError::TimedOut { .. })
     ));
-    let pid = fs::read_to_string(pid_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let pid = rustix::process::Pid::from_raw(pid).unwrap();
-    assert!(
-        rustix::process::test_kill_process(pid).is_err(),
-        "it is gone and reaped"
+    assert!(is_gone(&pid_file), "it is gone and reaped");
+}
+
+/// Whether the process whose id is in this file is gone. One that isn't our child is reaped by launchd, soon after.
+fn is_gone(pid_file: &Path) -> bool {
+    let pid = fs::read_to_string(pid_file).unwrap();
+    let pid = Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+    (0..200).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        test_kill_process(pid).is_err()
+    })
+}
+
+/// Shell text that starts a process which ignores SIGTERM, then writes its id and the shell's own to files in `$HOME`.
+const WITH_A_STUBBORN_CHILD: &str = "cd \"$HOME\"
+(trap '' TERM; while :; do sleep 0.05; done) &
+echo $! > child; echo $$ > parent";
+
+/// [`runner_with`], whose script has that home as `$HOME`.
+fn runner_at_home(body: &str) -> (SystemRunner, TempDir) {
+    let (mut runner, home) = runner_with(body);
+    runner.env = vec![
+        ("HOME", home.path().into()),
+        ("PATH", "/bin:/usr/bin".into()),
+    ];
+    (runner, home)
+}
+
+#[test]
+fn a_timeout_ends_everything_the_process_started() {
+    let (runner, home) =
+        runner_at_home(&format!("{WITH_A_STUBBORN_CHILD}; echo up; exec sleep 600"));
+    let Err(ProcessError::TimedOut { partial, .. }) =
+        runner.run(&rex().timeout(Duration::from_secs(2)))
+    else {
+        panic!("it was ended");
+    };
+    assert_eq!(partial.stdout_text(), "up\n");
+    assert!(is_gone(&home.path().join("parent")));
+    assert!(is_gone(&home.path().join("child")));
+}
+
+#[test]
+fn what_the_process_started_gets_the_grace_too() {
+    let (mut runner, home) = runner_at_home(
+        "cd \"$HOME\"
+(trap 'sleep 0.3; echo > tidied; exit' TERM; echo > ready; while :; do sleep 0.05; done) &
+exec sleep 600",
     );
+    runner.kill_grace = Duration::from_secs(20);
+    let result = runner.run(&rex().timeout(Duration::from_secs(2)));
+    assert!(matches!(result, Err(ProcessError::TimedOut { .. })));
+    assert!(home.path().join("ready").exists());
+    assert!(
+        home.path().join("tidied").exists(),
+        "SIGTERM ended the parent at once, and the child still got to finish"
+    );
+}
+
+/// Runs the runner's `rex` with `wait` in place of the real wait.
+fn run_with_wait(
+    runner: &SystemRunner,
+    timeout: Duration,
+    wait: impl Fn(Pid) -> Result<(), Errno> + Send + 'static,
+) -> Result<Output, ProcessError> {
+    let program = runner.locate(Tool::Rex).unwrap();
+    let run = rex().timeout(timeout);
+    run_waiting(&program, &run, &runner.env, runner.kill_grace, wait)
+}
+
+#[test]
+fn a_failed_wait_ends_in_a_timeout() {
+    // It closes its streams, so only the timeout is left to wait for.
+    let (runner, home) = runner_at_home(
+        "echo $$ > \"$HOME/pid\"; exec >&- 2>&-; sleep 0.5; echo > \"$HOME/late\"; exec sleep 600",
+    );
+    let result = run_with_wait(&runner, Duration::from_secs(3), |_| Err(Errno::CHILD));
+    assert!(matches!(result, Err(ProcessError::TimedOut { .. })));
+    assert!(is_gone(&home.path().join("pid")));
+    assert!(home.path().join("late").exists(), "it had its full time");
+}
+
+#[test]
+fn an_interrupted_wait_is_made_again() {
+    let (runner, _home) = runner_with("echo done; exit 3");
+    let waits = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&waits);
+    let result = run_with_wait(&runner, Duration::from_secs(20), move |pid| {
+        if count.fetch_add(1, Ordering::Relaxed) < 2 {
+            return Err(Errno::INTR);
+        }
+        wait_for_exit(pid)
+    });
+    let output = result.unwrap();
+    assert_eq!(
+        (output.status, output.stdout_text()),
+        (Some(3), "done\n".into())
+    );
+    assert_eq!(waits.load(Ordering::Relaxed), 3);
 }
 
 #[test]
@@ -272,7 +366,7 @@ fn lines_arrive_whole_and_the_long_ones_are_dropped() {
         "printf 'on'; printf 'e\\n\\ntwo\\n12345678901\\n1234567890\\nunfinished'; exit 3",
     );
     let (end, lines) = stream(&runner, &CancelToken::default());
-    assert_eq!(lines, ["one", "two", "1234567890"]);
+    assert_eq!(lines, ["one", "two", "1234567890", "unfinished"]);
     let expected = StreamEnd {
         status: Some(3),
         printed: true,
@@ -291,29 +385,55 @@ fn lines_arrive_whole_and_the_long_ones_are_dropped() {
 }
 
 #[test]
-fn cancelling_a_stream_ends_the_process() {
-    // It ignores SIGTERM, so only SIGKILL ends it.
-    let (runner, home) = runner_with(
-        "trap '' TERM; echo $$ > \"$HOME/pid\"; echo last; while :; do sleep 0.05; done",
-    );
-    let runner = SystemRunner {
-        env: vec![
-            ("HOME", home.path().into()),
-            ("PATH", "/bin:/usr/bin".into()),
-        ],
-        ..runner
-    };
+fn a_last_line_without_a_newline_is_handed_over() {
+    // The end of the stream, and the end of a process whose child still holds the stream.
+    for body in ["printf 'one\\nend'", "sleep 30 & printf 'one\\nend'"] {
+        let (runner, _home) = runner_with(body);
+        let (end, lines) = stream(&runner, &CancelToken::default());
+        assert_eq!(end.unwrap().status, Some(0), "{body}");
+        assert_eq!(lines, ["one", "end"], "{body}");
+    }
+
+    // Cancelled while the process runs on.
+    let (runner, _home) = runner_with("printf 'last\\nend'; exec sleep 600");
+    let (end, lines) = stream(&runner, &CancelToken::default());
+    assert_eq!(end.unwrap().status, None);
+    assert_eq!(lines, ["last", "end"]);
+}
+
+#[test]
+fn a_last_line_that_is_too_long_is_dropped() {
+    let (runner, _home) = runner_with("printf 'one\\n12345678901'");
+    let (_, lines) = stream(&runner, &CancelToken::default());
+    assert_eq!(lines, ["one"]);
+}
+
+#[test]
+fn cancelling_a_stream_ends_everything_the_process_started() {
+    let (runner, home) = runner_at_home(&format!(
+        "{WITH_A_STUBBORN_CHILD}; echo last; exec sleep 600"
+    ));
     let (end, lines) = stream(&runner, &CancelToken::default());
     assert_eq!(
         (end.unwrap().status, lines),
         (None, vec!["last".to_owned()])
     );
-    let pid = fs::read_to_string(home.path().join("pid")).unwrap();
-    let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
-    assert!(
-        rustix::process::test_kill_process(pid).is_err(),
-        "it is gone"
+    assert!(is_gone(&home.path().join("parent")));
+    assert!(is_gone(&home.path().join("child")));
+}
+
+#[test]
+fn cancelling_a_stream_ends_the_process() {
+    // It ignores SIGTERM, so only SIGKILL ends it.
+    let (runner, home) = runner_at_home(
+        "trap '' TERM; echo $$ > \"$HOME/pid\"; echo last; while :; do sleep 0.05; done",
     );
+    let (end, lines) = stream(&runner, &CancelToken::default());
+    assert_eq!(
+        (end.unwrap().status, lines),
+        (None, vec!["last".to_owned()])
+    );
+    assert!(is_gone(&home.path().join("pid")), "it is gone");
 }
 
 #[test]
