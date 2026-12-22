@@ -31,11 +31,10 @@ Review / Cards switch moves between the two views. Turning it off leaves the car
 
 Everything goes through the signed-in `gh` (no token of Clawban's own): GraphQL for the queue, the PR, its checks and its
 threads, REST for the files (only REST has the patches, 100 a page, five pages) and for posting line comments and
-reviews. `Models/PRReview.swift` (data and parsing), `Services/PRReviewClient.swift` (the calls),
-`Services/PRReviewModel.swift` (live state), `Services/PRDiff.swift` (patch rows and the file tree),
-`Services/PRBody.swift` (description blocks) and `Views/PR*.swift`. A board is a review board when `Board.review` is set.
+reviews. In `rust/`: `crates/clawban-domain/src/pr/` (the data), `crates/clawban-integrations/src/github/` (the calls) and
+`apps/mac/src/screens/pr_review/`.
 
-Try it without touching real data: `open Clawban.app --args -demo -demo-review` (needs `gh` signed in).
+Try it without touching real data: `cd rust && cargo run -p clawban-mac -- --demo`, then the Screens menu. It shows made-up pull requests.
 
 ## Not yet
 

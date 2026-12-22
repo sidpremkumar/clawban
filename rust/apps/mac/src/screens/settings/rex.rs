@@ -194,7 +194,7 @@ fn readiness(shown: &Shown<'_>) -> Vec<El> {
         .map(|(cli, status)| hook(shown, *cli, status));
     let refused = rex.hook_refused.as_ref();
     let words = "Installs signed clawban-rex-hook entries for waiting/completion telemetry. Preserves existing hooks and \
-                 writes a .clawban.bak backup.";
+                 writes a .clawban-rune.bak backup.";
     rows.push(
         col()
             .w_full()

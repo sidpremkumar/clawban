@@ -1,8 +1,9 @@
 #!/bin/bash
-# Films the Getting Started tour from the app's own view: an mp4, a GIF and a still per scene, in a temporary folder.
-# The video in the README stays the Swift app's until the cutover, so this never writes to docs/.
+# Films the Getting Started tour from the app's own view: the README's video and GIF, and a still per scene. Run it after
+# changing the tour, look at the result, and commit it.
 #
-#   scripts/render-tour-video.sh [FOLDER]    films into FOLDER, or a new temporary folder
+#   scripts/render-tour-video.sh             films into docs/: getting-started.mp4, getting-started.gif and tour/
+#   scripts/render-tour-video.sh FOLDER      films into FOLDER instead
 #   scripts/render-tour-video.sh --plan      only says how many frames each step gets
 #
 # The app draws the frames by itself, on a clock that only counts frames, with the demo's boards and no window. Needs
@@ -24,9 +25,10 @@ if [ "${1:-}" = "--plan" ]; then
 fi
 
 command -v ffmpeg >/dev/null || { echo "ffmpeg isn't installed: brew install ffmpeg" >&2; exit 1; }
-if [ -n "${1:-}" ]; then mkdir -p "$1"; OUT=$(cd "$1" && pwd -P); else OUT=$(mktemp -d "${TMPDIR:-/tmp}/clawban-tour.XXXXXX"); fi
+OUT=${1:-$(dirname "$0")/../../docs}
+mkdir -p "$OUT/tour"
+OUT=$(cd "$OUT" && pwd -P)
 cd "$(dirname "$0")/.."
-case "$OUT/" in "$(cd .. && pwd -P)"/docs/*) echo "docs/ keeps its video until the cutover" >&2; exit 1 ;; esac
 
 BIN="${CLAWBAN_BIN:-}"
 if [ -z "$BIN" ]; then
@@ -76,11 +78,11 @@ ffmpeg -y -loglevel error "${inputs[@]}" -filter_complex "${filter}${last}format
 # The picture alone (the top 284 points), and a GIF for pages that don't play video. Side by side.
 jobs=()
 for still in "${STILLS[@]}"; do
-  ffmpeg -y -loglevel error -i "$WORK/$still/still.png" -vf "crop=1200:568:0:0" "$OUT/$still.png" & jobs+=($!)
+  ffmpeg -y -loglevel error -i "$WORK/$still/still.png" -vf "crop=1200:568:0:0" "$OUT/tour/$still.png" & jobs+=($!)
 done
 ffmpeg -y -loglevel error -i "$OUT/getting-started.mp4" -loop 0 -vf "fps=15,scale=600:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" \
   "$OUT/getting-started.gif" & jobs+=($!)
 for job in "${jobs[@]}"; do wait "$job"; done
 
 echo "$total frames of ${#SECONDS_EACH[@]} steps in $OUT"
-ls -lh "$OUT"
+ls -lh "$OUT"/getting-started.* "$OUT/tour"
