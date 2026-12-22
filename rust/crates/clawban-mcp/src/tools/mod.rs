@@ -43,6 +43,7 @@ use serde_json::{Map, Value};
 use crate::auth::{self, NoRandomness};
 use crate::authz::{Denied, Guard};
 use crate::fencing;
+use crate::profile::Kind;
 use crate::wiring::Wiring;
 use lookup::LookupError;
 use refusal::Refusal;
@@ -85,6 +86,7 @@ pub(crate) enum ToolError {
 pub(crate) struct Ask<'a> {
     pub engine: &'a Engine,
     pub wiring: &'a Wiring,
+    pub build: Kind,
     /// The boards when the call came in.
     pub view: Arc<View>,
     pub guard: Guard<'a>,

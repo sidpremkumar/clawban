@@ -30,6 +30,6 @@ pub use wiring::Wiring;
 /// Starts serving the tools on the engine's boards. Dropping the server stops it.
 pub fn serve(engine: &Engine, profile: McpProfile, wiring: Wiring) -> Result<Server, ServeError> {
     let clock = engine.ports().clock.clone();
-    let router = registry::Router::new(engine.clone(), wiring);
+    let router = registry::Router::new(engine.clone(), wiring, profile.kind());
     Server::start(router, profile, server::Limits::default(), clock)
 }

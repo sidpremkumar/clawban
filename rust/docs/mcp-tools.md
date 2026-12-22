@@ -114,6 +114,8 @@ refused.
 
 `clawban_canvas_png` writes to `path`, which has to be a whole path that ends in `.png`, or else to a new file in the
 data folder's `renders`. The picture is there whatever comes of putting it on a pull request.
+A dev build writes it only outside the shipped app's folder, whether the path leads there by itself or through a link,
+and takes no path with `..` in it.
 
 Grafana is read, never written. Publishing a canvas tries each of its queries once, over the last 15 minutes, and the
 answer warns of those that fail or find nothing.
@@ -159,6 +161,7 @@ What differs between a dev build and the shipped app is in one value, `McpProfil
 | --- | --- | --- |
 | Port | 47822, or any free one but 47821 | 47821, or any free one |
 | Folder | the dev build's; the shipped app's is refused | the shipped app's |
+| A canvas's picture | anywhere but the shipped app's folder | anywhere |
 | `mcp.json` after quitting | removed | left without port and token, marked `"profile": "release"` |
 | The bridge may launch the app | no | yes, from the last stage on |
 
