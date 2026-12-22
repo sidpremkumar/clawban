@@ -242,8 +242,6 @@ impl AppState {
     }
 
     /// ⌘-click with a chat open names the card in it. `false` when there is no chat to name it in.
-    ///
-    /// GAP (S19): the captain's composer takes the mention itself. Until it is there, this opens the composer.
     fn mention(&mut self, card: CardId, tx: &mut Tx) -> bool {
         let Some(board) = self.selected else {
             return false;
@@ -254,8 +252,7 @@ impl AppState {
             return false;
         }
         self.card = None;
-        let edit = PanelEdit::ComposerForMention;
-        self.apply(UiCommand::Panel { board, edit }, tx);
+        self.mention_card(card, tx);
         true
     }
 

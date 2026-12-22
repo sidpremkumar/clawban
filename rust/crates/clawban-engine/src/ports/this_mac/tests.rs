@@ -2,6 +2,8 @@
 
 use clawban_domain::agent_runtime::RexCli;
 use clawban_domain::ids::BoardId;
+use clawban_integrations::github::labels::{LabelError, LabelSource};
+use clawban_integrations::http::images::ImageError;
 use clawban_integrations::http::{HttpError, Request, Response};
 use clawban_integrations::rex::audit::Entry;
 use clawban_integrations::rex::runtime::{PaneRole, PaneTokens, TokenOwner};
@@ -14,9 +16,11 @@ use tempfile::TempDir;
 use super::*;
 use crate::command::SettingsCommand;
 use crate::outbound::fakes::FakeApp;
-use crate::ports::Ports;
 use crate::ports::fakes::{FakeSecrets, Fakes};
-use crate::testing::T0;
+use crate::ports::{Lookups, PictureError, Ports};
+use crate::services::tests::World;
+use crate::services::{self, Config, Services};
+use crate::testing::{Rig, T0};
 use crate::tokens::Bearer;
 
 /// One launch of the app on the data in `dir`.
@@ -181,4 +185,58 @@ fn linear_is_asked_with_the_sign_in_before_the_key_and_with_a_new_secret_at_once
     assert_eq!(asked(), "Bearer signed-in");
     secrets.save(SecretKey::LinearOAuthTokens, None).unwrap();
     assert_eq!(asked(), "key-2");
+}
+
+/// Has `mac` serve an app that is live, on fakes, for as long as the services are kept.
+fn go_live(mac: &ThisMac) -> (Rig, Services) {
+    let rig = Rig::with_outside(Arc::new(World::default()));
+    let services = services::start(&rig.engine, Config { live: true }).unwrap();
+    mac.serves(&rig.engine);
+    (rig, services)
+}
+
+#[test]
+fn linear_can_be_read_once_there_is_a_key_live_or_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac: Arc<ThisMac> = launch(&dir, 1).mac;
+    let lookups: &dyn Lookups = &*mac;
+    assert!(lookups.linear().is_none(), "not connected");
+    let key = Redacted::new("sample-key".to_owned());
+    let secrets = &mac.parts.secrets;
+    secrets.save(SecretKey::LinearApiKey, Some(&key)).unwrap();
+    assert!(!mac.is_live());
+    assert!(lookups.linear().is_some());
+}
+
+#[test]
+fn labels_of_a_folder_that_is_gone_are_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac: Arc<dyn Lookups> = launch(&dir, 1).mac;
+    let gone = dir.path().join("gone");
+    let labels = mac.labels(&LabelSource::Folder(gone.clone()), false);
+    assert_eq!(labels, Err(LabelError::NoFolder(gone)));
+}
+
+#[test]
+fn a_picture_is_only_asked_for_by_a_live_app_and_never_on_this_machine_or_its_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    let addresses = [
+        "https://127.0.0.1/icon.png",
+        "https://169.254.169.254/latest",
+        "https://[::1]/icon.png",
+        "http://example.com/icon.png",
+        "https://user:pass@example.com/icon.png",
+    ];
+    for address in addresses {
+        let refused = mac.picture(address);
+        assert!(matches!(refused, Err(PictureError::DryRun)), "{address}");
+    }
+
+    let _live = go_live(&mac);
+    for address in addresses {
+        let refused = mac.picture(address);
+        let refused = matches!(refused, Err(PictureError::Image(ImageError::Download(_))));
+        assert!(refused, "{address}");
+    }
 }

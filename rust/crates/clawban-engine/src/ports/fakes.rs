@@ -1,5 +1,8 @@
 //! Ports that touch nothing and remember what they were asked, for tests, demos and the workbench.
 
+mod linear;
+mod lookups;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
@@ -13,6 +16,9 @@ use super::{
     AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, Notification, Notifier,
     Openable, Opener, Outside, PortError, Ports, Secrets, Sound, SoundPlayer,
 };
+
+pub use linear::SampleLinear;
+pub use lookups::FakeLookups;
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
@@ -233,6 +239,7 @@ pub struct Fakes {
     pub canvases: Arc<FakeCanvasRenderer>,
     pub clis: Arc<FakeClis>,
     pub outside: Option<Arc<dyn Outside>>,
+    pub lookups: Arc<FakeLookups>,
 }
 
 impl Fakes {
@@ -247,6 +254,7 @@ impl Fakes {
             canvases: Arc::default(),
             clis: Arc::default(),
             outside: None,
+            lookups: Arc::new(FakeLookups::sample()),
         }
     }
 
@@ -264,6 +272,7 @@ impl Fakes {
             clis: self.clis.clone(),
             tokens: None,
             outside: self.outside.clone(),
+            lookups: self.lookups.clone(),
         }
     }
 }

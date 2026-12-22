@@ -104,6 +104,39 @@ pub struct ThreadModel {
     pub model: String,
 }
 
+/// The value of a model option.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(untagged)]
+pub enum OptionValue {
+    Choice(String),
+    Switch(bool),
+}
+
+impl OptionValue {
+    /// As `t3 thread start --option id=value` takes it.
+    pub fn cli_value(&self) -> &str {
+        match self {
+            Self::Choice(id) => id,
+            Self::Switch(true) => "true",
+            Self::Switch(false) => "false",
+        }
+    }
+
+    pub fn choice(&self) -> Option<&str> {
+        match self {
+            Self::Choice(id) => Some(id),
+            Self::Switch(_) => None,
+        }
+    }
+}
+
+/// An option set on a thread's model.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct OptionSelection {
+    pub id: String,
+    pub value: OptionValue,
+}
+
 /// A repo and how Rex agents work in it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
