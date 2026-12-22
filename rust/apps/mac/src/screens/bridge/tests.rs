@@ -2,11 +2,11 @@ use clawban_domain::bridge::{Item, ItemKind, resolved_selection};
 use clawban_domain::coordinator::{Captain, Minion};
 use clawban_domain::inbox::InboxItem;
 use clawban_engine::command::CoordinatorCommand;
-use clawban_engine::outbound::Act;
+use clawban_engine::outbound::{Act, Answer};
 use clawban_kit::ui::DryRunNotice;
 use rune::{Env, Key, KeyEvent, Mods, PhysicalInput};
 
-use super::act::Reply;
+use super::act::{NOT_RUNNING, Reply, Sent};
 use super::forms::{ParsedOption, field_key, main_key, parse_option};
 use super::outside;
 use super::queue::{row_key, title, what};
@@ -16,7 +16,7 @@ use crate::app;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::{AppState, Phase};
-use crate::startup::Place;
+use crate::startup::{Place, PortsFor};
 use crate::testing::{Rig, app_at};
 
 pub const NONE: Mods = Mods {
@@ -543,4 +543,38 @@ fn a_typed_reply_is_kept_while_its_item_is_open_and_forgotten_once_it_is_not() {
         app.settle_bridge();
     });
     assert_eq!(typed(&rig), None);
+}
+
+/// What comes of sending the captain a message once the services were stopped.
+fn sent_after_the_stop(place: impl FnOnce(&mut Place)) -> Sent<()> {
+    let mut rig = outside::rig();
+    let Phase::Ready(session) = &mut rig.rt.state.phase else {
+        panic!("no boards");
+    };
+    session.stop();
+    place(&mut rig.rt.state.place);
+    let (heard, came) = std::sync::mpsc::channel();
+    rig.update(|app, tx| {
+        assert!(!app.is_live());
+        app.reach_outside(
+            |_| -> Result<Answer<()>, String> { panic!("there is no one to ask") },
+            move |_, came, _| heard.send(came).unwrap(),
+            tx,
+        );
+    });
+    came.try_recv().unwrap()
+}
+
+#[test]
+fn a_stopped_app_says_that_nothing_was_sent() {
+    let came = sent_after_the_stop(|place| {
+        place.ports = PortsFor::ThisMac;
+        place.live = true;
+    });
+    assert_eq!(came, Sent::Failed(NOT_RUNNING.to_owned()));
+}
+
+#[test]
+fn the_demo_has_no_one_to_stop() {
+    assert_eq!(sent_after_the_stop(|_| {}), Sent::DryRun);
 }

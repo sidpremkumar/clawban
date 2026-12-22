@@ -289,7 +289,7 @@ fn said(kind: &ItemKind) -> String {
 }
 
 /// What the services know about `on`. Reads the threads' latest runs, so it blocks.
-fn known(desk: &Desk, on: BoardContext<'_>, now: Timestamp) -> Known {
+fn known(desk: &Desk, on: BoardContext<'_>, is_live: bool, now: Timestamp) -> Known {
     let health = desk.monitor.health();
     let reached = |reach: &Reach| match reach {
         Reach::NotAsked => None,
@@ -311,7 +311,7 @@ fn known(desk: &Desk, on: BoardContext<'_>, now: Timestamp) -> Known {
     Known {
         t3_reachable: reached(&health.t3),
         rex_reachable: reached(&health.rex),
-        can_message: Some(desk.tools.out.is_live()),
+        can_message: Some(is_live),
         captain_run: run(on.board.captain.as_ref().map(|captain| &captain.thread)),
         minion_run: run(on.board.minion.as_ref().map(|minion| &minion.thread)),
         dead_letters,
@@ -328,12 +328,15 @@ impl AppState {
         let (board, seen) = (subject.board, self.seen());
         let chat = self.chats().and_then(|chats| chats.get(subject.thread()));
         let items = chat.map_or_else(Vec::new, |chat| chat.thread.items().to_vec());
+        let is_live = self.is_live();
         let write = move || {
             let view = engine.view();
             let board = view.board(board)?;
             let facts = view.facts(board, seen);
             let on = board.with(&facts);
-            let known = engine.services().map(|desk| known(&desk, on, seen.now));
+            let known = engine
+                .services()
+                .map(|desk| known(&desk, on, is_live, seen.now));
             Some(report(on, &items, &known.unwrap_or_default(), seen.now))
         };
         let copy = |app: &mut Self, text: Option<String>, tx: &mut Tx| {

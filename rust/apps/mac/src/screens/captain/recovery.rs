@@ -7,6 +7,8 @@ pub enum Role {
     Minion,
     MissionMate,
     Agent,
+    PrChat,
+    ReviewBuddy,
 }
 
 impl Role {
@@ -17,6 +19,8 @@ impl Role {
             Self::Minion => "minion",
             Self::MissionMate => "mission mate",
             Self::Agent => "agent",
+            Self::PrChat => "PR chat",
+            Self::ReviewBuddy => "review buddy",
         }
     }
 
@@ -30,6 +34,10 @@ impl Role {
             (Self::MissionMate, false) => "Start New Mate",
             (Self::Agent, true) => "New Agent & Send",
             (Self::Agent, false) => "Start New Agent",
+            (Self::PrChat, true) => "New Chat & Send",
+            (Self::PrChat, false) => "Start New Chat",
+            (Self::ReviewBuddy, true) => "New Buddy & Send",
+            (Self::ReviewBuddy, false) => "New Buddy Session",
         }
     }
 
@@ -215,6 +223,14 @@ mod tests {
         assert_eq!(
             (mate.start, mate.can_switch),
             (Some("Start New Mate"), false)
+        );
+        let pr = notice(raw, Role::PrChat, true, true);
+        assert!(pr.detail.ends_with("Start a fresh PR chat to continue."));
+        assert_eq!((pr.start, pr.can_switch), (Some("New Chat & Send"), false));
+        let buddy = notice(raw, Role::ReviewBuddy, false, true);
+        assert_eq!(
+            (buddy.start, buddy.can_switch),
+            (Some("New Buddy Session"), false)
         );
 
         let model = "Couldn't change model: Unknown model slug";

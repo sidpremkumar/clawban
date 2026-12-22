@@ -39,7 +39,7 @@ pub fn view(app: &AppState, board: &Board, theme: &Theme) -> El {
     let p = &theme.p;
     let id = board.id;
     let starts = app.chats().map(|chats| &chats.starts);
-    let is_starting = starts.is_some_and(|starts| starts.is_starting(id, Who::Captain));
+    let is_starting = starts.is_some_and(|starts| starts.is_starting(id, &Who::Captain));
     let error = starts.and_then(|starts| starts.error(id)).map(|why| {
         theme
             .text(why, TypeRole::Meta, p.red_text)
