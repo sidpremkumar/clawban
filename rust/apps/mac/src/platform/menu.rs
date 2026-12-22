@@ -9,7 +9,7 @@ use rune::{MenuItem, Shortcut, Tx};
 
 use crate::screens;
 use crate::shell::command::{Command, ZoomStep};
-use crate::shell::state::{self, AppState};
+use crate::shell::state::AppState;
 
 /// One line of a menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,7 +198,7 @@ fn themes(app: &AppState) -> Vec<Entry> {
     ];
     let built_in = ThemeDefinition::built_in();
     entries.extend(built_in.iter().map(|t| theme(&t.id, &t.name)));
-    if state::has_both_appearances(chosen) {
+    if app.has_both_appearances(chosen) {
         entries.push(Entry::separator(VIEW));
         let modes = [
             (AppearanceMode::System, "System"),

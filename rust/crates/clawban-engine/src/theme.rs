@@ -8,11 +8,13 @@ use clawban_store::settings::SYNC_THEME;
 use crate::engine::Engine;
 use crate::events::Change;
 
-/// Reads the theme again when its files changed, for as long as the user has Clawban follow it.
+/// Reads the theme again when its files changed, for as long as Clawban shows it or one the user made there.
 pub struct Follower {
     engine: Engine,
     source: Option<(Paths, Mutex<Watch>)>,
     theme: Mutex<Option<Arc<T3Theme>>>,
+    /// The theme the user made in T3 Code and picked in Clawban, if they did. Kept while its file is being replaced.
+    own: Mutex<Option<String>>,
 }
 
 impl Follower {
@@ -22,6 +24,7 @@ impl Follower {
             engine,
             source: paths.map(|paths| (paths.clone(), Mutex::new(Watch::new(paths)))),
             theme: Mutex::default(),
+            own: Mutex::default(),
         }
     }
 
@@ -31,15 +34,32 @@ impl Follower {
         theme.clone()
     }
 
+    /// [`Self::refresh`], unless Clawban shows a theme of its own. The first time it reads either way, to know which
+    /// themes the user made.
+    pub fn look(&self) {
+        if self.is_shown() {
+            self.refresh();
+        }
+    }
+
+    fn is_shown(&self) -> bool {
+        let picked = &self.engine.settings().appearance.theme;
+        let Some(theme) = self.theme().filter(|_| picked != SYNC_THEME) else {
+            return true;
+        };
+        let mut own = self.own.lock().unwrap_or_else(PoisonError::into_inner);
+        if theme.custom.iter().any(|made| made.id == *picked) {
+            *own = Some(picked.clone());
+        }
+        own.as_ref() == Some(picked)
+    }
+
     /// Looks whether the files changed, and if so reads a copy of them. Says [`Change::ThemeChanged`] when the theme is
     /// another one.
-    pub fn look(&self) {
+    pub fn refresh(&self) {
         let Some((paths, watch)) = &self.source else {
             return;
         };
-        if self.engine.settings().appearance.theme != SYNC_THEME {
-            return;
-        }
         let mut watch = watch.lock().unwrap_or_else(PoisonError::into_inner);
         if !watch.has_changed() {
             return;
@@ -62,6 +82,9 @@ mod tests {
     use crate::command::SettingsCommand;
     use crate::events::Event;
     use crate::testing::Rig;
+
+    const THEME_FILE: &str =
+        r##"{"name":"NAME","appearance":"dark","colors":{"canvas":"#140d24"}}"##;
 
     #[test]
     fn a_theme_picked_in_t3_is_announced_once_while_it_is_followed() {
@@ -100,5 +123,39 @@ mod tests {
         assert_eq!(look(), (Some("iris".to_owned()), 0));
         follow(SYNC_THEME);
         assert_eq!(look(), (Some("midnight".to_owned()), 1));
+        follow("classic");
+        pick("grove");
+        follower.refresh();
+        let read = follower.theme().and_then(|theme| theme.id.clone());
+        assert_eq!(read.as_deref(), Some("grove"), "asked to, it reads");
+    }
+
+    #[test]
+    fn a_theme_the_user_made_is_there_from_the_start_and_kept_up_to_date() {
+        let (rig, home) = (Rig::new(), tempfile::tempdir().unwrap());
+        let paths = Paths::in_home(home.path());
+        fs::create_dir_all(&paths.themes).unwrap();
+        let file = paths.themes.join("dusk.json");
+        let make = |name: &str| fs::write(&file, THEME_FILE.replace("NAME", name)).unwrap();
+        make("Dusk");
+        let mut appearance = rig.engine.settings().appearance.clone();
+        "dusk".clone_into(&mut appearance.theme);
+        rig.run(SettingsCommand::Appearance(Box::new(appearance)));
+
+        let follower = Follower::new(rig.engine.clone(), Some(paths.clone()));
+        let names = || {
+            follower.look();
+            let theme = follower.theme();
+            let custom = theme.iter().flat_map(|theme| &theme.custom);
+            custom.map(|made| made.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(), ["Dusk"]);
+        make("Late dusk");
+        assert_eq!(names(), ["Late dusk"]);
+        // An editor may take the file away before it writes the new one.
+        fs::remove_file(&file).unwrap();
+        assert_eq!(names(), Vec::<String>::new());
+        make("Dusk again");
+        assert_eq!(names(), ["Dusk again"]);
     }
 }

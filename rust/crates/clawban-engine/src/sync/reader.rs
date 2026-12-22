@@ -76,7 +76,7 @@ impl LinearReader {
     }
 
     /// What is due, with the teams' states when it is for a new board.
-    pub(super) fn due(&self, day: Day, include_overdue: bool, for_new_board: bool) -> Read<Due> {
+    pub fn due(&self, day: Day, include_overdue: bool, for_new_board: bool) -> Read<Due> {
         due_today::fetch(&*self.0, day, include_overdue, for_new_board)
     }
 }

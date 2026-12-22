@@ -472,7 +472,7 @@ pub(super) fn linear(sheet: &Sheet<'_>, layer: &mut Vec<El>) -> El {
     let team = team.build(sheet.app, theme, layer, choose_team);
     let project = project.build(sheet.app, theme, layer, choose_project);
     let mut rows = vec![
-        form::on_new("teams", load_teams).absolute(0.0, 0.0),
+        form::on_new("teams", load_teams),
         form::labelled(theme, "Team", team),
         form::labelled(theme, "Project", project),
     ];
@@ -515,8 +515,7 @@ pub(super) fn due_day(sheet: &Sheet<'_>) -> El {
     rows.extend([
         form::on_new(&format!("day-{}", draft.day.text), |app, _| {
             state(app).draft.suggest();
-        })
-        .absolute(0.0, 0.0),
+        }),
         form::labelled(theme, "Due on", day),
     ]);
     if !is_day {

@@ -47,6 +47,7 @@ pub struct Updates {
     settings: Settings,
     service: UpdaterService,
     track: Track,
+    is_automatic: bool,
     install: Option<Ticket>,
     /// Why the last install didn't happen. Cleared by the next request.
     refused: Option<String>,
@@ -68,7 +69,7 @@ impl Updates {
         let track = Track::from_beta(platform::beta_updates());
         let build = leaving_beta::build_number(&identity.build);
         let feed = settings.feed(track, may_go_back(track, build));
-        let mut config = settings.updater(identity, track);
+        let mut config = settings.updater(identity, track, platform::automatic_updates());
         if lab.install || lab.log.is_some() {
             config.auto_install_on_ready = lab.install;
             config.initial_delay = std::time::Duration::from_secs(1);
@@ -99,6 +100,7 @@ impl Updates {
             settings,
             service,
             track,
+            is_automatic: config.auto_check,
             install: None,
             refused: None,
             version: identity.version.clone(),
@@ -114,6 +116,17 @@ impl Updates {
 
     pub fn track(&self) -> Track {
         self.track
+    }
+
+    pub fn checks_by_itself(&self) -> bool {
+        self.is_automatic
+    }
+
+    /// Starts or stops looking for updates by itself. The user can always look.
+    pub fn check_by_itself(&mut self, on: bool) {
+        self.is_automatic = on;
+        platform::set_automatic_updates(on);
+        self.service.set_auto_check_enabled(on);
     }
 
     pub fn line(&self) -> String {

@@ -229,7 +229,9 @@ pub fn view(app: &AppState, theme: &Theme, panes: &Panes, board: Option<&Board>)
         .padding(16.0)
         .children(offer.then(|| turn_on(theme)))
         .child(filter(theme, panes))
-        .child(form::on_new(&panes.query.text, |app, _| start_at_the_top(app)).absolute(0.0, 0.0))
+        .child(form::on_new(&panes.query.text, |app, _| {
+            start_at_the_top(app)
+        }))
         .child(content(theme, panes, &taken, (&shown, current)))
         .children(toggle)
         .children(panes.error.as_ref().map(|why| {
@@ -322,12 +324,8 @@ fn content(
         }
         Found::Failed(why) => {
             let retry = Button::secondary("Retry").key("retry").on_press(refresh);
-            let why = match why {
-                Refused::Because(words) => words.clone(),
-                Refused::DryRun(notice) => notice.would_have.clone(),
-            };
             ErrorState::new("Rex didn't list its sessions")
-                .reason(why)
+                .reason(why.words())
                 .retry(retry)
                 .build(theme)
         }
