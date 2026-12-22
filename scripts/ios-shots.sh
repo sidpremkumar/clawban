@@ -3,7 +3,7 @@
 # Builds Debug, then for each scenario launches the app on each device and saves build/shots/<device>-<scenario>.png.
 #
 # Usage: scripts/ios-shots.sh [scenario ...]      (default: mate mission:review-gate inbox card:CLW-212)
-#   Scenarios: mate | inbox | board | mission:<ID> | card:<ID> | canvas | switcher | settings   (see Sources/ClawbanIOS/Debug/ShotHarness.swift)
+#   Scenarios: mate | inbox | board | mission:<ID> | card:<ID> | canvas | switcher | settings   (see rust/apps/ios/src/shots.rs)
 #   DEVICES="duo phone"   which simulators (default both)
 #     duo    iPhone Duo (its own runtime, iOS-…-iPhone19-4), main screen: the one with the status column and side rail
 #     phone  iPhone 18 Pro (no side rail)

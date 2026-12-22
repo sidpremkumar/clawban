@@ -11,6 +11,12 @@ on:
     branches: [main]
   pull_request:
     paths:
+      - 'rust/apps/ios/**'
+      - 'rust/crates/**'
+      - 'rust/Cargo.toml'
+      - 'rust/Cargo.lock'
+      - 'rust/rust-toolchain.toml'
+      - 'rust/scripts/build-ios-xcframework.sh'
       - 'Sources/ClawbanIOS/**'
       - 'project.yml'
       - '.github/workflows/ios.yml'
@@ -31,7 +37,7 @@ jobs:
   build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, clawban-build-mac]
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +45,22 @@ jobs:
 
       - name: Install XcodeGen
         run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
+      - name: Find rustup
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          PATH="$HOME/.cargo/bin:$PATH"
+          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
+
+      - name: Install the pinned toolchain and the iPhone targets
+        working-directory: rust
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - name: Build the XCFramework
+        run: rust/scripts/build-ios-xcframework.sh
 
       - name: Generate the Xcode project
         run: xcodegen generate
@@ -81,6 +103,19 @@ jobs:
           if [ "$FORCE" = "true" ]; then plan=testflight; else plan=$(./scripts/ci-ios-plan.sh -v); fi
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
           echo "### iOS plan: \`$plan\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+
+      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
+      - name: Find rustup
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          PATH="$HOME/.cargo/bin:$PATH"
+          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
+
+      - name: Install the pinned toolchain and the iPhone targets
+        working-directory: rust
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
       - name: Upload to TestFlight
         if: steps.plan.outputs.plan == 'testflight'

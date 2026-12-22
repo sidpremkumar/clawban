@@ -25,7 +25,7 @@ REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
 NOT_APP='^(docs/|design/|Tests/|\.github/|\.claude/)|\.md$|^\.gitignore$'
 NOT_APP+='|^scripts/(install|publish-update|promote-release|ci-release-plan|ci-promote-plan)\.sh$|^scripts/beta-notes\.py$'
 # Clawban for iPhone and its TestFlight tooling (.github/workflows/ios.yml) never change the Mac app.
-NOT_APP+='|^Sources/ClawbanIOS/|^scripts/(testflight\.sh|ci-ios-plan\.sh|ios-signing\.py|testflight-status\.py)$'
+NOT_APP+='|^Sources/ClawbanIOS/|^rust/apps/ios/|^scripts/(testflight\.sh|ci-ios-plan\.sh|ios-signing\.py|testflight-status\.py)$'
 APP=
 if [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ]; then
   # Only rust/ is in the app, without its docs, tests, dev app and iPhone app.
