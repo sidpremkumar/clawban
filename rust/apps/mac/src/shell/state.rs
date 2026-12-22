@@ -65,6 +65,8 @@ pub struct Build {
 pub struct Outside {
     /// Whether an app takes a link like this one.
     pub has_handler: fn(&str) -> bool,
+    /// The task in Donzo that a ticket is linked to.
+    pub donzo_task: fn(&str) -> Option<String>,
 }
 
 /// What the theme was made from.

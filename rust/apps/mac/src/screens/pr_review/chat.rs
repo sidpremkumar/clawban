@@ -435,7 +435,7 @@ impl AppState {
     /// Follows a link in a comment: `path:line` goes to that file here.
     pub(super) fn follow_review_link(&mut self, link: &str, tx: &mut Tx) {
         if !self.show_cited(link, tx) {
-            self.open_text_link(link, tx);
+            self.open_named_link(link, tx);
         }
     }
 

@@ -238,7 +238,8 @@ fn surroundings(
     app.chats_mut().pictures.hear_pulls(pulls);
     let canvases = view.board(board)?.canvases.iter();
     let canvases = canvases.map(|canvas| canvas.id.clone()).collect();
-    Some((links::index(&view, board), canvases))
+    let index = links::index(&view, board, &app.settings().linear.team_keys);
+    Some((index, canvases))
 }
 
 impl AppState {

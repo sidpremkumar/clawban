@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod dates;
+pub mod donzo;
 pub mod due_today;
 pub mod graphql;
 pub mod import;

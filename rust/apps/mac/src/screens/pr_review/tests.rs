@@ -10,9 +10,10 @@ use clawban_domain::pr::action::{Context, expand};
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::command::{BoardCommand, ReviewEdit, SettingsCommand};
 use clawban_engine::outbound::{Act, Answer, GitHubAct};
+use clawban_engine::ports::Openable;
 use clawban_integrations::github::review::{DraftComment, MergeMethod, Side, Verdict, WorkflowRun};
 use clawban_kit::ui::DryRunNotice;
-use clawban_store::settings::ReviewAction;
+use clawban_store::settings::{LinearTarget, ReviewAction};
 use rune::{Key, Mods, TextEdit, Tx};
 
 use self::chat::link_project;
@@ -404,6 +405,20 @@ fn a_place_in_an_answer_leads_to_its_line() {
     let pull = pull(&rig);
     assert_eq!(pull.tab, Tab::Files);
     assert_eq!(pull.cursor.as_ref().unwrap().path, STORE);
+}
+
+#[test]
+fn a_ticket_in_a_description_opens_where_the_user_has_them_open() {
+    let mut rig = open();
+    rig.update(|app, tx| {
+        let mut links = app.settings().links.clone();
+        links.linear = Some(LinearTarget::LinearApp);
+        app.apply(SettingsCommand::Links(Box::new(links)), tx)
+            .unwrap();
+        app.follow_review_link("https://linear.app/acme/issue/TRL-7/a-title", tx);
+    });
+    let to = "linear://linear.app/acme/issue/TRL-7/a-title".to_owned();
+    assert_eq!(rig.fakes().opener.opened(), [Openable::Url(to)]);
 }
 
 #[test]
