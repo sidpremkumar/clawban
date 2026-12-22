@@ -9,6 +9,7 @@ use clawban_domain::agent_runtime::WorktreeKind;
 use clawban_domain::board::workspace::T3Project;
 use clawban_domain::ids::LinearTeamId;
 use clawban_domain::pr::labels::Label;
+use clawban_engine::command::SettingsCommand;
 use clawban_integrations::clove::{self, Layout};
 use clawban_integrations::git::Git;
 use clawban_integrations::github::labels::{self, LabelError, LabelSource};
@@ -22,10 +23,12 @@ use clawban_integrations::process::{SystemRunner, Tool};
 use clawban_integrations::t3::models::{self, Provider};
 use clawban_integrations::worktree::{Candidate, Confirmed, SweepResult, Violation, Worktrees};
 use clawban_store::settings::local_repos::{LocalRepo, RepoProbe, register};
+use rune::Tx;
 
 use super::fixtures;
 use super::outside::{Outside, Refused, t3_projects};
 use crate::platform::zone::SystemZone;
+use crate::shell::state::AppState;
 
 /// What T3 has on this Mac.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -306,5 +309,17 @@ impl Tree {
     pub fn name(&self) -> String {
         let folder = || self.path.file_name().unwrap_or_default().to_string_lossy();
         self.branch.clone().unwrap_or_else(|| folder().into_owned())
+    }
+}
+
+impl AppState {
+    /// Has a repo among those to choose from, on every board.
+    pub fn remember_repo(&mut self, repo: LocalRepo, tx: &mut Tx) {
+        let mut rex = self.settings().rex.clone();
+        rex.local_repos.retain(|known| known.path != repo.path);
+        rex.local_repos.push(repo);
+        rex.local_repos
+            .sort_by_key(|repo| repo.title.to_lowercase());
+        self.apply(SettingsCommand::Rex(Box::new(rex)), tx);
     }
 }

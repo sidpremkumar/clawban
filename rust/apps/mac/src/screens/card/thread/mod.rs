@@ -8,13 +8,16 @@ mod tests;
 use clawban_domain::card::threads::{ThreadSummary, candidates, claims, key};
 use clawban_domain::card::title;
 use clawban_domain::ids::{CardId, ThreadId};
+use clawban_engine::outbound::Answer;
+use clawban_engine::services::Desk;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, REGULAR, TypeRole};
-use clawban_kit::ui::{Button, Chip, DryRunNotice, LoadingState, SheetChrome, icons};
+use clawban_kit::ui::{Button, LoadingState, SheetChrome, icons};
 use rune::{Cx, El, KeyEvent, Tx, col, el, row};
 
 use super::sheet::{about, cancel, footnote};
 use crate::screens::Screen;
+use crate::screens::bridge::act::Sent;
 use crate::screens::import::list;
 use crate::screens::settings::form;
 use crate::screens::settings::outside::{Outside, Threads};
@@ -125,32 +128,31 @@ fn switch(app: &mut AppState, thread: ThreadSummary, tx: &mut Tx) {
     if state(app).is_switching {
         return;
     }
-    let desk = app.engine().and_then(|engine| engine.services());
-    let Some(desk) = desk.filter(|_| app.is_live()) else {
-        app.sheet = None;
-        let would_have = format!("switch the card to the thread \"{}\"", thread.title);
-        app.show_toast(DryRunNotice::new(would_have).toast(), tx);
-        return;
+    let is_live = app.is_live();
+    let state = state(app);
+    (state.is_switching, state.error) = (true, None);
+    let would_have = format!("switch the card to the thread \"{}\"", thread.title);
+    let act = move |desk: &Desk| {
+        if !is_live {
+            return Ok(Answer::DryRun);
+        }
+        let switched = desk.monitor.switch_thread(card, &thread);
+        switched.map(|_| Answer::Done(()))
     };
-    state(app).is_switching = true;
-    let done = move |app: &mut AppState, why: Option<String>, tx: &mut Tx| {
-        let is_open = state(app).of == Some(card);
-        match why {
-            None if is_open => app.sheet = None,
-            Some(why) if is_open => {
-                let state = state(app);
-                (state.is_switching, state.error) = (false, Some(why));
+    let done = move |app: &mut AppState, sent: Sent<()>, tx: &mut Tx| {
+        // The sheet may be for another card by now.
+        if self::state(app).of == Some(card) {
+            match sent {
+                Sent::Done(()) | Sent::DryRun => app.sheet = None,
+                Sent::Failed(why) => {
+                    let state = self::state(app);
+                    (state.is_switching, state.error) = (false, Some(why));
+                }
             }
-            Some(why) => app.warn(why, tx),
-            None => {}
         }
         app.board_changed(tx);
     };
-    let act = move || {
-        let switched = desk.monitor.switch_thread(card, &thread);
-        switched.err().map(|why| why.to_string())
-    };
-    app.in_background(act, done, tx);
+    app.act_outside(would_have, act, done, tx);
 }
 
 fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
@@ -274,18 +276,10 @@ fn thread_row(app: &AppState, theme: &Theme, thread: &ThreadSummary, is_lit: boo
                 .child(theme.text(&facts, TypeRole::Meta, p.text_faint).truncate()),
         );
     let state_name = agent.display_state(false);
-    let mut chip = Chip::new(&state_name);
-    if agent.needs_input() {
-        chip = chip.tint(p.amber_text);
-    } else if agent.status.is_active() {
-        chip = chip.tint(p.blue);
-    }
-    let settled = thread.settled.then(|| Chip::new("Settled").build(theme));
     let chips = row()
         .gap(4.0)
         .shrink_by(0.0)
-        .children(settled)
-        .child(chip.build(theme));
+        .children(list::status(theme, &agent));
     let says = [name, facts, state_name].join(", ");
     let own = thread.clone();
     let parts = [words, el().grow(1.0).min_w(4.0), chips];

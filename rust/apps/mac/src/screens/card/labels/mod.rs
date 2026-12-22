@@ -4,6 +4,7 @@ mod scenes;
 #[cfg(test)]
 mod tests;
 
+use std::convert::Infallible;
 use std::path::Path;
 
 use clawban_domain::board::Board;
@@ -12,7 +13,8 @@ use clawban_domain::card::session::Workspace;
 use clawban_domain::ids::CardId;
 use clawban_domain::pr::labels::{Label, normalize, override_for, prs_to_label, toggled};
 use clawban_engine::command::{CardCommand, CardField};
-use clawban_engine::outbound::Act;
+use clawban_engine::outbound::{Act, Answer};
+use clawban_engine::services::Desk;
 use clawban_integrations::github::GhError;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_kit::theme::Theme;
@@ -21,6 +23,7 @@ use rune::{Cx, El, TextEdit, Tx, col, el, row};
 
 use super::sheet::{about, cancel, footnote};
 use crate::screens::Screen;
+use crate::screens::bridge::act::Sent;
 use crate::screens::settings::form;
 use crate::screens::settings::label_picker::{Adding, Hooks, LabelPicker};
 use crate::shell::route::Route;
@@ -120,12 +123,6 @@ fn save(app: &mut AppState, id: CardId, tx: &mut Tx) {
 
 /// Has the card's open pull requests that have no labels yet get them, or says which would.
 fn label_open_pulls(app: &mut AppState, id: CardId, tx: &mut Tx) {
-    if app.is_live() {
-        if let Some(desk) = app.engine().and_then(|engine| engine.services()) {
-            app.in_background(move || desk.monitor.label_unlabelled(id), |_, (), _| {}, tx);
-        }
-        return;
-    }
     let view = app.view();
     let card = view.as_ref().and_then(|view| view.card(id));
     let board = card.and_then(|card| view.as_ref()?.board(card.board_id));
@@ -136,13 +133,23 @@ fn label_open_pulls(app: &mut AppState, id: CardId, tx: &mut Tx) {
     let details = |url: &str| known.as_ref()?.iter().find(|pr| pr.url == url).cloned();
     let pulls = prs_to_label(card, board, None, details);
     let pulls: Vec<_> = pulls.iter().map(|pr| pr.url.clone()).collect();
-    if !pulls.is_empty() {
-        let act = Act::AddLabels {
-            pull: pulls.join(", "),
-            labels: card.agent_pr_labels(board),
-        };
-        app.say_dry_run(&act, tx);
+    let is_live = app.is_live();
+    // The services may know of pull requests the board hasn't heard of yet.
+    if !is_live && pulls.is_empty() {
+        return;
     }
+    let act = Act::AddLabels {
+        pull: pulls.join(", "),
+        labels: card.agent_pr_labels(board),
+    };
+    let label = move |desk: &Desk| {
+        if !is_live {
+            return Ok::<_, Infallible>(Answer::DryRun);
+        }
+        desk.monitor.label_unlabelled(id);
+        Ok(Answer::Done(()))
+    };
+    app.act_outside(act.to_string(), label, |_, _: Sent<()>, _| {}, tx);
 }
 
 fn view(app: &AppState, _: &mut Cx<AppState>) -> El {

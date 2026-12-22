@@ -4,7 +4,7 @@ use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace};
 use clawban_domain::card::session::Workspace;
 use clawban_domain::ids::CardId;
-use clawban_engine::command::{CardCommand, CardField, SettingsCommand};
+use clawban_engine::command::{CardCommand, CardField};
 use clawban_integrations::process::SystemRunner;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::{icons, segmented};
@@ -193,12 +193,7 @@ impl AppState {
             Err(Refused::DryRun(_)) => return,
         };
         let workspace = workspace_in(&repo);
-        let mut rex = self.settings().rex.clone();
-        rex.local_repos.retain(|known| known.path != repo.path);
-        rex.local_repos.push(repo);
-        rex.local_repos
-            .sort_by_key(|repo| repo.title.to_lowercase());
-        self.apply(SettingsCommand::Rex(Box::new(rex)), tx);
+        self.remember_repo(repo, tx);
         self.apply(
             CardCommand::Edit(id, vec![CardField::Rex(Some(workspace))]),
             tx,

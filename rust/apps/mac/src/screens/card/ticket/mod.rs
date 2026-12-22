@@ -7,14 +7,11 @@ mod scenes;
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
-
 use clawban_domain::board::Board;
 use clawban_domain::ids::CardId;
 use clawban_engine::command::CardCommand;
 use clawban_engine::query::View;
 use clawban_engine::sync::LinearReader;
-use clawban_integrations::http::status::Service;
 use clawban_integrations::linear::LinearError;
 use clawban_integrations::linear::import::{in_scope, parse_reference};
 use clawban_integrations::linear::model::{IssueDetail, IssueHit};
@@ -26,6 +23,7 @@ use rune::{Cx, El, TextEdit, Tx, col, el};
 use super::from_ticket::Unread;
 use super::sheet::{about, cancel, footnote};
 use crate::screens::Screen;
+use crate::screens::import::linear::{PAUSE, SHORTEST, settings_button};
 use crate::screens::import::list;
 use crate::screens::settings::form;
 use crate::shell::command::Command;
@@ -43,10 +41,6 @@ pub const SCREEN: Screen = Screen {
     )
 };
 
-/// How long typing rests before Linear is searched.
-const PAUSE: Duration = Duration::from_millis(350);
-/// The shortest text that is searched for.
-const SHORTEST: usize = 2;
 /// A search can't be limited to a team, so more are asked for than are shown.
 const ASKED: u32 = 25;
 const SHOWN: usize = 10;
@@ -329,17 +323,12 @@ fn primary(state: &State, plan: Option<&Plan<'_>>, is_waiting: bool) -> Button {
 }
 
 fn not_connected(theme: &Theme) -> El {
-    let settings = Button::secondary("Open Settings…")
-        .key("open-settings")
-        .on_press(|app: &mut AppState, tx: &mut Tx| {
-            app.run(Command::Settings(Some(Service::Linear)), tx);
-        });
     let why = "Connect Linear in Settings to link tickets.";
     col()
         .gap(8.0)
         .items_start()
         .child(theme.text(why, TypeRole::Body, theme.p.amber_text))
-        .child(settings.build(theme))
+        .child(settings_button().build(theme))
 }
 
 fn search_body(theme: &Theme, state: &State, board: Option<&Board>) -> El {

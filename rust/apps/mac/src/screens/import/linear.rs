@@ -22,9 +22,9 @@ use crate::shell::command::Command;
 use crate::shell::state::AppState;
 
 /// How long typing rests before Linear is searched.
-const PAUSE: Duration = Duration::from_millis(350);
+pub const PAUSE: Duration = Duration::from_millis(350);
 /// The shortest text that is searched for.
-const SHORTEST: usize = 2;
+pub const SHORTEST: usize = 2;
 
 #[derive(Default)]
 pub struct Issues {
@@ -201,7 +201,7 @@ pub fn view(app: &AppState, theme: &Theme, issues: &Issues, board: Option<&Board
         .build(theme, body)
 }
 
-fn settings_button() -> Button {
+pub fn settings_button() -> Button {
     let linear = clawban_integrations::http::status::Service::Linear;
     Button::secondary("Open Settings…")
         .key("open-settings")

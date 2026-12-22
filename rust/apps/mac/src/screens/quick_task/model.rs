@@ -13,7 +13,7 @@ use super::state::{NewSession, Picker};
 use crate::shell::state::AppState;
 
 /// The providers with something to pick. A model the user hid in T3 is left out, unless it is the one in use.
-pub fn on_offer<'p>(
+pub(super) fn on_offer<'p>(
     providers: &'p [Provider],
     used: Option<&ThreadModel>,
 ) -> Vec<(&'p Provider, Vec<&'p Model>)> {
@@ -26,6 +26,86 @@ pub fn on_offer<'p>(
         (!models.is_empty()).then_some((provider, models))
     };
     providers.iter().filter_map(shown).collect()
+}
+
+/// The model a new thread gets and what else there is, from which a menu is made.
+pub struct Models<'a> {
+    pub providers: &'a [Provider],
+    /// What it gets when the user picks nothing.
+    pub default: Option<&'a ModelSelection>,
+    pub picked: Option<&'a ModelSelection>,
+}
+
+impl<'a> Models<'a> {
+    pub fn used(&self) -> Option<&'a ModelSelection> {
+        self.picked.or(self.default)
+    }
+
+    pub fn offered(&self) -> Vec<(&'a Provider, Vec<&'a Model>)> {
+        on_offer(self.providers, self.used().map(|used| &used.model))
+    }
+
+    pub fn name_of(&self, model: &ThreadModel) -> String {
+        let known = find_model(model, self.providers);
+        known.map_or_else(|| model.model.clone(), |known| known.name.clone())
+    }
+
+    pub fn provider_of(&self, model: &ThreadModel) -> String {
+        let known = self.providers.iter().find(|p| p.id == model.provider);
+        known.map_or_else(
+            || model.provider.clone(),
+            |known| known.label(self.providers),
+        )
+    }
+
+    /// The model in use, in short and with its provider.
+    pub fn says(&self) -> (String, String) {
+        self.used().map_or_else(
+            || ("Automatic".to_owned(), "Automatic".to_owned()),
+            |used| {
+                let name = self.name_of(&used.model);
+                let full = format!("{name} · {}", self.provider_of(&used.model));
+                (name, full)
+            },
+        )
+    }
+
+    pub fn help(&self) -> String {
+        let whose = if self.picked.is_some() {
+            "for this session"
+        } else {
+            "default"
+        };
+        format!("{} ({whose}) — click to change model", self.says().1)
+    }
+
+    /// The entry that takes back what the user picked.
+    pub fn use_default(&self) -> String {
+        self.default.map_or_else(
+            || "Use default".to_owned(),
+            |default| format!("Use default ({})", self.name_of(&default.model)),
+        )
+    }
+
+    /// The model in use and its reasoning option, when it has one.
+    pub fn reasoning(&self) -> Option<(&'a ModelSelection, &'a ModelOption)> {
+        let used = self.used()?;
+        Some((used, find_model(&used.model, self.providers)?.reasoning()?))
+    }
+}
+
+/// What an option can be set to, with its label.
+pub fn values(option: &ModelOption) -> Vec<(String, OptionValue)> {
+    match &option.kind {
+        OptionKind::Select(choices) => {
+            let choices = choices.iter();
+            let choices = choices.map(|c| (c.label.clone(), OptionValue::Choice(c.id.clone())));
+            choices.collect()
+        }
+        OptionKind::Switch => [("On", true), ("Off", false)]
+            .map(|(label, on)| (label.to_owned(), OptionValue::Switch(on)))
+            .into(),
+    }
 }
 
 impl NewSession {
@@ -46,55 +126,28 @@ impl NewSession {
         self.open = None;
     }
 
-    /// The model in use and its reasoning option, when it has one.
-    fn reasoning(&self) -> Option<(&ModelSelection, &ModelOption)> {
-        let used = self.shown_model()?;
-        let model = find_model(&used.model, &self.providers)?;
-        Some((used, model.reasoning()?))
+    fn models(&self) -> Models<'_> {
+        Models {
+            providers: &self.providers,
+            default: self.default_model.as_ref(),
+            picked: self.model.as_ref(),
+        }
     }
 }
 
 /// The model's button, and the one for how hard it thinks. `None` while there is nothing to say.
 pub fn controls(theme: &Theme, new: &NewSession, layer: &mut Vec<El>) -> Option<Vec<El>> {
-    let used = new.shown_model();
+    let known = new.models();
+    let used = known.used();
     if new.providers.is_empty() && used.is_none() {
         return None;
     }
-    let offered = on_offer(&new.providers, used.map(|used| &used.model));
-    let known = used.and_then(|used| find_model(&used.model, &new.providers));
-    let name = known.map(|model| model.name.clone());
-    let name = name
-        .or_else(|| used.map(|used| used.model.model.clone()))
-        .unwrap_or_else(|| "Automatic".to_owned());
-    let provider = used.map(|used| {
-        let mut all = new.providers.iter();
-        let known = all.find(|provider| provider.id == used.model.provider);
-        known.map_or_else(
-            || used.model.provider.clone(),
-            |provider| provider.label(&new.providers),
-        )
-    });
-    let says = match &provider {
-        Some(provider) => format!("{name} · {provider}"),
-        None => name.clone(),
-    };
-    let whose = if new.model.is_some() {
-        "for this session"
-    } else {
-        "default"
-    };
+    let offered = known.offered();
+    let (name, full) = known.says();
 
     let mut choices = Vec::new();
     if new.model.is_some() {
-        let default = new.default_model.as_ref();
-        let default = default.map(|default| {
-            let known = find_model(&default.model, &new.providers);
-            known.map_or(default.model.model.as_str(), |model| model.name.as_str())
-        });
-        let says = match default {
-            Some(name) => format!("Use default ({name})"),
-            None => "Use default".to_owned(),
-        };
+        let says = known.use_default();
         choices.push(Choice::new(says, false, |app: &mut AppState, _| {
             let new = app.new_session_mut();
             (new.model, new.open) = (None, None);
@@ -120,13 +173,13 @@ pub fn controls(theme: &Theme, new: &NewSession, layer: &mut Vec<El>) -> Option<
         picker: Picker::Model,
         name: "T3 model",
         icon: None,
-        value: if is_ambiguous { says.clone() } else { name },
+        value: if is_ambiguous { full } else { name },
         is_missing: false,
-        help: format!("{says} ({whose}) — click to change model"),
+        help: known.help(),
         choices,
     };
     let mut controls = vec![menu(theme, new, picker, layer)];
-    if let Some((used, option)) = new.reasoning() {
+    if let Some((used, option)) = known.reasoning() {
         controls.push(reasoning(theme, new, used, option, layer));
     }
     Some(controls)
@@ -141,17 +194,7 @@ fn reasoning(
 ) -> El {
     let value = option.effective(Some(used), None);
     let says = option.value_label(value.as_ref()).to_owned();
-    let values: Vec<_> = match &option.kind {
-        OptionKind::Select(choices) => {
-            let choices = choices.iter();
-            let choices = choices.map(|c| (c.label.clone(), OptionValue::Choice(c.id.clone())));
-            choices.collect()
-        }
-        OptionKind::Switch => [("On", true), ("Off", false)]
-            .map(|(label, on)| (label.to_owned(), OptionValue::Switch(on)))
-            .into(),
-    };
-    let choices = values.into_iter().map(|(label, each)| {
+    let choices = values(option).into_iter().map(|(label, each)| {
         let (id, is_on) = (option.id.clone(), value.as_ref() == Some(&each));
         Choice::new(label, is_on, move |app: &mut AppState, _| {
             app.new_session_mut().pick_option(&id, each.clone());

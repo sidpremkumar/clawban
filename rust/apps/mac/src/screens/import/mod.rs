@@ -2,7 +2,7 @@
 //! day. One sheet each; what the sheet was opened for says which.
 
 mod due;
-mod linear;
+pub mod linear;
 pub mod list;
 mod rex;
 mod scenes;
