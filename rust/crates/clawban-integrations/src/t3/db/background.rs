@@ -5,6 +5,7 @@
 //! background task when the agent said it awaits it or it is neither a plain command nor a monitor. T3 counts these only
 //! once the latest run has ended, so callers ignore them while the thread runs.
 
+use clawban_domain::card::agent::UNNAMED_WORK;
 use clawban_domain::ids::ThreadId;
 use clawban_domain::time::Span;
 use rusqlite::params;
@@ -115,7 +116,7 @@ fn task_label(task: Object<'_>) -> Option<String> {
     holds.then(|| match task.trimmed("description") {
         Some(description) => shortened(description),
         None if kind == Some("subagent") => "Subagent running".to_owned(),
-        None => "Background task running".to_owned(),
+        None => UNNAMED_WORK.to_owned(),
     })
 }
 

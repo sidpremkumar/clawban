@@ -30,6 +30,7 @@ impl TokenStore for NoToken {
 
 struct Setup {
     runtime: T3Runtime,
+    redactor: Arc<Redactor>,
     runner: Arc<FakeRunner>,
     clock: Arc<TestClock>,
 }
@@ -58,8 +59,10 @@ fn setup(paths: T3Paths, says: impl Fn(&[String]) -> Value + Send + Sync + 'stat
         clock: Arc::clone(&clock) as _,
         pause: Arc::new(|_| {}),
     };
+    let redactor = Arc::<Redactor>::default();
     Setup {
-        runtime: T3Runtime::new(server),
+        runtime: T3Runtime::new(server, redactor.clone()),
+        redactor,
         runner,
         clock,
     }
@@ -331,4 +334,17 @@ fn messages_and_settling_go_through() {
     };
     let refused = t3.runtime.settle(&agent("t"), settle).unwrap_err();
     assert!(refused.to_string().contains("isn't connected to T3"));
+}
+
+#[test]
+fn a_registered_token_in_what_a_card_waits_for_is_masked() {
+    let home = SampleHome::build(Layout::Current).unwrap();
+    let t3 = setup(home.paths(), |_| shows("waiting", "May I?"));
+    let title = || {
+        let read = t3.runtime.status(&agent("thread-cleanup")).unwrap();
+        read.waiting_request.unwrap()
+    };
+    assert_eq!(title(), "Approve: rm -rf build/old-photos");
+    t3.redactor.register("old-photos");
+    assert_eq!(title(), "Approve: rm -rf build/[REDACTED]");
 }

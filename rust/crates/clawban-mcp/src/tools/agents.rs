@@ -251,13 +251,17 @@ impl Tool for DetachAgent {
     fn run(args: CardArgs, ask: &Ask<'_>) -> Result<Answer<Detached>, ToolError> {
         let (card, agent) = ask.card_agent(args.card.as_deref(), args.board.as_deref())?;
         let detached = ask.desk()?.monitor.detach(card.id);
-        detached.map_err(|why| Refusal::NotDetached(reason(&why)))?;
+        let detached = detached.map_err(|why| Refusal::NotDetached(reason(&why)))?;
         let place = match agent.effective_runtime() {
             RuntimeKind::T3 => "T3 Code",
             RuntimeKind::Rex => "Rex",
         };
+        let dry = match detached {
+            outbound::Answer::Done(()) => "",
+            outbound::Answer::DryRun => " This is a dry run, so its pane wasn't let go of.",
+        };
         let said = format!(
-            "Detached the agent (thread {}) from \"{}\". The session stays in {place}; Clawban no longer tracks it. {}",
+            "Detached the agent (thread {}) from \"{}\". The session stays in {place}; Clawban no longer tracks it.{dry} {}",
             agent.thread_id,
             card.title,
             DeepLink::Card(card.id).markdown()

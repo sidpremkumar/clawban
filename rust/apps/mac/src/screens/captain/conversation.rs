@@ -7,8 +7,9 @@ use clawban_kit::theme::Theme;
 use rune::{Cx, El, col, el};
 
 use super::composer;
-use super::subject::Subject;
+use super::subject::{Subject, Who};
 use super::transcript::{self, Draw};
+use crate::screens::inbox;
 use crate::shell::state::AppState;
 use crate::shell::toolbar;
 
@@ -38,14 +39,7 @@ impl Room {
     }
 }
 
-/// `tray` stands between the transcript and the box: the captain's inbox.
-pub fn view(
-    app: &AppState,
-    theme: &Rc<Theme>,
-    subject: &Subject,
-    room: Room,
-    tray: Option<El>,
-) -> El {
+pub fn view(app: &AppState, theme: &Rc<Theme>, subject: &Subject, room: Room) -> El {
     let (opened, thread) = (subject.clone(), subject.thread().clone());
     let mount = el()
         .key(format!("reads-{thread}"))
@@ -68,13 +62,18 @@ pub fn view(
         .is_none()
         .then(|| transcript::run_bar(&draw, chat))
         .flatten();
+    // The board's inbox stands between the captain's transcript and the box.
+    let tray = (subject.who == Who::Captain).then(|| {
+        let tallest = composer::tray_height(room.height, chat.open_form().is_some());
+        inbox::dock(app, theme, width, tallest)
+    });
     let body = col()
         .w(width)
         .h_full()
         .child(mount)
         .child(transcript::view(&draw, chat))
         .children(bar)
-        .children(tray)
+        .children(tray.flatten())
         .child(composer::view(app, theme, subject, chat, room.height));
     let thread = subject.thread().clone();
     let hovers = thread.clone();

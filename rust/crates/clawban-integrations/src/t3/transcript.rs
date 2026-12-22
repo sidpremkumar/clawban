@@ -5,6 +5,7 @@ mod images;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus, Page, Tool, ToolKind};
@@ -16,6 +17,7 @@ use super::db::{ChangeStamp, Database, DbError, Reading};
 use super::json::{self, Document, Object};
 use super::legacy;
 use super::requests::{Form, PendingRequest, Questions, request_kind};
+use crate::rex::redact::Redactor;
 pub use images::{file_marker, image_marker};
 
 /// Most characters kept of a tool's output.
@@ -452,11 +454,13 @@ pub fn inline_canvases(items: &[ThreadItem]) -> HashMap<TranscriptItemId, Canvas
         .collect()
 }
 
-/// Follows a thread's transcript: each [`Self::read`] gets only what changed since the last.
-#[derive(Clone, Debug)]
+/// Follows a thread's transcript: each [`Self::read`] gets only what changed since the last,
+/// without the secrets its redactor knows.
+#[derive(Clone)]
 pub struct TranscriptReader {
     rows: TurnItemReader,
     thread: ThreadId,
+    redactor: Arc<Redactor>,
     /// The database and the latest run at the last [`Self::read_changes`].
     last: Option<(ChangeStamp, Option<AgentStatus>)>,
 }
@@ -472,10 +476,11 @@ pub struct Batch {
 
 impl TranscriptReader {
     /// Reads `thread` from its newest [`super::db::turn_items::FIRST_READ`] items on.
-    pub fn new(thread: ThreadId) -> Self {
+    pub fn new(thread: ThreadId, redactor: Arc<Redactor>) -> Self {
         Self {
             rows: TurnItemReader::new(thread.clone(), super::db::turn_items::FIRST_READ),
             thread,
+            redactor,
             last: None,
         }
     }
@@ -514,10 +519,11 @@ impl TranscriptReader {
         database: &Database,
         attachments: &Path,
     ) -> Result<Vec<ThreadItem>, DbError> {
-        let rows = self.rows.read(database)?;
-        let items = rows
-            .iter()
-            .filter_map(|row| ThreadItem::read(row, attachments));
+        let mut rows = self.rows.read(database)?;
+        let items = rows.iter_mut().filter_map(|row| {
+            row.payload = json::masked(&row.payload, &self.redactor);
+            ThreadItem::read(row, attachments)
+        });
         Ok(items.collect())
     }
 }

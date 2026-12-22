@@ -21,6 +21,13 @@ fn model(name: &str) -> Option<ThreadModel> {
     })
 }
 
+/// The first two models the user's T3 has.
+fn sample_models() -> [String; 2] {
+    let models = FakeLookups::sample().models.remove(0).models;
+    let mut ids = models.into_iter().map(|model| model.slug);
+    std::array::from_fn(|_| ids.next().unwrap())
+}
+
 fn count(rig: &Rig) -> usize {
     rig.engine.view().boards().len()
 }
@@ -61,6 +68,7 @@ fn a_new_board_has_the_calling_thread_as_its_captain() {
 
 #[test]
 fn a_new_board_is_set_up_as_asked() {
+    let [opus, _] = sample_models();
     let rig = Rig::new();
     let answer = rig.ok(
         From::User,
@@ -68,7 +76,7 @@ fn a_new_board_is_set_up_as_asked() {
         json!({
             "name": "PR Review", "kind": "personal", "t3_project": "Trailhead", "base_branch": "develop",
             "auto_move_cards": true, "move_to_review_on_finish": true,
-            "models": {"all": "claudeAgent/claude-opus-5-6"},
+            "models": {"all": format!("claudeAgent/{opus}")},
             "mate_instructions": "Review PRs without posting.",
             "pr_labels": ["agent"], "icon_emoji": "🚀", "start_mate": true,
         }),
@@ -82,7 +90,7 @@ fn a_new_board_is_set_up_as_asked() {
     assert!(t3.auto_move_cards && t3.move_to_review_on_finish);
     let models = board.models.unwrap();
     for one in [models.captain, models.minion, models.agent] {
-        assert_eq!(one, model("claude-opus-5-6"));
+        assert_eq!(one, model(&opus));
     }
     assert_eq!(
         board.captain_instructions.as_deref(),
@@ -300,9 +308,10 @@ fn a_board_is_changed_and_what_was_set_is_cleared() {
         assert!(said.is_error && said.text.starts_with(why), "{}", said.text);
     }
 
+    let [opus, sonnet] = sample_models();
     let answer = update(json!({
         "t3_project": "demo", "move_to_review_on_finish": true, "mate_instructions": "Only run on call.",
-        "models": {"all": "claude-opus-5-6", "agent": {"provider": "claudeAgent", "model": "claude-sonnet-5-6"}},
+        "models": {"all": opus, "agent": {"provider": "claudeAgent", "model": sonnet}},
     }));
     let start =
         "Updated \"Triage\" (t3_project, move_to_review_on_finish, models, mate_instructions).";
@@ -317,9 +326,9 @@ fn a_board_is_changed_and_what_was_set_is_cleared() {
     let models = board.models.unwrap();
     assert_eq!(
         (&models.captain, &models.minion),
-        (&model("claude-opus-5-6"), &model("claude-opus-5-6"))
+        (&model(&opus), &model(&opus))
     );
-    assert_eq!(models.agent, model("claude-sonnet-5-6"));
+    assert_eq!(models.agent, model(&sonnet));
     assert_eq!(
         board.captain_instructions.as_deref(),
         Some("Only run on call.")

@@ -12,6 +12,7 @@ use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
 use clawban_integrations::rex::import::{self, Pane};
 use clawban_integrations::rex::redact::Redactor;
+use clawban_integrations::rex::transcript::TranscriptSources;
 use clawban_integrations::t3::cli::{CliError, ThreadListing};
 use clawban_integrations::t3::db::DbError;
 use clawban_integrations::t3::db::state::ThreadSnapshot;
@@ -21,7 +22,7 @@ use clawban_integrations::t3::requests::PendingRequest;
 use clawban_integrations::t3::skills::{self, Skill, SkillFolders};
 
 use super::ThisMac;
-use crate::ports::{Lookups, Outside, PictureError};
+use crate::ports::{Lookups, Outside, PictureError, T3Transcripts};
 use crate::sync::LinearReader;
 
 impl ThisMac {
@@ -77,7 +78,8 @@ impl Lookups for ThisMac {
     }
 
     fn requests(&self, thread: &ThreadId) -> Result<Vec<PendingRequest>, DbError> {
-        self.t3.database.waiting_requests(thread)
+        let database = &self.t3.database;
+        database.waiting_requests(thread, &self.parts.redactor)
     }
 
     fn skills(&self, runtime: RuntimeKind, workspace: Option<&Path>) -> Vec<Skill> {
@@ -132,5 +134,23 @@ impl Lookups for ThisMac {
     fn rex_text(&self, session: &RexSessionId, block: &RexBlockId) -> Result<String, RexError> {
         let text = self.rex_client.capture(session, block)?;
         Ok(self.parts.redactor.redact(&text))
+    }
+
+    fn t3_transcripts(&self) -> Option<T3Transcripts> {
+        Some(T3Transcripts {
+            database: self.t3.database.clone(),
+            attachments: self.t3.paths.attachments(),
+            redactor: self.parts.redactor.clone(),
+        })
+    }
+
+    fn rex_transcripts(&self) -> Option<TranscriptSources> {
+        Some(TranscriptSources {
+            projects: self.parts.runner.home().join(".claude/projects"),
+            client: self.rex_client.clone(),
+            telemetry: self.telemetry.clone(),
+            redactor: self.parts.redactor.clone(),
+            clock: self.parts.clock.clone(),
+        })
     }
 }

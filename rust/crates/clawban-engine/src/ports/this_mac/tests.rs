@@ -6,9 +6,12 @@ use clawban_domain::ids::{AgentId, BoardId, CardId};
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::ImageError;
 use clawban_integrations::http::{HttpError, Request, Response};
+use clawban_integrations::process::{FakeRunner, Output};
 use clawban_integrations::rex::audit::Entry;
 use clawban_integrations::rex::runtime::{PaneRole, PaneTokens, TokenOwner};
+use clawban_integrations::t3::db::sample::{Layout, SampleHome};
 use clawban_integrations::t3::db::state::ThreadSnapshot;
+use clawban_integrations::t3::requests::Form;
 use clawban_store::lock::LockedRoot;
 use clawban_store::secrets::SecretFile;
 use clawban_store::seed::Seed;
@@ -322,4 +325,67 @@ fn what_was_said_in_a_thread_comes_without_the_users_secrets() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn what_is_on_a_panes_screen_comes_without_the_users_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let Launch { engine, mac } = launch(&dir, 1);
+    drop(engine);
+    let value = Redacted::new("sample-linear-key".to_owned());
+    let secrets = &mac.parts.secrets;
+    secrets.save(SecretKey::LinearApiKey, Some(&value)).unwrap();
+    let screen = Output::ok("The key is sample-linear-key.");
+    let rex = Arc::new(FakeRunner::always(Ok(screen)));
+    let mut mac = Arc::into_inner(mac).unwrap();
+    mac.rex_client = RexClient::new(rex, dir.path(), || {});
+
+    let id = "01a2726e-b61e-7e66-9b31-597c4e9d9d77";
+    let session = format!("session:{id}").as_str().into();
+    let block = format!("block:{id}").as_str().into();
+    let text = mac.rex_text(&session, &block).unwrap();
+    assert!(text.starts_with("The key is "), "{text}");
+    assert!(!text.contains("sample-linear-key"), "{text}");
+}
+
+#[test]
+fn transcripts_are_read_with_the_one_set_of_clients_and_without_the_users_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    let t3 = mac.t3_transcripts().unwrap();
+    assert!(Arc::ptr_eq(&t3.database, &mac.t3.database));
+    let rex = mac.rex_transcripts().unwrap();
+    assert!(Arc::ptr_eq(&rex.telemetry, &mac.telemetry));
+
+    let key = "lin_api_not_a_real_key";
+    let value = Redacted::new(key.to_owned());
+    let secrets = &mac.parts.secrets;
+    secrets.save(SecretKey::LinearApiKey, Some(&value)).unwrap();
+    for redactor in [&t3.redactor, &rex.redactor] {
+        let read = redactor.redact(&format!("export KEY={key}"));
+        assert!(!read.contains(key), "{read}");
+    }
+}
+
+#[test]
+fn what_a_thread_asks_is_read_without_the_users_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let sample = SampleHome::build(Layout::Current).unwrap();
+    let mut mac = launch(&dir, 1).mac;
+    let clock = mac.parts.clock.clone();
+    let database = Arc::new(Database::new(sample.database(), clock));
+    Arc::get_mut(&mut mac).unwrap().t3.database = database;
+    let prompt = || {
+        let request = mac.requests(&"thread-cleanup".into()).unwrap().remove(0);
+        let Form::Approval(approval) = request.form else {
+            panic!("{request:?}")
+        };
+        (request.title, approval.prompt)
+    };
+    assert!(prompt().1.contains("old-photos"));
+    let key = Redacted::new("old-photos".to_owned());
+    let secrets = &mac.parts.secrets;
+    secrets.save(SecretKey::LinearApiKey, Some(&key)).unwrap();
+    let masked = "rm -rf build/[REDACTED]".to_owned();
+    assert_eq!(prompt(), (format!("Approve: {masked}"), masked));
 }

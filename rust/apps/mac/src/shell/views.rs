@@ -6,8 +6,8 @@ use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::Button;
 use clawban_kit::ui::icons;
 use clawban_kit::ui::toasts;
-use clawban_store::settings::AppearanceMode;
 use clawban_store::settings::panel_width::Panel;
+use clawban_store::settings::{AppearanceMode, SYNC_THEME};
 use rune::{ColorScheme, Cursor, Cx, El, Icon, col, el, row};
 
 use super::command::Command;
@@ -15,6 +15,7 @@ use super::route::{Area, Route};
 use super::state::{AppState, Phase};
 use super::{dialogs, sidebar, states, toolbar};
 use crate::screens;
+use crate::screens::settings::followed;
 
 /// The app's own drawing of an SF Symbol.
 pub fn icon(name: &str) -> &'static Icon {
@@ -39,9 +40,18 @@ pub fn color_scheme(app: &AppState) -> ColorScheme {
     if appearance.theme == CLASSIC_ID {
         return ColorScheme::Dark;
     }
-    let theme = super::state::definition(&appearance.theme);
+    let t3 = app.t3_theme();
+    if let Some(t3) = t3.as_deref().filter(|_| appearance.theme == SYNC_THEME) {
+        let side = |system_dark| followed::followed(t3, system_dark).1;
+        return match (side(false), side(true)) {
+            (Appearance::Light, Appearance::Dark) => ColorScheme::System,
+            (Appearance::Light, _) => ColorScheme::Light,
+            (Appearance::Dark, _) => ColorScheme::Dark,
+        };
+    }
+    let theme = super::state::definition(&appearance.theme, t3.as_deref());
     match appearance.mode {
-        AppearanceMode::System if super::state::has_both_appearances(&appearance.theme) => {
+        AppearanceMode::System if app.has_both_appearances(&appearance.theme) => {
             ColorScheme::System
         }
         mode => {

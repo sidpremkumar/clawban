@@ -163,6 +163,28 @@ fn a_detached_agent_is_off_the_card_and_goes_on() {
 }
 
 #[test]
+fn a_dry_run_says_that_the_pane_wasnt_let_go_of() {
+    let rig = Rig::dry_run(Quiet::default());
+    let board = rig.board("Agents");
+    for title in ["In T3", "In a pane"] {
+        let card = rig.card(board, title, "");
+        rig.agent(card, |a| {
+            if title == "In a pane" {
+                a.runtime = Some(RuntimeKind::Rex);
+                a.rex = Some(pane("block:1"));
+            }
+        });
+        let said = rig.ok(From::User, "clawban_detach_agent", json!({"card": title}));
+        assert_eq!(
+            said.contains("its pane wasn't let go of"),
+            title == "In a pane",
+            "{said}"
+        );
+        assert!(rig.engine.view().card(card).unwrap().agent.is_none());
+    }
+}
+
+#[test]
 fn a_thread_is_settled_once_its_agent_has_finished() {
     let rig = Rig::live(FakeLookups::default());
     let (_, card) = done(&rig);

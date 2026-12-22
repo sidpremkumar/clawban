@@ -12,6 +12,7 @@ use super::runs::{RunSignature, needs_refresh};
 use super::sample::{Layout, SAMPLE_NOW, SampleHome};
 use super::state::{Run, run_status};
 use super::*;
+use crate::rex::redact::Redactor;
 use crate::t3::command::{Command, ProviderSessionId, RunId};
 use crate::t3::db::messages::new_messages;
 use crate::t3::db::queue::Push;
@@ -671,7 +672,12 @@ fn only_what_the_user_typed_is_news() {
 #[test]
 fn open_requests_by_thread() {
     let (_home, database) = sample(Layout::Current);
-    let request = |thread| database.waiting_requests(&id(thread)).unwrap().pop();
+    let request = |thread| {
+        database
+            .waiting_requests(&id(thread), &Redactor::default())
+            .unwrap()
+            .pop()
+    };
     let maps = request("thread-maps").unwrap();
     assert_eq!(
         (maps.kind, maps.title.as_str()),
@@ -807,12 +813,14 @@ fn polling_200_unchanged_threads() {
     let database = home.database();
     let threads: Vec<_> = (0..200).map(|n| id(&format!("t{n}"))).collect();
     let attachments = home.paths().attachments();
-    let new_reader = |id: &ThreadId| crate::t3::transcript::TranscriptReader::new(id.clone());
+    let new_reader =
+        |id: &ThreadId| crate::t3::transcript::TranscriptReader::new(id.clone(), Arc::default());
     let mut readers: Vec<_> = threads.iter().map(new_reader).collect();
     for reader in &mut readers {
         reader.read_changes(&database, &attachments).unwrap();
     }
     let stamp = database.change_stamp().unwrap();
+    let redactor = Redactor::default();
     let measure = |what: &str, poll: &mut dyn FnMut()| {
         take_queries();
         let start = SystemClock.instant();
@@ -824,7 +832,7 @@ fn polling_200_unchanged_threads() {
     measure("before, status reads", &mut || {
         for thread in &threads {
             database.thread_snapshot(thread).unwrap();
-            database.waiting_requests(thread).unwrap();
+            database.waiting_requests(thread, &redactor).unwrap();
             database.background_work(thread).unwrap();
         }
     });

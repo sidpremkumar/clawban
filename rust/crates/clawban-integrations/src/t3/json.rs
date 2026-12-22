@@ -9,6 +9,8 @@ use serde::de::IntoDeserializer;
 use serde::de::value::Error as ValueError;
 use serde_json::{Map, Value};
 
+use crate::rex::redact::Redactor;
+
 /// A JSON object that was read from text.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Document(Map<String, Value>);
@@ -25,6 +27,24 @@ impl Document {
     pub(super) fn root(&self) -> Object<'_> {
         Object(&self.0)
     }
+}
+
+/// The JSON `text` with every text in it masked. Done before anything is cut short, or half a secret could stay.
+/// Unreadable JSON comes back as it is, and is read as nothing.
+pub(super) fn masked(text: &str, redactor: &Redactor) -> String {
+    fn mask(value: &mut Value, redactor: &Redactor) {
+        match value {
+            Value::String(text) => *text = redactor.redact(text),
+            Value::Array(items) => items.iter_mut().for_each(|item| mask(item, redactor)),
+            Value::Object(map) => map.values_mut().for_each(|value| mask(value, redactor)),
+            _ => {}
+        }
+    }
+    let Ok(mut value) = serde_json::from_str(text) else {
+        return text.to_owned();
+    };
+    mask(&mut value, redactor);
+    value.to_string()
 }
 
 /// The objects of a JSON array in `text`. `None` when it holds something else.

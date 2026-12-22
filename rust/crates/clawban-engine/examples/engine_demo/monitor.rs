@@ -196,14 +196,14 @@ impl Replay {
             telemetry: telemetry.clone(),
             tokens: tokens.clone(),
             audit: Arc::new(AuditLog::new(folder.join("audit.log"), clock.clone())),
-            redactor,
+            redactor: redactor.clone(),
             clock: clock.clone(),
             settings: Arc::new(RexSettings::default),
             prompts: folder.join("prompts"),
             home: "/nowhere".into(),
         }));
         let mut runtimes = RuntimeRegistry::default();
-        runtimes.register(Arc::new(T3Runtime::new(t3)));
+        runtimes.register(Arc::new(T3Runtime::new(t3, redactor.clone())));
         runtimes.register(rex.clone());
         runtimes.rex_enabled = true;
         let github = Arc::new(Client::new(runner.clone(), clock.clone()));

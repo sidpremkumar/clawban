@@ -1,12 +1,13 @@
 //! "Choose a Captain Thread" and "Choose a Rex Captain Pane": one of the user's own threads becomes the board's captain.
 
 use clawban_domain::agent_runtime::{RexAgentRef, RuntimeKind, WorktreeKind};
+use clawban_domain::board::workspace::T3Project;
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::coordinator::{Captain, CoordinatorThread};
-use clawban_domain::ids::{AgentId, BoardId, ProjectId, ThreadId};
+use clawban_domain::ids::{AgentId, BoardId, ThreadId};
 use clawban_engine::command::CoordinatorCommand;
 use clawban_integrations::rex::import::{Pane, board_with};
-use clawban_integrations::t3::db::threads::ThreadRow;
+use clawban_integrations::t3::cli::{ThreadListing, ThreadSummary};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::{Button, ErrorState, LoadingState, SheetChrome, icons, mono_badge};
@@ -19,7 +20,7 @@ use crate::shell::views;
 /// What can be picked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
-    Threads(Vec<ThreadRow>),
+    Threads(Vec<ThreadSummary>),
     Panes(Vec<Pane>),
 }
 
@@ -69,7 +70,7 @@ impl ThreadPicker {
         match found {
             Found::Threads(threads) => {
                 let now = app.now();
-                let line = |thread: &ThreadRow| Line {
+                let line = |thread: &ThreadSummary| Line {
                     title: thread.title.clone(),
                     detail: thread
                         .updated_at
@@ -260,7 +261,11 @@ impl AppState {
             .as_ref()
             .map(|captain| captain.thread.effective_runtime());
         let in_rex = on.rex.is_some() || captain == Some(RuntimeKind::Rex);
-        let project = on.t3.as_ref().map(|t3| t3.project_id.clone());
+        let project = on.t3.as_ref().map(|t3| T3Project {
+            id: t3.project_id.clone(),
+            title: t3.project_title.clone(),
+            workspace_root: t3.workspace_root.clone(),
+        });
         let place = if in_rex {
             on.rex.as_ref().map(|rex| &rex.repo_title)
         } else {
@@ -281,15 +286,15 @@ impl AppState {
         if !is_loading {
             return;
         }
-        if self.place.is_demo() {
-            let found = Found::Threads(super::demo::threads());
-            self.found_threads(board, Ok(found));
+        let Some(lookups) = self.lookups() else {
             return;
-        }
-        let library = self.library();
+        };
         let find = move || match project.filter(|_| !in_rex) {
-            Some(project) => library.threads(&project).map(Found::Threads),
-            None => library.panes().map(Found::Panes),
+            Some(project) => listed(lookups.t3_threads(&[project])).map(Found::Threads),
+            None => {
+                let panes = lookups.rex_panes().map(Found::Panes);
+                panes.map_err(|why| why.to_string())
+            }
         };
         let found = move |app: &mut Self, found, _: &mut Tx| app.found_threads(board, found);
         self.in_background(find, found, tx);
@@ -361,9 +366,28 @@ fn in_pane(pane: &Pane) -> Option<RexAgentRef> {
     })
 }
 
-/// A project's threads that aren't filed away, for the list.
-pub fn of_project(threads: Vec<ThreadRow>, project: &ProjectId) -> Vec<ThreadRow> {
-    let is_open =
-        |thread: &ThreadRow| thread.project == *project && thread.status != AgentStatus::Missing;
-    threads.into_iter().filter(is_open).collect()
+/// A project's threads that aren't filed away, or why T3 didn't list them.
+fn listed(found: ThreadListing) -> Result<Vec<ThreadSummary>, String> {
+    if let Some((_, why)) = found.errors.first() {
+        return Err(why.to_string());
+    }
+    let is_open = |thread: &ThreadSummary| thread.status != AgentStatus::Missing;
+    Ok(found.threads.into_iter().filter(is_open).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use clawban_integrations::t3::cli::CliError;
+
+    use super::*;
+
+    #[test]
+    fn a_project_t3_cant_list_says_why() {
+        let error = CliError::Failed("No such project.".to_owned());
+        let found = ThreadListing {
+            threads: Vec::new(),
+            errors: vec![("trailhead".to_owned(), error)],
+        };
+        assert_eq!(listed(found), Err("No such project.".to_owned()));
+    }
 }

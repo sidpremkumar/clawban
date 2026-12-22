@@ -5,7 +5,7 @@ mod lookups;
 mod outside;
 mod this_mac;
 
-pub use lookups::{Lookups, PictureError};
+pub use lookups::{Lookups, PictureError, T3Transcripts};
 pub use outside::Outside;
 pub use this_mac::{ThisMac, ThisMacParts};
 
