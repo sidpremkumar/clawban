@@ -22,7 +22,7 @@ pub enum Caller {
 }
 
 /// The mission a canvas belongs to: the one it was drawn for, else the one that shows it as its plan.
-fn owner<'a>(canvas: &Canvas, on: BoardContext<'a>) -> Option<&'a MissionFacts> {
+pub fn owner<'a>(canvas: &Canvas, on: BoardContext<'a>) -> Option<&'a MissionFacts> {
     let drawn_for = canvas.mission_id.and_then(|id| on.mission(id));
     drawn_for.or_else(|| {
         on.missions

@@ -3,20 +3,26 @@
 mod agents;
 mod args;
 mod boards;
+mod canvases;
 mod cards;
 mod config;
 mod crew;
 mod due_today;
+mod grafana;
+mod handoff;
 mod icon;
 mod import;
 mod inbox;
 mod lookup;
 mod messages;
+mod missions;
 mod notify;
 mod outside;
 mod page;
+mod picture;
 mod refusal;
 mod show;
+mod sketch;
 mod status;
 mod talk;
 mod watch;
@@ -172,24 +178,17 @@ fn run<T: Tool>(
     T::run(args, ask)?.text()
 }
 
-fn not_yet(tool: &'static str, _: Map<String, Value>, _: &Ask<'_>) -> Result<String, ToolError> {
-    Err(ToolError::NotYet(tool))
-}
-
 macro_rules! tools {
-    ($($name:literal $(=> $tool:ty)?,)+) => {
+    ($($name:literal => $tool:ty,)+) => {
         /// Every tool, in the order the Swift app lists them.
         pub(crate) const ALL: &[Entry] = &[$(Entry {
             name: concat!("clawban_", $name),
             schema: include_str!(concat!("../../schemas/", $name, ".json")),
-            run: tools!(@run $($tool)?),
+            run: run::<$tool>,
         }),+];
     };
-    (@run $tool:ty) => { run::<$tool> };
-    (@run) => { not_yet };
 }
 
-// One without a type isn't written yet.
 tools! {
     "list_boards" => boards::ListBoards,
     "get_board" => boards::GetBoard,
@@ -220,27 +219,27 @@ tools! {
     "ask_board_mate" => talk::AskBoardMate,
     "tell_mission_mate" => talk::TellMissionMate,
     "watch_pr" => watch::WatchPr,
-    "start_mission",
-    "mission_ask",
-    "update_mission",
-    "submit_plan",
-    "stage_proof",
-    "review_plan",
-    "check_result",
+    "start_mission" => missions::StartMission,
+    "mission_ask" => missions::AskUser,
+    "update_mission" => missions::UpdateMission,
+    "submit_plan" => missions::SubmitPlan,
+    "stage_proof" => missions::RecordProof,
+    "review_plan" => missions::ReviewPlan,
+    "check_result" => missions::ReportCheck,
     "delete_board" => config::DeleteBoard,
     "set_board_icon" => icon::SetBoardIcon,
     "set_pr_labels" => config::SetPrLabels,
-    "canvas_publish",
-    "sketch",
-    "canvas_get",
-    "canvas_list",
-    "canvas_png",
-    "canvas_delete",
-    "grafana_datasources",
-    "grafana_query",
-    "get_canvases",
-    "link_canvas",
-    "unlink_canvas",
+    "canvas_publish" => canvases::PublishCanvas,
+    "sketch" => canvases::DrawSketch,
+    "canvas_get" => canvases::GetCanvas,
+    "canvas_list" => canvases::ListCanvases,
+    "canvas_png" => picture::DrawCanvas,
+    "canvas_delete" => canvases::DeleteCanvas,
+    "grafana_datasources" => grafana::ListDatasources,
+    "grafana_query" => grafana::RunQuery,
+    "get_canvases" => canvases::LinkedCanvases,
+    "link_canvas" => canvases::LinkCanvas,
+    "unlink_canvas" => canvases::UnlinkCanvas,
     "send_to_agent" => messages::SendToAgent,
     "read_agent" => messages::ReadAgent,
     "answer_agent" => messages::AnswerAgent,

@@ -4,6 +4,7 @@
 pub use crate::outbound::{GitHubAct, GitHubDone};
 pub use clawban_integrations::github::labels::LabelSource;
 pub use clawban_integrations::github::pictures::{Picture, Placement, Posted};
+pub use clawban_integrations::grafana::{Datasource, GrafanaError, QueryResult};
 pub use clawban_integrations::linear::LinearError;
 pub use clawban_integrations::linear::dates::Day;
 pub use clawban_integrations::linear::due_today::Workspace;
@@ -25,5 +26,5 @@ pub use clawban_store::paths::DataRoot;
 
 /// Files only the user may read, never written or read through a link.
 pub mod private_files {
-    pub use clawban_integrations::rex::private_files::{read, write};
+    pub use clawban_integrations::rex::private_files::{read, write, write_in_shared_folder};
 }

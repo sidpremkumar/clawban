@@ -25,6 +25,8 @@ pub(crate) struct Draft<'a> {
     pub zone: &'a dyn LocalTime,
     pub seed: &'a mut Seed,
     pub errands: Vec<Errand>,
+    /// See [`Outcome::told`](crate::command::Outcome::told).
+    pub told: Vec<String>,
     pub files: FileChanges,
     /// Whoever had a token on them loses it once the change is made.
     pub deleted_boards: Vec<BoardId>,

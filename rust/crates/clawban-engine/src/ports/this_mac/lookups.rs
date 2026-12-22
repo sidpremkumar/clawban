@@ -2,11 +2,13 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use clawban_domain::agent_runtime::{RuntimeKind, ThreadMessage};
+use clawban_domain::board::canvas::CanvasQuery;
 use clawban_domain::board::workspace::T3Project;
 use clawban_domain::ids::{ProjectId, RexBlockId, RexSessionId, ThreadId};
 use clawban_domain::pr::labels::Label;
 use clawban_integrations::git::Git;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
+use clawban_integrations::grafana::{Datasource, GrafanaError, QueryResult};
 use clawban_integrations::http::images::{self, Image};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
@@ -95,6 +97,18 @@ impl Lookups for ThisMac {
     fn default_branch(&self, folder: &str) -> Option<String> {
         let git = Git::new(&*self.parts.runner, folder);
         git.default_branch().ok().flatten()
+    }
+
+    fn repo_files(&self, folder: &str) -> Option<Vec<String>> {
+        Git::new(&*self.parts.runner, folder).tracked_files().ok()
+    }
+
+    fn grafana_sources(&self) -> Result<Vec<Datasource>, GrafanaError> {
+        self.grafana()?.datasources()
+    }
+
+    fn grafana_run(&self, query: &CanvasQuery, range: &str) -> Result<QueryResult, GrafanaError> {
+        self.grafana()?.run(query, range)
     }
 
     fn picture(&self, address: &str) -> Result<Image, PictureError> {

@@ -148,10 +148,16 @@ fn publish(
     }
     let now = draft.now;
     let [a, b, c, d, e, ..] = draft.seed.bytes();
+    let is_it = |c: &Canvas| Some(c.id.as_str()) == page.id.as_deref();
+    let there = draft.board(board)?.canvases.iter().position(is_it);
+    if let (None, Some(id)) = (there, &page.id) {
+        let mut all = draft.work.boards.iter().flat_map(|b| &b.canvases);
+        // A valid id is ASCII.
+        if all.any(|c| c.id.as_str().eq_ignore_ascii_case(id)) {
+            return Err(CommandError::CanvasIdTaken(id.clone()));
+        }
+    }
     let canvases = &mut draft.board_mut(board)?.canvases;
-    let there = canvases
-        .iter()
-        .position(|c| Some(c.id.as_str()) == page.id.as_deref());
     let name = title(page.title.as_deref());
     let index = if let Some(index) = there {
         let canvas = &mut canvases[index];

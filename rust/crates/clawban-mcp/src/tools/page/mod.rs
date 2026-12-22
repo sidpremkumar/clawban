@@ -36,7 +36,7 @@ struct Shown<'a> {
     pulls: &'a [PrDetails],
 }
 
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -327,11 +327,7 @@ impl Ask<'_> {
         let (now, zone) = (self.engine.now(), &*self.engine.ports().zone);
         let missions = self.view.facts(board, Seen::at(now));
         let clock = (now + zone.utc_offset(now)).to_string();
-        let desk = self.engine.services();
-        let cards = self.view.cards_on(board.id);
-        let urls = cards.flat_map(|c| c.agent.iter().flat_map(|a| &a.pull_requests));
-        let known = urls.filter_map(|p| desk.as_ref()?.tools.eyes.pull(&p.url));
-        let pulls: Vec<_> = known.collect();
+        let pulls = self.known_pulls(board);
         let shown = Shown {
             on: board.with(&missions),
             now,

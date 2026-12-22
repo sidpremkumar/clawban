@@ -242,7 +242,7 @@ impl Errands {
         let seen = Observed {
             pulls: monitor.known_pulls(engine.view().all_cards().on(board)),
             starting: monitor.starting(),
-            files: None,
+            ..Observed::default()
         };
         let _ = engine.apply(MissionCommand::Step {
             board,

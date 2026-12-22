@@ -77,12 +77,32 @@ fn what_the_minion_needs_goes_to_the_users_inbox() {
         ),
         (
             json!({"message": "x", "sketch": {"nodes": []}}),
-            "`sketch` in clawban_tell_mate is not available yet",
+            "The sketch needs `blocks`",
         ),
     ] {
         let said = tell(From::T3("minion"), wrong).text;
         assert!(said.contains(why), "{why}: {said}");
     }
+}
+
+#[test]
+fn a_sketch_is_drawn_unless_there_is_a_page() {
+    let rig = Rig::live(FakeLookups::default());
+    let board = crewed(&rig);
+    let sketch = json!({"blocks": [{"type": "note", "text": "Two ways in"}]});
+    let with = |html: Value| json!({"message": "Which login?", "sketch": sketch, "html": html});
+    rig.ok(From::T3("minion"), "clawban_tell_mate", with(Value::Null));
+    rig.ok(
+        From::T3("minion"),
+        "clawban_tell_mate",
+        with(json!("<p>mine</p>")),
+    );
+    let view = rig.engine.view();
+    let items = view.board(board).unwrap().open_inbox();
+    let mut pages: Vec<_> = items.map(|item| item.html.clone().unwrap()).collect();
+    pages.sort_by_key(String::len);
+    assert_eq!(pages[0], "<p>mine</p>");
+    assert!(pages[1].contains("Two ways in"), "{}", pages[1]);
 }
 
 #[test]

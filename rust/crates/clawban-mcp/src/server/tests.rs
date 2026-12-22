@@ -360,3 +360,18 @@ fn a_dev_server_whose_port_is_taken_goes_elsewhere_and_never_to_the_shipped_apps
     let (_listener, got) = listen(&profile.on_port(port).unwrap()).unwrap();
     assert!(got != port && got != 47821);
 }
+
+#[test]
+fn it_counts_the_tool_calls() {
+    let live = live(8);
+    let status = |calls| ServerStatus {
+        port: live.server.port(),
+        calls,
+    };
+    live.get("/health", &live.token());
+    assert_eq!(live.server.status(), status(0));
+    live.post(&live.token(), &json!({"name": "clawban_list_boards"}));
+    live.post(&live.token(), &json!({"name": "clawban_nope"}));
+    live.post("wrong", &json!({"name": "clawban_list_boards"}));
+    assert_eq!(live.server.status(), status(2));
+}

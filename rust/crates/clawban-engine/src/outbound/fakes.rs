@@ -14,6 +14,7 @@ use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
 use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_domain::time::Timestamp;
 use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::github::pictures::Posted;
 use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan, execute};
@@ -81,6 +82,8 @@ pub struct FakeHands {
     pub answers: Mutex<Vec<Response>>,
     /// The GitHub that is changed, and what runs commands, in tests of that.
     pub github: Option<(Client, Arc<dyn ProcessRunner>)>,
+    /// What `gh` says when the next change fails, without a GitHub.
+    pub github_failure: Mutex<Option<String>>,
     /// For each worktree that was to go with its pane, whether Clove's own steps are approved.
     pub approvals: Mutex<Vec<bool>>,
     /// Runs while a session is being started.
@@ -296,7 +299,14 @@ impl Hands for FakeHands {
         let _ = self.call(act.to_string());
         match &self.github {
             Some((github, programs)) => act.run(github, &**programs),
-            None => Ok(GitHubDone::Sent),
+            None => match (lock(&self.github_failure).take(), act) {
+                (Some(why), _) => Err(GhError::Failed(why)),
+                (None, GitHubAct::PostImage { picture, .. }) => Ok(GitHubDone::Posted(Posted {
+                    url: "https://github.com/demo/picture".to_owned(),
+                    markdown: format!("![{}](https://github.com/demo/picture)", picture.alt),
+                })),
+                (None, _) => Ok(GitHubDone::Sent),
+            },
         }
     }
 

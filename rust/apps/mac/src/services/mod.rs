@@ -5,6 +5,7 @@ mod mcp;
 
 use clawban_engine::engine::Engine;
 use clawban_engine::services::{Config, Services, StartServicesError};
+use clawban_mcp::ServerStatus;
 
 /// The services as they run. Dropping it stops them too.
 #[must_use = "dropping it stops the services"]
@@ -20,6 +21,12 @@ impl Running {
     #[allow(dead_code, reason = "S21's diagnostics say it")]
     pub const fn is_live(&self) -> bool {
         self.engine.config().live
+    }
+
+    /// The MCP server's port and how often a tool was called, or why it doesn't run.
+    #[allow(dead_code, reason = "S21's Settings show it as \"Local server\"")]
+    pub fn mcp_server(&self) -> Result<ServerStatus, String> {
+        self.mcp.status()
     }
 
     /// Stops them and waits until they have, with everything saved.
@@ -47,6 +54,7 @@ mod tests {
         for live in [false, true] {
             let running = start(&demo.engine, Config { live }).unwrap();
             assert_eq!(running.is_live(), live);
+            assert_eq!(running.mcp_server().map(|server| server.calls), Ok(0));
             running.stop();
         }
     }

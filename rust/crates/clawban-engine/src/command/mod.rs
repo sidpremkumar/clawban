@@ -172,6 +172,8 @@ pub struct Outcome {
     /// Empty when everything was that way already.
     pub changes: Vec<Change>,
     pub errands: Vec<Errand>,
+    /// What the coordinator that asked for it is told, in order. Nobody else hears it. See [`Observed::by`].
+    pub told: Vec<String>,
 }
 
 /// Why a command was refused, in words for the user or an agent.
@@ -254,6 +256,9 @@ pub enum CommandError {
     CanvasTooLarge,
     #[error("A canvas id is letters, digits and dashes only.")]
     BadCanvasId,
+    /// Pages are kept by id alone, and macOS takes "a" and "A" for one file.
+    #[error("Another canvas already has the id \"{0}\". Leave the id out to make a new one.")]
+    CanvasIdTaken(String),
     #[error("That card has no agent to chat with.")]
     NoAgentChat,
     #[error(transparent)]

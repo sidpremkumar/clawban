@@ -19,7 +19,9 @@ use clawban_engine::command::{
 use clawban_engine::demo;
 use clawban_engine::engine::Engine;
 use clawban_engine::for_mcp::{PaneRole, TokenOwner};
-use clawban_engine::ports::fakes::{FakeHands, FakeLookups, FakeNotifier, Fakes, Quiet};
+use clawban_engine::ports::fakes::{
+    FakeCanvasRenderer, FakeHands, FakeLookups, FakeNotifier, Fakes, Quiet,
+};
 use clawban_engine::services::{self, Config, Services};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -85,9 +87,17 @@ pub(crate) struct Rig {
     pub window: Arc<Opened>,
     pub hands: Arc<FakeHands>,
     pub notifier: Arc<FakeNotifier>,
+    pub canvases: Arc<FakeCanvasRenderer>,
     // Stopped before its folder goes.
     services: Option<Services>,
     _dir: TempDir,
+}
+
+/// Everything outside, with this in T3, Rex and Linear.
+fn fakes(lookups: FakeLookups) -> Fakes {
+    let mut fakes = Fakes::at(demo::NOW);
+    fakes.lookups = Arc::new(lookups);
+    fakes
 }
 
 impl Rig {
@@ -97,9 +107,12 @@ impl Rig {
 
     /// With this in T3, Rex and Linear.
     pub(crate) fn beside(lookups: FakeLookups) -> Self {
-        let mut fakes = Fakes::at(demo::NOW);
-        fakes.lookups = Arc::new(lookups);
-        Self::on(demo::empty, &fakes)
+        Self::of(&fakes(lookups))
+    }
+
+    /// On what is outside, however it was set up.
+    pub(crate) fn of(fakes: &Fakes) -> Self {
+        Self::on(demo::empty, fakes)
     }
 
     /// With services in a dry run, beside `world`.
@@ -109,8 +122,7 @@ impl Rig {
 
     /// The same, with this in T3, Rex and Linear.
     pub(crate) fn dry_run_beside(world: Quiet, lookups: FakeLookups) -> Self {
-        let mut fakes = Fakes::at(demo::NOW);
-        fakes.lookups = Arc::new(lookups);
+        let mut fakes = fakes(lookups);
         fakes.outside = Some(Arc::new(world));
         let mut rig = Self::on(demo::empty, &fakes);
         rig.services = Some(services::start(&rig.engine, Config::default()).unwrap());
@@ -120,8 +132,7 @@ impl Rig {
     /// With services that act, with hands that only write it down, beside `lookups`.
     pub(crate) fn live(lookups: FakeLookups) -> Self {
         let hands = FakeHands::shared();
-        let mut fakes = Fakes::at(demo::NOW);
-        fakes.lookups = Arc::new(lookups);
+        let mut fakes = fakes(lookups);
         fakes.outside = Some(Arc::new(Quiet {
             hands: Some(hands.clone()),
             ..Quiet::default()
@@ -157,6 +168,7 @@ impl Rig {
             window,
             hands: FakeHands::shared(),
             notifier: fakes.notifier.clone(),
+            canvases: fakes.canvases.clone(),
             services: None,
             _dir: dir,
         }

@@ -209,6 +209,31 @@ fn a_dry_run_makes_neither_the_linear_project_nor_a_board_of_the_whole_team() {
 }
 
 #[test]
+fn a_linear_project_is_made_once_and_the_board_is_linked_to_it() {
+    let rig = Rig::live(FakeLookups::sample());
+    *rig.hands.linear.lock().unwrap() = Some(Arc::new(SampleLinear {
+        makes_projects: true,
+        ..SampleLinear::sample()
+    }));
+    let said = rig.ok(From::User, "clawban_create_board", with_new_project());
+    assert!(
+        said.contains("\"Trail maps\" (https://linear.app/example/project/new)"),
+        "{said}"
+    );
+    let link = named(&rig, "Maps").linear.unwrap();
+    assert_eq!(link.project_id.unwrap().as_str(), "project-new");
+    assert_eq!(link.project_name.as_deref(), Some("Trail maps"));
+    let mut calls = rig.hands.take();
+    calls.retain(|call| call.starts_with("project "));
+    assert_eq!(calls, ["project Trail maps"]);
+    let log = rig.engine.services().unwrap().tools.out.entries();
+    let made = log
+        .iter()
+        .filter(|entry| entry.act.to_string().contains("Trail maps"));
+    assert_eq!(made.count(), 1);
+}
+
+#[test]
 fn a_linear_project_that_cant_be_made_leaves_no_board() {
     let rig = Rig::live(FakeLookups::sample());
     *rig.hands.linear.lock().unwrap() = Some(Arc::new(SampleLinear::sample()));

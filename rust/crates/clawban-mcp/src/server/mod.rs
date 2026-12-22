@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -87,9 +88,18 @@ struct Shared {
     limits: Limits,
     clock: Arc<dyn Clock>,
     port: u16,
+    calls: AtomicU64,
     connections: Mutex<Connections>,
     /// Told when a connection ends.
     ended: Condvar,
+}
+
+/// How the server is doing, for Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServerStatus {
+    pub port: u16,
+    /// The tool calls since it started, refused ones too.
+    pub calls: u64,
 }
 
 /// The server as it runs. Dropping it stops it.
@@ -139,6 +149,7 @@ impl Server {
             limits,
             clock,
             port,
+            calls: AtomicU64::new(0),
             connections: Mutex::default(),
             ended: Condvar::new(),
         });
@@ -157,6 +168,13 @@ impl Server {
     /// The port it has.
     pub fn port(&self) -> u16 {
         self.shared.port
+    }
+
+    pub fn status(&self) -> ServerStatus {
+        ServerStatus {
+            port: self.port(),
+            calls: self.shared.calls.load(Ordering::Relaxed),
+        }
     }
 
     /// Why the bridge can't find it, if it can't.
@@ -419,7 +437,10 @@ fn respond(shared: &Shared, head: &Head, body: &[u8]) -> Response {
             }
         }
         ("POST", "/call") => match Call::parse(body, bearer) {
-            Ok(call) => shared.router.call(&call).into(),
+            Ok(call) => {
+                shared.calls.fetch_add(1, Ordering::Relaxed);
+                shared.router.call(&call).into()
+            }
             Err(why) => Response::error(Status::BadRequest, &why.to_string()),
         },
         (method, path) => Response::error(
