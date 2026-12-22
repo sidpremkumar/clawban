@@ -194,15 +194,6 @@ fn step(board: &Board, mission: MissionId, event: MissionEvent, seen: &Observed)
     .into()
 }
 
-/// Marks what a pull request's author wrote, when any of it is in there.
-fn shown(said: String, info: MissionInfo) -> Answer<MissionInfo> {
-    if info.has_outside_words() {
-        Answer::Fenced(said, info)
-    } else {
-        Answer::Plain(said, info)
-    }
-}
-
 pub(super) struct StartMission;
 
 #[derive(Deserialize)]
@@ -250,7 +241,7 @@ impl Tool for StartMission {
             let phase = mission.phase.label();
             format!("That mission already exists ({phase}); the user answers it in the chat.")
         };
-        Ok(shown(said, ask.show(id, MissionInfo::of)?))
+        Ok(Answer::Fenced(said, ask.show(id, MissionInfo::of)?))
     }
 }
 
@@ -294,7 +285,7 @@ impl Tool for AskUser {
         let Some(new) = new.filter(|_| now.questions.len() > mission.questions.len()) else {
             let said = "The user already has that question to answer.".to_owned();
             let info = ask.show(mission.id, MissionInfo::of)?;
-            return Ok(Answer::Plain(said, Asked::Before(Box::new(info))));
+            return Ok(Answer::Fenced(said, Asked::Before(Box::new(info))));
         };
         let said = format!(
             "Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D{}\" message. Don't \
@@ -305,6 +296,6 @@ impl Tool for AskUser {
             mission: now.title.clone(),
             question: new.question.clone(),
         };
-        Ok(Answer::Plain(said, asked))
+        Ok(Answer::Fenced(said, asked))
     }
 }

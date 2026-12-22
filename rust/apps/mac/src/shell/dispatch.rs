@@ -5,7 +5,8 @@ use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::review::ReviewPreset;
 use clawban_domain::ids::{BoardId, CardId, ColumnId, SectionId};
 use clawban_engine::command::{
-    BoardCommand, CardCommand, Made, PanelEdit, SectionCommand, SettingsCommand, UiCommand,
+    BoardCommand, CardCommand, Command as EngineCommand, CommandError, Made, Outcome, PanelEdit,
+    SectionCommand, SettingsCommand, UiCommand,
 };
 use clawban_engine::ports::{Openable, Sound};
 use clawban_integrations::http::status::Service;
@@ -24,6 +25,7 @@ use super::paste::{self, Pasted};
 use super::route::{About, ImportSource, Over, Route, Sheet};
 use super::state::{AppState, Phase};
 use crate::screens;
+use crate::startup::{Session, StartupError};
 use crate::update::Updates;
 
 impl AppState {
@@ -52,14 +54,13 @@ impl AppState {
             Command::Appearance(mode) => self.change_appearance(tx, |a| a.mode = mode),
             Command::ToggleSidebar => self.sidebar_shown = !self.sidebar_shown,
             Command::NewBoard => {
-                if self.start_empty(tx) {
-                    self.open_sheet(Route::BoardSettings, About::NewBoard);
-                }
+                let open = |app: &mut Self, _: &mut Tx| {
+                    app.open_sheet(Route::BoardSettings, About::NewBoard);
+                };
+                self.with_boards(open, tx);
             }
             Command::NewSection => {
-                if self.start_empty(tx) {
-                    self.ask_section_name(None, "", tx);
-                }
+                self.with_boards(|app, tx| app.ask_section_name(None, "", tx), tx);
             }
             Command::NewTask if self.selected.is_none() => self.act(Command::NewBoard, tx),
             Command::NewTask => self.on_board(Route::QuickTask),
@@ -149,9 +150,10 @@ impl AppState {
 
     /// The card goes into `column`, or where it fits.
     pub fn import(&mut self, source: ImportSource, column: Option<ColumnId>, tx: &mut Tx) {
-        if self.start_empty(tx) {
-            self.open_sheet(Route::Import, About::Import { source, column });
-        }
+        let open = move |app: &mut Self, _: &mut Tx| {
+            app.open_sheet(Route::Import, About::Import { source, column });
+        };
+        self.with_boards(open, tx);
     }
 
     /// A new session whose card goes into this column of the board on show.
@@ -201,21 +203,34 @@ impl AppState {
         tx.set_color_scheme(super::views::color_scheme(self));
     }
 
-    /// Goes on without importing when there are no boards yet. `false` while there can't be any.
-    pub fn start_empty(&mut self, tx: &mut Tx) -> bool {
+    /// Goes on with `then`, without importing when there are no boards yet: they are opened off the UI thread first, with
+    /// the first launch on show until then. While there can't be any boards, nothing happens.
+    pub fn with_boards(
+        &mut self,
+        then: impl FnOnce(&mut Self, &mut Tx) + Send + 'static,
+        tx: &mut Tx,
+    ) {
+        if self.engine().is_some() {
+            then(self, tx);
+            return;
+        }
         let Phase::FirstLaunch { locked, .. } = &mut self.phase else {
-            return self.engine().is_some();
+            return;
         };
-        let Some(locked) = locked.take() else {
-            return false;
+        // Without the lock on the folder, asking again does nothing.
+        let Some(locked) = locked.take() else { return };
+        let place = self.place.clone();
+        let started = |app: &mut Self, started: Result<Box<Session>, StartupError>, tx: &mut Tx| {
+            app.enter(match started {
+                Ok(session) => Phase::Ready(session),
+                Err(why) => Phase::Failed(why),
+            });
+            app.settle(tx);
+            if app.engine().is_some() {
+                then(app, tx);
+            }
         };
-        let phase = match self.place.start(locked) {
-            Ok(session) => Phase::Ready(Box::new(session)),
-            Err(why) => Phase::Failed(why),
-        };
-        self.enter(phase);
-        self.settle(tx);
-        self.engine().is_some()
+        self.in_background(move || place.start(locked).map(Box::new), started, tx);
     }
 
     fn add_review_board(&mut self, preset: ReviewPreset, tx: &mut Tx) {
@@ -301,16 +316,31 @@ impl AppState {
     ) {
         match self.handle.clone() {
             Some(handle) => {
-                let started = rune::task::spawn("clawban-work", move || {
+                let started = (self.background)(Box::new(move || {
                     let made = work();
                     handle.update(move |app, tx| done(app, made, tx));
-                });
+                }));
                 if let Err(why) = started {
                     self.warn(format!("Can't start a thread: {why}"), tx);
                 }
             }
             None => done(self, work(), tx),
         }
+    }
+
+    /// [`Self::apply`] for a change that [touches files](clawban_engine::command::Command::touches_files).
+    pub fn apply_in_background(&mut self, command: impl Into<EngineCommand>, tx: &mut Tx) {
+        let Some(engine) = self.engine().cloned() else {
+            return;
+        };
+        let command = command.into();
+        let done = |app: &mut Self, made: Result<Outcome, CommandError>, tx: &mut Tx| {
+            if let Err(why) = made {
+                app.warn(why.to_string(), tx);
+            }
+            app.settle(tx);
+        };
+        self.in_background(move || engine.apply(command), done, tx);
     }
 
     fn open_pull_request(&mut self, url: &str, on: PrSite, tx: &mut Tx) {
@@ -533,7 +563,7 @@ impl AppState {
                 self.name_section(section, &name, tx);
             }
             Dialog::DeleteBoard(board) => {
-                self.change(BoardCommand::Delete(board), tx);
+                self.apply_in_background(BoardCommand::Delete(board), tx);
             }
             Dialog::CompleteBoard { board, reopen } => {
                 self.change(BoardCommand::SetCompleted(board, !reopen), tx);

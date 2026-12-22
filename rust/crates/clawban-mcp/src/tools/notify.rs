@@ -107,6 +107,6 @@ impl Tool for NotifyUser {
             }
         };
         let said = format!("Notified the user.{}{next}", link.unwrap_or_default());
-        Ok(Answer::Plain(said, Notified { kind }))
+        Ok(Answer::Fenced(said, Notified { kind }))
     }
 }

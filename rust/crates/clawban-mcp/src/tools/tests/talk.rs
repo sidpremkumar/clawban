@@ -7,6 +7,7 @@ use clawban_engine::command::CoordinatorCommand;
 use clawban_engine::for_mcp::ThreadSnapshot;
 use clawban_engine::ports::fakes::{FakeLookups, Quiet};
 
+use super::outside::split;
 use super::*;
 use crate::testing::{in_rex, thread};
 
@@ -171,7 +172,7 @@ fn a_captain_whose_thread_cant_be_read_isnt_asked() {
     let (rig, ..) = trails(FakeLookups::default(), None);
     let args = json!({"board": "Trails", "question": "Hi?"});
     let said = rig.refused(From::User, "clawban_ask_board_mate", args);
-    assert!(said.starts_with("Couldn't reach"), "{said}");
+    assert!(below(&said).starts_with("Couldn't reach"), "{said}");
     assert!(sent(&rig, "captain").is_empty());
 }
 
@@ -292,10 +293,12 @@ fn a_post_is_kept_when_the_captain_cant_be_reached() {
     rig.hands.fail(RuntimeError::Failed("no T3".to_owned()));
     let post = json!({"text": "blocked on D2"});
     let said = rig.ok(From::T3("mate"), "clawban_post_to_board", post);
+    let (own, theirs) = split(&said);
     assert!(
-        said.contains("couldn't reach the board's captain (no T3)"),
-        "{said}"
+        own.contains("couldn't reach the board's captain ()"),
+        "{own}"
     );
+    assert_eq!(theirs, ["no T3"]);
     assert_eq!(data(&said)["delivered"], false);
     let view = rig.engine.view();
     assert_eq!(view.board(board).unwrap().crew_messages.len(), 1);

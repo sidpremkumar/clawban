@@ -151,7 +151,7 @@ impl Tool for DrawCanvas {
         let file = ask.picture_file(args.path.as_deref(), canvas)?;
 
         let drawn = ask.engine.ports().canvases.png(&picture);
-        let drawn = drawn.map_err(|why| Refusal::CanvasNotDrawn(reason(&why)))?;
+        let drawn = drawn.map_err(|why| Refusal::CanvasNotDrawn(ask.quote(&reason(&why))))?;
         let written = if given(args.path.as_deref()).is_some() {
             private_files::write_in_shared_folder(&file, &drawn.png)
         } else {
@@ -190,7 +190,7 @@ impl Tool for DrawCanvas {
             post_error: None,
         };
         let Some(pr) = pr else {
-            return Ok(Answer::Plain(format!("{said}\n{WHAT_NEXT}"), data));
+            return Ok(Answer::Fenced(format!("{said}\n{WHAT_NEXT}"), data));
         };
         let post = GitHubAct::PostImage {
             pr: pr.clone(),
@@ -234,10 +234,13 @@ impl Tool for DrawCanvas {
             }
             Ok(outbound::Answer::Done(_)) => said += &format!("\nPut it on {pr}."),
             Err(why) => {
-                said += &format!("\nThe picture is saved, but it was NOT put on {pr}: {why}.");
+                said += &format!(
+                    "\nThe picture is saved, but it was NOT put on {pr}: {}.",
+                    ask.quote(&why)
+                );
                 data.post_error = Some(why);
             }
         }
-        Ok(Answer::Plain(said, data))
+        Ok(Answer::Fenced(said, data))
     }
 }
