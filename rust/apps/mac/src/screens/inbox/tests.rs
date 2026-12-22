@@ -3,6 +3,9 @@
 use clawban_domain::bridge::ItemKind;
 use clawban_domain::ids::{BoardId, InboxItemId};
 use clawban_domain::inbox::{InboxItem, InboxKind};
+use clawban_engine::command::{PanelEdit, UiCommand};
+use clawban_kit::theme::Theme;
+use clawban_kit::tokens::{Tokens, Zoom};
 use clawban_store::settings::ui_state::PanelTab;
 use rune::Key;
 
@@ -181,14 +184,10 @@ fn the_tray_opens_with_the_keyboard_and_only_over_the_captains_chat() {
 fn a_board_with_nothing_in_its_inbox_has_no_tray() {
     let (mut rig, _) = trailhead(PanelTab::Chat);
     assert!(rig.rt.find("inbox-tray").is_some());
-    let chores = rig
-        .app()
-        .view()
-        .unwrap()
-        .boards()
-        .find(|b| b.name == "Chores");
+    let view = rig.app().view().unwrap();
+    let chores = view.boards().into_iter().find(|b| b.name == "Chores");
     let chores = chores.unwrap().id;
-    rig.run(Command::Go(Route::Board(chores)));
+    rig.run(Command::OpenBoard(chores));
     rig.update(|app, tx| {
         let edit = PanelEdit::Open(true);
         app.apply(
@@ -205,14 +204,9 @@ fn a_board_with_nothing_in_its_inbox_has_no_tray() {
 
 #[test]
 fn the_bar_grows_with_the_text() {
-    let mut rig = Rig::new();
-    let mut tall = |zoom: f32| {
-        let mut height = 0.0;
-        rig.update(|app, _| {
-            let theme = Theme::new(app.theme().p.clone(), Type::new(zoom));
-            height = bar_height(&theme);
-        });
-        height
+    let tall = |size: f32| {
+        let palette = Rig::new().app().theme().p.clone();
+        bar_height(&Theme::new(palette, Tokens::MAC.zoomed(Zoom::new(size))))
     };
     assert!((tall(1.0) - 28.0).abs() < 0.001);
     assert!((tall(1.5) - 42.0).abs() < 0.001);
