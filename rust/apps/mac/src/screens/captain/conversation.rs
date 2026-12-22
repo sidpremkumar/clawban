@@ -7,6 +7,7 @@ use clawban_kit::theme::Theme;
 use rune::{Cx, El, col, el};
 
 use super::composer;
+use super::pull_card;
 use super::subject::{Subject, Who};
 use super::transcript::{self, Draw};
 use crate::screens::inbox;
@@ -96,6 +97,7 @@ pub fn view(app: &AppState, theme: &Rc<Theme>, subject: &Subject, room: Room) ->
         })
         .child(body)
         .children(dropping)
+        .children(pull_card::view(app, theme, subject))
 }
 
 fn drop_overlay(theme: &Theme) -> El {

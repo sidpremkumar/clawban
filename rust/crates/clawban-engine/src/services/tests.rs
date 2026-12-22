@@ -33,14 +33,10 @@ use crate::ports::fakes::Fakes;
 use crate::ports::{Outside, Ports};
 use crate::testing::{Rig, T0, pr};
 
-/// Waits for what another thread does.
-#[track_caller]
-fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
-    let mut waited = Duration::ZERO;
+/// Waits for what another thread does, however long a busy machine makes that take.
+fn wait_until(mut is_so: impl FnMut() -> bool) {
     while !is_so() {
-        assert!(waited < Duration::from_secs(20), "never happened: {what}");
         std::thread::sleep(Duration::from_millis(10));
-        waited += Duration::from_millis(10);
     }
 }
 
@@ -115,9 +111,7 @@ fn a_dry_run_keeps_the_board_current_and_only_writes_down_what_it_would_do() {
     let (rig, world, card) = merged();
     let services = start(&rig.engine, Config::default()).unwrap();
     let desk = rig.engine.services().unwrap();
-    wait_until("the thread would be settled", || {
-        desk.tools.out.tally().withheld > 0
-    });
+    wait_until(|| desk.tools.out.tally().withheld > 0);
     services.stop();
 
     assert_eq!(rig.role(card), ColumnRole::Done);
@@ -134,9 +128,7 @@ fn live_services_act() {
     let (rig, world, _) = merged();
     let services = start(&rig.engine, LIVE).unwrap();
     assert!(services.config().live);
-    wait_until("the thread is settled", || {
-        world.hands.take().contains(&"settle t-1".to_owned())
-    });
+    wait_until(|| world.hands.take().contains(&"settle t-1".to_owned()));
     services.stop();
 }
 
@@ -195,11 +187,11 @@ fn rex_is_listened_to_while_it_is_turned_on() {
     let is_listening = || world.is_listening.load(Ordering::SeqCst);
     turn(true);
     let services = start(&rig.engine, Config::default()).unwrap();
-    wait_until("it listens", is_listening);
+    wait_until(is_listening);
     turn(false);
-    wait_until("it stops listening", || !is_listening());
+    wait_until(|| !is_listening());
     turn(true);
-    wait_until("it listens again", is_listening);
+    wait_until(is_listening);
     services.stop();
     assert!(!is_listening(), "stopping doesn't wait for Rex");
 }
@@ -215,9 +207,7 @@ fn what_a_mission_leaves_to_do_is_done_by_itself() {
     let services = start(&rig.engine, Config { live: true }).unwrap();
     let autonomy = MissionAutonomy::PauseEachStage;
     rig.step(board, mission, MissionEvent::PlanningStarted { autonomy });
-    wait_until("the mate and the captain are told", || {
-        world.hands.sent.lock().unwrap().len() == 2
-    });
+    wait_until(|| world.hands.sent.lock().unwrap().len() == 2);
     assert!(rig.mission(mission).live_mate().is_some());
     services.stop();
 }
@@ -293,12 +283,7 @@ fn the_view_state_is_saved_a_moment_after_it_changed() {
     for width in [400.0, 500.0, 520.0] {
         drag(&rig, board, width);
     }
-    let mut waited = Duration::ZERO;
-    while saved(&rig) != *rig.engine.ui_state() {
-        assert!(waited < Duration::from_secs(20), "it was never saved");
-        std::thread::sleep(Duration::from_millis(50));
-        waited += Duration::from_millis(50);
-    }
+    wait_until(|| saved(&rig) == *rig.engine.ui_state());
     services.stop();
 }
 

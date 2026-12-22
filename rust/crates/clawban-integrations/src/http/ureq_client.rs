@@ -161,7 +161,8 @@ mod tests {
             reader.read_exact(&mut body).unwrap();
             socket.write_all(answer.as_bytes()).unwrap();
             if answer.is_empty() {
-                thread::sleep(Duration::from_millis(300));
+                // Says nothing until the client has hung up.
+                let _ = reader.read(&mut [0]);
             }
             sent + &String::from_utf8(body).unwrap()
         });

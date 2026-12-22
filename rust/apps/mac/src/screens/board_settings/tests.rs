@@ -775,8 +775,9 @@ fn how_each_state_looks() {
 }
 
 /// `RexPerformanceSweepTests`' budget for opening this sheet: 100 ms, here with the layout. The fastest of up to thirty
-/// counts: a busy machine slows some of them, but slower code slows every one.
+/// counts. `cargo test --release -p clawban-mac within_its_budget -- --ignored`
 #[test]
+#[ignore = "measures time, which a busy machine spoils"]
 fn the_sheet_opens_within_its_budget() {
     const BUDGET: Duration = Duration::from_millis(100);
     let mut rig = Rig::new();

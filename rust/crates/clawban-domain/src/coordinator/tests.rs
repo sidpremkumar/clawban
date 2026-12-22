@@ -180,6 +180,11 @@ fn events_go_to_the_mission_mate_then_the_minion_then_the_captain() {
     assert_eq!(hears(&board, &card), Some("captain".into()));
     board.minion = minion("minion");
     assert_eq!(hears(&board, &card), Some("minion".into()));
+    for own in ["captain", "minion"] {
+        let mut itself = card_with(&board, own, AgentStatus::Running);
+        edit(&mut itself, |a| a.thread_id = own.into());
+        assert_eq!(hears(&board, &itself), None, "{own} is no card's agent");
+    }
     assert_eq!(
         talker_thread(&card, board.with(&missions)),
         Some(&"captain".into())

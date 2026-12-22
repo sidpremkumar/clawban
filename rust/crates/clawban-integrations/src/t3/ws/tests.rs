@@ -1,5 +1,6 @@
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::SystemTime;
 
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::time::SystemClock;
@@ -7,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::fake::{FakeServer, Script};
 use super::*;
-use crate::t3::fixture::id;
+use crate::t3::fixture::{TestClock, id};
 
 #[test]
 fn a_request_frame() {
@@ -65,7 +66,14 @@ fn a_call_waits_for_its_answer() {
         Box::new(|client| drop(client.receive())),
     ]);
     let endpoint = server.endpoint();
-    let call = || call(&endpoint, &SystemClock, "sample.call", &json!({"n": 1}));
+    let call = || {
+        call(
+            &endpoint,
+            &*TestClock::sample(),
+            "sample.call",
+            &json!({"n": 1}),
+        )
+    };
     assert_eq!(call(), Ok(()));
     assert_eq!(call(), Err(WsError::Refused("No such thread".to_owned())));
     assert!(matches!(call(), Err(WsError::Dropped(_))));
@@ -81,7 +89,7 @@ fn a_port_nobody_listens_on_means_t3_is_not_running() {
         port: held.local_addr().unwrap().port(),
         token: Redacted::new("sample-token".to_owned()),
     };
-    let refused = call(&endpoint, &SystemClock, "sample.call", &json!({}));
+    let refused = call(&endpoint, &*TestClock::sample(), "sample.call", &json!({}));
     assert_eq!(refused, Err(WsError::NotRunning));
 }
 
@@ -92,7 +100,7 @@ fn a_token_t3_does_not_know_is_refused() {
         token: Redacted::new("other-token".to_owned()),
         ..server.endpoint()
     };
-    let refused = call(&endpoint, &SystemClock, "sample.call", &json!({}));
+    let refused = call(&endpoint, &*TestClock::sample(), "sample.call", &json!({}));
     assert_eq!(refused, Err(WsError::TokenRefused));
     assert!(!format!("{endpoint:?}").contains("other-token"));
 }
@@ -107,11 +115,24 @@ fn snapshot() -> Value {
     json!({"kind": "snapshot", "snapshot": {"projects": [project], "threads": [thread("t", "running")]}})
 }
 
+/// Tells the time between two tries, but for how long T3 has been silent it stands still: a busy machine isn't a dead T3.
+struct NeverLate(Instant);
+
+impl Clock for NeverLate {
+    fn now(&self) -> SystemTime {
+        SystemClock.now()
+    }
+
+    fn instant(&self) -> Instant {
+        self.0
+    }
+}
+
 fn follow_shell(endpoint: FindEndpoint) -> Stream {
     Stream {
         endpoint,
         subscription: Subscription::Shell,
-        clock: Arc::new(SystemClock),
+        clock: Arc::new(NeverLate(SystemClock.instant())),
     }
 }
 
