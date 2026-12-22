@@ -6,7 +6,7 @@ mod runtimes;
 use std::sync::Arc;
 
 use clawban_domain::time::SystemClock;
-use clawban_engine::outbound::live::Permit;
+use clawban_engine::outbound::live::{Permit, ShippedApp};
 use clawban_engine::ports::{
     AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, Outside, PortError, Ports,
     ThisMac, ThisMacParts,
@@ -29,6 +29,7 @@ pub fn real(
     root: &DataRoot,
     notifier: Arc<MacNotifier>,
     permit: Option<&Permit>,
+    shipped: Arc<dyn ShippedApp>,
     seed: Seed,
 ) -> Result<Ports, TokenError> {
     let clock = Arc::new(SystemClock);
@@ -43,6 +44,7 @@ pub fn real(
         tokens: tokens.clone(),
         redactor,
         show_rex: Arc::new(runtimes::show_rex),
+        shipped,
         build: build(),
     }));
     Ok(Ports {

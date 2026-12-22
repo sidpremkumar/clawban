@@ -97,6 +97,7 @@ mod tests {
     use std::net::TcpStream;
 
     use clawban_engine::demo;
+    use clawban_engine::outbound::live::InstalledApp;
     use clawban_engine::ports::fakes::{FakeSecrets, Fakes};
     use clawban_engine::ports::{Outside as _, ThisMac, ThisMacParts};
     use clawban_engine::tokens::Tokens;
@@ -174,18 +175,20 @@ mod tests {
     /// The clients are made here and asked nothing.
     fn this_mac(root: &DataRoot, fakes: &Fakes) -> ThisMac {
         let clock = fakes.clock.clone();
+        let runner = Arc::new(SystemRunner::new());
         let secrets = Arc::new(FakeSecrets::default());
         let redactor = ThisMac::redactor_for(secrets.clone());
         let seed = Seed::fixed([1; 16]);
         let tokens = Tokens::open(root, seed, redactor.clone(), clock.clone()).unwrap();
         ThisMac::new(ThisMacParts {
             root: root.clone(),
-            runner: Arc::new(SystemRunner::new()),
+            runner: runner.clone(),
             clock,
             secrets,
             tokens: Arc::new(tokens),
             redactor,
             show_rex: Arc::new(|| {}),
+            shipped: Arc::new(InstalledApp::new(root.path(), runner)),
             build: "1".to_owned(),
         })
     }

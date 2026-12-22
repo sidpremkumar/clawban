@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use clawban_domain::agent_runtime::{
     RuntimeError, RuntimeKind, SendRequest, StartRequest, Started,
 };
+use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::ThreadId;
@@ -44,6 +45,8 @@ pub(crate) struct FakeHands {
     pub calls: Mutex<Vec<String>>,
     pub sent: Mutex<Vec<(ThreadId, SendRequest)>>,
     pub prompts: Mutex<Vec<String>>,
+    /// The models coordinators were started with.
+    pub models: Mutex<Vec<Option<ThreadModel>>>,
     /// The agents asked for, those that couldn't start too.
     pub starts: Mutex<Vec<StartRequest>>,
     /// Branches that are there already.
@@ -181,6 +184,7 @@ impl Hands for FakeHands {
         request: &StartCoordinator<'_>,
     ) -> Result<CoordinatorThread, RuntimeError> {
         self.call(format!("start {}", request.title))?;
+        self.models.lock().unwrap().push(request.model.cloned());
         self.prompts.lock().unwrap().push(request.prompt.to_owned());
         if let Some(run) = &*self.on_start.lock().unwrap() {
             run();

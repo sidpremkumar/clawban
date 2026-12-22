@@ -3,14 +3,12 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
-use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
+use clawban_domain::secrets::{Redacted, SecretKey};
 use clawban_domain::time::Clock;
 use clawban_integrations::github::Client;
 use clawban_integrations::github::cache::PrCache;
 use clawban_integrations::http::{HttpClient, UreqClient};
-use clawban_integrations::linear::LinearApi;
-use clawban_integrations::linear::graphql::GraphQlClient;
-use clawban_integrations::linear::mcp::McpClient;
+use clawban_integrations::linear::{self, LinearApi};
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::process::SystemRunner;
 use clawban_integrations::rex::audit::AuditLog;
@@ -30,7 +28,7 @@ use super::{Outside, Secrets};
 use crate::engine::{Engine, WeakEngine};
 use crate::monitor::eyes::Eyes;
 use crate::monitor::real_eyes::{RealEyes, RealEyesParts};
-use crate::outbound::live::{InstalledApp, ShippedApp};
+use crate::outbound::live::ShippedApp;
 use crate::outbound::{Hands, RealHands, RealHandsParts};
 use crate::tokens::Tokens;
 
@@ -46,6 +44,8 @@ pub struct ThisMacParts {
     pub redactor: Arc<Redactor>,
     /// Brings Rex.app to the front.
     pub show_rex: Arc<dyn Fn() + Send + Sync>,
+    /// The shipped app, which going live has to keep out of the way of.
+    pub shipped: Arc<dyn ShippedApp>,
     /// The app's build.
     pub build: String,
 }
@@ -215,8 +215,7 @@ impl Outside for ThisMac {
     }
 
     fn shipped(&self) -> Arc<dyn ShippedApp> {
-        let support = self.parts.runner.home().join("Library/Application Support");
-        Arc::new(InstalledApp::new(&support, self.parts.runner.clone()))
+        self.parts.shipped.clone()
     }
 
     fn redactor(&self) -> Arc<Redactor> {
@@ -256,31 +255,21 @@ impl Linear {
     /// A sign-in counts before a key. `None` when the user has neither.
     fn client(&self) -> Option<Arc<dyn LinearApi>> {
         let signed_in = self.secrets.get(SecretKey::LinearOAuthTokens);
-        let is_signed_in = signed_in.is_some();
         let secret = signed_in.or_else(|| self.secrets.get(SecretKey::LinearApiKey))?;
         let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, client)) = made.as_ref().filter(|(with, _)| *with == secret) {
             return Some(client.clone());
         }
-        let client: Arc<dyn LinearApi> = if is_signed_in {
-            Arc::new(self.signed_in()?)
-        } else {
-            let source: &dyn SecretSource = &*self.secrets;
-            let (http, clock) = (self.http.clone(), self.clock.clone());
-            Arc::new(GraphQlClient::new(source, http, clock).ok()?)
-        };
-        *made = Some((secret, client.clone()));
-        Some(client)
-    }
-
-    fn signed_in(&self) -> Option<McpClient> {
-        let secrets = self.secrets.clone();
+        let store = self.secrets.clone();
         let save = move |tokens| {
             // It goes on with the new ones in memory. The next launch asks for a new sign-in.
-            let _ = secrets.save(SecretKey::LinearOAuthTokens, Some(&tokens));
+            let _ = store.save(SecretKey::LinearOAuthTokens, Some(&tokens));
         };
         let (http, clock) = (self.http.clone(), self.clock.clone());
-        McpClient::new(&*self.secrets, http, clock, Box::new(save)).ok()
+        let client = linear::connect(&*self.secrets, http, clock, Box::new(save)).ok()?;
+        let client: Arc<dyn LinearApi> = Arc::from(client);
+        *made = Some((secret, client.clone()));
+        Some(client)
     }
 }
 
