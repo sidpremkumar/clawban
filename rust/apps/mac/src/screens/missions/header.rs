@@ -14,6 +14,7 @@ use rune::{El, HasPopup, el, row};
 
 use super::parts::{Tone, fold, pressable};
 use crate::screens::captain;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 /// In a narrower panel the Workbench button is an icon, to leave the title some room.
@@ -122,7 +123,7 @@ pub fn view(
         .children(note)
         .child(el().grow(1.0).min_w(4.0))
         .children(is_folded.then(|| folded_act(theme, of)).flatten())
-        .children((!in_yard).then(|| workbench(theme, of, captain::panel_width(app))))
+        .children((!in_yard).then(|| workbench(app, theme, of, captain::panel_width(app))))
         .child(show_on_board(app, theme, of, in_yard))
         .child(menu.build(theme).has_popup(HasPopup::Menu))
 }
@@ -156,7 +157,7 @@ fn continue_label(wave: &NextWave) -> String {
 }
 
 /// Opens the mission's canvas beside its decisions, or asks for one.
-fn workbench(theme: &Theme, of: &MissionState<'_>, width: f32) -> El {
+fn workbench(app: &AppState, theme: &Theme, of: &MissionState<'_>, width: f32) -> El {
     let mission = of.mission;
     let id = mission.id;
     let canvas = mission.canvas_id.as_ref();
@@ -179,6 +180,7 @@ fn workbench(theme: &Theme, of: &MissionState<'_>, width: f32) -> El {
         None => Button::icon(&icons::PLUS, "Make plan canvas")
             .key("make-plan-canvas")
             .help("Ask the mate to draw this mission's plan on a canvas")
+            .disabled(app.is_sending(&Sending::PlanCanvas(id)))
             .on_press(move |app: &mut AppState, tx| app.ask_for_plan_canvas(id, tx)),
     };
     button.build(theme).shrink_by(0.0)

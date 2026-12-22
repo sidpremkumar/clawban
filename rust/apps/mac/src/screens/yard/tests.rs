@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use clawban_domain::coordinator::Minion;
@@ -11,7 +12,9 @@ use rune::{Key, Mods};
 
 use super::chat::rail_width;
 use super::{ROOT, panel, scenes};
-use crate::screens::bridge::tests::{command_click, has, settle, tab_reaches_everything};
+use crate::screens::bridge::tests::{
+    CMD, command_click, has, is_off, settle, tab_reaches_everything,
+};
 use crate::screens::card::hands::live_rig;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
@@ -226,6 +229,37 @@ fn asking_for_a_canvas_is_a_dry_run() {
         rig.click("yard-canvas-ask");
         assert!(has(&rig, DryRunNotice::TITLE), "{name}");
     }
+}
+
+/// Pressed twice while the captain is being asked, it is asked once. When that failed it can be asked again.
+#[test]
+fn the_captain_is_asked_for_a_canvas_once() {
+    let (mut rig, written) = live_rig();
+    rig.update(|app, _| {
+        scenes::open(app, "Trailhead").unwrap();
+    });
+    settle(&mut rig);
+    let canvas = "yard-canvas-ask";
+    let asked = || {
+        let told = written.told.lock().unwrap();
+        told.iter()
+            .filter(|(_, said)| said.contains("canvas"))
+            .count()
+    };
+    assert_eq!(asked(), 0);
+    for (tries, is_heard) in [(1, false), (2, true)] {
+        written.is_heard.store(is_heard, Ordering::SeqCst);
+        assert!(!is_off(&rig, canvas), "try {tries}");
+        rig.hold();
+        rig.click(canvas);
+        assert!(is_off(&rig, canvas));
+        rig.click(canvas);
+        rig.key(Key::Enter, CMD);
+        rig.update(|app, tx| app.ask_for_canvas(true, tx));
+        rig.release();
+        assert_eq!(asked(), tries);
+    }
+    assert!(!is_off(&rig, canvas));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeError, SendRequest, StartRequest, Started};
@@ -43,6 +44,10 @@ pub const FORKED: &str = "clove rm refused: clone has child forks; re-run with -
 #[derive(Default)]
 pub struct Written {
     pub answers: Mutex<Vec<(ThreadId, Response)>>,
+    /// What coordinators were told, also when they didn't hear it.
+    pub told: Mutex<Vec<(ThreadId, String)>>,
+    /// Whether a coordinator hears what it is told. Until then sending fails.
+    pub is_heard: AtomicBool,
     pub started: Mutex<Vec<StartRequest>>,
     pub settled: Mutex<Vec<Settle>>,
     /// Each change of labels: the pull request, whether they were added, and which.
@@ -145,9 +150,14 @@ impl Hands for Live {
 
     fn send_to_coordinator(
         &self,
-        _: &CoordinatorThread,
-        _: &SendRequest,
+        to: &CoordinatorThread,
+        request: &SendRequest,
     ) -> Result<(), RuntimeError> {
+        let told = (to.thread_id.clone(), request.message.clone());
+        self.0.told.lock().unwrap().push(told);
+        if self.0.is_heard.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         unasked()
     }
 

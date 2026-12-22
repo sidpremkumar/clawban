@@ -47,8 +47,10 @@ pub fn view(theme: &Theme, board: &Board, mission: &Mission) -> El {
     } else {
         Button::secondary(again)
     };
+    // Until the mate has the last request, which is repeated until it does, there is nothing to run again.
     let again = again
         .key("rerun-checks")
+        .disabled(mission.check_requested_at.is_none())
         .on_press(move |app: &mut AppState, tx| {
             app.step_a_mission(at, MissionEvent::ChecksRerun, tx);
         });

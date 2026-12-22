@@ -1,5 +1,7 @@
 //! Missions in the whole app, on the demo's boards: what each control does, and that all of them can be reached.
 
+use std::sync::atomic::Ordering;
+
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::bridge::ItemKind;
 use clawban_domain::ids::{BoardId, MissionId};
@@ -14,9 +16,10 @@ use rune::{Key, Mods};
 use super::scenes::{self, PLANNED, PLANNING, PROPOSED, amended, building, checking, open, step};
 use super::state::Ask;
 use crate::screens::bridge::forms::main_key;
-use crate::screens::bridge::tests::{command_click, has, settle, tab_reaches_everything};
+use crate::screens::bridge::tests::{command_click, has, is_off, settle, tab_reaches_everything};
 use crate::screens::captain::subject;
 use crate::screens::captain::tests::toasts;
+use crate::screens::card::hands::live_rig;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
@@ -208,6 +211,36 @@ fn a_paused_build_goes_on_when_the_user_says_so() {
     assert!(!was_paused || !paused(&rig));
 }
 
+/// Pressed twice while the mate is being asked, it is asked once. When that failed it can be asked again.
+#[test]
+fn a_mate_is_asked_for_the_plans_canvas_once() {
+    let (mut rig, written) = live_rig();
+    let mut at = None;
+    rig.update(|app, _| at = building(app));
+    rig.frames();
+    let (_, id) = at.unwrap();
+    let make = "make-plan-canvas";
+    let asked = || {
+        let told = written.told.lock().unwrap();
+        told.iter()
+            .filter(|(_, said)| said.contains("canvas"))
+            .count()
+    };
+    let before = asked();
+    for (tries, is_heard) in [(1, false), (2, true)] {
+        written.is_heard.store(is_heard, Ordering::SeqCst);
+        assert!(!is_off(&rig, make), "try {tries}");
+        rig.hold();
+        rig.click(make);
+        assert!(is_off(&rig, make));
+        rig.click(make);
+        rig.update(|app, tx| app.ask_for_plan_canvas(id, tx));
+        rig.release();
+        assert_eq!(asked() - before, tries);
+    }
+    assert!(!is_off(&rig, make));
+}
+
 #[test]
 fn the_closing_checks_run_again_or_are_waived() {
     let (mut rig, at) = rig(checking);
@@ -216,10 +249,13 @@ fn the_closing_checks_run_again_or_are_waived() {
         &mut rig,
         "ask for the closing checks of “Trail sharing” again",
     );
+    // Not twice, before the mate has heard of it.
+    assert!(is_off(&rig, "rerun-checks"));
     rig.update(|app, _| {
         let by = RunBy::Coordinator;
         step(app, at, MissionEvent::ChecksRequested { by });
     });
+    assert!(!is_off(&rig, "rerun-checks"), "the mate has the request");
 
     let (mut rig, at) = self::rig(checking);
     press(&mut rig, "finish-anyway");

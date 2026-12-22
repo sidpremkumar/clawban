@@ -156,6 +156,20 @@ impl Rig {
         self.frames();
     }
 
+    /// Has what goes to the background wait there, as if it took a while.
+    pub fn hold(&mut self) {
+        self.rt.state.held = Some(Vec::new());
+    }
+
+    /// Does what waited, in order. What starts from here on is done at once again.
+    pub fn release(&mut self) {
+        self.update(|app, tx| {
+            for work in app.held.take().unwrap_or_default() {
+                work(app, tx);
+            }
+        });
+    }
+
     pub fn run(&mut self, command: Command) {
         self.update(|app, tx| app.run(command, tx));
     }
