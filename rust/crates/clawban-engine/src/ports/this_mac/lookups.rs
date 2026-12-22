@@ -1,0 +1,103 @@
+use std::path::Path;
+use std::sync::PoisonError;
+
+use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::board::workspace::T3Project;
+use clawban_domain::ids::{ProjectId, RexSessionId, ThreadId};
+use clawban_domain::pr::labels::Label;
+use clawban_integrations::git::Git;
+use clawban_integrations::github::labels::{LabelError, LabelSource};
+use clawban_integrations::http::images::{self, Image};
+use clawban_integrations::rex::RexError;
+use clawban_integrations::rex::client::Inspection;
+use clawban_integrations::rex::import::{self, Pane};
+use clawban_integrations::t3::cli::ThreadListing;
+use clawban_integrations::t3::db::DbError;
+use clawban_integrations::t3::db::threads::ThreadModelState;
+use clawban_integrations::t3::models::{self, ModelSelection, Provider};
+use clawban_integrations::t3::requests::PendingRequest;
+use clawban_integrations::t3::skills::{self, Skill, SkillFolders};
+
+use super::ThisMac;
+use crate::ports::{Lookups, Outside, PictureError};
+use crate::sync::LinearReader;
+
+impl ThisMac {
+    /// Whether the app may reach outside, which is the gate's to say.
+    pub(super) fn is_live(&self) -> bool {
+        let served = self.engine.lock().unwrap_or_else(PoisonError::into_inner);
+        let services = served.upgrade().and_then(|engine| engine.services());
+        services.is_some_and(|desk| desk.tools.out.is_live())
+    }
+}
+
+impl Lookups for ThisMac {
+    fn t3_installed(&self) -> bool {
+        let t3 = self.runtimes.registered(RuntimeKind::T3);
+        t3.is_some_and(|t3| t3.is_installed())
+    }
+
+    fn t3_projects(&self) -> Result<Vec<T3Project>, DbError> {
+        self.t3.database.projects()
+    }
+
+    fn t3_threads(&self, projects: &[T3Project]) -> ThreadListing {
+        self.t3.cli.all_threads(projects)
+    }
+
+    fn t3_models(&self) -> Vec<Provider> {
+        models::load(&self.t3.paths)
+    }
+
+    fn t3_default_model(&self, project: &ProjectId) -> Result<Option<ModelSelection>, DbError> {
+        self.t3.database.project_default_model(project)
+    }
+
+    fn t3_thread_model(&self, thread: &ThreadId) -> Result<Option<ThreadModelState>, DbError> {
+        self.t3.database.model_selection(thread)
+    }
+
+    fn requests(&self, thread: &ThreadId) -> Result<Vec<PendingRequest>, DbError> {
+        self.t3.database.waiting_requests(thread)
+    }
+
+    fn skills(&self, runtime: RuntimeKind, workspace: Option<&Path>) -> Vec<Skill> {
+        let home = self.parts.runner.home();
+        let folders = SkillFolders {
+            claude: &skills::config_dir(&self.t3.paths, None, home),
+            home,
+            workspace,
+        };
+        folders.discover(runtime)
+    }
+
+    fn rex_panes(&self) -> Result<Vec<Pane>, RexError> {
+        import::panes(&self.rex_client)
+    }
+
+    fn rex_session(&self, session: &RexSessionId) -> Result<Inspection, RexError> {
+        self.rex_client.inspect(session)
+    }
+
+    fn linear(&self) -> Option<LinearReader> {
+        Outside::linear(self)
+    }
+
+    fn labels(&self, source: &LabelSource, force: bool) -> Result<Vec<Label>, LabelError> {
+        let mut lists = self.labels.lock().unwrap_or_else(PoisonError::into_inner);
+        let labels = lists.get(&self.github, source, force)?;
+        Ok(labels.to_vec())
+    }
+
+    fn default_branch(&self, folder: &str) -> Option<String> {
+        let git = Git::new(&*self.parts.runner, folder);
+        git.default_branch().ok().flatten()
+    }
+
+    fn picture(&self, address: &str) -> Result<Image, PictureError> {
+        if !self.is_live() {
+            return Err(PictureError::DryRun);
+        }
+        Ok(images::board_icon(&self.web, address)?)
+    }
+}

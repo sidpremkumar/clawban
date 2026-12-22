@@ -1,0 +1,69 @@
+//! What is in T3 Code, Rex, Linear and the user's repos, to show or to choose from.
+
+use std::path::Path;
+
+use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::board::workspace::T3Project;
+use clawban_domain::ids::{ProjectId, RexSessionId, ThreadId};
+use clawban_domain::pr::labels::Label;
+use clawban_integrations::github::labels::{LabelError, LabelSource};
+use clawban_integrations::http::images::{Image, ImageError};
+use clawban_integrations::rex::RexError;
+use clawban_integrations::rex::client::Inspection;
+use clawban_integrations::rex::import::Pane;
+use clawban_integrations::t3::cli::ThreadListing;
+use clawban_integrations::t3::db::DbError;
+use clawban_integrations::t3::db::threads::ThreadModelState;
+use clawban_integrations::t3::models::{ModelSelection, Provider};
+use clawban_integrations::t3::requests::PendingRequest;
+use clawban_integrations::t3::skills::Skill;
+
+use crate::sync::LinearReader;
+
+/// Why there is no picture.
+#[derive(Debug, thiserror::Error)]
+pub enum PictureError {
+    #[error(
+        "This is a dry run, so the picture wasn't downloaded. Start Clawban with --live to download it."
+    )]
+    DryRun,
+    #[error(transparent)]
+    Image(#[from] ImageError),
+}
+
+/// Looks things up and changes nothing. Each call may take seconds, so make it off the UI thread.
+pub trait Lookups: Send + Sync {
+    /// Whether T3 Code is on this Mac. Without it there are no projects either.
+    fn t3_installed(&self) -> bool;
+    /// Most recently changed first.
+    fn t3_projects(&self) -> Result<Vec<T3Project>, DbError>;
+    /// The threads of all of `projects`, last active first, and which of them couldn't be listed.
+    fn t3_threads(&self, projects: &[T3Project]) -> ThreadListing;
+    /// The models T3 can start threads with.
+    fn t3_models(&self) -> Vec<Provider>;
+    /// The model `project` starts threads with, if the user set one in T3.
+    fn t3_default_model(&self, project: &ProjectId) -> Result<Option<ModelSelection>, DbError>;
+    /// The model `thread` uses. `None` when the thread is gone or T3 recorded none.
+    fn t3_thread_model(&self, thread: &ThreadId) -> Result<Option<ThreadModelState>, DbError>;
+    /// What `thread` waits on the user for, oldest first.
+    fn requests(&self, thread: &ThreadId) -> Result<Vec<PendingRequest>, DbError>;
+    /// The skills and slash commands an agent of `runtime` knows in `workspace`.
+    fn skills(&self, runtime: RuntimeKind, workspace: Option<&Path>) -> Vec<Skill>;
+
+    /// Every pane in Rex.
+    fn rex_panes(&self) -> Result<Vec<Pane>, RexError>;
+    fn rex_session(&self, session: &RexSessionId) -> Result<Inspection, RexError>;
+
+    /// The user's Linear, to read: the same as [`Desk::linear`](crate::services::Desk::linear), also where no services
+    /// run. `None` while it isn't connected.
+    fn linear(&self) -> Option<LinearReader>;
+
+    /// The labels of a repo, by name. They are kept once read; `force` reads them again.
+    fn labels(&self, source: &LabelSource, force: bool) -> Result<Vec<Label>, LabelError>;
+    /// The branch new work in `folder` starts from. `None` when it isn't in a repo or git can't tell.
+    fn default_branch(&self, folder: &str) -> Option<String>;
+
+    /// The picture for a board's icon at `address`, which an agent may have chosen: only a public one is asked, and only
+    /// by a live app.
+    fn picture(&self, address: &str) -> Result<Image, PictureError>;
+}
