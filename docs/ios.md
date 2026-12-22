@@ -1,12 +1,27 @@
 # Clawban for iPhone
 
-A SwiftUI app in `Sources/ClawbanIOS`, target and scheme `ClawbanIOS` in `project.yml`, bundle ID
-`com.sidpremkumar.clawban.ios`. The Yard-first UI runs on mock data for now (no networking or sync): `HomeView` is the Shipping Yard, and `RootView` splits it into two panes at 600pt wide or more (iPhone Duo open screen, landscape).
+Target and scheme `ClawbanIOS` in `project.yml`, bundle ID `com.sidpremkumar.clawban.ios`. Every screen is drawn by Rune
+from Rust in `rust/apps/ios`, inside a small Swift shell. It runs on mock data for now (no networking or sync).
+
+| Piece | Where |
+| --- | --- |
+| Data, navigation and screens | `rust/apps/ios/src/` (`lib.rs` says what each module is) |
+| The Swift shell: the app, and the web view for canvases | `rust/apps/ios/shell/` |
+| The C functions between them | `rust/apps/ios/src/ffi.rs`, `rust/apps/ios/include/ClawbanRune.h` |
+| Rune's SwiftUI host, an unmodified copy | `rust/apps/ios/RuneView/` |
+| App icon and accent colour | `Sources/ClawbanIOS/Assets.xcassets` |
+
+Home is the chat with the board's captain. From 600 pt wide (landscape on a large phone, the iPhone Duo's open screen) the
+canvas is beside it. Phones that keep a column free for the clock get a side rail there in place of the tabs.
 
 **Merging or pushing to `main` uploads a TestFlight build** when the iOS app changed. Testers in the App Store
 Connect internal group get it once Apple finishes processing (usually 5–15 min).
 
 ## Working on it
+
+Once: install [rustup](https://rustup.rs), then `cd rust && rustup toolchain install && rustup target add
+aarch64-apple-ios aarch64-apple-ios-sim`. Building the app builds the Rust first (`rust/scripts/build-ios-xcframework.sh`):
+about 4 minutes the first time, then seconds. The Simulator needs an Apple silicon Mac.
 
 ```sh
 xcodegen generate
@@ -23,10 +38,13 @@ xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -destination 'generic/p
   -derivedDataPath build/iOSDD build CODE_SIGNING_ALLOWED=NO
 ```
 
-- Shared code with the Mac app: there is none yet. If you add some (say a `Sources/ClawbanShared` folder used by
-  both targets), add its path to `IOS_APP` in `scripts/ci-ios-plan.sh` so changes to it ship to TestFlight.
+- Most work needs no Xcode: `cd rust && cargo test -p clawban-ios` runs the state, touch and keyboard tests, and compares
+  each screen with its picture in `rust/goldens/ios/`. After a change you meant, run it with `CLAWBAN_BLESS=1` and look at
+  every picture it wrote.
+- Shared code with the Mac app is in `rust/crates/`. `IOS_APP` in `scripts/ci-ios-plan.sh` counts all of it, so changes
+  there ship to TestFlight too.
 - New `Info.plist` keys (usage descriptions, URL schemes) go under the target's `info.properties` in
-  `project.yml`; `Sources/ClawbanIOS/Info.plist` is generated and git-ignored.
+  `project.yml`; `rust/apps/ios/shell/Info.plist` is generated and git-ignored.
 - Capabilities (push, App Groups, Sign in with Apple…) need the bundle ID's capability turned on at
   developer.apple.com and the profile regenerated: delete "Clawban iOS App Store" there and the next build
   makes a new one.
@@ -36,15 +54,15 @@ xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -destination 'generic/p
 `scripts/ios-shots.sh` builds Debug, opens screens in the Simulator and saves screenshots to `build/shots/`:
 
 ```sh
-scripts/ios-shots.sh                       # yard, board, card:CLW-212, card:CLW-208 on both frames
+scripts/ios-shots.sh                       # mate, mission:review-gate, inbox, card:CLW-212 on both frames
 scripts/ios-shots.sh board card:OPS-77     # just these
-DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh yard
+DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh mate
 ```
 
 - `duo` is the iPhone Duo simulator (it has its own runtime, `iOS-27-2-iPhone19-4`; screenshots its main screen, the
   one with the status-bar column and side rail). `phone` is an iPhone 18 Pro.
-- Screens are picked with launch arguments read by `Sources/ClawbanIOS/Debug/ShotHarness.swift` (Debug only). Add a
-  scenario there when you add a screen.
+- Screens are picked with launch arguments, which only Debug builds read. `rust/apps/ios/src/shots.rs` has the
+  scenarios: add one there when you add a screen, and a golden of it.
 - If `xcrun simctl` hangs or says CoreSimulator is out of date (after an Xcode update), run
   `sudo xcodebuild -runFirstLaunch` once.
 
@@ -52,10 +70,10 @@ DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh yard
 
 `.github/workflows/ios.yml` runs on the same self-hosted runners as `ci.yml` (`clawban-build-mac`, on Sid's Mac).
 
-1. **build**: an unsigned Debug build for a generic iPhone. Also runs on PRs that touch the iOS app (not forks).
+1. **build**: the Rust, then an unsigned Debug build for a generic iPhone. Also runs on PRs that touch the iOS app (not forks).
 2. **testflight**, `main` only, after the build:
-   - **Plan**: `scripts/ci-ios-plan.sh` compares `main` with the newest `ios-build-<n>` tag. If nothing under
-     `Sources/ClawbanIOS/` (or `project.yml`) changed, it prints `none` and nothing is uploaded.
+   - **Plan**: `scripts/ci-ios-plan.sh` compares `main` with the newest `ios-build-<n>` tag. If nothing the
+     app is built from changed (`rust/apps/ios/`, `rust/crates/`, the Cargo files, its assets, `project.yml`), it prints `none` and nothing is uploaded.
    - **Upload**: `scripts/testflight.sh` archives Release, signs it with the "Apple Distribution" identity and the
      "Clawban iOS App Store" profile, uploads it, tags the commit `ios-build-<n>` and waits for TestFlight to
      finish processing. The run summary shows the result.
@@ -65,8 +83,8 @@ DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh yard
   `project.yml` holds just major.minor; change it to `"1.1"` and the next upload is 1.1.0. The build number is the
   commit count of `main`, so it always goes up.
 - Opt a commit out with `[skip testflight]` in its message (or a `TestFlight: none` line).
-- iOS-only commits don't build a Mac beta (`scripts/ci-release-plan.sh` ignores `Sources/ClawbanIOS/` and the iOS
-  scripts). Commits that change `project.yml` count for both.
+- iOS-only commits don't build a Mac beta (`scripts/ci-release-plan.sh` ignores `rust/apps/ios/`, `Sources/ClawbanIOS/`
+  and the iOS scripts). Commits that change `project.yml` count for both.
 - Force an upload: `gh workflow run ios.yml -f force=true` (Actions → iOS → Run workflow).
 - Check the plan before pushing: `./scripts/ci-ios-plan.sh -v`.
 - Manual upload when the runner is down (on the build Mac): `./scripts/testflight.sh`. `ARCHIVE_ONLY=1` stops
@@ -74,7 +92,7 @@ DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh yard
 
 ## The build Mac
 
-Nothing is stored in GitHub. The runner reads everything from the Mac:
+Nothing is stored in GitHub. The runner reads everything from the Mac, which needs rustup installed once:
 
 - **App Store Connect API key**: `~/.donzo-release/env` (`DONZO_ASC_KEY_ID`, `DONZO_ASC_ISSUER_ID`,
   `DONZO_ASC_KEY_PATH`), shared with Sid's other apps. Point `CLAWBAN_ASC_ENV` at another file to use a different key.

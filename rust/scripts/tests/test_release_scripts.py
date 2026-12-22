@@ -177,7 +177,8 @@ class Plans(Scripts):
 
     def test_without_the_switch_the_swift_app_counts_as_before(self):
         for file, plan in [("Sources/Clawban/App.swift", "release"), ("project.yml", "release"), ("docs/a.md", "none"),
-                           ("Tests/A.swift", "none"), ("Sources/ClawbanIOS/A.swift", "none"), ("rust/a.rs", "release")]:
+                           ("Tests/A.swift", "none"), ("Sources/ClawbanIOS/A.swift", "none"), ("rust/apps/ios/src/lib.rs", "none"),
+                           ("rust/a.rs", "release")]:
             self.assertEqual(self.plan(file, switch=False), plan, file)
 
     def test_a_label_promotes_with_or_without_the_switch(self):

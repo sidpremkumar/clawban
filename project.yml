@@ -9,7 +9,7 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: 2.6.0
-  # Rune's SwiftUI host, copied from the Rune rev pinned in rust/Cargo.toml. Only ClawbanIOSRuneSpike uses it.
+  # Rune's SwiftUI host, copied from the Rune rev pinned in rust/Cargo.toml. Only ClawbanIOS uses it.
   RuneView:
     path: rust/apps/ios/RuneView
 settings:
@@ -92,52 +92,15 @@ targets:
       base:
         PRODUCT_NAME: clawban-rex-hook
         PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.rexhook
-  # Clawban for iPhone (starter). Every push to main that changes it uploads a TestFlight build: docs/ios.md.
+  # Clawban for iPhone: a Swift shell whose screens are drawn by Rune (rust/apps/ios). Every push to main that changes it
+  # uploads a TestFlight build: docs/ios.md.
   ClawbanIOS:
     type: application
     platform: iOS
     sources:
-      - path: Sources/ClawbanIOS
-    info:
-      path: Sources/ClawbanIOS/Info.plist
-      properties:
-        CFBundleDisplayName: Clawban
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        ITSAppUsesNonExemptEncryption: false
-        LSApplicationCategoryType: public.app-category.productivity
-        UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-    settings:
-      base:
-        PRODUCT_NAME: ClawbanIOS
-        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios
-        SWIFT_VERSION: "6.0"
-        TARGETED_DEVICE_FAMILY: "1"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        # major.minor only: each TestFlight upload adds the next patch (1.0.1, 1.0.2, ...). Bump to "1.1" to start
-        # 1.1.0. The build number is the commit count. Both are set by scripts/testflight.sh.
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
-        # The project-wide Mac signing identity doesn't apply here. Debug: Xcode signs automatically for your
-        # own team/phone. Release: the App Store profile scripts/ios-signing.py makes on the build Mac.
-        CODE_SIGN_STYLE: Automatic
-        CODE_SIGN_IDENTITY: Apple Development
-      configs:
-        Release:
-          CODE_SIGN_STYLE: Manual
-          CODE_SIGN_IDENTITY: Apple Distribution
-          PROVISIONING_PROFILE_SPECIFIER: Clawban iOS App Store
-  # Spike: an iPhone shell whose screens are drawn by Rune (rust/apps/ios). Never signed and never uploaded:
-  # rust/docs/spikes/ios.md.
-  ClawbanIOSRuneSpike:
-    type: application
-    platform: iOS
-    deploymentTarget: "18.0"
-    sources:
       - path: rust/apps/ios/shell
         excludes: [Frameworks, Info.plist]
+      - path: Sources/ClawbanIOS/Assets.xcassets
     dependencies:
       - package: RuneView
       - framework: rust/apps/ios/shell/Frameworks/ClawbanRune.xcframework
@@ -151,10 +114,11 @@ targets:
     info:
       path: rust/apps/ios/shell/Info.plist
       properties:
-        CFBundleDisplayName: Clawban Rune Spike
+        CFBundleDisplayName: Clawban
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.productivity
         # Rune asks for 120 Hz on ProMotion phones; iOS caps it at 60 without this.
         CADisableMinimumFrameDurationOnPhone: true
         UIApplicationSupportsIndirectInputEvents: true
@@ -162,16 +126,27 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     settings:
       base:
-        PRODUCT_NAME: ClawbanIOSRuneSpike
-        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios.runespike
+        PRODUCT_NAME: ClawbanIOS
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # Rune's Simulator slice is Apple Silicon only.
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
-        MARKETING_VERSION: "0.0.1"
+        # major.minor only: each TestFlight upload adds the next patch (1.0.1, 1.0.2, ...). Bump to "1.1" to start
+        # 1.1.0. The build number is the commit count. Both are set by scripts/testflight.sh.
+        MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
-        # The spike stays unsigned, so it can't be uploaded by mistake.
-        CODE_SIGNING_ALLOWED: "NO"
+        # The project-wide Mac signing identity doesn't apply here. Debug: Xcode signs automatically for your
+        # own team/phone. Release: the App Store profile scripts/ios-signing.py makes on the build Mac.
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+      configs:
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: Clawban iOS App Store
   ClawbanTests:
     type: bundle.unit-test
     platform: macOS
@@ -197,18 +172,10 @@ schemes:
     build:
       targets:
         ClawbanIOS: all
-    run:
-      config: Debug
-    archive:
-      config: Release
-  ClawbanIOSRuneSpike:
-    build:
-      targets:
-        ClawbanIOSRuneSpike: all
       # Xcode looks for the XCFramework while it plans the build, before any phase runs, so it is built here.
       preActions:
         - name: Build the Rust XCFramework
-          settingsTarget: ClawbanIOSRuneSpike
+          settingsTarget: ClawbanIOS
           script: '"$SRCROOT/rust/scripts/build-ios-xcframework.sh"'
     run:
       config: Debug

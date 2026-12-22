@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds rust/apps/ios for the iPhone and the Simulator and packages both as
-# rust/apps/ios/shell/Frameworks/ClawbanRune.xcframework, which the Xcode target ClawbanIOSRuneSpike links.
+# rust/apps/ios/shell/Frameworks/ClawbanRune.xcframework, which the Xcode target ClawbanIOS links.
 #
 # The work is Rune's own scripts/ios-lib, run from the checkout Cargo pinned in Cargo.lock. The scheme runs this before
 # Xcode plans a build, and the target's pre-build phase runs it again so that a Rust error fails the build.

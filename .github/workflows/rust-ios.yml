@@ -1,7 +1,7 @@
-# The Rune iPhone shell (rust/apps/ios, target ClawbanIOSRuneSpike). Runs on Sid's Mac (the self-hosted runners
+# Clawban for iPhone (rust/apps/ios, target ClawbanIOS) on PRs into the port's integration branch. Runs on Sid's Mac (the self-hosted runners
 # ci.yml uses), never on GitHub-hosted runners. It builds, unsigned, and that is all: nothing here signs or ships.
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
-# See rust/docs/spikes/ios.md.
+# TestFlight uploads are ios.yml, on a push to main. See docs/ios.md.
 name: Rust iOS
 
 on:
@@ -16,6 +16,7 @@ on:
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
       - 'rust/rust-toolchain.toml'
+      - 'Sources/ClawbanIOS/**'
       - 'project.yml'
       - 'rust/scripts/build-ios-xcframework.sh'
       - '.github/workflows/rust-ios.yml'
@@ -62,7 +63,7 @@ jobs:
         run: |
           mkdir -p build
           status=0
-          xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOSRuneSpike -destination 'generic/platform=iOS' \
+          xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -destination 'generic/platform=iOS' \
             -derivedDataPath build/iOSRuneDD build CODE_SIGNING_ALLOWED=NO > build/ios-rune-build.log 2>&1 || status=$?
           grep -E "error:" build/ios-rune-build.log | head -n 60 || true
           tail -n 5 build/ios-rune-build.log
