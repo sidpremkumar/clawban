@@ -1,5 +1,7 @@
 //! An app that is live, whose hands only write down what they were asked to do.
 
+use std::convert::Infallible;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeError, SendRequest, StartRequest, Started};
@@ -13,10 +15,11 @@ use clawban_engine::monitor::eyes::Eyes;
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::outbound::{
     Asker, GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
-    ThreadAct, ThreadError,
+    Sweep, ThreadAct, ThreadError,
 };
 use clawban_engine::ports::fakes::{FakeLookups, Quiet};
-use clawban_engine::ports::{Outside, PortError};
+use clawban_engine::ports::{AgentCli, CliRegistration, Outside, PortError};
+use clawban_integrations::clove::CloveError;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::linear::LinearError;
@@ -28,6 +31,7 @@ use clawban_integrations::rex::hooks::{HookError, HookInstaller};
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
+use clawban_integrations::worktree::SweepResult;
 
 use crate::shell::state::Phase;
 use crate::startup::{Place, PortsFor};
@@ -153,6 +157,18 @@ impl Hands for Live {
 
     fn set_rex_hook(&self, _: &HookInstaller, _: RexCli, _: bool) -> Result<(), HookError> {
         unreachable!("the card doesn't install hooks")
+    }
+
+    fn set_tools(&self, _: &dyn CliRegistration, _: AgentCli, _: bool) -> Result<(), PortError> {
+        unreachable!("the card doesn't add tools")
+    }
+
+    fn set_clove(&self, _: &Path, _: bool) -> Result<(), CloveError> {
+        unreachable!("the card doesn't change repos")
+    }
+
+    fn sweep(&self, _: Sweep<'_>) -> Result<SweepResult, Infallible> {
+        unreachable!("the card doesn't sweep")
     }
 
     fn let_go(&self, _: &CardAgent) -> Result<(), RuntimeError> {

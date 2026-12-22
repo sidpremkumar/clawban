@@ -26,7 +26,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::outbound::live::{Origin, Permit};
 use crate::outbound::{Answer, Asker, Outbound, OutboundError};
-use crate::ports::fakes::Fakes;
+use crate::ports::CliStatus;
+use crate::ports::fakes::{FakeClis, Fakes};
 use crate::testing::T0;
 
 #[derive(Default)]
@@ -100,6 +101,7 @@ impl Desk {
             },
             rex: Arc::new(|| None),
             github: Arc::new(Client::new(runner.clone(), clock.clone())),
+            worktrees: Worktrees::new(runner.clone(), "/nowhere"),
             programs: runner,
             linear: Arc::new(|| None),
             clock: clock.clone(),
@@ -377,6 +379,73 @@ fn rexs_hooks_are_only_installed_and_removed_with_leave() {
         assert_eq!(entries.len(), count);
         let says = entries[0].act.to_string();
         assert_eq!(says, "install Clawban's hooks in Claude Code");
+    }
+}
+
+#[test]
+fn clawbans_tools_are_only_added_to_a_cli_and_taken_out_with_leave() {
+    let clis = FakeClis::installed(&[AgentCli::Codex]);
+    let cli = AgentCli::Codex;
+    let dry = Outbound::dry_run(Fakes::at(T0).clock);
+    assert_eq!(dry.set_tools(&clis, cli, true), Ok(Answer::DryRun));
+    assert_eq!(clis.status(cli), Ok(CliStatus::NotRegistered));
+
+    let desk = Desk::new(0);
+    for (add, status) in [
+        (true, CliStatus::Registered),
+        (false, CliStatus::NotRegistered),
+    ] {
+        assert_eq!(desk.out.set_tools(&clis, cli, add), Ok(Answer::Done(())));
+        assert_eq!(clis.status(cli), Ok(status));
+    }
+    let said = |out: &Outbound| -> Vec<_> {
+        let entries = out.entries().into_iter();
+        entries.map(|entry| entry.act.to_string()).collect()
+    };
+    let (add, remove) = (
+        "add Clawban's tools to Codex",
+        "remove Clawban's tools from Codex",
+    );
+    assert_eq!(said(&dry), [add]);
+    assert_eq!(said(&desk.out), [add, remove]);
+}
+
+#[test]
+fn a_repo_only_gets_clove_and_loses_worktrees_with_leave() {
+    let folder = tempfile::tempdir().unwrap();
+    let repo = folder.path();
+    let tree = repo.join(".claude/worktrees/fix-map");
+    std::fs::create_dir_all(&tree).unwrap();
+    let (dry, desk) = (Outbound::dry_run(Fakes::at(T0).clock), Desk::new(0));
+    let settings = repo.join("t3.json");
+    assert_eq!(dry.set_clove(repo, true).unwrap(), Answer::DryRun);
+    assert!(!settings.exists());
+    assert_eq!(desk.out.set_clove(repo, true).unwrap(), Answer::Done(()));
+    assert!(settings.exists());
+    assert_eq!(desk.out.set_clove(repo, false).unwrap(), Answer::Done(()));
+    assert!(!settings.exists());
+
+    let tracked = [(tree.display().to_string(), None)].into();
+    let worktrees = Worktrees::new(desk.cli.clone(), repo.to_owned());
+    let picked = worktrees.discover(repo, &tracked, &[]);
+    assert_eq!(picked.len(), 1);
+    let asked = desk.cli.calls().len();
+    let sweep = Sweep {
+        repo,
+        picked: &picked,
+        approve_clove_steps: false,
+    };
+    assert_eq!(dry.sweep(sweep).unwrap(), Answer::DryRun);
+    assert_eq!(desk.cli.calls().len(), asked, "nothing was even looked at");
+    // It is checked once more, and this is no worktree of the repo.
+    let swept = desk.out.sweep(sweep).unwrap().done().unwrap();
+    assert!(swept.removed.is_empty() && tree.exists());
+    assert_eq!(swept.skipped.len() + swept.failed.len(), 1);
+    for (out, count) in [(&dry, 2), (&desk.out, 3)] {
+        let entries = out.entries();
+        assert_eq!(entries.len(), count);
+        let last = entries.last().unwrap().act.to_string();
+        assert_eq!(last, format!("remove the worktrees {}", picked[0].name()));
     }
 }
 

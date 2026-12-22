@@ -11,6 +11,8 @@ pub enum Service {
 }
 
 impl Service {
+    pub const ALL: [Self; 4] = [Self::T3, Self::Rex, Self::Linear, Self::Grafana];
+
     /// What the user calls it.
     pub const fn name(self) -> &'static str {
         match self {

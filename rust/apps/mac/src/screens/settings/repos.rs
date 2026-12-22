@@ -9,6 +9,8 @@ use clawban_domain::agent_runtime::WorktreeKind;
 use clawban_domain::board::workspace::T3Project;
 use clawban_domain::pr::labels::Label;
 use clawban_engine::command::SettingsCommand;
+use clawban_engine::engine::Engine;
+use clawban_engine::outbound::{Act, Sweep};
 use clawban_engine::ports::PictureError;
 use clawban_integrations::clove::{self, Layout};
 use clawban_integrations::git::Git;
@@ -18,7 +20,7 @@ use clawban_integrations::http::images::{Image, MAX_ICON_BYTES};
 use clawban_integrations::linear::dates::{Day, UTC};
 use clawban_integrations::process::{SystemRunner, Tool};
 use clawban_integrations::t3::models::Provider;
-use clawban_integrations::worktree::{Candidate, Confirmed, SweepResult, Violation, Worktrees};
+use clawban_integrations::worktree::{Candidate, SweepResult, Violation, Worktrees};
 use clawban_store::settings::local_repos::{LocalRepo, RepoProbe, register, remove};
 use rune::Tx;
 
@@ -164,19 +166,15 @@ impl Outside {
     }
 
     /// Has T3 make the repo's worktrees with Clove, or stops that, by its t3.json.
-    pub fn set_clove(&self, on: bool, folder: &str) -> Result<(), Refused> {
-        let live = matches!(self, Self::Mac { live: true, .. });
-        if !live {
-            let doing = if on {
-                "add Clove to"
-            } else {
-                "take Clove out of"
-            };
-            return Err(Refused::dry_run(format!("{doing} t3.json in {folder}")));
-        }
-        let runner = SystemRunner::new();
-        clove::set_enabled(on, &expanded(runner.home(), folder))
-            .map_err(|why| Refused::Because(format!("Couldn't update t3.json: {why}")))
+    pub fn set_clove(&self, engine: &Engine, on: bool, folder: &str) -> Result<(), Refused> {
+        let root = expanded(SystemRunner::new().home(), folder);
+        let folder = folder.to_owned();
+        let would_have = Act::SetClove { folder, on }.to_string();
+        let set = self.through(engine, would_have, |out| out.set_clove(&root, on));
+        set.map_err(|why| match why {
+            Refused::Because(why) => Refused::Because(format!("Couldn't update t3.json: {why}")),
+            dry_run => dry_run,
+        })
     }
 
     /// The labels of the repo `folder` is in. `again` doesn't take what was read before.
@@ -250,33 +248,20 @@ impl Outside {
     /// Removes the worktrees the user picked. Each is checked once more just before.
     pub fn sweep(
         &self,
+        engine: &Engine,
         repo: &str,
         picked: &[Tree],
         approve_clove_steps: bool,
     ) -> Result<SweepResult, Refused> {
-        match self {
-            Self::Demo | Self::Mac { live: false, .. } => {
-                let names: Vec<_> = picked.iter().map(Tree::name).collect();
-                let names = names.join(", ");
-                Err(Refused::dry_run(format!("remove the worktrees {names}")))
-            }
-            Self::Mac { .. } => {
-                let runner = Arc::new(SystemRunner::new());
-                let home = runner.home().to_owned();
-                let repo = expanded(&home, repo);
-                let candidates: Vec<_> =
-                    picked.iter().filter_map(|t| t.candidate.clone()).collect();
-                let confirmed = candidates.iter().map(|c| Confirmed::by_user(&c.path));
-                let confirmed = confirmed.collect();
-                Ok(Worktrees::new(runner, home).sweep(
-                    &repo,
-                    &candidates,
-                    confirmed,
-                    approve_clove_steps,
-                    &[],
-                ))
-            }
-        }
+        let repo = expanded(SystemRunner::new().home(), repo);
+        let would_have = Act::Sweep(picked.iter().map(Tree::name).collect()).to_string();
+        let picked: Vec<_> = picked.iter().filter_map(|t| t.candidate.clone()).collect();
+        let sweep = Sweep {
+            repo: &repo,
+            picked: &picked,
+            approve_clove_steps,
+        };
+        self.through(engine, would_have, |out| out.sweep(sweep))
     }
 }
 

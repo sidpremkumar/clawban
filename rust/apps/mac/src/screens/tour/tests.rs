@@ -7,7 +7,7 @@ use clawban_domain::mission::phase::MissionPhase;
 use clawban_integrations::process::{Invocation, ProcessRunner, SystemRunner, Tool};
 use rune::{Key, Mods};
 
-use super::steps::{SERVICES, agent_names, mission_steps, should_greet, what_happens};
+use super::steps::{agent_names, mission_steps, should_greet, what_happens};
 use super::*;
 use crate::screens::settings::testing::{NONE, check_keyboard, golden, rig_at, scenes_of, type_in};
 use crate::shell::route::{About, Sheet};
@@ -71,7 +71,7 @@ fn the_steps_of_a_mission_are_the_missions_own() {
 
 #[test]
 fn every_service_is_covered_or_left_to_settings() {
-    for service in SERVICES {
+    for service in Service::ALL {
         if let Some(step) = TourStep::covering(service) {
             assert!(
                 step.sets_up().is_some(),

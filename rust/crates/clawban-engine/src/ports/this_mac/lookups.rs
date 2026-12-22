@@ -10,6 +10,7 @@ use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::{self, Image};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
+use clawban_integrations::rex::hooks::HookInstaller;
 use clawban_integrations::rex::import::{self, Pane};
 use clawban_integrations::rex::transcript::TranscriptSources;
 use clawban_integrations::t3::cli::{CliError, ThreadListing};
@@ -34,6 +35,10 @@ impl ThisMac {
 }
 
 impl Lookups for ThisMac {
+    fn rex_hooks(&self, program: &Path) -> Option<HookInstaller> {
+        Some(self.hooks(program))
+    }
+
     fn t3_installed(&self) -> bool {
         let t3 = self.runtimes.registered(RuntimeKind::T3);
         t3.is_some_and(|t3| t3.is_installed())

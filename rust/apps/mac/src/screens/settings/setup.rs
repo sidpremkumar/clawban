@@ -28,11 +28,14 @@ pub fn open(app: &mut AppState, tx: &mut Tx) {
     app.screens.insert(made);
     linear::load(app, tx);
     notifications::load(app, tx);
+    let Some(engine) = app.engine().cloned() else {
+        return;
+    };
     let outside = Outside::of(app);
     look_up(
         app,
         tx,
-        move || outside.tools(),
+        move || outside.tools(&engine),
         |app, tools, _| state(app).tools = Some(tools),
     );
 }

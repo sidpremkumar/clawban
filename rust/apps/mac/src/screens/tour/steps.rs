@@ -10,9 +10,6 @@ use clawban_integrations::http::status::Service;
 
 use crate::screens::settings::catalog::Section;
 
-/// Every service, as the settings list them.
-pub const SERVICES: [Service; 4] = [Service::T3, Service::Rex, Service::Linear, Service::Grafana];
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TourStep {
     #[default]
@@ -214,7 +211,7 @@ pub const fn what_happens(phase: MissionPhase) -> &'static str {
 
 /// The tools agents run in, by name.
 pub fn agent_names() -> Vec<&'static str> {
-    SERVICES
+    Service::ALL
         .into_iter()
         .filter(|service| TourStep::covering(*service) == Some(TourStep::Agents))
         .map(Service::name)

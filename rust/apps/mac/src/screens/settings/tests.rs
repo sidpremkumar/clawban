@@ -14,11 +14,12 @@ use clawban_engine::engine::Engine;
 use clawban_engine::monitor::eyes::Eyes;
 use clawban_engine::outbound::Hands;
 use clawban_engine::outbound::live::ShippedApp;
-use clawban_engine::ports::fakes::{Fakes, Quiet};
-use clawban_engine::ports::{Outside as Mac, Ports};
+use clawban_engine::ports::fakes::{FakeLookups, Fakes, Quiet};
+use clawban_engine::ports::{AgentCli, Outside as Mac, Ports};
 use clawban_engine::tokens::Tokens;
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::audit::AuditLog;
+use clawban_integrations::rex::hooks::{ConfigFiles, HookInstaller};
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::server::TokenStore;
@@ -279,7 +280,7 @@ fn nothing_found_says_so_and_claude_isnt_asked_without_live() {
 #[test]
 fn a_service_opens_its_own_section() {
     use clawban_integrations::http::status::Service;
-    for service in [Service::Linear, Service::Grafana, Service::T3, Service::Rex] {
+    for service in Service::ALL {
         let mut rig = Rig::new();
         rig.run(Command::Settings(Some(service)));
         let section = catalog::section_of(service);
@@ -444,8 +445,13 @@ fn connecting_t3_and_rexs_hooks_go_through_the_gate_and_are_written_down_there()
     use clawban_engine::outbound::Act;
     let (rig, _, home) = beside_t3(|_| {});
     let engine = rig.app().engine().unwrap();
+    let files = ConfigFiles::in_home(home.path());
+    let hooks = HookInstaller::new(files, "/Apps/clawban-rex-hook", home.path().join("states"));
     let mac = Outside::Mac {
-        lookups: None,
+        lookups: Some(Arc::new(FakeLookups {
+            hooks: Some(hooks),
+            ..FakeLookups::default()
+        })),
         root: DataRoot::new(home.path().join("data")).unwrap(),
         live: false,
         clock: Arc::new(SystemClock),
@@ -459,6 +465,44 @@ fn connecting_t3_and_rexs_hooks_go_through_the_gate_and_are_written_down_there()
     let acts: Vec<_> = entries.into_iter().map(|e| e.act).collect();
     let hook = Act::SetRexHook { cli, install };
     assert!(acts.ends_with(&[Act::ConnectToT3, hook]), "{acts:?}");
+}
+
+#[test]
+fn what_settings_write_outside_waits_for_the_gate_even_if_the_window_thinks_it_is_live() {
+    let (rig, _, home) = beside_t3(|_| {});
+    let engine = rig.app().engine().unwrap();
+    let repo = home.path().join("trailhead");
+    std::fs::create_dir(&repo).unwrap();
+    let folder = repo.to_str().unwrap();
+    let mac = Outside::Mac {
+        lookups: None,
+        root: DataRoot::new(home.path().join("data")).unwrap(),
+        live: true,
+        clock: Arc::new(SystemClock),
+    };
+    let trees = fixtures::trees();
+    let names: Vec<_> = trees.iter().map(repos::Tree::name).collect();
+    let out = &engine.services().unwrap().tools.out;
+    let written = out.entries().len();
+    let before = AgentCli::ALL.map(|cli| engine.ports().clis.status(cli));
+    let held = [
+        mac.set_tools(engine, AgentCli::Claude, true),
+        mac.set_tools(engine, AgentCli::Codex, false),
+        mac.set_clove(engine, true, folder),
+        mac.sweep(engine, folder, &trees, false).map(|_| ()),
+    ];
+    let would_have = [
+        "add Clawban's tools to T3 Code / Claude Code".to_owned(),
+        "remove Clawban's tools from Codex".to_owned(),
+        format!("add Clove to t3.json in {folder}"),
+        format!("remove the worktrees {}", names.join(", ")),
+    ];
+    assert_eq!(held, would_have.map(|what| Err(Refused::dry_run(what))));
+    let after = AgentCli::ALL.map(|cli| engine.ports().clis.status(cli));
+    assert_eq!(after, before);
+    assert!(!repo.join("t3.json").exists());
+    assert_eq!(out.entries().len(), written + 4, "each is written down");
+    assert_eq!(out.tally().sent, 0);
 }
 
 #[test]
@@ -833,7 +877,10 @@ fn on_this_mac_hooks_and_tokens_are_only_touched_by_a_live_app() {
         mac.set_hook(engine, RexCli::Claude, true),
         mac.connect_t3(engine),
         mac.sign_in(engine).map(|_| ()),
-        mac.set_clove(true, "/code/trailhead"),
+        mac.set_clove(engine, true, "/code/trailhead"),
+        mac.set_tools(engine, AgentCli::Codex, true),
+        mac.sweep(engine, "/code/trailhead", &fixtures::trees(), false)
+            .map(|_| ()),
         mac.icon("https://example.com/icon.png").map(|_| ()),
     ];
     for refused in held {

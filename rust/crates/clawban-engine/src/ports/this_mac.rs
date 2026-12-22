@@ -238,6 +238,7 @@ impl Outside for ThisMac {
             rex: self.chosen_rex(engine),
             github: self.github.clone(),
             programs: self.parts.runner.clone(),
+            worktrees: Worktrees::new(self.parts.runner.clone(), self.parts.runner.home()),
             linear: Arc::new(move || linear.client()),
             clock: self.parts.clock.clone(),
         }))
