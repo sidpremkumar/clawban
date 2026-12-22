@@ -407,6 +407,12 @@ fn a_request_for_a_review_is_repeated_while_the_plan_waits_for_one() {
     crew.wait(ASK_AGAIN);
     crew.work();
     assert!(crew.told().is_empty(), "that plan is gone");
+
+    crew.hands.fail(refusal());
+    crew.engine.tell(ask(2));
+    crew.work();
+    crew.errands.leave();
+    assert!(crew.waits_for("minion-1"), "it outlives a quit");
 }
 
 #[test]

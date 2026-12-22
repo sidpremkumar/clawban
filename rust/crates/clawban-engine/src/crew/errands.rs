@@ -462,8 +462,16 @@ impl Errands {
 
     /// Clawban quits: what nobody was told yet goes out after the next launch. What is repeated comes back by itself.
     pub(crate) fn leave(&self) {
-        let waiting = std::mem::take(&mut self.desk().messages);
-        for errand in waiting {
+        let (messages, later) = {
+            let mut desk = self.desk();
+            let desk = &mut *desk;
+            (
+                std::mem::take(&mut desk.messages),
+                std::mem::take(&mut desk.later),
+            )
+        };
+        let later = later.into_iter().map(|(_, errand)| errand);
+        for errand in messages.into_iter().chain(later) {
             match errand {
                 Errand::TellCaptain { board, text } => {
                     self.put_off((board, None), To::Captain, &text);
