@@ -475,9 +475,4 @@ impl MissionInfo {
         info.sweeps = CheckKind::ALL.iter().map(sweep).collect();
         info
     }
-
-    /// Something in it was written by others: a pull request's description.
-    pub(super) fn has_outside_words(&self) -> bool {
-        self.stages.iter().any(|stage| stage.proof_source.is_some())
-    }
 }

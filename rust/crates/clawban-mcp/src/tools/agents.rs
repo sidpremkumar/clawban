@@ -31,6 +31,15 @@ pub(super) const fn app(runtime: RuntimeKind) -> &'static str {
 }
 
 impl Ask<'_> {
+    /// What the agent is at. The background work it can wait on goes by the name the agent gave it.
+    pub(super) fn state_of(&self, agent: &CardAgent) -> String {
+        let state = agent.display_state(false);
+        if agent.background_work.as_ref() == Some(&state) {
+            return self.quote(&state);
+        }
+        state
+    }
+
     /// What can reach agents.
     pub(super) fn desk(&self) -> Result<Arc<Desk>, Refusal> {
         self.engine.services().ok_or(Refusal::NoServices)
@@ -90,14 +99,14 @@ impl StartArgs {
 }
 
 /// Why an agent on `card` doesn't start.
-fn not_started(why: StartError, card: &Card, runtime: RuntimeKind) -> Refusal {
+fn not_started(why: StartError, card: &Card, runtime: RuntimeKind, ask: &Ask<'_>) -> Refusal {
     let title = card.title.clone();
     match why {
         StartError::AlreadyStarting(_) => Refusal::AgentStarting(title),
         StartError::AlreadyRunning(_) => match &card.agent {
             Some(agent) => Refusal::AgentRunning {
                 title,
-                state: agent.display_state(false),
+                state: ask.state_of(agent),
                 thread: agent.thread_id.clone(),
                 app: app(agent.effective_runtime()),
             },
@@ -106,7 +115,7 @@ fn not_started(why: StartError, card: &Card, runtime: RuntimeKind) -> Refusal {
         },
         StartError::Refused(why) => Refusal::Start(why),
         StartError::NowhereToWork => Refusal::CardWithoutProject(title),
-        StartError::Outbound(why) => Refusal::NotStarted(reason(&why), up(runtime)),
+        StartError::Outbound(why) => Refusal::NotStarted(ask.why(&why), up(runtime)),
         StartError::Command(why) => Refusal::NotStarted(reason(&why), ""),
     }
 }
@@ -171,7 +180,7 @@ impl Tool for StartAgent {
             ..StartOptions::default()
         };
         let checked = desk.monitor.check_start(card.id, &options);
-        checked.map_err(|why| not_started(why, card, runtime))?;
+        checked.map_err(|why| not_started(why, card, runtime, ask))?;
         if args.parent_ok != Some(true) {
             ask.refuse_parent(card)?;
         }
@@ -210,7 +219,7 @@ impl Tool for StartAgent {
         };
 
         let started = desk.monitor.start_agent(card.id, &options);
-        let (answer, _) = started.map_err(|why| not_started(why, card, runtime))?;
+        let (answer, _) = started.map_err(|why| not_started(why, card, runtime, ask))?;
         let title = &card.title;
         let link = DeepLink::Card(card.id).markdown();
         if answer == outbound::Answer::DryRun {
@@ -251,7 +260,7 @@ impl Tool for DetachAgent {
     fn run(args: CardArgs, ask: &Ask<'_>) -> Result<Answer<Detached>, ToolError> {
         let (card, agent) = ask.card_agent(args.card.as_deref(), args.board.as_deref())?;
         let detached = ask.desk()?.monitor.detach(card.id);
-        let detached = detached.map_err(|why| Refusal::NotDetached(reason(&why)))?;
+        let detached = detached.map_err(|why| Refusal::NotDetached(ask.why(&why)))?;
         let place = match agent.effective_runtime() {
             RuntimeKind::T3 => "T3 Code",
             RuntimeKind::Rex => "Rex",
@@ -270,7 +279,7 @@ impl Tool for DetachAgent {
             card: card.id.to_string(),
             detached_thread_id: agent.thread_id.to_string(),
         };
-        Ok(Answer::Plain(said, detached))
+        Ok(Answer::Fenced(said, detached))
     }
 }
 
@@ -316,7 +325,7 @@ impl Tool for SettleThread {
         let (answer, _) = done.map_err(|why| Refusal::NotSettled {
             what: if settled { "settle" } else { "unsettle" },
             thread: agent.thread_id.clone(),
-            why: reason(&why),
+            why: ask.why(&why),
         })?;
         let what = if settled { "Settled" } else { "Unsettled" };
         let place = if is_rex { "Rex pane" } else { "T3 thread" };
@@ -336,6 +345,6 @@ impl Tool for SettleThread {
             // In a dry run it is as it was.
             settled: if is_dry { agent.settled } else { settled },
         };
-        Ok(Answer::Plain(format!("{said} {link}"), info))
+        Ok(Answer::Fenced(format!("{said} {link}"), info))
     }
 }

@@ -109,7 +109,14 @@ fn what_a_columns_plus_makes_goes_into_that_column() {
         rig.update(move |app, tx| app.pick(None, pick, tx));
         let about = rig.app().sheet.clone().unwrap().about;
         let column = Some(column);
-        assert_eq!(about, About::Import { source, column });
+        assert_eq!(
+            about,
+            About::Import {
+                source,
+                board: Some(board),
+                column,
+            }
+        );
         rig.click("close-sheet");
     }
     // The import button in the header.
@@ -120,7 +127,14 @@ fn what_a_columns_plus_makes_goes_into_that_column() {
     rig.update(move |app, tx| events::happened(app, &press, tx));
     let (source, column) = (ImportSource::Linear, Some(column));
     let about = rig.app().sheet.clone().unwrap().about;
-    assert_eq!(about, About::Import { source, column });
+    assert_eq!(
+        about,
+        About::Import {
+            source,
+            board: Some(board),
+            column,
+        }
+    );
 }
 
 #[test]

@@ -389,16 +389,22 @@ fn repo_row(shown: &Shown<'_>, repo: &LocalRepo) -> El {
         .child(remove_it.build(theme))
 }
 
-fn pick_repo(_: &mut AppState, tx: &mut Tx) {
+/// The window can be gone, or opened again, before the dialog is.
+pub(super) fn pick_repo(app: &mut AppState, tx: &mut Tx) {
+    let opened = state(app).ask();
     let options = FileDialogOptions {
         title: "Add Repository".to_owned(),
         ..FileDialogOptions::default()
     };
-    tx.open_folder(options, |app: &mut AppState, answer, tx| match answer {
-        Ok(Some(folder)) => add_repo(app, &folder, tx),
-        Ok(None) => {}
-        Err(why) => rex(app).repo_refused = Some(Refused::because(why)),
-    });
+    tx.open_folder(
+        options,
+        move |app: &mut AppState, answer, tx| match answer {
+            _ if !state(app).is_current(opened) => {}
+            Ok(Some(folder)) => add_repo(app, &folder, tx),
+            Ok(None) => {}
+            Err(why) => rex(app).repo_refused = Some(Refused::because(why)),
+        },
+    );
 }
 
 pub(super) fn add_repo(app: &mut AppState, folder: &Path, tx: &mut Tx) {
@@ -625,4 +631,35 @@ fn remove_arg(app: &mut AppState, cli: RexCli, at: usize, tx: &mut Tx) {
     // Two that were apart may be next to each other now.
     let settings = app.settings();
     rex(app).arg_warning = blocked(args(&settings.rex.arguments, cli), cli);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screens::settings::fresh;
+    use crate::shell::command::Command;
+    use crate::shell::route::About;
+    use crate::testing::Rig;
+
+    /// A dialog that ends when the window was opened again says nothing there.
+    #[test]
+    fn a_dialog_that_fails_says_so_only_in_the_window_that_asked() {
+        for is_reopened in [false, true] {
+            let mut rig = Rig::new();
+            rig.run(Command::Settings(None));
+            // While one dialog is open, asking for another fails.
+            rig.update(pick_repo);
+            rig.update(|app, tx| {
+                pick_repo(app, tx);
+                if is_reopened {
+                    let asked = state(app).ask();
+                    let again = fresh(app, About::Nothing, asked);
+                    *state(app) = again;
+                }
+            });
+            let mut says_so = false;
+            rig.update(|app, _| says_so = rex(app).repo_refused.is_some());
+            assert_eq!(says_so, !is_reopened);
+        }
+    }
 }

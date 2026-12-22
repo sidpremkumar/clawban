@@ -106,7 +106,7 @@ fn a_canvas_keeps_what_it_is_for_and_that_it_is_a_favorite() {
     let answer = set.rig.ok(CAPTAIN, "clawban_canvas_publish", bare);
     assert!(answer.contains("no description"), "{answer}");
     let list = set.rig.ok(CAPTAIN, "clawban_canvas_list", json!({}));
-    assert!(list.starts_with("★ Status"), "{list}");
+    assert!(below(&list).starts_with("★ Status"), "{list}");
     let rows = &data(&list)["canvases"];
     assert_eq!(
         (&rows[0]["title"], &rows[1]["title"]),

@@ -9,6 +9,7 @@ use clawban_domain::board::column::ColumnRole;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Priority;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
+use clawban_domain::chat::fence::Fence;
 use clawban_domain::coordinator::{Captain, CoordinatorThread, Minion, MissionMate};
 use clawban_domain::ids::{BatchId, BoardId, CardId, MissionId, RexBlockId};
 use clawban_domain::mission::model::MissionDraft;
@@ -28,6 +29,7 @@ use tempfile::TempDir;
 
 use crate::auth::{Bearer, PaneCaller};
 use crate::authz::Denial;
+use crate::profile::Kind;
 use crate::registry::{Call, Reply, Router};
 use crate::wiring::{Audit, Patience, Window, Wiring};
 
@@ -144,11 +146,16 @@ impl Rig {
 
     /// With services that act, with hands that only write it down, beside `lookups`.
     pub(crate) fn live(lookups: FakeLookups) -> Self {
+        Self::live_beside(Quiet::default(), lookups)
+    }
+
+    /// The same, with this on GitHub.
+    pub(crate) fn live_beside(world: Quiet, lookups: FakeLookups) -> Self {
         let hands = FakeHands::shared();
         let mut fakes = fakes(lookups);
         fakes.outside = Some(Arc::new(Quiet {
             hands: Some(hands.clone()),
-            ..Quiet::default()
+            ..world
         }));
         let mut rig = Self::on(demo::empty, &fakes);
         rig.hands = hands;
@@ -161,10 +168,29 @@ impl Rig {
         Self::on(demo::open, &Fakes::at(demo::NOW))
     }
 
+    /// As the shipped app has it, for a user whose home folder is `home`.
+    pub(crate) fn released(mut self, home: &Path) -> Self {
+        self.router = Router::new(self.engine.clone(), self.at_home(home), Kind::Release);
+        self
+    }
+
+    /// A dev build, for a user whose home folder is `home`.
+    pub(crate) fn developed(mut self, home: &Path) -> Self {
+        self.router = Router::new(self.engine.clone(), self.at_home(home), Kind::Dev);
+        self
+    }
+
+    fn at_home(&self, home: &Path) -> Wiring {
+        Wiring {
+            home: Some(home.to_owned()),
+            ..wiring(&self.log, &self.window, u32::MAX)
+        }
+    }
+
     /// Where nobody waits long for an answer that doesn't come.
     pub(crate) fn hurried(mut self) -> Self {
         let wiring = wiring(&self.log, &self.window, 3);
-        self.router = Router::new(self.engine.clone(), wiring);
+        self.router = Router::new(self.engine.clone(), wiring, Kind::Dev);
         self
     }
 
@@ -174,7 +200,7 @@ impl Rig {
         let (log, window) = (Arc::new(Log::default()), Arc::new(Opened::default()));
         let wiring = wiring(&log, &window, u32::MAX);
         Self {
-            router: Router::new(engine.clone(), wiring),
+            router: Router::new(engine.clone(), wiring, Kind::Dev),
             engine,
             log,
             window,
@@ -335,6 +361,25 @@ impl Rig {
 #[track_caller]
 pub(crate) fn data(answer: &str) -> Value {
     serde_json::from_str(&answer[answer.find('{').unwrap()..]).unwrap()
+}
+
+/// What an answer says below the line about its marks, if it has one.
+pub(crate) fn below(answer: &str) -> &str {
+    if answer.starts_with("Content enclosed in <untrusted-data-") {
+        answer.split_once('\n').unwrap().1
+    } else {
+        answer
+    }
+}
+
+/// `text` as the data of `answer` marks it.
+#[track_caller]
+pub(crate) fn marked(answer: &str, text: &str) -> String {
+    let fences = Fence::found_in(&[answer.to_owned()]);
+    let [fence] = fences.as_slice() else {
+        panic!("one fence for one answer: {fences:?}");
+    };
+    fence.block(text)
 }
 
 /// A Claude pane.

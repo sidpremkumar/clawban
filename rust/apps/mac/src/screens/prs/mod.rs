@@ -70,7 +70,7 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .fill(theme.p.canvas.color())
         .on_mount(|app: &mut AppState, tx: &mut Tx| {
             app.open_pulls(tx);
-            tx.focus_when_shown(LIST, false);
+            app.start_at(LIST, tx);
         });
     let Some(prs) = app.prs() else { return root };
     let all = app.all_pulls();

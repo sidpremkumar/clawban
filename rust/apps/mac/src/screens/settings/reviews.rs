@@ -87,6 +87,15 @@ pub(super) struct Reviews {
 }
 
 impl Reviews {
+    /// Whether a button is only half typed, so that it isn't saved.
+    pub fn has_draft(&self) -> bool {
+        let mut actions = self.actions.iter();
+        actions.any(|action| {
+            let typed = [&action.title, &action.command];
+            action.saved().is_none() && typed.iter().any(|field| !field.text.trim().is_empty())
+        })
+    }
+
     /// The buttons saved here, else those of the first review board that has its own.
     pub fn of(app: &AppState) -> Self {
         let from_board = || {

@@ -13,7 +13,7 @@ use clawban_engine::command::{
 use clawban_engine::engine::Engine;
 use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::ports::Openable;
-use clawban_integrations::linear::urls;
+use clawban_integrations::linear::urls::{self, Target};
 use clawban_kit::board::{BoardEvent, CardMove, CardPress, ColumnPress, NextPress};
 use clawban_kit::theme::ThemeColor;
 use clawban_kit::ui::ColorPickerState;
@@ -322,18 +322,23 @@ impl AppState {
         let ticket = identifier
             .map(str::to_owned)
             .or_else(|| urls::identifier(url));
-        let leads = |app: &Self| {
+        let target = open::linear_target(&self.settings().links, &self.outside.has_handler);
+        // Only then is it looked up: Donzo's database is a file, which may be busy.
+        let asked = ticket.clone().filter(|_| target == Target::Donzo);
+        let link = url.to_owned();
+        let go = move |app: &mut Self, task: Option<String>, tx: &mut Tx| {
+            let task = |_: &str| task.clone();
             let has_app = app.outside.has_handler;
-            let target = open::linear_target(&app.settings().links, &has_app);
-            urls::destination(
-                ticket.as_deref(),
-                url,
-                target,
-                app.outside.donzo_task,
-                has_app,
-            )
+            let to = urls::destination(ticket.as_deref(), &link, target, task, has_app);
+            app.open_web_link(&link, |_| to, tx);
         };
-        self.open_web_link(url, leads, tx);
+        match asked {
+            Some(ticket) if open::is_web(url) => {
+                let donzo_task = self.outside.donzo_task;
+                self.in_background(move || donzo_task(&ticket), go, tx);
+            }
+            _ => go(self, None, tx),
+        }
     }
 
     /// Opens a web address in the browser.

@@ -22,6 +22,12 @@ use crate::shell::state::AppState;
 pub const SCREEN: Screen = Screen {
     scenes: scenes::ALL,
     size: (500.0, 340.0),
+    has_draft: |app| {
+        app.screens.get::<State>().is_some_and(|state| {
+            let typed = [&state.link, &state.title];
+            typed.iter().any(|field| !field.text.trim().is_empty())
+        })
+    },
     ..Screen::new(Route::LinkCanvas, ("board/link", "Link Canvas"), view)
 };
 

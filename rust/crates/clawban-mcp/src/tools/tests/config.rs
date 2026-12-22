@@ -239,6 +239,7 @@ fn a_linear_project_that_cant_be_made_leaves_no_board() {
     *rig.hands.linear.lock().unwrap() = Some(Arc::new(SampleLinear::sample()));
     let said = rig.refused(From::User, "clawban_create_board", with_new_project());
     let why = "Couldn't create the Linear project: ";
+    let said = below(&said);
     assert!(
         said.starts_with(why) && said.ends_with(". No board was made."),
         "{said}"

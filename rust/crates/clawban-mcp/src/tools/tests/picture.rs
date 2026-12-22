@@ -131,6 +131,79 @@ fn a_folder_that_is_there_keeps_who_may_read_it() {
     assert_eq!(mode(&folder), 0o755);
 }
 
+/// A home folder with the shipped app's in it.
+fn home() -> (TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let shipped = home.join("Library/Application Support/Clawban");
+    std::fs::create_dir_all(&shipped).unwrap();
+    (dir, home, shipped)
+}
+
+#[test]
+fn a_dev_build_writes_pictures_only_outside_the_shipped_apps_folder() {
+    let (_dir, home, shipped) = home();
+    let link = |name: &str, to: &Path| {
+        let link = home.join(name);
+        std::os::unix::fs::symlink(to, &link).unwrap();
+        link
+    };
+    let folder = link("folder", &shipped);
+    let broken = link("broken", &shipped.join("later"));
+    let file = link("file.png", &shipped.join("board.png"));
+    let set = set_on(Rig::new().developed(&home));
+    let in_home = "~/Library/Application Support/Clawban/a.png";
+    for path in [
+        shipped.join("a.png"),
+        shipped.join("canvases/a.png"),
+        home.join("library/application support/CLAWBAN/a.png"),
+        home.join("Library/Application Support/Other/../Clawban/a.png"),
+        folder.join("a.png"),
+        folder.join("new/a.png"),
+        broken.join("a.png"),
+        file,
+        in_home.into(),
+    ] {
+        let said = set.draw(json!({ "path": path }));
+        let why = "only outside the shipped app's folder";
+        assert!(said.is_error && said.text.contains(why), "{}", said.text);
+    }
+    assert!(set.rig.canvases.drawn().is_empty(), "refused at once");
+    assert_eq!(std::fs::read_dir(&shipped).unwrap().count(), 0);
+
+    // Anywhere else is fine, beside it and in the user's home folder too.
+    let beside = home.join("Library/Application Support/Clawban-RuneDev/a.png");
+    for (path, file) in [
+        (json!(beside), beside.clone()),
+        (json!("~/shots/a.png"), home.join("shots/a.png")),
+    ] {
+        let said = set.draw(json!({ "path": path }));
+        assert!(!said.is_error, "{}", said.text);
+        assert!(is_a_picture(&file));
+    }
+}
+
+#[test]
+fn the_shipped_app_writes_pictures_wherever_it_is_asked_to() {
+    let (_dir, home, shipped) = home();
+    let set = set_on(Rig::new().released(&home));
+    for (path, file) in [
+        ("~/Library/Application Support/Clawban/a.png", "a.png"),
+        (
+            "~/Library/../Library/Application Support/Clawban/b.png",
+            "b.png",
+        ),
+    ] {
+        let said = set.draw(json!({ "path": path }));
+        assert!(!said.is_error, "{}", said.text);
+        assert!(is_a_picture(&shipped.join(file)));
+    }
+    for (path, why) in [("a.png", "absolute"), ("~/a.jpg", ".png")] {
+        let said = set.draw(json!({ "path": path }));
+        assert!(said.is_error && said.text.contains(why), "{}", said.text);
+    }
+}
+
 #[test]
 fn what_cant_be_drawn_is_refused_before_anything_is() {
     let set = Set::new();

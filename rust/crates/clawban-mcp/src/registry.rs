@@ -3,12 +3,15 @@
 
 use std::sync::OnceLock;
 
+use clawban_domain::chat::fence::Fence;
 use clawban_engine::engine::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::auth::{Bearer, PaneKeys};
+use crate::auth::{self, Bearer, PaneKeys};
 use crate::authz::{Caller, Context, Guard};
+use crate::fencing;
+use crate::profile::Kind;
 use crate::server::http::{Response, Status};
 use crate::tools::{self, Ask, ToolError};
 use crate::wiring::{Secrets, Wiring};
@@ -155,11 +158,16 @@ pub fn broke() -> Response {
 pub struct Router {
     engine: Engine,
     wiring: Wiring,
+    build: Kind,
 }
 
 impl Router {
-    pub const fn new(engine: Engine, wiring: Wiring) -> Self {
-        Self { engine, wiring }
+    pub const fn new(engine: Engine, wiring: Wiring, build: Kind) -> Self {
+        Self {
+            engine,
+            wiring,
+            build,
+        }
     }
 
     pub fn panes(&self) -> &dyn PaneKeys {
@@ -170,7 +178,7 @@ impl Router {
         &*self.wiring.secrets
     }
 
-    fn run(&self, call: &Call) -> Result<String, ToolError> {
+    fn run(&self, call: &Call, fence: &Fence) -> Result<String, ToolError> {
         let view = self.engine.view();
         let caller = Caller::of(&call.bearer, &call.context, &view);
         let guard = Guard {
@@ -184,19 +192,30 @@ impl Router {
         let ask = Ask {
             engine: &self.engine,
             wiring: &self.wiring,
+            build: self.build,
             view,
             guard,
             thread: call.context.thread.as_ref(),
+            fence,
         };
         tool.run(call.arguments.clone(), &ask)
     }
 
     pub fn call(&self, call: &Call) -> Reply {
-        let result = self.run(call);
-        Reply {
-            is_error: result.is_err(),
-            text: result.unwrap_or_else(|why| why.to_string()),
-        }
+        let fence = auth::random().map(Fence::random_from);
+        let result = match &fence {
+            Ok(fence) => self.run(call, fence),
+            Err(why) => Err((*why).into()),
+        };
+        let is_error = result.is_err();
+        let text = match &fence {
+            Ok(fence) => {
+                let said = result.unwrap_or_else(|why| why.said(fence));
+                fencing::explained(said, fence)
+            }
+            Err(_) => result.unwrap_or_else(|why| why.to_string()),
+        };
+        Reply { text, is_error }
     }
 }
 

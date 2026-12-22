@@ -9,6 +9,7 @@ use rune::{TextEdit, Tx};
 use rune_kit::DatePickerState;
 
 use super::found::Found;
+use crate::shell::drafts::is_typed;
 use crate::shell::state::AppState;
 
 /// How many more pull requests each "Show more" adds.
@@ -154,6 +155,26 @@ impl AppState {
             Draft::Title => card.title.clone(),
             Draft::Notes => card.notes.clone(),
         })
+    }
+
+    /// Whether the card on show has words in it that aren't saved, or that wait for its agent to start.
+    pub(super) fn has_card_draft(&self) -> bool {
+        let Some((card, panel)) = self
+            .card
+            .and_then(|card| Some((card, self.card_panel(card)?)))
+        else {
+            return false;
+        };
+        let is_changed = |which, saved: &String| {
+            let draft = panel.draft(which);
+            draft.is_some_and(|edit| edit.text != *saved)
+        };
+        let view = self.view();
+        let card = view.as_ref().and_then(|view| view.card(card));
+        let is_to_start = card.is_some_and(|card| card.agent.is_none());
+        is_changed(Draft::Title, &panel.saved.0)
+            || is_changed(Draft::Notes, &panel.saved.1)
+            || (is_to_start && is_typed(&panel.start.extra))
     }
 
     /// What was typed and isn't on the card yet. A card keeps its title while the field is empty.

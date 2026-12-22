@@ -46,6 +46,10 @@ pub struct Open {
 }
 
 impl Requests {
+    pub fn has_draft(&self) -> bool {
+        matches!(self, Self::Read(open) if open.iter().any(|open| open.form.has_draft()))
+    }
+
     /// What was read, keeping what is typed into the forms that are still there.
     fn read(before: Option<Self>, now: Vec<PendingRequest>) -> Self {
         let mut open = match before {
