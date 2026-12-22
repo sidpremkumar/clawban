@@ -12,6 +12,8 @@ use clawban_domain::pr::PrDetails;
 use clawban_engine::command::{Digest, InboxCommand, InboxMark};
 use clawban_engine::events::Change;
 use clawban_engine::outbound::ThreadAct;
+use clawban_engine::ports::ThisMac;
+use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::models::Provider;
 use clawban_integrations::t3::skills::Skill;
@@ -19,16 +21,18 @@ use clawban_kit::chat::{ChatActions, ChatState, FormReply};
 use clawban_kit::ui::{DryRunNotice, Toast, ToastTone};
 use rune::{ClipboardContent, FileDialogOptions, Tx};
 
-use super::chat::{Chat, Fate, File, Status, attachment, response};
+use super::chat::{Chat, Fate, Status, attachment};
 use super::gate::{Outcome, message_notice};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
 use super::pictures::{Picture, Pictures};
 use super::recovery::{Problem, notice};
-use super::source::{Follower, Key, Library, Read, ThisMac};
+use super::source::{self, Follower, Key, Library, Read};
 use super::starts::Starts;
 use super::subject::{self, Subject, Who};
-use super::{attachments, demo, links};
+use super::{demo, links};
+use crate::screens::bridge::requests::response;
+use crate::screens::quick_task::files::{copied, pasted};
 use crate::shell::state::AppState;
 
 /// How many chats keep what was read of them, beside the one on show.
@@ -237,11 +241,23 @@ impl AppState {
         }
     }
 
+    /// What takes the user's keys out of a transcript.
+    pub fn redactor(&self) -> Arc<Redactor> {
+        let Some(engine) = self.engine() else {
+            return Arc::default();
+        };
+        match engine.services() {
+            Some(desk) => desk.tools.redactor.clone(),
+            None => ThisMac::redactor_for(engine.ports().secrets.clone()),
+        }
+    }
+
     pub fn library(&mut self) -> Arc<dyn Library> {
         if let Some(library) = &self.chats_mut().library {
             return library.clone();
         }
-        let library: Arc<dyn Library> = Arc::new(ThisMac::new(&self.place.root));
+        let library: Arc<dyn Library> =
+            Arc::new(source::ThisMac::new(&self.place.root, self.redactor()));
         self.chats_mut().library = Some(library.clone());
         library
     }
@@ -511,7 +527,7 @@ impl AppState {
         let Some(request) = chat.facts.request.clone() else {
             return;
         };
-        let (Some(gate), Some(answer)) = (gate, response(&request, reply)) else {
+        let (Some(gate), Some(answer)) = (gate, response(&request, reply.clone())) else {
             return;
         };
         let (thread, id, on) = (on.thread().clone(), request.id.clone(), on.clone());
@@ -540,10 +556,10 @@ impl AppState {
 
     /// Adds files to the message being written.
     pub fn attach_to_chat(&mut self, thread: &ThreadId, files: Vec<PathBuf>, tx: &mut Tx) {
-        let folder = attachments::folder(&self.place.root);
+        let folder = self.attachments_folder();
         let copy = move || {
-            let copied = files.iter().map(|file| attachments::copy(&folder, file));
-            copied.filter_map(Result::ok).collect::<Vec<_>>()
+            let copies = files.iter().map(|file| copied(file, &folder));
+            copies.filter_map(Result::ok).collect()
         };
         self.attach(thread, copy, tx);
     }
@@ -551,13 +567,14 @@ impl AppState {
     fn attach(
         &mut self,
         thread: &ThreadId,
-        copy: impl FnOnce() -> Vec<File> + Send + 'static,
+        copy: impl FnOnce() -> Vec<PathBuf> + Send + 'static,
         tx: &mut Tx,
     ) {
         let thread = thread.clone();
-        let add = move |app: &mut Self, files: Vec<File>, tx: &mut Tx| {
+        let add = move |app: &mut Self, files: Vec<PathBuf>, tx: &mut Tx| {
             let chat = app.chats_mut().chat(&thread);
-            chat.attachments.extend(files.iter().map(attachment));
+            chat.attachments
+                .extend(files.iter().map(|file| attachment(file)));
             chat.files.extend(files);
             tx.focus(FIELD, false);
         };
@@ -575,15 +592,13 @@ impl AppState {
             self.attach_to_chat(thread, content.files().to_vec(), tx);
             return true;
         }
-        let Some(image) = content.image() else {
+        // A copied cell or web page brings a picture of itself along with its text.
+        let image = content.image().filter(|_| content.text().is_empty());
+        let Some(image) = image else {
             return false;
         };
-        let (folder, png) = (attachments::folder(&self.place.root), image.png().to_vec());
-        let save = move || {
-            attachments::save_picture(&folder, &png)
-                .into_iter()
-                .collect()
-        };
+        let (folder, png) = (self.attachments_folder(), image.png().to_vec());
+        let save = move || pasted(&png, &folder).into_iter().collect();
         self.attach(thread, save, tx);
         true
     }
@@ -608,7 +623,11 @@ impl AppState {
         if at < chat.files.len() {
             let file = chat.files.remove(at);
             chat.attachments.remove(at);
-            let gone = move || drop(std::fs::remove_file(&file.path));
+            // Each copy has a folder of its own.
+            let gone = move || {
+                let _ = std::fs::remove_file(&file);
+                let _ = file.parent().map(std::fs::remove_dir);
+            };
             self.in_background(gone, |_, (), _| {}, tx);
         }
     }

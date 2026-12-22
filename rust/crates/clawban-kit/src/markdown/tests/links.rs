@@ -258,3 +258,9 @@ fn an_app_link_in_markdown_is_left_alone() {
     let text = format!("[Open in Clawban]({CARD})");
     assert_eq!(auto_link(&text, &LinkIndex::default()), text);
 }
+
+#[test]
+fn an_address_with_brackets_is_left_whole() {
+    let text = "https://x.example/PLA-1868_(PLA-1900).";
+    assert_eq!(link(text), text);
+}
