@@ -3,7 +3,7 @@
 use clawban_kit::theme::ThemeColor;
 use clawban_kit::tokens::{BOLD, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, Chip, Field, status_dot};
+use clawban_kit::ui::{Button, Chip, Field, counted, status_dot};
 use rune::{El, TextEdit, Tx, col, el, row};
 
 use super::Ui;
@@ -164,8 +164,10 @@ impl Ui<'_> {
         row()
             .role("group")
             .label(format!(
-                "Pull request {}, {checks}, {} lines added, {} removed",
-                pr.number, pr.additions, pr.deletions
+                "Pull request {}, {checks}, {} added, {} removed",
+                pr.number,
+                counted(pr.additions as usize, "line"),
+                pr.deletions
             ))
             .center_y()
             .gap(6.0)

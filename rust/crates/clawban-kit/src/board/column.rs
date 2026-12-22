@@ -18,7 +18,7 @@ use crate::effects::done_spark;
 use crate::theme::Theme;
 use crate::tokens::{Platform, REGULAR, SEMIBOLD, TypeRole, radius};
 use crate::ui::icons::{self, glyph};
-use crate::ui::{Button, Field, name_field};
+use crate::ui::{Button, Field, counted, name_field};
 
 /// A collapsed column's width. The zoom leaves it alone: its name runs down it.
 const STRIP: f32 = 42.0;
@@ -340,7 +340,8 @@ fn list<S: 'static>(
         .pb(LIST_BOTTOM)
         .px(CARD_INSET)
         .child(
-            el().w_full()
+            el().key("stack")
+                .w_full()
                 .h(height)
                 .shrink_by(0.0)
                 .children(outline)
@@ -355,7 +356,11 @@ fn list<S: 'static>(
     let mut list = col()
         .key(list_key(&column.id))
         .role("list")
-        .label(format!("{}, {} cards", column.title, column.cards.len()))
+        .label(format!(
+            "{}, {}",
+            column.title,
+            counted(column.cards.len(), "card")
+        ))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -381,7 +386,7 @@ fn no_cards(theme: &Theme, text: &str) -> El {
         .border(1.0, p.hairline.color())
         .border_dash(4.0, 4.0)
         .child(theme.text(text, TypeRole::Meta, p.text_faint));
-    col().w_full().pb(CARD_GAP).child(hint)
+    col().key("no-cards").w_full().pb(CARD_GAP).child(hint)
 }
 
 /// "Add card", or the field for its title.

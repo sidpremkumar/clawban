@@ -8,7 +8,7 @@ use clawban_engine::query::View;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{MEDIUM, REGULAR, TypeRole, radius};
 use clawban_kit::ui::icons::glyph;
-use clawban_kit::ui::{BoardIcon, EmptyState, board_icon, icons, mono_badge};
+use clawban_kit::ui::{BoardIcon, EmptyState, board_icon, counted, icons, mono_badge};
 use rune::{El, Icon, ScrollSpec, Tx, col, el, row};
 
 use super::find::Found;
@@ -161,10 +161,7 @@ fn result(app: &AppState, theme: &Theme, view: &View, hit: Found, is_picked: boo
         Found::Board(id) => {
             let board = view.board(id)?;
             let count = view.cards_on(id).count();
-            let detail = match count {
-                1 => "1 card".to_owned(),
-                count => format!("{count} cards"),
-            };
+            let detail = counted(count, "card");
             let icon = match &board.icon {
                 Some(clawban_domain::board::BoardIcon::Emoji(emoji)) => BoardIcon::Emoji(emoji),
                 _ => BoardIcon::Symbol(&board.symbol),

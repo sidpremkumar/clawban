@@ -165,7 +165,7 @@ fn a_dry_run_follows_linear_and_writes_down_once_what_it_would_send() {
     let said: Vec<_> = acts.iter().map(|e| e.act.to_string()).collect();
     assert_eq!(
         said,
-        ["save the Linear milestone Maps", "make 1 changes in Linear"]
+        ["save the Linear milestone Maps", "make 1 change in Linear"]
     );
     assert!(acts.iter().all(|entry| entry.fate == Fate::DryRun));
     assert_eq!(pair.linear.remote().issues[0].title, "Offline");

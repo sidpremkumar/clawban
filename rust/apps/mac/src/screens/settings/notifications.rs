@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use clawban_engine::ports::Notification;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole};
-use clawban_kit::ui::{Button, icons, rule};
+use clawban_kit::ui::{Button, counted, icons, rule};
 use clawban_store::settings::Reminders;
 use rune::{El, Tx, el, row};
 use rune_notify::Permission;
@@ -219,7 +219,7 @@ fn after(shown: &Shown<'_>, layer: &mut Vec<El>) -> El {
         label: "Remind after",
         options: choices
             .iter()
-            .map(|hours| (hours.to_string(), format!("{hours} hours")))
+            .map(|hours| (hours.to_string(), counted(*hours as usize, "hour")))
             .collect(),
         current: &hours.to_string(),
         width: 140.0,

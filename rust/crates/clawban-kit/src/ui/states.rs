@@ -92,6 +92,7 @@ pub enum LoadingState {
         label: String,
         rows: usize,
         row_height: f32,
+        /// Less where there is less room.
         width: f32,
     },
 }
@@ -119,13 +120,20 @@ impl LoadingState {
             } => {
                 let row = || {
                     let bar = |part: f32| {
-                        el().w((width - 24.0) * part)
-                            .h(8.0)
-                            .radius(radius::SM)
-                            .fill(p.ink().faded(0.08))
+                        // A part of the row, whatever is left of its width.
+                        let line = el().h(8.0).radius(radius::SM).fill(p.ink().faded(0.08));
+                        row()
+                            .w_full()
+                            .child(
+                                line.key(format!("skeleton-line-{part}"))
+                                    .grow(part)
+                                    .flex_basis(0.0),
+                            )
+                            .child(el().grow(1.0 - part).flex_basis(0.0))
                     };
                     let face = col()
-                        .w(*width)
+                        .w_full()
+                        .max_w(*width)
                         .h(*row_height)
                         .px(12.0)
                         .justify_center()
@@ -137,12 +145,13 @@ impl LoadingState {
                     shimmer(theme, *width, radius::LG, face)
                 };
                 col()
+                    .w_full()
                     .gap(8.0)
                     .role("status")
                     .label(label)
                     .busy(true)
                     .live_region(LiveRegion::Polite)
-                    .children((0..*rows).map(|_| row().a11y_hidden()))
+                    .children((0..*rows).map(|i| row().key(format!("skeleton-{i}")).a11y_hidden()))
             }
         }
     }

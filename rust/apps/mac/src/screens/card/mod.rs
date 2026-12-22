@@ -43,7 +43,7 @@ use crate::shell::state::AppState;
 
 pub const SCREEN: Screen = Screen {
     scenes: scenes::ALL,
-    ..Screen::new(Route::Card, ("card", "The card panel"), view)
+    ..Screen::new(Route::Card, ("card", "Card"), view)
 };
 
 /// What every section of the panel is drawn from.

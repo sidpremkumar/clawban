@@ -10,7 +10,7 @@ use clawban_domain::mission::step::MissionEvent;
 use clawban_domain::mission::{Mission, dag};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole};
-use clawban_kit::ui::{Button, Field, icons};
+use clawban_kit::ui::{Button, Field, counted, icons};
 use rune::{El, TextEdit, Tx, col, el, row};
 
 use super::parts::{
@@ -276,8 +276,7 @@ fn note(app: &AppState, theme: &Theme, board: &Board, mission: &Mission) -> El {
 
 fn acts(theme: &Theme, board: &Board, mission: &Mission, standing: &Standing) -> El {
     let count = mission.stages.len();
-    let s = if count == 1 { "" } else { "s" };
-    let title = format!("Approve and make {count} card{s}");
+    let title = format!("Approve and make {}", counted(count, "card"));
     let help = if standing.is_blocked() {
         "Blocked by plan review. Keep planning to resolve.".to_owned()
     } else if standing.waits {

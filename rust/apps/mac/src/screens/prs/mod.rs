@@ -199,7 +199,7 @@ fn loading(theme: &Theme) -> El {
         row_height: 40.0,
         width: 720.0,
     };
-    el().px(24.0).pt(16.0).child(skeleton.build(theme))
+    el().w_full().px(24.0).pt(16.0).child(skeleton.build(theme))
 }
 
 /// "3:04 PM", as the user's clock has it. The demo is the same everywhere, so its clock is UTC's.

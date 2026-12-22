@@ -7,7 +7,7 @@ use clawban_domain::pr::labels::{self, Label, card_repos, other_folders, toggled
 use clawban_engine::command::{BoardCommand, BoardField};
 use clawban_engine::engine::Engine;
 use clawban_kit::theme::Theme;
-use clawban_kit::ui::{Button, Field, icons};
+use clawban_kit::ui::{Button, Field, counted, icons};
 use rune::{El, Tx, col, el, row};
 
 use super::{Settings, Sheet, saved, state};
@@ -313,12 +313,11 @@ pub(super) fn reported(labelled: usize, failed: usize) -> String {
     if labelled == 0 && failed == 0 {
         return "No open PRs.".to_owned();
     }
-    let plural = if labelled == 1 { "" } else { "s" };
     let failed = match failed {
         0 => ".".to_owned(),
         _ => format!(", {failed} failed."),
     };
-    format!("Labelled {labelled} PR{plural}{failed}")
+    format!("Labelled {}{failed}", counted(labelled, "PR"))
 }
 
 fn toggle(app: &mut AppState, name: &str) {

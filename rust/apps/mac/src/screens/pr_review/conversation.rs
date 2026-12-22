@@ -6,12 +6,11 @@ use clawban_integrations::github::review::{Person, ReviewState, TimelineItem};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, rule};
+use clawban_kit::ui::{Button, counted, rule};
 use rune::{El, Icon, ScrollSpec, TextEdit, Tx, col, el, row};
 
 use super::detail::ago;
 use super::parts::{Page, avatar, card, login, long_field, markdown, semibold, sends_form};
-use super::rules::counted;
 use super::state::Tab;
 use super::words;
 use crate::shell::state::AppState;

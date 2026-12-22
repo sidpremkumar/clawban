@@ -8,7 +8,7 @@ use clawban_engine::query::View;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{MEDIUM, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{rule, status_dot};
+use clawban_kit::ui::{counted, rule, status_dot};
 use rune::{Color, El, Key, KeyEvent, Tx, col, el, row};
 
 use crate::screens::captain::subject;
@@ -103,7 +103,7 @@ fn chip(theme: &Theme, board: BoardId, tab: Tab<'_>) -> El {
     let asks = tab.badge.as_deref() == Some("asks");
     let spoken = match &tab.badge {
         Some(_) if asks => format!("{}, asks you", tab.title),
-        Some(done) => format!("{}, {done} cards done", tab.title),
+        Some(done) => format!("{}, cards done: {done}", tab.title),
         None => tab.title.to_owned(),
     };
     let badge = tab.badge.map(|badge| {
@@ -162,7 +162,7 @@ fn crew_chip(theme: &Theme, board: BoardId, posts: usize, is_on: bool) -> El {
     let chip = ring(theme, row())
         .key("tab-crew")
         .role("button")
-        .label(format!("Crew, {posts} messages"))
+        .label(format!("Crew, {}", counted(posts, "message")))
         .a11y_selected(is_on)
         .help(
             "The message board: what the mission mates and the board's captain tell each other. You can write to any of \

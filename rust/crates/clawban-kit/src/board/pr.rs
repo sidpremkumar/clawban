@@ -2,9 +2,8 @@
 
 use rune::Icon;
 
-use super::face::plural;
 use crate::theme::{Theme, ThemeColor};
-use crate::ui::icons;
+use crate::ui::{counted, icons};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PrState {
@@ -94,7 +93,7 @@ pub fn pr_label(prs: &[CardPr], compact: bool) -> String {
     if compact {
         return match rest {
             [] => format!("#{}", first.number),
-            _ => plural(prs.len(), "PR"),
+            _ => counted(prs.len(), "PR"),
         };
     }
     if rest.is_empty() {
@@ -114,10 +113,10 @@ pub fn pr_label(prs: &[CardPr], compact: bool) -> String {
     let mut open = prs.iter().filter(|pr| pr.state.is_reviewable());
     let base = match (open.next(), open.count()) {
         (None, _) if merged == 1 => return format!("Merged · PR #{}", merged_number(prs)),
-        (None, _) if merged > 1 => return format!("{} merged", plural(merged, "PR")),
-        (None, _) => return format!("{} closed", plural(prs.len(), "PR")),
+        (None, _) if merged > 1 => return format!("{} merged", counted(merged, "PR")),
+        (None, _) => return format!("{} closed", counted(prs.len(), "PR")),
         (Some(only), 0) => format!("Review #{}", only.number),
-        (Some(_), more) => format!("Review {}", plural(more + 1, "PR")),
+        (Some(_), more) => format!("Review {}", counted(more + 1, "PR")),
     };
     match (count(|pr| pr.failing), merged) {
         (0, 0) => base,

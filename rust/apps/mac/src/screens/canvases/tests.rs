@@ -417,10 +417,15 @@ fn tab_reaches_the_retry_wherever_a_page_cannot_be_read() {
     use crate::screens::{missions, yard};
     let all = scenes::ALL.iter().chain(yard::SCREEN.scenes);
     let all = all.chain(missions::scenes::ALL);
+    // The question about deleting one keeps the keyboard to itself.
+    let all = all.filter(|(name, _)| *name != "canvases/delete");
     let mut found = Vec::new();
     for (name, scene) in all {
         let mut rig = Rig::new();
-        rig.update(|app, _| scene(app));
+        rig.update(|app, _| {
+            scene(app);
+            scenes::forget_pages(app);
+        });
         settle(&mut rig);
         let elements = rig.rt.elements();
         if elements

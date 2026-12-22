@@ -10,7 +10,9 @@ use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::glyph;
-use clawban_kit::ui::{Button, Field, PopoverTrigger, icons, mono_badge, popover, rule, segmented};
+use clawban_kit::ui::{
+    Button, Field, PopoverTrigger, counted, icons, mono_badge, popover, rule, segmented,
+};
 use rune::{El, Icon, ScrollSpec, Tx, col, el, row};
 
 use super::model;
@@ -279,10 +281,13 @@ pub fn panel(app: &AppState, theme: &Theme, new: &NewSession, layer: &mut Vec<El
         .child(mono_badge(theme, folder, None))
         .child(mono_badge(theme, captain, None))
         .child(el().grow(1.0))
-        .children(
-            (skills > 0)
-                .then(|| theme.text(format!("/ · {skills} skills"), TypeRole::Mono, p.text_faint)),
-        );
+        .children((skills > 0).then(|| {
+            theme.text(
+                format!("/ · {}", counted(skills, "skill")),
+                TypeRole::Mono,
+                p.text_faint,
+            )
+        }));
     let place = if is_rex {
         rex(app, theme, new, layer)
     } else {

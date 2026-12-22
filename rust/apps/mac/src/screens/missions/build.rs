@@ -12,7 +12,7 @@ use clawban_domain::pr::PullRequestRef;
 use clawban_engine::query::{MissionState, StageState};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, SEMIBOLD, TypeRole, radius};
-use clawban_kit::ui::{Button, PopoverTrigger, icons, popover};
+use clawban_kit::ui::{Button, PopoverTrigger, counted, icons, popover};
 use rune::{El, ScrollSpec, col, el, row};
 
 use super::parts::{Tone, card, pressable, small, small_glyph, stage_tag, tag, tinted};
@@ -29,10 +29,9 @@ pub fn view(app: &AppState, theme: &Theme, state: &MissionState<'_>, layer: &mut
     let statuses: Vec<_> = state.stages.iter().map(|stage| stage.status).collect();
     let waiting = mission.pending_amendments().count();
     let pending = (waiting > 0).then(|| {
-        let s = if waiting == 1 { "" } else { "s" };
         tag(
             theme,
-            format!("{waiting} amendment{s} pending"),
+            format!("{} pending", counted(waiting, "amendment")),
             Tone::amber(theme),
         )
     });

@@ -9,7 +9,7 @@ use clawban_domain::mission::{Mission, dag};
 use clawban_engine::query::MissionState;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole, radius};
-use clawban_kit::ui::{Button, PopoverTrigger, icons, popover, rule, status_dot};
+use clawban_kit::ui::{Button, PopoverTrigger, counted, icons, popover, rule, status_dot};
 use rune::{Cx, El, col, el, row};
 
 use super::super::parts::{
@@ -137,7 +137,7 @@ pub fn stale(theme: &Theme, name: &str, diff: &str) -> El {
 fn progress(state: &MissionState<'_>) -> String {
     let (cards, mission) = (state.progress, state.mission);
     if cards.total > 0 {
-        return format!("{}/{} cards", cards.done, cards.total);
+        return format!("{}/{}", cards.done, counted(cards.total, "card"));
     }
     let decided = mission.decisions.len();
     let all = decided + mission.questions.len();
@@ -272,8 +272,7 @@ fn verdict(theme: &Theme, board: &Board, mission: &Mission) -> Vec<El> {
     ];
     let apart = &review.disagreements;
     if !apart.is_empty() {
-        let s = if apart.len() == 1 { "" } else { "s" };
-        let words = format!("{} disagreement{s}", apart.len());
+        let words = counted(apart.len(), "disagreement");
         pills.push(tag(theme, words, amber).help(apart.join("\n")));
     }
     pills
@@ -317,9 +316,8 @@ fn short(sum: Tally) -> String {
 
 fn amendments(theme: &Theme, mission: &Mission) -> Option<El> {
     let count = mission.pending_amendments().count();
-    let s = if count == 1 { "" } else { "s" };
     (count > 0).then(|| {
-        tag(theme, format!("{count} amendment{s}"), Tone::amber(theme))
+        tag(theme, counted(count, "amendment"), Tone::amber(theme))
             .help("Pending plan amendment awaiting your approval in the right rail")
     })
 }
@@ -331,9 +329,10 @@ fn waves(app: &AppState, theme: &Theme, mission: &Mission) -> Option<El> {
     let waves = dag::waves(&mission.stages).len();
     let most = app.settings().missions.max_parallel();
     let help = format!(
-        "Stages are grouped into {waves} Waves (up to {most} non-overlapping stages in parallel)"
+        "Stages are grouped into {} (up to {most} non-overlapping stages in parallel)",
+        counted(waves, "Wave")
     );
-    let words = format!("{waves} waves · parallel");
+    let words = format!("{} · parallel", counted(waves, "wave"));
     Some(code(theme, words, theme.p.text_dim).help(help))
 }
 

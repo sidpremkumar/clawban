@@ -8,7 +8,7 @@ use clawban_integrations::github::review::{ChangedFile, DraftComment, Thread};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, rule};
+use clawban_kit::ui::{Button, counted, rule};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row};
 
 use super::files::{DIFFS, thread_count};
@@ -265,7 +265,10 @@ fn content(page: &Page<'_>, file: &ChangedFile, about: &[&Thread], width: f32) -
     let left = rows.len().saturating_sub(limit);
     let more = (left > 0).then(|| {
         let path = file.path.clone();
-        let words = format!("Show {} more lines ({left} hidden)", left.min(MORE));
+        let words = format!(
+            "Show {} ({left} hidden)",
+            counted(left.min(MORE), "more line")
+        );
         let more = Button::secondary(words)
             .key(format!("diff-more-{path}"))
             .on_press(move |app: &mut AppState, _| {

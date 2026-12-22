@@ -9,6 +9,7 @@ use clawban_engine::recycle::swap::Recycled;
 
 use super::*;
 use crate::screens::bridge::tests::has;
+use crate::screens::canvases::scenes::forget_page;
 use crate::screens::captain::pressure::Swap;
 use crate::screens::captain::scenes::filling;
 use crate::screens::missions::tests::press;
@@ -77,6 +78,7 @@ fn the_gauge_shows_only_when_a_conversation_is_nearly_full() {
 fn the_panel_is_used_from_the_keyboard_and_a_dry_run_says_what_it_would_do() {
     let mut rig = outside::rig();
     rig.update(|app, _| {
+        forget_page(app, &"demo-board-handoff".into());
         filling(app, ContextHealth::exact(172_000, 200_000), |_| {});
         app.chats_mut().pressure.open = None;
     });

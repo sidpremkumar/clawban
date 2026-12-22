@@ -10,7 +10,7 @@ use clawban_domain::mission::{Mission, digest};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{PopoverTrigger, popover};
+use clawban_kit::ui::{PopoverTrigger, counted, popover};
 use rune::{El, Icon, col, el, row};
 
 use super::parts::{
@@ -91,7 +91,10 @@ fn lens_pill(
         Some(c) => match c.status {
             ScopeStatus::Covered => {
                 let count = c.citations.len();
-                (count.to_string(), format!("Covered, {count} citations"))
+                (
+                    count.to_string(),
+                    format!("Covered, {}", counted(count, "citation")),
+                )
             }
             ScopeStatus::NothingFound => ("none".to_owned(), c.status.label().to_owned()),
             ScopeStatus::NotSearched => ("gap".to_owned(), c.status.label().to_owned()),
@@ -454,8 +457,7 @@ fn digests(
         "matches original".to_owned()
     } else {
         let count = mission.approved_amendments().len();
-        let s = if count == 1 { "" } else { "s" };
-        format!("{count} approved amendment{s}")
+        counted(count, "approved amendment")
     };
     let frozen = mission.frozen_at.map(|at| {
         let words = format!("Frozen {}", Now::of(app).ago(at));

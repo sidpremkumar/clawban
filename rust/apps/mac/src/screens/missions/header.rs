@@ -9,7 +9,7 @@ use clawban_domain::mission::strings::mates as notes;
 use clawban_engine::query::MissionState;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
-use clawban_kit::ui::{Button, icons};
+use clawban_kit::ui::{Button, counted, icons};
 use rune::{El, HasPopup, el, row};
 
 use super::parts::{Tone, fold, pressable};
@@ -50,7 +50,7 @@ pub fn view(
         theme
             .text(format!("{done}/{total}"), TypeRole::Mono, p.text_dim)
             .shrink_by(0.0)
-            .help(format!("{done} of {total} cards done"))
+            .help(format!("{done} of {} done", counted(total, "card")))
     });
     let title = format!("{}: {}", mission.shown_phase().label(), mission.title);
     let name = fold(

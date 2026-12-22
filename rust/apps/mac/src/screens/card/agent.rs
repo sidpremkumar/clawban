@@ -11,6 +11,7 @@ use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::ports::Openable;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::Button;
+use clawban_kit::ui::counted;
 use clawban_kit::ui::icons::{self, glyph};
 use rune::{El, Icon, Tx, col, el, row};
 
@@ -87,12 +88,7 @@ fn stuck(shown: &Shown<'_>, state: &LoopState) -> El {
         .border(0.75, tint.faded(0.32))
         .child(glyph(theme, loop_icon(state.kind), TypeRole::Micro, ink))
         .child(theme.strong(state.badge_label(), TypeRole::Micro, ink));
-    let noun = if state.bounce_count == 1 {
-        "bounce"
-    } else {
-        "bounces"
-    };
-    let count = format!("{} {noun}", state.bounce_count);
+    let count = counted(state.bounce_count as usize, "bounce");
     let is_primary = shown.is_filled(PrimaryCta::ResetLoop);
     let button = if is_primary {
         Button::primary("Reset Loop & Resume").tint(tint)

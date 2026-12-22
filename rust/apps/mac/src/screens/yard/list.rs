@@ -12,7 +12,7 @@ use clawban_engine::query::AgentCards;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{BOLD, REGULAR, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::glyph;
-use clawban_kit::ui::{Button, icons, rule, status_dot, workspace_header};
+use clawban_kit::ui::{Button, counted, icons, rule, status_dot, workspace_header};
 use clawban_store::settings::ui_state::CaptainPanel;
 use rune::{El, Icon, Mods, ScrollSpec, Tx, col, el, row};
 
@@ -195,8 +195,7 @@ fn up_next(theme: &Theme, board: BoardId, steps: &[Step], shipping: usize) -> El
     let Some(next) = steps.first() else {
         let words = match shipping {
             0 => "Ask the captain for a mission to start one".to_owned(),
-            1 => "1 mission shipping".to_owned(),
-            count => format!("{count} missions shipping"),
+            count => format!("{} shipping", counted(count, "mission")),
         };
         return row()
             .key("yard-up-next")
