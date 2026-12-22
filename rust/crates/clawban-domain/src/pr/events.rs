@@ -3,9 +3,9 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use clawban_domain::coordinator::report::{CardEvent, PrChange};
-use clawban_domain::ids::ThreadId;
-use clawban_domain::time::Timestamp;
+use crate::coordinator::report::{CardEvent, PrChange};
+use crate::ids::ThreadId;
+use crate::time::Timestamp;
 
 /// Most events kept.
 pub const LIMIT: usize = 300;

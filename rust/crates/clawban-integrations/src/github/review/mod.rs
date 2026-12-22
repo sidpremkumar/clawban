@@ -14,8 +14,8 @@ use clawban_domain::time::{Span, Timestamp};
 use serde::Deserialize;
 
 pub use super::diff::Side;
-use super::ids::PrId;
-use super::labels::Label;
+use clawban_domain::pr::ids::PrId;
+use clawban_domain::pr::labels::Label;
 pub use reading::{assignable_users, detail, files};
 pub use writing::{
     DraftComment, MergeMethod, Verdict, WorkflowRun, comment, line_comment, merge,

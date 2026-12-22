@@ -4,7 +4,7 @@ use url::Url;
 
 use super::queue;
 use crate::github::client::{Client, GhError};
-use crate::github::ids::PrId;
+use clawban_domain::pr::ids::PrId;
 
 /// The title in a Linear review link (`linear.app/<workspace>/review/<title>-<12 hex digits>`), as Linear writes it
 /// there: lowercase words with dashes between them.

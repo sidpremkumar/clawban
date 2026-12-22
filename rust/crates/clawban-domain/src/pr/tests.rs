@@ -1,3 +1,10 @@
+mod board_list;
+mod card_list;
+mod demo;
+mod ids;
+mod labels;
+mod watches;
+
 use super::link::{GitHubRef, PrLink};
 use super::status::card_line;
 use super::*;

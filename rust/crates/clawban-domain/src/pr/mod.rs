@@ -1,7 +1,10 @@
 //! Pull requests: state, checks, reviews and labels.
 
+pub mod events;
+pub mod ids;
 pub mod labels;
 pub mod link;
+pub mod list;
 pub mod status;
 pub mod watch;
 
