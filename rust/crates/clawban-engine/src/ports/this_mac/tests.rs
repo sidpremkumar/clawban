@@ -108,7 +108,7 @@ fn rex_writes_to_the_log_that_others_are_given() {
 fn the_hook_writes_into_the_data_folder_where_the_telemetry_reads() {
     let dir = tempfile::tempdir().unwrap();
     let mac = launch(&dir, 1).mac;
-    let states = states_folder(&mac.parts.root);
+    let states = Telemetry::states_dir_in(mac.parts.root.path());
     assert!(states.is_absolute() && states.starts_with(dir.path()));
     let read = mac.telemetry.file_of(&"cb_1".into(), &"block:1".into());
     assert_eq!(read.parent(), Some(states.as_path()));

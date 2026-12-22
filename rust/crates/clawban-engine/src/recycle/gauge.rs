@@ -15,8 +15,7 @@ use clawban_store::settings::Settings;
 use super::pressure::ContextHealth;
 use super::rex_meter::{Request, RexMeter};
 use super::t3_meter::T3Meter;
-use crate::command::Seat;
-use crate::crew::{Place, chosen_model};
+use crate::crew::seats;
 use crate::engine::Engine;
 use crate::events::Change;
 use crate::query::View;
@@ -86,31 +85,18 @@ impl Gauge {
 /// The captains, minions and mission mates of the boards that aren't completed.
 fn at_work(view: &View, settings: &Settings, ended: &[ThreadId]) -> Vec<Session> {
     let boards = view.workspace().boards.iter();
-    let open = boards.filter(|board| board.completed_at.is_none());
-    let sessions = open.flat_map(|board| {
-        let missions = view.missions_on(board.id).iter();
-        let mates = missions
-            .filter(|mission| mission.phase.is_open())
-            .map(|mission| Seat::MissionMate(mission.id));
-        let repo = board.rex.as_ref().map(|rex| &rex.repo_path);
-        let project = board.t3.as_ref().map(|t3| &t3.workspace_root);
-        let workspace = repo.or(project).map(PathBuf::from);
-        [Seat::Captain, Seat::Minion]
-            .into_iter()
-            .chain(mates)
-            .filter_map(move |seat| {
-                let place = Place::find(view, board.id, seat)?;
-                let thread = place.thread()?;
-                Some(Session {
-                    thread: thread.clone(),
-                    workspace: workspace.clone(),
-                    model: chosen_model(board, settings, |models| match seat {
-                        Seat::Minion => &models.minion,
-                        Seat::Captain | Seat::MissionMate(_) => &models.captain,
-                    }),
-                    turn_ended: ended.contains(&thread.thread_id),
-                })
-            })
+    let open = boards.filter(|board| !board.is_completed());
+    let places = open.flat_map(|board| seats(view, board.id));
+    let sessions = places.filter_map(|place| {
+        let thread = place.thread()?;
+        let repo = place.board.rex.as_ref().map(|rex| &rex.repo_path);
+        let project = place.board.t3.as_ref().map(|t3| &t3.workspace_root);
+        Some(Session {
+            thread: thread.clone(),
+            workspace: repo.or(project).map(PathBuf::from),
+            model: place.model(settings),
+            turn_ended: ended.contains(&thread.thread_id),
+        })
     });
     sessions.collect()
 }

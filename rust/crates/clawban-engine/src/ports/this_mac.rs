@@ -104,8 +104,8 @@ impl ThisMac {
             pause: Arc::new(std::thread::sleep),
         };
 
-        let folder = rex_folder(&parts.root);
-        let states = states_folder(&parts.root);
+        let folder = parts.root.path().join("rex");
+        let states = Telemetry::states_dir_in(parts.root.path());
         let telemetry = Telemetry::new(states, parts.redactor.clone(), clock.clone());
         let telemetry = Arc::new(telemetry);
         let audit = AuditLog::file_in(parts.root.path());
@@ -156,7 +156,11 @@ impl ThisMac {
     /// is in the data folder.
     pub fn hooks(&self, program: impl Into<PathBuf>) -> HookInstaller {
         let files = ConfigFiles::in_home(self.parts.runner.home());
-        HookInstaller::new(files, program, states_folder(&self.parts.root))
+        HookInstaller::new(
+            files,
+            program,
+            Telemetry::states_dir_in(self.parts.root.path()),
+        )
     }
 
     /// T3 Code and Rex. They act on agents without asking anybody, so what isn't the gate gets them behind a guard.
@@ -186,15 +190,6 @@ impl ThisMac {
         let (rex, engine) = (self.rex.clone(), engine.downgrade());
         Arc::new(move || is_rex_on(&engine).then(|| rex.clone()))
     }
-}
-
-fn rex_folder(root: &DataRoot) -> PathBuf {
-    root.path().join("rex")
-}
-
-/// Where Rex's hook notes how each pane does.
-fn states_folder(root: &DataRoot) -> PathBuf {
-    rex_folder(root).join("states")
 }
 
 fn is_rex_on(engine: &WeakEngine) -> bool {
