@@ -12,11 +12,14 @@ use clawban_engine::engine::Engine;
 use clawban_engine::monitor::eyes::Eyes;
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::outbound::{
-    Hands, MilestoneWrite, Settle, StartCoordinator, ThreadAct, ThreadError,
+    GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
+    ThreadAct, ThreadError,
 };
 use clawban_engine::ports::{Outside, PortError};
 use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::linear::LinearError;
+use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan};
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::audit::AuditLog;
@@ -67,7 +70,11 @@ pub fn live_rig() -> (Rig, Arc<Written>) {
 
 impl Outside for Live {
     fn eyes(&self, engine: &Engine) -> Arc<dyn Eyes> {
-        Nowhere.eyes(engine)
+        Nowhere::new(None).eyes(engine)
+    }
+
+    fn github(&self) -> Arc<Client> {
+        Nowhere::new(None).github()
     }
 
     fn hands(&self, _: &Engine) -> Arc<dyn Hands> {
@@ -172,6 +179,18 @@ impl Hands for Live {
 
     fn add_labels(&self, _: &str, _: &[String]) -> Result<(), LabelError> {
         Ok(())
+    }
+
+    fn remove_labels(&self, _: &str, _: &[String]) -> Result<(), LabelError> {
+        Ok(())
+    }
+
+    fn change_github(&self, _: &GitHubAct) -> Result<GitHubDone, GhError> {
+        Err(GhError::NotInstalled)
+    }
+
+    fn create_project(&self, _: &ProjectDraft) -> Result<NewProject, LinearError> {
+        Err(LinearError::NotConnected)
     }
 
     fn write_linear(&self, _: &Plan) -> Result<Executed, PortError> {

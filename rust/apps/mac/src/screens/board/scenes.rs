@@ -29,12 +29,12 @@ pub const ALL: &[Scene] = &[
     ("board/sync-failed", sync_failed),
     ("board/missing-thread", missing_thread),
     ("board/starting", starting),
-    ("board/prs", |app| pulls(app, None)),
+    ("board/prs", |app| pulls(app, Reach::Answers)),
     ("board/no-gh", |app| {
-        pulls(app, Some(GhError::NotInstalled));
+        pulls(app, Reach::Silent(GhError::NotInstalled))
     }),
     ("board/gh-signed-out", |app| {
-        pulls(app, Some(GhError::NotLoggedIn));
+        pulls(app, Reach::Silent(GhError::NotLoggedIn))
     }),
     ("board/no-prs", no_pulls),
     ("board/cards", cards),
@@ -161,10 +161,10 @@ fn open(app: &mut AppState, popover: Popover) {
     }
 }
 
-fn pulls(app: &mut AppState, silent: Option<GhError>) {
+fn pulls(app: &mut AppState, github: Reach<GhError>) {
     busy(app);
     if let Some(agents) = app.agents_mut() {
-        agents.health.github = silent.map_or(Reach::Answers, Reach::Silent);
+        agents.health.github = github;
     }
     open(app, Popover::Pulls(PrFilter::All));
 }

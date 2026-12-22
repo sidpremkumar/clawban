@@ -1,7 +1,6 @@
 //! The captain's panel: the chat with the captain, the minion or a card's agent, docked beside the board. The mission
 //! mates' chats and the Shipping Yard show the same [`conversation`].
 
-mod attachments;
 mod chat;
 mod chats;
 mod composer;

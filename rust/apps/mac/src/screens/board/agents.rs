@@ -18,11 +18,10 @@ use clawban_engine::monitor::{Health, Reach};
 use clawban_engine::notify::OnShow;
 use clawban_engine::outbound::{Act, Answer};
 use clawban_engine::services::Desk;
-use clawban_integrations::github::GhError;
 use clawban_kit::ui::DryRunNotice;
 use rune::Tx;
 
-use super::words::Now;
+use crate::screens::prs::github::Trouble;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -47,6 +46,16 @@ pub struct Agents {
     pub on_show: OnShow,
 }
 
+impl Agents {
+    /// Why GitHub says nothing about pull requests at the moment.
+    pub fn github_trouble(&self) -> Option<Trouble> {
+        match &self.health.github {
+            Reach::Silent(why) => Some(why.clone().into()),
+            Reach::NotAsked | Reach::Answers => None,
+        }
+    }
+}
+
 /// What came of asking the services for something.
 enum Came<E> {
     Of(Result<Answer<()>, E>),
@@ -66,26 +75,6 @@ impl AppState {
 
     fn desk(&self) -> Option<Arc<Desk>> {
         self.engine()?.services()
-    }
-
-    /// Why pull requests have no titles, checks and reviews now, and what to do about it.
-    pub fn github_hint(&self) -> Option<String> {
-        let Reach::Silent(why) = &self.agents()?.health.github else {
-            return None;
-        };
-        Some(match why {
-            GhError::NotInstalled => {
-                "Install the GitHub CLI (gh) to see titles, checks and reviews.".to_owned()
-            }
-            GhError::NotLoggedIn => {
-                "Run `gh auth login` to see titles, checks and reviews.".to_owned()
-            }
-            GhError::RateLimited { until } => format!(
-                "GitHub rate limit low · PR updates paused until {}",
-                Now::of(self).clock(*until)
-            ),
-            other => other.to_string(),
-        })
     }
 
     /// Says which agents of missions couldn't start.

@@ -17,7 +17,9 @@ use crate::notify::{Badge, Tools};
 use crate::outbound::Outbound;
 use crate::outbox::{Dispatcher, Mail, file};
 use crate::ports::Outside;
+use crate::recycle::gauge::Gauge;
 use crate::sync::due_today::DueToday;
+use crate::sync::suggest::Suggestions;
 use crate::sync::{AskLinear, LinearReader, Syncer};
 use crate::theme::Follower;
 
@@ -38,6 +40,10 @@ pub struct Desk {
     pub syncer: Syncer,
     /// Makes the board of the day's tickets.
     pub due_today: DueToday,
+    /// The Linear projects that could use a captain.
+    pub suggestions: Suggestions,
+    /// How full the coordinators' sessions are.
+    pub gauge: Gauge,
     pub theme: Follower,
     /// `moves.log`.
     pub(super) moves: MovesLog,
@@ -63,6 +69,8 @@ impl Desk {
             errands: Errands::new(tools.clone()),
             syncer: Syncer::new(engine.clone(), tools.out.clone(), linear.clone()),
             due_today: DueToday::new(engine.clone(), tools.out.clone(), linear.clone()),
+            suggestions: Suggestions::new(engine.clone(), linear.clone()),
+            gauge: Gauge::new(engine.clone(), outside.measure()),
             theme: Follower::new(engine.clone(), outside.theme_paths()),
             moves: MovesLog::new(engine),
             linear,

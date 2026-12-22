@@ -1,7 +1,9 @@
 //! Settling, unsettling and writing to threads.
 
 use clawban_domain::agent_runtime::{RuntimeError, RuntimeKind};
+use clawban_domain::board::BoardContext;
 use clawban_domain::board::column::ColumnRole;
+use clawban_domain::board::completion::CompletionPlan;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::PrState;
@@ -15,6 +17,7 @@ use crate::events::Errand;
 use crate::monitor::Monitor;
 use crate::monitor::acts::Worktree;
 use crate::monitor::fakes::{PANE, Watch, completed, with_pulls};
+use crate::monitor::start::StartOptions;
 use crate::notify::Tools;
 use crate::outbound::{Answer, Outbound};
 use crate::outbox::Mail;
@@ -338,6 +341,51 @@ fn a_message_puts_a_finished_pane_to_work_whatever_its_old_hook_says() {
     assert_eq!(now.status, AgentStatus::Running);
     assert_eq!(now.pull_requests, [open_pr()]);
     assert_eq!(now.branch.as_deref(), Some("clawban/rex-card"));
+}
+
+#[test]
+fn a_pane_at_work_refuses_a_second_agent_and_names_rex() {
+    let watch = Watch::new();
+    let card = watch.with_pane(|_| {});
+    let refused = watch.monitor.start_agent(card, &StartOptions::default());
+    let words = "This card's agent is already running; open it in Rex.";
+    assert_eq!(refused.unwrap_err().to_string(), words);
+}
+
+#[test]
+fn settling_a_pane_passes_on_whether_the_board_approves_cloves_steps() {
+    for approves in [true, false] {
+        let watch = Watch::new();
+        let card = watch.with_pane(|agent| agent.status = AgentStatus::Completed);
+        let board = watch.card(card).board_id;
+        let mut rex = watch.board(board).rex.unwrap();
+        rex.approve_clove_steps = approves;
+        watch.run(BoardCommand::Edit(board, BoardField::Rex(Some(rex))));
+        let remove = Worktree::Remove { keep_forks: false };
+        watch.monitor.set_settled(card, true, remove).unwrap();
+        assert_eq!(*watch.hands.approvals.lock().unwrap(), [approves]);
+    }
+}
+
+#[test]
+fn completing_a_board_in_rex_counts_no_coordinator_and_speaks_of_panes() {
+    let watch = Watch::new();
+    let board = watch.project("Rex");
+    watch.use_rex(board);
+    watch.set_captain(board, "rex:captain");
+    watch.put(|work| {
+        let board = work.boards.get_mut(board).unwrap();
+        board.captain.as_mut().unwrap().thread.runtime = Some(RuntimeKind::Rex);
+    });
+    let view = watch.view();
+    let on = BoardContext {
+        board: view.board(board).unwrap(),
+        missions: &[],
+    };
+    let plan = CompletionPlan::new(on, &[]);
+    assert_eq!(plan.settle_count(), 0);
+    let message = plan.message(RuntimeKind::Rex);
+    assert!(message.starts_with("No Rex panes to settle."), "{message}");
 }
 
 // Other acts.

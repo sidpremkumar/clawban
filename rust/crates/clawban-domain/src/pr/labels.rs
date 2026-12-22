@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use super::ids::PrId;
 use super::status::{ShownState, WithDetails, shown_state};
 use super::{PrDetails, PullRequestRef};
@@ -12,11 +14,13 @@ use crate::card::Card;
 use crate::color::HexColor;
 
 /// A label a repo has.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Label {
     pub name: String,
     /// `None` when GitHub gave none that can be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
 }
 

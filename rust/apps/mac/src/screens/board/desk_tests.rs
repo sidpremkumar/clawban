@@ -19,9 +19,10 @@ use clawban_engine::notify::OnShow;
 use clawban_engine::outbound::Hands;
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::ports::Outside;
-use clawban_integrations::github::GhError;
 use clawban_integrations::github::cache::Refreshed;
+use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::poller::CancelToken;
+use clawban_integrations::process::{FakeRunner, ProcessError, Tool};
 use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
@@ -37,7 +38,20 @@ use crate::startup::{Place, PortsFor};
 use crate::testing::{Rig, app_at};
 
 /// T3 doesn't answer, and every pull request has a title.
-pub struct Nowhere;
+#[derive(Clone)]
+pub struct Nowhere {
+    /// Why GitHub says nothing.
+    pause: Option<GhError>,
+    github: Arc<Client>,
+}
+
+impl Nowhere {
+    pub fn new(pause: Option<GhError>) -> Self {
+        let no_gh = FakeRunner::always(Err(ProcessError::NotInstalled(Tool::Gh)));
+        let github = Arc::new(Client::new(Arc::new(no_gh), Arc::new(SystemClock)));
+        Self { pause, github }
+    }
+}
 
 impl Eyes for Nowhere {
     fn look(&self, _: &CardAgent) -> Result<Sighting, RuntimeError> {
@@ -85,7 +99,7 @@ impl Eyes for Nowhere {
     }
 
     fn github_pause(&self) -> Option<GhError> {
-        None
+        self.pause.clone()
     }
 
     fn pull(&self, url: &str) -> Option<PrDetails> {
@@ -100,7 +114,7 @@ impl Eyes for Nowhere {
 
 impl Outside for Nowhere {
     fn eyes(&self, _: &Engine) -> Arc<dyn Eyes> {
-        Arc::new(Self)
+        Arc::new(self.clone())
     }
 
     fn hands(&self, _: &Engine) -> Arc<dyn Hands> {
@@ -124,13 +138,21 @@ impl Outside for Nowhere {
     }
 
     fn listen_to_rex(&self, _: &CancelToken, _: &mut dyn FnMut(&RexEvent)) {}
+
+    fn github(&self) -> Arc<Client> {
+        self.github.clone()
+    }
 }
 
 fn trailhead() -> Rig {
+    trailhead_on(Nowhere::new(None))
+}
+
+fn trailhead_on(outside: Nowhere) -> Rig {
     let folder = tempfile::tempdir().unwrap();
     let mut place = Place::demo(folder.path()).unwrap();
     if let PortsFor::Demo(fakes) = &mut place.ports {
-        fakes.outside = Some(Arc::new(Nowhere));
+        fakes.outside = Some(Arc::new(outside));
     }
     let phase = Phase::of(place.open());
     let mut rig = Rig::with(app_at(place, phase), folder);
@@ -208,4 +230,45 @@ fn a_runtime_that_does_not_answer_is_named_over_the_board() {
     rig.run(Command::OpenBoard(board));
     let why = RuntimeError::Unavailable(RuntimeKind::T3);
     assert!(rig.says(&format!("T3 Code: {why}")));
+}
+
+#[test]
+fn the_pull_requests_say_why_github_is_silent() {
+    let until = "2026-03-01T13:00:00Z".parse().unwrap();
+    let cases = [
+        (
+            GhError::NotInstalled,
+            "Install the GitHub CLI (gh) to see titles, checks and reviews.",
+            true,
+        ),
+        (
+            GhError::NotLoggedIn,
+            "Run `gh auth login` to see titles, checks and reviews.",
+            true,
+        ),
+        (
+            GhError::RateLimited { until },
+            "GitHub rate limit low · PR updates paused until 1:00 PM",
+            false,
+        ),
+    ];
+    for (why, words, is_unusable) in cases {
+        let mut rig = trailhead_on(Nowhere::new(Some(why)));
+        rig.update(AppState::board_changed);
+        rig.click("board-prs");
+        assert!(rig.says(words), "{words}");
+        let elements = rig.rt.elements();
+        let refresh = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("prs-refresh"));
+        assert_eq!(refresh.unwrap().disabled, is_unusable, "{words}");
+    }
+}
+
+#[test]
+fn the_pull_request_screens_read_github_with_the_monitors_client() {
+    let outside = Nowhere::new(None);
+    let monitors = outside.github.clone();
+    let rig = trailhead_on(outside);
+    assert!(Arc::ptr_eq(&rig.app().github_client(), &monitors));
 }

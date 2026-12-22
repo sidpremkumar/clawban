@@ -1,5 +1,6 @@
 //! PullRequestTests, and the GitHub half of PRProofTests: reading `gh`'s answers.
 
+use clawban_domain::pr::labels::Label;
 use clawban_domain::pr::{PrChecks, PrMergeable, PrReview};
 use serde_json::json;
 
@@ -132,6 +133,19 @@ fn mergeability_and_words_github_adds_later() {
     assert_eq!(new.review, PrReview::None);
 }
 
+#[test]
+fn details_have_the_labels_and_their_colours() {
+    let nodes = json!([{"name": "bug", "color": "d73a4a"}, null, {"name": "odd", "color": "?"}]);
+    let labels = read(json!({"labels": {"nodes": nodes}})).labels;
+    let said = |label: &Label| (label.name.clone(), label.color.map(|c| c.to_string()));
+    let said: Vec<_> = labels.iter().map(said).collect();
+    let expected = [("bug", Some("#D73A4A")), ("odd", None)];
+    let expected = expected.map(|(name, color)| (name.to_owned(), color.map(str::to_owned)));
+    assert_eq!(said, expected);
+    assert!(read(json!({"labels": null})).labels.is_empty());
+    assert!(FIELDS.contains("labels(first: 6)"), "{FIELDS}");
+}
+
 // PRProofTests
 
 #[test]
@@ -216,6 +230,8 @@ fn the_open_prs_fixture_has_every_state_the_pane_shows() {
     assert_eq!(numbers, [41, 38, 36, 35, 34]);
     assert!(listed.items[0].proof_text.as_ref().unwrap().contains("312"));
     assert!(listed.items[2].is_draft);
+    let labels: Vec<_> = listed.items[0].labels.iter().map(|l| &l.name).collect();
+    assert_eq!(labels, ["enhancement"]);
 }
 
 #[test]

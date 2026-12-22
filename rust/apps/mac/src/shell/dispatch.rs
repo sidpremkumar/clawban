@@ -1,5 +1,6 @@
 //! What each command does. The shell answers what is about the window and the sidebar; the rest goes to the screens.
 
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::review::ReviewPreset;
 use clawban_domain::ids::{BoardId, CardId, SectionId};
@@ -19,7 +20,7 @@ use super::history::{CaptainSpot, Place};
 use super::open;
 use super::origin::{self, Landing, Spotlight, Tap};
 use super::paste::{self, Pasted};
-use super::route::{About, Over, Route, Sheet};
+use super::route::{About, ImportSource, Over, Route, Sheet};
 use super::state::{AppState, Phase};
 use crate::screens;
 use crate::update::Updates;
@@ -61,11 +62,8 @@ impl AppState {
             }
             Command::NewTask if self.selected.is_none() => self.act(Command::NewBoard, tx),
             Command::NewTask => self.on_board(Route::QuickTask),
-            Command::ImportSession | Command::ImportLinearIssue => {
-                if self.start_empty(tx) {
-                    self.open_sheet(Route::Import, About::Nothing);
-                }
-            }
+            Command::ImportSession => self.import(self.session_source(), tx),
+            Command::ImportLinearIssue => self.import(ImportSource::Linear, tx),
             Command::Back => self.step(true, tx),
             Command::Forward => self.step(false, tx),
             Command::ToggleBridge => {
@@ -133,6 +131,23 @@ impl AppState {
 
     fn open_sheet(&mut self, route: Route, about: About) {
         self.sheet = Some(Sheet { route, about });
+    }
+
+    /// Where the sessions of the board on show run, which is where one to import is looked for.
+    fn session_source(&self) -> ImportSource {
+        let view = self.view();
+        let board = view.as_ref().and_then(|view| self.board(view));
+        match self.engine().map(|e| e.runtimes().interactive(board)) {
+            Some(RuntimeKind::Rex) => ImportSource::Rex,
+            Some(RuntimeKind::T3) | None => ImportSource::T3,
+        }
+    }
+
+    fn import(&mut self, source: ImportSource, tx: &mut Tx) {
+        if self.start_empty(tx) {
+            let column = None;
+            self.open_sheet(Route::Import, About::Import { source, column });
+        }
     }
 
     /// A sheet that is about the board on show.
