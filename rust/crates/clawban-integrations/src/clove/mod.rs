@@ -6,8 +6,8 @@
 //! text in T3. For Rex boards, [`crate::worktree`] runs Clove directly and never touches t3.json.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io::Write;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -158,24 +158,33 @@ pub fn set_enabled(is_on: bool, root: &Path) -> Result<(), CloveError> {
     let file = root.join(PROJECT_FILE);
     let done = match new {
         Some(new) if Some(&new) == text.as_ref() => Ok(()),
-        Some(new) => write(&file, &new),
+        Some(new) => write(&file, &new, File::sync_all),
         None => fs::remove_file(&file),
     };
     done.map_err(|error| CloveError::File(error.to_string()))
 }
 
-/// Replaces `file` in one step and keeps its permissions. A link stays one: the file it leads to is replaced.
-fn write(file: &Path, text: &str) -> std::io::Result<()> {
+/// Replaces `file` and keeps its permissions. A link stays one: the file it leads to is replaced.
+///
+/// Writes beside it, syncs, renames, then syncs the folder, as `rex::private_files` does: whoever reads it, even after a
+/// crash, sees all of the old file or all of the new. That module's files are private and never links, so this can't go
+/// through it. `sync` is `File::sync_all`, except in tests.
+fn write(file: &Path, text: &str, sync: impl Fn(&File) -> io::Result<()>) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_owned());
     let permissions = fs::metadata(&file).map_or_else(
         |_| fs::Permissions::from_mode(0o644),
         |there| there.permissions(),
     );
-    let mut new = tempfile::NamedTempFile::new_in(file.parent().unwrap_or(Path::new(".")))?;
+    let folder = file.parent().unwrap_or(Path::new("."));
+    let mut new = tempfile::NamedTempFile::new_in(folder)?;
     new.write_all(text.as_bytes())?;
     new.as_file().set_permissions(permissions)?;
+    sync(new.as_file())?;
     new.persist(&file)?;
+    // The rename itself has to reach the disk too. The content is safe either way, so a file system that can't sync a
+    // folder is no reason to report a failed change.
+    let _ = File::open(folder).and_then(|folder| sync(&folder));
     Ok(())
 }
 

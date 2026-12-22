@@ -238,13 +238,74 @@ fn a_new_state_folder_changes_only_the_command() {
         home.installer.install(cli).unwrap();
         let path = home.files.hooks_of(cli);
         let before = fs::read_to_string(path).unwrap();
+        assert_eq!(moved.status(cli), Ok(HookStatus::Outdated));
         assert_eq!(moved.install(cli), Ok(true));
+        assert_ne!(moved.status(cli), Ok(HookStatus::Outdated));
         let old = json_edit::quoted(&home.installer.command(cli));
         let new = json_edit::quoted(&moved.command(cli));
         assert_eq!(
             fs::read_to_string(path).unwrap(),
             before.replace(&old, &new)
         );
+    }
+}
+
+/// The installer's status for a CLI whose settings are as installed, but for `change`. Codex trusts everything.
+fn status_after(cli: RexCli, change: impl Fn(&str) -> String) -> HookStatus {
+    let home = Home::with_samples();
+    home.installer.install(cli).unwrap();
+    fs::write(&home.files.codex_config, home.trust(1) + &home.trust(2)).unwrap();
+    assert_eq!(home.installer.status(cli), Ok(HookStatus::Installed));
+
+    let path = home.files.hooks_of(cli);
+    let installed = fs::read_to_string(path).unwrap();
+    fs::write(path, change(&installed)).unwrap();
+    let status = home.installer.status(cli).unwrap();
+    if status == HookStatus::Outdated {
+        assert_eq!(home.installer.install(cli), Ok(true), "{cli:?}");
+        assert_eq!(fs::read_to_string(path).unwrap(), installed, "{cli:?}");
+        assert_eq!(home.installer.status(cli), Ok(HookStatus::Installed));
+    }
+    status
+}
+
+#[test]
+fn an_entry_without_a_state_folder_is_outdated_until_installed_again() {
+    let told = format!(" --state-dir '{STATE}'");
+    for cli in CLIS {
+        let none = status_after(cli, |text| text.replace(&told, ""));
+        assert_eq!(none, HookStatus::Outdated, "{cli:?}");
+        // One event that says nothing is enough.
+        let one = status_after(cli, |text| text.replacen(&told, "", 1));
+        assert_eq!(one, HookStatus::Outdated, "{cli:?}");
+    }
+}
+
+#[test]
+fn an_entry_with_another_state_folder_or_cli_is_outdated_until_installed_again() {
+    for cli in CLIS {
+        let moved = status_after(cli, |text| text.replace(STATE, "/elsewhere/rex-state"));
+        assert_eq!(moved, HookStatus::Outdated, "{cli:?}");
+        let flag = format!("'{HOOK}' --provider {}", cli_name(cli));
+        let other = format!("'{HOOK}' --provider other");
+        let other = status_after(cli, |text| text.replace(&flag, &other));
+        assert_eq!(other, HookStatus::Outdated, "{cli:?}");
+    }
+}
+
+#[test]
+fn a_hook_missing_from_an_event_is_outdated() {
+    for cli in CLIS {
+        let home = Home::empty();
+        home.installer.install(cli).unwrap();
+        let path = home.files.hooks_of(cli);
+        let without = fs::read_to_string(path)
+            .unwrap()
+            .replace("\"Stop\"", "\"Other\"");
+        fs::write(path, without).unwrap();
+        assert_eq!(home.installer.status(cli), Ok(HookStatus::Outdated));
+        home.installer.install(cli).unwrap();
+        assert_ne!(home.installer.status(cli), Ok(HookStatus::Outdated));
     }
 }
 

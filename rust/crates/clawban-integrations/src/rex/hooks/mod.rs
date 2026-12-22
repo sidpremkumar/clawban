@@ -45,6 +45,9 @@ pub enum HookError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookStatus {
     NotInstalled,
+    /// The installer's program is there, but not everywhere or not with the command it would write now: an entry without
+    /// `--state-dir`, say, whose hook writes nothing. Installing again repairs it.
+    Outdated,
     Installed,
     /// Codex runs a hook only once the user has trusted it. See [`TRUST_HINT`].
     Untrusted,
@@ -131,10 +134,16 @@ impl HookInstaller {
     pub fn plan_install(&self, cli: RexCli) -> Result<Vec<Edit>, HookError> {
         let path = self.files.hooks_of(cli);
         let before = read(path)?;
-        let command = self.command(cli);
         let text = before.as_deref().filter(|text| !text.trim().is_empty());
+        let after = self.installed_in(cli, text.unwrap_or("{}\n"))?;
+        Ok(edit(path, before, after))
+    }
+
+    /// `text`, a CLI's settings, with the hook installed. The same text when it is already, just as it should be.
+    fn installed_in(&self, cli: RexCli, text: &str) -> Result<String, HookError> {
+        let command = self.command(cli);
         let ours = self.ours();
-        let mut file = Editor::open(path, text.unwrap_or("{}\n"), &ours)?;
+        let mut file = Editor::open(self.files.hooks_of(cli), text, &ours)?;
         let hook = New::Object(vec![
             ("type", New::Text("command")),
             ("command", New::Text(&command)),
@@ -150,7 +159,7 @@ impl HookInstaller {
         for event in events(cli) {
             file.install_event(&container, event, &command, &entry)?;
         }
-        Ok(edit(path, before, file.text))
+        Ok(file.text)
     }
 
     /// The changes that take the hook out. None when it isn't there.
@@ -191,29 +200,29 @@ impl HookInstaller {
         apply(&self.plan_uninstall(cli)?)
     }
 
-    /// Whether the hook is installed for every event, and trusted.
+    /// Whether the hook is installed as [`Self::install`] would do it now, and trusted.
     pub fn status(&self, cli: RexCli) -> Result<HookStatus, HookError> {
         let path = self.files.hooks_of(cli);
         let Some(text) = read(path)?.filter(|text| !text.trim().is_empty()) else {
             return Ok(HookStatus::NotInstalled);
         };
         let ours = self.ours();
-        let root = Editor::open(path, &text, &ours)?.root;
-        let has_all = |container: &Node| {
-            events(cli).iter().all(|event| {
-                let entries = container.get(event).and_then(Node::items);
-                entries.is_some_and(|entries| entries.iter().any(|entry| ours.is_in(entry)))
-            })
+        let file = Editor::open(path, &text, &ours)?;
+        let root = &file.root;
+        let is_there = match cli {
+            RexCli::Agy => !file.agy_groups().is_empty(),
+            RexCli::Claude | RexCli::Codex => {
+                root.get("hooks").is_some_and(|hooks| ours.is_under(hooks))
+            }
         };
-        let is_installed = match cli {
-            RexCli::Agy => root.members().iter().any(|group| has_all(&group.value)),
-            RexCli::Claude | RexCli::Codex => root.get("hooks").is_some_and(has_all),
-        };
-        if !is_installed {
+        if !is_there {
             return Ok(HookStatus::NotInstalled);
         }
+        if self.installed_in(cli, &text)? != text {
+            return Ok(HookStatus::Outdated);
+        }
         if cli == RexCli::Codex {
-            let keys = codex_trust::keys(path, &root, &ours);
+            let keys = codex_trust::keys(path, root, &ours);
             let config = read(&self.files.codex_config)?.unwrap_or_default();
             let trusted = codex_trust::trusted(&config)
                 .map_err(|reason| unreadable(&self.files.codex_config, reason))?;
