@@ -360,10 +360,11 @@ impl AppState {
 mod tests {
     use std::collections::HashMap;
 
-    use clawban_domain::coordinator::{Captain, Minion};
+    use clawban_domain::coordinator::{Captain, HandoffDigest, Minion};
     use clawban_domain::ids::{BatchId, BoardId, InboxItemId};
     use clawban_domain::inbox::{InboxItem, InboxKind};
     use clawban_domain::pr::events::{EventLog, Outcome, Via};
+    use clawban_engine::recycle::pressure::ContextHealth;
 
     use super::*;
 
@@ -421,6 +422,28 @@ mod tests {
             "NOT digested to captain",
             "captain quiet now: yes",
             "m-1",
+        ] {
+            assert!(text.contains(words), "{words} isn't in {text}");
+        }
+    }
+
+    #[test]
+    fn it_says_how_full_the_captains_session_is_and_who_wrote_its_digest() {
+        let mut board = board();
+        board.handoff_digest = Some(HandoffDigest {
+            session_id: "m-1".into(),
+            written_at: before(600),
+            path_or_canvas_id: "canvas:handoff-1".to_owned(),
+        });
+        let health = ContextHealth::exact(172_000, 200_000);
+        let known = Known {
+            context: vec![(ThreadId::new("m-1"), health.summary())],
+            ..Known::default()
+        };
+        let text = written(&board, &known);
+        for words in [
+            "context health: captain 86% high (172k / 200k, exact); minion none",
+            "handoff digest (captain): session m-1 · written 10m ago · canvas:handoff-1",
         ] {
             assert!(text.contains(words), "{words} isn't in {text}");
         }
