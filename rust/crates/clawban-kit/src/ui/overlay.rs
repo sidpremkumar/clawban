@@ -30,6 +30,8 @@ pub fn popover<S: 'static>(
         .open(trigger.open)
         .padding(0.0)
         .placement(Placement::BottomStart)
+        // The content says how wide it is, and Rune's own limit is 320 points.
+        .max_width(theme.t.scaled(480.0))
         .surface_fill(theme.p.column.color())
         .on_close_tx(on_close);
     if trigger.open {

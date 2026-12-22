@@ -83,3 +83,15 @@ goldens! {
     an_agent_that_failed => "agent-failed", "captain/agent-failed";
     a_board_without_a_captain => "no-captain", "captain";
 }
+
+// The gauge's panel is wider than the chat, so these have the window around it.
+#[test]
+fn a_nearly_full_conversation() {
+    check_window("mac/captain", "pressure", "captain/pressure", (1000, 420));
+}
+
+#[test]
+fn a_nearly_full_conversation_with_its_digest() {
+    let (name, scene) = ("pressure-ready", "captain/pressure-ready");
+    check_window("mac/captain", name, scene, (1000, 420));
+}

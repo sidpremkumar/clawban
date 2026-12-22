@@ -308,7 +308,13 @@ fn known(desk: &Desk, on: BoardContext<'_>, is_live: bool, now: Timestamp) -> Kn
         mail.log.report(&roles, now, ITEMS),
     );
     drop(mail);
+    let threads = roles.keys().cloned();
+    let context = threads.filter_map(|thread| {
+        let health = desk.gauge.health(&thread)?;
+        Some((thread, health.summary()))
+    });
     Known {
+        context: context.collect(),
         t3_reachable: reached(&health.t3),
         rex_reachable: reached(&health.rex),
         can_message: Some(is_live),
