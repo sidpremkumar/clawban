@@ -7,6 +7,7 @@
 //! without a workspace yet can be filled from the Swift app's data first ([`import_v1::import`]).
 
 pub mod atomic;
+pub mod files;
 pub mod import_v1;
 pub mod lock;
 pub mod migrate;

@@ -322,3 +322,33 @@ fn captain_mission_mate_and_minion_keep_their_own_threads() {
     assert!(Minion::new("t", T0).thread.thread_id == id);
     assert!(MissionMate::new("t", T0).answers_to(&id));
 }
+
+// MateInstructionsTests
+
+#[test]
+fn standing_instructions_combine_every_boards_and_its_own() {
+    let own = "Check CI.";
+    for nothing in [(None, None), (Some("   "), Some("  \n "))] {
+        assert_eq!(standing_instructions(nothing.0, nothing.1), None);
+        assert_eq!(standing_instructions_section(nothing.0, nothing.1), "");
+    }
+    let text = |all, own| standing_instructions(all, own).unwrap();
+    assert_eq!(text(Some(" Be terse. "), None), "Be terse.");
+    assert_eq!(text(None, Some(own)), own);
+    assert_eq!(
+        text(Some("Be terse."), Some(own)),
+        "For every board:\nBe terse.\n\nFor this board:\nCheck CI."
+    );
+}
+
+#[test]
+fn a_prompt_carries_the_standing_instructions() {
+    let section = standing_instructions_section(None, Some("Wait for Rounds."));
+    for part in [
+        "## The user's standing instructions",
+        "Wait for Rounds.",
+        "clawban_board_status",
+    ] {
+        assert!(section.contains(part), "{part}");
+    }
+}

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
 use clawban_domain::board::BoardIcon;
 use clawban_domain::card::agent::AgentStatus;
-use clawban_domain::ids::{CardId, StageId};
+use clawban_domain::ids::{BoardId, CardId, StageId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -89,7 +89,7 @@ fn a_v0_1_147_store_imports_as_t3_with_nothing_lost() {
     assert_eq!(report.dropped(), 0, "{report}");
     assert!(report.notes.filled.is_empty() && report.unknown_kept.is_empty());
 
-    let [board] = workspace.boards.as_slice() else {
+    let [board] = workspace.boards.iter().collect::<Vec<_>>()[..] else {
         panic!("one board")
     };
     assert_eq!(board.effective_runtime(), RuntimeKind::T3);
@@ -107,7 +107,7 @@ fn a_v0_1_147_store_imports_as_t3_with_nothing_lost() {
         Some("Keep cards concise.")
     );
 
-    let [card] = workspace.cards.as_slice() else {
+    let [card] = workspace.cards.iter().collect::<Vec<_>>()[..] else {
         panic!("one card")
     };
     assert!(card.hands_off && card.rex.is_none() && !card.allow_slash_passthrough);
@@ -133,6 +133,48 @@ fn a_v0_1_147_store_imports_as_t3_with_nothing_lost() {
     assert!(written.contains("\"captain\"") && written.contains("\"handsOff\""));
 }
 
+// T3NonRegressionHarnessTests: going back to the Swift app means its own file, which nothing here writes.
+#[test]
+fn an_edited_t3_store_stays_free_of_rex_and_the_old_file_stays_as_it_was() {
+    let old = fixture("v0.1.147-store.json");
+    let setup = setup(&old);
+    let locked = setup.locked();
+    let Imported { mut workspace, .. } = import(&locked, &setup.source(), NOW, SEED).unwrap();
+    let id = workspace.cards.iter().next().unwrap().id;
+    workspace
+        .cards
+        .edit(id, |c| c.title = "Updated T3 card".to_owned())
+        .unwrap();
+    let saved = || -> Value {
+        let bytes = std::fs::read(locked.root().workspace()).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    file::save(locked.root(), &workspace).unwrap();
+    let text = saved().to_string();
+    assert!(text.contains("Updated T3 card"));
+    for key in ["\"rex\"", "\"runtime\""] {
+        assert!(!text.contains(key), "{key}");
+    }
+
+    // A Rex board next to it changes nothing about the T3 board and its card.
+    let t3 = workspace.boards[0].clone();
+    let mut rex = t3.clone();
+    rex.id = BoardId::from_bytes([9; 16]);
+    rex.t3 = None;
+    rex.rex =
+        Some(serde_json::from_value(json!({"repoPath": "/tmp/rex", "repoTitle": "rex"})).unwrap());
+    workspace.boards.push(rex);
+    file::save(locked.root(), &workspace).unwrap();
+    let mixed = saved();
+    let boards = mixed["boards"].as_array().unwrap();
+    assert_eq!(boards.len(), 2);
+    let has_rex = |b: &Value| b.get("rex").is_some();
+    assert!(!has_rex(&boards[0]) && has_rex(&boards[1]));
+    let again = file::load(locked.root(), Context::new(NOW, SEED));
+    assert_eq!(again.unwrap().unwrap().workspace, workspace);
+    assert_eq!(std::fs::read(setup.source()).unwrap(), old);
+}
+
 #[test]
 fn rex_fields_survive_import_save_and_load() {
     let setup = setup(&fixture("migrate/1-before.json"));
@@ -150,7 +192,7 @@ fn rex_fields_survive_import_save_and_load() {
     assert_eq!(models.agent.as_ref().unwrap().cli, RexCli::Codex);
     let captain = &board.captain.as_ref().unwrap().thread;
     assert_eq!(captain.rex.as_ref().unwrap().block_id.as_str(), "block:1");
-    let card = &loaded.workspace.cards[1];
+    let card = loaded.workspace.cards.iter().nth(1).unwrap();
     assert!(card.allow_slash_passthrough);
     let models = card.rex.as_ref().unwrap().models.as_ref().unwrap();
     assert_eq!(models.captain.as_ref().unwrap().cli, RexCli::Agy);
@@ -173,7 +215,6 @@ fn every_part_of_a_v1_file_comes_across() {
     assert_eq!(
         kept,
         [
-            ("board.review", 1),
             ("card.futureCardField", 1),
             ("file.futureTopLevel", 1),
             ("mission.futureMissionField", 1),
@@ -274,7 +315,7 @@ fn what_cannot_be_read_costs_only_itself() {
     assert_eq!(workspace.boards[0].columns.len(), 2);
     let stage = &workspace.missions_on(workspace.boards[0].id)[0].stages[0];
     assert_eq!(stage.proof.as_ref().unwrap().text, "Seen running");
-    assert_eq!(workspace.cards[0].created_at, NOW);
+    assert_eq!(workspace.cards.iter().next().unwrap().created_at, NOW);
     let text = report.to_string();
     for content in ["pigeon", "private", "abandoned", "someday", "Watering"] {
         assert!(!text.contains(content), "{text}");
@@ -405,7 +446,7 @@ fn ids_are_matched_in_either_case() {
     store["cards"][0]["id"] = "0d000000-0000-4000-8000-0000000000ab".into();
     let imported = from_json(&store).unwrap();
     let id: CardId = "0D000000-0000-4000-8000-0000000000AB".parse().unwrap();
-    assert_eq!(imported.workspace.cards[0].id, id);
+    assert_eq!(imported.workspace.cards.iter().next().unwrap().id, id);
 }
 
 /// `demo-store.json` is what the Swift app writes when it runs with `-demo`.

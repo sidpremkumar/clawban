@@ -1,5 +1,6 @@
-use clawban_domain::board::PERSONAL_COLUMNS;
 use clawban_domain::board::column::Column;
+use clawban_domain::board::{Board, PERSONAL_COLUMNS};
+use clawban_domain::card::{Card, Priority};
 use clawban_domain::ids::{CardId, ColumnId};
 use clawban_domain::time::Timestamp;
 use proptest::prelude::*;
@@ -11,6 +12,7 @@ use crate::paths::DataRoot;
 use crate::seed::Seed;
 use crate::testing::{NOW, fixture};
 use crate::workspace::file::{LoadError, load, save};
+use crate::workspace::linear::AgreedIssue;
 
 struct Folder {
     _dir: tempfile::TempDir,
@@ -84,9 +86,9 @@ fn sample() -> Workspace {
         NOW,
     );
     Workspace {
-        cards: vec![card(1, &boards[0]), card(2, &boards[1])],
-        missions: BTreeMap::from([(boards[0].id, vec![mission])]),
-        boards,
+        cards: vec![card(1, &boards[0]), card(2, &boards[1])].into(),
+        missions: BTreeMap::from([(boards[0].id, vec![mission].into())]),
+        boards: boards.into(),
         ..Workspace::default()
     }
 }
@@ -102,6 +104,31 @@ fn with_future_keys(folder: &Folder) {
     let board = file["boards"][0]["id"].as_str().unwrap().to_owned();
     file["missions"][board][0]["futureMissionField"] = json!({ "a": [1, null] });
     folder.write(&file);
+}
+
+#[test]
+fn what_linear_agreed_on_is_saved_and_a_damaged_part_is_named() {
+    let folder = folder();
+    let mut workspace = sample();
+    let agreed = AgreedIssue {
+        title: "Ship it".into(),
+        description: String::new(),
+        priority: Priority::High,
+        due: Some("2026-02-03".into()),
+        state: Some("state-1".into()),
+    };
+    let issues = BTreeMap::from([("issue-1".into(), agreed)]);
+    workspace
+        .linear_sync
+        .insert(workspace.boards[0].id, issues.into());
+    save(&folder.root, &workspace).unwrap();
+    assert_eq!(folder.open(), workspace);
+
+    let mut file = folder.json();
+    file["linearSync"] = "gone".into();
+    folder.write(&file);
+    let error = folder.load().unwrap_err();
+    assert!(error.to_string().contains("(linearSync)"), "{error}");
 }
 
 // UnknownStoreFieldsTests
@@ -150,15 +177,16 @@ fn a_known_key_is_never_overwritten() {
     let folder = folder();
     with_future_keys(&folder);
     let mut workspace = folder.open();
-    workspace.boards[0].name = "New".into();
+    let first = workspace.boards[0].id;
+    workspace.boards.get_mut(first).unwrap().name = "New".into();
     // As if this build had learnt the field since.
-    let kept = workspace
-        .unknown
-        .boards
-        .get_mut(&workspace.boards[0].id)
-        .unwrap();
+    let kept = workspace.unknown.edit().boards.get_mut(&first).unwrap();
     kept.insert("name".into(), "Old".into());
-    workspace.unknown.top.insert("boards".into(), json!([]));
+    workspace
+        .unknown
+        .edit()
+        .top
+        .insert("boards".into(), json!([]));
     save(&folder.root, &workspace).unwrap();
     let file = folder.json();
     assert_eq!(file["boards"][0]["name"], "New");
@@ -175,7 +203,7 @@ fn a_deleted_board_takes_its_unknown_keys_with_it() {
     file["boards"][1]["extra"] = 2.into();
     folder.write(&file);
     let mut workspace = folder.open();
-    workspace.boards.remove(0);
+    workspace.boards.remove(workspace.boards[0].id);
     save(&folder.root, &workspace).unwrap();
     let file = folder.json();
     assert_eq!(file["boards"].as_array().unwrap().len(), 1);
@@ -185,10 +213,10 @@ fn a_deleted_board_takes_its_unknown_keys_with_it() {
 #[test]
 fn a_newer_major_is_refused_and_left_alone() {
     let folder = folder();
-    let newer = br#"{"schema":3,"boards":"whatever comes next"}"#;
+    let newer = br#"{"schema":4,"boards":"whatever comes next"}"#;
     std::fs::write(folder.root.workspace(), newer).unwrap();
     let error = folder.load().unwrap_err();
-    assert!(matches!(error, LoadError::Newer { found: 3 }), "{error}");
+    assert!(matches!(error, LoadError::Newer { found: 4 }), "{error}");
     assert_eq!(std::fs::read(folder.root.workspace()).unwrap(), newer);
     assert_eq!(folder.names(), ["workspace.json"]);
 }
@@ -200,8 +228,8 @@ fn an_undecodable_file_is_copied_once_and_never_overwritten() {
         "{ not json".to_owned(),
         "[]".to_owned(),
         r#"{"boards":[],"cards":[]}"#.to_owned(),
-        r#"{"schema":2,"cards":[]}"#.to_owned(),
-        format!(r#"{{"schema":2,"boards":[{{"id":"{secret}"}}],"cards":[]}}"#),
+        r#"{"schema":3,"cards":[]}"#.to_owned(),
+        format!(r#"{{"schema":3,"boards":[{{"id":"{secret}"}}],"cards":[]}}"#),
     ] {
         let folder = folder();
         std::fs::write(folder.root.workspace(), &broken).unwrap();
