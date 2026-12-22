@@ -7,7 +7,7 @@ use super::{ChangedFile, Person, PrDetail, TIMEOUT};
 use crate::github::client::{Client, GhError, Var, gh, repo_vars};
 use crate::github::ids::{PrId, RepoId};
 use crate::github::pr::Listed;
-use crate::github::wire::Nodes;
+use crate::github::wire::{Nodes, RateLimit};
 
 const DETAIL: &str = include_str!("../queries/review_detail.graphql");
 const ASSIGNABLE_USERS: &str = include_str!("../queries/assignable_users.graphql");
@@ -18,6 +18,8 @@ const MAX_FILE_PAGES: usize = 5;
 pub fn detail(client: &Client, pr: &PrId) -> Result<PrDetail, GhError> {
     #[derive(Deserialize)]
     struct Data {
+        #[serde(rename = "rateLimit")]
+        rate_limit: Option<RateLimit>,
         viewer: Option<Viewer>,
         repository: Option<Repo>,
     }
@@ -29,6 +31,7 @@ pub fn detail(client: &Client, pr: &PrId) -> Result<PrDetail, GhError> {
     let [owner, name] = repo_vars(&pr.repo);
     let vars = [owner, name, Var::Number("number", pr.number)];
     let answer = client.graphql::<Data>(DETAIL, &vars, TIMEOUT)?;
+    client.note_budget(answer.data.rate_limit);
     let missing = answer.missing();
     let viewer = answer.data.viewer.map(|v| v.login).unwrap_or_default();
     let node = answer.data.repository.and_then(|repo| repo.pull_request);
@@ -63,6 +66,8 @@ pub fn files(client: &Client, pr: &PrId) -> Result<Listed<ChangedFile>, GhError>
 pub fn assignable_users(client: &Client, repo: &RepoId) -> Result<Vec<Person>, GhError> {
     #[derive(Deserialize)]
     struct Data {
+        #[serde(rename = "rateLimit")]
+        rate_limit: Option<RateLimit>,
         repository: Option<Repo>,
     }
     #[derive(Deserialize)]
@@ -71,6 +76,7 @@ pub fn assignable_users(client: &Client, repo: &RepoId) -> Result<Vec<Person>, G
         users: Nodes<Person>,
     }
     let answer = client.graphql::<Data>(ASSIGNABLE_USERS, &repo_vars(repo), TIMEOUT)?;
+    client.note_budget(answer.data.rate_limit);
     let missing = answer.missing();
     Ok(answer.data.repository.ok_or(missing)?.users.into_vec())
 }

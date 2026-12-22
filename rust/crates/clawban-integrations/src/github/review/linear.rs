@@ -50,13 +50,15 @@ impl LinearReview {
     pub fn find(&self, client: &Client) -> Result<PrId, GhError> {
         let words: Vec<&str> = self.slug.split('-').take(8).collect();
         let words = words.join(" ");
+        let mut refused = None;
         for scope in ["involves:@me ", ""] {
             let found = queue::search(client, &format!("is:pr {scope}{words} in:title"))?;
             if let Some(pr) = found.prs.into_iter().find(|pr| self.is_titled(&pr.title)) {
                 return Ok(pr.id);
             }
+            refused = refused.or(found.refused);
         }
-        Err(GhError::NotFound)
+        Err(refused.unwrap_or(GhError::NotFound))
     }
 }
 

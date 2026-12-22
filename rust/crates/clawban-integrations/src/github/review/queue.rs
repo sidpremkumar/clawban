@@ -8,9 +8,9 @@ use serde::Deserialize;
 
 use super::nodes::{PrNode, Viewer};
 use super::{PrSummary, TIMEOUT};
-use crate::github::client::{Client, GhError, Var};
+use crate::github::client::{Answer, Client, GhError, Var};
 use crate::github::ids::PrId;
-use crate::github::wire::{Lenient, Nodes, nodes};
+use crate::github::wire::{Lenient, Nodes, RateLimit, nodes};
 
 const SEARCH: &str = include_str!("../queries/review_search.graphql");
 const SUMMARY: &str = include_str!("../queries/review_summary.graphql");
@@ -50,7 +50,7 @@ impl Section {
 }
 
 /// Runs each search (GitHub's own syntax) and reads the pinned ones no search found. Fails only when it has nothing to
-/// show.
+/// show. It asks even while [`Client::paused`], so what polls it checks that first.
 pub fn load(client: &Client, searches: &[String], pinned: &[PrId]) -> Result<Queue, GhError> {
     let mut viewer = String::new();
     let mut error = None;
@@ -61,6 +61,7 @@ pub fn load(client: &Client, searches: &[String], pinned: &[PrId]) -> Result<Que
                 viewer = result.viewer;
             }
             found.extend(result.prs.into_iter().map(|pr| (pr.id.clone(), pr)));
+            error = error.take().or(result.refused);
         }
         Err(why) => {
             error.get_or_insert(why);
@@ -86,17 +87,22 @@ pub fn load(client: &Client, searches: &[String], pinned: &[PrId]) -> Result<Que
 pub(super) struct Found {
     pub viewer: String,
     pub prs: Vec<PrSummary>,
+    /// Why some it should have aren't there.
+    pub refused: Option<GhError>,
 }
 
 pub(super) fn search(client: &Client, text: &str) -> Result<Found, GhError> {
     #[derive(Deserialize)]
     struct Data {
+        #[serde(rename = "rateLimit")]
+        rate_limit: Option<RateLimit>,
         viewer: Option<Viewer>,
         search: Option<Nodes<Lenient<PrNode>>>,
     }
     let query = format!("{SEARCH}{SUMMARY}");
     let vars = [Var::Text("q", &only_prs(text))];
-    let data = client.graphql::<Data>(&query, &vars, TIMEOUT)?.data;
+    let Answer { data, refused } = client.graphql::<Data>(&query, &vars, TIMEOUT)?;
+    client.note_budget(data.rate_limit);
     Ok(Found {
         viewer: data.viewer.map(|v| v.login).unwrap_or_default(),
         prs: nodes(data.search)
@@ -104,6 +110,7 @@ pub(super) fn search(client: &Client, text: &str) -> Result<Found, GhError> {
             .filter_map(Lenient::read)
             .filter_map(PrNode::summary)
             .collect(),
+        refused,
     })
 }
 
@@ -120,6 +127,8 @@ fn only_prs(search: &str) -> String {
 fn read_pinned(client: &Client, prs: &[&PrId]) -> Result<Found, GhError> {
     #[derive(Deserialize)]
     struct Data {
+        #[serde(rename = "rateLimit")]
+        rate_limit: Option<RateLimit>,
         viewer: Option<Viewer>,
         #[serde(flatten)]
         repos: HashMap<String, Option<Repo>>,
@@ -129,9 +138,8 @@ fn read_pinned(client: &Client, prs: &[&PrId]) -> Result<Found, GhError> {
         #[serde(rename = "pullRequest")]
         pull_request: Option<PrNode>,
     }
-    let data = client
-        .graphql::<Data>(&pinned_query(prs), &[], TIMEOUT)?
-        .data;
+    let Answer { data, refused } = client.graphql::<Data>(&pinned_query(prs), &[], TIMEOUT)?;
+    client.note_budget(data.rate_limit);
     Ok(Found {
         viewer: data.viewer.map(|v| v.login).unwrap_or_default(),
         prs: data
@@ -139,12 +147,13 @@ fn read_pinned(client: &Client, prs: &[&PrId]) -> Result<Found, GhError> {
             .into_values()
             .filter_map(|repo| repo?.pull_request?.summary())
             .collect(),
+        refused,
     })
 }
 
 /// All of them in one query, an aliased field each. A [`PrId`]'s names are safe to write into it.
 pub(in crate::github) fn pinned_query(prs: &[&PrId]) -> String {
-    let mut query = "query{viewer{login}".to_owned();
+    let mut query = "query{rateLimit{remaining resetAt} viewer{login}".to_owned();
     for (i, pr) in prs.iter().enumerate() {
         // Writing to a String can't fail.
         let _ = write!(

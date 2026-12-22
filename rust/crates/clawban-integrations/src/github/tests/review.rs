@@ -371,6 +371,75 @@ fn open_threads_counts_only_unresolved_by_opener() {
     assert_eq!(pr.open_threads_by(["coderabbitai"]), 0);
 }
 
+/// `gh` fails when GitHub refuses a part, and still prints the rest.
+fn partly(stdout: &'static str) -> Fake {
+    Fake::new(move |_| {
+        Ok(Output {
+            status: Some(1),
+            ..Output::ok(stdout)
+        })
+    })
+}
+
+#[test]
+fn a_refusal_next_to_an_empty_search_is_no_empty_queue() {
+    let refused = r#"{"data":{"viewer":{"login":"me"},"search":null},
+        "errors":[{"type":"FORBIDDEN","message":"No access."}]}"#;
+    let error = GhError::Failed("No access.".to_owned());
+    let fake = partly(refused);
+    let queue = queue::load(&fake.client, &searches(&["x"]), &[]);
+    assert_eq!(queue, Err(error.clone()));
+    let found = LinearReview::parse(REVIEW).unwrap().find(&fake.client);
+    assert_eq!(found, Err(error));
+}
+
+#[test]
+fn a_queue_says_when_a_pinned_pr_is_refused() {
+    let fake = partly(
+        r#"{"data":{"viewer":{"login":"me"},"p1":null,"p0":{"pullRequest":
+        {"number":1,"title":"T","state":"OPEN","url":"https://github.com/o/r/pull/1"}}},
+        "errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository"}]}"#,
+    );
+    let pinned = [pr_id("o/r#1"), pr_id("o/gone#2")];
+    let queue = queue::load(&fake.client, &[], &pinned).unwrap();
+    assert_eq!((queue.prs.len(), queue.error), (1, Some(GhError::NotFound)));
+}
+
+/// Every GraphQL read here shares the low-budget pause with the cache of pull requests.
+#[test]
+fn reads_for_review_note_a_low_budget() {
+    type Read = fn(&Client);
+    let reads: [(&str, Read); 4] = [
+        (r#""search":{"nodes":[]}"#, |client| {
+            queue::load(client, &searches(&["x"]), &[]).unwrap();
+        }),
+        (r#""p0":null"#, |client| {
+            queue::load(client, &[], &[pr_id("o/r#1")]).unwrap();
+        }),
+        (r#""repository":null"#, |client| {
+            review::detail(client, &pr_id("o/r#1")).unwrap_err();
+        }),
+        (
+            r#""repository":{"assignableUsers":{"nodes":[]}}"#,
+            |client| {
+                review::assignable_users(client, &repo("o/r")).unwrap();
+            },
+        ),
+    ];
+    for (data, read) in reads {
+        let fake = Fake::new(move |run| {
+            let query = variable(&run.args_text(), "query").unwrap();
+            assert!(query.contains("rateLimit"), "{query}");
+            let limit = r#""rateLimit":{"remaining":50,"resetAt":"2030-01-01T00:00:00Z"}"#;
+            Ok(Output::ok(format!(r#"{{"data":{{{limit},{data}}}}}"#)))
+        });
+        read(&fake.client);
+        let until = "2030-01-01T00:00:00Z".parse().unwrap();
+        let limited = GhError::RateLimited { until };
+        assert_eq!(fake.client.paused(), Some(limited), "{data}");
+    }
+}
+
 // Linear's links
 
 const REVIEW: &str = "https://linear.app/demo/review/fixci-run-the-argo-cd-render-check-as-its-own-step-when-k8s-changes-0e69d18e2464";

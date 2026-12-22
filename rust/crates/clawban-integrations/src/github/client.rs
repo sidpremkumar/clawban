@@ -58,7 +58,8 @@ pub(super) fn repo_vars(repo: &RepoId) -> [Var<'_>; 2] {
 #[derive(Debug)]
 pub(super) struct Answer<T> {
     pub data: T,
-    refused: Option<GhError>,
+    /// Why part of it is missing.
+    pub refused: Option<GhError>,
 }
 
 impl<T> Answer<T> {
