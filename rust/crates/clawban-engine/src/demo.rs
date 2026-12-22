@@ -14,7 +14,7 @@ use clawban_store::workspace::Origin;
 use crate::engine::{Engine, StartError};
 use crate::ports::fakes::Fakes;
 
-/// The day on which the demo's boards make sense.
+/// 2026-12-10 12:00 UTC, a while after everything on the demo's boards.
 pub const NOW: Timestamp = Timestamp::from_unix(1_796_904_000);
 
 const STORE: &[u8] = include_bytes!("../../clawban-store/tests/fixtures/demo-store.json");
@@ -51,14 +51,20 @@ fn start(locked: LockedRoot, fakes: &Fakes) -> Result<Engine, DemoError> {
     )?)
 }
 
+/// Puts the demo's boards in a folder that has none yet.
+pub fn fill(locked: &LockedRoot) -> Result<(), DemoError> {
+    let source = locked.root().path().join("demo-store.json");
+    std::fs::write(&source, STORE)?;
+    let imported = import_v1::import(locked, &source, NOW, Seed::fixed([1; 16]), Origin::Own);
+    std::fs::remove_file(&source)?;
+    imported?;
+    Ok(())
+}
+
 /// An engine on the demo's boards, in a folder that has none yet.
 pub fn open(folder: &Path, fakes: &Fakes) -> Result<Engine, DemoError> {
     let locked = lock(folder)?;
-    let source = folder.join("demo-store.json");
-    std::fs::write(&source, STORE)?;
-    let imported = import_v1::import(&locked, &source, NOW, Seed::fixed([1; 16]), Origin::Own);
-    std::fs::remove_file(&source)?;
-    imported?;
+    fill(&locked)?;
     start(locked, fakes)
 }
 

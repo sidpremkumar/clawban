@@ -776,7 +776,7 @@ fn a_live_copy_stops_acting_once_the_installed_app_opens() {
     let agent = CardAgent::new(
         ThreadId::new("none"),
         AgentStatus::Unknown,
-        crate::ports::DEMO_NOW,
+        clawban_engine::demo::NOW,
     );
     let refused = t3
         .settle(
