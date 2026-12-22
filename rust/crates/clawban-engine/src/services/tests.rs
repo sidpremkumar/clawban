@@ -42,8 +42,9 @@ fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
     }
 }
 
+/// An outside of fakes.
 #[derive(Default)]
-struct World {
+pub(crate) struct World {
     eyes: Arc<FakeEyes>,
     hands: Arc<FakeHands>,
     app: Arc<FakeApp>,

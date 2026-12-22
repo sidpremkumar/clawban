@@ -117,8 +117,8 @@ impl Tools {
         let _ = self.engine.ports().notifier.post(&notification);
     }
 
-    /// Marks what others wrote in one message.
-    fn fence(&self) -> Fence {
+    /// Marks what others wrote in one message. Each message gets a fence of its own.
+    pub fn fence(&self) -> Fence {
         let [a, b, c, d, e, f, g, h, ..] = self.engine.unique();
         Fence::random_from([a, b, c, d, e, f, g, h])
     }

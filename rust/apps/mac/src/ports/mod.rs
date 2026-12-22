@@ -58,6 +58,7 @@ pub fn real(
         canvases: Arc::new(LaterStage),
         clis: Arc::new(LaterStage),
         tokens: Some(tokens),
+        lookups: mac.clone(),
         outside: works_outside().then_some(mac as Arc<dyn Outside>),
     })
 }

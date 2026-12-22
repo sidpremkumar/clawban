@@ -1,9 +1,11 @@
 //! The traits through which the engine reaches the outside world. Each has a fake in [`fakes`].
 
 pub mod fakes;
+mod lookups;
 mod outside;
 mod this_mac;
 
+pub use lookups::{Lookups, PictureError};
 pub use outside::Outside;
 pub use this_mac::{ThisMac, ThisMacParts};
 
@@ -37,6 +39,8 @@ pub struct Ports {
     pub tokens: Option<Arc<Tokens>>,
     /// What the services look at and act on. Without it, as in a demo, they only look after the engine's own files.
     pub outside: Option<Arc<dyn Outside>>,
+    /// Lists to choose from. The screens and the tools share it.
+    pub lookups: Arc<dyn Lookups>,
 }
 
 /// The user's keys. [`SecretSource::get`] can't say that they can't be read; [`Self::read`] does.

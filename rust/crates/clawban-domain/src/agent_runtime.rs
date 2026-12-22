@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::board::Board;
-use crate::board::workspace::{RexWorkspace, ThreadModel};
+use crate::board::workspace::{OptionSelection, RexWorkspace, ThreadModel};
 use crate::card::Card;
 use crate::card::agent::{AgentStatus, CardAgent, RequestKind};
 use crate::ids::{
@@ -109,8 +109,8 @@ pub enum StartIn {
         project: ProjectId,
         /// `None` uses T3's default.
         model: Option<ThreadModel>,
-        /// Set on the model, by id: `("effort", "high")`. Those not here stay as they are.
-        options: Vec<(String, String)>,
+        /// Set on the model, such as how hard it thinks. Those not here stay as they are.
+        options: Vec<OptionSelection>,
     },
     /// A Rex workspace.
     Rex {

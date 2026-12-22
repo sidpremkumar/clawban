@@ -65,7 +65,7 @@ struct World {
     /// Exit code of every pane's program, once it ended.
     exit: Arc<Mutex<Option<i32>>>,
     folder: TempDir,
-    _home: SampleHome,
+    home: SampleHome,
 }
 
 const SESSION: &str = "session:0001";
@@ -187,7 +187,7 @@ impl World {
             t3,
             exit,
             folder,
-            _home: home,
+            home,
         }
     }
 
@@ -257,6 +257,29 @@ fn threads_in_t3_are_read_as_they_are() {
     assert!(held.is_some(), "T3 watches the pull request for it");
     assert_eq!(world.rig.card(gone).agent, None);
     assert_eq!(world.monitor.health().t3, Reach::Answers);
+}
+
+#[test]
+fn an_unchanged_database_is_not_read_again_and_a_write_is_seen_at_once() {
+    let world = World::new(false);
+    let board = world.rig.project("Trailhead");
+    world.rig.use_t3(board);
+    let runs = agent("thread-elevation", AgentStatus::Running);
+    let card = world.rig.add_agent(board, ColumnRole::InProgress, runs);
+    world.monitor.poll(true);
+    let calls = world.runner.calls().len();
+    for _ in 0..5 {
+        world.poll_after(Span::seconds(5));
+    }
+    assert_eq!(world.runner.calls().len(), calls);
+
+    let t3 = rusqlite::Connection::open(world.home.database()).unwrap();
+    let done = "UPDATE orchestration_v2_projection_runs SET status = 'completed'
+                WHERE thread_id = 'thread-elevation'";
+    assert!(t3.execute(done, []).unwrap() > 0);
+    world.poll_after(Span::seconds(5));
+    assert!(world.runner.calls().len() > calls, "its status changed");
+    assert_ne!(world.rig.card(card).agent, None);
 }
 
 // SettleRunningGuardTests

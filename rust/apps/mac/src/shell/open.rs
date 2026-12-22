@@ -145,13 +145,6 @@ pub fn agent(agent: &CardAgent, runtimes: &RuntimeRegistry, opener: &dyn Opener)
 }
 
 /// The same for a board's captain or minion, whose `rex` and `link` stand on the board.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the captain's panel (S19) opens a coordinator with it"
-    )
-)]
 pub fn coordinator(
     runtime: RuntimeKind,
     link: Option<&str>,

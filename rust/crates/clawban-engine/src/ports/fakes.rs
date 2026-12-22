@@ -1,5 +1,8 @@
 //! Ports that touch nothing and remember what they were asked, for tests, demos and the workbench.
 
+mod linear;
+mod lookups;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
@@ -14,6 +17,9 @@ use super::{
     Openable, Opener, Outside, PortError, Ports, Secrets, Sound, SoundPlayer,
 };
 
+pub use linear::SampleLinear;
+pub use lookups::FakeLookups;
+
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -22,18 +28,22 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug)]
 pub struct FakeClock {
     now: Mutex<Timestamp>,
+    moved: Mutex<Span>,
 }
 
 impl FakeClock {
     pub const fn at(now: Timestamp) -> Self {
         Self {
             now: Mutex::new(now),
+            moved: Mutex::new(Span::seconds(0)),
         }
     }
 
     pub fn advance(&self, by: Span) {
         let mut now = lock(&self.now);
         *now = *now + by;
+        let mut moved = lock(&self.moved);
+        *moved = Span::seconds(moved.as_seconds() + by.as_seconds());
     }
 }
 
@@ -43,9 +53,10 @@ impl Clock for FakeClock {
         SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(millis)
     }
 
-    /// Only good for telling how long something took.
+    /// Goes on by itself too, so it is only good for telling how long something took.
     fn instant(&self) -> Instant {
-        SystemClock.instant()
+        let moved = u64::try_from(lock(&self.moved).as_seconds()).unwrap_or_default();
+        SystemClock.instant() + std::time::Duration::from_secs(moved)
     }
 }
 
@@ -228,6 +239,7 @@ pub struct Fakes {
     pub canvases: Arc<FakeCanvasRenderer>,
     pub clis: Arc<FakeClis>,
     pub outside: Option<Arc<dyn Outside>>,
+    pub lookups: Arc<FakeLookups>,
 }
 
 impl Fakes {
@@ -242,6 +254,7 @@ impl Fakes {
             canvases: Arc::default(),
             clis: Arc::default(),
             outside: None,
+            lookups: Arc::new(FakeLookups::sample()),
         }
     }
 
@@ -259,6 +272,7 @@ impl Fakes {
             clis: self.clis.clone(),
             tokens: None,
             outside: self.outside.clone(),
+            lookups: self.lookups.clone(),
         }
     }
 }
