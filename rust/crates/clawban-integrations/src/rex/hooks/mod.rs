@@ -1,7 +1,10 @@
 //! Installing `clawban-rex-hook` in the settings of Claude Code, Codex and Antigravity, and taking it out again.
 //!
-//! The files are the user's. A change touches Clawban's own entries and no other byte, is written in one step after a
-//! backup, and never goes through a link.
+//! The files are the user's. A change touches this installer's own entries and no other byte, is written in one step
+//! after a backup, and never goes through a link.
+//!
+//! An entry is the installer's own only when its command runs the very program the installer was made for. The shipped
+//! Clawban installs a `clawban-rex-hook` too, in the same files: its entries, or any other copy's, are somebody else's.
 
 mod codex_trust;
 pub(crate) mod json_edit;
@@ -9,15 +12,15 @@ pub(crate) mod json_edit;
 use std::path::{Path, PathBuf};
 
 use clawban_domain::agent_runtime::RexCli;
-use json_edit::{Kind, New, Node};
+use json_edit::{New, Node};
 
 pub use codex_trust::TRUST_HINT;
 
 use super::cli_name;
 use super::private_files::{self, FileError};
 
-const PROGRAM: &str = "clawban-rex-hook";
-const AGY_GROUP: &str = "clawban:rex";
+/// The shipped app's group is `clawban:rex`, and it replaces or removes that one whole.
+const AGY_GROUP: &str = "clawban-rune:rex";
 const LARGEST_FILE: u64 = 4 * 1024 * 1024;
 
 /// Why the hooks of a CLI can't be read or changed.
@@ -92,34 +95,36 @@ pub struct Edit {
 pub struct HookInstaller {
     files: ConfigFiles,
     program: PathBuf,
-    state_folder: Option<PathBuf>,
+    state_folder: PathBuf,
 }
 
 impl HookInstaller {
-    /// `program` is the `clawban-rex-hook` in the app.
-    pub fn new(files: ConfigFiles, program: impl Into<PathBuf>) -> Self {
+    /// `program` is the `clawban-rex-hook` in the app, and `state_folder` is where it writes its state files: a folder
+    /// in the app's own data folder, never the shipped app's. The hook writes nothing unless it's told where.
+    pub fn new(
+        files: ConfigFiles,
+        program: impl Into<PathBuf>,
+        state_folder: impl Into<PathBuf>,
+    ) -> Self {
         Self {
             files,
             program: program.into(),
-            state_folder: None,
+            state_folder: state_folder.into(),
         }
-    }
-
-    /// Has the hook write its state files here instead of in its usual folder.
-    #[must_use]
-    pub fn with_state_folder(mut self, folder: impl Into<PathBuf>) -> Self {
-        self.state_folder = Some(folder.into());
-        self
     }
 
     /// What the CLI runs.
     pub fn command(&self, cli: RexCli) -> String {
-        let mut command = format!("{} --provider {}", quoted(&self.program), cli_name(cli));
-        if let Some(folder) = &self.state_folder {
-            command.push_str(" --state-dir ");
-            command.push_str(&quoted(folder));
-        }
-        command
+        format!(
+            "{} --provider {} --state-dir {}",
+            quoted(&self.program),
+            cli_name(cli),
+            quoted(&self.state_folder)
+        )
+    }
+
+    fn ours(&self) -> Ours {
+        Ours(quoted(&self.program))
     }
 
     /// The changes that install the hook. None when it's there already.
@@ -128,14 +133,22 @@ impl HookInstaller {
         let before = read(path)?;
         let command = self.command(cli);
         let text = before.as_deref().filter(|text| !text.trim().is_empty());
-        let mut file = Editor::open(path, text.unwrap_or("{}\n"))?;
-        match cli {
-            RexCli::Agy => file.install_group(&command)?,
+        let ours = self.ours();
+        let mut file = Editor::open(path, text.unwrap_or("{}\n"), &ours)?;
+        let hook = New::Object(vec![
+            ("type", New::Text("command")),
+            ("command", New::Text(&command)),
+        ]);
+        let (container, entry) = match cli {
+            RexCli::Agy => (file.agy_group()?, hook),
             RexCli::Claude | RexCli::Codex => {
-                for event in events(cli) {
-                    file.install_event(event, &command)?;
-                }
+                let matcher = ("matcher", New::Text(""));
+                let group = New::Object(vec![matcher, ("hooks", New::List(vec![hook]))]);
+                ("hooks".to_owned(), group)
             }
+        };
+        for event in events(cli) {
+            file.install_event(&container, event, &command, &entry)?;
         }
         Ok(edit(path, before, file.text))
     }
@@ -146,15 +159,16 @@ impl HookInstaller {
         let Some(before) = read(path)?.filter(|text| !text.trim().is_empty()) else {
             return Ok(Vec::new());
         };
-        let mut file = Editor::open(path, &before)?;
+        let ours = self.ours();
+        let mut file = Editor::open(path, &before, &ours)?;
         // Codex keeps its answers by position, so the positions have to be read while the hook is still there.
         let trusted = match cli {
-            RexCli::Codex => codex_trust::keys(path, &file.root),
+            RexCli::Codex => codex_trust::keys(path, &file.root, &ours),
             RexCli::Claude | RexCli::Agy => Vec::new(),
         };
         match cli {
-            RexCli::Agy => file.uninstall_group()?,
-            RexCli::Claude | RexCli::Codex => file.uninstall_events()?,
+            RexCli::Agy => file.uninstall_groups()?,
+            RexCli::Claude | RexCli::Codex => file.uninstall_events("hooks")?,
         }
         let mut edits = edit(path, Some(before), file.text);
         if !trusted.is_empty()
@@ -183,26 +197,23 @@ impl HookInstaller {
         let Some(text) = read(path)?.filter(|text| !text.trim().is_empty()) else {
             return Ok(HookStatus::NotInstalled);
         };
-        let root = Editor::open(path, &text)?.root;
+        let ours = self.ours();
+        let root = Editor::open(path, &text, &ours)?.root;
+        let has_all = |container: &Node| {
+            events(cli).iter().all(|event| {
+                let entries = container.get(event).and_then(Node::items);
+                entries.is_some_and(|entries| entries.iter().any(|entry| ours.is_in(entry)))
+            })
+        };
         let is_installed = match cli {
-            RexCli::Agy => root.get(AGY_GROUP).is_some_and(|group| {
-                ["PreInvocation", "Stop"].iter().all(|event| {
-                    let hooks = group.get(event).and_then(Node::items);
-                    hooks.is_some_and(|hooks| hooks.iter().any(is_ours))
-                })
-            }),
-            RexCli::Claude | RexCli::Codex => events(cli).iter().all(|event| {
-                let groups = root
-                    .get("hooks")
-                    .and_then(|hooks| hooks.get(event)?.items());
-                groups.is_some_and(|groups| groups.iter().any(has_ours))
-            }),
+            RexCli::Agy => root.members().iter().any(|group| has_all(&group.value)),
+            RexCli::Claude | RexCli::Codex => root.get("hooks").is_some_and(has_all),
         };
         if !is_installed {
             return Ok(HookStatus::NotInstalled);
         }
         if cli == RexCli::Codex {
-            let keys = codex_trust::keys(path, &root);
+            let keys = codex_trust::keys(path, &root, &ours);
             let config = read(&self.files.codex_config)?.unwrap_or_default();
             let trusted = codex_trust::trusted(&config)
                 .map_err(|reason| unreadable(&self.files.codex_config, reason))?;
@@ -234,13 +245,14 @@ pub fn apply(edits: &[Edit]) -> Result<bool, HookError> {
     Ok(!edits.is_empty())
 }
 
+/// Not `.clawban.bak`: that is the shipped app's, which makes its own only when there is none.
 fn backup_of(path: &Path) -> PathBuf {
     let mut backup = path.as_os_str().to_owned();
-    backup.push(".clawban.bak");
+    backup.push(".clawban-rune.bak");
     backup.into()
 }
 
-/// When each CLI calls the hook. Antigravity has a group of its own instead.
+/// When each CLI calls the hook.
 const fn events(cli: RexCli) -> &'static [&'static str] {
     match cli {
         RexCli::Claude => &[
@@ -250,7 +262,7 @@ const fn events(cli: RexCli) -> &'static [&'static str] {
             "Stop",
         ],
         RexCli::Codex => &["UserPromptSubmit", "PermissionRequest", "Stop"],
-        RexCli::Agy => &[],
+        RexCli::Agy => &["PreInvocation", "Stop"],
     }
 }
 
@@ -286,14 +298,35 @@ fn edit(path: &Path, before: Option<String>, after: String) -> Vec<Edit> {
     }]
 }
 
-/// The command of a hook of Clawban's.
-fn our_command(hook: &Node) -> Option<&Node> {
-    hook.get("command")
-        .filter(|command| command.text().is_some_and(|text| text.contains(PROGRAM)))
-}
+/// Tells an installer's own hooks from everybody else's, by the quoted path of its program.
+struct Ours(String);
 
-fn is_ours(hook: &Node) -> bool {
-    our_command(hook).is_some()
+impl Ours {
+    /// The command of `hook`, when it runs this very program.
+    fn command<'n>(&self, hook: &'n Node) -> Option<&'n Node> {
+        hook.get("command").filter(|command| {
+            let arguments = command.text().and_then(|text| text.strip_prefix(&self.0));
+            // Anything but a space would go on with the path.
+            arguments.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+    }
+
+    fn is(&self, hook: &Node) -> bool {
+        self.command(hook).is_some()
+    }
+
+    /// Whether one of the hooks of `group` is.
+    fn is_in(&self, group: &Node) -> bool {
+        hooks_of(group).iter().any(|hook| self.is(hook))
+    }
+
+    /// Whether one of the hooks of an object of events is.
+    fn is_under(&self, events: &Node) -> bool {
+        events.members().iter().any(|event| {
+            let entries = event.value.items().unwrap_or_default();
+            entries.iter().any(|entry| self.is_in(entry))
+        })
+    }
 }
 
 /// A group's hooks. A hook can also stand where a group does.
@@ -304,19 +337,16 @@ fn hooks_of(group: &Node) -> &[Node] {
         .unwrap_or(std::slice::from_ref(group))
 }
 
-fn has_ours(group: &Node) -> bool {
-    hooks_of(group).iter().any(is_ours)
-}
-
 /// The text of a settings file and what is where in it. The text is read again after each change.
 struct Editor<'a> {
     path: &'a Path,
     text: String,
     root: Node,
+    ours: &'a Ours,
 }
 
 impl<'a> Editor<'a> {
-    fn open(path: &'a Path, text: &str) -> Result<Self, HookError> {
+    fn open(path: &'a Path, text: &str, ours: &'a Ours) -> Result<Self, HookError> {
         let root = json_edit::parse(text).map_err(|error| unreadable(path, error))?;
         if !root.is_object() {
             return Err(unreadable(path, "it isn't a JSON object"));
@@ -325,11 +355,12 @@ impl<'a> Editor<'a> {
             path,
             text: text.to_owned(),
             root,
+            ours,
         })
     }
 
     fn set(&mut self, text: String) -> Result<(), HookError> {
-        *self = Self::open(self.path, &text)?;
+        *self = Self::open(self.path, &text, self.ours)?;
         Ok(())
     }
 
@@ -341,101 +372,108 @@ impl<'a> Editor<'a> {
         }
     }
 
-    /// The object of events, if there is one.
-    fn hooks(&self) -> Result<Option<&Node>, HookError> {
-        match self.root.get("hooks") {
-            Some(hooks) if !hooks.is_object() => Err(self.unexpected("hooks", "an object")),
-            hooks => Ok(hooks),
+    /// The object of events called `container`, if there is one.
+    fn events_of(&self, container: &str) -> Result<Option<&Node>, HookError> {
+        match self.root.get(container) {
+            Some(events) if !events.is_object() => Err(self.unexpected(container, "an object")),
+            events => Ok(events),
         }
     }
 
-    /// Has `event` run `command`, once.
-    fn install_event(&mut self, event: &str, command: &str) -> Result<(), HookError> {
-        let hook = New::Object(vec![
-            ("type", New::Text("command")),
-            ("command", New::Text(command)),
-        ]);
-        let group = New::Object(vec![
-            ("matcher", New::Text("")),
-            ("hooks", New::List(vec![hook])),
-        ]);
-        let Some(hooks) = self.hooks()? else {
-            let hooks = New::Object(vec![(event, New::List(vec![group]))]);
+    /// Has `event` in `container` run `command`, once. `entry` is what is added for that when nothing does yet.
+    fn install_event(
+        &mut self,
+        container: &str,
+        event: &str,
+        command: &str,
+        entry: &New<'_>,
+    ) -> Result<(), HookError> {
+        let entries = || New::List(vec![entry.clone()]);
+        let Some(events) = self.events_of(container)? else {
+            let events = New::Object(vec![(event, entries())]);
             return self.set(json_edit::insert(
                 &self.text,
                 &self.root,
-                Some("hooks"),
-                &hooks,
+                Some(container),
+                &events,
             ));
         };
-        let Some(groups) = hooks.get(event) else {
-            let groups = New::List(vec![group]);
-            return self.set(json_edit::insert(&self.text, hooks, Some(event), &groups));
+        let Some(there) = events.get(event) else {
+            return self.set(json_edit::insert(
+                &self.text,
+                events,
+                Some(event),
+                &entries(),
+            ));
         };
-        let Some(items) = groups.items() else {
+        let Some(items) = there.items() else {
             return Err(self.unexpected(event, "a list"));
         };
         let ours: Vec<&Node> = items
             .iter()
             .flat_map(hooks_of)
-            .filter_map(our_command)
+            .filter_map(|hook| self.ours.command(hook))
             .collect();
         match ours[..] {
-            [] => self.set(json_edit::insert(&self.text, groups, None, &group)),
-            // An update moves the app's path, and nothing else.
+            [] => self.set(json_edit::insert(&self.text, there, None, entry)),
+            // An update changes what the program is told, and nothing else.
             [ours] if ours.text() == Some(command) => Ok(()),
             [ours] => {
                 let new = json_edit::quoted(command);
                 self.set(json_edit::replace(&self.text, ours.span.clone(), &new))
             }
             _ => {
-                self.uninstall_event(event)?;
-                self.install_event(event, command)
+                self.uninstall_event(container, event)?;
+                self.install_event(container, event, command, entry)
             }
         }
     }
 
-    /// Takes Clawban's hooks out of every event, then the lists and objects that leaves empty.
-    fn uninstall_events(&mut self) -> Result<(), HookError> {
-        let Some(hooks) = self.hooks()? else {
+    /// Takes the installer's hooks out of every event in `container`, then the lists and objects that leaves empty.
+    fn uninstall_events(&mut self, container: &str) -> Result<(), HookError> {
+        let Some(events) = self.events_of(container)? else {
             return Ok(());
         };
         let with_ours = |event: &&json_edit::Member| {
-            let groups = event.value.items();
-            groups.is_some_and(|groups| groups.iter().any(has_ours))
+            let entries = event.value.items().unwrap_or_default();
+            entries.iter().any(|entry| self.ours.is_in(entry))
         };
-        let events: Vec<String> = hooks
+        let events: Vec<String> = events
             .members()
             .iter()
             .filter(with_ours)
             .map(|event| event.key.clone())
             .collect();
         for event in &events {
-            self.uninstall_event(event)?;
+            self.uninstall_event(container, event)?;
         }
         let is_empty = |node: &Node| node.members().is_empty();
-        if !events.is_empty() && self.hooks()?.is_some_and(is_empty) {
-            self.remove_member(&[], "hooks")?;
+        if !events.is_empty() && self.events_of(container)?.is_some_and(is_empty) {
+            self.remove_member(&[], container)?;
         }
         Ok(())
     }
 
-    fn uninstall_event(&mut self, event: &str) -> Result<(), HookError> {
+    fn uninstall_event(&mut self, container: &str, event: &str) -> Result<(), HookError> {
         loop {
-            let groups = self.root.get("hooks").and_then(|hooks| hooks.get(event));
+            let groups = self
+                .root
+                .get(container)
+                .and_then(|events| events.get(event));
             let Some((groups, items)) = groups.and_then(|groups| Some((groups, groups.items()?)))
             else {
                 return Ok(());
             };
-            let Some(at) = items.iter().position(has_ours) else {
+            let Some(at) = items.iter().position(|group| self.ours.is_in(group)) else {
                 return match items.is_empty() {
-                    true => self.remove_member(&["hooks"], event),
+                    true => self.remove_member(&[container], event),
                     false => Ok(()),
                 };
             };
             let hooks = items[at]
                 .get("hooks")
                 .filter(|hooks| hooks.items().is_some());
+            let is_ours = |hook: &Node| self.ours.is(hook);
             let text = match hooks {
                 // Somebody else's hooks are in the group too.
                 Some(hooks) if !hooks_of(&items[at]).iter().all(is_ours) => {
@@ -448,31 +486,35 @@ impl<'a> Editor<'a> {
         }
     }
 
-    /// Antigravity's hooks: a group with Clawban's name, which is Clawban's as a whole.
-    fn install_group(&mut self, command: &str) -> Result<(), HookError> {
-        let hook = || {
-            New::List(vec![New::Object(vec![
-                ("type", New::Text("command")),
-                ("command", New::Text(command)),
-            ])])
-        };
-        let group = New::Object(vec![("PreInvocation", hook()), ("Stop", hook())]);
-        if let Some(there) = self.root.get(AGY_GROUP) {
-            if is(there, &group) {
-                return Ok(());
-            }
-            self.uninstall_group()?;
-        }
-        self.set(json_edit::insert(
-            &self.text,
-            &self.root,
-            Some(AGY_GROUP),
-            &group,
-        ))
+    /// The named groups of Antigravity's that run the installer's hook.
+    fn agy_groups(&self) -> Vec<String> {
+        let groups = self.root.members().iter();
+        groups
+            .filter(|group| self.ours.is_under(&group.value))
+            .map(|group| group.key.clone())
+            .collect()
     }
 
-    fn uninstall_group(&mut self) -> Result<(), HookError> {
-        self.remove_member(&[], AGY_GROUP)
+    /// The name of the one group for the installer's hook: the group it's in, else a name nobody uses. Another copy of
+    /// Clawban may have the usual name.
+    fn agy_group(&mut self) -> Result<String, HookError> {
+        let mut groups = self.agy_groups();
+        if groups.len() > 1 {
+            self.uninstall_groups()?;
+            groups.clear();
+        }
+        let names = (2..).map(|number| format!("{AGY_GROUP}-{number}"));
+        let free = std::iter::once(AGY_GROUP.to_owned())
+            .chain(names)
+            .find(|name| self.root.get(name).is_none());
+        Ok(groups.pop().or(free).unwrap_or_default())
+    }
+
+    fn uninstall_groups(&mut self) -> Result<(), HookError> {
+        for group in self.agy_groups() {
+            self.uninstall_events(&group)?;
+        }
+        Ok(())
     }
 
     /// Removes the member `key` of the object at `path`, if it's there.
@@ -484,23 +526,6 @@ impl<'a> Editor<'a> {
             Some(at) => self.set(json_edit::remove(&self.text, object, at)),
             None => Ok(()),
         }
-    }
-}
-
-/// Whether `node` says the same as `new`, in any layout.
-fn is(node: &Node, new: &New<'_>) -> bool {
-    match (&node.kind, new) {
-        (Kind::Text(text), New::Text(new)) => text == new,
-        (Kind::Array(items), New::List(new)) => {
-            items.len() == new.len() && items.iter().zip(new).all(|(item, new)| is(item, new))
-        }
-        (Kind::Object(members), New::Object(new)) => {
-            members.len() == new.len()
-                && new
-                    .iter()
-                    .all(|(key, new)| node.get(key).is_some_and(|value| is(value, new)))
-        }
-        _ => false,
     }
 }
 

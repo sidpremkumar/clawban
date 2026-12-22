@@ -10,7 +10,7 @@ use std::path::Path;
 use toml_edit::{Document, Item, Table, TableLike};
 
 use super::json_edit::Node;
-use super::{hooks_of, is_ours};
+use super::{Ours, hooks_of};
 
 /// How to answer Codex's question.
 pub const TRUST_HINT: &str = "Run /hooks in codex to trust Clawban's hooks";
@@ -22,8 +22,8 @@ const EVENTS: [(&str, &str); 3] = [
     ("Stop", "stop"),
 ];
 
-/// The names Codex notes Clawban's hooks under: `<hooks.json>:<event>:<group>:<hook>`.
-pub(super) fn keys(hooks_file: &Path, root: &Node) -> Vec<String> {
+/// The names Codex notes this installer's hooks under: `<hooks.json>:<event>:<group>:<hook>`.
+pub(super) fn keys(hooks_file: &Path, root: &Node, ours: &Ours) -> Vec<String> {
     let file = fs::canonicalize(hooks_file).unwrap_or_else(|_| hooks_file.to_owned());
     let mut keys = Vec::new();
     for (event, codex_event) in EVENTS {
@@ -34,7 +34,7 @@ pub(super) fn keys(hooks_file: &Path, root: &Node) -> Vec<String> {
             for (h, _) in hooks_of(group)
                 .iter()
                 .enumerate()
-                .filter(|(_, hook)| is_ours(hook))
+                .filter(|(_, hook)| ours.is(hook))
             {
                 keys.push(format!("{}:{codex_event}:{g}:{h}", file.display()));
             }

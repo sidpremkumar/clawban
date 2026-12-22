@@ -25,7 +25,7 @@ fn run(args: &[&str], pane: Option<(&str, &str)>, payload: &[u8]) -> Vec<u8> {
     let args = Args::parse(args.iter().map(Into::into), None);
     let pane = pane.map(|(agent, block)| (agent.into(), block.into()));
     let mut answer = Vec::new();
-    run_hook(&args, pane, None, payload, &mut answer, || 1_800_000_000.5);
+    run_hook(&args, pane, payload, &mut answer, || 1_800_000_000.5);
     answer
 }
 
@@ -82,7 +82,7 @@ fn outside_a_managed_pane_it_does_nothing() {
         }
     }
     let args = Args::parse(args.iter().map(Into::into), None);
-    run_hook(&args, None, None, Unread, Vec::new(), || 0.0);
+    run_hook(&args, None, Unread, Vec::new(), || 0.0);
 }
 
 #[test]
@@ -178,13 +178,57 @@ fn it_writes_the_same_bytes_as_the_swift_hook() {
     assert!(written >= 10 && silent >= 4, "{written} {silent}");
 }
 
+/// Every file and folder under `folder`, and what is in the files.
+fn tree(folder: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        found.push((path.clone(), fs::read(&path).ok()));
+        if path.is_dir() {
+            found.extend(tree(&path));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Runs the hook with `args` for every CLI, in the pane of an agent, by a user whose home folder is `home`.
+fn run_at_home(home: &Path, args: &[&str]) {
+    for (provider, answer) in [("claude", ""), ("codex", ""), ("agy", "{}\n")] {
+        let args = [&["--provider", provider], args].concat();
+        let args = Args::parse(args.iter().map(Into::into), Some(home));
+        let pane = Some((AGENT.into(), BLOCK.into()));
+        let stop = &br#"{"hook_event_name":"Stop"}"#[..];
+        let mut said = Vec::new();
+        run_hook(&args, pane, stop, &mut said, || 1.0);
+        assert_eq!(said, answer.as_bytes(), "{provider}");
+    }
+}
+
 #[test]
-fn without_a_folder_it_writes_where_the_app_looks() {
-    let home = folder("home");
-    let args = Args::parse(["--provider=claude".into()], Some(&home));
-    let pane = Some((AGENT.into(), BLOCK.into()));
-    let stop = &br#"{"hook_event_name":"Stop"}"#[..];
-    run_hook(&args, pane, Some(&home), stop, Vec::new(), || 1.0);
-    let state = home.join("Library/Application Support/Clawban/rex-state");
-    assert_eq!(state_of(&state, BLOCK), Some(HookState::Completed));
+fn without_a_state_folder_it_writes_nothing_under_the_home_folder() {
+    let home = folder("no-state-dir");
+    fs::create_dir_all(home.join("Library/Application Support")).unwrap();
+    let before = tree(&home);
+    for args in [&[][..], &["--state-dir"], &["--state-dir="]] {
+        run_at_home(&home, args);
+        assert_eq!(tree(&home), before, "{args:?}");
+    }
+}
+
+#[test]
+fn the_shipped_apps_state_folder_is_left_as_it_was() {
+    let home = folder("shipped");
+    let shipped = home.join("Library/Application Support/Clawban/rex-state");
+    fs::create_dir_all(&shipped).unwrap();
+    fs::write(shipped.join(file_name(AGENT, BLOCK)), "the shipped app's").unwrap();
+    let before = tree(&home);
+    run_at_home(&home, &[]);
+    assert_eq!(tree(&home), before);
+
+    let ours = home.join("ours");
+    run_at_home(&home, &["--state-dir", ours.to_str().unwrap()]);
+    assert_eq!(state_of(&ours, BLOCK), Some(HookState::Completed));
+    fs::remove_dir_all(&ours).unwrap();
+    assert_eq!(tree(&home), before);
 }
