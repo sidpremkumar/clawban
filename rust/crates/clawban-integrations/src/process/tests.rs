@@ -50,9 +50,9 @@ fn runner_with(body: &str) -> (SystemRunner, TempDir) {
     (runner, home)
 }
 
-/// The script without arguments, and with time to start on a busy Mac.
+/// The script without arguments, and with all the time it needs.
 fn rex() -> Invocation {
-    Invocation::new(Tool::Rex, [""; 0]).timeout(Duration::from_secs(60))
+    Invocation::new(Tool::Rex, [""; 0]).timeout(PATIENT)
 }
 
 // TrustedBinaryLocatorTests
@@ -140,7 +140,7 @@ fn rex_is_found_in_its_app_when_it_is_not_linked() {
 fn runs_with_its_arguments_folder_stdin_and_status() {
     let (runner, home) = runner_with(r#"echo "$1|$(pwd -P)|$(cat)"; echo oops >&2; exit 3"#);
     let run = Invocation::new(Tool::Rex, ["$HOME; `id`"])
-        .timeout(Duration::from_secs(60))
+        .timeout(PATIENT)
         .in_folder(home.path())
         .stdin("typed");
     let output = runner.run(&run).unwrap();
@@ -182,13 +182,13 @@ fn a_tool_that_is_nowhere_is_not_installed() {
     );
 }
 
-/// What a run that never ends by itself had printed at its timeout. A busy Mac can take seconds to start a script, so one
-/// that wasn't `ready` by then gets another run with more time.
+/// What a run that never ends by itself had printed at its timeout. A busy Mac can take long to start a script, so one
+/// that wasn't `ready` by then gets another run with twice the time, for as often as that takes.
 fn timed_out(
     run: impl Fn(Duration) -> Result<Output, ProcessError>,
     ready: impl Fn(&Output) -> bool,
 ) -> Output {
-    for timeout in [2, 10, 30].map(Duration::from_secs) {
+    for timeout in (1..).map(|tries| Duration::from_secs(1 << tries)) {
         let Err(ProcessError::TimedOut { after, partial, .. }) = run(timeout) else {
             panic!("it was ended");
         };
@@ -197,7 +197,7 @@ fn timed_out(
             return *partial;
         }
     }
-    panic!("the script never got ready");
+    unreachable!("it goes on until the script is ready")
 }
 
 /// Whether something was written to `file`.
@@ -207,7 +207,7 @@ fn is_written(file: &Path) -> bool {
 
 #[test]
 fn a_hung_process_is_ended_at_its_timeout() {
-    let (runner, _home) = runner_with("echo started; exec sleep 600");
+    let (runner, _home) = runner_with("echo started; exec sleep 86400");
     let partial = timed_out(
         |timeout| runner.run(&rex().timeout(timeout)),
         |partial| !partial.stdout.is_empty(),
@@ -226,17 +226,17 @@ fn a_process_that_ignores_sigterm_is_killed() {
         |timeout| runner.run(&run.clone().timeout(timeout)),
         |_| is_written(&pid_file),
     );
-    assert!(is_gone(&pid_file), "it is gone and reaped");
+    wait_until_gone(&pid_file);
 }
 
-/// Whether the process whose id is in this file is gone. One that isn't our child is reaped by launchd, soon after.
-fn is_gone(pid_file: &Path) -> bool {
+/// Returns once the process whose id is in this file is gone. One that isn't our child is reaped by launchd, soon after.
+/// What the scripts leave running sleeps for a day, so it is gone only when it was ended.
+fn wait_until_gone(pid_file: &Path) {
     let pid = fs::read_to_string(pid_file).unwrap();
     let pid = Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
-    (0..200).any(|_| {
+    while test_kill_process(pid).is_ok() {
         std::thread::sleep(Duration::from_millis(10));
-        test_kill_process(pid).is_err()
-    })
+    }
 }
 
 /// Shell text that starts a process which ignores SIGTERM, then writes its id and the shell's own to files in `$HOME`.
@@ -256,16 +256,17 @@ fn runner_at_home(body: &str) -> (SystemRunner, TempDir) {
 
 #[test]
 fn a_timeout_ends_everything_the_process_started() {
-    let (runner, home) =
-        runner_at_home(&format!("echo up; {WITH_A_STUBBORN_CHILD}; exec sleep 600"));
+    let (runner, home) = runner_at_home(&format!(
+        "echo up; {WITH_A_STUBBORN_CHILD}; exec sleep 86400"
+    ));
     let parent = home.path().join("parent");
     let partial = timed_out(
         |timeout| runner.run(&rex().timeout(timeout)),
         |_| is_written(&parent),
     );
     assert_eq!(partial.stdout_text(), "up\n");
-    assert!(is_gone(&parent));
-    assert!(is_gone(&home.path().join("child")));
+    wait_until_gone(&parent);
+    wait_until_gone(&home.path().join("child"));
 }
 
 #[test]
@@ -273,9 +274,10 @@ fn what_the_process_started_gets_the_grace_too() {
     let (mut runner, home) = runner_at_home(
         "cd \"$HOME\"
 (trap 'sleep 0.3; echo > tidied; exit' TERM; echo > ready; while :; do sleep 0.05; done) &
-exec sleep 600",
+exec sleep 86400",
     );
-    runner.kill_grace = Duration::from_secs(20);
+    // Over as soon as the child is.
+    runner.kill_grace = PATIENT;
     timed_out(
         |timeout| runner.run(&rex().timeout(timeout)),
         |_| is_written(&home.path().join("ready")),
@@ -301,14 +303,14 @@ fn run_with_wait(
 fn a_failed_wait_ends_in_a_timeout() {
     // It closes its streams, so only the timeout is left to wait for.
     let (runner, home) = runner_at_home(
-        "echo $$ > \"$HOME/pid\"; exec >&- 2>&-; sleep 0.5; echo > \"$HOME/late\"; exec sleep 600",
+        "echo $$ > \"$HOME/pid\"; exec >&- 2>&-; sleep 0.5; echo > \"$HOME/late\"; exec sleep 86400",
     );
     // `late` is there only when it had its full time.
     timed_out(
         |timeout| run_with_wait(&runner, timeout, |_| Err(Errno::CHILD)),
         |_| is_written(&home.path().join("late")),
     );
-    assert!(is_gone(&home.path().join("pid")));
+    wait_until_gone(&home.path().join("pid"));
 }
 
 #[test]
@@ -316,7 +318,7 @@ fn an_interrupted_wait_is_made_again() {
     let (runner, _home) = runner_with("echo done; exit 3");
     let waits = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&waits);
-    let result = run_with_wait(&runner, Duration::from_secs(60), move |pid| {
+    let result = run_with_wait(&runner, PATIENT, move |pid| {
         if count.fetch_add(1, Ordering::Relaxed) < 2 {
             return Err(Errno::INTR);
         }
@@ -332,7 +334,7 @@ fn an_interrupted_wait_is_made_again() {
 
 #[test]
 fn a_child_left_behind_does_not_hold_up_the_result() {
-    let (runner, _home) = runner_with("sleep 30 & echo done");
+    let (runner, _home) = runner_with("sleep 86400 & echo done");
     let output = runner.run(&rex()).unwrap();
     assert_eq!(output.stdout_text(), "done\n");
 }
@@ -415,7 +417,7 @@ fn lines_arrive_whole_and_the_long_ones_are_dropped() {
 #[test]
 fn a_last_line_without_a_newline_is_handed_over() {
     // The end of the stream, and the end of a process whose child still holds the stream.
-    for body in ["printf 'one\\nend'", "sleep 30 & printf 'one\\nend'"] {
+    for body in ["printf 'one\\nend'", "sleep 86400 & printf 'one\\nend'"] {
         let (runner, _home) = runner_with(body);
         let (end, lines) = stream(&runner, &CancelToken::default());
         assert_eq!(end.unwrap().status, Some(0), "{body}");
@@ -423,7 +425,7 @@ fn a_last_line_without_a_newline_is_handed_over() {
     }
 
     // Cancelled while the process runs on.
-    let (runner, _home) = runner_with("printf 'last\\nend'; exec sleep 600");
+    let (runner, _home) = runner_with("printf 'last\\nend'; exec sleep 86400");
     let (end, lines) = stream(&runner, &CancelToken::default());
     assert_eq!(end.unwrap().status, None);
     assert_eq!(lines, ["last", "end"]);
@@ -439,15 +441,15 @@ fn a_last_line_that_is_too_long_is_dropped() {
 #[test]
 fn cancelling_a_stream_ends_everything_the_process_started() {
     let (runner, home) = runner_at_home(&format!(
-        "{WITH_A_STUBBORN_CHILD}; echo last; exec sleep 600"
+        "{WITH_A_STUBBORN_CHILD}; echo last; exec sleep 86400"
     ));
     let (end, lines) = stream(&runner, &CancelToken::default());
     assert_eq!(
         (end.unwrap().status, lines),
         (None, vec!["last".to_owned()])
     );
-    assert!(is_gone(&home.path().join("parent")));
-    assert!(is_gone(&home.path().join("child")));
+    wait_until_gone(&home.path().join("parent"));
+    wait_until_gone(&home.path().join("child"));
 }
 
 #[test]
@@ -461,32 +463,33 @@ fn cancelling_a_stream_ends_the_process() {
         (end.unwrap().status, lines),
         (None, vec!["last".to_owned()])
     );
-    assert!(is_gone(&home.path().join("pid")), "it is gone");
+    wait_until_gone(&home.path().join("pid"));
 }
 
 #[test]
 fn a_stream_ends_with_its_process_even_when_a_child_holds_it() {
-    let (runner, home) = runner_at_home("sleep 30 & echo $! > \"$HOME/child\"; echo one");
+    let (runner, home) = runner_at_home("sleep 86400 & echo $! > \"$HOME/child\"; echo one");
     let (end, lines) = stream(&runner, &CancelToken::default());
     assert_eq!(
         (end.unwrap().status, lines),
         (Some(0), vec!["one".to_owned()])
     );
-    assert!(is_gone(&home.path().join("child")), "nor does it stay");
+    wait_until_gone(&home.path().join("child"));
 }
 
 #[test]
 fn a_stream_that_closes_takes_what_the_process_started_along() {
-    let (runner, home) = runner_at_home(
-        "sleep 30 > /dev/null & echo $! > \"$HOME/child\"; echo one; exec >&-; sleep 0.1; exit 3",
+    let (mut runner, home) = runner_at_home(
+        "sleep 86400 > /dev/null & echo $! > \"$HOME/child\"; echo one; exec >&-; sleep 0.1; exit 3",
     );
+    runner.kill_grace = PATIENT;
     let (end, lines) = stream(&runner, &CancelToken::default());
     assert_eq!(
         (end.unwrap().status, lines),
         (Some(3), vec!["one".to_owned()]),
         "it got the time to exit by itself"
     );
-    assert!(is_gone(&home.path().join("child")));
+    wait_until_gone(&home.path().join("child"));
 }
 
 /// A script that exits at once and leaves a child which prints `last` every `gap` seconds. The child ignores SIGTERM and
@@ -519,8 +522,8 @@ fn cancelling_a_stream_ends_a_child_that_outlived_the_process() {
         let (runner, home) = runner_at_home(&leaves_a_chatty_child(gap));
         let (end, _) = stream(&runner, &CancelToken::default());
         assert_eq!(end.unwrap().status, Some(0), "{gap}");
-        assert!(is_gone(&home.path().join("parent")), "{gap}");
-        assert!(is_gone(&home.path().join("child")), "{gap}");
+        wait_until_gone(&home.path().join("parent"));
+        wait_until_gone(&home.path().join("child"));
     }
 }
 
@@ -537,8 +540,8 @@ fn a_cancel_right_after_the_exit_was_seen_ends_the_child_too() {
     });
     assert_eq!(end.unwrap().status, Some(0));
     assert!(cancel.is_cancelled());
-    assert!(is_gone(&home.path().join("parent")));
-    assert!(is_gone(&home.path().join("child")));
+    wait_until_gone(&home.path().join("parent"));
+    wait_until_gone(&home.path().join("child"));
 }
 
 #[test]
@@ -546,7 +549,7 @@ fn a_failed_look_ends_everything_and_is_the_error() {
     let quiet = WITH_A_STUBBORN_CHILD.replace(") &", ") > /dev/null &");
     // While the process holds its stream, and after it closed it.
     for then in ["", "exec >&-; "] {
-        let (runner, home) = runner_at_home(&format!("{quiet}; {then}exec sleep 600"));
+        let (runner, home) = runner_at_home(&format!("{quiet}; {then}exec sleep 86400"));
         let parent = home.path().join("parent");
         let end = stream_looking(&runner, &CancelToken::default(), &mut |_| {}, |_| {
             // Not before the script is ready.
@@ -561,15 +564,15 @@ fn a_failed_look_ends_everything_and_is_the_error() {
             reason: std::io::Error::from(Errno::CHILD).to_string(),
         };
         assert_eq!(end, Err(failed), "{then}");
-        assert!(is_gone(&parent), "{then}");
-        assert!(is_gone(&home.path().join("child")), "{then}");
+        wait_until_gone(&parent);
+        wait_until_gone(&home.path().join("child"));
     }
 }
 
 #[test]
 fn a_panic_over_a_line_ends_everything() {
     let (runner, home) = runner_at_home(&format!(
-        "{WITH_A_STUBBORN_CHILD}; echo last; exec sleep 600"
+        "{WITH_A_STUBBORN_CHILD}; echo last; exec sleep 86400"
     ));
     let caught = std::panic::catch_unwind(|| {
         runner.stream(&rex(), 10, &CancelToken::default(), &mut |_| {
@@ -577,6 +580,6 @@ fn a_panic_over_a_line_ends_everything() {
         })
     });
     assert!(caught.is_err());
-    assert!(is_gone(&home.path().join("parent")));
-    assert!(is_gone(&home.path().join("child")));
+    wait_until_gone(&home.path().join("parent"));
+    wait_until_gone(&home.path().join("child"));
 }

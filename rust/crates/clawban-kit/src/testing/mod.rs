@@ -84,10 +84,12 @@ pub fn check_golden<S: 'static>(app: App<S>, golden: &Golden<'_>) -> Result<(), 
     let file = format!("{}/{}.png", golden.area, golden.name);
     let expected = rust_root().join("goldens").join(&file);
     let actual = rust_root().join("target/goldens").join(&file);
+    // Its own file, so two test processes on one target folder never read each other's half-written picture.
+    let mine = actual.with_extension(format!("{}.png", std::process::id()));
     let (width, height) = golden.size;
     snap(
         app,
-        &actual,
+        &mine,
         &[
             "--scene",
             golden.scene,
@@ -99,23 +101,39 @@ pub fn check_golden<S: 'static>(app: App<S>, golden: &Golden<'_>) -> Result<(), 
         ],
     )?;
 
+    let checked = check(&mine, &expected, &actual, golden.tolerance);
+    let kept = match checked {
+        Ok(()) => fs::remove_file(&mine),
+        Err(_) => fs::rename(&mine, &actual),
+    };
+    checked.and(kept.map_err(|source| GoldenError::File { path: mine, source }))
+}
+
+/// Compares the picture at `mine` with the golden, or makes it the golden when blessing. `actual` is where a picture
+/// that failed is left.
+fn check(
+    mine: &Path,
+    expected: &Path,
+    actual: &Path,
+    tolerance: Tolerance,
+) -> Result<(), GoldenError> {
     if BLESS {
-        create_parent(&expected)?;
-        fs::copy(&actual, &expected).map_err(|source| GoldenError::File {
-            path: expected,
+        create_parent(expected)?;
+        fs::copy(mine, expected).map_err(|source| GoldenError::File {
+            path: expected.to_owned(),
             source,
         })?;
         return Ok(());
     }
     if !expected.exists() {
-        return Err(GoldenError::Missing(expected));
+        return Err(GoldenError::Missing(expected.to_owned()));
     }
-    match compare::compare(&decode(&expected)?, &decode(&actual)?, golden.tolerance) {
+    match compare::compare(&decode(expected)?, &decode(mine)?, tolerance) {
         None => Ok(()),
         Some(difference) => Err(GoldenError::Mismatch {
             difference,
-            golden: expected,
-            actual,
+            golden: expected.to_owned(),
+            actual: actual.to_owned(),
         }),
     }
 }

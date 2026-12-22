@@ -374,15 +374,12 @@ mod tests {
         });
         let thread = told.recv().unwrap();
         let is_found = |stack: &[String]| stack.iter().any(|line| line.contains("stuck_here"));
-        // It may still be on its way there.
-        let looks = std::iter::repeat_with(|| {
-            std::thread::sleep(Duration::from_millis(5));
-            thread.stack()
-        });
-        let found = looks.take(200).find(|stack| is_found(stack));
+        // It may still be on its way there, for as long as a busy machine makes it wait.
+        let stack = std::iter::repeat_with(|| thread.stack())
+            .find(|stack| is_found(stack))
+            .unwrap();
         is_over.store(true, Ordering::Relaxed);
         busy.join().unwrap();
-        let stack = found.unwrap_or_else(|| panic!("never seen there; now {:?}", thread.stack()));
         assert!(stack.len() > 3, "{stack:?}");
         assert!(stack[0].starts_with(" 0  "), "{stack:?}");
         assert!(
@@ -406,14 +403,10 @@ mod tests {
             }
         });
         let thread = told.recv().unwrap();
-        let (done, is_done) = channel();
-        std::thread::spawn(move || {
-            let read = (0..500).filter(|_| !thread.stack().is_empty()).count();
-            done.send(read)
-        });
-        let read = is_done.recv_timeout(Duration::from_secs(30));
+        // No limit on how long it takes: where a reader would want the lock, this never ends.
+        let read = (0..500).filter(|_| !thread.stack().is_empty()).count();
         is_over.store(true, Ordering::Relaxed);
-        assert_eq!(read, Ok(500));
+        assert_eq!(read, 500);
         busy.join().unwrap();
     }
 

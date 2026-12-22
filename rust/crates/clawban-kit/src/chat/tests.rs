@@ -32,6 +32,8 @@ struct TestApp {
     blocks: Vec<ChatBlock>,
     form: Option<RequestForm>,
     opened: Vec<String>,
+    /// The link the pointer is on, and the box it was told.
+    pointed: Vec<Option<(String, [f32; 4])>>,
     replies: Vec<FormReply>,
     others: Vec<&'static str>,
 }
@@ -41,7 +43,11 @@ fn view(app: &TestApp, _: &mut Cx<TestApp>) -> El {
     let actions = ChatActions::new(
         |app: &mut TestApp| &mut app.chat,
         |app: &mut TestApp, url, _| app.opened.push(url.to_owned()),
-    );
+    )
+    .on_link_hover(|app: &mut TestApp, at, _| {
+        app.pointed
+            .push(at.map(|(url, rect)| (url.to_owned(), rect)));
+    });
     let cx = ChatCx {
         theme: &theme,
         state: &app.chat,
@@ -210,6 +216,26 @@ fn a_link_opens_with_the_keyboard_and_a_pull_request_says_its_state() {
     rig.key(Key::Tab);
     rig.key(Key::Enter);
     assert_eq!(rig.0.state.opened, [PULL]);
+}
+
+#[test]
+fn the_pointer_on_a_link_is_told_with_the_links_place() {
+    let text = format!("Done in [the fix]({PULL}).");
+    let mut rig = Rig::chat(vec![message("m", Speaker::Agent, &text)]);
+    let (x, y) = rig.0.find(PULL).unwrap();
+    rig.0.pointer_move(x, y);
+    rig.frames();
+    rig.0.pointer_move(x + 1.0, y);
+    rig.frames();
+    let [Some((url, [left, top, width, height]))] = &rig.0.state.pointed[..] else {
+        panic!("{:?}", rig.0.state.pointed);
+    };
+    assert_eq!(url, PULL);
+    assert!(*left < x && x < left + width && *top < y && y < top + height);
+    rig.0.pointer_move(410.0, 890.0);
+    rig.frames();
+    assert_eq!(rig.0.state.pointed.len(), 2);
+    assert_eq!(rig.0.state.pointed[1], None);
 }
 
 #[test]

@@ -100,6 +100,19 @@ fn fakes(lookups: FakeLookups) -> Fakes {
     fakes
 }
 
+/// `looks` is how often an agent's answer is looked for. A test that expects one has it looked for until it is there.
+fn wiring(log: &Arc<Log>, window: &Arc<Opened>, looks: u32) -> Wiring {
+    Wiring {
+        audit: log.clone(),
+        window: Some(window.clone()),
+        patience: Patience {
+            pause: Duration::from_millis(1),
+            looks,
+        },
+        ..Wiring::default()
+    }
+}
+
 impl Rig {
     pub(crate) fn new() -> Self {
         Self::on(demo::empty, &Fakes::at(demo::NOW))
@@ -148,19 +161,18 @@ impl Rig {
         Self::on(demo::open, &Fakes::at(demo::NOW))
     }
 
+    /// Where nobody waits long for an answer that doesn't come.
+    pub(crate) fn hurried(mut self) -> Self {
+        let wiring = wiring(&self.log, &self.window, 3);
+        self.router = Router::new(self.engine.clone(), wiring);
+        self
+    }
+
     fn on(open: impl Fn(&Path, &Fakes) -> Result<Engine, demo::DemoError>, fakes: &Fakes) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let engine = open(dir.path(), fakes).unwrap();
         let (log, window) = (Arc::new(Log::default()), Arc::new(Opened::default()));
-        let wiring = Wiring {
-            audit: log.clone(),
-            window: Some(window.clone()),
-            patience: Patience {
-                pause: Duration::from_millis(5),
-                looks: 200,
-            },
-            ..Wiring::default()
-        };
+        let wiring = wiring(&log, &window, u32::MAX);
         Self {
             router: Router::new(engine.clone(), wiring),
             engine,

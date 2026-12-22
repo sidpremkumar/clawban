@@ -48,6 +48,8 @@ source files in a folder. Split by responsibility before you reach them.
   passes between modules.
 - **Inject the world.** Clocks (`clawban_domain::time::Clock`), process spawning, secrets and file roots come in
   through traits or parameters, so tests are hermetic: no real home folder, network, time or processes.
+- **No test may fail for being slow.** Wait until something has happened, without a limit (CI's job has one), and use a
+  clock that only the test moves. A test that measures time is `#[ignore]`d and run by hand.
 - `unwrap`, `todo!` and `dbg!` are errors outside tests. Clippy exempts only `#[test]` functions and `#[cfg(test)]`
   modules, so a helper in a `tests/` file has to use `expect` or return a `Result`.
 

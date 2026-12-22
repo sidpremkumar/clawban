@@ -95,3 +95,9 @@ fn a_nearly_full_conversation_with_its_digest() {
     let (name, scene) = ("pressure-ready", "captain/pressure-ready");
     check_window("mac/captain", name, scene, (1000, 420));
 }
+
+#[test]
+fn the_card_over_a_pull_requests_link() {
+    let size = (1280, 800);
+    check_window("mac/captain", "pull-card", "captain/pull-card", size);
+}

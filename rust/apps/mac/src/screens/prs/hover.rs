@@ -2,7 +2,7 @@
 
 use clawban_domain::pr::list::PrItem;
 use clawban_domain::pr::status::{ShownState, shown_state};
-use clawban_domain::pr::{PrChecks, PrDetails, PrMergeable, PrReview, link};
+use clawban_domain::pr::{PrChecks, PrDetails, PrMergeable, PrReview, PullRequestRef, link};
 use clawban_domain::time::Timestamp;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
@@ -85,13 +85,26 @@ pub fn footer(d: &PrDetails, state: ShownState, now: Timestamp) -> Option<String
 
 /// The card, under the row with this key.
 pub fn card(app: &AppState, theme: &Theme, item: &PrItem, row_key: String) -> El {
-    let p = &theme.p;
-    let details = item.details.as_ref();
-    let state = shown_state((&item.pr, details));
-    let repo = link::repository(&item.pr).unwrap_or_default();
-    let name = format!("{repo} #{}", item.pr.number);
-    let mut body = col()
+    face(app, theme, &item.pr, item.details.as_ref())
         .key("prs-hover-card")
+        .on_hover_change(|app: &mut AppState, is_on: bool, _: &mut Tx| {
+            let prs = app.prs_mut();
+            prs.is_on_card = is_on;
+            if !is_on {
+                prs.hovered = None;
+            }
+        })
+        .anchored(row_key, Side::Bottom, Align::Start, 4.0)
+        .raise()
+}
+
+/// What the card says, wherever it hangs.
+pub fn face(app: &AppState, theme: &Theme, pr: &PullRequestRef, details: Option<&PrDetails>) -> El {
+    let p = &theme.p;
+    let state = shown_state((pr, details));
+    let repo = link::repository(pr).unwrap_or_default();
+    let name = format!("{repo} #{}", pr.number);
+    let mut body = col()
         .role("tooltip")
         .label(name.clone())
         .w(300.0)
@@ -101,13 +114,6 @@ pub fn card(app: &AppState, theme: &Theme, item: &PrItem, row_key: String) -> El
         .fill(p.card.color())
         .border(1.0, p.hairline_strong.color())
         .shadow(4.0, 16.0, p.shadow(0.35))
-        .on_hover_change(|app: &mut AppState, is_on: bool, _: &mut Tx| {
-            let prs = app.prs_mut();
-            prs.is_on_card = is_on;
-            if !is_on {
-                prs.hovered = None;
-            }
-        })
         .child(
             row()
                 .w_full()
@@ -127,9 +133,7 @@ pub fn card(app: &AppState, theme: &Theme, item: &PrItem, row_key: String) -> El
         body = body.child(title.wrap().max_lines(3).w_full());
     }
     let Some(d) = details else {
-        return body
-            .anchored(row_key, Side::Bottom, Align::Start, 4.0)
-            .raise();
+        return body;
     };
     let chips = facts(theme, d, state).into_iter().map(|fact| {
         let chip = Chip {
@@ -159,6 +163,4 @@ pub fn card(app: &AppState, theme: &Theme, item: &PrItem, row_key: String) -> El
     }
     let footer = footer(d, state, app.now());
     body.children(footer.map(|line| theme.text(line, TypeRole::Mono, p.text_faint)))
-        .anchored(row_key, Side::Bottom, Align::Start, 4.0)
-        .raise()
 }

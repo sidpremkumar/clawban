@@ -9,7 +9,7 @@ use clawban_domain::time::SystemClock;
 use tempfile::TempDir;
 
 use super::*;
-use crate::process::{ProcessRunner, StreamEnd, SystemRunner};
+use crate::process::{PATIENT, ProcessRunner, StreamEnd, SystemRunner};
 use crate::rex::testing::{NOW, TestClock};
 
 const AGENT: &str = "cb_11111111111111111111111111111111";
@@ -96,7 +96,7 @@ fn files_that_could_be_somebody_elses_say_nothing() {
     symlink(&outside, home.file(AGENT, link)).unwrap();
     let pipe = home.file(AGENT, pipe);
     let make = ["-c", "mkfifo -m 600 \"$0\"", pipe.to_str().unwrap()];
-    let made = SystemRunner::new().run(&Invocation::new(Tool::Zsh, make));
+    let made = SystemRunner::new().run(&Invocation::new(Tool::Zsh, make).timeout(PATIENT));
     assert!(made.unwrap().is_success());
     fs::write(home.file(AGENT, other), record(BLOCK, "completed", "")).unwrap();
     let padding = format!(

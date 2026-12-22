@@ -10,6 +10,7 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use ureq::tls::Certificate;
 
 use super::*;
+use crate::process::PATIENT;
 
 /// A certificate for `pictures.example`, its key, and the authority that signed it. Made anew for each run, so no key is
 /// kept anywhere.
@@ -36,7 +37,7 @@ static TLS: LazyLock<TestTls> = LazyLock::new(|| {
 
 const LIMITS: Limits = Limits {
     max_bytes: 64,
-    timeout: Duration::from_secs(5),
+    timeout: PATIENT,
     max_redirects: 0,
     content_type: "image/",
 };
