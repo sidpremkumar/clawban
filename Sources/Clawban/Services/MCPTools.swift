@@ -1580,6 +1580,13 @@ final class ToolRouter {
         )
     }
 
+    /// One line (an answer's summary or an error) that quotes prose: `line` gets a function that formats the quoted
+    /// parts the way `fencedResult` formats fields.
+    private static func fencedLine(_ line: (_ quote: (String) -> String) -> String) -> String {
+        let nonce = MCPFencing.randomNonce()
+        return MCPFencing.instruction(nonce: nonce) + "\n" + line { MCPFencing.wrapInline($0, nonce: nonce) }
+    }
+
     // MARK: Read tools
 
     private func listBoards() -> ToolResult {
@@ -3484,7 +3491,7 @@ final class ToolRouter {
         }
         try enforceBoardScope(b, caller: caller, tool: "clawban_inbox_resolve")
         guard item.isOpen else {
-            throw ToolError("\(item.id) is already resolved (\(item.resolution ?? "")).")
+            throw ToolError(Self.fencedLine { "\(item.id) is already resolved (\($0(item.resolution ?? "")))." })
         }
         // Distinguish minion via authenticated `caller.role` (never only `t3ThreadID`), so a Rex minion
         // can ONLY withdraw its own items and can NEVER approve as `by: .user` / `by: .mate` or `hold`.
@@ -5382,8 +5389,10 @@ final class ToolRouter {
         }
         guard !asked.isEmpty else {
             if let other = requests.first {
-                throw ToolError("The agent on \"\(card.title)\" waits on \(other.kind.headline.lowercased()) (\(other.title)), "
-                                + "not a question. Only the user can answer that, with the card's Answer button in Clawban. \(link)")
+                throw ToolError(Self.fencedLine { quote in
+                    "The agent on \"\(card.title)\" waits on \(other.kind.headline.lowercased()) (\(quote(other.title))), "
+                        + "not a question. Only the user can answer that, with the card's Answer button in Clawban. \(link)"
+                })
             }
             throw ToolError("The agent on \"\(card.title)\" isn't waiting on a question (it may have been answered already). \(link)")
         }
@@ -5405,8 +5414,10 @@ final class ToolRouter {
                 values = []
             }
             guard !values.isEmpty else {
-                throw ToolError("No answer for \(q.id) (\"\(q.text)\"). Ask the user every question of the request, then "
-                                + "send all their answers together.")
+                throw ToolError(Self.fencedLine { quote in
+                    "No answer for \(q.id) (\"\(quote(q.text))\"). Ask the user every question of the request, then "
+                        + "send all their answers together."
+                })
             }
             answers[q.id] = q.multiSelect ? values : values.joined(separator: ", ")
         }
@@ -5419,7 +5430,9 @@ final class ToolRouter {
             let a = answers[q.id].map { ($0 as? [String])?.joined(separator: ", ") ?? "\($0)" } ?? ""
             return "\(q.text) → \(a)"
         }.joined(separator: "; ")
-        return fencedResult("Sent the user's answer to the agent on \"\(card.title)\": \(summary). It carries on from here. \(link)",
+        return fencedResult(Self.fencedLine { quote in
+                                "Sent the user's answer to the agent on \"\(card.title)\": \(quote(summary)). It carries on from here. \(link)"
+                            },
                             ["card": card.id.uuidString, "request_id": request.requestID, "answers": answers])
     }
 
