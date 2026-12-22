@@ -37,8 +37,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Keep build/DerivedData between runs (incremental builds).
+          # Keep build/DerivedData-<base branch> between runs (incremental builds). One folder per base branch:
+          # PRs onto main and onto feat/rune-port alternate on this Mac, and sharing a folder left stale objects
+          # that failed to link.
           clean: false
+
+      # The single shared folder used before per-base folders; nothing builds into it any more.
+      - name: Remove the old shared build folder
+        run: rm -rf build/DerivedData
 
       - name: Install XcodeGen
         run: command -v xcodegen >/dev/null || brew install xcodegen
@@ -47,14 +53,30 @@ jobs:
         run: xcodegen generate
 
       # Signed ad hoc: test builds don't need the Apple Development identity.
+      # If the link fails on stale objects (undefined symbols), wipe this base branch's folder and build once more
+      # from clean. Any other failure (compile errors, failing tests) is not retried.
       - name: Build and test
+        env:
+          BASE_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: |
           mkdir -p build
+          key=$(printf '%s' "$BASE_BRANCH" | tr -c 'A-Za-z0-9._-' '-')
+          dd="build/DerivedData-${key:-unknown}"
+          echo "Building into $dd"
+          build() {
+            xcodebuild -project Clawban.xcodeproj -scheme Clawban test \
+              -derivedDataPath "$dd" \
+              CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
+              > build/test.log 2>&1
+          }
           status=0
-          xcodebuild -project Clawban.xcodeproj -scheme Clawban test \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
-            > build/test.log 2>&1 || status=$?
+          build || status=$?
+          if [ "$status" -ne 0 ] && grep -qE "Undefined symbols for architecture|linker command failed" build/test.log; then
+            echo "::warning::Link failed on stale objects in $dd: wiping it and rebuilding from clean (once)."
+            rm -rf "$dd"
+            status=0
+            build || status=$?
+          fi
           # The full log is huge; show what failed, then the summary.
           grep -E "error: -\[|: error:" build/test.log | head -n 60 || true
           tail -n 30 build/test.log
