@@ -108,11 +108,13 @@ fn header(
     let ink = if is_viewed { p.text_dim } else { p.text };
     let style = theme.t.font_weight(TypeRole::Mono, SEMIBOLD);
     let old = file.previous_path.as_ref().map(|old| {
-        theme
-            .text(format!("← {old}"), TypeRole::Mono, p.text_faint)
-            .truncate()
+        let faint = |text: &str| theme.text(text, TypeRole::Mono, p.text_faint);
+        row()
+            .gap(6.0)
             .shrink()
             .min_w(0.0)
+            .child(faint("←").shrink_by(0.0))
+            .child(faint(old).truncate_head().shrink().min_w(0.0))
     });
     let pressed = path.clone();
     let title = ring(theme, row())
@@ -137,7 +139,7 @@ fn header(
         .child(
             theme
                 .styled(path, style, ink)
-                .truncate()
+                .truncate_head()
                 .shrink()
                 .min_w(0.0),
         )
@@ -422,7 +424,7 @@ fn diff_row(theme: &Theme, path: &str, (at, line): (usize, &Row), is_marked: boo
         )
         .child(
             mono(text, ink_of_text)
-                .wrap()
+                .wrap_anywhere()
                 .grow(1.0)
                 .min_w(0.0)
                 .pr(12.0)
