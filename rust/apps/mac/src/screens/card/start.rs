@@ -1,7 +1,6 @@
 //! Starting an agent for a card that has none.
 //!
-//! Which model it uses, its project in T3 and a Linear ticket as its prompt need what the engine's lookups read, which
-//! aren't there yet.
+//! Picking its model, its project in T3 and a Linear ticket as its prompt comes with the panel's sheets.
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::workspace::RexWorkspace;
