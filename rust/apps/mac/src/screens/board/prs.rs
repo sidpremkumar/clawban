@@ -239,8 +239,8 @@ fn entry(theme: &Theme, shell: El, item: &PrItem, index: usize) -> El {
                 screen.picked = index;
             }
         })
-        .on_secondary_press(move |_: &mut AppState, at: PointerPress, tx: &mut Tx| {
-            menu::open(number, &menu_url, at, tx);
+        .on_secondary_press(move |app: &mut AppState, at: PointerPress, tx: &mut Tx| {
+            menu::open(app, number, &menu_url, at, tx);
         })
         .child(parts::state_mark(theme, state))
         .child(

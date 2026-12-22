@@ -163,10 +163,24 @@ fn line(theme: &Theme, key: &str, at: usize, choice: Choice) -> El {
         .child(theme.text(choice.label, TypeRole::Body, p.text).truncate())
 }
 
-fn toggle(
+pub fn toggle(
     theme: &Theme,
     key: &str,
     label: String,
+    is_on: bool,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let words = theme.text(label.clone(), TypeRole::Body, theme.p.text);
+    checkbox(theme, key, (label, words), is_on, on_press)
+        .self_start()
+        .max_w_full()
+}
+
+/// A box to check: what it is called, and the words beside it.
+pub fn checkbox(
+    theme: &Theme,
+    key: &str,
+    (label, words): (String, El),
     is_on: bool,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
@@ -179,17 +193,15 @@ fn toggle(
     ring(theme, row())
         .key(key)
         .role("checkbox")
-        .label(label.clone())
+        .label(label)
         .checked(is_on)
         .focusable(true)
         .on_press(on_press)
-        .self_start()
-        .max_w_full()
         .center_y()
         .gap(6.0)
         .radius(radius::SM)
         .child(icon)
-        .child(theme.text(label, TypeRole::Body, p.text).truncate())
+        .child(words.truncate())
 }
 
 fn labelled(theme: &Theme, label: &str, controls: Vec<El>) -> El {

@@ -5,10 +5,12 @@ use clawban_domain::pr::list::{PrFilter, PrItem};
 use clawban_domain::pr::status::ShownState;
 use clawban_domain::pr::{PrChecks, PrDetails, PrMergeable, PrReview, PrState, PullRequestRef};
 use clawban_domain::time::{Clock, Span, Timestamp};
+use clawban_engine::outbound::Act;
 use clawban_engine::ports::Openable;
 use clawban_integrations::github::Client;
 use clawban_integrations::process::{FakeRunner, Invocation, Output, ProcessError, Tool};
 use clawban_kit::theme::Theme;
+use clawban_kit::ui::DryRunNotice;
 use clawban_store::settings::PrTarget;
 use rune::Key;
 
@@ -20,7 +22,9 @@ use super::rows::row_key;
 use super::scenes::Fixed;
 use super::state::{LIST, STEP};
 use super::{clock, hover, review};
+use crate::screens::bridge::outside;
 use crate::screens::bridge::tests::{NONE, focus, has, settle, tab_reaches_everything, type_text};
+use crate::screens::card::hands::live_rig;
 use crate::shell::command::{Command, PrSite};
 use crate::shell::route::Route;
 use crate::testing::Rig;
@@ -65,7 +69,10 @@ fn open_with(source: impl Pulls + 'static) -> Rig {
 }
 
 fn open() -> Rig {
-    let mut rig = Rig::new();
+    open_in(Rig::new())
+}
+
+fn open_in(mut rig: Rig) -> Rig {
     rig.run(Command::PullRequests);
     settle(&mut rig);
     rig
@@ -515,4 +522,86 @@ fn all_of_it_is_reached_and_named() {
         &rig,
         "Pull request #36, Save a search and run it again, Open, Checks failing"
     ));
+}
+
+/// The entries of the Labels submenu: the words, whether it has a check, and whether it can be picked.
+fn labels_of(rig: &Rig, url: &str) -> Vec<(String, bool, bool)> {
+    let menu = rig.app().labels_menu(url).unwrap();
+    let entries = menu.entries().iter().filter_map(|entry| match entry {
+        rune::PopupEntry::Item(item) => Some((
+            item.title().to_owned(),
+            item.is_checked(),
+            item.is_enabled(),
+        )),
+        _ => None,
+    });
+    entries.collect()
+}
+
+#[test]
+fn the_menu_has_the_repos_labels_with_a_check_on_its_own() {
+    let mut rig = open();
+    assert_eq!(
+        labels_of(&rig, &url(42)),
+        [("Loading labels…".to_owned(), false, false)]
+    );
+    rig.update(|app, tx| app.point_at_pull(&url(42), true, tx));
+    let labels = labels_of(&rig, &url(42));
+    assert!(labels.len() > 1, "{labels:?}");
+    assert!(labels.iter().all(|(_, _, can)| *can));
+    for (name, is_on, _) in &labels {
+        assert_eq!(*is_on, name == "enhancement", "{name}");
+    }
+    assert!(rig.app().labels_menu("https://example.com/12").is_none());
+}
+
+/// A label that isn't on #42.
+fn other_label(rig: &Rig) -> String {
+    let labels = labels_of(rig, &url(42)).into_iter();
+    labels
+        .filter(|(_, is_on, _)| !is_on)
+        .map(|(name, ..)| name)
+        .next()
+        .unwrap()
+}
+
+#[test]
+fn picking_a_label_is_a_dry_run_without_leave() {
+    let mut rig = open_in(outside::rig());
+    rig.update(|app, tx| app.point_at_pull(&url(42), true, tx));
+    let name = other_label(&rig);
+    let before = labels_of(&rig, &url(42));
+    rig.update(|app, tx| app.toggle_pull_label(&url(42), &name, tx));
+    assert!(has(&rig, DryRunNotice::TITLE));
+    let wanted = Act::AddLabels {
+        pull: url(42),
+        labels: vec![name],
+    };
+    let held = outside::withheld(&rig).into_iter();
+    let held: Vec<Act> = held
+        .filter(|act| matches!(act, Act::AddLabels { .. }))
+        .collect();
+    assert_eq!(held, [wanted]);
+    assert_eq!(labels_of(&rig, &url(42)), before, "nothing changed");
+}
+
+#[test]
+fn with_leave_a_label_goes_on_and_off_once_each() {
+    let (rig, written) = live_rig();
+    let mut rig = open_in(rig);
+    rig.update(|app, tx| app.point_at_pull(&url(42), true, tx));
+    let name = other_label(&rig);
+    let is_on = |rig: &Rig| {
+        labels_of(rig, &url(42))
+            .iter()
+            .any(|(n, on, _)| *n == name && *on)
+    };
+    for adds in [true, false] {
+        rig.update(|app, tx| app.toggle_pull_label(&url(42), &name, tx));
+        settle(&mut rig);
+        assert_eq!(is_on(&rig), adds);
+        let sent = std::mem::take(&mut *written.labels.lock().unwrap());
+        assert_eq!(sent, [(url(42), adds, vec![name.clone()])]);
+    }
+    assert!(!has(&rig, DryRunNotice::TITLE));
 }

@@ -243,8 +243,8 @@ fn entry(
         .py(4.0)
         .radius(radius::MD)
         .hover_delays(HOVER.0, HOVER.1)
-        .on_hover_change(move |app: &mut AppState, is_on: bool, _: &mut Tx| {
-            app.point_at_pull(&rested, is_on);
+        .on_hover_change(move |app: &mut AppState, is_on: bool, tx: &mut Tx| {
+            app.point_at_pull(&rested, is_on, tx);
         })
         .on_press(move |app: &mut AppState, tx: &mut Tx| {
             app.prs_mut().at = index;
@@ -252,7 +252,7 @@ fn entry(
         })
         .on_secondary_press(move |app: &mut AppState, at, tx: &mut Tx| {
             app.prs_mut().at = index;
-            menu::open(number, &menu_url, at, tx);
+            menu::open(app, number, &menu_url, at, tx);
         })
         .child(state_mark(theme, state))
         .child(

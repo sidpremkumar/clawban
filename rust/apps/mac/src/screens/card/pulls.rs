@@ -440,8 +440,8 @@ fn entry(theme: &Theme, item: &PrItem, is_wide: bool, has_repos: bool) -> El {
         .on_press(move |app: &mut AppState, tx: &mut Tx| {
             app.open_pull_request_by_settings(&opens, tx);
         })
-        .on_secondary_press(move |_: &mut AppState, at: PointerPress, tx: &mut Tx| {
-            menu::open(number, &about, at, tx);
+        .on_secondary_press(move |app: &mut AppState, at: PointerPress, tx: &mut Tx| {
+            menu::open(app, number, &about, at, tx);
         })
         .child(content);
     let copy = Button::icon(&icons::LINK, "Copy PR link")
