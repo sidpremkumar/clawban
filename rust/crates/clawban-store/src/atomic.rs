@@ -188,6 +188,20 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_before_the_rename_leaves_the_old_file_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        write(&path, b"old").unwrap();
+        let panicked = std::panic::catch_unwind(|| {
+            let _staged = stage(&path, b"new").unwrap();
+            panic!("halfway");
+        });
+        assert!(panicked.is_err());
+        assert_eq!(read(&path).unwrap().unwrap(), b"old");
+        assert_eq!(names(dir.path()), ["workspace.json"]);
+    }
+
+    #[test]
     fn files_are_private_and_links_are_not_followed() {
         let dir = tempfile::tempdir().unwrap();
         let outside = dir.path().join("outside");

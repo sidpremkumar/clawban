@@ -24,6 +24,8 @@ pub enum Tool {
     Agy,
     Lsof,
     Du,
+    /// Gives out an app's preferences.
+    Defaults,
     /// For the user's own review commands, which are shell text.
     Zsh,
 }
@@ -54,6 +56,7 @@ impl Tool {
             Self::Agy => "agy",
             Self::Lsof => "lsof",
             Self::Du => "du",
+            Self::Defaults => "defaults",
             Self::Zsh => "zsh",
         }
     }
@@ -65,6 +68,7 @@ impl Tool {
             Self::Gh => vec!["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"],
             Self::Lsof => vec!["/usr/sbin", "/usr/bin"],
             Self::Du => vec!["/usr/bin", "/bin"],
+            Self::Defaults => vec!["/usr/bin"],
             Self::Zsh => vec!["/bin"],
             Self::T3 => vec!["~/.t3/bin"],
             Self::Rex => [USER_INSTALLED, &[REX_IN_APP]].concat(),

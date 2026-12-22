@@ -100,6 +100,89 @@ final class ScopedMCPAuthAndRestartTests: XCTestCase {
         }
     }
 
+    func testCardTokenThatNamesNoCardOwnsNoCard() async throws {
+        let (store, router, b1, _, c1, _) = try makeFixture()
+        let ctx = ToolContext(authenticatedCaller: AuthenticatedCaller(
+            role: .card, boardID: b1.id, cardID: nil, agentID: "cb_44444444444444444444444444444444", blockID: nil))
+
+        for (tool, args) in [
+            ("clawban_update_card", ["card": c1.id.uuidString, "title": "Renamed"]),
+            ("clawban_open", ["card": c1.id.uuidString]),
+        ] {
+            let res = await router.call(name: tool, arguments: args, context: ctx)
+            XCTAssertTrue(res.isError, tool)
+            XCTAssertEqual(res.text, "Access denied: a card agent can only access its own card.", tool)
+        }
+        XCTAssertEqual(store.card(c1.id)?.title, c1.title)
+
+        // Its board is still its own.
+        let board = await router.call(name: "clawban_get_board", arguments: ["board": b1.id.uuidString], context: ctx)
+        XCTAssertFalse(board.isError, board.text)
+    }
+
+    func testScopedCallerThatNamesNoBoardOwnsNoBoard() throws {
+        let (_, router, b1, _, c1, _) = try makeFixture()
+        for role in [MCPCallerRole.card, .mate, .minion] {
+            var caller = ResolvedCaller(role: role, boardID: nil, cardID: c1.id, agentID: nil, blockID: nil,
+                                        enforcesStrictAllowlist: true)
+            XCTAssertThrowsError(try router.enforceBoardScope(b1, caller: caller, tool: "clawban_get_board"), role.rawValue)
+            XCTAssertThrowsError(try router.enforceCardScope(c1, caller: caller, tool: "clawban_update_card"), role.rawValue)
+
+            caller.boardID = b1.id
+            XCTAssertNoThrow(try router.enforceBoardScope(b1, caller: caller, tool: "clawban_get_board"), role.rawValue)
+            XCTAssertNoThrow(try router.enforceCardScope(c1, caller: caller, tool: "clawban_update_card"), role.rawValue)
+        }
+        // Callers that aren't scoped (the user's own chats) name no board and still reach every board.
+        let open = router.resolveCaller(ToolContext())
+        XCTAssertNil(open.boardID)
+        XCTAssertNoThrow(try router.enforceBoardScope(b1, caller: open, tool: "clawban_get_board"))
+        XCTAssertNoThrow(try router.enforceCardScope(c1, caller: open, tool: "clawban_update_card"))
+    }
+
+    func testCardTokensAreOnlyIssuedForACard() throws {
+        let tokens = ScopedTokenStore(directory: tempDir.appendingPathComponent("card-tokens", isDirectory: true))
+        let agentID = "cb_55555555555555555555555555555555"
+        XCTAssertThrowsError(try tokens.issuePendingToken(role: .card, boardID: UUID(), agentID: agentID)) { error in
+            guard case ScopedTokenStore.StoreError.missingCard = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertTrue(tokens.allRecords.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tokens.tokenFileURL(for: agentID).path))
+
+        // Captains and minions work on a board, not a card.
+        _ = try tokens.issuePendingToken(role: .mate, boardID: UUID(), agentID: agentID)
+        XCTAssertEqual(tokens.allRecords.map(\.role), [.mate])
+    }
+
+    func testRexCardAgentWithNoCardIsRefusedBeforeAnythingIsCreated() async throws {
+        final class Flag: @unchecked Sendable { var made = false }
+        let worktree = Flag(), rexRan = Flag()
+        let tokens = ScopedTokenStore(directory: tempDir.appendingPathComponent("rex-tokens", isDirectory: true))
+        let runtime = RexRuntime(
+            rexClient: RexClient(runner: { _, _, _, _, _, _ in
+                rexRan.made = true
+                return ProcessOutput(status: 0, stdout: "{}", stderr: "")
+            }, rexBinaryResolver: { "/usr/local/bin/rex" }),
+            tokenStore: tokens,
+            auditLog: RexAuditLog(logURL: tempDir.appendingPathComponent("no-card.log")),
+            promptsDirectory: tempDir.appendingPathComponent("no-card-prompts"),
+            cliBinaryResolver: { _ in "/opt/homebrew/bin/claude" },
+            worktreeCreator: { _, branch, _, _, _ in
+                worktree.made = true
+                return WorktreeManager.CreatedWorktree(path: "/tmp/none", branch: branch, kind: .clove)
+            }
+        )
+        let request = AgentStartRequest(
+            cardID: nil, boardID: UUID(), boardName: "B", title: "T", prompt: "Hello", baseBranch: "main", branch: "feat/x",
+            useWorktree: true, rexWorkspace: RexWorkspaceLink(repoPath: "/tmp/alpha", repoTitle: "alpha"))
+        do {
+            _ = try await runtime.start(request)
+            XCTFail("Expected missingCard")
+        } catch RexRuntime.RuntimeError.missingCard {}
+        XCTAssertFalse(worktree.made)
+        XCTAssertFalse(rexRan.made)
+        XCTAssertTrue(tokens.allRecords.isEmpty)
+    }
+
     func testMinionPrivilegeBoundariesAndCrossBoardInboxDeny() async throws {
         let (store, router, b1, b2, _, _) = try makeFixture()
         let itemB1 = InboxItem(kind: .decision, summary: "Pick DB", detail: "SQLite or Postgres?")

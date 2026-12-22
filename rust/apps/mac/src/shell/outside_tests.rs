@@ -28,6 +28,7 @@ use super::command::{Command, PrSite};
 use super::open;
 use super::paste::{Pasted, action};
 use super::state::AppState;
+use crate::screens::bridge::outside::rig_and_notifier;
 use crate::testing::Rig;
 
 const PR: &str = "https://github.com/acme/widgets/pull/42";
@@ -376,6 +377,7 @@ fn its_chat_opens_instead_when_the_user_wants_clawban() {
     assert_eq!(paste(url, &cards), Some(Pasted::Chat(cards[0].id)));
     assert_eq!(paste(url, &[]), Some(Pasted::Search(url.to_owned())));
 
+    assert_eq!(SessionTarget::default(), SessionTarget::Clawban);
     let gone = CardAgent::new("t3-9", AgentStatus::Missing, T0);
     let gone = [card(3, gone, &[5])];
     let url = "https://github.com/acme/web-app/pull/5";
@@ -547,4 +549,22 @@ fn an_agents_thread_opens_only_at_a_web_address() {
     let said = open::agent(&agent, &RuntimeRegistry::default(), &opener);
     assert_eq!(said.as_deref(), Some(open::NOT_WEB));
     assert_eq!(opener.opened(), []);
+}
+
+#[test]
+fn the_icon_says_what_the_bridge_lists_as_soon_as_it_changes() {
+    let (mut rig, notifier) = rig_and_notifier();
+    let listed = |rig: &Rig| rig.app().view().unwrap().bridge(rig.app().seen()).len();
+    let shows = |rig: &mut Rig, on: bool| {
+        let mut app = rig.app().settings().app.clone();
+        app.dock_badge = on;
+        rig.update(move |state, tx| {
+            state.apply(SettingsCommand::App(Box::new(app)), tx);
+        });
+    };
+    shows(&mut rig, false);
+    assert_eq!(notifier.badge(), 0);
+    shows(&mut rig, true);
+    assert!(listed(&rig) > 0);
+    assert_eq!(notifier.badge(), listed(&rig));
 }

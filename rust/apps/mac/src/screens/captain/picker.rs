@@ -84,17 +84,16 @@ impl ThreadPicker {
             Found::Panes(panes) => {
                 let view = app.view();
                 let work = view.as_ref().map(|view| view.workspace());
-                let boards = work.iter().flat_map(|work| work.boards.iter());
-                let boards: Vec<_> = boards.cloned().collect();
-                let cards = work.iter().flat_map(|work| work.cards.iter());
-                let cards: Vec<_> = cards.cloned().collect();
+                let board_of = |pane: &Pane| {
+                    let work = work?;
+                    board_with(&pane.session, &pane.block, &work.boards, &work.cards)
+                };
                 let line = |pane: &Pane| Line {
                     title: pane.title().to_owned(),
                     detail: format!("{} · {}", pane.session_label, pane.cli.display_name()),
                     badge: pane.block.to_string(),
                     is_active: false,
-                    taken: board_with(&pane.session, &pane.block, &boards, &cards)
-                        .map(|board| board.name.clone()),
+                    taken: board_of(pane).map(|board| board.name.clone()),
                 };
                 panes.iter().map(line).collect()
             }

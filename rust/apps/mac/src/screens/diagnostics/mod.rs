@@ -9,6 +9,8 @@ mod watchdog;
 use std::sync::Arc;
 
 use clawban_domain::time::Timestamp;
+use clawban_engine::engine::Engine;
+use clawban_engine::services::Care;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::{Button, EmptyState, ErrorState, LoadingState, icons, rule};
@@ -79,11 +81,31 @@ pub fn watch(app: &mut AppState) {
         Err(_) => "clawban".to_owned(),
     };
     let clock = Arc::clone(&app.place.clock);
+    // Without boards there is no engine yet, only its folder.
+    let care = app.engine().map_or_else(
+        || Arc::new(Care::new(&app.place.root, clock.clone(), Arc::default())),
+        Engine::care,
+    );
     let log = logs::hangs_in(&app.place.root);
     let main = Arc::new(Thread::this());
-    match Watchdog::start(main, Pace::default(), clock, build, log) {
+    match Watchdog::start(main, Pace::default(), clock, build, log, &care) {
         Ok(dog) => app.screens.insert(dog),
         Err(why) => eprintln!("can't watch for hangs: {why}"),
+    }
+}
+
+/// The boards are open: whoever watches already is told to the engine they are on.
+pub fn boards_opened(app: &mut AppState) {
+    if app.screens.get::<Watchdog>().is_some() {
+        watch(app);
+        show(app, app.is_visible);
+    }
+}
+
+/// Whether the window can be seen, which is when the main thread is watched.
+pub fn show(app: &AppState, is_visible: bool) {
+    if let Some(dog) = app.screens.get::<Watchdog>() {
+        dog.show(is_visible);
     }
 }
 
@@ -239,7 +261,7 @@ fn report(theme: &Theme, index: usize, entry: &Entry, is_open: bool, now: Timest
         .children(stack)
 }
 
-fn show(app: &mut AppState, hangs: Option<Result<Vec<Entry>, String>>, open: Option<usize>) {
+fn pose(app: &mut AppState, hangs: Option<Result<Vec<Entry>, String>>, open: Option<usize>) {
     app.over = Over::Diagnostics;
     // Reading, so that the page doesn't read the demo's own log in its place.
     app.screens.insert(Page {
@@ -275,16 +297,16 @@ fn sample(now: Timestamp) -> Vec<Entry> {
 
 const SCENES: &[super::Scene] = &[
     ("diagnostics/no-hangs", |app| {
-        show(app, Some(Ok(Vec::new())), None)
+        pose(app, Some(Ok(Vec::new())), None)
     }),
     ("diagnostics/hangs", |app| {
         let found = sample(app.now());
-        show(app, Some(Ok(found)), Some(1));
+        pose(app, Some(Ok(found)), Some(1));
     }),
-    ("diagnostics/reading", |app| show(app, None, None)),
+    ("diagnostics/reading", |app| pose(app, None, None)),
     ("diagnostics/unreadable", |app| {
         let why = "logs/hangs.log isn't a file Clawban can use".to_owned();
-        show(app, Some(Err(why)), None);
+        pose(app, Some(Err(why)), None);
     }),
 ];
 

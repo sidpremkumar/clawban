@@ -34,12 +34,15 @@ pub struct Env {
 pub enum Build {
     /// It never touches the shipped app's folder or port, whatever the environment says.
     Dev,
+    /// The shipped app's own.
+    Release,
 }
 
 impl Build {
     const fn folder(self) -> &'static str {
         match self {
             Self::Dev => "Clawban-RuneDev",
+            Self::Release => "Clawban",
         }
     }
 }
@@ -86,6 +89,8 @@ pub enum App {
 pub struct Finder {
     build: Build,
     file: PathBuf,
+    /// The file is where this build's app has it, not one the environment names.
+    is_own: bool,
     token_file: Option<PathBuf>,
 }
 
@@ -141,8 +146,9 @@ fn read_token(path: &Path) -> Option<String> {
 impl Finder {
     pub fn new(build: Build, env: &Env) -> Result<Self, ConfigError> {
         let in_root = |root: PathBuf| root.join("mcp.json");
-        let file = given(env.config.as_ref())
-            .or_else(|| given(env.root.as_ref()).map(in_root))
+        let named = given(env.config.as_ref()).or_else(|| given(env.root.as_ref()).map(in_root));
+        let is_own = named.is_none();
+        let file = named
             .or_else(|| {
                 let support = env.home.as_ref()?.join("Library/Application Support");
                 Some(in_root(support.join(build.folder())))
@@ -151,6 +157,7 @@ impl Finder {
         Ok(Self {
             build,
             file,
+            is_own,
             token_file: env.token_file.clone(),
         })
     }
@@ -203,19 +210,30 @@ impl Finder {
         Ok(match address {
             Some((port, token)) => App::At(Address { port, token }),
             None => App::Gone {
-                may_launch: said.profile.as_deref() == Some("release"),
+                may_launch: self.is_installed_apps(said.profile.as_deref()),
             },
         })
     }
 
+    /// Whether the file is the installed app's. The Swift app takes its own away when it quits, so for the bridge that
+    /// belongs to the installed app no file says the same.
+    fn is_installed_apps(&self, profile: Option<&str>) -> bool {
+        match profile {
+            Some(profile) => profile == "release",
+            None => self.build == Build::Release && self.is_own,
+        }
+    }
+
     /// Whether the app that isn't answering may be launched.
     pub fn may_launch(&self) -> bool {
-        #[derive(Deserialize)]
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
         struct File {
-            profile: String,
+            profile: Option<String>,
         }
         let bytes = std::fs::read(&self.file).unwrap_or_default();
-        serde_json::from_slice::<File>(&bytes).is_ok_and(|f| f.profile == "release")
+        let said: File = serde_json::from_slice(&bytes).unwrap_or_default();
+        self.is_installed_apps(said.profile.as_deref())
     }
 }
 
@@ -304,6 +322,34 @@ mod tests {
         }
         let found = place(r#"{"port":47821,"token":"sample"}"#).find();
         assert!(matches!(found, Err(ConfigError::Shipped(_))), "{found:?}");
+    }
+
+    #[test]
+    fn the_installed_apps_own_bridge_reads_its_file_and_may_launch_it() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("Library/Application Support/Clawban");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut env = Env {
+            home: Some(home.path().to_owned()),
+            ..Env::default()
+        };
+        let finder = Finder::new(Build::Release, &env).unwrap();
+        assert_eq!(finder.file(), folder.join("mcp.json"));
+        // The Swift app takes the file away as it quits.
+        assert_eq!(finder.find(), Ok(App::Gone { may_launch: true }));
+        assert!(finder.may_launch());
+        // As the Swift app writes it, which knows no profile.
+        let swifts =
+            r#"{"port":47821,"token":"sample","pid":1,"bundleID":"com.sidpremkumar.clawban"}"#;
+        std::fs::write(finder.file(), swifts).unwrap();
+        assert_eq!(finder.find(), Ok(at(47821, "sample")));
+        assert!(finder.may_launch());
+
+        // Told to look elsewhere, it launches nothing.
+        env.root = Some(home.path().join("other"));
+        let finder = Finder::new(Build::Release, &env).unwrap();
+        assert_eq!(finder.find(), Ok(App::Gone { may_launch: false }));
+        assert!(!finder.may_launch());
     }
 
     #[test]

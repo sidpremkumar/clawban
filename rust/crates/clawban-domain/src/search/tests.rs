@@ -367,6 +367,21 @@ fn mentions_list_home_cards_first() {
 }
 
 #[test]
+fn mentions_are_the_cards_and_boards_that_were_given_and_no_copies() {
+    let (home, away) = (project_board("Home"), project_board("Export"));
+    let id = home.id;
+    let cards = [card_in(&home, ColumnRole::Todo, "Fix export")];
+    let boards = [home, away];
+    let hits = mentions::cards(&cards, &boards, "export", Some(id), |_| None, 10);
+    assert!(std::ptr::eq(hits[0].card, &raw const cards[0]));
+    let hits = mentions::boards(&boards, "export", Some(id), 5);
+    let mentions::BoardMatch::Board(found) = hits[0] else {
+        panic!("a board is found");
+    };
+    assert!(std::ptr::eq(found, &raw const boards[1]));
+}
+
+#[test]
 fn mentions_find_other_boards_and_canvases() {
     let mut payments = project_board("Payments");
     let canvas =
@@ -467,7 +482,7 @@ fn settings_are_found_by_words_and_by_claudes_answer() {
 
 #[test]
 fn a_search_wants_every_word_and_puts_titles_first() {
-    use SettingsSection::{Appearance, Grafana, Linear, Missions, Reviews};
+    use SettingsSection::{Appearance, Grafana, Linear, Missions, Notifications, Reviews};
     let first = |words: &str| SettingsSection::search(words).first().copied();
     assert_eq!(first("grafana"), Some(Grafana));
     assert_eq!(first("theme"), Some(Appearance));
@@ -475,6 +490,8 @@ fn a_search_wants_every_word_and_puts_titles_first() {
     assert_eq!(first("api key"), Some(Linear));
     assert_eq!(first("stages in parallel"), Some(Missions));
     assert_eq!(first("squash"), Some(Reviews));
+    assert_eq!(first("dock badge"), Some(Notifications));
+    assert!(SettingsSection::search("bridge dock").contains(&Notifications));
     assert_eq!(first("zeppelin"), None);
     assert_eq!(first("theme zeppelin"), None);
     for section in SettingsSection::ALL {

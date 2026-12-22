@@ -172,16 +172,17 @@ pub struct CardMatch<'c> {
 /// Cards that match by Linear identifier, title, pull request or branch. Those on `home` come first, and an empty query
 /// lists only them. Among equals the card further left on its board wins, so To Do rises and Done sinks.
 pub fn cards<'c, 'd>(
-    all: &'c [Card],
-    boards: &'c [Board],
+    all: impl IntoIterator<Item = &'c Card>,
+    boards: impl IntoIterator<Item = &'c Board, IntoIter: Clone>,
     query: &str,
     home: Option<BoardId>,
     details: impl Fn(&str) -> Option<&'d PrDetails>,
     limit: usize,
 ) -> Vec<CardMatch<'c>> {
     let query = Words::new(query);
+    let boards = boards.into_iter();
     let mut scored = Vec::new();
-    for card in all.iter().filter(|c| !c.pending_archive) {
+    for card in all.into_iter().filter(|c| !c.pending_archive) {
         let is_away = home != Some(card.board_id);
         let hit = if query.whole.is_empty() {
             (!is_away).then_some((0, None))
@@ -189,7 +190,7 @@ pub fn cards<'c, 'd>(
             rank(card, &query, &details)
         };
         let Some((score, detail)) = hit else { continue };
-        let board = boards.iter().find(|b| b.id == card.board_id);
+        let board = boards.clone().find(|b| b.id == card.board_id);
         let column = board.and_then(|b| {
             b.columns
                 .iter()
@@ -311,7 +312,7 @@ impl BoardMatch<'_> {
 /// Boards other than `excluding` and their canvases, boards first, up to `limit` of each. An empty query lists nothing,
 /// so these don't crowd out cards and missions.
 pub fn boards<'b>(
-    all: &'b [Board],
+    all: impl IntoIterator<Item = &'b Board, IntoIter: Clone>,
     query: &str,
     excluding: Option<BoardId>,
     limit: usize,
@@ -320,11 +321,12 @@ pub fn boards<'b>(
     if query.whole.is_empty() {
         return Vec::new();
     }
-    let others = || all.iter().filter(|b| Some(b.id) != excluding);
-    let boards = others()
+    let others = all.into_iter().filter(|b| Some(b.id) != excluding);
+    let boards = others
+        .clone()
         .filter_map(|b| Some((query.rank(&b.name)?, BoardMatch::Board(b))))
         .collect();
-    let canvases = others().flat_map(|b| b.canvases.iter().map(move |c| (c, b)));
+    let canvases = others.flat_map(|b| b.canvases.iter().map(move |c| (c, b)));
     let canvases = canvases
         .filter_map(|(c, b)| Some((query.rank(&c.title)?, BoardMatch::Canvas(c, b))))
         .collect();

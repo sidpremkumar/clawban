@@ -143,6 +143,18 @@ fn no_watching_nudge_right_after_the_user_answered_elsewhere() {
     assert!(!i.should_present(T0));
 }
 
+// AnsweredElsewhereTests
+#[test]
+fn a_notification_waits_a_while_after_the_user_spoke_elsewhere() {
+    let mut i = left_for_user("Pick a DB");
+    i.notified_at = None;
+    assert!(i.should_notify(T0, true));
+    i.user_spoke_at = Some(after(-60));
+    assert!(!i.should_notify(T0, true), "their answer gets its chance");
+    let later = after(-60) + NOTIFY_ANYWAY_AFTER;
+    assert!(i.should_notify(later, true), "not for ever");
+}
+
 #[test]
 fn v4_entries() {
     const { assert!(CURRENT_VERSION >= 8) };

@@ -337,12 +337,23 @@ impl AppState {
         let has_moved = screen.canvas_mut().state.poll(now);
         screen.canvas_mut().state.arm(tx);
         let has_landed = header_drag::poll(&mut screen.header, now, tx);
-        let is_minute = screen.next_minute.is_some_and(|due| now >= due);
-        if is_minute {
+        has_moved | has_landed | self.poll_minute(now, tx)
+    }
+
+    /// A minute that ends while nobody can see the window waits until somebody can.
+    fn poll_minute(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let due = self.board_screen_mut().and_then(|s| s.next_minute);
+        let is_due = self.is_visible && due.is_some_and(|due| now >= due);
+        if is_due {
             self.read_monitor();
             self.arm_minute(tx);
         }
-        has_moved || has_landed || is_minute
+        is_due
+    }
+
+    /// The window can be seen again: the minute that ended meanwhile is made up for.
+    pub fn board_shown(&mut self, tx: &mut Tx) {
+        self.poll_minute(tx.clock(), tx);
     }
 }
 

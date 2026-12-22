@@ -16,6 +16,7 @@ use clawban_domain::pr::watch::PrWatchSnapshot;
 use clawban_domain::time::Timestamp;
 use clawban_integrations::t3::db::failures::suggested_fix;
 
+use super::watches::key as watch_key;
 use super::{Tools, on_board, watches};
 use crate::command::{InboxCommand, InboxMark};
 use crate::monitor::Progress;
@@ -98,6 +99,47 @@ impl Herald {
 
     pub(crate) fn forget(&self, card: CardId) {
         self.desk().agents.forget(card);
+    }
+
+    /// Lets go of what is known of cards, threads and pull requests that are gone.
+    pub(crate) fn tidy(&self) {
+        // What is known now, and only then the boards: what is learned meanwhile may be of something newer than they are.
+        let (cards, threads, pulls, watched) = {
+            let desk = self.desk();
+            let cards: HashSet<_> = desk.agents.cards().collect();
+            let threads = desk.answered_at.keys().chain(desk.said.keys());
+            let threads: HashSet<_> = threads.cloned().collect();
+            let pulls = desk.ready_since.keys().chain(desk.changed_at.keys());
+            let pulls = pulls.map(String::as_str).chain(desk.ready.told());
+            let pulls: HashSet<_> = pulls.map(str::to_owned).collect();
+            let watched: Vec<_> = desk.watched.keys().cloned().collect();
+            (cards, threads, pulls, watched)
+        };
+        let view = self.tools.engine.view();
+        let boards = view.workspace().boards.iter();
+        let watches: HashSet<_> = boards.flat_map(|b| &b.watched_prs).map(watch_key).collect();
+        let watched_urls: HashSet<_> = watches.iter().map(|(_, url)| url.as_str()).collect();
+
+        let mut desk = self.desk();
+        for card in cards.into_iter().filter(|id| view.card(*id).is_none()) {
+            desk.agents.forget(card);
+        }
+        for thread in threads {
+            if view.card_with_thread(&thread).is_none() {
+                desk.answered_at.remove(&thread);
+                desk.said.remove(&thread);
+            }
+        }
+        for url in pulls {
+            if view.cards_with_pr(&url).next().is_none() && !watched_urls.contains(url.as_str()) {
+                desk.ready_since.remove(&url);
+                desk.changed_at.remove(&url);
+                desk.ready.forget(&url);
+            }
+        }
+        for key in watched.iter().filter(|key| !watches.contains(*key)) {
+            desk.watched.remove(key);
+        }
     }
 
     /// The failure of a run, in the runtime's words and with what to do about it.

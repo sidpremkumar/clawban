@@ -109,6 +109,29 @@ impl Upkeep {
         self.mark_titles();
         self.update_instructions();
         self.recover_connections();
+        self.tidy();
+    }
+
+    /// Lets go of what was tried with threads that coordinate no open board any more.
+    fn tidy(&self) {
+        let mut desk = self.desk();
+        let Desk {
+            titles,
+            updates,
+            restarts,
+            ..
+        } = &mut *desk;
+        let tried = [titles, updates, restarts];
+        if tried.iter().all(|attempts| attempts.is_empty()) {
+            return;
+        }
+        // Only this round adds any, so none is of a newer board than these.
+        let view = self.tools.engine.view();
+        let at_work = open_boards(&view).flat_map(|board| in_t3(&view, board.id));
+        let at_work: HashSet<_> = at_work.map(|thread| &thread.thread_id).collect();
+        for attempts in tried {
+            attempts.retain(|thread, _| at_work.contains(thread));
+        }
     }
 
     /// Gives a captain's thread its mark, when it was adopted or T3 renamed it. It keeps its name.

@@ -31,6 +31,9 @@ const NEW: &[&str] = &[
     "The board has no column to put the cards in.",
     "That card isn't a stage of \"",
     "\" that can start now.",
+    // Asking for the closing checks again before the last request got through.
+    "The closing checks of \"",
+    "\" are being asked for already.",
 ];
 
 /// The sources our words are in.

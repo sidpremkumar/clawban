@@ -695,6 +695,8 @@ pub enum CheckError {
         phase.label()
     )]
     NotInChecks { title: String, phase: MissionPhase },
+    #[error("The closing checks of \"{0}\" are being asked for already.")]
+    AskedAlready(String),
     #[error("`check` must be performance or bugs.")]
     UnknownCheck,
     #[error("`result` must be pass or fail.")]

@@ -23,6 +23,7 @@ use rune::Tx;
 use crate::screens::bridge::act::Sent;
 use crate::screens::prs::github::Trouble;
 use crate::shell::route::Route;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 /// What the monitor last said about the board on show.
@@ -36,8 +37,6 @@ pub struct Agents {
     pressed: Vec<CardId>,
     /// Why settling a card's agent failed.
     pub settle_error: Option<(CardId, String)>,
-    /// The card whose agent is being settled.
-    pub settling: Option<CardId>,
     /// The card whose agent and pull requests are being read.
     pub reading: Option<CardId>,
     /// What triage was last told the user looks at.
@@ -127,6 +126,8 @@ impl AppState {
     }
 
     pub fn start_agent(&mut self, id: CardId, options: StartOptions, tx: &mut Tx) {
+        // The agent is told what the card says.
+        self.save_card_text(tx);
         let title = self
             .view()
             .and_then(|view| Some(view.card(id)?.title.clone()));
@@ -149,33 +150,37 @@ impl AppState {
         self.board_changed(tx);
     }
 
+    /// Whether the card's agent is being settled or detached.
+    pub fn is_letting_go(&self, id: CardId) -> bool {
+        self.is_sending(&Sending::LetGo(id))
+    }
+
     /// Files the card's thread away as done, or takes it back out.
     pub fn settle_agent(&mut self, id: CardId, settled: bool, worktree: Worktree, tx: &mut Tx) {
+        if self.is_letting_go(id) {
+            return;
+        }
         let Some(agent) = self.agent_of(id) else {
             return;
         };
         if let Some(agents) = self.agents_mut() {
             agents.settle_error = None;
-            agents.settling = Some(id);
         }
         let act = Act::Settle {
             thread: agent.thread_id,
             settled,
         };
         let done = move |app: &mut Self, sent: Sent<()>, _: &mut Tx| {
-            if let Some(agents) = app.agents_mut() {
-                agents.settling = None;
-                // The card panel offers what can be done about it.
-                if let Sent::Failed(why) = sent {
-                    agents.settle_error = Some((id, why));
-                }
+            // The card panel offers what can be done about it.
+            if let (Some(agents), Sent::Failed(why)) = (app.agents_mut(), sent) {
+                agents.settle_error = Some((id, why));
             }
         };
         let settle = move |desk: &Desk| {
             let did = desk.monitor.set_settled(id, settled, worktree, Asker::User);
             did.map(|did| did.0)
         };
-        self.act_outside(act.to_string(), settle, done, tx);
+        self.act_once(Sending::LetGo(id), act.to_string(), settle, done, tx);
     }
 
     /// Takes the agent off the card. Its thread or pane goes on.
@@ -195,7 +200,8 @@ impl AppState {
             return;
         }
         let detach = move |desk: &Desk| desk.monitor.detach(id);
-        self.act_outside(act, detach, |_, _: Sent<()>, _| {}, tx);
+        let what = Sending::LetGo(id);
+        self.act_once(what, act, detach, |_, _: Sent<()>, _| {}, tx);
     }
 
     /// Reads a card's agent and its pull requests again.

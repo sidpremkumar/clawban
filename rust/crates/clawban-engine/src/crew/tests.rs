@@ -101,6 +101,16 @@ fn a_captain_knows_how_missions_run() {
     has(&prompt(&rig, board, Seat::Captain), &tools);
 }
 
+#[test]
+fn whoever_talks_to_the_user_keeps_it_to_two_sentences() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [solo, captain, minion] = prompts(&rig, board);
+    let budget = "Two sentences in chat; the structure goes in a sketch.";
+    assert!(solo.contains(budget) && captain.contains(budget));
+    assert!(!minion.contains(budget));
+}
+
 // CanvasOrganizeTests
 
 #[test]

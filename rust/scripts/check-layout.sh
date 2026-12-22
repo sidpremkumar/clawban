@@ -41,7 +41,7 @@ BANNED_CALL_SITES = [
     "crates/clawban-integrations/src/process.rs", "crates/clawban-integrations/src/process/",
     "crates/clawban-kit/src/webview/tests.rs",
     "bins/clawban-rex-hook/src/main.rs",
-    "bins/clawban-mcp-bridge/src/main.rs",
+    "bins/clawban-mcp-bridge/src/main.rs", "bins/clawban-mcp-bridge/src/launch.rs",
     "apps/mac/src/main.rs", "apps/ios/src/lib.rs", "apps/workbench/src/main.rs",
 ]
 # Lint groups that would switch the bans off along with everything else.

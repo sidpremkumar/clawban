@@ -85,6 +85,11 @@ impl Desk {
         (self.linear)()
     }
 
+    /// Brings the number on the app's icon up to date.
+    pub fn show_badge(&self) {
+        self.badge.update(&self.tools.engine);
+    }
+
     /// Looks at the agents, and tells coordinators and the user what is due.
     pub(super) fn round(&self) -> Vec<Progress> {
         let progress = self.monitor.poll(self.tools.is_in_front());
@@ -94,11 +99,12 @@ impl Desk {
         self.triage.refresh_owed();
         self.nudges.check();
         self.farewell.check();
-        self.badge.update(&self.tools.engine);
+        self.show_badge();
         progress
     }
 
-    /// What is wrong with Clawban's own files, for the app to show. Each is left as it is until the user corrects it.
+    /// What is wrong with Clawban's own files, each of which is left as it is until the user corrects it, whether
+    /// saving the boards panicked, and which services have stopped. For the app to show.
     pub fn troubles(&self) -> Vec<String> {
         let engine = &self.tools.engine;
         let files = [self.dispatcher.trouble(), self.upkeep.trouble()];
@@ -110,6 +116,8 @@ impl Desk {
         files
             .chain(secrets.err().map(|why| why.to_string()))
             .chain(tokens.map(|why| why.to_string()))
+            .chain(engine.save_trouble())
+            .chain(engine.care().troubles())
             .collect()
     }
 }

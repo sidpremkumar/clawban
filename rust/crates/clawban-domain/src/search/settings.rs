@@ -184,7 +184,9 @@ impl SettingsSection {
                 "notifications",
                 "Notifications",
                 "Alerts when agents finish, ask or fail; test notification",
-                &["alerts", "sound", "banner", "notify"],
+                &[
+                    "alerts", "sound", "banner", "notify", "dock", "badge", "bridge",
+                ],
             ),
             Self::GettingStarted => (
                 "gettingStarted",

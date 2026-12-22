@@ -7,6 +7,7 @@ use clawban_engine::command::{BoardCommand, PanelEdit, UiCommand};
 use clawban_store::settings::ui_state::PanelTab;
 use clawban_store::workspace::file::LoadError;
 
+use super::dialogs::Dialog;
 use super::integrations;
 use super::route::{About, Area, Over, Route, Sheet};
 use super::state::{AppState, Phase};
@@ -24,6 +25,7 @@ macro_rules! scenes {
                 app.phase = Phase::Importing;
             }),
             ("store-error", store_error),
+            ("took-over", took_over),
             ("sidebar/suggested", |app| {
                 app.sidebar.sample_projects = fixtures::my_projects();
             }),
@@ -67,6 +69,14 @@ fn store_error(app: &mut AppState) {
     app.integrations.clear();
     let newer = LoadError::Newer { found: 99 };
     app.phase = Phase::Failed(StartupError::Boards(newer.into()));
+}
+
+/// The first start on the Swift app's boards is done.
+fn took_over(app: &mut AppState) {
+    let words = "2 boards, 31 cards and 1 mission came across, with 12 settings you had changed.\n\n\
+                 Your old data wasn't changed, and there is a backup of it with a note on how to go back. Help → Show \
+                 Backup from Before This Version finds it again.";
+    app.dialog = Some(Dialog::TookOver(words.to_owned()));
 }
 
 impl AppState {

@@ -13,7 +13,7 @@ use crate::file;
 /// Reports what `payload` says about the agent in `pane`, and answers the CLI on `answer` if it wants that.
 ///
 /// It writes only in the folder `args` names. Without one it does nothing: no folder is a safe guess, since the usual
-/// one belongs to the shipped app.
+/// one belongs to the shipped app, whose own hook names it in `main`.
 pub fn run(
     args: &Args,
     pane: Option<(OsString, OsString)>,

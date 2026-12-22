@@ -66,3 +66,8 @@ fn an_import_running() {
 fn a_store_that_cant_be_opened() {
     check("store-error", "store-error");
 }
+
+#[test]
+fn the_swift_apps_boards_taken_over() {
+    check("took-over", "took-over");
+}

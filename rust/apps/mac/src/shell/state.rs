@@ -33,6 +33,7 @@ use super::integrations::Looked;
 use super::origin::{Landing, Spotlight};
 use super::popover::QuickAdd;
 use super::route::{Over, Route, Sheet};
+use super::sending::Sending;
 use super::sidebar::SidebarState;
 use crate::identity::{Identity, IdentityError};
 use crate::platform::menu;
@@ -51,6 +52,8 @@ pub enum Phase {
         /// Why the last import didn't work.
         refused: Option<String>,
     },
+    /// The Swift app's boards are here, and are being taken over as soon as there is somebody to do it.
+    TakingOver(Option<clawban_store::lock::LockedRoot>),
     Importing,
     Failed(StartupError),
     Ready(Box<Session>),
@@ -93,6 +96,8 @@ pub struct AppState {
 
     /// The window has the keyboard, so the user is looking at it.
     pub is_in_front: bool,
+    /// Some of the window can be seen. Changed by [`Self::show_window`], which tells what depends on it.
+    pub is_visible: bool,
     pub selected: Option<BoardId>,
     pub card: Option<CardId>,
     pub over: Over,
@@ -121,6 +126,7 @@ pub struct AppState {
     menu: Vec<menu::Entry>,
     /// Agents that are being opened in their own app, which can take a moment.
     pub(super) opening: HashSet<CardId>,
+    pub(super) sending: HashSet<Sending>,
     look: RefCell<Option<(Look, Rc<Theme>)>>,
     /// As the last frame found the Mac.
     system_dark: Cell<bool>,
@@ -138,6 +144,7 @@ impl AppState {
             outside,
             build,
             is_in_front: false,
+            is_visible: true,
             selected: None,
             card: None,
             over: Over::default(),
@@ -160,6 +167,7 @@ impl AppState {
             tray: None,
             menu: Vec::new(),
             opening: HashSet::new(),
+            sending: HashSet::new(),
             look: RefCell::new(None),
             system_dark: Cell::new(false),
         };
@@ -176,6 +184,9 @@ impl AppState {
         if let Some(why) = session.not_live.take() {
             self.dialog = Some(Dialog::NotLive(why));
         }
+        if let Some(done) = &session.took_over {
+            self.dialog = Some(Dialog::TookOver(super::takeover::words(done)));
+        }
         self.selected = session.engine.view().boards().first().map(|b| b.id);
         let shown = self.selected;
         self.quietly(clawban_engine::command::UiCommand::CloseOtherYards { shown });
@@ -184,6 +195,7 @@ impl AppState {
         self.history.visit(self.here());
         self.listen();
         self.let_agents_open();
+        screens::diagnostics::boards_opened(self);
     }
 
     /// Agents open boards and cards in this window from here on.
@@ -304,7 +316,7 @@ impl AppState {
     }
 
     /// Changes view state that nothing is lost with when it is refused.
-    pub(super) fn quietly(&self, command: impl Into<EngineCommand>) {
+    pub fn quietly(&self, command: impl Into<EngineCommand>) {
         if let Some(engine) = self.engine() {
             let _ = engine.apply(command);
         }
@@ -352,6 +364,7 @@ impl AppState {
         if self.card.is_some_and(|id| view.card(id).is_none()) {
             self.card = None;
         }
+        self.end_closed_card(tx);
         let board = self.selected;
         if self.over != Over::Nothing || self.landing.as_ref().map(|l| l.origin.board_id) != board {
             self.landing = None;
@@ -362,6 +375,9 @@ impl AppState {
         let waiting = self.waiting();
         if let Some(tray) = &self.tray {
             crate::platform::tray::say(tray, waiting);
+        }
+        if let Some(desk) = self.engine().and_then(Engine::services) {
+            desk.show_badge();
         }
         self.refresh_menu();
         self.toasts.arm(tx);

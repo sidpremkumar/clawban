@@ -4,7 +4,8 @@
 use clawban_domain::board::link::DeepLink;
 
 const SCHEME: &str = "clawban";
-/// The scheme in `rune.toml`, which keeps a dev build from taking the installed app's links.
+/// The scheme `scripts/bundle-mac.sh` gives a build that isn't made to ship, so that it doesn't take the installed app's
+/// links.
 const DEV_SCHEME: &str = "clawban-runelab";
 
 /// What a link opens; `None` when it names nothing.

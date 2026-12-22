@@ -34,6 +34,7 @@ impl Replies {
     ) {
         if hears.is_some_and(|hears| hears != by) {
             let by = by.clone();
+            self.0.retain(|_, asked| at.since(asked.at) < REPLY_WAIT);
             self.0.insert(agent.clone(), Asked { by, at });
         }
     }
@@ -105,5 +106,22 @@ impl Mail {
     pub fn lock(&self) -> MutexGuard<'_, MailState> {
         // Every change is made in one call, so one that panicked left nothing half done.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_nobody_waits_on_any_more_is_forgotten() {
+        let [old, new, by, hears] = ["old", "new", "captain", "minion"].map(ThreadId::from);
+        let start = Timestamp::from_unix(0);
+        let mut replies = Replies::default();
+        replies.asked(&old, &by, Some(&hears), start);
+        assert_eq!(replies.asker(&old), Some(&by));
+        replies.asked(&new, &by, Some(&hears), start + REPLY_WAIT);
+        assert_eq!(replies.asker(&old), None);
+        assert_eq!(replies.asker(&new), Some(&by));
     }
 }

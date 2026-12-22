@@ -3,25 +3,29 @@
 **Merging or pushing to `main` publishes a beta.** Copies opted in to beta updates (Settings → Updates → Beta
 updates, off by default) offer it within 30 min. **Merging a PR labelled `release` also releases it to everyone.**
 
-This page is the Mac app. The iPhone app ships to TestFlight from its own workflow: `docs/ios.md`.
+Betas and releases are published only while the repository variable `CLAWBAN_RUNE_RELEASE` is `1`; without it a push to
+`main` is checked and planned, and nothing goes out.
+
+This page is the Mac app (`rust/`). The keys, the feeds' format, the switch from the Swift app and withdrawing a release
+are in [`rust/docs/releasing-rune.md`](../rust/docs/releasing-rune.md). The iPhone app ships to TestFlight from its own workflow: `docs/ios.md`.
 
 ## Two tracks
 
 | Track | Who | Gets | Feed |
 |---|---|---|---|
-| Beta | copies with *Beta updates* on | every build of `main` | `releases/download/beta-feed/appcast.xml` |
-| Stable | everyone else (the default) | builds promoted to a release | `releases/latest/download/appcast.xml` |
+| Beta | copies with *Beta updates* on | every build of `main` | `releases/download/beta-feed/beta.json` |
+| Stable | everyone else (the default) | builds promoted to a release | `releases/latest/download/stable.json` |
+
+Copies of the earlier Swift app read `appcast.xml` at the same two places, and update into this app through Sparkle. Every
+build publishes it for them.
 
 - Every build is a GitHub **prerelease** (`v0.1.<commit count>`). GitHub never makes a prerelease "latest", so the
-  stable feed doesn't see it. The rolling prerelease `beta-feed` holds a copy of the newest build's `appcast.xml`;
-  don't delete it. Its `<description>` groups commits by beta (`scripts/beta-notes.py`) with `data-sparkle-version`
-  so Sparkle hides sections at or below the installed build, showing only what changed since the copy's current beta
-  (or everything since the last stable release when upgrading from stable).
-- **Promoting** turns the newest beta's prerelease into the latest release. Nothing is rebuilt: stable copies get the
-  same zip and Sparkle signature beta copies already have, and the notes are rewritten to cover every commit since
-  the previous release.
-- The app picks the feed in `UpdateTrack` (`UpdateController.swift`); the beta URL is `ClawbanBetaFeedURL` in
-  `project.yml`. Turning beta off keeps the current build until a release passes it (Sparkle never downgrades).
+  stable feed doesn't see it. The rolling prerelease `beta-feed` holds a copy of the newest build's feeds; don't delete
+  it. The notes group commits by beta (`scripts/beta-notes.py`).
+- **Promoting** turns the newest beta's prerelease into the latest release. Nothing is rebuilt or signed again: stable
+  copies get the same zip beta copies already have, and the notes are rewritten to cover every commit since the previous
+  release.
+- Turning beta off keeps the current build until a release passes it (`rust/apps/mac/src/update/leaving_beta.rs`).
 
 ## Releasing to everyone
 
@@ -29,8 +33,7 @@ Any of these promotes the newest beta on the next run of the release job:
 
 - Label the PR **`release`** before merging it.
 - A commit pushed straight to `main` with a `Release: stable` line in its message.
-- Actions → CI → Run workflow with *promote* (`gh workflow run ci.yml -f promote=true`), e.g. for a PR you forgot to
-  label before merging.
+  This is also the way to release a PR you forgot to label before merging.
 
 If the labelled PR changed the app, its own build is published first and then released. If it didn't (docs only),
 the newest existing beta is released. Check with `./scripts/ci-promote-plan.sh -v`.
@@ -38,31 +41,23 @@ So a docs-only PR labelled `release` is the way to just bump stable to the newes
 
 ## What happens on a push to main
 
-`.github/workflows/ci.yml`:
+Everything runs on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothing uses GitHub-hosted runners.
 
-Both jobs run on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothing uses GitHub-hosted runners.
+Before the merge, `.github/workflows/ci.yml` runs `rust/scripts/check.sh` on the PR. It has a token that can only read.
+PRs from forks get no CI: the repo is public, and their code would run on Sid's Mac.
 
-1. **build-and-test**: builds and runs the tests (about a minute when the build is warm), signed ad hoc. The same
-   job runs on PRs from branches of this repo. PRs from forks get no CI: the repo is public, and their code would
-   run on Sid's Mac.
+On the push, `.github/workflows/rune-release.yml`:
 
-   A PR that changes only the Rust port skips the Swift build: its first step lists the PR's changed files (the
-   merge commit against the base branch) and `.github/scripts/ci-needs-swift.sh` prints `false` only when every path
-   is under `rust/` or `docs/proof/rune/`, or is `.github/workflows/rust.yml` or `rust-ios.yml`. The job then skips
-   XcodeGen and the build and still passes in seconds, so the build Mac stays free for the port's own checks. Any
-   other path (`Sources/`, `Tests/`, `project.yml`, `scripts/`, `ci.yml`, ...), a mixed PR, or a file list it
-   couldn't read builds Swift as usual. Pushes and manual runs always build. Test the rule with
-   `.github/scripts/ci-needs-swift-test.sh`.
-2. **release**, only after the tests pass:
-   - **Plan**: `scripts/ci-release-plan.sh` compares `main` with the commit the newest build (beta or release) was
-     built from (its body says ``Built from `sha` ``). If only docs, tests, `design/`, `.github/`, `*.md` or the
-     tooling scripts changed, it prints `none` and no beta is built. `scripts/ci-promote-plan.sh` prints `promote`
-     when a PR labelled `release` was merged (or a `Release: stable` commit landed) after the commit the latest
-     release names as ``Promoted at `sha` ``.
-   - **Publish beta**: `scripts/publish-update.sh` builds Release signed with the Apple Development identity, signs the
-     zip for Sparkle, writes `appcast.xml`, creates the prerelease `v0.1.<commit count>` and uploads the appcast to
-     `beta-feed`.
-   - **Release to everyone**: `scripts/promote-release.sh` promotes the newest beta (see above).
+1. **check**: `rust/scripts/check.sh` again, on the commit that would ship. Then the plan:
+   - `scripts/ci-release-plan.sh` compares `main` with the commit the newest build (beta or release) was built from (its
+     body says ``Built from `sha` ``). If only docs, tests, the iPhone app, `.github/`, `*.md` or tooling changed, it
+     prints `none` and no beta is built.
+   - `scripts/ci-promote-plan.sh` prints `promote` when a PR labelled `release` was merged (or a `Release: stable` commit
+     landed) after the commit the latest release names as ``Promoted at `sha` ``.
+2. **release**, only after the check, and only with `CLAWBAN_RUNE_RELEASE` set to `1`:
+   - **Publish beta**: `scripts/rune/publish-update.sh` builds the app signed with the Apple Development identity, signs
+     the feeds, creates the prerelease `v0.1.<commit count>` and copies the feeds to `beta-feed`.
+   - **Release to everyone**: `scripts/rune/promote-release.sh` promotes the newest beta (see above).
 
 The run summary shows both plans and the links.
 
@@ -71,30 +66,31 @@ The run summary shows both plans and the links.
   promotion: a label stays pending until a release records a newer ``Promoted at``.
 - Opt a commit out with `[skip release]` in its message (or a `Release: none` line). Its changes go out with the next
   build that something else triggers.
-- Check the plans before pushing: `./scripts/ci-release-plan.sh -v` and `./scripts/ci-promote-plan.sh -v`.
-- Force a beta (e.g. re-run after fixing the runner): Actions → CI → Run workflow with *force*, or
-  `gh workflow run ci.yml -f force=true`. Only after a new commit: the version is the commit count, and
-  `publish-update.sh` refuses a tag that already exists.
-- **Don't also run `scripts/publish-update.sh` or `scripts/promote-release.sh` by hand after pushing.** Check
-  `gh run list --workflow ci.yml -L 3` first. Manual runs are for when the runner is down: `publish-update.sh`, then
-  `promote-release.sh` (`--dry-run` shows what it would release) to release it.
+- Check the plans before pushing: `CLAWBAN_RUNE_RELEASE=1 ./scripts/ci-release-plan.sh -v` and
+  `CLAWBAN_RUNE_RELEASE=1 ./scripts/ci-promote-plan.sh -v`.
+- After fixing the runner, re-run the failed jobs of the last run (`gh run rerun <id> --failed`), or push again. The
+  version is the commit count, and `publish-update.sh` refuses a tag that already exists.
+- Actions → Rune release → Run workflow is a dry run: it builds and signs everything and uploads nothing.
+- **Don't also run `scripts/rune/publish-update.sh` or `scripts/rune/promote-release.sh` by hand after pushing.** Check
+  `gh run list --workflow rune-release.yml -L 3` first. Manual runs are for when the runner is down, with
+  `CLAWBAN_RUNE_RELEASE=1`: `publish-update.sh`, then `promote-release.sh` to release it (`--dry-run` shows what either
+  would do).
 
 ## The runner on the build Mac
 
 - `~/actions-runner-clawban`, name and label `clawban-build-mac`, a LaunchAgent (`./svc.sh status|stop|start` there).
-  It checks out into `_work/clawban/clawban` and keeps `build/ReleaseDD` between runs.
-- `build-and-test` keeps one Swift build folder per base branch, `build/DerivedData-<branch>` (`/` becomes `-`, so
-  `build/DerivedData-main` and `build/DerivedData-feat-rune-port`): PRs onto different base branches no longer reuse each
-  other's objects. If the link still fails on stale objects (`Undefined symbols`), the job wipes that folder and builds
-  once more from clean (a warning in the log says so); other failures are not retried.
+  It checks out into `_work/clawban/clawban` and keeps `rust/target` between runs. It needs rustup, installed once.
+  `build/DerivedData*` and `build/ReleaseDD` there are the Swift app's, and can be deleted.
 - The LaunchAgent plist (`~/Library/LaunchAgents/actions.runner.sidpremkumar-clawban.clawban-build-mac.plist`) must
   **not** have `SessionCreate`. Some `svc.sh install` versions add it, and it cuts the runner off from the login
   keychain, so `codesign` can't find the Apple Development identity. After any reinstall:
   `/usr/libexec/PlistBuddy -c "Delete :SessionCreate" <plist>`, then `./svc.sh stop && ./svc.sh start`.
-- `PATH` is in `~/actions-runner-clawban/.path` (needs `/opt/homebrew/bin` for xcodegen and gh).
+- `PATH` is in `~/actions-runner-clawban/.path` (needs `/opt/homebrew/bin` for xcodegen, which the iPhone app needs, and gh).
 - `gh` uses the job's `GITHUB_TOKEN`, so the runner doesn't need a gh login.
-- **Sparkle key**: `~/.clawban-release/sparkle-ed25519.key` (mode 600). It must be the private half of
-  `SUPublicEDKey` in `project.yml`, or installed copies reject the update. Export it on the Mac that has the key in
+- **Manifest key**: `~/.clawban-release/rune-manifest-ed25519.key` (mode 600) signs `beta.json` and `stable.json`:
+  `rust/docs/releasing-rune.md`.
+- **Sparkle key**: `~/.clawban-release/sparkle-ed25519.key` (mode 600), for copies of the Swift app. It must be the private
+  half of `SUPublicEDKey` in `project.yml`, or they reject the update. Export it on the Mac that has the key in
   its keychain and copy it over:
 
   ```sh
@@ -105,7 +101,6 @@ The run summary shows both plans and the links.
   mkdir -p ~/.clawban-release && mv sparkle-ed25519.key ~/.clawban-release/ && chmod 600 ~/.clawban-release/sparkle-ed25519.key
   ```
 
-  Without the file, `publish-update.sh` falls back to the keychain key `clawban`.
 - Code signing uses `Apple Development: Sidhartha Premkumar (FE376MLGWE)` from the login keychain. Keep that
   identity (same name) so the Keychain keeps trusting the app's saved secrets across updates. If a keychain dialog
   shows up on the build Mac, the run waits until someone clicks **Always Allow**.
