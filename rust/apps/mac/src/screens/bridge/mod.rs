@@ -65,11 +65,8 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .fill(theme.p.canvas.color())
         .on_mount(|app: &mut AppState, tx: &mut Tx| {
             app.settle_bridge();
-            // The arrow keys work at once, unless the user is typing to the captain beside it. What else has the
-            // keyboard now is of the screen that goes away.
-            if tx.focused() != Some("message-box") {
-                app.focus_queue(tx);
-            }
+            // The arrow keys work at once. Nothing stays beside the Bridge, so what has the keyboard now goes away.
+            app.focus_queue(tx);
         })
         .on_key(|app: &mut AppState, ev: &KeyEvent, tx| {
             let is_submit = ev.key == Key::Enter && ev.mods.cmd;

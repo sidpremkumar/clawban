@@ -1,5 +1,6 @@
 //! Who was asked for a review and what each said, and asking someone else.
 
+use clawban_engine::outbound::GitHubAct;
 use clawban_integrations::github::review::{Person, ReviewState, Reviewer, ReviewerName};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
@@ -7,7 +8,6 @@ use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Field};
 use rune::{El, Icon, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, row};
 
-use super::act::Outward;
 use super::parts::{Page, avatar};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
@@ -116,7 +116,11 @@ fn chip(page: &Page<'_>, reviewer: &Reviewer) -> El {
                 move |app: &mut AppState, picked, tx| match picked {
                     Some("ask") => app.ask_for_review(&pr, &login, tx),
                     Some("remove") => {
-                        app.act_on_pull(&pr, Outward::TakeBack(login.clone()), |_, _| {}, tx);
+                        let what = GitHubAct::RemoveReviewers {
+                            pr: pr.clone(),
+                            logins: vec![login.clone()],
+                        };
+                        app.act_on_pull(&pr, what, |_, _| {}, tx);
                     }
                     Some("profile") => {
                         app.open_text_link(&format!("https://github.com/{login}"), tx);
@@ -273,6 +277,10 @@ impl AppState {
         if self.pull_mut(pr).asking.take().is_some() {
             tx.focus(ASK, true);
         }
-        self.act_on_pull(pr, Outward::Ask(vec![login.to_owned()]), |_, _| {}, tx);
+        let what = GitHubAct::RequestReviewers {
+            pr: pr.clone(),
+            logins: vec![login.to_owned()],
+        };
+        self.act_on_pull(pr, what, |_, _| {}, tx);
     }
 }

@@ -1,6 +1,7 @@
 //! What is said about lines of a diff: review threads, comments kept for the review, and the box to write one.
 
 use clawban_domain::pr::ids::PrId;
+use clawban_engine::outbound::GitHubAct;
 use clawban_integrations::github::review::{DraftComment, Thread, ThreadComment};
 use clawban_kit::chat::Speaker;
 use clawban_kit::tokens::{TypeRole, radius};
@@ -8,7 +9,6 @@ use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, rule};
 use rune::{El, TextEdit, Tx, col, el, row};
 
-use super::act::Outward;
 use super::detail::ago;
 use super::parts::{Page, avatar, login, long_field, message, pill, semibold};
 use super::rules::counted;
@@ -168,7 +168,11 @@ fn foot(page: &Page<'_>, thread: &Thread) -> El {
         .disabled(page.pull.is_busy)
         .on_press(move |app: &mut AppState, tx| {
             let thread = id.clone();
-            let what = Outward::Resolve { thread, resolved };
+            let what = GitHubAct::SetResolved {
+                pr: pr.clone(),
+                thread,
+                resolved,
+            };
             app.act_on_pull(&pr, what, |_, _| {}, tx);
         });
     row()
@@ -340,7 +344,12 @@ impl AppState {
         }
         let of: PrId = pr.clone();
         let sent = move |app: &mut Self, _: &mut Tx| app.pull_mut(&of).reply = None;
-        self.act_on_pull(&pr, Outward::Reply { thread, body }, sent, tx);
+        let what = GitHubAct::Reply {
+            pr: pr.clone(),
+            thread,
+            body,
+        };
+        self.act_on_pull(&pr, what, sent, tx);
     }
 
     pub(super) fn post_line_comment(&mut self, tx: &mut Tx) {
@@ -354,7 +363,11 @@ impl AppState {
         };
         let of = pr.clone();
         let posted = move |app: &mut Self, _: &mut Tx| app.pull_mut(&of).writing = None;
-        let what = Outward::LineComment { head_sha, comment };
+        let what = GitHubAct::LineComment {
+            pr: pr.clone(),
+            head_sha,
+            comment,
+        };
         self.act_on_pull(&pr, what, posted, tx);
     }
 }

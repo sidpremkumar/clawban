@@ -8,13 +8,13 @@ use clawban_domain::board::review::ReviewPr;
 use clawban_domain::pr::action::{Context, expand};
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::command::{BoardCommand, ReviewEdit};
-use clawban_engine::outbound::{Act, Answer};
+use clawban_engine::outbound::{Act, Answer, GitHubAct};
 use clawban_integrations::github::review::{DraftComment, MergeMethod, Side, Verdict, WorkflowRun};
 use clawban_kit::ui::DryRunNotice;
 use clawban_store::settings::ReviewAction;
 use rune::{Key, Mods, TextEdit, Tx};
 
-use super::act::{ActError, Hands, Outward};
+use super::act::{ActError, Asked, Hands, OwnButton};
 use super::demo::{self, Demo};
 use super::queue::{LIST, SEARCH, row_key};
 use super::scenes::{self, Bent};
@@ -24,6 +24,7 @@ use crate::screens::bridge::outside;
 use crate::screens::bridge::tests::{
     CMD, NONE, command_click, focus, has, settle, tab_reaches_everything, type_text,
 };
+use crate::screens::card::hands::live_rig;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::testing::Rig;
@@ -68,13 +69,13 @@ fn pull(rig: &Rig) -> &Pull {
 
 /// Notes what it is told to do, and answers with what it was given.
 struct Noted {
-    acts: Mutex<Vec<(PrId, Outward)>>,
+    acts: Mutex<Vec<GitHubAct>>,
     answer: Mutex<Result<Answer<String>, ActError>>,
 }
 
 impl Hands for Noted {
-    fn act(&self, pr: &PrId, what: &Outward) -> Result<Answer<String>, ActError> {
-        self.acts.lock().unwrap().push((pr.clone(), what.clone()));
+    fn act(&self, act: &GitHubAct) -> Result<Answer<String>, ActError> {
+        self.acts.lock().unwrap().push(act.clone());
         self.answer.lock().unwrap().clone()
     }
 }
@@ -90,9 +91,8 @@ impl Noted {
         hands
     }
 
-    fn acts(&self) -> Vec<Outward> {
-        let acts = self.acts.lock().unwrap();
-        acts.iter().map(|(_, what)| what.clone()).collect()
+    fn acts(&self) -> Vec<GitHubAct> {
+        self.acts.lock().unwrap().clone()
     }
 }
 
@@ -126,6 +126,22 @@ fn a_review_board_can_show_its_cards_instead() {
         assert_eq!(rig.app().main_route(), Some(route));
         assert!(rig.app().review_board().is_some(), "still a review board");
     }
+}
+
+/// The switch over the queue leads to the cards, and the one on the board leads back.
+#[test]
+fn the_switch_goes_to_the_cards_and_back() {
+    let mut rig = open();
+    let press = |rig: &mut Rig, name: &str| {
+        let segment = rig.rt.find_by_role("radio", name).unwrap();
+        rig.rt.click(&segment.path);
+        settle(rig);
+    };
+    press(&mut rig, "Cards");
+    assert_eq!(rig.app().main_route(), Some(Route::Board));
+    press(&mut rig, "Review");
+    assert_eq!(rig.app().main_route(), Some(Route::PrReview));
+    assert_eq!(on_show(&rig), pr(37));
 }
 
 #[test]
@@ -220,6 +236,20 @@ fn the_files_go_above_a_diff_without_room_beside_it() {
     assert_eq!(diffs[0], tree[0]);
     assert!(diffs[1] >= tree[1] + tree[3], "{tree:?} {diffs:?}");
     assert!(diffs[2] >= 320.0, "{diffs:?}");
+}
+
+/// The demo has no review board, and `--scene pr_review` is to show one.
+#[test]
+fn the_plain_scene_shows_a_review_board() {
+    let mut rig = Rig::new();
+    let boards = |rig: &Rig| rig.app().view().unwrap().boards().len();
+    let before = boards(&rig);
+    rig.update(|app, _| app.show_route(Route::PrReview));
+    settle(&mut rig);
+    assert_eq!(rig.app().main_route(), Some(Route::PrReview));
+    assert_eq!(on_show(&rig), pr(37));
+    rig.update(|app, _| app.show_route(Route::PrReview));
+    assert_eq!(boards(&rig), before + 1, "one is enough");
 }
 
 /// Return goes to the tab on show, and doesn't press it or the other one.
@@ -424,13 +454,25 @@ fn approving_shows_the_dry_run_notice() {
     rig.click(bar::OPEN_FORM);
     settle(&mut rig);
     assert_eq!(focus(&rig), bar::SUMMARY);
-    rig.click("verdict-Approve");
+    rig.update(|app, _| app.pull_mut(&pr(37)).form.verdict = Verdict::Approve);
     rig.click(bar::SUMMARY);
     type_text(&mut rig, "Good to go");
     rig.key(Key::Enter, CMD);
     assert!(has(&rig, DryRunNotice::TITLE));
     assert!(has(&rig, "approve demo/trailhead#37"));
     assert_eq!(pull(&rig).form.summary.text, "Good to go");
+}
+
+/// All three choices are inside the pull request's pane, beside the chat too.
+#[test]
+fn the_choices_of_a_review_fit_a_narrow_pane() {
+    let mut rig = scene("pr_review/form");
+    let pane = rig.rt.find("review-pull").unwrap().rect;
+    let last = rig.rt.find_by_role("radio", "Changes").unwrap();
+    assert!(last.rect[0] + last.rect[2] <= pane[0] + pane[2]);
+    rig.rt.click(&last.path);
+    settle(&mut rig);
+    assert_eq!(pull(&rig).form.verdict, Verdict::RequestChanges);
 }
 
 #[test]
@@ -455,7 +497,7 @@ fn merging_takes_two_presses() {
     rig.click("review-merge");
     assert!(matches!(
         hands.acts().as_slice(),
-        [Outward::Merge {
+        [GitHubAct::Merge {
             as_admin: false,
             ..
         }]
@@ -463,10 +505,8 @@ fn merging_takes_two_presses() {
     assert!(has(&rig, DryRunNotice::TITLE));
 }
 
-/// With the services up, each act is written down by the engine's gate as what was asked for, and held back.
-#[test]
-fn every_act_goes_through_the_gate() {
-    let mut rig = scene_on(outside::rig(), "pr_review/open");
+/// One of each, and the user's own button behind it.
+fn every_act() -> Vec<GitHubAct> {
     let comment = DraftComment {
         path: "src/map.rs".to_owned(),
         line: 12,
@@ -474,55 +514,107 @@ fn every_act_goes_through_the_gate() {
         side: Side::Right,
         body: "why?".to_owned(),
     };
-    let (sha, thread) = ("abc".to_owned(), "PRRT_1".to_owned());
-    let run = WorkflowRun {
-        repo: pr(37).repo,
-        id: 7,
+    let (pr, thread) = (pr(37), "PRRT_1".to_owned());
+    let (sha, logins) = ("abc".to_owned(), vec!["grace".to_owned()]);
+    let context = Context {
+        pr: pr.clone(),
+        head: "undo".to_owned(),
+        base: "main".to_owned(),
+        title: "Undo".to_owned(),
     };
-    let command = expand(
-        "say {title}",
-        &Context {
-            pr: pr(37),
-            head: "undo".to_owned(),
-            base: "main".to_owned(),
-            title: "Undo".to_owned(),
+    vec![
+        GitHubAct::Comment {
+            pr: pr.clone(),
+            body: "Nice".to_owned(),
         },
-    );
-    let acts = vec![
-        Outward::Comment("Nice".to_owned()),
-        Outward::LineComment {
+        GitHubAct::LineComment {
+            pr: pr.clone(),
             head_sha: sha.clone(),
             comment: comment.clone(),
         },
-        Outward::Submit {
+        GitHubAct::SubmitReview {
+            pr: pr.clone(),
             head_sha: sha,
             verdict: Verdict::Approve,
             summary: "Good".to_owned(),
             comments: vec![comment],
         },
-        Outward::Reply {
+        GitHubAct::Reply {
+            pr: pr.clone(),
             thread: thread.clone(),
             body: "Yes".to_owned(),
         },
-        Outward::Resolve {
+        GitHubAct::SetResolved {
+            pr: pr.clone(),
             thread,
             resolved: true,
         },
-        Outward::Ask(vec!["grace".to_owned()]),
-        Outward::TakeBack("grace".to_owned()),
-        Outward::Rerun(run),
-        Outward::Merge {
+        GitHubAct::RequestReviewers {
+            pr: pr.clone(),
+            logins: logins.clone(),
+        },
+        GitHubAct::RemoveReviewers {
+            pr: pr.clone(),
+            logins,
+        },
+        GitHubAct::RerunFailed(WorkflowRun {
+            repo: pr.repo.clone(),
+            id: 7,
+        }),
+        GitHubAct::Merge {
+            pr: pr.clone(),
             method: MergeMethod::Squash,
             as_admin: false,
         },
-        Outward::Run {
-            id: "say".to_owned(),
-            title: "Say".to_owned(),
-            command,
+        GitHubAct::RunAction {
+            pr,
+            command: expand("say {title}", &context),
         },
-    ];
-    for what in acts {
-        rig.update(|app, tx| app.act_on_pull(&pr(37), what, |_, _| panic!("nothing was done"), tx));
+    ]
+}
+
+fn asked(act: GitHubAct) -> Asked {
+    if !matches!(act, GitHubAct::RunAction { .. }) {
+        return act.into();
+    }
+    let button = OwnButton {
+        id: "say".to_owned(),
+        title: "Say".to_owned(),
+    };
+    Asked::of_button(button, act)
+}
+
+/// With leave, each reaches the outside once, as it was asked for, and what follows runs.
+#[test]
+fn every_act_is_sent_once_with_leave() {
+    let (rig, written) = live_rig();
+    let mut rig = scene_on(rig, "pr_review/open");
+    for act in every_act() {
+        let pr = pr(37);
+        rig.update(|app, tx| {
+            let after = move |app: &mut AppState, _: &mut Tx| {
+                app.reviews_mut().search = TextEdit::new("done");
+            };
+            app.act_on_pull(&pr, asked(act.clone()), after, tx);
+        });
+        settle(&mut rig);
+        assert_eq!(rig.app().reviews().unwrap().search.text, "done", "{act}");
+        rig.update(|app, _| app.reviews_mut().search = TextEdit::default());
+        assert_eq!(
+            std::mem::take(&mut *written.on_github.lock().unwrap()),
+            [act]
+        );
+    }
+    assert!(!has(&rig, DryRunNotice::TITLE));
+}
+
+/// With the services up, each act is written down by the engine's gate as what was asked for, and held back.
+#[test]
+fn every_act_goes_through_the_gate() {
+    let mut rig = scene_on(outside::rig(), "pr_review/open");
+    for act in every_act() {
+        let nothing = |_: &mut AppState, _: &mut Tx| panic!("nothing was done");
+        rig.update(|app, tx| app.act_on_pull(&pr(37), asked(act), nothing, tx));
         assert!(has(&rig, DryRunNotice::TITLE));
     }
     let held: Vec<String> = outside::withheld(&rig)
@@ -584,7 +676,7 @@ fn a_failed_review_keeps_the_comments_and_a_sent_one_clears_them() {
     assert!(pull(&rig).drafts.is_empty());
     assert_eq!(pull(&rig).note, Some(Note::ok("Review posted.")));
     let acts = hands.acts();
-    let Outward::Submit {
+    let GitHubAct::SubmitReview {
         comments, head_sha, ..
     } = &acts[1]
     else {
@@ -632,7 +724,7 @@ fn a_command_gets_the_pull_requests_values_as_variables() {
         app.run_review_action(&pr, &checkout("say {title}; git switch {head}"), tx);
     });
     let acts = hands.acts();
-    let Outward::Run { command, .. } = &acts[0] else {
+    let GitHubAct::RunAction { command, .. } = &acts[0] else {
         panic!("{acts:?}");
     };
     assert_eq!(
@@ -803,7 +895,9 @@ fn someone_is_asked_for_a_review_by_keyboard() {
     settle(&mut rig);
     type_text(&mut rig, "@grace");
     rig.key(Key::Enter, NONE);
-    assert_eq!(hands.acts(), [Outward::Ask(vec!["grace".to_owned()])]);
+    let logins = vec!["grace".to_owned()];
+    let pr = on_show(&rig);
+    assert_eq!(hands.acts(), [GitHubAct::RequestReviewers { pr, logins }]);
     settle(&mut rig);
     assert!(has(&rig, "Review requested from grace."));
 }

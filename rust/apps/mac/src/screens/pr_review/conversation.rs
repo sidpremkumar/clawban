@@ -1,6 +1,7 @@
 //! The description, what was said since, and the box to say more.
 
 use clawban_domain::time::Timestamp;
+use clawban_engine::outbound::GitHubAct;
 use clawban_integrations::github::review::{Person, ReviewState, TimelineItem};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::TypeRole;
@@ -8,7 +9,6 @@ use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, rule};
 use rune::{El, Icon, ScrollSpec, TextEdit, Tx, col, el, row};
 
-use super::act::Outward;
 use super::detail::ago;
 use super::parts::{Page, avatar, card, login, long_field, markdown, semibold};
 use super::rules::counted;
@@ -239,6 +239,14 @@ impl AppState {
         let posted = move |app: &mut Self, _: &mut Tx| {
             app.pull_mut(&id).comment = TextEdit::default();
         };
-        self.act_on_pull(pr, Outward::Comment(text), posted, tx);
+        self.act_on_pull(
+            pr,
+            GitHubAct::Comment {
+                pr: pr.clone(),
+                body: text,
+            },
+            posted,
+            tx,
+        );
     }
 }

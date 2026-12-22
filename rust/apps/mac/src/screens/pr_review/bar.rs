@@ -5,16 +5,17 @@ use clawban_domain::pr::PrState;
 use clawban_domain::pr::action::{Context, expand, preview};
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::command::SettingsCommand;
+use clawban_engine::outbound::GitHubAct;
 use clawban_integrations::github::review::{MergeMethod, Verdict};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, rule};
+use clawban_kit::ui::{Button, rule, segmented};
 use clawban_store::settings::{MergeMethod as SavedMethod, ReviewAction, ReviewSettings};
 use rune::{El, PopupItem, PopupMenu, Tx, col, el, row};
 
-use super::act::Outward;
-use super::parts::{Page, lit, long_field, semibold};
+use super::act::{Asked, OwnButton};
+use super::parts::{Page, long_field, semibold};
 use super::rules::{self, Cta, counted};
 use super::state::{ARMED_FOR, Form, Note, Pull};
 use crate::shell::state::AppState;
@@ -26,8 +27,11 @@ const INLINE: usize = 3;
 const ENDS: f32 = 240.0;
 const BUTTON: f32 = 100.0;
 /// The form's choices and its button need this much to stand side by side.
-const ONE_LINE: f32 = 420.0;
+const ONE_LINE: f32 = 560.0;
+/// In less than this, "Request changes" is cut short.
+const LONG_WORDS: f32 = 420.0;
 pub const SUMMARY: &str = "review-summary";
+const VERDICT: &str = "What your review says";
 pub const OPEN_FORM: &str = "review-form-open";
 
 pub const fn method(saved: SavedMethod) -> MergeMethod {
@@ -333,34 +337,27 @@ fn form(page: &Page<'_>) -> El {
             )
             .child(remove.build(theme))
     });
-    let choice = |(verdict, words): &(Verdict, &'static str)| {
-        let (verdict, is_on) = (*verdict, pull.form.verdict == *verdict);
-        let ink = if is_on { p.text } else { p.text_dim };
-        let pr = page.pr.clone();
-        lit(theme, ring(theme, el()), is_on)
-            .key(format!("verdict-{words}"))
-            .role("radio")
-            .label(*words)
-            .checked(is_on)
-            .focusable(true)
-            .press_on_return()
-            .on_press(move |app: &mut AppState, _: &mut Tx| {
-                app.pull_mut(&pr).form.verdict = verdict;
-            })
-            .px(8.0)
-            .py(3.5)
-            .radius(radius::SM)
-            .child(theme.strong(*words, TypeRole::Meta, ink))
-    };
-    let picker = row()
-        .role("radiogroup")
-        .label("What your review says")
-        .gap(2.0)
-        .padding(2.0)
-        .radius(radius::MD)
-        .fill(p.ink().faded(if p.dark { 0.05 } else { 0.04 }))
-        .border(1.0, p.hairline.color())
-        .children(verdicts(page).iter().map(choice));
+    let choices = verdicts(page);
+    let words = choices.iter().map(|(verdict, words)| match verdict {
+        Verdict::RequestChanges if page.width < LONG_WORDS => "Changes",
+        _ => *words,
+    });
+    let words: Vec<&str> = words.collect();
+    let picked = choices
+        .iter()
+        .position(|(verdict, _)| *verdict == pull.form.verdict);
+    let of = page.pr.clone();
+    let picker = segmented(
+        theme,
+        VERDICT,
+        &words,
+        picked.unwrap_or(0),
+        move |app: &mut AppState, index, _: &mut Tx| {
+            if let Some((verdict, _)) = choices.get(index) {
+                app.pull_mut(&of).form.verdict = *verdict;
+            }
+        },
+    );
     let submit = Button::primary("Submit Review")
         .key("review-submit")
         .shortcut("⌘⏎")
@@ -516,11 +513,15 @@ impl AppState {
     /// gets as environment variables.
     pub(super) fn run_review_action(&mut self, pr: &PrId, action: &ReviewAction, tx: &mut Tx) {
         let command = expand(&action.command, &context_of(pr, self.pull_mut(pr)));
-        let what = Outward::Run {
+        let button = OwnButton {
             id: action.id.clone(),
             title: action.title.clone(),
+        };
+        let act = GitHubAct::RunAction {
+            pr: pr.clone(),
             command,
         };
+        let what = Asked::of_button(button, act);
         self.act_on_pull(pr, what, |_, _| {}, tx);
     }
 
@@ -530,7 +531,8 @@ impl AppState {
         if !pull.can_submit() {
             return;
         }
-        let what = Outward::Submit {
+        let what = GitHubAct::SubmitReview {
+            pr: pr.clone(),
             head_sha: detail.head_sha.clone(),
             verdict: pull.form.verdict,
             summary: pull.form.summary.text.trim().to_owned(),
@@ -559,7 +561,12 @@ impl AppState {
             .detail
             .as_ref()
             .is_some_and(|detail| rules::is_merge_blocked(detail) && detail.can_merge_as_admin);
-        self.act_on_pull(pr, Outward::Merge { method, as_admin }, |_, _| {}, tx);
+        let what = GitHubAct::Merge {
+            pr: pr.clone(),
+            method,
+            as_admin,
+        };
+        self.act_on_pull(pr, what, |_, _| {}, tx);
     }
 
     fn open_merge_methods(&mut self, tx: &mut Tx) {

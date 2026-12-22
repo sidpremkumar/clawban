@@ -2,6 +2,7 @@
 
 use clawban_domain::time::Timestamp;
 use clawban_engine::command::ReviewEdit;
+use clawban_engine::outbound::GitHubAct;
 use clawban_integrations::github::review::{Check, CheckOutcome, WorkflowRun};
 use clawban_kit::effects::spinner;
 use clawban_kit::theme::{Theme, ThemeColor};
@@ -10,7 +11,6 @@ use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, ErrorState, LoadingState, mono_badge, rule, workspace_header};
 use rune::{El, Icon, ScrollSpec, Tx, col, el, row};
 
-use super::act::Outward;
 use super::parts::{Page, avatar, lit, pill, semibold, state_of, verdict_pill};
 use super::rules::{self, Verdicts};
 use super::state::Tab;
@@ -460,7 +460,7 @@ fn check_row(page: &Page<'_>, at: usize, check: &Check) -> El {
             .help(format!("Rerun the failed jobs of {}", check.name))
             .disabled(page.pull.is_busy)
             .on_press(move |app: &mut AppState, tx| {
-                app.act_on_pull(&pr, Outward::Rerun(run.clone()), |_, _| {}, tx);
+                app.act_on_pull(&pr, GitHubAct::RerunFailed(run.clone()), |_, _| {}, tx);
             })
             .build(theme)
     });

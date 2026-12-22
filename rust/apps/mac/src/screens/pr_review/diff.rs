@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::screens::quick_task::controls::checkbox;
 use clawban_integrations::github::diff::{Row, RowKind, Side};
 use clawban_integrations::github::review::{ChangedFile, DraftComment, Thread};
 use clawban_kit::theme::Theme;
@@ -162,25 +163,16 @@ fn header(
         .on_press(move |app: &mut AppState, tx| {
             app.mention_in_review(&words::of_file(&named), tx);
         });
-    let icon = if is_viewed {
-        glyph(theme, &icons::CHECK_SQUARE_FILL, TypeRole::Body, p.accent)
-    } else {
-        glyph(theme, &icons::SQUARE, TypeRole::Body, p.text_dim)
-    };
-    let check = ring(theme, row())
-        .key(format!("diff-viewed-{path}"))
-        .role("checkbox")
-        .label(format!("Viewed {path}"))
-        .help("Mark as viewed, which folds the file")
-        .checked(is_viewed)
-        .focusable(true)
-        .on_press(move |app: &mut AppState, tx: &mut Tx| app.toggle_viewed(&viewed, tx))
-        .shrink_by(0.0)
-        .center_y()
-        .gap(5.0)
-        .radius(radius::SM)
-        .child(icon)
-        .child(theme.text("Viewed", TypeRole::Meta, p.text_dim));
+    let words = theme.text("Viewed", TypeRole::Meta, p.text_dim);
+    let check = checkbox(
+        theme,
+        &format!("diff-viewed-{path}"),
+        (format!("Viewed {path}"), words),
+        is_viewed,
+        move |app, tx| app.toggle_viewed(&viewed, tx),
+    )
+    .help("Mark as viewed, which folds the file")
+    .shrink_by(0.0);
     row()
         .w_full()
         .center_y()

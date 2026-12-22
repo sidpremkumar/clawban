@@ -1,5 +1,6 @@
 //! Adding a pull request by its link, what a review board searches for, and a new buddy.
 
+use crate::screens::quick_task::controls::toggle;
 use clawban_domain::board::review::{ReviewConfig, ReviewPr};
 use clawban_domain::ids::BuddyId;
 use clawban_domain::pr::ids::PrId;
@@ -8,7 +9,7 @@ use clawban_integrations::github::GhError;
 use clawban_integrations::github::review::linear::LinearReview;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
-use clawban_kit::ui::icons::{self, glyph};
+use clawban_kit::ui::icons;
 use clawban_kit::ui::{Button, Field, LoadingState, SheetChrome};
 use clawban_store::seed::Seed;
 use clawban_store::settings::{ReviewAction, ReviewSettings};
@@ -255,10 +256,10 @@ fn settings(app: &AppState, theme: &Theme, shown: &Shown, form: &BoardForm) -> E
         |app| &mut app.board_form().searches,
         AppState::save_review_settings,
     );
-    let own = checkbox(
+    let own = toggle(
         theme,
         "review-own",
-        "Also show PRs I wrote when a search finds them",
+        "Also show PRs I wrote when a search finds them".to_owned(),
         form.shows_own,
         |app, _| app.board_form().shows_own ^= true,
     );
@@ -389,34 +390,6 @@ fn stop(theme: &Theme, is_asking: bool) -> El {
                 .child(yes.build(theme))
                 .child(no.build(theme)),
         )
-}
-
-fn checkbox(
-    theme: &Theme,
-    key: &str,
-    label: &str,
-    is_on: bool,
-    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    let p = &theme.p;
-    let icon = if is_on {
-        glyph(theme, &icons::CHECK_SQUARE_FILL, TypeRole::Body, p.accent)
-    } else {
-        glyph(theme, &icons::SQUARE, TypeRole::Body, p.text_dim)
-    };
-    ring(theme, row())
-        .key(key)
-        .role("checkbox")
-        .label(label)
-        .checked(is_on)
-        .focusable(true)
-        .on_press(on_press)
-        .self_start()
-        .center_y()
-        .gap(6.0)
-        .radius(radius::SM)
-        .child(icon)
-        .child(theme.text(label, TypeRole::Body, p.text))
 }
 
 fn action_row(theme: &Theme, at: usize, action: &ActionRow) -> El {

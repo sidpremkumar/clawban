@@ -1,11 +1,12 @@
 //! Pull requests: the open ones of every board's repo and those agents opened, with what GitHub says about them.
-//! Clawban reads them through the `gh` CLI and changes none.
+//! Clawban reads them through the `gh` CLI. Only their labels can be changed here.
 
 mod fixtures;
 pub mod github;
 #[cfg(test)]
 mod goldens;
 mod hover;
+mod labels;
 pub mod menu;
 pub mod parts;
 mod review;

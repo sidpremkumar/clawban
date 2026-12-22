@@ -10,7 +10,7 @@ use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, Field, mono_badge, rule, status_dot, workspace_header};
+use clawban_kit::ui::{Button, Field, mono_badge, rule, segmented, status_dot, workspace_header};
 use rune::{
     El, Key, KeyEvent, LiveRegion, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx,
     col, el, row,
@@ -93,6 +93,7 @@ pub fn view(app: &AppState, theme: &Theme, shown: &Shown, picked: Option<&PrId>)
     });
     let has_buddies = !shown.config.buddies.is_empty();
     side.child(header(app, theme, shown, queue.len()))
+        .child(view_switch(theme))
         .child(search(theme, &reviews.search))
         .child(rule(theme))
         .children(error)
@@ -127,6 +128,23 @@ fn header(app: &AppState, theme: &Theme, shown: &Shown, count: usize) -> El {
         .on_press(AppState::open_review_settings);
     let buttons = [again, add, settings].map(|button| button.build(theme));
     workspace_header(theme, leading, busy.into_iter().chain(buttons))
+}
+
+/// The way to the board's own cards. The board has the same switch, for the way back.
+fn view_switch(theme: &Theme) -> El {
+    let switch = segmented(
+        theme,
+        "View",
+        &["Review", "Cards"],
+        0,
+        |app: &mut AppState, index, tx| {
+            if index == 1 {
+                app.edit_review(ReviewEdit::ShowsKanban(true), tx);
+            }
+        },
+    )
+    .help("Switch between reviewing pull requests and this board's cards");
+    row().w_full().px(8.0).pt(7.0).child(switch)
 }
 
 fn search(theme: &Theme, edit: &TextEdit) -> El {

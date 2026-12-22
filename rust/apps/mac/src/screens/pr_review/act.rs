@@ -5,141 +5,97 @@
 
 use std::sync::Arc;
 
-use clawban_domain::pr::action::ShellCommand;
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::engine::Engine;
 use clawban_engine::outbound::{Answer, GitHubAct, GitHubDone, Outbound};
 use clawban_integrations::github::action;
-use clawban_integrations::github::review::{DraftComment, MergeMethod, Verdict, WorkflowRun};
+use clawban_integrations::github::review::Verdict;
 use rune::Tx;
 
 use super::state::{Note, Outcome};
 use crate::screens::bridge::act::Sent;
 use crate::shell::state::AppState;
 
-/// One thing done outside Clawban.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Outward {
-    Comment(String),
-    LineComment {
-        head_sha: String,
-        comment: DraftComment,
-    },
-    Submit {
-        head_sha: String,
-        verdict: Verdict,
-        summary: String,
-        comments: Vec<DraftComment>,
-    },
-    Reply {
-        thread: String,
-        body: String,
-    },
-    Resolve {
-        thread: String,
-        resolved: bool,
-    },
-    Merge {
-        method: MergeMethod,
-        as_admin: bool,
-    },
-    /// Asks these people for a review.
-    Ask(Vec<String>),
-    TakeBack(String),
-    Rerun(WorkflowRun),
-    /// A button of the user's own. The command holds no value of the pull request: those are in its variables.
-    Run {
-        id: String,
-        title: String,
-        command: ShellCommand,
-    },
+/// One thing to do, and the user's own button behind it, if it was one.
+pub struct Asked {
+    act: GitHubAct,
+    button: Option<OwnButton>,
 }
 
-impl Outward {
-    /// "Clawban would …"
-    pub fn would_have(&self, pr: &PrId) -> String {
-        match self {
-            Self::Comment(_) | Self::LineComment { .. } => format!("comment on {pr}"),
-            Self::Submit { verdict, .. } => match verdict {
-                Verdict::Approve => format!("approve {pr}"),
-                Verdict::RequestChanges => format!("request changes on {pr}"),
-                Verdict::Comment => format!("post a review on {pr}"),
-            },
-            Self::Reply { .. } => format!("reply to a review thread on {pr}"),
-            Self::Resolve { resolved: true, .. } => format!("resolve a review thread on {pr}"),
-            Self::Resolve { .. } => format!("reopen a review thread on {pr}"),
-            Self::Merge { .. } => format!("merge {pr}"),
-            Self::Ask(who) => format!("ask {} to review {pr}", who.join(", ")),
-            Self::TakeBack(who) => format!("take back the request to {who} on {pr}"),
-            Self::Rerun(_) => format!("rerun the failed jobs of {pr}"),
-            Self::Run { title, .. } => format!("run “{title}” for {pr}"),
+/// A button of the user's in the review bar. Its command holds no value of the pull request: those are in its variables.
+pub struct OwnButton {
+    pub id: String,
+    pub title: String,
+}
+
+impl From<GitHubAct> for Asked {
+    fn from(act: GitHubAct) -> Self {
+        Self { act, button: None }
+    }
+}
+
+impl Asked {
+    pub fn of_button(button: OwnButton, act: GitHubAct) -> Self {
+        Self {
+            act,
+            button: Some(button),
         }
     }
 
-    fn to_gate(&self, pr: &PrId) -> GitHubAct {
-        let pr = pr.clone();
-        match self.clone() {
-            Self::Comment(body) => GitHubAct::Comment { pr, body },
-            Self::LineComment { head_sha, comment } => GitHubAct::LineComment {
-                pr,
-                head_sha,
-                comment,
+    fn title(&self) -> &str {
+        self.button.as_ref().map_or("", |button| &button.title)
+    }
+
+    /// "Clawban would …"
+    fn would_have(&self, on: &PrId) -> String {
+        match &self.act {
+            GitHubAct::Comment { .. } | GitHubAct::LineComment { .. } => format!("comment on {on}"),
+            GitHubAct::SubmitReview { verdict, .. } => match verdict {
+                Verdict::Approve => format!("approve {on}"),
+                Verdict::RequestChanges => format!("request changes on {on}"),
+                Verdict::Comment => format!("post a review on {on}"),
             },
-            Self::Submit {
-                head_sha,
-                verdict,
-                summary,
-                comments,
-            } => GitHubAct::SubmitReview {
-                pr,
-                head_sha,
-                verdict,
-                summary,
-                comments,
-            },
-            Self::Reply { thread, body } => GitHubAct::Reply { pr, thread, body },
-            Self::Resolve { thread, resolved } => GitHubAct::SetResolved {
-                pr,
-                thread,
-                resolved,
-            },
-            Self::Merge { method, as_admin } => GitHubAct::Merge {
-                pr,
-                method,
-                as_admin,
-            },
-            Self::Ask(logins) => GitHubAct::RequestReviewers { pr, logins },
-            Self::TakeBack(who) => GitHubAct::RemoveReviewers {
-                pr,
-                logins: vec![who],
-            },
-            Self::Rerun(run) => GitHubAct::RerunFailed(run),
-            Self::Run { command, .. } => GitHubAct::RunAction { pr, command },
+            GitHubAct::Reply { .. } => format!("reply to a review thread on {on}"),
+            GitHubAct::SetResolved { resolved: true, .. } => {
+                format!("resolve a review thread on {on}")
+            }
+            GitHubAct::SetResolved { .. } => format!("reopen a review thread on {on}"),
+            GitHubAct::Merge { .. } => format!("merge {on}"),
+            GitHubAct::RequestReviewers { logins, .. } => {
+                format!("ask {} to review {on}", logins.join(", "))
+            }
+            GitHubAct::RemoveReviewers { logins, .. } => {
+                format!("take back the request to {} on {on}", logins.join(", "))
+            }
+            GitHubAct::RerunFailed(_) => format!("rerun the failed jobs of {on}"),
+            GitHubAct::RunAction { .. } => format!("run “{}” for {on}", self.title()),
         }
     }
 
     /// What it says once it worked.
     fn done(&self) -> String {
-        match self {
-            Self::Comment(_) | Self::LineComment { .. } => "Comment posted.".to_owned(),
-            Self::Submit { verdict, .. } => match verdict {
+        let words = match &self.act {
+            GitHubAct::Comment { .. } | GitHubAct::LineComment { .. } => "Comment posted.",
+            GitHubAct::SubmitReview { verdict, .. } => match verdict {
                 Verdict::Approve => "Approved.",
                 Verdict::RequestChanges => "Requested changes.",
                 Verdict::Comment => "Review posted.",
-            }
-            .to_owned(),
-            Self::Reply { .. } => "Reply posted.".to_owned(),
-            Self::Resolve { resolved: true, .. } => "Thread resolved.".to_owned(),
-            Self::Resolve { .. } => "Thread reopened.".to_owned(),
-            Self::Merge { .. } => "Merged.".to_owned(),
-            Self::Ask(who) => match who.as_slice() {
-                [only] => format!("Review requested from {only}."),
-                _ => "Review requested.".to_owned(),
             },
-            Self::TakeBack(who) => format!("Removed the request to {who}."),
-            Self::Rerun(_) => "Rerunning the failed jobs.".to_owned(),
-            Self::Run { title, .. } => format!("{title}: done"),
-        }
+            GitHubAct::Reply { .. } => "Reply posted.",
+            GitHubAct::SetResolved { resolved: true, .. } => "Thread resolved.",
+            GitHubAct::SetResolved { .. } => "Thread reopened.",
+            GitHubAct::Merge { .. } => "Merged.",
+            GitHubAct::RequestReviewers { logins, .. } => match logins.as_slice() {
+                [only] => return format!("Review requested from {only}."),
+                _ => "Review requested.",
+            },
+            GitHubAct::RemoveReviewers { logins, .. } => {
+                return format!("Removed the request to {}.", logins.join(", "));
+            }
+            GitHubAct::RerunFailed(_) => "Rerunning the failed jobs.",
+            GitHubAct::RunAction { .. } => return format!("{}: done", self.title()),
+        };
+        words.to_owned()
     }
 }
 
@@ -158,13 +114,13 @@ pub enum ActError {
 
 /// Does one of them. What comes back is what a command printed.
 pub trait Hands: Send + Sync {
-    fn act(&self, pr: &PrId, what: &Outward) -> Result<Answer<String>, ActError>;
+    fn act(&self, act: &GitHubAct) -> Result<Answer<String>, ActError>;
 }
 
 /// The engine's gate, which writes each act down first and does it only in a live app.
 impl Hands for Outbound {
-    fn act(&self, pr: &PrId, what: &Outward) -> Result<Answer<String>, ActError> {
-        match self.change_github(&what.to_gate(pr)) {
+    fn act(&self, act: &GitHubAct) -> Result<Answer<String>, ActError> {
+        match self.change_github(act) {
             Ok(Answer::DryRun) => Ok(Answer::DryRun),
             Ok(Answer::Done(GitHubDone::Sent)) => Ok(Answer::Done(String::new())),
             Ok(Answer::Done(GitHubDone::Ran(ended))) => heard(ended),
@@ -187,7 +143,7 @@ struct Closed {
 }
 
 impl Hands for Closed {
-    fn act(&self, _: &PrId, _: &Outward) -> Result<Answer<String>, ActError> {
+    fn act(&self, _: &GitHubAct) -> Result<Answer<String>, ActError> {
         if self.is_live {
             Err(ActError::Closed)
         } else {
@@ -214,16 +170,14 @@ impl AppState {
     pub(super) fn act_on_pull(
         &mut self,
         pr: &PrId,
-        what: Outward,
+        what: impl Into<Asked>,
         done: impl FnOnce(&mut Self, &mut Tx) + Send + 'static,
         tx: &mut Tx,
     ) {
+        let what: Asked = what.into();
         let hands = self.review_hands();
         let state = self.pull_mut(pr);
-        let running = match &what {
-            Outward::Run { id, .. } => Some(id.clone()),
-            _ => None,
-        };
+        let running = what.button.as_ref().map(|button| button.id.clone());
         match &running {
             Some(id) if state.running.contains(id) => return,
             Some(id) => {
@@ -236,9 +190,9 @@ impl AppState {
                 state.note = None;
             }
         }
-        let (to, pr) = (pr.clone(), pr.clone());
-        let asked = what.clone();
-        let work = move || match hands.act(&to, &asked) {
+        let pr = pr.clone();
+        let act = what.act.clone();
+        let work = move || match hands.act(&act) {
             Ok(Answer::Done(output)) => Ok(Sent::Done(output)),
             Ok(Answer::DryRun) => Ok(Sent::DryRun),
             Err(why) => Err(why),
@@ -269,10 +223,7 @@ impl AppState {
                 }
                 (Ok(_), _) => app.say_withheld(what.would_have(&pr), tx),
                 (Err(why), Some(id)) => {
-                    let title = match &what {
-                        Outward::Run { title, .. } => title.as_str(),
-                        _ => "",
-                    };
+                    let title = what.title();
                     let (text, output) = match why {
                         ActError::Ended { ref output, .. } => {
                             (format!("{title} {why}"), output.clone())
