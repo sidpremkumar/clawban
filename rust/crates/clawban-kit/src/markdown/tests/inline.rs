@@ -192,3 +192,21 @@ fn two_hundred_thousand_marks_that_open_nothing_stay() {
         assert!(inline.styles.is_empty() && inline.links.is_empty());
     }
 }
+
+#[test]
+fn addresses_in_each_others_brackets_stay_text() {
+    let marks = "[a](<".repeat(40_000);
+    for end in [" > x)".to_owned(), " ".repeat(40_000) + ")"] {
+        let text = marks.clone() + &end;
+        let inline = Inline::parse(&text);
+        assert!(inline.text == text && inline.links.is_empty());
+    }
+}
+
+#[test]
+fn a_long_address_is_still_a_link() {
+    let url = format!("https://example.com/?q={}", "a".repeat(10_000));
+    let inline = Inline::parse(&format!("[a]({url})"));
+    assert_eq!(inline.text, "a");
+    assert!(inline.links[0].url == url);
+}

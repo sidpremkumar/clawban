@@ -84,7 +84,8 @@ const IMAGES: [&str; 20] = [
     "svg", "ico", "icns", "jp2", "jxl", "psd", "tga", "dng",
 ];
 
-/// In bytes. No path or address is longer, and links in each other's destinations would each read all of it.
+/// In bytes, for what may turn out to be no destination once it is read: links in each other's destinations would each
+/// read all of it. No path is longer.
 const LONGEST: usize = 8192;
 
 /// Skips the search in text that can hold neither.
@@ -169,10 +170,11 @@ pub fn split_media(text: &str) -> Vec<Piece> {
     pieces
 }
 
-/// The destination of a link: without `<…>` around it or a title after it.
+/// The destination of a link: without `<…>` around it or a title after it. One without `<…>` may have any length.
 pub(super) fn destination(raw: &str) -> Option<&str> {
-    let raw = raw.trim();
+    let raw = raw.trim_start();
     let dest = if let Some(rest) = raw.strip_prefix('<') {
+        let rest = Some(rest).filter(|rest| rest.len() <= LONGEST)?;
         let (dest, tail) = rest.split_once('>')?;
         let tail = tail.trim();
         if !tail.is_empty() && !is_quoted(tail) {
@@ -180,9 +182,15 @@ pub(super) fn destination(raw: &str) -> Option<&str> {
         }
         dest.trim()
     } else {
-        without_title(raw)
+        without_title(raw.trim_end())
     };
     (!dest.is_empty()).then_some(dest)
+}
+
+/// The destination of a link that may be a picture's or a video's.
+fn media_destination(raw: &str) -> Option<&str> {
+    let raw = Some(raw).filter(|raw| raw.len() <= LONGEST)?;
+    destination(raw)
 }
 
 fn is_quoted(text: &str) -> bool {
@@ -240,8 +248,7 @@ fn local_path(dest: &str) -> Option<String> {
 
 /// The picture a link's destination names, if it names one.
 pub fn image_source(raw: &str) -> Option<Source> {
-    let raw = Some(raw).filter(|raw| raw.len() <= LONGEST)?;
-    let dest = destination(raw)?;
+    let dest = media_destination(raw)?;
     if let Some(url) = web_url(dest) {
         let extension = extension(url.path());
         let other = VIDEOS.iter().chain(&SOUNDS_AND_DOCUMENTS);
@@ -256,8 +263,7 @@ pub fn image_source(raw: &str) -> Option<Source> {
 
 /// The video a link's destination names. The file needn't exist: the player says when it can't be opened.
 pub fn video_source(raw: &str) -> Option<Source> {
-    let raw = Some(raw).filter(|raw| raw.len() <= LONGEST)?;
-    let dest = destination(raw)?;
+    let dest = media_destination(raw)?;
     if let Some(url) = web_url(dest) {
         return VIDEOS
             .contains(&extension(url.path()).as_str())
