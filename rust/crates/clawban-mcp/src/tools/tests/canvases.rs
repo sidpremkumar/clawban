@@ -165,7 +165,10 @@ fn another_boards_canvas_is_never_written_over() {
     for id in [id.clone(), id.to_uppercase()] {
         let args = json!({"id": id, "html": "<p>mine</p>"});
         let said = set.rig.refused(from, "clawban_canvas_publish", args);
-        assert!(said.starts_with("Another board has a canvas"), "{said}");
+        assert!(
+            said.starts_with("Another canvas already has the id"),
+            "{said}"
+        );
     }
     let page = set.rig.ok(CAPTAIN, "clawban_canvas_get", json!({"id": id}));
     assert!(page.contains("<p>Status</p>"), "{page}");

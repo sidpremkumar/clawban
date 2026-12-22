@@ -16,10 +16,9 @@ use clawban_domain::mission::review::{LensVerdict, MissionReview, ReviewLens};
 use clawban_domain::mission::scoping::ScopeCoverage;
 use clawban_domain::mission::site::Site;
 use clawban_domain::mission::strings::checking;
-use clawban_domain::pr::PullRequestRef;
 use serde::Serialize;
 
-use crate::tools::show::iso;
+use crate::tools::show::{PullInfo, iso, pull_info};
 
 /// Said for a stage nobody has shown working.
 const NO_PROOF: &str = "missing";
@@ -107,7 +106,7 @@ struct Stage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pr_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    prs: Option<Vec<Pull>>,
+    prs: Option<Vec<PullInfo>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     proof: Option<String>,
     /// Said when it follows the pull request's description.
@@ -136,13 +135,6 @@ impl Stale {
             current_head_sha: head.map(str::to_owned),
         }
     }
-}
-
-#[derive(Serialize)]
-struct Pull {
-    number: u64,
-    url: String,
-    state: &'static str,
 }
 
 #[derive(Serialize)]
@@ -473,13 +465,8 @@ impl MissionInfo {
             let card = stage_card(stage, site);
             let agent = card.and_then(|card| card.agent.as_ref());
             let pulls = agent.map_or(&[][..], |agent| &agent.pull_requests);
-            let pull = |pull: &PullRequestRef| Pull {
-                number: pull.number,
-                url: pull.url.clone(),
-                state: pull.state.map_or("unknown", |state| state.as_str()),
-            };
             shown.card_title = card.map(|card| card.title.clone());
-            shown.prs = Some(pulls.iter().map(pull).collect());
+            shown.prs = Some(pulls.iter().map(pull_info).collect());
         }
         let sweep = |kind: &CheckKind| Sweep {
             check: kind.as_str(),

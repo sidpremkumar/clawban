@@ -256,6 +256,9 @@ pub enum CommandError {
     CanvasTooLarge,
     #[error("A canvas id is letters, digits and dashes only.")]
     BadCanvasId,
+    /// Pages are kept by id alone, and macOS takes "a" and "A" for one file.
+    #[error("Another canvas already has the id \"{0}\". Leave the id out to make a new one.")]
+    CanvasIdTaken(String),
     #[error("That card has no agent to chat with.")]
     NoAgentChat,
     #[error(transparent)]

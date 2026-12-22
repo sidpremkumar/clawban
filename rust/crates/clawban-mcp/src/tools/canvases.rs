@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use clawban_domain::board::canvas::{Canvas, CanvasQuery, LinkedCanvas};
 use clawban_domain::board::link::{DeepLink, parse_canvas_link};
 use clawban_domain::board::mission_facts::MissionFacts;
-use clawban_domain::board::{Board, BoardContext, tidy};
+use clawban_domain::board::{Board, tidy};
 use clawban_domain::ids::{CanvasId, MissionId};
 use clawban_domain::mission::model::find;
 use clawban_engine::command::{CanvasCommand, CanvasDraft, CommandError, Made};
@@ -164,16 +164,6 @@ fn publish(page: Page<'_>, ask: &Ask<'_>) -> Result<String, ToolError> {
         ));
     }
     let id = page.id.filter(|id| !id.is_empty());
-    if let Some(id) = id {
-        // Pages are kept in files by id alone, and macOS doesn't tell "a" from "A" there: this would replace another
-        // canvas's page.
-        let is_on_it = |c: &Canvas| c.id.as_str() == id;
-        let mut all = ask.view.workspace().boards.iter().flat_map(|b| &b.canvases);
-        let is_taken = all.any(|c| c.id.as_str().to_lowercase() == id.to_lowercase());
-        if is_taken && !board.canvases.iter().any(is_on_it) {
-            return Err(Refusal::CanvasElsewhere(id.to_owned()).into());
-        }
-    }
     let own = match ask.guard.caller.who {
         Who::MissionMate { mission, .. } => Some(mission),
         _ => None,
@@ -357,13 +347,6 @@ pub(super) struct Listing {
     tidy: Option<String>,
 }
 
-/// The mission a canvas was drawn for, else the one that shows it as its plan.
-fn mission_of<'a>(canvas: &Canvas, on: BoardContext<'a>) -> Option<&'a MissionFacts> {
-    let drawn_for = canvas.mission_id.and_then(|id| on.mission(id));
-    let shows = |m: &&MissionFacts| m.canvas_id.as_ref() == Some(&canvas.id);
-    drawn_for.or_else(|| on.missions.iter().find(shows))
-}
-
 impl Tool for ListCanvases {
     type Args = BoardArgs;
     type Output = Listing;
@@ -376,7 +359,7 @@ impl Tool for ListCanvases {
         let mut lines = Vec::new();
         let mut canvases = Vec::new();
         for canvas in Canvas::listed(&board.canvases) {
-            let mission = mission_of(canvas, on);
+            let mission = tidy::owner(canvas, on);
             let star = if canvas.favorite { "★ " } else { "" };
             let age = tidy::age(canvas.updated_at, now);
             let mut line = format!(

@@ -214,8 +214,6 @@ pub(crate) enum Refusal {
     NoCanvas(CanvasId, String),
     #[error("\"{0}\" has no canvas yet. Make one with clawban_canvas_publish.")]
     NoCanvasYet(String),
-    #[error("Another board has a canvas with the id \"{0}\". Leave `id` out to make a new one.")]
-    CanvasElsewhere(String),
     #[error("Pass `html`: the page to show.")]
     NoPage,
     #[error("Couldn't read canvas \"{0}\": {1}")]
