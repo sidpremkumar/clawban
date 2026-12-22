@@ -15,6 +15,8 @@ use clawban_kit::ui::{Button, icons, rule, status_dot, workspace_header};
 use clawban_store::settings::ui_state::CaptainPanel;
 use rune::{El, Icon, ScrollSpec, Tx, col, el, row};
 
+use crate::shell::command::Command;
+use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -112,6 +114,37 @@ pub fn view(app: &AppState, theme: &Theme, board: &Board, panel: &CaptainPanel) 
                 .padding(10.0)
                 .child(back.build(theme)),
         )
+}
+
+/// The toolbar's button: how much waits on the user in the yard, and the way in and out.
+pub fn toolbar_button(app: &AppState, theme: &Theme) -> Option<El> {
+    let id = app.yard_board()?;
+    let view = app.view()?;
+    let board = view.board(id)?;
+    let facts = view.facts(board, app.seen());
+    let cards = view.workspace().cards.on(id);
+    let waiting = next_steps(board.with(&facts), cards, app.now()).len();
+    let is_open = app.main_route() == Some(Route::Yard);
+    let (label, name) = match waiting {
+        0 => (yard::TITLE.to_owned(), yard::TITLE.to_owned()),
+        _ => (
+            format!("{} · {waiting}", yard::TITLE),
+            format!("{}, {waiting} waiting on you", yard::TITLE),
+        ),
+    };
+    let button = Button::secondary(label)
+        .leading(&icons::BOX)
+        .key("shipping-yard")
+        .help(yard::HELP)
+        .selected(is_open)
+        .on_press(|app: &mut AppState, tx| app.run(Command::ToggleShippingYard, tx));
+    // On the filled button amber can't be read.
+    let button = if waiting > 0 && !is_open {
+        button.tint(theme.p.amber_text)
+    } else {
+        button
+    };
+    Some(button.build(theme).label(name))
 }
 
 /// What the chat on the right shows.

@@ -48,6 +48,8 @@ pub enum Command {
     Forward,
     /// Again goes back to the board underneath.
     ToggleBridge,
+    /// The captain takes the window. Again goes back to the board.
+    ToggleShippingYard,
     /// Again closes it. With text, it opens on what that finds.
     FindAgent(Option<String>),
     SyncLinear,

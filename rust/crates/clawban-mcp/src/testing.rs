@@ -1,0 +1,269 @@
+//! Boards in a temporary folder, with everybody who can call a tool on them.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use clawban_domain::agent_runtime::RexAgentRef;
+use clawban_domain::board::column::ColumnRole;
+use clawban_domain::board::link::DeepLink;
+use clawban_domain::card::Priority;
+use clawban_domain::card::agent::{AgentStatus, CardAgent};
+use clawban_domain::coordinator::{Captain, CoordinatorThread, Minion, MissionMate};
+use clawban_domain::ids::{BoardId, CardId, MissionId, RexBlockId};
+use clawban_domain::mission::model::MissionDraft;
+use clawban_engine::command::{
+    BoardCommand, BoardDraft, CardCommand, CardDraft, ColumnsDraft, Command, CoordinatorCommand,
+    Made, MissionCommand,
+};
+use clawban_engine::demo;
+use clawban_engine::engine::Engine;
+use clawban_engine::for_mcp::{PaneRole, TokenOwner};
+use clawban_engine::ports::fakes::Fakes;
+use serde_json::Value;
+use tempfile::TempDir;
+
+use crate::auth::{Bearer, PaneCaller};
+use crate::authz::Denial;
+use crate::registry::{Call, Reply, Router};
+use crate::wiring::{Audit, Window, Wiring};
+
+/// Remembers who was refused.
+#[derive(Default)]
+pub(crate) struct Log(Mutex<Vec<Denial>>);
+
+impl Log {
+    /// The reasons since the last look.
+    pub(crate) fn take(&self) -> Vec<&'static str> {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.drain(..).map(|d| d.reason.as_str()).collect()
+    }
+}
+
+impl Audit for Log {
+    fn denied(&self, denial: &Denial) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.push(denial.clone());
+    }
+}
+
+/// Remembers what was opened.
+#[derive(Default)]
+pub(crate) struct Opened {
+    pub links: Mutex<Vec<DeepLink>>,
+    pub shown: Mutex<Option<BoardId>>,
+}
+
+impl Window for Opened {
+    fn open(&self, link: DeepLink) {
+        self.links.lock().unwrap().push(link);
+    }
+
+    fn board(&self) -> Option<BoardId> {
+        *self.shown.lock().unwrap()
+    }
+}
+
+/// Where a call comes from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum From<'a> {
+    /// The main token and nothing more.
+    User,
+    /// The main token, from this T3 thread.
+    T3(&'a str),
+    /// The main token, from this Rex pane.
+    Pane(&'a str),
+    /// The pane's own token, from that pane.
+    Token(&'a PaneCaller),
+}
+
+pub(crate) struct Rig {
+    pub engine: Engine,
+    pub router: Router,
+    pub log: Arc<Log>,
+    pub window: Arc<Opened>,
+    _dir: TempDir,
+}
+
+impl Rig {
+    pub(crate) fn new() -> Self {
+        Self::on(demo::empty)
+    }
+
+    /// With the demo's boards.
+    pub(crate) fn demo() -> Self {
+        Self::on(demo::open)
+    }
+
+    fn on(open: impl Fn(&std::path::Path, &Fakes) -> Result<Engine, demo::DemoError>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = open(dir.path(), &Fakes::at(demo::NOW)).unwrap();
+        let (log, window) = (Arc::new(Log::default()), Arc::new(Opened::default()));
+        let wiring = Wiring {
+            audit: log.clone(),
+            window: Some(window.clone()),
+            ..Wiring::default()
+        };
+        Self {
+            router: Router::new(engine.clone(), wiring),
+            engine,
+            log,
+            window,
+            _dir: dir,
+        }
+    }
+
+    #[track_caller]
+    pub(crate) fn run(&self, command: impl Into<Command>) -> Made {
+        self.engine.apply(command).unwrap().made
+    }
+
+    #[track_caller]
+    pub(crate) fn board(&self, name: &str) -> BoardId {
+        let draft = BoardDraft {
+            name: name.to_owned(),
+            columns: ColumnsDraft::Project,
+            fields: vec![],
+        };
+        self.run(BoardCommand::Create(Box::new(draft)))
+            .board()
+            .unwrap()
+    }
+
+    #[track_caller]
+    pub(crate) fn card(&self, board: BoardId, title: &str, notes: &str) -> CardId {
+        let view = self.engine.view();
+        let column = view.board(board).unwrap().column_for(ColumnRole::Todo);
+        let draft = CardDraft {
+            board,
+            column: column.unwrap().id,
+            title: title.to_owned(),
+            notes: notes.to_owned(),
+            priority: Priority::None,
+            local_only: false,
+        };
+        self.run(CardCommand::Add(draft)).card().unwrap()
+    }
+
+    #[track_caller]
+    pub(crate) fn agent(&self, card: CardId, edit: impl FnOnce(&mut CardAgent)) {
+        let mut agent = CardAgent::new("t3-card", AgentStatus::Running, demo::NOW);
+        edit(&mut agent);
+        self.run(CardCommand::SetAgent(card, Some(Box::new(agent))));
+    }
+
+    #[track_caller]
+    pub(crate) fn mission(&self, board: BoardId, goal: &str) -> MissionId {
+        let mission = MissionDraft {
+            goal: goal.to_owned(),
+            title: None,
+            autonomy: None,
+            milestone: None,
+        };
+        match self.run(MissionCommand::Propose { board, mission }) {
+            Made::Mission(id) => id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[track_caller]
+    pub(crate) fn captain(&self, board: BoardId, thread: CoordinatorThread) {
+        let mut captain = Captain::new("", demo::NOW);
+        captain.thread = thread;
+        self.run(CoordinatorCommand::SetCaptain(
+            board,
+            Some(Box::new(captain)),
+        ));
+    }
+
+    #[track_caller]
+    pub(crate) fn minion(&self, board: BoardId, thread: CoordinatorThread) {
+        let mut minion = Minion::new("", demo::NOW);
+        minion.thread = thread;
+        self.run(CoordinatorCommand::SetMinion(board, Some(Box::new(minion))));
+    }
+
+    #[track_caller]
+    pub(crate) fn mate(&self, board: BoardId, mission: MissionId, thread: CoordinatorThread) {
+        let mut mate = MissionMate::new("", demo::NOW);
+        mate.thread = thread;
+        let mate = Some(Box::new(mate));
+        self.run(CoordinatorCommand::SetMissionMate {
+            board,
+            mission,
+            mate,
+        });
+    }
+
+    pub(crate) fn call(&self, from: From<'_>, tool: &str, arguments: Value) -> Reply {
+        let bearer = match from {
+            From::Token(pane) => Bearer::Pane(pane.clone()),
+            _ => Bearer::Main,
+        };
+        let context = match from {
+            From::User => serde_json::json!({}),
+            From::T3(thread) => serde_json::json!({ "t3ThreadId": thread }),
+            From::Pane(block) => serde_json::json!({ "rexBlockId": block }),
+            From::Token(pane) => serde_json::json!({ "rexBlockId": pane.block }),
+        };
+        let body = serde_json::json!({ "name": tool, "arguments": arguments, "context": context });
+        let call = Call::parse(body.to_string().as_bytes(), bearer).unwrap();
+        self.router.call(&call)
+    }
+
+    #[track_caller]
+    pub(crate) fn ok(&self, from: From<'_>, tool: &str, arguments: Value) -> String {
+        let reply = self.call(from, tool, arguments);
+        assert!(!reply.is_error, "{tool}: {}", reply.text);
+        reply.text
+    }
+
+    #[track_caller]
+    pub(crate) fn refused(&self, from: From<'_>, tool: &str, arguments: Value) -> String {
+        let reply = self.call(from, tool, arguments);
+        assert!(reply.is_error, "{tool}: {}", reply.text);
+        reply.text
+    }
+}
+
+/// The data under an answer's first lines.
+#[track_caller]
+pub(crate) fn data(answer: &str) -> Value {
+    serde_json::from_str(&answer[answer.find('{').unwrap()..]).unwrap()
+}
+
+/// A Claude pane.
+pub(crate) fn pane(block: &str) -> RexAgentRef {
+    let text = format!(
+        r#"{{"agentID":"cb_{block}","sessionID":"session:1","windowID":"window:1","blockID":"{block}",
+            "cli":"claude","worktreeKind":"none"}}"#
+    );
+    serde_json::from_str(&text).unwrap()
+}
+
+pub(crate) fn thread(id: &str) -> CoordinatorThread {
+    CoordinatorThread::new(id, demo::NOW)
+}
+
+/// A coordinator in a Rex pane.
+pub(crate) fn in_rex(block: &str) -> CoordinatorThread {
+    let mut thread = thread(&format!("rex:{block}"));
+    thread.rex = Some(pane(block));
+    thread
+}
+
+/// The holder of the token of the agent [`pane`] makes for `block`.
+pub(crate) fn token(
+    role: PaneRole,
+    board: BoardId,
+    card: Option<CardId>,
+    block: &str,
+) -> PaneCaller {
+    PaneCaller {
+        owner: TokenOwner {
+            role,
+            board,
+            card,
+            agent: pane(block).agent_id,
+        },
+        block: RexBlockId::new(block),
+    }
+}
