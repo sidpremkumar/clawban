@@ -9,6 +9,7 @@ use clawban_domain::time::{Clock, SystemClock, Timestamp};
 use clawban_engine::demo::{self, DemoError};
 use clawban_engine::engine::{Engine, StartError};
 use clawban_engine::outbound::live::{InstalledApp, LiveRefused, Permit, ShippedApp};
+use clawban_engine::ports::Ports;
 use clawban_engine::ports::fakes::Fakes;
 use clawban_engine::services::{Config, StartServicesError};
 use clawban_engine::tokens::TokenError;
@@ -23,6 +24,7 @@ use clawban_store::workspace::Origin;
 
 use crate::platform::notify::MacNotifier;
 use crate::ports;
+use crate::screens::canvases::render::OffScreen;
 use crate::services::{self, Running};
 
 /// Why there are no boards to show.
@@ -172,7 +174,11 @@ impl Place {
         };
         let notifier: Option<Arc<MacNotifier>> = (!self.is_demo()).then(Arc::default);
         let ports = match (&self.ports, &notifier) {
-            (PortsFor::Demo(fakes), _) => fakes.ports(),
+            (PortsFor::Demo(fakes), _) => Ports {
+                // Pictures are drawn here and reach nothing outside.
+                canvases: Arc::new(OffScreen::new(fakes.lookups.clone())),
+                ..fakes.ports()
+            },
             (PortsFor::ThisMac, notifier) => ports::real(
                 &self.root,
                 notifier.clone().unwrap_or_default(),
