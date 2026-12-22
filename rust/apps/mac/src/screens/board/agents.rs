@@ -16,7 +16,7 @@ use clawban_engine::monitor::acts::Worktree;
 use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::monitor::{Health, Reach};
 use clawban_engine::notify::OnShow;
-use clawban_engine::outbound::Act;
+use clawban_engine::outbound::{Act, Asker};
 use clawban_engine::services::Desk;
 use rune::Tx;
 
@@ -172,7 +172,7 @@ impl AppState {
             }
         };
         let settle = move |desk: &Desk| {
-            let did = desk.monitor.set_settled(id, settled, worktree);
+            let did = desk.monitor.set_settled(id, settled, worktree, Asker::User);
             did.map(|did| did.0)
         };
         self.act_outside(act.to_string(), settle, done, tx);

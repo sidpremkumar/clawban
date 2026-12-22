@@ -348,3 +348,14 @@ fn a_registered_token_in_what_a_card_waits_for_is_masked() {
     t3.redactor.register("old-photos");
     assert_eq!(title(), "Approve: rm -rf build/[REDACTED]");
 }
+
+#[test]
+fn a_registered_token_in_what_an_agent_said_is_masked() {
+    let home = home("completed");
+    let t3 = setup(home.paths(), |_| shows("completed", "It is sample-key."));
+    t3.redactor.register("sample-key");
+    let state = t3.runtime.status(&agent("t")).unwrap();
+    assert_eq!(state.last_message.unwrap(), "It is [REDACTED].");
+    let read = t3.runtime.read(&agent("t"), ReadRequest { limit: 5 });
+    assert_eq!(read.unwrap()[0].text, "It is [REDACTED].");
+}

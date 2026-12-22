@@ -173,7 +173,7 @@ fn start_crew(app: &mut AppState, crew: Crew, board: BoardId, tx: &mut Tx) {
         let (captain, minion) = if has_minion {
             start_captain_with_minion(&engine, out, board)
         } else {
-            (start_captain(&engine, out, board), None)
+            (start_captain(&engine, out, board, None), None)
         };
         Ok::<_, Infallible>(match captain {
             Ok(Answer::DryRun) => Answer::DryRun,

@@ -15,6 +15,7 @@ use crate::events::Errand;
 use crate::monitor::acts::Worktree;
 use crate::monitor::fakes::{Watch, completed, with_pulls};
 use crate::monitor::schedule::{MERGED, rechecks_merged};
+use crate::outbound::Asker;
 use crate::testing::{T0, agent, errands, pr};
 use clawban_domain::agent_runtime::RuntimeError;
 
@@ -307,7 +308,9 @@ fn unsettling_from_clawban_moves_once_and_later_looks_leave_the_card_alone() {
     let watch = Watch::new();
     let card = watch.with_card(ColumnRole::Done, settled(&[merged_pr()]));
     watch.eyes.pulls(THREAD, &[merged_pr()]);
-    let unsettled = watch.monitor.set_settled(card, false, Worktree::Keep);
+    let unsettled = watch
+        .monitor
+        .set_settled(card, false, Worktree::Keep, Asker::User);
     unsettled.unwrap();
     assert_eq!(watch.hands.take(), ["unsettle t-1"]);
     assert_eq!(watch.role(card), ColumnRole::InProgress);
@@ -337,7 +340,9 @@ fn a_look_during_an_unsettling_of_clawbans_own_does_not_move_the_card() {
         let card = engine.view().card(card).cloned().unwrap();
         assert_eq!(card.last_move, None, "not yet");
     }));
-    let unsettled = watch.monitor.set_settled(card, false, Worktree::Keep);
+    let unsettled = watch
+        .monitor
+        .set_settled(card, false, Worktree::Keep, Asker::User);
     unsettled.unwrap();
     assert_eq!(watch.role(card), ColumnRole::InProgress);
     let by = moved_by(&watch, card);
@@ -354,7 +359,9 @@ fn unsettling_from_clawban_asks_the_board_and_not_the_card() {
         if !board_moves {
             stop_auto_move(&watch, watch.card(card).board_id);
         }
-        let unsettled = watch.monitor.set_settled(card, false, Worktree::Keep);
+        let unsettled = watch
+            .monitor
+            .set_settled(card, false, Worktree::Keep, Asker::User);
         unsettled.unwrap();
         assert_eq!(watch.role(card), role);
         assert!(!watch.agent(card).settled);
@@ -368,13 +375,17 @@ fn a_card_stays_when_unsettling_fails_or_its_thread_is_settled() {
     let card = watch.add_agent(board, ColumnRole::Done, settled(&[]));
     let refused = RuntimeError::Failed("T3 refused".to_owned());
     watch.hands.fail(refused);
-    let failed = watch.monitor.set_settled(card, false, Worktree::Keep);
+    let failed = watch
+        .monitor
+        .set_settled(card, false, Worktree::Keep, Asker::User);
     assert_eq!(failed.unwrap_err().to_string(), "T3 refused");
     assert_eq!(watch.role(card), ColumnRole::Done);
     assert!(watch.agent(card).settled);
 
     let other = watch.add_agent(board, ColumnRole::Review, completed("t-2"));
-    let done = watch.monitor.set_settled(other, true, Worktree::Keep);
+    let done = watch
+        .monitor
+        .set_settled(other, true, Worktree::Keep, Asker::User);
     done.unwrap();
     assert_eq!(watch.role(other), ColumnRole::Review);
     assert!(watch.agent(other).settled);
@@ -589,4 +600,20 @@ fn a_dismissed_turn_comes_back_once_the_agent_runs_again() {
     watch.eyes.status(THREAD, AgentStatus::Running);
     watch.monitor.refresh(card);
     assert!(!watch.agent(card).turn_dismissed);
+}
+
+#[test]
+fn a_card_moved_by_a_tool_that_unsettled_its_thread_says_so() {
+    let watch = Watch::new();
+    let card = watch.with_card(ColumnRole::Done, settled(&[]));
+    let unsettled = watch
+        .monitor
+        .set_settled(card, false, Worktree::Keep, Asker::Tool);
+    unsettled.unwrap();
+    assert_eq!(watch.role(card), ColumnRole::InProgress);
+    let by = moved_by(&watch, card);
+    assert_eq!(
+        by,
+        "auto-move: a clawban_settle_thread tool call unsettled its thread"
+    );
 }

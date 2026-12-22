@@ -19,7 +19,7 @@ use crate::monitor::acts::Worktree;
 use crate::monitor::fakes::{PANE, Watch, completed, with_pulls};
 use crate::monitor::start::StartOptions;
 use crate::notify::Tools;
-use crate::outbound::{Answer, Outbound};
+use crate::outbound::{Answer, Asker, Outbound};
 use crate::outbox::Mail;
 use crate::testing::{T0, agent, errands, pane, pr};
 use clawban_domain::time::Span;
@@ -299,7 +299,9 @@ fn settling_by_itself_never_connects_to_t3() {
     watch.eyes.connected(false);
     watch.monitor.poll(true);
     assert_eq!(watch.hands.take(), NOTHING);
-    let settled = watch.monitor.set_settled(card, true, Worktree::Keep);
+    let settled = watch
+        .monitor
+        .set_settled(card, true, Worktree::Keep, Asker::User);
     settled.unwrap();
     assert_eq!(watch.hands.take(), ["connect", "settle t-1"]);
 }
@@ -362,7 +364,10 @@ fn settling_a_pane_passes_on_whether_the_board_approves_cloves_steps() {
         rex.approve_clove_steps = approves;
         watch.run(BoardCommand::Edit(board, BoardField::Rex(Some(rex))));
         let remove = Worktree::Remove { keep_forks: false };
-        watch.monitor.set_settled(card, true, remove).unwrap();
+        watch
+            .monitor
+            .set_settled(card, true, remove, Asker::User)
+            .unwrap();
         assert_eq!(*watch.hands.approvals.lock().unwrap(), [approves]);
     }
 }
@@ -435,7 +440,8 @@ fn a_dry_run_keeps_the_boards_current_and_reaches_no_agent() {
     dry.poll(true);
     let (answer, progress) = dry.send(pane_card, "Go on").unwrap();
     assert_eq!((answer, progress.len()), (Answer::DryRun, 0));
-    dry.set_settled(card, true, Worktree::Keep).unwrap();
+    dry.set_settled(card, true, Worktree::Keep, Asker::User)
+        .unwrap();
     dry.complete_board(watch.card(card).board_id).unwrap();
     assert_eq!(dry.detach(pane_card).unwrap(), Answer::DryRun);
     assert!(watch.card(pane_card).agent.is_none(), "the card is its own");
@@ -451,4 +457,17 @@ fn a_dry_run_keeps_the_boards_current_and_reaches_no_agent() {
     );
     assert_eq!(out.summary(), "dry-run, 0 sent");
     assert_eq!(watch.hands.take(), NOTHING);
+}
+
+#[test]
+fn an_agent_that_settles_a_thread_doesnt_connect_clawban_to_t3() {
+    let watch = Watch::new();
+    let card = watch.with_card(ColumnRole::Review, completed("t-1"));
+    watch.eyes.connected(false);
+    let settled = watch
+        .monitor
+        .set_settled(card, true, Worktree::Keep, Asker::Tool);
+    settled.unwrap();
+    assert_eq!(watch.hands.take(), ["settle t-1"]);
+    assert!(watch.agent(card).settled);
 }

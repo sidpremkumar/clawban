@@ -140,17 +140,6 @@ fn short(name: &str) -> String {
     format!("{cut}…")
 }
 
-/// The link a notification opens.
-pub const fn link(target: Target) -> DeepLink {
-    match target {
-        // The board's captain is who speaks for it.
-        Target::Board(id) => DeepLink::Captain(id),
-        Target::Inbox(id) => DeepLink::Inbox(id),
-        Target::Card(id) => DeepLink::Card(id),
-        Target::Mission(id) => DeepLink::Mission(id),
-    }
-}
-
 /// What a notification shows and carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Content {
@@ -162,7 +151,7 @@ pub struct Content {
 
 /// macOS has a subtitle for the origin; Rune's notifications have none, so it is the body's first line.
 pub fn content(notification: &Notification, view: Option<&View>) -> Content {
-    let link = notification.target.map(link);
+    let link = notification.target.map(Target::link);
     let origin = link
         .zip(view)
         .and_then(|(link, view)| Origin::of(link, view));

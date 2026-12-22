@@ -1,5 +1,6 @@
 //! The tools. Each has typed arguments and a typed answer, and reads and changes boards only through the engine.
 
+mod agents;
 mod args;
 mod boards;
 mod cards;
@@ -8,12 +9,16 @@ mod crew;
 mod due_today;
 mod icon;
 mod import;
+mod inbox;
 mod lookup;
+mod messages;
+mod notify;
 mod outside;
 mod page;
 mod refusal;
 mod show;
 mod status;
+mod talk;
 mod watch;
 mod window;
 
@@ -47,6 +52,12 @@ pub(crate) enum ToolError {
     },
     #[error("{0} is not available yet in this build of Clawban. Nothing was changed.")]
     NotYet(&'static str),
+    /// The agent gets this one as data too, to tell it from a failure.
+    #[error("{why}\n\n{{\n  \"error\": \"unsupported_on_rex\",\n  \"hint\": \"{hint}\"\n}}")]
+    NotInRex {
+        why: &'static str,
+        hint: &'static str,
+    },
     #[error("Pass `board` or `card`.")]
     NothingToOpen,
     #[error(transparent)]
@@ -74,6 +85,30 @@ pub(crate) struct Ask<'a> {
     pub thread: Option<&'a ThreadId>,
 }
 
+impl Ask<'_> {
+    /// Marks what others wrote in one answer or message.
+    fn fence(&self) -> Result<Fence, ToolError> {
+        Ok(Fence::random_from(auth::random()?))
+    }
+}
+
+/// An argument that has to be there and say something.
+fn needed<'a>(text: Option<&'a str>, name: &'static str) -> Result<&'a str, Refusal> {
+    lookup::given(text).ok_or(Refusal::Missing(name))
+}
+
+/// Says that nothing went out, and what would have happened.
+fn dry_run(would: &str) -> String {
+    format!("This is a dry run: {would}, and nothing was.")
+}
+
+/// Why something went wrong, to go into a sentence. What asks whether T3 runs does so itself.
+fn reason(why: &impl ToString) -> String {
+    let why = why.to_string();
+    let why = why.strip_suffix(" Is T3 Code running?").unwrap_or(&why);
+    why.trim_end_matches('.').to_owned()
+}
+
 /// What a tool says.
 pub(crate) enum Answer<T> {
     /// Only words, all Clawban's own.
@@ -82,19 +117,23 @@ pub(crate) enum Answer<T> {
     Plain(String, T),
     /// Words, and data in which prose from outside gets fenced.
     Fenced(String, T),
+    /// The same for one Inbox item, whose summary is prose as well.
+    Item(String, T),
 }
 
 impl<T: Serialize> Answer<T> {
     fn text(self) -> Result<String, ToolError> {
         let value = |data: T| serde_json::to_value(data).map_err(ToolError::Answer);
-        Ok(match self {
-            Self::Said(text) => text,
-            Self::Plain(summary, data) => format!("{summary}\n\n{:#}", value(data)?),
-            Self::Fenced(summary, data) => {
-                let fence = Fence::random_from(auth::random()?);
-                fencing::text(&summary, value(data)?, None, &fence)
-            }
-        })
+        let fenced = |summary: &str, data, root| {
+            let fence = Fence::random_from(auth::random()?);
+            Ok(fencing::text(summary, value(data)?, root, &fence))
+        };
+        match self {
+            Self::Said(text) => Ok(text),
+            Self::Plain(summary, data) => Ok(format!("{summary}\n\n{:#}", value(data)?)),
+            Self::Fenced(summary, data) => fenced(&summary, data, None),
+            Self::Item(summary, data) => fenced(&summary, data, Some("inbox")),
+        }
     }
 }
 
@@ -166,20 +205,20 @@ tools! {
     "import_t3_thread" => import::ImportT3Thread,
     "import_rex_session" => import::ImportRexSession,
     "update_card" => cards::UpdateCard,
-    "start_agent",
+    "start_agent" => agents::StartAgent,
     "board_status" => status::BoardStatus,
     "show_board" => page::ShowBoard,
-    "set_mate",
+    "set_mate" => crew::SetMate,
     "open" => window::Open,
     "create_due_today_board" => due_today::CreateDueToday,
-    "notify_user",
-    "tell_mate",
-    "inbox",
-    "inbox_resolve",
-    "tell_minion",
-    "post_to_board",
-    "ask_board_mate",
-    "tell_mission_mate",
+    "notify_user" => notify::NotifyUser,
+    "tell_mate" => inbox::TellMate,
+    "inbox" => inbox::ReadInbox,
+    "inbox_resolve" => inbox::ResolveItem,
+    "tell_minion" => talk::TellMinion,
+    "post_to_board" => talk::PostToBoard,
+    "ask_board_mate" => talk::AskBoardMate,
+    "tell_mission_mate" => talk::TellMissionMate,
     "watch_pr" => watch::WatchPr,
     "start_mission",
     "mission_ask",
@@ -202,11 +241,11 @@ tools! {
     "get_canvases",
     "link_canvas",
     "unlink_canvas",
-    "send_to_agent",
-    "read_agent",
-    "answer_agent",
-    "detach_agent",
-    "settle_thread",
+    "send_to_agent" => messages::SendToAgent,
+    "read_agent" => messages::ReadAgent,
+    "answer_agent" => messages::AnswerAgent,
+    "detach_agent" => agents::DetachAgent,
+    "settle_thread" => agents::SettleThread,
 }
 
 #[cfg(test)]

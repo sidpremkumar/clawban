@@ -12,7 +12,7 @@ use clawban_engine::engine::Engine;
 use clawban_engine::monitor::eyes::Eyes;
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::outbound::{
-    GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
+    Asker, GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
     ThreadAct, ThreadError,
 };
 use clawban_engine::ports::fakes::{FakeLookups, Quiet};
@@ -182,7 +182,7 @@ impl Hands for Live {
         unasked()
     }
 
-    fn change_thread(&self, _: &ThreadId, _: &ThreadAct) -> Result<(), ThreadError> {
+    fn change_thread(&self, _: &ThreadId, _: &ThreadAct, _: Asker) -> Result<(), ThreadError> {
         Ok(())
     }
 

@@ -98,7 +98,14 @@ fn replace(
     old: &CoordinatorThread,
     handed_over: Option<&str>,
 ) -> Result<Recycled, CrewError> {
-    let started = launch(engine, out, (board, seat), MateBrief::Handoff, handed_over)?;
+    let started = launch(
+        engine,
+        out,
+        (board, seat),
+        MateBrief::Handoff,
+        handed_over,
+        None,
+    )?;
     let Answer::Done(new) = started else {
         return Ok(Recycled::DryRun);
     };

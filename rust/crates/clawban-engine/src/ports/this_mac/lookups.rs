@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::sync::PoisonError;
 
-use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::agent_runtime::{RuntimeKind, ThreadMessage};
 use clawban_domain::board::workspace::T3Project;
-use clawban_domain::ids::{ProjectId, RexSessionId, ThreadId};
+use clawban_domain::ids::{ProjectId, RexBlockId, RexSessionId, ThreadId};
 use clawban_domain::pr::labels::Label;
 use clawban_integrations::git::Git;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
@@ -12,8 +12,9 @@ use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
 use clawban_integrations::rex::import::{self, Pane};
 use clawban_integrations::rex::transcript::TranscriptSources;
-use clawban_integrations::t3::cli::ThreadListing;
+use clawban_integrations::t3::cli::{CliError, ThreadListing};
 use clawban_integrations::t3::db::DbError;
+use clawban_integrations::t3::db::state::ThreadSnapshot;
 use clawban_integrations::t3::db::threads::ThreadModelState;
 use clawban_integrations::t3::models::{self, ModelSelection, Provider};
 use clawban_integrations::t3::requests::PendingRequest;
@@ -101,6 +102,21 @@ impl Lookups for ThisMac {
             return Err(PictureError::DryRun);
         }
         Ok(images::board_icon(&self.web, address)?)
+    }
+
+    fn t3_conversation(
+        &self,
+        thread: &ThreadId,
+        limit: usize,
+    ) -> Result<(ThreadSnapshot, Vec<ThreadMessage>), CliError> {
+        self.t3
+            .cli
+            .conversation(thread, limit, &self.parts.redactor)
+    }
+
+    fn rex_text(&self, session: &RexSessionId, block: &RexBlockId) -> Result<String, RexError> {
+        let text = self.rex_client.capture(session, block)?;
+        Ok(self.parts.redactor.redact(&text))
     }
 
     fn t3_transcripts(&self) -> Option<T3Transcripts> {

@@ -1,6 +1,7 @@
 //! Starting a board's captain, minion and mission mates. The calls block until the runtime has answered.
 
-use clawban_domain::agent_runtime::SendRequest;
+use clawban_domain::agent_runtime::{RuntimeKind, SendRequest};
+use clawban_domain::board::workspace::RexCliChoice;
 use clawban_domain::coordinator::updates::CURRENT_VERSION;
 use clawban_domain::coordinator::{
     Captain, CoordinatorThread, CrewMember, CrewMessage, Minion, MissionMate,
@@ -13,7 +14,7 @@ use super::prompts::minion_split_note;
 use super::{CrewError, Place, part_of};
 use crate::command::{Command, CommandError, CoordinatorCommand, MissionCommand, Seat};
 use crate::engine::Engine;
-use crate::outbound::{Answer, Outbound, StartCoordinator};
+use crate::outbound::{Acted, Answer, Outbound, StartCoordinator};
 
 /// What came of starting a session.
 pub type Started = Result<Answer<CoordinatorThread>, CrewError>;
@@ -25,13 +26,15 @@ fn gone(seat: Seat) -> CommandError {
     }
 }
 
-/// Starts a session for the seat, without putting it there. `prompt` is what it is told, when that isn't the usual.
+/// Starts a session for the seat, without putting it there. `prompt` is what it is told, when that isn't the
+/// usual, and `cli` what a captain in Rex runs in.
 pub(crate) fn launch(
     engine: &Engine,
     out: &Outbound,
     (board, seat): (BoardId, Seat),
     brief: MateBrief,
     prompt: Option<&str>,
+    cli: Option<RexCliChoice>,
 ) -> Started {
     let view = engine.view();
     let place = Place::find(&view, board, seat).ok_or_else(|| gone(seat))?;
@@ -54,6 +57,7 @@ pub(crate) fn launch(
         title: &place.title(),
         prompt,
         model: model.as_ref(),
+        rex: cli.as_ref(),
         window: window.as_deref(),
     })?;
     Ok(match answer {
@@ -83,14 +87,43 @@ fn leave_pane(out: &Outbound, old: Option<&CoordinatorThread>) {
     }
 }
 
+/// Takes whoever has the seat off the board, and lets go of its Rex pane. A T3 thread stays, so the user can go back to
+/// it. The seat is empty whatever came of the pane, which is the answer: `None` when there was none to let go of, or no
+/// `out` to do it with.
+pub fn empty_seat(
+    engine: &Engine,
+    out: Option<&Outbound>,
+    board: BoardId,
+    seat: Seat,
+) -> Result<Option<Acted<()>>, CommandError> {
+    let old = current(engine, board, seat);
+    engine.apply(match seat {
+        Seat::Captain => CoordinatorCommand::SetCaptain(board, None),
+        Seat::Minion => CoordinatorCommand::SetMinion(board, None),
+        Seat::MissionMate(mission) => CoordinatorCommand::SetMissionMate {
+            board,
+            mission,
+            mate: None,
+        },
+    })?;
+    let in_rex = old.filter(|old| old.effective_runtime() == RuntimeKind::Rex);
+    Ok(out.zip(in_rex).map(|(out, old)| out.retire(&old)))
+}
+
 fn current(engine: &Engine, board: BoardId, seat: Seat) -> Option<CoordinatorThread> {
     Place::find(&engine.view(), board, seat)?.thread().cloned()
 }
 
 /// Starts a session for the seat and puts it there.
-fn start(engine: &Engine, out: &Outbound, board: BoardId, seat: Seat, brief: MateBrief) -> Started {
+fn start(
+    engine: &Engine,
+    out: &Outbound,
+    (board, seat): (BoardId, Seat),
+    brief: MateBrief,
+    cli: Option<RexCliChoice>,
+) -> Started {
     let old = current(engine, board, seat);
-    let answer = launch(engine, out, (board, seat), brief, None)?;
+    let answer = launch(engine, out, (board, seat), brief, None, cli)?;
     if let Answer::Done(thread) = &answer {
         let seated = engine.apply(take_seat(board, seat, brief, thread, old.is_some()));
         let has_seat =
@@ -147,15 +180,33 @@ fn take_seat(
     .into()
 }
 
-/// Starts a new captain for the board, in place of the one it has.
-pub fn start_captain(engine: &Engine, out: &Outbound, board: BoardId) -> Started {
-    start(engine, out, board, Seat::Captain, MateBrief::Planning)
+/// Starts a new captain for the board, in place of the one it has. `cli` is what this one runs in on a Rex board, when
+/// that isn't the board's usual.
+pub fn start_captain(
+    engine: &Engine,
+    out: &Outbound,
+    board: BoardId,
+    cli: Option<RexCliChoice>,
+) -> Started {
+    start(
+        engine,
+        out,
+        (board, Seat::Captain),
+        MateBrief::Planning,
+        cli,
+    )
 }
 
 /// Starts a minion, which gets the board's events from then on, and tells a running captain: what it was told when it
 /// started doesn't know of one.
 pub fn start_minion(engine: &Engine, out: &Outbound, board: BoardId) -> Started {
-    let started = start(engine, out, board, Seat::Minion, MateBrief::Planning)?;
+    let started = start(
+        engine,
+        out,
+        (board, Seat::Minion),
+        MateBrief::Planning,
+        None,
+    )?;
     let captain = current(engine, board, Seat::Captain);
     mention(out, captain.as_ref(), minion_split_note());
     Ok(started)
@@ -171,9 +222,16 @@ pub fn start_captain_with_minion(
     let minion = match current(engine, board, Seat::Minion) {
         Some(_) => Ok(()),
         // The captain there is now is replaced in a moment, so it isn't told.
-        None => start(engine, out, board, Seat::Minion, MateBrief::Planning).map(drop),
+        None => start(
+            engine,
+            out,
+            (board, Seat::Minion),
+            MateBrief::Planning,
+            None,
+        )
+        .map(drop),
     };
-    (start_captain(engine, out, board), minion.err())
+    (start_captain(engine, out, board, None), minion.err())
 }
 
 /// Starts the mate of a mission. For one that is under way, the captain and the message board are told too.
@@ -184,7 +242,13 @@ pub fn start_mission_mate(
     mission: MissionId,
     brief: MateBrief,
 ) -> Started {
-    let started = start(engine, out, board, Seat::MissionMate(mission), brief)?;
+    let started = start(
+        engine,
+        out,
+        (board, Seat::MissionMate(mission)),
+        brief,
+        None,
+    )?;
     if brief == MateBrief::Planning {
         return Ok(started);
     }

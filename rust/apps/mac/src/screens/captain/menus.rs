@@ -2,7 +2,7 @@
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::ids::{BoardId, CardId};
-use clawban_engine::command::{CoordinatorCommand, PanelEdit, UiCommand};
+use clawban_engine::command::{PanelEdit, Seat, UiCommand};
 use clawban_engine::query::View;
 use rune::{PopupItem, PopupMenu, Tx};
 
@@ -100,13 +100,9 @@ impl AppState {
                     self.open_in_runtime(&minion, tx);
                 }
             }
-            "remove-minion" => {
-                self.apply(CoordinatorCommand::SetMinion(board, None), tx);
-            }
+            "remove-minion" => self.empty_seat(board, Seat::Minion, tx),
             "copy-link" => tx.copy(board_link(on)),
-            "remove" => {
-                self.apply(CoordinatorCommand::SetCaptain(board, None), tx);
-            }
+            "remove" => self.empty_seat(board, Seat::Captain, tx),
             card => {
                 if let Ok(card) = card.parse::<CardId>() {
                     self.apply(UiCommand::OpenAgentChat(card), tx);
