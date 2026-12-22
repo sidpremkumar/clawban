@@ -10,9 +10,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use clawban_domain::agent_runtime::{
-    RuntimeError, SendRequest, SettleRequest, StartRequest, Started,
-};
+use clawban_domain::agent_runtime::{RuntimeError, SendRequest, StartRequest, Started};
 use clawban_domain::board::Board;
 use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::agent::CardAgent;
@@ -22,6 +20,7 @@ use clawban_domain::time::Timestamp;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::linear::sync::Executed;
 use clawban_integrations::linear::sync::Plan;
+use clawban_integrations::rex::runtime::RemoveWorktree;
 
 use crate::ports::PortError;
 use live::{LiveRefused, Permit};
@@ -52,6 +51,23 @@ pub struct StartCoordinator<'a> {
     pub window: Option<&'a str>,
 }
 
+/// A thread to file away as done, or to take back out.
+#[derive(Clone, Debug, Default)]
+pub struct Settle {
+    pub settled: bool,
+    /// Remove the worktree of an agent in Rex along with its pane.
+    pub worktree: Option<RemoveWorktree>,
+}
+
+impl Settle {
+    pub const fn to(settled: bool) -> Self {
+        Self {
+            settled,
+            worktree: None,
+        }
+    }
+}
+
 /// What can act on the outside world. Every call blocks.
 pub trait Hands: Send + Sync {
     fn send(&self, agent: &CardAgent, request: &SendRequest) -> Result<(), RuntimeError>;
@@ -60,7 +76,11 @@ pub trait Hands: Send + Sync {
         to: &CoordinatorThread,
         request: &SendRequest,
     ) -> Result<(), RuntimeError>;
-    fn settle(&self, agent: &CardAgent, request: SettleRequest) -> Result<(), RuntimeError>;
+    fn settle(&self, agent: &CardAgent, request: &Settle) -> Result<(), RuntimeError>;
+    /// Gets Clawban leave to change threads in T3.
+    fn connect_to_t3(&self) -> Result<(), RuntimeError>;
+    /// Forgets what Clawban keeps for an agent in Rex whose pane goes on without it.
+    fn let_go(&self, agent: &CardAgent) -> Result<(), RuntimeError>;
     /// Ends a coordinator's session: settles its T3 thread, or lets go of its Rex pane.
     fn retire(&self, coordinator: &CoordinatorThread) -> Result<(), RuntimeError>;
     fn start(&self, request: &StartRequest) -> Result<Started, RuntimeError>;
@@ -87,6 +107,8 @@ pub enum Act {
         thread: ThreadId,
         settled: bool,
     },
+    ConnectToT3,
+    LetGo(ThreadId),
     Retire(ThreadId),
     Start {
         card: Option<CardId>,
@@ -118,6 +140,8 @@ impl fmt::Display for Act {
                 let what = if *settled { "settle" } else { "unsettle" };
                 write!(f, "{what} {thread}")
             }
+            Self::ConnectToT3 => write!(f, "connect to T3 Code"),
+            Self::LetGo(thread) => write!(f, "let go of {thread}"),
             Self::Retire(thread) => write!(f, "end the session of {thread}"),
             Self::Start { title, .. } => write!(f, "start an agent: {title}"),
             Self::StartCoordinator { title, .. } => write!(f, "start {title}"),
@@ -305,12 +329,21 @@ impl Outbound {
         self.act(act, |hands| hands.send_to_coordinator(to, request))
     }
 
-    pub fn settle(&self, agent: &CardAgent, request: SettleRequest) -> Acted<()> {
+    pub fn settle(&self, agent: &CardAgent, request: &Settle) -> Acted<()> {
         let act = Act::Settle {
             thread: agent.thread_id.clone(),
             settled: request.settled,
         };
         self.act(act, |hands| hands.settle(agent, request))
+    }
+
+    pub fn connect_to_t3(&self) -> Acted<()> {
+        self.act(Act::ConnectToT3, |hands| hands.connect_to_t3())
+    }
+
+    pub fn let_go(&self, agent: &CardAgent) -> Acted<()> {
+        let act = Act::LetGo(agent.thread_id.clone());
+        self.act(act, |hands| hands.let_go(agent))
     }
 
     pub fn retire(&self, coordinator: &CoordinatorThread) -> Acted<()> {

@@ -3,9 +3,10 @@
 //! Claude Code keeps a transcript, whose place the hook reports. That report could name any file, so only one of the
 //! agent's own project is read. For the other CLIs it's the text in the pane.
 
-use std::fs::File;
+use std::fs::{self, File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,6 +30,8 @@ const LONGEST_TEXT: usize = 6000;
 /// How often the pane's text is asked for.
 const CAPTURE_EVERY: Span = Span::seconds(2);
 const LONGEST_CAPTURE: usize = 64 * 1024;
+/// How much of what was read is compared before reading on, to notice a file that was written anew.
+const COMPARED: usize = 1024;
 
 /// The folder in `~/.claude/projects` where Claude Code keeps the transcripts of a workspace.
 pub fn project_folder_name(workspace: &Path) -> String {
@@ -76,6 +79,34 @@ fn open_confined(path: &Path, workspace: &Path, projects: &Path) -> Option<Owned
     Some(file)
 }
 
+/// Tells whether a file is still the same without reading it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileStamp {
+    /// Device and inode.
+    file: (u64, u64),
+    size: u64,
+    /// Seconds and nanoseconds.
+    modified: (i64, i64),
+}
+
+impl FileStamp {
+    fn of(file: &Metadata) -> Self {
+        Self {
+            file: (file.dev(), file.ino()),
+            size: file.len(),
+            modified: (file.mtime(), file.mtime_nsec()),
+        }
+    }
+}
+
+/// What one read of a [`Tail`] did.
+struct Taken {
+    /// The items are of another file, or of this one written anew.
+    started_over: bool,
+    /// How many items were read, of which the last ones are kept.
+    items: usize,
+}
+
 /// Reads a transcript as it grows.
 #[derive(Default)]
 struct Tail {
@@ -85,14 +116,22 @@ struct Tail {
     is_skipping: bool,
     lines: usize,
     items: Vec<Item>,
+    /// The file at the last read.
+    seen: Option<FileStamp>,
+    /// That read got to its end.
+    is_at_end: bool,
+    /// The last bytes before `at`.
+    before: Vec<u8>,
 }
 
 impl Tail {
     /// Takes in what was added since the last call, up to a chunk of it.
-    fn read(&mut self, file: OwnedFd, path: &Path, redactor: &Redactor) -> std::io::Result<()> {
+    fn read(&mut self, file: OwnedFd, path: &Path, redactor: &Redactor) -> std::io::Result<Taken> {
         let mut file = File::from(file);
-        let size = file.metadata()?.len();
-        if self.path != path || size < self.at {
+        let now = FileStamp::of(&file.metadata()?);
+        let size = now.size;
+        let started_over = self.path != path || !self.goes_on_in(&mut file, now)?;
+        if started_over {
             *self = Self {
                 path: path.to_owned(),
                 // Of a long transcript only the end is of interest. It starts within a line.
@@ -104,6 +143,10 @@ impl Tail {
         file.seek(SeekFrom::Start(self.at))?;
         let mut chunk = Vec::new();
         file.take(CHUNK).read_to_end(&mut chunk)?;
+        #[cfg(test)]
+        CHUNKS_READ.set(CHUNKS_READ.get() + 1);
+        let start = self.at;
+        let mut taken = 0;
 
         let mut rest = &chunk[..];
         while let Some(end) = rest.iter().position(|b| *b == b'\n') {
@@ -112,7 +155,9 @@ impl Tail {
             rest = after;
             if !std::mem::take(&mut self.is_skipping) && line.len() <= LONGEST_LINE {
                 self.lines += 1;
-                self.items.extend(items(line, self.lines, redactor));
+                let new = items(line, self.lines, redactor);
+                taken += new.len();
+                self.items.extend(new);
             }
         }
         // What is left is the start of a line. It's read again once the line has ended, unless it's too long anyway.
@@ -122,7 +167,43 @@ impl Tail {
         }
         let extra = self.items.len().saturating_sub(MOST_ITEMS);
         self.items.drain(..extra);
-        Ok(())
+
+        self.before
+            .extend_from_slice(&chunk[..(self.at - start) as usize]);
+        let extra = self.before.len().saturating_sub(COMPARED);
+        self.before.drain(..extra);
+        self.is_at_end = start + chunk.len() as u64 >= size;
+        self.seen = Some(now);
+        Ok(Taken {
+            started_over,
+            items: taken,
+        })
+    }
+
+    /// Whether `file` is the one read last, with nothing but more at its end. A transcript only grows, so one that
+    /// changed without growing was written anew.
+    fn goes_on_in(&self, file: &mut File, now: FileStamp) -> std::io::Result<bool> {
+        let Some(seen) = self.seen else {
+            return Ok(false);
+        };
+        if seen == now {
+            return Ok(true);
+        }
+        if seen.file != now.file || now.size <= seen.size || now.size < self.at {
+            return Ok(false);
+        }
+        let mut before = vec![0; self.before.len()];
+        file.seek(SeekFrom::Start(self.at - before.len() as u64))?;
+        file.read_exact(&mut before)?;
+        Ok(before == self.before)
+    }
+
+    /// Whether everything in the file at `path` has been read. Doesn't open it: `seen` came from a file that was
+    /// allowed, and this says only whether that one is still there.
+    fn is_done_with(&self, path: &Path) -> bool {
+        self.is_at_end
+            && self.path == path
+            && fs::symlink_metadata(path).is_ok_and(|file| self.seen == Some(FileStamp::of(&file)))
     }
 }
 
@@ -231,6 +312,27 @@ fn capped(text: &str) -> String {
     }
 }
 
+/// Where the last read of a transcript got it from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Source {
+    #[default]
+    Nothing,
+    File,
+    Pane,
+}
+
+/// What [`TranscriptReader::read_changes`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Update {
+    /// The items are the same as last time.
+    Unchanged,
+    /// These come after the ones before. At most the newest 300.
+    Added(Vec<Item>),
+    /// These are all there are; forget the ones before. So is the first read, a file that was cut short or replaced,
+    /// and each new text of a pane.
+    Replaced(Vec<Item>),
+}
+
 /// The transcript of one agent.
 pub struct TranscriptReader {
     agent: RexAgentRef,
@@ -242,6 +344,7 @@ pub struct TranscriptReader {
     clock: Arc<dyn Clock>,
     tail: Tail,
     captured: Option<(Timestamp, Vec<Item>)>,
+    source: Source,
 }
 
 /// What reading a transcript needs.
@@ -272,23 +375,66 @@ impl TranscriptReader {
             clock: sources.clock,
             tail: Tail::default(),
             captured: None,
+            source: Source::Nothing,
         }
     }
 
     /// The newest items, oldest first. Blocks.
     pub fn read(&mut self) -> Vec<Item> {
-        if self.agent.cli == RexCli::Claude {
-            let (agent, block) = (&self.agent.agent_id, &self.agent.block_id);
-            let hook = self.telemetry.snapshot(agent, block);
-            if let Some(path) = hook.and_then(|hook| hook.transcript_path) {
-                let path = Path::new(&path);
-                let file = open_confined(path, &self.workspace, &self.projects);
-                if file.is_some_and(|file| self.tail.read(file, path, &self.redactor).is_ok()) {
-                    return self.tail.items.clone();
-                }
+        if let Some(path) = self.reported_path()
+            && self.read_file(&path).is_some()
+        {
+            return self.tail.items.clone();
+        }
+        self.source = Source::Pane;
+        self.capture()
+    }
+
+    /// Only what is new since the last read, by this or [`Self::read`]. A transcript whose file has the same size and
+    /// time as before isn't opened. Of a pane, the text is asked for as often as [`Self::read`] does. Blocks.
+    pub fn read_changes(&mut self) -> Update {
+        let source = self.source;
+        if let Some(path) = self.reported_path() {
+            if source == Source::File && self.tail.is_done_with(&path) {
+                return Update::Unchanged;
+            }
+            if let Some(taken) = self.read_file(&path) {
+                let items = &self.tail.items;
+                return if taken.started_over || source != Source::File {
+                    Update::Replaced(items.clone())
+                } else if taken.items == 0 {
+                    Update::Unchanged
+                } else {
+                    Update::Added(items[items.len().saturating_sub(taken.items)..].to_vec())
+                };
             }
         }
-        self.capture()
+        self.source = Source::Pane;
+        let before = self.captured.clone().map(|(_, items)| items);
+        let items = self.capture();
+        if source == Source::Pane && before.unwrap_or_default() == items {
+            Update::Unchanged
+        } else {
+            Update::Replaced(items)
+        }
+    }
+
+    /// Where the hook says Claude Code keeps the transcript.
+    fn reported_path(&self) -> Option<PathBuf> {
+        if self.agent.cli != RexCli::Claude {
+            return None;
+        }
+        let (agent, block) = (&self.agent.agent_id, &self.agent.block_id);
+        let hook = self.telemetry.snapshot(agent, block)?;
+        hook.transcript_path.map(PathBuf::from)
+    }
+
+    /// Takes in what is new in the file at `path`. `None` when it isn't the agent's own or can't be read.
+    fn read_file(&mut self, path: &Path) -> Option<Taken> {
+        let file = open_confined(path, &self.workspace, &self.projects)?;
+        let taken = self.tail.read(file, path, &self.redactor).ok()?;
+        self.source = Source::File;
+        Some(taken)
     }
 
     /// The text in the pane, asked for only every so often.
@@ -327,6 +473,12 @@ impl TranscriptReader {
         self.captured = Some((now, items.clone()));
         items
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this test has read a part of a file.
+    static CHUNKS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

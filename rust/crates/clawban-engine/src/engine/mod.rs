@@ -22,7 +22,7 @@ use clawban_store::workspace::Workspace;
 use clawban_store::workspace::file::SaveError;
 
 use crate::command::{Command, CommandError, Made, Outcome};
-use crate::events::{Change, Event, Hub};
+use crate::events::{Change, Errand, Event, Hub};
 use crate::ports::Ports;
 use crate::query::{Loadable, Pages, View};
 
@@ -121,8 +121,34 @@ impl Engine {
         &self,
         commands: impl IntoIterator<Item = Command>,
     ) -> Result<Outcome, CommandError> {
+        self.apply_in_turn(&mut locked(&self.inner.turn), commands)
+    }
+
+    /// Looks at the workspace, decides what to change, and changes it as one: nobody gets in between. `choose` has to be
+    /// quick, and can't give commands itself. The bytes it is given make new ids.
+    pub(crate) fn decide<T>(
+        &self,
+        choose: impl FnOnce(&Workspace, &mut Seed) -> (Vec<Command>, T),
+    ) -> Result<T, CommandError> {
+        let mut seed = locked(&self.inner.turn);
+        let (commands, value) = choose(&self.inner.store.snapshot(), &mut seed);
+        if !commands.is_empty() {
+            self.apply_in_turn(&mut seed, commands)?;
+        }
+        Ok(value)
+    }
+
+    /// Passes on something to do that no command asked for.
+    pub(crate) fn tell(&self, errand: Errand) {
+        self.inner.hub.publish(&[], &[errand]);
+    }
+
+    fn apply_in_turn(
+        &self,
+        seed: &mut Seed,
+        commands: impl IntoIterator<Item = Command>,
+    ) -> Result<Outcome, CommandError> {
         let inner = &*self.inner;
-        let mut seed = locked(&inner.turn);
         let before = inner.store.snapshot();
         let (settings, ui) = (inner.settings.get(), inner.ui.get());
         let mut draft = Draft {
@@ -131,7 +157,7 @@ impl Engine {
             ui: UiState::clone(&ui),
             now: self.now(),
             zone: &*inner.ports.zone,
-            seed: &mut seed,
+            seed,
             errands: Vec::new(),
             files: draft::FileChanges::default(),
             is_sync: false,
@@ -162,7 +188,6 @@ impl Engine {
         inner.ui.set(new_ui);
         files.remove(&inner.files);
         inner.hub.publish(&changes, &errands);
-        drop(seed);
         Ok(Outcome {
             made,
             changes,
