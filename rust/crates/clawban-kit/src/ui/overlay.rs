@@ -1,9 +1,9 @@
 //! Things that float over others or choose between them: popovers, the long tooltip, segmented controls.
 
-use rune::{El, Tx, col};
-use rune_kit::{Placement, Popover, SegmentedControl, SegmentedLook};
+use rune::{El, Tx, col, el, row};
+use rune_kit::{Placement, Popover, SegmentedControl, SegmentedLook, SegmentedMetrics};
 
-use crate::theme::{Theme, ThemeColor};
+use crate::theme::{CLEAR, Theme, ThemeColor};
 use crate::tokens::{TypeRole, radius, space};
 
 /// What opens a [`popover`].
@@ -60,7 +60,8 @@ pub fn help_card(theme: &Theme, title: &str, body: &str) -> El {
         }))
 }
 
-/// One of a few choices. The arrow keys move between them.
+/// One of a few choices. The arrow keys move between them. On an iPhone it is drawn as tall as on a Mac, in the middle
+/// of segments that are as tall and wide as a finger needs.
 pub fn segmented<S: 'static>(
     theme: &Theme,
     label: &str,
@@ -84,11 +85,56 @@ pub fn segmented<S: 'static>(
         inactive_ink: p.text_dim.color(),
         flat: true,
     };
-    SegmentedControl::new(choices, Some(selected))
+    let control = SegmentedControl::new(choices, Some(selected))
         .label(label)
         .key(format!("segmented-{label}"))
-        .look(look)
         .fit()
-        .on_pick(on_pick)
-        .build(&theme.kit)
+        .on_pick(on_pick);
+    let side = theme.t.touch_target();
+    if side <= 0.0 {
+        return control.look(look).build(&theme.kit);
+    }
+
+    // The control itself draws only its labels. Its track and its pill lie behind it, in columns as wide as its own.
+    let drawn = SegmentedMetrics::kit(&theme.kit);
+    let mut kit = theme.kit.clone();
+    kit.metrics.segmented = Some(SegmentedMetrics {
+        height: side,
+        ..drawn
+    });
+    let labels_only = SegmentedLook {
+        track_fill: CLEAR,
+        track_border_width: 0.0,
+        indicator_fill: CLEAR,
+        indicator_border_width: 0.0,
+        ..look
+    };
+    let pill = (selected < choices.len()).then(|| {
+        el().key("pill")
+            .h(drawn.height)
+            .radius(drawn.radius)
+            .fill(look.indicator_fill)
+            .border(look.indicator_border_width, look.indicator_border_color)
+            .token_motion(theme.kit.motion.control)
+            .grid_cell(selected)
+    });
+    let track = row()
+        .w_full()
+        .h(drawn.height)
+        .equal_columns(choices.len().max(1))
+        .radius(drawn.radius)
+        .fill(look.track_fill)
+        .border(look.track_border_width, look.track_border_color)
+        .children(pill);
+    let behind = row()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center_y()
+        .a11y_hidden()
+        .child(track);
+    let control = control
+        .look(labels_only)
+        .build(&kit)
+        .grow(1.0)
+        .min_w(side * choices.len() as f32);
+    row().child(behind).child(control)
 }

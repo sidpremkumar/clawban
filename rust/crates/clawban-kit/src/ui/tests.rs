@@ -1,6 +1,6 @@
 //! The controls driven as someone does with a keyboard or a screen reader, in an app without a window.
 
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, col};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, col, el, row};
 
 use super::*;
 use crate::theme::{Palette, Theme, ThemeColor};
@@ -49,6 +49,10 @@ impl Rig {
             .0
             .find(key)
             .unwrap_or_else(|| panic!("{key} isn't built"));
+        self.tap(x, y);
+    }
+
+    fn tap(&mut self, x: f32, y: f32) {
         self.0.pointer_move(x, y);
         self.0.pointer_down(x, y);
         self.0.pointer_up(x, y);
@@ -341,4 +345,210 @@ fn a_dry_run_says_what_would_have_happened_in_both_forms() {
     })
     .tree();
     assert!(tree.contains("Dry run: nothing was sent. Would have: Merge pull request #12."));
+}
+
+/// The kit's tapped controls, each at its smallest: labels of a letter or two.
+fn tapped(app: &TestApp, theme: &Theme) -> El {
+    let noop = |_: &mut TestApp, _: &mut rune::Tx| {};
+    let choice = ColorChoice {
+        title: "Doing",
+        subtitle: None,
+        color: ThemeColor::rgb(0.2, 0.4, 0.8),
+        custom: Some(ThemeColor::WHITE),
+        fallback: ThemeColor::BLACK,
+        reset_label: "Reset",
+    };
+    let buttons = row().gap(8.0).children([
+        Button::primary("Go")
+            .key("primary")
+            .on_press(noop)
+            .build(theme),
+        Button::secondary("A")
+            .key("secondary")
+            .on_press(noop)
+            .build(theme),
+        Button::icon(&icons::SHARE, "Share")
+            .key("icon")
+            .on_press(noop)
+            .build(theme),
+    ]);
+    let segments = row().child(segmented(
+        theme,
+        "View",
+        &["A", "B", "C"],
+        app.choice,
+        |app: &mut TestApp, i, _| app.choice = i,
+    ));
+    let field = |label: &str| {
+        Field::new(label, &app.note)
+            .key("field")
+            .on_edit(|app: &mut TestApp| &mut app.note)
+    };
+    let picker = status_color_picker(
+        theme,
+        &app.picker,
+        &choice,
+        |app: &mut TestApp| &mut app.picker,
+        |app, color, _| app.picked.push(color),
+    );
+    let stack = toasts(
+        theme,
+        &app.toasts,
+        |app: &mut TestApp| &mut app.toasts,
+        |app, _, action, _| app.actions.push(action),
+    );
+    let name = inline_name(
+        theme,
+        &app.name,
+        "Board name",
+        1,
+        el,
+        |app: &mut TestApp| &mut app.name,
+        |app, name, _| app.names.push(name),
+    );
+    col()
+        .items_start()
+        .gap(12.0)
+        .child(buttons)
+        .child(segments)
+        .child(el().w(120.0).child(field("Note").build(theme)))
+        .child(el().w(120.0).key("name").child(name))
+        .child(row().items_start().gap(8.0).child(picker).child(stack))
+}
+
+fn tapped_on(tokens: Tokens) -> Rig {
+    let mut app = TestApp::default();
+    let error = Toast::new(ToastTone::Error, "Couldn't merge")
+        .detail("Checks failed.")
+        .action(ToastAction::new("retry", "Go"))
+        .action(
+            ToastAction::new("open", "Open")
+                .tier(Tier::Icon)
+                .icon(&icons::ARROW_UP_RIGHT),
+        )
+        .stays();
+    app.toasts.show(error, 0.0);
+    app.name = InlineName::Editing {
+        original: "Checkout".into(),
+        edit: Box::new(TextEdit::new("Checkout")),
+    };
+    Rig::new(
+        app,
+        if tokens.platform == Tokens::IPHONE.platform {
+            |app, _| tapped(app, &Theme::new(Palette::CLASSIC, Tokens::IPHONE))
+        } else {
+            |app, _| tapped(app, &Theme::new(Palette::CLASSIC, Tokens::MAC))
+        },
+    )
+}
+
+/// What a tap or a drag does something to: its role and name, and where it is, as x, y, width and height.
+fn tap_areas(rig: &Rig) -> Vec<(String, [f32; 4])> {
+    const TAPPED: [&str; 5] = ["button", "radio", "tab", "slider", "textbox"];
+    let elements = rig.0.elements().into_iter();
+    elements
+        .filter(|each| TAPPED.contains(&each.role))
+        .map(|each| {
+            let name = each.label.unwrap_or_default();
+            (format!("{} {name}", each.role), each.rect)
+        })
+        .collect()
+}
+
+/// Points just inside the corners of the largest area with this name, the first of them if two are as large.
+fn corners(rig: &Rig, name: &str) -> [(f32, f32); 4] {
+    let areas = tap_areas(rig).into_iter();
+    let [x, y, w, h] = areas
+        .filter(|each| each.0 == name)
+        .map(|each| each.1)
+        .reduce(|a, b| if b[2] * b[3] > a[2] * a[3] { b } else { a })
+        .unwrap_or_else(|| panic!("no {name}"));
+    let (left, top, right, bottom) = (x + 1.0, y + 1.0, x + w - 1.0, y + h - 1.0);
+    [(left, top), (right, top), (left, bottom), (right, bottom)]
+}
+
+#[test]
+fn everything_tapped_on_an_iphone_is_44_points_or_more_each_way() {
+    let areas = tap_areas(&tapped_on(Tokens::IPHONE));
+    let fits = |[_, _, w, h]: [f32; 4]| w >= 44.0 && h >= 44.0;
+    let role = |name: &str| name.split(' ').next().unwrap().to_owned();
+    // The text in a field and the hue strip are drawn smaller, in the middle of an area of their kind.
+    let inside = |a: [f32; 4], b: [f32; 4]| {
+        a[0] >= b[0] && a[1] >= b[1] && a[0] + a[2] <= b[0] + b[2] && a[1] + a[3] <= b[1] + b[3]
+    };
+    for (name, area) in &areas {
+        let around = areas.iter().any(|(other, outer)| {
+            role(other) == role(name) && fits(*outer) && inside(*area, *outer)
+        });
+        assert!(around, "{name} is {} by {}", area[2], area[3]);
+    }
+    assert_eq!(areas.len(), 33, "{areas:?}");
+}
+
+#[test]
+fn a_tap_at_the_corner_of_a_control_counts() {
+    let mut rig = tapped_on(Tokens::IPHONE);
+    for (index, name) in ["radio A", "radio B", "radio C"].into_iter().enumerate() {
+        for (x, y) in corners(&rig, name) {
+            rig.0.state.choice = 9;
+            rig.0.invalidate();
+            rig.frames(2);
+            rig.tap(x, y);
+            assert_eq!(rig.state().choice, index, "{name} at {x}, {y}");
+        }
+    }
+    for name in [
+        "button Slate",
+        "button Indigo",
+        "button Reset",
+        "slider Hue",
+    ] {
+        for (x, y) in corners(&rig, name) {
+            let before = rig.state().picked.len();
+            rig.tap(x, y);
+            let picked = rig.state().picked.len();
+            assert_eq!(picked, before + 1, "{name} at {x}, {y}");
+        }
+    }
+    // The box around a field's text has no name of its own.
+    for (x, y) in corners(&rig, "textbox ") {
+        rig.click("secondary");
+        assert!(!rig.state().note.focused);
+        rig.tap(x, y);
+        assert!(rig.state().note.focused, "the field at {x}, {y}");
+    }
+}
+
+#[test]
+fn a_mac_keeps_its_sizes() {
+    let areas = tap_areas(&tapped_on(Tokens::MAC));
+    let size = |name: &str| {
+        let area = areas.iter().find(|each| each.0 == name);
+        let [_, _, w, h] = area.unwrap_or_else(|| panic!("no {name}")).1;
+        [w, h].map(|side| (side * 100.0).round() / 100.0)
+    };
+    let was = [
+        ("button Go", [34.94, 24.0]),
+        ("button A", [26.02, 24.0]),
+        ("button Share", [24.0, 24.0]),
+        ("radio A", [33.14, 28.0]),
+        ("radio B", [33.14, 28.0]),
+        ("radio C", [33.14, 28.0]),
+        ("textbox ", [120.0, 27.63]),
+        ("textbox Note", [104.0, 15.63]),
+        ("textbox Board name", [110.0, 15.63]),
+        ("button Slate", [24.0, 24.0]),
+        ("button Indigo", [24.0, 24.0]),
+        ("slider Saturation and brightness", [190.0, 96.0]),
+        ("slider Hue", [190.0, 12.0]),
+        ("textbox Hex color", [84.0, 13.75]),
+        ("button Apply", [49.19, 22.75]),
+        ("button Reset", [190.0, 17.75]),
+        ("button Dismiss notification", [24.0, 24.0]),
+        ("button Copy full error", [24.0, 24.0]),
+    ];
+    for (name, before) in was {
+        assert_eq!(size(name), before, "{name}");
+    }
+    assert_eq!(areas.len(), 32, "{areas:?}");
 }
