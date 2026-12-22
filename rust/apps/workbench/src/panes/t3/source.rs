@@ -139,7 +139,7 @@ impl Source {
     pub fn open(&self, thread: &ThreadId) -> Result<Opened, DbError> {
         // It has none of the user's keys to look for, only what the well-known kinds of token look like.
         let redactor = Arc::<Redactor>::default();
-        let requests = self.database().masked_requests(thread, &redactor)?;
+        let requests = self.database().waiting_requests(thread, &redactor)?;
         let mut reader = TranscriptReader::new(thread.clone(), redactor);
         let batch = reader.read(self.database(), &self.server.paths.attachments())?;
         Ok(Opened {

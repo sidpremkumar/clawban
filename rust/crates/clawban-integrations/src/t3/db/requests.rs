@@ -19,36 +19,22 @@ pub(in crate::t3) struct RequestRow {
 }
 
 impl Database {
-    /// The thread's open requests, oldest first, as T3 has them. For showing them, see
-    /// [`Self::masked_requests`].
-    pub fn waiting_requests(&self, id: &ThreadId) -> Result<Vec<PendingRequest>, DbError> {
-        let rows = self.request_rows(id)?;
-        Ok(rows.iter().filter_map(PendingRequest::open).collect())
-    }
-
-    /// [`Self::waiting_requests`] without the secrets `redactor` knows.
-    pub fn masked_requests(
+    /// The thread's open requests, oldest first, without the secrets `redactor` knows.
+    pub fn waiting_requests(
         &self,
         id: &ThreadId,
         redactor: &Redactor,
     ) -> Result<Vec<PendingRequest>, DbError> {
-        let mut rows = self.request_rows(id)?;
-        for row in &mut rows {
-            row.payload = masked(&row.payload, redactor);
-        }
-        Ok(rows.iter().filter_map(PendingRequest::open).collect())
-    }
-
-    fn request_rows(&self, id: &ThreadId) -> Result<Vec<RequestRow>, DbError> {
-        self.read(|reader| {
+        let rows = self.read(|reader| {
             reader.rows(WAITING, [id.as_str()], |row| {
                 Some(RequestRow {
                     id: TranscriptItemId::new(text(row, 0)?),
                     kind: text(row, 1).unwrap_or_default(),
                     status: text(row, 2).unwrap_or_default(),
-                    payload: text(row, 3).unwrap_or_default(),
+                    payload: masked(&text(row, 3).unwrap_or_default(), redactor),
                 })
             })
-        })
+        })?;
+        Ok(rows.iter().filter_map(PendingRequest::open).collect())
     }
 }
