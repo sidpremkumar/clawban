@@ -499,6 +499,8 @@ fn later_fields_are_saved_and_left_out_when_unset() {
         "captainInstructions",
         "canvases",
         "models",
+        "captain",
+        "minion",
     ] {
         assert!(!json.contains(&format!("\"{later}\"")), "{later}: {json}");
     }

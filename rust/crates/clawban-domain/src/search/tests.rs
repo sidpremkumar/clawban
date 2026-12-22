@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::slice;
 
 use super::agents::*;
 use super::fuzzy::score;
@@ -8,8 +9,11 @@ use super::{agents, mentions};
 use crate::board::Board;
 use crate::board::column::ColumnRole;
 use crate::board::fixtures::*;
+use crate::board::link::DeepLink;
+use crate::board::mission_facts::{MissionFacts, MissionStanding};
 use crate::card::Card;
 use crate::card::agent::AgentStatus;
+use crate::coordinator::MissionMate;
 use crate::pr::{PrState, PullRequestRef};
 use crate::yard::AgentGroup;
 
@@ -360,6 +364,85 @@ fn mentions_list_home_cards_first() {
         [cards[2].id, cards[1].id],
         "only home cards, Done last"
     );
+}
+
+#[test]
+fn mentions_find_other_boards_and_canvases() {
+    let mut payments = project_board("Payments");
+    let canvas =
+        r#"{"id":"abc","title":"Ledger plan","version":1,"updatedAt":"2026-12-10T12:00:00Z"}"#;
+    payments.canvases = vec![serde_json::from_str(canvas).unwrap()];
+    let boards = [payments, project_board("Payroll review")];
+    let found = |query| {
+        let hits = mentions::boards(&boards, query, Some(boards[1].id), 5);
+        hits.iter().map(|m| m.reference()).collect::<Vec<_>>()
+    };
+    let id = boards[0].id;
+    let board = format!("[Board: Payments](clawban://board/{id})");
+    assert_eq!(found("pay"), [board]);
+    assert!(found("").is_empty(), "nothing until the user types");
+    let link = format!("clawban://canvas/{id}/abc");
+    assert_eq!(found("ledger"), [format!("[Canvas: Ledger plan]({link})")]);
+    assert_eq!(
+        DeepLink::parse(&link),
+        Some(DeepLink::Board(id)),
+        "opens the board"
+    );
+}
+
+#[test]
+fn mentions_find_captains_and_mates_by_their_handle() {
+    let mut payments = project_board("Payments API");
+    payments.captain = captain("captain");
+    let mission = |title, mate: Option<&str>| {
+        let mut facts = MissionFacts::new(mission_id(), title, "", MissionStanding::Underway);
+        facts.mate = mate.map(|thread| MissionMate::new(thread, T0));
+        facts
+    };
+    let missions = [
+        mission("Offline mode", Some("mate")),
+        mission("No mate yet", None),
+    ];
+    let (quiet, review) = (project_board("Quiet"), project_board("Reviews"));
+    let all = [payments.with(&missions), quiet.with(&[]), review.with(&[])];
+    let found = |query, home| {
+        let hits = mentions::coordinators(&all, query, Some(home), 5);
+        hits.iter()
+            .map(|m| (m.handle(), m.reference()))
+            .collect::<Vec<_>>()
+    };
+    let of_captain = (
+        "captain-of-payments-api".to_owned(),
+        format!(
+            "[Captain: Payments API](clawban://board/{}/mate)",
+            payments.id
+        ),
+    );
+    let of_mate = (
+        "mate-of-offline-mode".to_owned(),
+        format!("[Mate: Offline mode](clawban://mission/{})", missions[0].id),
+    );
+    for query in ["captain-of-pay", "capt"] {
+        assert_eq!(
+            found(query, review.id),
+            slice::from_ref(&of_captain),
+            "{query}"
+        );
+    }
+    for query in ["offline", "mate-of"] {
+        assert_eq!(
+            found(query, review.id),
+            slice::from_ref(&of_mate),
+            "{query}"
+        );
+    }
+    assert!(found("", review.id).is_empty());
+    assert!(
+        found("capt", payments.id).is_empty(),
+        "not the board itself"
+    );
+    assert!(found("quiet", review.id).is_empty(), "it has no captain");
+    assert!(found("mate yet", review.id).is_empty(), "it has no mate");
 }
 
 #[test]

@@ -1,8 +1,11 @@
 //! The chat beside a pull request: starting one, writing in it, and starting it again.
 
+use clawban_domain::board::Board;
+use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::review::ReviewBuddy;
 use clawban_domain::coordinator::{Captain, CoordinatorThread};
 use clawban_domain::ids::{BuddyId, ThreadId};
+use clawban_domain::search::mentions;
 use clawban_engine::command::{CoordinatorCommand, PanelEdit, UiCommand};
 use clawban_engine::outbound::ThreadAct;
 use clawban_store::settings::ui_state::PanelTab;
@@ -108,6 +111,46 @@ fn a_command_press_writes_in_the_chat_on_show() {
     let written = |app: &mut AppState| app.chats_mut().chat(on.thread()).draft.markdown();
     rig.update(|app, _| assert!(written(app).contains(&other.url()), "{}", written(app)));
     assert_eq!(focus(&rig), "composer");
+}
+
+/// With ⌘ held another board, and a mission on it, are named by who answers for them: the user wants to ask.
+#[test]
+fn a_command_press_on_another_board_names_its_captain() {
+    let mut rig = talking(false);
+    let review = rig.app().selected.unwrap();
+    let view = rig.app().view().unwrap();
+    let with_captain = |b: &&&Board| b.id != review && b.captain.is_some();
+    let asked = Board::clone(view.boards().iter().find(with_captain).unwrap());
+    let without = |b: &&&Board| b.id != review && b.captain.is_none() && b.completed_at.is_none();
+    let alone = Board::clone(view.boards().iter().find(without).unwrap());
+    let away = |b: &&&Board| b.id != review && !view.missions_on(b.id).is_empty();
+    let on = view.boards().iter().find(away).unwrap().id;
+    let mission = view.missions_on(on)[0].id;
+    drop(view);
+
+    for id in [asked.id, alone.id, review] {
+        command_click(&mut rig, &format!("board-{id}"));
+        assert_eq!(rig.app().selected, Some(review), "the review stays on show");
+    }
+    let link = DeepLink::Mission(mission);
+    for link in [DeepLink::Board(asked.id), DeepLink::Captain(asked.id), link] {
+        rig.rt.physical_input(PhysicalInput::Modifiers(CMD));
+        rig.update(|app, tx| app.open_review_link(&link.to_string(), tx));
+        rig.rt.physical_input(PhysicalInput::Modifiers(NONE));
+        settle(&mut rig);
+        assert_eq!(rig.app().selected, Some(review), "{link}");
+    }
+
+    let on = rig.app().review_subject().unwrap();
+    let chat = rig.app().chats().unwrap().get(on.thread()).unwrap();
+    let words = chat.draft.markdown();
+    let times = |reference: &str| words.matches(reference).count();
+    let captain = mentions::captain_reference(&asked);
+    assert_eq!(times(&captain), 3, "sidebar, board and captain: {words}");
+    assert_eq!(times(&mentions::board_reference(&alone)), 1, "{words}");
+    assert_eq!(times("[Mate: "), 1, "{words}");
+    assert!(words.contains(&link.to_string()), "{words}");
+    assert!(!words.contains(&review.to_string()), "not itself: {words}");
 }
 
 #[test]

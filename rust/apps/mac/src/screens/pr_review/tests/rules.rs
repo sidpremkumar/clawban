@@ -197,6 +197,22 @@ fn a_buddy_is_told_its_name_and_reviews_nothing() {
 }
 
 #[test]
+fn a_review_chat_is_told_how_to_ask_a_captain_or_a_mate() {
+    let said = words::buddy_opening("Owl", None);
+    for part in [
+        "clawban_ask_board_mate",
+        "[Captain: Name](clawban://board/<board id>/mate)",
+        "[Mate: Title](clawban://mission/<mission id>)",
+        "board=<board id>",
+        "mission=<mission id>",
+        "waits for the answer",
+        "clawban_canvas_get",
+    ] {
+        assert!(said.contains(part), "{part}");
+    }
+}
+
+#[test]
 fn own_ones_stay_out_unless_pinned_or_asked_for() {
     let by = |name: &str, login: &str| PrSummary {
         author: Some(person(login)),

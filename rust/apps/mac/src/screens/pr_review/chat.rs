@@ -2,10 +2,12 @@
 //! is sent to an agent until the user picks or writes something. What is said in it is the captain's screen's to show.
 
 use clawban_domain::agent_runtime::{StartIn, StartRequest, Started};
+use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::review::ReviewBuddy;
 use clawban_domain::coordinator::CoordinatorThread;
-use clawban_domain::ids::BuddyId;
+use clawban_domain::ids::{BoardId, BuddyId};
 use clawban_domain::pr::ids::PrId;
+use clawban_domain::search::mentions;
 use clawban_domain::time::Timestamp;
 use clawban_engine::command::{BoardCommand, ReviewEdit};
 use clawban_engine::crew::chosen_model;
@@ -209,6 +211,42 @@ impl AppState {
         }
     }
 
+    /// With ⌘ held, a press on another board in the sidebar names its captain in the review's chat, to be asked.
+    /// Whether it did.
+    pub fn is_board_mention(&mut self, board: BoardId, tx: &mut Tx) -> bool {
+        if !tx.mods().cmd {
+            return false;
+        }
+        let Some(reference) = self.coordinator_to_ask(DeepLink::Board(board)) else {
+            return false;
+        };
+        self.mention_in_review(&reference, tx);
+        true
+    }
+
+    /// How a review's chat names whoever answers for `link`: another board's captain, or its mission's mate. A board
+    /// without a captain is named itself.
+    fn coordinator_to_ask(&self, link: DeepLink) -> Option<String> {
+        let (shown, _) = self.reviewing()?;
+        let view = self.view()?;
+        match link {
+            DeepLink::Board(id) | DeepLink::Captain(id) if id != shown.board => {
+                let board = view.board(id)?;
+                Some(match board.captain {
+                    Some(_) => mentions::captain_reference(board),
+                    None => mentions::board_reference(board),
+                })
+            }
+            DeepLink::Mission(id) => {
+                let (board, _) = view.mission(id)?;
+                let facts = view.facts(board, self.seen());
+                let mission = facts.iter().find(|mission| mission.id == id)?;
+                (board.id != shown.board).then(|| mentions::mission_mate_reference(mission))
+            }
+            _ => None,
+        }
+    }
+
     /// With ⌘ held a press on something names it in the chat, and does nothing else.
     pub(super) fn is_mention(&mut self, text: impl FnOnce() -> String, tx: &mut Tx) -> bool {
         let is_held = tx.mods().cmd;
@@ -405,7 +443,8 @@ impl AppState {
     pub fn open_review_link(&mut self, link: &str, tx: &mut Tx) {
         if tx.mods().cmd {
             let cited = words::citation(link).map(|_| words::of_file(link));
-            if let Some(words) = cited.or_else(|| self.reference_to(link)) {
+            let asked = || DeepLink::parse(link).and_then(|link| self.coordinator_to_ask(link));
+            if let Some(words) = cited.or_else(asked).or_else(|| self.reference_to(link)) {
                 self.mention_in_review(&words, tx);
                 return;
             }
