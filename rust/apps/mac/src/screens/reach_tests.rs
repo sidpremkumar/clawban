@@ -21,8 +21,8 @@ const KNOWN: [(&str, &str); 5] = [
     ("pr_review/", "diff-plus-"),
     // Rune tells tests nothing of a field for a secret, its name included.
     ("captain/secret", "form-secret"),
-    ("settings/", "linear-key"),
-    ("settings/", "grafana-token"),
+    ("", "linear-key"),
+    ("", "grafana-token"),
 ];
 
 fn wrong_in(name: &str, rig: &Rig) -> Vec<String> {
