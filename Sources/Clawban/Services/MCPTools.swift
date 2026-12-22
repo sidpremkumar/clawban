@@ -347,9 +347,10 @@ final class ToolRouter {
         }
     }
 
-    private func enforceBoardScope(_ board: Board, caller: ResolvedCaller, tool: String) throws {
-        guard caller.enforcesStrictAllowlist, let allowedBoard = caller.boardID else { return }
-        guard board.id == allowedBoard else {
+    /// A scoped caller that names no board owns none, so every board is refused.
+    func enforceBoardScope(_ board: Board, caller: ResolvedCaller, tool: String) throws {
+        guard caller.enforcesStrictAllowlist else { return }
+        guard board.id == caller.boardID else {
             auditLog.record(event: "auth_deny", role: caller.role.rawValue, boardID: caller.boardID,
                             cardID: caller.cardID, agentID: caller.agentID, blockID: caller.blockID,
                             tool: tool, reason: "cross_board")
@@ -357,9 +358,9 @@ final class ToolRouter {
         }
     }
 
-    private func enforceCardScope(_ card: Card, caller: ResolvedCaller, tool: String) throws {
+    func enforceCardScope(_ card: Card, caller: ResolvedCaller, tool: String) throws {
         guard caller.enforcesStrictAllowlist else { return }
-        if let allowedBoard = caller.boardID, card.boardID != allowedBoard {
+        if card.boardID != caller.boardID {
             auditLog.record(event: "auth_deny", role: caller.role.rawValue, boardID: caller.boardID,
                             cardID: caller.cardID, agentID: caller.agentID, blockID: caller.blockID,
                             tool: tool, reason: "cross_board_card")
@@ -1561,10 +1562,6 @@ final class ToolRouter {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func result(_ summary: String, _ data: Any) -> ToolResult {
-        ToolResult(text: summary + "\n\n" + Self.json(data), data: data)
-    }
-
     /// Formats `summary` + JSON `data` into `result.text`, fencing ONLY untrusted external prose fields with a
     /// fresh random nonce while keeping `summary` (Clawban's directives), structured lookup keys, and `result.data`
     /// intact.
@@ -1659,19 +1656,19 @@ final class ToolRouter {
                               : "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.",
                               isError: !T3Client.isInstalled, data: ["projects": []])
         }
-        return result("\(projects.count) T3 project(s).",
-                      ["projects": projects.map { ["id": $0.id, "title": $0.title, "path": $0.workspaceRoot] }])
+        return fencedResult("\(projects.count) T3 project(s).",
+                            ["projects": projects.map { ["id": $0.id, "title": $0.title, "path": $0.workspaceRoot] }])
     }
 
     private func listRepos() -> ToolResult {
         let repos = localRepos()
-        return result("\(repos.count) local repo(s).",
-                      ["repos": repos.map { [
-                          "path": $0.repoPath,
-                          "title": $0.title,
-                          "default_branch": $0.defaultBranch,
-                          "clove_initialized": $0.isCloveInitialized,
-                      ] }])
+        return fencedResult("\(repos.count) local repo(s).",
+                            ["repos": repos.map { [
+                                "path": $0.repoPath,
+                                "title": $0.title,
+                                "default_branch": $0.defaultBranch,
+                                "clove_initialized": $0.isCloveInitialized,
+                            ] }])
     }
 
     private func resolveLocalRepo(_ raw: String) throws -> LocalRepo {
@@ -3129,7 +3126,7 @@ final class ToolRouter {
         let lines = list.map { c in
             let mission = CanvasTidy.mission(of: c, on: board).map { " · mission \"\($0.title)\"\($0.isOpen ? "" : " (finished)")" } ?? ""
             return "\(c.isFavorite ? "★ " : "")\(c.title) — id \(c.id), version \(c.version), updated "
-                + CanvasTidy.age(c.updatedAt, now: now) + mission + (c.summary.map { ": \($0)" } ?? "")
+                + CanvasTidy.age(c.updatedAt, now: now) + mission
         }
         var text = list.isEmpty ? "\"\(b.name)\" has no canvas yet." : lines.joined(separator: "\n")
         let tidy = CanvasTidy.nudge(board: board, callerMission: caller.missionID, now: now)
@@ -3259,8 +3256,8 @@ final class ToolRouter {
         do {
             let list = try await grafana().datasources()
             let lines = list.map { "\($0.name) — uid \($0.uid), \($0.type)\($0.allowed ? "" : " (not allowed in canvases)")" }
-            return result(lines.isEmpty ? "No datasources." : lines.joined(separator: "\n"),
-                          ["datasources": list.map { ["uid": $0.uid, "name": $0.name, "type": $0.type, "allowed": $0.allowed] }])
+            return fencedResult(lines.isEmpty ? "No datasources." : lines.joined(separator: "\n"),
+                                ["datasources": list.map { ["uid": $0.uid, "name": $0.name, "type": $0.type, "allowed": $0.allowed] }])
         } catch {
             throw ToolError(error.localizedDescription)
         }
@@ -3274,7 +3271,7 @@ final class ToolRouter {
             let count = r.textRows?.count ?? r.rows.count
             var json = r.json
             if let rows = json["rows"] as? [Any] { json["rows"] = Array(rows.prefix(5)); json["total_rows"] = rows.count }
-            return result("\(count) row(s); columns: \(r.columns.joined(separator: ", ")).", json)
+            return fencedResult("\(count) row(s); columns: \(r.columns.joined(separator: ", ")).", json)
         } catch {
             throw ToolError(error.localizedDescription)
         }
@@ -3595,7 +3592,7 @@ final class ToolRouter {
         if (args["stop"] as? Bool) == true {
             let had = b.prWatches.contains { $0.url == url && $0.threadID == watcher }
             store.updatePRWatches(boardID: b.id) { $0.removeAll { $0.url == url && $0.threadID == watcher } }
-            return result(had ? "Stopped watching PR #\(number)." : "You weren't watching PR #\(number).", ["url": url])
+            return fencedResult(had ? "Stopped watching PR #\(number)." : "You weren't watching PR #\(number).", ["url": url])
         }
         if let linkedCard {
             try refuseHandsOff(linkedCard, tool: "clawban_watch_pr")
@@ -3611,7 +3608,7 @@ final class ToolRouter {
         let snapshot = details.map(PRWatchSnapshot.init)
         if let snapshot, snapshot.isFinal {
             store.updatePRWatches(boardID: b.id) { $0.removeAll { $0.url == url && $0.threadID == watcher } }
-            return result("PR #\(number) is already \(snapshot.state): nothing to watch.", ["url": url, "state": snapshot.state])
+            return fencedResult("PR #\(number) is already \(snapshot.state): nothing to watch.", ["url": url, "state": snapshot.state])
         }
         store.updatePRWatches(boardID: b.id) { list in
             if let i = list.firstIndex(where: { $0.url == url && $0.threadID == watcher }) {
@@ -5221,7 +5218,7 @@ final class ToolRouter {
         data["still_working"] = !settled
         data["untrusted_nonce"] = nonce
         data["reply"] = MCPFencing.wrap(cut, nonce: nonce)
-        return result(MCPFencing.instruction(nonce: nonce) + "\n\(name.prefix(1).uppercased() + name.dropFirst()) answered" + (settled ? "." : " (partly; it was still writing)."), data)
+        return fencedResult(MCPFencing.instruction(nonce: nonce) + "\n\(name.prefix(1).uppercased() + name.dropFirst()) answered" + (settled ? "." : " (partly; it was still writing)."), data)
     }
 
     /// `clawban_tell_mission_mate`: the board's captain writes to a mission's own mate.
@@ -5287,25 +5284,21 @@ final class ToolRouter {
                 needsInput = agent.needsInput
                 rawLines = agent.lastMessage.map { [$0] } ?? []
             }
-            let nonce = MCPFencing.randomNonce()
             let cut = { (t: String) in
                 let clean = SecretRedactor.shared.redact(t)
                 return clean.count > Self.agentMessageLimit ? String(clean.prefix(Self.agentMessageLimit)) + "…" : clean
             }
-            let framedMessages = rawLines.suffix(count).map { line -> [String: String] in
-                ["role": "assistant", "text": MCPFencing.wrap(cut(line), nonce: nonce)]
-            }
+            let messages = rawLines.suffix(count).map { ["role": "assistant", "text": cut($0)] }
             var data: [String: Any] = [
                 "card": card.title, "card_link": DeepLink.card(card.id).string, "thread_id": agent.threadID,
                 "runtime": AgentRuntimeKind.rex.rawValue,
                 "status": status.rawValue, "needs_input": needsInput,
-                "untrusted_nonce": nonce,
                 "pull_requests": agent.pullRequests.map { ["number": $0.number, "url": $0.url, "state": $0.state ?? "unknown"] },
-                "messages": framedMessages,
+                "messages": messages,
             ]
             if let branch = agent.branch { data["branch"] = branch }
-            return result(MCPFencing.instruction(nonce: nonce) + "\nRex agent on \"\(card.title)\": \(status.rawValue)"
-                          + "\(needsInput ? ", needs input" : ""), \(framedMessages.count) message(s). \(DeepLink.card(card.id).markdown)", data)
+            return fencedResult("Rex agent on \"\(card.title)\": \(status.rawValue)"
+                                + "\(needsInput ? ", needs input" : ""), \(messages.count) message(s). \(DeepLink.card(card.id).markdown)", data)
         }
         let convo: (snapshot: T3ThreadSnapshot, messages: [T3Message])
         do {

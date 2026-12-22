@@ -268,6 +268,26 @@ final class MCPFencingAndT3ScopeTests: XCTestCase {
         XCTAssertFalse(stripUntrustedSpans(other.text).contains(title), other.text)
     }
 
+    func testReadAgentOnRexIsFormattedLikeT3() async throws {
+        let store = AppStore(fileURL: tempDir.appendingPathComponent("store.json"))
+        let board = store.addBoard(Board(name: "Ops", columns: Board.projectColumns()))
+        let card = try XCTUnwrap(store.addCard(title: "Pane", boardID: board.id, columnID: board.columns[0].id))
+        store.setAgent(CardAgent(threadID: "rex:1", status: .running, runtime: .rex), for: card.id)
+        let router = ToolRouter(store: store, linear: nil, agents: nil)
+        router.rexRead = { _, _ in (.running, false, ["Build finished"]) }
+
+        let read = await router.call(name: "clawban_read_agent", arguments: ["card": card.id.uuidString])
+        XCTAssertFalse(read.isError, read.text)
+        XCTAssertEqual(MCPFencing.extractNonces(in: [read.text]).count, 1, read.text)
+        let n = try nonce(in: read.text)
+        XCTAssertTrue(read.text.hasPrefix(MCPFencing.instruction(nonce: n) + "\nRex agent on \"Pane\": running, 1 message(s)."), read.text)
+        let messages = try XCTUnwrap(try extractJSON(from: read.text)["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.first?["text"] as? String, MCPFencing.wrap("Build finished", nonce: n))
+        // The structured copy keeps the plain value, as on T3.
+        let raw = try XCTUnwrap((read.data as? [String: Any])?["messages"] as? [[String: String]])
+        XCTAssertEqual(raw, [["role": "assistant", "text": "Build finished"]])
+    }
+
     func testResolvingAResolvedInboxItemFormatsItsResolution() async throws {
         let store = AppStore(fileURL: tempDir.appendingPathComponent("store.json"))
         let board = store.addBoard(Board(name: "Ops", columns: Board.projectColumns()))
