@@ -27,9 +27,16 @@ const REFRESH: &str = "window.__clawbanRefresh && window.__clawbanRefresh()";
 
 /// A canvas, however far it is with loading.
 pub fn canvas(app: &AppState, theme: &Theme, place: &Place, board: BoardId, canvas: &Canvas) -> El {
-    let page = app
-        .engine()
-        .map(|engine| engine.canvas_page(board, &canvas.id));
+    let read = || Some(app.engine()?.canvas_page(board, &canvas.id));
+    // Nothing tells a window without a screen that the page was read since, so a test waits for it here.
+    #[cfg(test)]
+    for _ in 0..2000 {
+        if !matches!(read(), Some(Loadable::Loading)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let page = read();
     match page.unwrap_or(Loadable::Loading) {
         Loadable::Loading => LoadingState::Spinner("Loading canvas…".to_owned()).build(theme),
         Loadable::Failed(why) => {
