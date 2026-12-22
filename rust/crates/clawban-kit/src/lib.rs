@@ -8,11 +8,17 @@
 //! - [`ui`]: buttons, badges, fields, sheets, toasts and the empty, loading and error states.
 //! - [`effects`]: the spinner, the running border, the pulse and the spark of a finished card.
 //! - [`board`]: the board and its cards.
+//! - [`markdown`]: chat messages, read: blocks, tables, links and the issues and pull requests they mention.
+//! - [`chat`]: a transcript's rows, and the forms that answer an agent.
+//! - [`composer`]: the box messages are written in.
 //! - [`webview`]: HTML canvases, on macOS.
 //! - [`testing`]: goldens. `src/testing/README.md` has the rules.
 
 pub mod board;
+pub mod chat;
+pub mod composer;
 pub mod effects;
+pub mod markdown;
 pub mod testing;
 pub mod theme;
 pub mod tokens;

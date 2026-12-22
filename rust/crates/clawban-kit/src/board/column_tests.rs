@@ -274,3 +274,82 @@ fn a_drop_in_another_column_is_an_arrival() {
     rig.type_text(" ");
     assert_eq!((rig.arrivals("b"), rig.arrivals("c")), (0, 1));
 }
+
+#[test]
+fn only_the_column_that_changed_is_scanned_again() {
+    let mut rig = Rig::new(FULL, 1.0);
+    let versions = |rig: &Rig| {
+        ["a", "b", "c"].map(|id| {
+            rig.0
+                .state
+                .board
+                .stack(id)
+                .map(super::stack::Stack::version)
+        })
+    };
+    let top = |rig: &Rig, card: &str| rig.0.find(card).unwrap().1;
+    let (before, second) = (versions(&rig), top(&rig, "2"));
+
+    // The first card of the first column grows: the one under it moves down, and only that column has a new version.
+    let mut data = columns(FULL);
+    let mut cards = data[0].cards.to_vec();
+    cards[0].height += 30.0;
+    data[0].cards = cards.into();
+    rig.0.state.next = Some((data.clone(), Vec::new()));
+    rig.press("update");
+    rig.frames(60);
+    let grown = versions(&rig);
+    assert_eq!(grown[1..], before[1..]);
+    assert_ne!(grown[0], before[0]);
+    assert!((top(&rig, "2") - second - 30.0).abs() < 0.5);
+
+    // The same data again is no change at all, though every column is a new list.
+    rig.0.state.next = Some((columns(FULL), Vec::new()));
+    rig.press("update");
+    let back = versions(&rig);
+    rig.0.state.next = Some((columns(FULL), Vec::new()));
+    rig.press("update");
+    assert_eq!(versions(&rig), back);
+
+    // A card that goes to another column changes those two.
+    rig.update([&["2"], &["3"], &["1", "4"]], &[]);
+    let moved = versions(&rig);
+    assert_ne!(moved[0], back[0]);
+    assert_eq!(moved[1], back[1]);
+    assert_ne!(moved[2], back[2]);
+}
+
+#[test]
+fn a_height_that_changes_out_of_sight_moves_the_cards_below_it() {
+    let mut rig = Rig::new(FULL, 1.0);
+    let mut data = columns(FULL);
+    let cards = (0..2000).map(|i| BoardCard {
+        id: format!("long-{i}").into(),
+        title: "Card".into(),
+        height: 60.0,
+    });
+    data[1].cards = cards.collect();
+    rig.0.state.next = Some((data.clone(), Vec::new()));
+    rig.press("update");
+    let [x, y, ..] = rig.0.state.board.frames().column("b").unwrap();
+    rig.0.wheel(x + 100.0, y + 200.0, -30_000.0);
+    rig.frames(120);
+    let mut cards = data[1].cards.to_vec();
+    cards[3].height = 100.0;
+    data[1].cards = cards.into();
+    rig.0.state.next = Some((data, Vec::new()));
+    rig.press("update");
+    rig.frames(120);
+    let board = &rig.0.state.board;
+    let stack = board.stack("b").unwrap();
+    let mut seen = 0;
+    for index in 300..600 {
+        let Some((_, middle)) = rig.0.find(&format!("long-{index}")) else {
+            continue;
+        };
+        let [_, top, _, height] = board.frames().card("b", stack, index).unwrap();
+        assert!((middle - top - height / 2.0).abs() < 1.0, "card {index}");
+        seen += 1;
+    }
+    assert!(seen > 3, "the column didn't scroll");
+}

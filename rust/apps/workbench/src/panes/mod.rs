@@ -13,9 +13,15 @@ mod store;
 mod t3;
 mod webview_spike;
 
-pub use kit::poll;
+use rune::Tx;
 
-use crate::pane::Pane;
+use crate::pane::{Pane, Workbench};
+
+/// Moves on what the panes animate or load by themselves. Returns whether anything changed.
+pub fn poll(w: &mut Workbench, now: f64, tx: &mut Tx) -> bool {
+    let kit = kit::poll(w, now, tx);
+    board_spike::poll(w, now, tx) || kit
+}
 
 pub static ALL: &[Pane] = &[
     about::PANE,

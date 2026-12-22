@@ -4,14 +4,25 @@
 //! cards are built, which is what lets a 2,000-card column find a drop position in a binary search.
 
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::metrics::CARD_GAP;
 use super::model::BoardCard;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Stack {
+    cards: Rc<[BoardCard]>,
     /// The top of each card, then where the next one would go.
     tops: Rc<[f32]>,
+    /// Changes when a card comes, goes, moves or grows, so that Rune scans a long column again only when it has
+    /// changed itself, and not when any card on the board has.
+    version: u64,
+}
+
+/// Unique across boards: another board shown in this one's place must not pass for it.
+fn next_version() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The held card's old place in this column, for positions that leave it out.
@@ -21,15 +32,37 @@ pub(crate) struct Hole {
 }
 
 impl Stack {
-    pub fn new(cards: &[BoardCard]) -> Self {
+    pub fn new(cards: Rc<[BoardCard]>) -> Self {
         let mut top = 0.0;
         let mut tops = Vec::with_capacity(cards.len() + 1);
         tops.push(top);
-        for card in cards {
+        for card in &*cards {
             top += card.height + CARD_GAP;
             tops.push(top);
         }
-        Self { tops: tops.into() }
+        Self {
+            cards,
+            tops: tops.into(),
+            version: next_version(),
+        }
+    }
+
+    /// This column with new data: the same version if every card is where it was and as tall.
+    pub fn updated(&self, cards: Rc<[BoardCard]>) -> Self {
+        let same = |(a, b): (&BoardCard, &BoardCard)| a.id == b.id && a.height == b.height;
+        let unchanged = Rc::ptr_eq(&self.cards, &cards)
+            || self.cards.len() == cards.len() && self.cards.iter().zip(&*cards).all(same);
+        if unchanged {
+            return Self {
+                cards,
+                ..self.clone()
+            };
+        }
+        Self::new(cards)
+    }
+
+    pub const fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn len(&self) -> usize {
@@ -110,7 +143,7 @@ mod tests {
                 height: *height,
             })
             .collect();
-        Stack::new(&cards)
+        Stack::new(cards.into())
     }
 
     #[test]

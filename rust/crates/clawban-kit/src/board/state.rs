@@ -3,7 +3,6 @@
 //! The pointer moves the floating card through `Live` values, so a move that doesn't open a new gap rebuilds nothing.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rune::machine::Seq;
@@ -87,8 +86,6 @@ impl Default for Carry {
 pub struct BoardState {
     pub(super) columns: Vec<BoardColumn>,
     stacks: HashMap<Id, Stack>,
-    /// Changes with the cards, so Rune scans a long column's keys and heights again only then.
-    version: u64,
     drag: DragState,
     seq: Seq,
     /// The card the keyboard acts on. The board holds Rune's focus itself, so this outlives the card's row.
@@ -196,13 +193,18 @@ impl BoardState {
     }
 
     fn restack(&mut self) {
-        // Unique across boards: another board shown in this one's place must not pass for it.
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        self.version = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut before = std::mem::take(&mut self.stacks);
         self.stacks = self
             .columns
             .iter()
-            .map(|column| (column.id.clone(), Stack::new(&column.cards)))
+            .map(|column| {
+                let cards = column.cards.clone();
+                let stack = match before.remove(&column.id) {
+                    Some(stack) => stack.updated(cards),
+                    None => Stack::new(cards),
+                };
+                (column.id.clone(), stack)
+            })
             .collect();
     }
 
@@ -223,10 +225,6 @@ impl BoardState {
 
     pub(crate) fn shown(&self, card: &str) -> Option<&BoardCard> {
         self.card(&self.find(card)?)
-    }
-
-    pub(crate) fn version(&self) -> u64 {
-        self.version
     }
 
     pub(crate) fn stack(&self, column: &str) -> Option<&Stack> {

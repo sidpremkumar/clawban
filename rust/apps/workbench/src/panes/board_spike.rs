@@ -1,7 +1,7 @@
 //! The board on Rune: columns, cards and dragging. rust/docs/spikes/board-drag.md is the write-up.
 
 use clawban_kit::board::{Board, BoardCard, BoardColumn, BoardState, Slot};
-use rune::{Color, Cx, El};
+use rune::{Color, Cx, El, Tx};
 use rune_kit::Kit;
 
 use crate::command::{Command, Outcome};
@@ -11,7 +11,7 @@ use crate::pane::{Pane, Workbench};
 pub const PANE: Pane = Pane {
     id: "board_spike",
     title: "Board spike",
-    init: |states| states.insert(BoardSpike(BoardState::new(default_board()))),
+    init: |states| states.insert(BoardSpike::new(default_board())),
     view,
     scenes: &[
         ("board_spike", |w| show(w, default_board())),
@@ -28,28 +28,63 @@ pub const PANE: Pane = Pane {
             show(w, columns);
         }),
         ("board_spike/huge", |w| show(w, huge_board())),
+        ("board_spike/busy", |w| {
+            show(w, huge_board());
+            if let Some(spike) = w.states.get_mut::<BoardSpike>() {
+                spike.busy = true;
+            }
+        }),
     ],
     commands: &[Command {
         name: "board-frames",
-        about: "Drag through a 2,000-card column for N seconds (default 20) and print what the frames cost",
+        about: "Drag through a 2,000-card column for N seconds (default 20) and print what the frames cost; `N busy` changes \
+                a card in another column every frame",
         run: drag_frames,
     }],
 };
 
-struct BoardSpike(BoardState);
+struct BoardSpike {
+    board: BoardState,
+    /// New data comes in every frame, as from a board whose agents are all at work.
+    busy: bool,
+}
+
+impl BoardSpike {
+    fn new(columns: Vec<BoardColumn>) -> Self {
+        Self {
+            board: BoardState::new(columns),
+            busy: false,
+        }
+    }
+}
+
+/// In the busy scene, gives a card in a short column another height.
+pub fn poll(w: &mut Workbench, _now: f64, _tx: &mut Tx) -> bool {
+    let Some(spike) = w.states.get_mut::<BoardSpike>().filter(|spike| spike.busy) else {
+        return false;
+    };
+    let mut columns = spike.board.columns().to_vec();
+    let mut cards = columns[2].cards.to_vec();
+    cards[1].height = if cards[1].height > 60.0 { 58.0 } else { 74.0 };
+    columns[2].cards = cards.into();
+    spike.board.set_columns(columns);
+    true
+}
 
 fn board_mut(w: &mut Workbench) -> Option<&mut BoardState> {
-    w.states.get_mut::<BoardSpike>().map(|spike| &mut spike.0)
+    w.states
+        .get_mut::<BoardSpike>()
+        .map(|spike| &mut spike.board)
 }
 
 fn show(w: &mut Workbench, columns: Vec<BoardColumn>) {
-    w.states.insert(BoardSpike(BoardState::new(columns)));
+    w.states.insert(BoardSpike::new(columns));
     w.open("board_spike");
 }
 
 fn view(w: &Workbench, cx: &mut Cx<Workbench>, k: &Kit) -> El {
     match w.states.get::<BoardSpike>() {
-        Some(BoardSpike(state)) => Board::new(board_mut).build(state, cx),
+        Some(spike) => Board::new(board_mut).build(&spike.board, cx),
         None => empty_state(
             k,
             "Nothing to show",
@@ -113,19 +148,17 @@ fn drag_frames(args: &[String]) -> Outcome {
         Some(seconds) => seconds.parse()?,
         None => 20,
     };
+    let scene = match args.get(1).map(String::as_str) {
+        None => "board_spike/huge",
+        Some("busy") => "board_spike/busy",
+        Some(other) => return Err(format!("`{other}`: only `busy` can follow the seconds").into()),
+    };
     let script = std::env::temp_dir().join("clawban-board-frames.json");
     std::fs::write(&script, sweep(seconds).to_string())?;
     let frames = (seconds * FPS).to_string();
     let script = script.display().to_string();
     let flags = [
-        "--scene",
-        "board_spike/huge",
-        "--size",
-        "1400x900",
-        "--fps",
-        "120",
-        "--script",
-        &script,
+        "--scene", scene, "--size", "1400x900", "--fps", "120", "--script", &script,
     ];
     let flags = flags
         .into_iter()

@@ -43,3 +43,10 @@ fn the_states_match_their_goldens() {
     check("states", (760, 660));
     check("states-iris", (760, 660));
 }
+
+#[test]
+fn the_chat_matches_its_goldens() {
+    check("chat", (1400, 1240));
+    check("chat-iris", (1400, 1240));
+    check("chat-light", (1400, 1240));
+}
