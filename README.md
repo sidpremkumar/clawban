@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Sources/Clawban/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png" width="128" alt="Clawban app icon">
+  <img src="design/AppIcon-512.png" width="128" alt="Clawban app icon">
 </p>
 
 <h1 align="center">Clawban</h1>
@@ -240,7 +240,7 @@ Where things live:
 - `crates/clawban-mcp/`, `bins/clawban-mcp-bridge/`: the MCP tools and the stdio bridge.
 - `crates/clawban-kit/`: shared components. `apps/mac/src/screens/`: one folder per screen. `apps/ios/`: Clawban for iPhone ([docs/ios.md](docs/ios.md)).
 
-[rust/AGENTS.md](rust/AGENTS.md) has the rules the code follows. `Sources/Clawban` is the earlier SwiftUI app, kept for reference; nothing builds it any more.
+[rust/AGENTS.md](rust/AGENTS.md) has the rules the code follows. The earlier SwiftUI app is in the release tagged `v0.1.509`.
 
 Merging to `main` publishes a beta once the checks pass (self-hosted runner on the build Mac); see [docs/releasing.md](docs/releasing.md).
 

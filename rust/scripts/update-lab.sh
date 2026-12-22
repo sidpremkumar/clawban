@@ -10,7 +10,7 @@
 #      From then on it is an ordinary stable copy, so when that release is withdrawn it goes back with it
 #   3. a tampered archive, a manifest signed by another key, an app signed by another team, and a sequence number
 #      lower than one already seen are each refused, with the installed app left as it was
-#   4. the handover: a Swift app with the shipping UpdateController.swift and Sparkle updates into the Rune app, which
+#   4. the handover: a Swift app with the last shipped UpdateController.swift and Sparkle updates into the Rune app, which
 #      keeps its track and then updates itself
 # After each of them the made-up boards in the lab's own data folder are still there and open in the running app.
 # The lab's Swift app has no boards: how the real one's are taken over is tested in clawban-store (`takeover`).
@@ -148,7 +148,7 @@ make_swift_app() { # the app the handover starts from, built by the compiler alo
   ditto "$SPARKLE/Sparkle.framework" "$framework"
   swiftc -swift-version 5 -target arm64-apple-macosx15.0 -F "$SPARKLE" -framework Sparkle \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o "$app/Contents/MacOS/Clawban" \
-    scripts/sparkle-host/main.swift ../Sources/Clawban/Services/UpdateController.swift
+    scripts/sparkle-host/main.swift scripts/sparkle-host/UpdateController.swift
   plutil -create xml1 "$app/Contents/Info.plist"
   plutil -insert NSAppTransportSecurity -json '{"NSAllowsArbitraryLoads": true}' "$app/Contents/Info.plist"
   plutil -insert SUEnableAutomaticChecks -bool YES "$app/Contents/Info.plist"

@@ -1,6 +1,5 @@
 #!/bin/bash
-# Build a beta of the Rune Mac app and publish it as a GitHub prerelease. The Rune counterpart of
-# scripts/publish-update.sh, which published the Swift app (rust/docs/releasing-rune.md).
+# Build a beta of the Rune Mac app and publish it as a GitHub prerelease: rust/docs/releasing-rune.md.
 #
 #   scripts/rune/publish-update.sh --dry-run [--out <folder>]   everything but the upload; prints the gh commands instead
 #   scripts/rune/publish-update.sh                              the real thing; normally only CI runs it

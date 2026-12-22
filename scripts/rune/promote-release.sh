@@ -1,7 +1,7 @@
 #!/bin/bash
 # Release the newest beta of the Rune app to every copy: its GitHub prerelease becomes the latest release, which is where
 # the stable feeds (stable.json, and appcast.xml for Swift copies) are read. Nothing is rebuilt and nothing is signed:
-# stable.json was signed with the build. The Rune counterpart of scripts/promote-release.sh.
+# stable.json was signed with the build.
 #
 #   scripts/rune/promote-release.sh --dry-run [--out <folder>]   write the release's feeds and print the gh commands
 #   scripts/rune/promote-release.sh                              promote it; needs CLAWBAN_RUNE_RELEASE=1
@@ -43,7 +43,7 @@ if [ "$(gh api "repos/$REPO/releases?per_page=30" --jq "$BUILDS[0].prerelease")"
   exit 0
 fi
 if [ "$(gh api "repos/$REPO/releases?per_page=30" --jq "[$BUILDS[0].assets[].name] | contains([\"stable.json\"])")" != true ]; then
-  die "$TAG, the newest build, has no stable.json, so it is a Swift build: scripts/promote-release.sh promotes those"
+  die "$TAG, the newest build, has no stable.json, so it is a Swift build, which is no longer promoted (rust/docs/releasing-rune.md)"
 fi
 BETA_BODY=$(gh release view "$TAG" --repo "$REPO" --json body --jq .body)
 BUILT=$(built_from <<<"$BETA_BODY")

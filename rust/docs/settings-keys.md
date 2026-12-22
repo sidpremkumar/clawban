@@ -1,8 +1,8 @@
 # The Swift app's preferences and where they went
 
 Every key the Swift app keeps in its preferences (domain `com.sidpremkumar.clawban`), found with
-`grep -rnE 'UserDefaults|@AppStorage' Sources/Clawban` and by following the constants those lines name. S8's importer
-(`clawban_store::settings::prefs`) maps each one once; `KEYS` there is the same list, and a test compares the two.
+`grep -rnE 'UserDefaults|@AppStorage' Sources/Clawban` and by following the constants those lines name. The Swift files named
+here are in the tag `v0.1.509`. S8's importer (`clawban_store::settings::prefs`) maps each one once; `KEYS` there is the same list, and a test compares the two.
 
 - `settings.json` holds what someone chose. `ui-state.json` holds how the windows were left. Both have a `schema` of
   their own.

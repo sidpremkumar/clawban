@@ -105,7 +105,6 @@ class BetaNotes(RepoTest):
         run("/usr/bin/xmllint", "--noout", path)
         promote = (ROOT / "scripts/rune/promote-release.sh").read_text()
         rewrite = next(line.strip().rstrip(" \\").strip("'") for line in promote.splitlines() if "s{<description>" in line)
-        self.assertIn(rewrite, (ROOT / "scripts/promote-release.sh").read_text(), "both promote scripts rewrite alike")
         run("/usr/bin/perl", "-0pi", "-e", rewrite, path, env={**self.env, "NOTES_HTML": "<li>Promoted release</li>"})
         run("/usr/bin/xmllint", "--noout", path)
         self.assertIn("<li>Promoted release</li>", path.read_text())

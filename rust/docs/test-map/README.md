@@ -1,7 +1,8 @@
 # Test map
 
-Every Swift test in `Tests/ClawbanTests/` is ported one for one, or deferred with a reason that says where it stands. Each stage records its share
-here, in its own file `S<n>.md`, and touches no other stage's file:
+Every test of the Swift app is ported one for one, or deferred with a reason that says where it stands. The Swift tests are gone;
+`swift-tests.txt` keeps their names, 179 files and 1,789 tests, and is never edited. Each stage recorded its share here, in its own
+file `S<n>.md`, and touches no other stage's file:
 
 ```markdown
 | Swift file | Swift test | Rust test path or `deferred: reason` |

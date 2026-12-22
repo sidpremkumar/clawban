@@ -20,8 +20,7 @@ Details (the two tracks, promoting), the runner setup and the keys: `docs/releas
 ## The Mac app is `rust/`
 
 Read `rust/AGENTS.md` first. `cd rust && scripts/check.sh` is what CI runs on every PR; it needs rustup and no signing
-identity. `Sources/Clawban`, `Sources/ClawbanMCP` and `Tests/` are the earlier Swift app: nothing builds, tests or ships
-them, so don't fix anything there.
+identity. The earlier Swift app is gone; its last release is the tag `v0.1.509`.
 
 Never open a bundle with the id `com.sidpremkumar.clawban` that you built: it takes over the user's own Clawban, its folder
 and its MCP port. `cargo run -p clawban-mac` and `rust/scripts/bundle-mac.sh` make development builds that don't.
