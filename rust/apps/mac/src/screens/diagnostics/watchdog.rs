@@ -210,9 +210,10 @@ impl Round {
 /// `HangWatchdogTests`, on a made-up thread and with time that passes when a test says so.
 #[cfg(test)]
 mod tests {
-    use std::time::SystemTime;
 
     use clawban_domain::time::SystemClock;
+    use clawban_engine::demo;
+    use clawban_engine::ports::fakes::FakeClock;
 
     use super::*;
     use crate::screens::diagnostics::logs;
@@ -240,24 +241,9 @@ mod tests {
         }
     }
 
-    struct Hands {
-        start: Instant,
-        passed: Mutex<Duration>,
-    }
-
-    impl Clock for Hands {
-        fn now(&self) -> SystemTime {
-            SystemTime::UNIX_EPOCH
-        }
-
-        fn instant(&self) -> Instant {
-            self.start + *self.passed.lock().unwrap()
-        }
-    }
-
     struct Lab {
         thread: Arc<Busy>,
-        clock: Arc<Hands>,
+        clock: Arc<FakeClock>,
         round: Round,
         log: PathBuf,
         _folder: tempfile::TempDir,
@@ -268,10 +254,7 @@ mod tests {
             let folder = tempfile::tempdir().unwrap();
             let log = folder.path().join("logs/hangs.log");
             let thread = Arc::new(Busy::default());
-            let clock = Arc::new(Hands {
-                start: SystemClock.instant(),
-                passed: Mutex::default(),
-            });
+            let clock = Arc::new(FakeClock::at(demo::NOW));
             let reporter = Reporter {
                 clock: clock.clone(),
                 build: "lab 1 (1)".to_owned(),
@@ -288,7 +271,7 @@ mod tests {
 
         /// The next round, half a second later.
         fn go(&mut self) {
-            *self.clock.passed.lock().unwrap() += Pace::default().every;
+            self.clock.pass(Pace::default().every);
             self.round.go();
         }
 

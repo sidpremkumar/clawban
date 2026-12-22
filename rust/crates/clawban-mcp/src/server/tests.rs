@@ -1,9 +1,8 @@
 use std::io::{Read, Write};
-use std::sync::PoisonError;
-use std::time::{Instant, SystemTime};
 
-use clawban_domain::time::SystemClock;
+use clawban_engine::demo;
 use clawban_engine::for_mcp::{DataRoot, PaneRole};
+use clawban_engine::ports::fakes::FakeClock;
 use clawban_engine::tokens;
 use serde_json::{Value, json};
 
@@ -11,35 +10,6 @@ use super::*;
 use crate::auth::{PaneCaller, PaneKeys};
 use crate::testing::{Rig, in_rex, token};
 use crate::wiring::Wiring;
-
-/// A clock that stands still, and jumps when told to.
-struct Jumping {
-    start: Instant,
-    by: Mutex<Duration>,
-}
-
-impl Jumping {
-    fn new() -> Self {
-        Self {
-            start: SystemClock.instant(),
-            by: Mutex::default(),
-        }
-    }
-
-    fn jump(&self, by: Duration) {
-        *self.by.lock().unwrap_or_else(PoisonError::into_inner) += by;
-    }
-}
-
-impl Clock for Jumping {
-    fn now(&self) -> SystemTime {
-        SystemClock.now()
-    }
-
-    fn instant(&self) -> Instant {
-        self.start + *self.by.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 /// Knows two panes' tokens: "card-token" and "soon".
 struct Panes(PaneCaller);
@@ -57,7 +27,7 @@ impl PaneKeys for Panes {
 
 struct Live {
     server: Server,
-    clock: Arc<Jumping>,
+    clock: Arc<FakeClock>,
     rig: Rig,
 }
 
@@ -76,7 +46,7 @@ fn live(connections: usize) -> Live {
         connections,
         ..Limits::default()
     };
-    let clock = Arc::new(Jumping::new());
+    let clock = Arc::new(FakeClock::at(demo::NOW));
     let router = Router::new(rig.engine.clone(), wiring);
     let profile = profile.on_port(0).unwrap();
     let server = Server::start(router, profile, limits, clock.clone()).unwrap();
@@ -304,7 +274,7 @@ fn a_request_that_stands_still_is_dropped() {
     // The server may not have read the first bytes yet, and reading them starts the wait anew.
     let ended = std::thread::spawn(move || answer(&mut stream));
     while !ended.is_finished() {
-        live.clock.jump(Duration::from_secs(16));
+        live.clock.pass(Duration::from_secs(16));
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(ended.join().unwrap(), "");

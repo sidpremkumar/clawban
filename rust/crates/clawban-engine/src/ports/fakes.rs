@@ -6,7 +6,7 @@ mod outside;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
 use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
@@ -54,35 +54,42 @@ impl Later for HeldBack {
 #[derive(Debug)]
 pub struct FakeClock {
     now: Mutex<Timestamp>,
-    moved: Mutex<Span>,
+    start: Instant,
+    passed: Mutex<Duration>,
 }
 
 impl FakeClock {
-    pub const fn at(now: Timestamp) -> Self {
+    pub fn at(now: Timestamp) -> Self {
         Self {
             now: Mutex::new(now),
-            moved: Mutex::new(Span::seconds(0)),
+            start: SystemClock.instant(),
+            passed: Mutex::default(),
         }
     }
 
     pub fn advance(&self, by: Span) {
         let mut now = lock(&self.now);
         *now = *now + by;
-        let mut moved = lock(&self.moved);
-        *moved = Span::seconds(moved.as_seconds() + by.as_seconds());
+        *lock(&self.passed) += Duration::from_secs(u64::try_from(by.as_seconds()).unwrap_or(0));
+    }
+
+    /// The same, for less than a second.
+    pub fn pass(&self, by: Duration) {
+        let mut now = lock(&self.now);
+        let millis = i64::try_from(by.as_millis()).unwrap_or(i64::MAX);
+        *now = Timestamp::from_unix_millis(now.unix_millis().saturating_add(millis));
+        *lock(&self.passed) += by;
     }
 }
 
 impl Clock for FakeClock {
     fn now(&self) -> SystemTime {
         let millis = u64::try_from(lock(&self.now).unix_millis()).unwrap_or_default();
-        SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(millis)
+        SystemTime::UNIX_EPOCH + Duration::from_millis(millis)
     }
 
-    /// Goes on by itself too, so it is only good for telling how long something took.
     fn instant(&self) -> Instant {
-        let moved = u64::try_from(lock(&self.moved).as_seconds()).unwrap_or_default();
-        SystemClock.instant() + std::time::Duration::from_secs(moved)
+        self.start + *lock(&self.passed)
     }
 }
 
