@@ -649,8 +649,7 @@ fn entry(app: &AppState, theme: &Theme, shown: &Shown, pr: &PrSummary, is_picked
         )
         .children(chips(theme, pr));
     el().w_full().px(6.0).py(1.0).child(
-        ring(theme, el())
-            .key(row_key(&pr.id))
+        el().key(row_key(&pr.id))
             .role("option")
             .label(spoken(shown, pr))
             .checked(is_picked)

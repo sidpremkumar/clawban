@@ -237,7 +237,7 @@ fn entry(
         .key(format!("pr-copy-{url}"))
         .on_press(move |_: &mut AppState, tx| tx.copy(copied.clone()));
     let (opened, menu_url, rested) = (url.clone(), url.clone(), url.clone());
-    let face = ring(theme, row())
+    let face = row()
         .role("option")
         .label(spoken(item, state))
         .checked(is_picked)

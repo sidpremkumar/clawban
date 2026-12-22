@@ -17,6 +17,8 @@ pub mod prs;
 pub mod quick_task;
 #[cfg(test)]
 mod reach_tests;
+#[cfg(test)]
+mod ring_tests;
 pub mod search;
 pub mod settings;
 pub mod tour;
