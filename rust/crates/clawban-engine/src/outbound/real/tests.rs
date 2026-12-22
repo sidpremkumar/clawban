@@ -97,7 +97,8 @@ impl Desk {
                 }),
             },
             rex: Arc::new(|| None),
-            github: Arc::new(Client::new(runner, clock.clone())),
+            github: Arc::new(Client::new(runner.clone(), clock.clone())),
+            programs: runner,
             linear: Arc::new(|| None),
             clock: clock.clone(),
         });

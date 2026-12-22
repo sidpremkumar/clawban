@@ -223,6 +223,7 @@ impl Outside for ThisMac {
             t3: self.t3.clone(),
             rex: self.chosen_rex(engine),
             github: self.github.clone(),
+            programs: self.parts.runner.clone(),
             linear: Arc::new(move || linear.client()),
             clock: self.parts.clock.clone(),
         }))

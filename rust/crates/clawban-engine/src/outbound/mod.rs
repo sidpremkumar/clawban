@@ -3,6 +3,7 @@
 //! It owns the [`Hands`] that can act, and nobody else gets them. Without a [`Permit`] it is a dry run: it writes down
 //! what it would have done, and does nothing.
 
+mod github;
 pub mod live;
 mod real;
 mod threads;
@@ -23,6 +24,7 @@ use clawban_domain::ids::{
 };
 use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_domain::time::{Span, Timestamp};
+use clawban_integrations::github::GhError;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::linear::sync::{Executed, Plan};
 use clawban_integrations::linear::{LinearApi, LinearError};
@@ -33,6 +35,7 @@ use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 use crate::ports::PortError;
 use live::{LiveRefused, Permit};
 
+pub use github::{GitHubAct, GitHubDone};
 pub use real::{RealHands, RealHandsParts};
 pub use threads::{ThreadAct, ThreadError};
 
@@ -112,6 +115,7 @@ pub trait Hands: Send + Sync {
         response: &Response,
     ) -> Result<(), AnswerError>;
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
+    fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError>;
     /// Makes a sync's changes in Linear.
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError>;
     fn save_milestone(&self, write: &MilestoneWrite) -> Result<RemoteMilestone, LinearError>;
@@ -189,6 +193,7 @@ pub enum Act {
         pull: String,
         labels: Vec<String>,
     },
+    ChangeGitHub(GitHubAct),
     /// How many changes a sync has for Linear.
     WriteLinear(usize),
     /// Makes the milestone, or changes the one there is.
@@ -220,6 +225,7 @@ impl fmt::Display for Act {
             Self::AddLabels { pull, labels } => {
                 write!(f, "label {pull} with {}", labels.join(", "))
             }
+            Self::ChangeGitHub(act) => act.fmt(f),
             Self::WriteLinear(count) => write!(f, "make {count} changes in Linear"),
             Self::SaveMilestone(name) => write!(f, "save the Linear milestone {name}"),
             Self::MoveIssue { issue, state } => write!(f, "move {issue} to {state} in Linear"),
