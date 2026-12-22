@@ -13,7 +13,8 @@ use clawban_store::settings::ui_state::PanelTab;
 use super::chat::{Chat, Fate, Status};
 use super::recovery::{Role, notice};
 use super::source::Read;
-use super::{demo, gate::Pending};
+use super::demo;
+use super::gate::message_notice;
 use crate::screens::Scene;
 use crate::shell::state::AppState;
 
@@ -22,7 +23,10 @@ pub const ALL: &[Scene] = &[
         captain(app);
     }),
     ("captain/loading", |app| {
-        with(app, |chat| *chat = Chat::default());
+        with(app, |chat| {
+            *chat = Chat::default();
+            chat.is_staged = true;
+        });
     }),
     ("captain/no-messages", |app| {
         with(app, |chat| {
@@ -123,7 +127,7 @@ fn not_sent(app: &mut AppState) {
     with(app, |chat| {
         chat.draft.set("Hold the release until the filters are in.");
         let (post, _) = chat.post();
-        let notice = Pending::message("captain");
+        let notice = message_notice("captain");
         chat.settle_post(post, Fate::NotSent(notice));
     });
 }
@@ -148,7 +152,8 @@ fn request(app: &mut AppState, kind: RequestKind) {
     let Some(thread) = agent_thread(app, waits) else {
         return;
     };
-    fill(app, &thread);
-    let chat = app.chats_mut().chat(&thread);
-    chat.ask(demo::request(kind), "agent");
+    if let Some(view) = app.view() {
+        let read = demo::asking(&view, &thread, kind);
+        app.chats_mut().chat(&thread).heard(read, "agent");
+    }
 }

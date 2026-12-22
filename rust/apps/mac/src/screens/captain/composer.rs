@@ -12,9 +12,8 @@ use clawban_kit::ui::Button;
 use rune::{El, Tx, col, el, row};
 
 use super::chat::Chat;
-use super::chats::FIELD;
-use super::gate::Pending;
-use super::mentions;
+use super::chats::{Chats, FIELD};
+use super::{mentions, model};
 use super::recovery::Notice;
 use super::subject::{Subject, Who};
 use crate::shell::command::Command;
@@ -78,6 +77,10 @@ pub fn view(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat, panel
     let mut composer = Composer::new(&chat.draft, placeholder(chat, subject))
         .files(&chat.attachments)
         .button(button);
+    let providers = app.chats().map(Chats::providers).unwrap_or_default();
+    for control in model::controls(theme, subject, chat, providers) {
+        composer = composer.control(control);
+    }
     if !matches!(subject.who, Who::Agent(_)) {
         composer = composer.extra(copy_debug(theme, subject));
     }
@@ -85,7 +88,12 @@ pub fn view(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat, panel
         .key("message-box")
         .w_full()
         .child(hairline)
-        .children(chat.notice.as_ref().map(|notice| recovery(theme, subject, notice)))
+        .children(chat.notice.as_ref().map(|notice| {
+            let chats = app.chats();
+            let is_starting =
+                chats.is_some_and(|chats| chats.starts.is_starting(subject.board, subject.who));
+            recovery(theme, subject, notice, is_starting)
+        }))
         .children(list)
         .child(
             el().w_full()
@@ -169,13 +177,15 @@ fn actions(subject: &Subject) -> ComposerActions<AppState> {
 }
 
 /// Why a message wasn't sent and what helps, over the box it went back into.
-fn recovery(theme: &Theme, subject: &Subject, notice: &Notice) -> El {
+fn recovery(theme: &Theme, subject: &Subject, notice: &Notice, is_starting: bool) -> El {
     let p = &theme.p;
-    let who = subject.who.name();
+    let of = subject.clone();
     let start = notice.start.map(|label| {
         Button::primary(label)
             .key("recover-start")
-            .on_press(move |app: &mut AppState, tx| app.would_have(Pending::Start, who, tx))
+            .busy(is_starting)
+            .disabled(is_starting)
+            .on_press(move |app: &mut AppState, tx| app.recover(&of, tx))
             .build(theme)
     });
     let of = subject.clone();

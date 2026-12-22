@@ -4,12 +4,12 @@ use clawban_domain::board::{Board, link::DeepLink};
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::Card;
 use clawban_domain::coordinator::obligations::{self, ObligationKind as Owed};
-use clawban_domain::ids::ThreadId;
+use clawban_domain::ids::{CardId, ThreadId};
 use clawban_domain::yard;
 use clawban_engine::command::{PanelEdit, UiCommand};
 use clawban_engine::query::View;
 use clawban_integrations::t3::transcript::RunState;
-use clawban_kit::board::{Obligation, ObligationKind, Obligations, ObligationsPress};
+use clawban_kit::board::{Obligation, ObligationKind, Obligations};
 use clawban_kit::effects::{pulse_dot, spinner};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
@@ -19,7 +19,6 @@ use clawban_store::settings::ui_state::PanelTab;
 use rune::{El, Tx, HasPopup, col, el, row};
 
 use super::chats::Chats;
-use super::gate::Pending;
 use super::subject::{self, Subject, Who};
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
@@ -266,9 +265,15 @@ impl Header<'_> {
     }
 
     fn obligations(&self, layer: &mut Vec<El>) -> Option<El> {
-        let facts = self.view.facts(self.board, self.app.seen());
-        // What never reached a thread is known to S15's services alone.
-        let owed = obligations::open(self.board.with(&facts), &[], None, self.app.now());
+        let starts = self.chats().map(|chats| &chats.starts);
+        let services = self.app.engine().and_then(clawban_engine::engine::Engine::services);
+        let owed = services.map_or_else(
+            || {
+                let facts = self.view.facts(self.board, self.app.seen());
+                obligations::open(self.board.with(&facts), &[], None, self.app.now())
+            },
+            |desk| desk.triage.owed(self.board.id),
+        );
         let rows = owed.iter().map(|owed| Obligation {
             kind: match owed.kind {
                 Owed::DeadLetter { .. } => ObligationKind::DeadLetter,
@@ -280,15 +285,12 @@ impl Header<'_> {
         let pill = Obligations {
             owed: rows.collect(),
             summary: obligations::summary(&owed).into(),
-            open: self.chats().is_some_and(|chats| chats.owed_open),
-            ..Obligations::default()
+            open: starts.is_some_and(|starts| starts.owed_open),
+            resending: starts.is_some_and(|starts| starts.resending),
+            error: starts.and_then(|starts| starts.owed_error.as_deref()).map(Into::into),
         };
-        let press = |app: &mut AppState, press, tx: &mut Tx| match press {
-            ObligationsPress::Toggle(open) => app.chats_mut().owed_open = open,
-            ObligationsPress::RetryOutbox | ObligationsPress::ResendDigest => {
-                app.would_have(Pending::Resend, "captain", tx);
-            }
-        };
+        let board = self.board.id;
+        let press = move |app: &mut AppState, press, tx: &mut Tx| app.owed_pressed(board, press, tx);
         pill.build(self.theme, press, layer)
     }
 
@@ -322,7 +324,7 @@ impl Header<'_> {
         trailing.push(self.close());
         let trailing = row().center_y().gap(4.0).shrink_by(0.0).children(trailing);
         let bar = workspace_header(theme, [leading], [trailing]);
-        col().w_full().child(bar).children(self.stuck(agent))
+        col().w_full().child(bar).children(self.stuck(card.id, agent))
     }
 
     fn agent_pill(&self, card: &Card, agent: &CardAgent) -> El {
@@ -372,7 +374,7 @@ impl Header<'_> {
     }
 
     /// Why Clawban stopped steering the agent, and the button that starts it again.
-    fn stuck(&self, agent: &CardAgent) -> Option<El> {
+    fn stuck(&self, card: CardId, agent: &CardAgent) -> Option<El> {
         let stuck = agent.loop_state.as_ref().filter(|stuck| stuck.shows_badge())?;
         let (theme, p) = (self.theme, &self.theme.p);
         let (tint, ink) = if stuck.is_paused() {
@@ -398,7 +400,7 @@ impl Header<'_> {
         let reset = Button::primary("Reset Loop & Resume")
             .tint(tint)
             .key("reset-loop")
-            .on_press(|app: &mut AppState, tx| app.would_have(Pending::ResetLoop, "agent", tx));
+            .on_press(move |app: &mut AppState, tx| app.reset_loop(card, tx));
         let line = row()
             .w_full()
             .center_y()

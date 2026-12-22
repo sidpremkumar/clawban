@@ -1,11 +1,12 @@
 //! Files added to a message. Each is copied to Clawban's own folder at once, because T3's command line can't send files:
 //! the message carries the path, for the agent to open.
 
-use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use clawban_store::atomic;
 use clawban_store::paths::DataRoot;
+use clawban_store::seed::Seed;
 
 use super::chat::File;
 
@@ -25,19 +26,11 @@ fn is_image(path: &Path) -> bool {
     kind.is_some_and(|kind| IMAGES.contains(&kind.to_lowercase().as_str()))
 }
 
-fn random() -> u64 {
-    // Each `RandomState` hashes its own way.
-    RandomState::new().build_hasher().finish()
-}
-
-/// 16 digits.
-pub fn random_hex() -> String {
-    format!("{:016x}", random())
-}
-
 /// A new place in `folder` for a file of this name.
-fn place(folder: &Path, name: &str) -> PathBuf {
-    folder.join(format!("{:08X}-{name}", random() >> 32))
+fn place(folder: &Path, name: &str) -> io::Result<PathBuf> {
+    atomic::create_private_dir(folder).map_err(io::Error::other)?;
+    let [a, b, c, d, ..] = Seed::random().map_err(io::Error::other)?.bytes();
+    Ok(folder.join(format!("{:08X}-{name}", u32::from_be_bytes([a, b, c, d]))))
 }
 
 /// Copies a file under its own name, so the agent sees `report.pdf`. A folder is nothing the agent can read. Blocks.
@@ -45,9 +38,8 @@ pub fn copy(folder: &Path, file: &Path) -> io::Result<File> {
     if !std::fs::metadata(file)?.is_file() {
         return Err(io::Error::other("it isn't a file"));
     }
-    std::fs::create_dir_all(folder)?;
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let path = place(folder, &name);
+    let path = place(folder, &name)?;
     std::fs::copy(file, &path)?;
     Ok(File {
         is_image: is_image(&path),
@@ -57,9 +49,8 @@ pub fn copy(folder: &Path, file: &Path) -> io::Result<File> {
 
 /// Keeps a picture that has no file, such as a screenshot on the clipboard. Blocks.
 pub fn save_picture(folder: &Path, png: &[u8]) -> io::Result<File> {
-    std::fs::create_dir_all(folder)?;
-    let path = place(folder, "image.png");
-    std::fs::write(&path, png)?;
+    let path = place(folder, "image.png")?;
+    atomic::write(&path, png).map_err(io::Error::other)?;
     Ok(File {
         path,
         is_image: true,

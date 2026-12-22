@@ -15,7 +15,7 @@ use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, ErrorState};
 use rune::{El, Icon, LiveRegion, ScrollSpec, Tx, col, el, memo, row};
 
-use super::chat::{Chat, Fate, Post, Status};
+use super::chat::{Chat, Fate, Post, Scrolled, Status};
 use super::chats::{Chats, TRANSCRIPT};
 use super::link_copy;
 use super::subject::Subject;
@@ -63,10 +63,13 @@ pub fn view(draw: &Draw<'_>, chat: &Chat) -> El {
         .py(12.0)
         .gap(12.0)
         .scroll(ScrollSpec::stick_bottom())
+        .scroll_anchor()
         .on_scroll_offset_state(move |app: &mut AppState, pos, tx| {
             let chat = app.chats_mut().chat(&thread);
-            if !chat.scrolled(Sample::of(pos)) {
-                tx.live_only();
+            match chat.scrolled(Sample::of(pos)) {
+                Scrolled::Same => tx.live_only(),
+                Scrolled::Turned => {}
+                Scrolled::ShowsMore(first) => tx.keep_on_screen(format!("row-{first}")),
             }
         })
         .child(body)
@@ -148,8 +151,10 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
         let button = Button::secondary(label)
             .leading(&icons::CHEVRON_UP)
             .key("show-earlier")
-            .on_press(move |app: &mut AppState, _| {
-                app.chats_mut().chat(&thread).show_earlier();
+            .on_press(move |app: &mut AppState, tx| {
+                if let Some(first) = app.chats_mut().chat(&thread).show_earlier() {
+                    tx.keep_on_screen(format!("row-{first}"));
+                }
             });
         row().w_full().justify_center().child(button.build(draw.theme))
     });
@@ -160,6 +165,8 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
         // Only what of the state is about this row.
         let version = (line.version, around, folds(state, &copied, &line.block));
         let build = || {
+            #[cfg(test)]
+            draw.chats.built.set(draw.chats.built.get() + 1);
             let block = chat_block(&chat_cx(draw, state), &line.block);
             link_copy::on(block, &line.block, draw.subject.thread())
         };
@@ -359,7 +366,7 @@ fn jump(theme: &Theme, subject: &Subject) -> El {
         .selected(true)
         .on_press(move |app: &mut AppState, tx| {
             app.chats_mut().chat(&thread).follow_end();
-            tx.scroll_to_bottom(TRANSCRIPT);
+            tx.scroll_to_bottom_instant(TRANSCRIPT);
         })
         .build(theme)
         .pin(None, None, Some(10.0), Some(10.0))

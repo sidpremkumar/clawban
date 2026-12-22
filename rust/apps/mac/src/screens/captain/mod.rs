@@ -15,17 +15,22 @@ mod link_copy;
 mod links;
 mod mentions;
 mod menus;
+mod model;
 mod note;
+mod on_show;
 mod picker;
 mod pictures;
 mod recovery;
 mod scenes;
 mod source;
+mod starts;
 pub mod subject;
 mod thread;
 mod transcript;
 mod window;
 
+#[cfg(test)]
+mod goldens;
 #[cfg(test)]
 mod tests;
 
@@ -79,6 +84,7 @@ pub fn tab(app: &AppState, body: impl FnOnce(&mut Vec<El>) -> El) -> El {
         .key("captain-panel")
         .w_full()
         .h_full()
+        .child(on_show::teller(app))
         .child(header)
         .child(body)
         .children(layer)

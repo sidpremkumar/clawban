@@ -6,7 +6,6 @@ use clawban_engine::command::{CoordinatorCommand, PanelEdit, UiCommand};
 use clawban_engine::query::View;
 use rune::{PopupItem, PopupMenu, Tx};
 
-use super::gate::Pending;
 use super::header::board_link;
 use super::subject::{Subject, Who};
 use crate::shell::open;
@@ -21,7 +20,8 @@ fn agents(app: &AppState, view: &View, board: BoardId, mut menu: PopupMenu) -> (
     let groups = view.agent_groups_on(board, app.seen());
     let count = groups.iter().map(|group| group.cards.len()).sum();
     for group in groups {
-        menu = menu.item(PopupItem::new("", group.group.title()).enabled(false));
+        let title = group.group.title();
+        menu = menu.item(PopupItem::new(title, title).enabled(false));
         menu = menu.items(group.cards.iter().map(|card| {
             let can_chat = card.agent.as_ref().is_some_and(|agent| agent.can_chat());
             let title = clawban_domain::chat::text::one_line(&card.title, TITLE);
@@ -93,8 +93,8 @@ impl AppState {
         let Some(on) = view.board(board) else { return };
         match id {
             "another" => self.open_thread_picker(board, tx),
-            "start" => self.would_have(Pending::Start, "captain", tx),
-            "start-minion" => self.would_have(Pending::Start, "minion", tx),
+            "start" => self.start_crew(board, tx),
+            "start-minion" => self.start_minion(board, tx),
             "open-minion" => {
                 if let Some(minion) = Subject::of(&view, on, Who::Minion) {
                     self.open_in_runtime(&minion, tx);

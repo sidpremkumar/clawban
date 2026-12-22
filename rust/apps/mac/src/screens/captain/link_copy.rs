@@ -2,7 +2,7 @@
 
 use clawban_domain::ids::ThreadId;
 use clawban_kit::chat::{ChatBlock, ItemKind};
-use clawban_kit::markdown::{Block, Inline, Segment, Table, segments};
+use clawban_kit::markdown::{Block, Inline, InlineLink, Segment, Table, segments};
 use rune::{El, PopupItem, PopupMenu};
 
 use crate::shell::state::AppState;
@@ -10,7 +10,7 @@ use crate::shell::state::AppState;
 /// How long a link's name gets in the menu.
 const NAME: usize = 40;
 /// What ends a sentence, not an address.
-const CLOSING: [char; 9] = ['.', ',', ';', ':', '!', '?', '\'', '"', '>'];
+const CLOSING: [char; 12] = ['.', ',', ';', ':', '!', '?', '\'', '"', '>', '*', '_', '~'];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -47,11 +47,16 @@ fn in_table(table: &Table, found: &mut Vec<Link>) {
 
 fn in_line(markdown: &str, found: &mut Vec<Link>) {
     let line = Inline::parse(markdown);
-    let named = line.links.iter().map(|link| {
+    // The kit ends a bare address at its first `)`, which can be a part of it, so those are found here.
+    let is_bare = |link: &InlineLink| {
+        line.text[link.range.clone()] == link.url && link.url.starts_with("http")
+    };
+    let links = || line.links.iter().filter(|link| !is_bare(link));
+    let named = links().map(|link| {
         let label = &line.text[link.range.clone()];
         (link.range.start, label, link.url.as_str())
     });
-    let is_named = |at: usize| line.links.iter().any(|link| link.range.contains(&at));
+    let is_named = |at: usize| links().any(|link| link.range.contains(&at));
     let bare = bare(&line.text).into_iter().filter(|(at, _)| !is_named(*at));
     let mut all: Vec<_> = named.chain(bare.map(|(at, url)| (at, url, url))).collect();
     all.sort_by_key(|(at, ..)| *at);

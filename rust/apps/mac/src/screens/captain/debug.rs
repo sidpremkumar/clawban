@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::{Board, BoardContext};
+use clawban_domain::chat::text::clip;
 use clawban_domain::chat::transcript::{Item, ItemKind};
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::coordinator::obligations::{self, DeadLetter};
@@ -12,6 +13,9 @@ use clawban_domain::coordinator::updates;
 use clawban_domain::ids::ThreadId;
 use clawban_domain::inbox::review::{LatestRun, WATCHING_FOR};
 use clawban_domain::time::Timestamp;
+use clawban_engine::monitor::Reach;
+use clawban_engine::services::Desk;
+use clawban_kit::ui::{Toast, ToastTone};
 use rune::Tx;
 
 use super::subject::Subject;
@@ -40,24 +44,8 @@ pub struct Known {
     pub pr_events: Vec<String>,
 }
 
-fn clip(text: &str, limit: usize) -> String {
-    let flat = text.replace('\n', " ⏎ ");
-    let flat = flat.trim();
-    if flat.chars().count() <= limit {
-        return flat.to_owned();
-    }
-    flat.chars().take(limit).chain(['…']).collect()
-}
-
 fn ago(then: Option<Timestamp>, now: Timestamp) -> String {
-    let Some(then) = then else {
-        return "never".to_owned();
-    };
-    match now.since(then).as_seconds().max(0) {
-        s @ 0..90 => format!("{s}s ago"),
-        s @ 90..5400 => format!("{}m ago", s / 60),
-        s => format!("{}h ago", s / 3600),
-    }
+    then.map_or_else(|| "never".to_owned(), |then| now.since(then).ago())
 }
 
 fn yes(known: Option<bool>) -> &'static str {
@@ -300,22 +288,176 @@ fn said(kind: &ItemKind) -> String {
     }
 }
 
+/// What the services know about `on`. Reads the threads' latest runs, so it blocks.
+fn known(desk: &Desk, on: BoardContext<'_>, now: Timestamp) -> Known {
+    let health = desk.monitor.health();
+    let reached = |reach: &Reach| match reach {
+        Reach::NotAsked => None,
+        Reach::Answers => Some(true),
+        Reach::Silent(_) => Some(false),
+    };
+    let run = |thread: Option<&CoordinatorThread>| desk.tools.eyes.latest_run(thread?);
+    let roles = on.coordinator_roles();
+    let roles = roles.iter().map(|(thread, role)| ((*thread).clone(), role.as_str())).collect();
+    let mail = desk.tools.mail.lock();
+    let (dead_letters, pr_events) = (
+        mail.outbox.dead_letters(),
+        mail.log.report(&roles, now, ITEMS),
+    );
+    drop(mail);
+    Known {
+        t3_reachable: reached(&health.t3),
+        rex_reachable: reached(&health.rex),
+        can_message: Some(desk.tools.out.is_live()),
+        captain_run: run(on.board.captain.as_ref().map(|captain| &captain.thread)),
+        minion_run: run(on.board.minion.as_ref().map(|minion| &minion.thread)),
+        dead_letters,
+        pr_events,
+        ..Known::default()
+    }
+}
+
 impl AppState {
     pub fn copy_debug_info(&mut self, subject: &Subject, tx: &mut Tx) {
-        let Some(view) = self.view() else { return };
-        let Some(board) = view.board(subject.board) else {
+        let Some(engine) = self.engine().cloned() else {
             return;
         };
-        let facts = view.facts(board, self.seen());
+        let (board, seen) = (subject.board, self.seen());
         let chat = self.chats().and_then(|chats| chats.get(subject.thread()));
-        let items = chat.map_or(&[][..], |chat| chat.thread.items());
-        let known = Known::default();
-        let text = report(board.with(&facts), items, &known, self.now());
-        tx.copy(text);
-        let copied = clawban_kit::ui::Toast::new(
-            clawban_kit::ui::ToastTone::Success,
-            "Copied debug info",
-        );
-        self.show_toast(copied, tx);
+        let items = chat.map_or_else(Vec::new, |chat| chat.thread.items().to_vec());
+        let write = move || {
+            let view = engine.view();
+            let board = view.board(board)?;
+            let facts = view.facts(board, seen);
+            let on = board.with(&facts);
+            let known = engine.services().map(|desk| known(&desk, on, seen.now));
+            Some(report(on, &items, &known.unwrap_or_default(), seen.now))
+        };
+        let copy = |app: &mut Self, text: Option<String>, tx: &mut Tx| {
+            if let Some(text) = text {
+                tx.copy(text);
+                let copied = Toast::new(ToastTone::Success, "Copied debug info");
+                app.show_toast(copied, tx);
+            }
+        };
+        self.in_background(write, copy, tx);
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use clawban_domain::coordinator::{Captain, Minion};
+    use clawban_domain::ids::{BatchId, BoardId, InboxItemId};
+    use clawban_domain::inbox::{InboxItem, InboxKind};
+    use clawban_domain::pr::events::{EventLog, Outcome, Via};
+
+    use super::*;
+
+    const NOW: Timestamp = Timestamp::from_unix(1_800_000_000);
+
+    const fn before(seconds: i64) -> Timestamp {
+        Timestamp::from_unix(1_800_000_000 - seconds)
+    }
+
+    fn board() -> Board {
+        let mut board = Board::new(BoardId::from_bytes([1; 16]), "Infra", Vec::new(), before(9000));
+        let thread = |id: &str| CoordinatorThread::new(ThreadId::new(id), before(9000));
+        board.captain = Some(Captain { thread: thread("m-1") });
+        board.minion = Some(Minion { thread: thread("n-1") });
+        board
+    }
+
+    fn item(kind: InboxKind, summary: &str, created: i64) -> InboxItem {
+        InboxItem::new(InboxItemId::new("ib-1"), kind, summary, "x", before(created))
+    }
+
+    fn written(board: &Board, known: &Known) -> String {
+        report(board.with(&[]), &[], known, NOW)
+    }
+
+    #[test]
+    fn the_inboxs_state_is_in_it_and_that_it_was_never_digested() {
+        let mut board = board();
+        board.inbox = vec![item(InboxKind::Action, "Apply it", 60)];
+        let known = Known {
+            captain_run: Some(LatestRun::Ended { at: Some(before(600)), cleanly: true }),
+            ..Known::default()
+        };
+        let text = written(&board, &known);
+        for words in ["\"Infra\"", "NOT digested to captain", "captain quiet now: yes", "m-1"] {
+            assert!(text.contains(words), "{words} isn't in {text}");
+        }
+    }
+
+    #[test]
+    fn it_lists_the_pull_request_events_it_is_given() {
+        let mut log = EventLog::new(before(7200));
+        let mut add = |ago, thread: &str, number, via, outcome| {
+            let id = log.add(before(ago), ThreadId::new(thread), number, "merged", via);
+            log.set(&[id], outcome);
+        };
+        add(600, "n-1", 7, Via::Card, Outcome::Delivered);
+        add(300, "n-1", 8, Via::Watch, Outcome::Failed);
+        add(60, "another-board", 9, Via::Card, Outcome::Queued);
+        let roles = HashMap::from([(ThreadId::new("n-1"), "minion")]);
+        let known = Known {
+            pr_events: log.report(&roles, NOW, ITEMS),
+            ..Known::default()
+        };
+        let text = written(&board(), &known);
+        let first = "PR events sent (newest first):\n- #8 merged → minion · 5m ago";
+        assert!(text.contains(first), "{text}");
+        assert!(text.contains("· watch · failed\n- #7 merged → minion · 10m ago"), "{text}");
+        assert!(!text.contains("#9"), "{text}");
+
+        let known = Known {
+            pr_events: EventLog::new(before(7200)).report(&roles, NOW, ITEMS),
+            ..Known::default()
+        };
+        let text = written(&board(), &known);
+        assert!(text.contains("- none since Clawban started 2h ago"), "{text}");
+    }
+
+    #[test]
+    fn it_lists_what_is_owed_and_what_was_given_up_on() {
+        let mut board = board();
+        let mut asked = item(InboxKind::Decision, "Which DB?", 1300);
+        asked.digested_at = Some(before(1200));
+        board.inbox = vec![asked];
+        let letter = |thread: &str, events, error: &str, failed| DeadLetter {
+            id: BatchId::from_bytes([1; 16]),
+            thread_id: ThreadId::new(thread),
+            events,
+            attempts: 5,
+            last_error: Some(error.to_owned()),
+            first_failed_at: Some(before(failed)),
+        };
+        let known = Known {
+            dead_letters: vec![
+                letter("n-1", 2, "connection refused", 300),
+                letter("another-board", 1, "x", 0),
+            ],
+            ..Known::default()
+        };
+        let text = written(&board, &known);
+        for words in [
+            "obligations (2 open, 1 dead-lettered batch, 2 undelivered events):",
+            "- 2 events never reached the minion · Failed 5 sends: connection refused · since 5m ago",
+            "- Decision awaits captain triage: Which DB? · Sent to the captain 20m ago, not triaged",
+            "dead letter → minion (n-1): 2 lines · 5 attempts · first failed 5m ago",
+        ] {
+            assert!(text.contains(words), "{words} isn't in {text}");
+        }
+        assert!(!text.contains("another-board"), "{text}");
+    }
+
+    #[test]
+    fn it_says_when_nothing_is_owed() {
+        let text = written(&board(), &Known::default());
+        let words = "obligations (0 open, 0 dead-lettered batches, 0 undelivered events):\n- none";
+        assert!(text.contains(words), "{text}");
     }
 }

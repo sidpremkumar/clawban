@@ -8,6 +8,7 @@ use clawban_domain::chat::transcript::ItemKind;
 use clawban_domain::ids::{CanvasId, TranscriptItemId};
 use clawban_domain::secrets::Redacted;
 use clawban_integrations::t3::command::{Answer, RunId};
+use clawban_integrations::t3::models::ModelSelection;
 use clawban_integrations::t3::requests::{Form, PendingRequest, Response};
 use clawban_integrations::t3::transcript::RunState;
 use clawban_integrations::t3::transcript::{file_marker, image_marker};
@@ -97,6 +98,16 @@ impl Picker {
     }
 }
 
+/// What a scroll did to a chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scrolled {
+    Same,
+    /// It follows its end now, or stopped.
+    Turned,
+    /// Earlier items are built. The row that was first stays where it is on screen.
+    ShowsMore(String),
+}
+
 #[derive(Default)]
 pub struct Chat {
     pub status: Status,
@@ -107,6 +118,9 @@ pub struct Chat {
     pub index: LinkIndex,
     /// The canvases its board still has.
     on_board: Vec<CanvasId>,
+
+    /// A scene shows it while it loads, so the demo doesn't fill it.
+    pub is_staged: bool,
 
     /// Whether it follows its end.
     pub unpinned: bool,
@@ -129,6 +143,9 @@ pub struct Chat {
     /// Answered here, though T3 may list it a little longer.
     answered: Option<TranscriptItemId>,
     pub notice: Option<Notice>,
+    /// The model picked here, until T3 says that the thread uses it.
+    pub picked_model: Option<ModelSelection>,
+    pub is_changing_model: bool,
     /// Stop was pressed, and the turn is still ending.
     pub is_stopping: bool,
     /// The queued messages something is being done to.
@@ -136,6 +153,17 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// What its agent runs with.
+    pub fn model(&self) -> Option<&ModelSelection> {
+        let facts = self.facts.model.as_ref().map(|model| &model.selection);
+        self.picked_model.as_ref().or(facts)
+    }
+
+    /// Whether the demo's messages belong in it now.
+    pub fn wants_demo(&self) -> bool {
+        self.status == Status::Loading && !self.is_staged
+    }
+
     pub fn rows(&self) -> &Rows {
         &self.rows
     }
@@ -206,6 +234,9 @@ impl Chat {
             }
         };
         let redraws = changed || self.facts.canvases != facts.canvases;
+        if self.facts.model != facts.model {
+            self.picked_model = None;
+        }
         self.facts = facts;
         let listed = self.facts.request.as_ref().map(|request| &request.id);
         if self.answered.is_some() && self.answered.as_ref() == listed {
@@ -239,12 +270,6 @@ impl Chat {
     }
 
     /// The agent waits for this now.
-    pub fn ask(&mut self, request: PendingRequest, who: &str) {
-        self.facts.run = RunState::WaitingForInput;
-        self.facts.request = Some(request);
-        self.take_request(who);
-    }
-
     fn take_request(&mut self, who: &str) {
         let Some(request) = &self.facts.request else {
             self.form = None;
@@ -283,6 +308,13 @@ impl Chat {
 
     pub fn can_send(&self) -> bool {
         !self.draft.is_empty() || !self.files.is_empty()
+    }
+
+    /// Forgets what is written.
+    pub fn drop_draft(&mut self) {
+        self.draft.set("");
+        self.attachments.clear();
+        self.files.clear();
     }
 
     /// Takes the draft as a message on its way. Its id, and what to send.
@@ -326,6 +358,13 @@ impl Chat {
         }
     }
 
+    /// Comes on screen at its end, with only that built, wherever it was scrolled to the last time.
+    pub fn enter(&mut self) {
+        self.window = Window::default();
+        self.sample = Sample::default();
+        self.follow_end();
+    }
+
     /// Follows the end again, with only the last items built.
     pub fn follow_end(&mut self) {
         self.unpinned = false;
@@ -333,8 +372,8 @@ impl Chat {
         self.show();
     }
 
-    /// The transcript was scrolled or resized. True when that changes what is shown.
-    pub fn scrolled(&mut self, new: Sample) -> bool {
+    /// The transcript was scrolled or resized. What that changes of what is shown.
+    pub fn scrolled(&mut self, new: Sample) -> Scrolled {
         let old = std::mem::replace(&mut self.sample, new);
         let turn = pin(!self.unpinned, old, new);
         match turn {
@@ -345,18 +384,25 @@ impl Chat {
             }
             Pin::Keep => {}
         }
-        let near_top = new.near_top && !old.near_top && self.unpinned;
-        turn != Pin::Keep || near_top && self.show_earlier()
+        if new.near_top && !old.near_top && self.unpinned {
+            if let Some(first) = self.show_earlier() {
+                return Scrolled::ShowsMore(first);
+            }
+        }
+        if turn == Pin::Keep {
+            Scrolled::Same
+        } else {
+            Scrolled::Turned
+        }
     }
 
-    /// Builds a step of earlier items. Rune keeps what is on screen where it is.
-    pub fn show_earlier(&mut self) -> bool {
-        if self.window.show_earlier(self.thread.items()).is_none() {
-            return false;
-        }
+    /// Builds a step of earlier items. The id of the row that was first, to keep where it is on screen.
+    pub fn show_earlier(&mut self) -> Option<String> {
+        let first = self.rows.rows().first()?.block.id().to_owned();
+        self.window.show_earlier(self.thread.items())?;
         self.unpinned = true;
         self.show();
-        true
+        Some(first)
     }
 }
 

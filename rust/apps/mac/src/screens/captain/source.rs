@@ -18,8 +18,9 @@ use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::Telemetry;
 use clawban_integrations::rex::transcript::{self as rex, TranscriptSources, Update};
 use clawban_integrations::t3::db::queue::Queue;
-use clawban_integrations::t3::db::threads::ThreadRow;
+use clawban_integrations::t3::db::threads::{ThreadModelState, ThreadRow};
 use clawban_integrations::t3::db::{Database, Reading};
+use clawban_integrations::t3::models::{self, Provider};
 use clawban_integrations::t3::paths::T3Paths;
 use clawban_integrations::t3::requests::{Form, PendingRequest};
 use clawban_integrations::t3::skills::{Skill, SkillFolders, config_dir};
@@ -45,6 +46,8 @@ pub struct Facts {
     /// The canvas each tool call drew.
     pub canvases: HashMap<TranscriptItemId, CanvasId>,
     pub queue: Queue,
+    /// What a T3 thread runs with.
+    pub model: Option<ThreadModelState>,
 }
 
 impl Default for Facts {
@@ -54,6 +57,7 @@ impl Default for Facts {
             request: None,
             canvases: HashMap::new(),
             queue: Queue::default(),
+            model: None,
         }
     }
 }
@@ -173,6 +177,11 @@ pub fn home() -> PathBuf {
     SystemRunner::new().home().to_owned()
 }
 
+/// What T3 Code can run a thread with. Reads files.
+pub fn providers() -> Vec<Provider> {
+    models::load(&T3Paths::of_user(&home()))
+}
+
 /// The skills and commands an agent of `runtime` can run in `workspace`. Reads many files.
 pub fn skills(runtime: RuntimeKind, workspace: Option<&Path>) -> Vec<Skill> {
     let runner = SystemRunner::new();
@@ -238,13 +247,18 @@ impl Transcript for InT3 {
         let read = self
             .reader
             .read_changes(&self.database, &self.attachments)
-            .and_then(|read| Ok((read, self.database.queue(&self.thread)?)));
-        let (read, queue) = match read {
+            .and_then(|read| {
+                let model = self.database.model_selection(&self.thread)?;
+                Ok((read, self.database.queue(&self.thread)?, model))
+            });
+        let (read, queue, model) = match read {
             Ok(read) => read,
             Err(why) => return self.once(Read::Failed(why.to_string())),
         };
         let changed = match read {
-            Reading::Unchanged if queue == self.facts.queue => return None,
+            Reading::Unchanged if queue == self.facts.queue && model == self.facts.model => {
+                return None;
+            }
             Reading::Unchanged => Vec::new(),
             Reading::Changed(batch) => {
                 let lines = batch.items.iter().map(Self::line).collect();
@@ -256,6 +270,7 @@ impl Transcript for InT3 {
             }
         };
         self.facts.queue = queue;
+        self.facts.model = model;
         if self.items.is_empty() && self.facts.queue == Queue::default() {
             let named = self.database.titles(std::slice::from_ref(&self.thread));
             if named.is_ok_and(|titles| titles.is_empty()) {

@@ -10,9 +10,9 @@ use clawban_integrations::t3::db::threads::ThreadRow;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::{Button, ErrorState, LoadingState, SheetChrome, icons, mono_badge};
+use clawban_store::seed::Seed;
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
-use super::attachments::random_hex;
 use crate::shell::state::AppState;
 use crate::shell::views;
 
@@ -298,10 +298,12 @@ impl AppState {
             Found::Threads(threads) => threads
                 .get(picker.selected)
                 .map(|thread| CoordinatorThread::new(thread.id.clone(), now)),
-            Found::Panes(panes) => panes.get(picker.selected).map(|pane| CoordinatorThread {
-                runtime: Some(RuntimeKind::Rex),
-                rex: Some(in_pane(pane)),
-                ..CoordinatorThread::new(ThreadId::new(format!("rex:{}", pane.block)), now)
+            Found::Panes(panes) => panes.get(picker.selected).and_then(|pane| {
+                Some(CoordinatorThread {
+                    runtime: Some(RuntimeKind::Rex),
+                    rex: Some(in_pane(pane)?),
+                    ..CoordinatorThread::new(ThreadId::new(format!("rex:{}", pane.block)), now)
+                })
             }),
         };
         let Some(thread) = thread else { return };
@@ -316,9 +318,11 @@ impl AppState {
     }
 }
 
-fn in_pane(pane: &Pane) -> RexAgentRef {
-    RexAgentRef {
-        agent_id: AgentId::new(format!("cb_{}{}", random_hex(), random_hex())),
+/// A pane as a captain's. `None` when the system has no randomness for its id.
+fn in_pane(pane: &Pane) -> Option<RexAgentRef> {
+    let id = u128::from_be_bytes(Seed::random().ok()?.bytes());
+    Some(RexAgentRef {
+        agent_id: AgentId::new(format!("cb_{id:032x}")),
         session_id: pane.session.clone(),
         window_id: pane.window.clone(),
         block_id: pane.block.clone(),
@@ -326,7 +330,7 @@ fn in_pane(pane: &Pane) -> RexAgentRef {
         model: None,
         worktree_kind: WorktreeKind::None,
         pane_count: None,
-    }
+    })
 }
 
 /// A project's threads that aren't filed away, for the list.

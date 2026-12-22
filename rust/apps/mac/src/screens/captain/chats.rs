@@ -12,18 +12,20 @@ use clawban_engine::command::{Digest, InboxCommand, InboxMark};
 use clawban_engine::events::Change;
 use clawban_engine::outbound::ThreadAct;
 use clawban_integrations::t3::db::queue::Push;
+use clawban_integrations::t3::models::Provider;
 use clawban_integrations::t3::skills::Skill;
 use clawban_kit::chat::{ChatActions, ChatState, FormReply};
 use clawban_kit::ui::{DryRunNotice, Toast, ToastTone};
 use rune::{ClipboardContent, FileDialogOptions, Tx};
 
 use super::chat::{Chat, Fate, File, Status, attachment, response};
-use super::gate::{Gate, Outcome, Pending};
+use super::gate::{Outcome, message_notice};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
 use super::pictures::{Picture, Pictures};
 use super::recovery::{Problem, notice};
 use super::source::{Follower, Key, Library, Read, ThisMac};
+use super::starts::Starts;
 use super::subject::{self, Subject, Who};
 use super::{attachments, demo, links};
 use crate::shell::state::AppState;
@@ -44,20 +46,23 @@ pub struct Chats {
     pub shown: Option<Subject>,
     follower: Option<Follower>,
     library: Option<Arc<dyn Library>>,
-    gate: Option<Gate>,
     /// What is unfolded and what was copied, in any chat.
     pub state: ChatState,
     pub actions: Rc<ChatActions<AppState>>,
     pub pictures: Pictures,
     /// What a "/" offers, by where it was looked for.
     skills: Option<(SkillsOf, Rc<[Skill]>)>,
-    /// Whether what the captain is owed is unfolded.
-    pub owed_open: bool,
+    /// The models T3 has, once they were read.
+    providers: Option<Rc<[Provider]>>,
+    pub starts: Starts,
     /// The list of threads to make the captain, while it is up.
     pub picker: Option<ThreadPicker>,
     /// How many times a transcript was given something new, for the tests of a quiet one.
     #[cfg(test)]
     pub heard: usize,
+    /// How many rows of a transcript were built.
+    #[cfg(test)]
+    pub built: std::cell::Cell<usize>,
 }
 
 type SkillsOf = (RuntimeKind, Option<PathBuf>);
@@ -77,15 +82,17 @@ impl Default for Chats {
             shown: None,
             follower: None,
             library: None,
-            gate: None,
             state: ChatState::default(),
             actions: Rc::new(actions),
             pictures: Pictures::default(),
             skills: None,
-            owed_open: false,
+            providers: None,
+            starts: Starts::default(),
             picker: None,
             #[cfg(test)]
             heard: 0,
+            #[cfg(test)]
+            built: std::cell::Cell::default(),
         }
     }
 }
@@ -118,6 +125,10 @@ impl Chats {
 
     pub fn hear_picture(&mut self, location: String, read: Result<Picture, String>) {
         self.pictures.hear(location, read);
+    }
+
+    pub fn providers(&self) -> &[Provider] {
+        self.providers.as_deref().unwrap_or_default()
     }
 
     pub fn skills(&self) -> &[Skill] {
@@ -157,13 +168,6 @@ impl AppState {
         self.screens.get_mut().expect("it was just put there")
     }
 
-    /// The one door to the outside for this window's conversations.
-    fn gate(&mut self) -> Option<Gate> {
-        let clock = self.engine()?.ports().clock.clone();
-        let chats = self.chats_mut();
-        Some(chats.gate.get_or_insert_with(|| Gate::new(clock)).clone())
-    }
-
     /// A chat came on show: reads it from now on.
     pub fn open_chat_of(&mut self, subject: Subject, tx: &mut Tx) {
         let thread = subject.thread().clone();
@@ -173,15 +177,16 @@ impl AppState {
         chats.trim(&thread);
         chats.shown = Some(subject.clone());
         let chat = chats.chat(&thread);
-        chat.follow_end();
+        chat.enter();
         if let Some((index, canvases)) = around {
             chat.relink(index, canvases);
         }
         self.find_skills(&subject, tx);
+        self.find_models(&subject, tx);
         self.read_finish(&subject, tx);
         if self.place.is_demo() {
             if let Some(view) = self.view()
-                && self.chats_mut().chat(&thread).status == Status::Loading
+                && self.chats_mut().chat(&thread).wants_demo()
             {
                 let read = demo::read(&view, &thread);
                 self.hear_chat(&thread, read, tx);
@@ -278,6 +283,21 @@ impl AppState {
         }
     }
 
+    /// Reads which models a thread in T3 can use. They change when T3 is updated, so each chat that opens looks again.
+    fn find_models(&mut self, subject: &Subject, tx: &mut Tx) {
+        if subject.runtime != RuntimeKind::T3 {
+            return;
+        }
+        if self.place.is_demo() || self.handle.is_none() {
+            self.chats_mut().providers = Some(demo::providers().into());
+            return;
+        }
+        let found = |app: &mut Self, providers: Vec<Provider>, _: &mut Tx| {
+            app.chats_mut().providers = Some(providers.into());
+        };
+        self.in_background(super::source::providers, found, tx);
+    }
+
     /// Looks for what a "/" offers where the chat's agent works.
     fn find_skills(&mut self, subject: &Subject, tx: &mut Tx) {
         let Some(view) = self.view() else { return };
@@ -323,7 +343,7 @@ impl AppState {
         let steer = steer && chat.facts.queue.active.is_some();
         let rides = note(&view, subject.board, &thread, seen);
         let (post, message) = chat.post();
-        tx.scroll_to_bottom(TRANSCRIPT);
+        tx.scroll_to_bottom_instant(TRANSCRIPT);
         let to = subject.to.clone();
         let message = message + &rides.text;
         let subject = subject.clone();
@@ -390,7 +410,7 @@ impl AppState {
     }
 
     /// Tells how an act on a thread went, when that isn't seen in the chat by itself.
-    fn acted(&mut self, on: &Subject, outcome: &Outcome, would: String, failed: &str, tx: &mut Tx) {
+    pub fn acted(&mut self, on: &Subject, outcome: &Outcome, would: String, failed: &str, tx: &mut Tx) {
         match outcome {
             Outcome::Sent => {
                 if let Some(follower) = &self.chats_mut().follower {
@@ -427,7 +447,7 @@ impl AppState {
                 }
             }
             Outcome::NotSent => {
-                let notice = Pending::message(who);
+                let notice = message_notice(who);
                 chat.settle_post(post, Fate::NotSent(notice));
             }
             Outcome::Failed(why) => {
@@ -455,11 +475,6 @@ impl AppState {
         } else {
             chat.notice = Some(notice);
         }
-    }
-
-    /// Something that waits for S15's services: says what it would have been.
-    pub fn would_have(&mut self, act: Pending, who: &str, tx: &mut Tx) {
-        self.show_toast(act.notice(who).toast(), tx);
     }
 
     /// Answers the request a chat's agent waits for.

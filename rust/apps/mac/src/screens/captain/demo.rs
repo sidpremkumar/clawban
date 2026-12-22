@@ -1,6 +1,7 @@
 //! The demo's staged chats: made of what a real one is made of, so the chat can be worked on without T3 Code.
 
 use clawban_domain::board::link::DeepLink;
+use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus, Tool, ToolKind};
@@ -8,7 +9,10 @@ use clawban_domain::ids::{BoardId, ProjectId, ThreadId, TranscriptItemId};
 use clawban_engine::query::View;
 use clawban_integrations::t3::command::RequestId;
 use clawban_integrations::t3::db::queue::Queue;
-use clawban_integrations::t3::db::threads::ThreadRow;
+use clawban_integrations::t3::db::threads::{ThreadModelState, ThreadRow};
+use clawban_integrations::t3::models::{
+    Choice, Model, ModelOption, ModelSelection, OptionKind, OptionValue, Provider,
+};
 use clawban_integrations::t3::requests::{
     Approval, ApprovalOption, Form, PendingRequest, Question, QuestionOption, Questions,
     SecretPrompt,
@@ -80,6 +84,10 @@ impl Script {
     }
 
     fn read(self, facts: Facts) -> Read {
+        let facts = Facts {
+            model: Some(model()),
+            ..facts
+        };
         Read::Changed(Batch {
             lines: Lines::All(self.lines),
             facts,
@@ -89,6 +97,11 @@ impl Script {
 
 /// What the demo has in this thread.
 pub fn read(view: &View, thread: &ThreadId) -> Read {
+    asking(view, thread, RequestKind::Approval)
+}
+
+/// The same, where an agent that waits does so with a request of `kind`.
+pub fn asking(view: &View, thread: &ThreadId, kind: RequestKind) -> Read {
     let boards = view.boards();
     let board = boards.iter().find(|board| {
         let captain = board.captain.as_ref();
@@ -97,7 +110,8 @@ pub fn read(view: &View, thread: &ThreadId) -> Read {
     if let Some(board) = board {
         return captain(board.id);
     }
-    view.card_with_thread(thread).map_or(Read::Missing, agent)
+    let card = view.card_with_thread(thread);
+    card.map_or(Read::Missing, |card| agent(card, kind))
 }
 
 fn captain(board: BoardId) -> Read {
@@ -153,7 +167,7 @@ fn captain(board: BoardId) -> Read {
 }
 
 /// A card's agent, ending on what the card shows: at work, done, failed, or waiting on the user.
-fn agent(card: &Card) -> Read {
+fn agent(card: &Card, asks: RequestKind) -> Read {
     let Some(agent) = &card.agent else {
         return Read::Missing;
     };
@@ -171,7 +185,7 @@ fn agent(card: &Card) -> Read {
     chat.agent("The store side is in and its tests pass. Next is the screen.");
     let mut facts = Facts::default();
     if agent.needs_input() {
-        let request = request(RequestKind::Approval);
+        let request = request(asks);
         let line = chat.add(ItemKind::Request(request.title.clone()), ItemStatus::Waiting);
         line.item.id = request.id.clone();
         line.ask = Some(Ask {
@@ -268,6 +282,65 @@ pub fn request(kind: RequestKind) -> PendingRequest {
     }
 }
 
+/// The models of the demo's T3.
+pub fn providers() -> Vec<Provider> {
+    let level = |id: &str, label: &str, is_default| Choice {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        description: None,
+        is_default,
+    };
+    let model = |slug: &str, name: &str, levels| Model {
+        slug: slug.to_owned(),
+        name: name.to_owned(),
+        aliases: Vec::new(),
+        hidden: false,
+        options: vec![ModelOption {
+            id: "effort".to_owned(),
+            label: "Reasoning".to_owned(),
+            role: None,
+            kind: OptionKind::Select(levels),
+            current: None,
+            prompt_only: Vec::new(),
+        }],
+    };
+    let opus = vec![
+        level("low", "Low", false),
+        level("medium", "Medium", true),
+        level("high", "High", false),
+        level("max", "Max", false),
+    ];
+    let sonnet = vec![
+        level("low", "Low", false),
+        level("medium", "Medium", false),
+        level("high", "High", true),
+    ];
+    vec![Provider {
+        id: "claudeAgent".to_owned(),
+        name: "Claude".to_owned(),
+        models: vec![
+            model("claude-opus-5-5", "Claude Opus 5.5", opus),
+            model("claude-sonnet-5-5", "Claude Sonnet 5.5", sonnet),
+        ],
+    }]
+}
+
+/// What every staged thread runs with.
+pub fn model() -> ThreadModelState {
+    let mut selection = ModelSelection {
+        model: ThreadModel {
+            provider: "claudeAgent".to_owned(),
+            model: "claude-opus-5-5".to_owned(),
+        },
+        options: Vec::new(),
+    };
+    selection.set_option("effort", OptionValue::Choice("high".to_owned()));
+    ThreadModelState {
+        selection,
+        reported: None,
+    }
+}
+
 /// What a "/" offers.
 pub fn skills() -> Vec<Skill> {
     let skill = |name: &str, description: &str, kind, source| Skill {
@@ -298,7 +371,6 @@ pub fn skills() -> Vec<Skill> {
     ]
 }
 
-/// A chat as long as they get, for measuring.
 /// What "Use Another Thread…" lists.
 pub fn threads() -> Vec<ThreadRow> {
     let thread = |id: &str, title: &str, status| ThreadRow {
@@ -316,6 +388,7 @@ pub fn threads() -> Vec<ThreadRow> {
     ]
 }
 
+/// A chat as long as they get, for measuring.
 #[cfg(test)]
 pub fn long(items: usize) -> Read {
     let mut chat = Script::default();

@@ -7,7 +7,7 @@ use clawban_kit::ui::Button;
 use clawban_kit::ui::icons;
 use rune::{El, col, el, icon};
 
-use super::gate::Pending;
+use super::subject::Who;
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
 
@@ -38,12 +38,25 @@ fn words(board: &Board, is_rex_on: bool) -> String {
 pub fn view(app: &AppState, board: &Board, theme: &Theme) -> El {
     let p = &theme.p;
     let id = board.id;
+    let starts = app.chats().map(|chats| &chats.starts);
+    let is_starting = starts.is_some_and(|starts| starts.is_starting(id, Who::Captain));
+    let error = starts.and_then(|starts| starts.error(id)).map(|why| {
+        theme
+            .text(why, TypeRole::Meta, p.red_text)
+            .wrap()
+            .align(rune::Align::Center)
+            .role("alert")
+    });
     let buttons = if super::conversation::has_workspace(board) {
-        let start = Button::primary("Start captain session")
-            .leading(&icons::SPARKLES)
+        let start = if is_starting {
+            Button::primary("Starting…").busy(true).disabled(true)
+        } else {
+            Button::primary("Start captain session").leading(&icons::SPARKLES)
+        };
+        let start = start
             .tint(p.amber)
             .key("start-captain")
-            .on_press(|app: &mut AppState, tx| app.would_have(Pending::Start, "captain", tx));
+            .on_press(move |app: &mut AppState, tx| app.start_crew(id, tx));
         let existing = if board.rex.is_some() {
             "Use existing Rex pane…"
         } else {
@@ -81,5 +94,6 @@ pub fn view(app: &AppState, board: &Board, theme: &Theme) -> El {
         .child(theme.text(NAME, TypeRole::Title, p.text).role("heading"))
         .child(body)
         .children(buttons)
+        .children(error)
         .child(el().grow(1.0))
 }

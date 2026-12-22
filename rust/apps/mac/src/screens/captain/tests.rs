@@ -1,15 +1,22 @@
 //! The chat in the whole app, on the demo's boards.
 
-use clawban_domain::ids::{CardId, ThreadId};
+use std::time::{Duration, Instant};
+
+use clawban_domain::card::agent::RequestKind;
+use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus};
+use clawban_domain::ids::{ThreadId, TranscriptItemId};
 use clawban_engine::command::{PanelEdit, UiCommand};
 use clawban_store::settings::ui_state::PanelTab;
 use rune::{Key, Mods};
 
-use super::chat::{Fate, Status};
-use super::chats::{Chats, FIELD};
+use super::chat::{Chat, Fate, Status};
+use super::chats::{Chats, FIELD, TRANSCRIPT};
+use super::source::{Batch, Facts, Lines, Read};
+use super::subject::{self, Who};
+use super::thread::Line;
 use super::{demo, scenes};
 use crate::shell::command::Command;
-use crate::shell::route::Route;
+use crate::shell::state::AppState;
 use crate::testing::Rig;
 
 /// The app in one of this screen's scenes.
@@ -20,6 +27,7 @@ fn scene(name: &str) -> Rig {
         .find(|(scene, _)| *scene == name)
         .unwrap_or_else(|| panic!("no scene `{name}`"));
     rig.update(|app, _| set(app));
+    rig.frames();
     rig
 }
 
@@ -31,19 +39,516 @@ fn shown(rig: &Rig) -> ThreadId {
     chats(rig).shown.as_ref().unwrap().thread().clone()
 }
 
-#[test]
-fn a_chat_opens_at_its_end() {
-    let mut rig = scene("captain/chat");
-    rig.frames();
-    let last = chats(&rig).get(&shown(&rig)).unwrap().rows().rows();
-    let last = format!("row-{}", last.last().unwrap().block.id());
+fn chat(rig: &Rig) -> &Chat {
+    chats(rig).get(&shown(rig)).unwrap()
+}
+
+/// What a screen reader is told, all of it.
+fn spoken(rig: &Rig) -> String {
+    rig.rt.accessibility_json().to_string()
+}
+
+fn toasts(rig: &Rig) -> Vec<String> {
+    let toasts = &rig.app().toasts;
+    let toasts = toasts.ids().into_iter().filter_map(|id| toasts.get(id));
+    toasts
+        .map(|toast| format!("{} {}", toast.title, toast.detail.clone().unwrap_or_default()))
+        .collect()
+}
+
+/// The name of what has the keyboard.
+fn focused(rig: &Rig) -> Option<String> {
     let elements = rig.rt.elements();
-    for element in elements.iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("row-") || k == "transcript")) {
-        println!("{:?} {:?}", element.key, element.rect);
+    let on = elements.into_iter().find(|e| e.focused)?;
+    on.accessible_name.or(on.label).or(on.key)
+}
+
+fn write(rig: &mut Rig, text: &str) {
+    rig.click(FIELD);
+    rig.rt.paste(text);
+    rig.frames();
+}
+
+const NONE: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    logo: false,
+    cmd: false,
+};
+const STEER: Mods = Mods {
+    shift: true,
+    logo: true,
+    cmd: true,
+    ..NONE
+};
+
+fn message(ordinal: i64, text: &str) -> Line {
+    Line {
+        ordinal,
+        item: Item {
+            id: TranscriptItemId::new(format!("new-{ordinal}")),
+            status: ItemStatus::Completed,
+            streaming: false,
+            kind: ItemKind::Message {
+                is_user: false,
+                text: text.to_owned(),
+                images: Vec::new(),
+                from_agent: false,
+            },
+        },
+        ask: None,
     }
-    let row = elements.iter().find(|e| e.key.as_deref() == Some(&last)).unwrap();
-    assert!(row.rect[1] + row.rect[3] <= 800.0, "{:?}", row.rect);
-    let _ = (Command::ClosePanel, Route::Captain, Key::Tab, Mods::default(), FIELD, PanelTab::Chat);
-    let _ = (Status::Ready, Fate::Sent, demo::skills as fn() -> _);
-    let _: Option<(CardId, PanelEdit, UiCommand)> = None;
+}
+
+fn hear(rig: &mut Rig, lines: Vec<Line>) {
+    let thread = shown(rig);
+    let facts = chat(rig).facts.clone();
+    let lines = Lines::Merge(lines);
+    rig.update(|app, tx| app.hear_chat(&thread, Read::Changed(Batch { lines, facts }), tx));
+}
+
+/// How far the end of the transcript is under the bottom of its viewport.
+fn gap(rig: &Rig) -> f32 {
+    let elements = rig.rt.elements();
+    let of = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
+    let last = chat(rig).rows().rows().last().unwrap().block.id().to_owned();
+    let (row, view) = (of(&format!("row-{last}")), of(TRANSCRIPT));
+    (row[1] + row[3]) - (view[1] + view[3])
+}
+
+fn top_of(rig: &Rig, row: &str) -> Option<f32> {
+    let elements = rig.rt.elements();
+    let found = elements.iter().find(|e| e.key.as_deref() == Some(row));
+    found.map(|e| e.rect[1])
+}
+
+fn scroll(rig: &mut Rig, by: f32) {
+    let (x, y) = rig.rt.find(TRANSCRIPT).unwrap();
+    rig.rt.pointer_move(x, y);
+    rig.rt.wheel(x, y, by);
+    for _ in 0..40 {
+        rig.rt.frame(1.0 / 60.0);
+    }
+}
+
+fn hear_long(rig: &mut Rig, items: usize) {
+    let thread = shown(rig);
+    rig.update(|app, tx| app.hear_chat(&thread, demo::long(items), tx));
+}
+
+#[test]
+fn a_chat_opens_at_its_end_and_follows_it() {
+    let mut rig = scene("captain/chat");
+    assert!(gap(&rig) <= 0.0, "{}", gap(&rig));
+    hear_long(&mut rig, 240);
+    assert!(gap(&rig) <= 0.0, "{}", gap(&rig));
+    // Its last message grows by more at once than what counts as being at the end.
+    for lines in [1, 8, 40] {
+        hear(&mut rig, vec![message(1000, &"A line.\n\n".repeat(lines))]);
+        rig.frames();
+        assert!(gap(&rig).abs() < 20.0, "{lines} lines: {}", gap(&rig));
+    }
+    assert!(!chat(&rig).unpinned);
+}
+
+#[test]
+fn a_reader_away_from_the_end_stays_where_they_are() {
+    let mut rig = scene("captain/chat");
+    hear_long(&mut rig, 240);
+    scroll(&mut rig, 900.0);
+    assert!(chat(&rig).unpinned);
+    let elements = rig.rt.elements();
+    let row = elements.iter().find(|e| {
+        let is_row = e.key.as_deref().is_some_and(|key| key.starts_with("row-"));
+        is_row && e.rect[1] > 150.0
+    });
+    let row = row.and_then(|e| e.key.clone()).unwrap();
+    let before = top_of(&rig, &row).unwrap();
+    for at in 1000..1020 {
+        hear(&mut rig, vec![message(at, "Another one.")]);
+    }
+    let after = top_of(&rig, &row).unwrap();
+    assert!((before - after).abs() < 1.0, "{before} then {after}");
+    assert!(spoken(&rig).contains("Jump to latest"));
+
+    rig.click("jump-to-latest");
+    scroll(&mut rig, 0.0);
+    assert!(!chat(&rig).unpinned);
+    hear(&mut rig, vec![message(2000, "The last one.")]);
+    assert!(gap(&rig).abs() < 20.0, "{}", gap(&rig));
+}
+
+#[test]
+fn scrolling_to_the_top_builds_earlier_messages_and_keeps_the_place() {
+    let mut rig = scene("captain/chat");
+    hear_long(&mut rig, 400);
+    let first = chat(&rig).rows().rows()[0].block.id().to_owned();
+    let hidden = chat(&rig).hidden();
+    assert!(hidden > 300);
+    scroll(&mut rig, 100_000.0);
+    assert!(chat(&rig).hidden() < hidden);
+    let top = top_of(&rig, &format!("row-{first}"));
+    assert!(top.is_some_and(|top| top > -400.0 && top < 800.0), "{top:?}");
+
+    // Another chat, and back: only its end is built again.
+    let captain = shown(&rig);
+    let board = rig.app().selected.unwrap();
+    let view = rig.app().view().unwrap();
+    let card = view.cards_on(board).find(|card| card.agent.is_some()).unwrap().id;
+    rig.update(|app, tx| {
+        app.apply(UiCommand::OpenAgentChat(card), tx);
+    });
+    assert_ne!(shown(&rig), captain);
+    let edit = PanelEdit::OpenOn(PanelTab::Chat);
+    rig.update(|app, tx| {
+        app.apply(UiCommand::Panel { board, edit }, tx);
+    });
+    assert_eq!(shown(&rig), captain);
+    assert_eq!(chat(&rig).hidden(), hidden);
+}
+
+#[test]
+fn a_tick_with_nothing_new_builds_nothing() {
+    let mut rig = scene("captain/chat");
+    let built = |rig: &Rig| chats(rig).built.get();
+    let before = built(&rig);
+    assert!(before > 0);
+    for _ in 0..20 {
+        rig.frames();
+    }
+    assert_eq!(built(&rig), before);
+    // The same again, as after a look at a thread whose clock moved on.
+    let old = chat(&rig).thread.items().len();
+    hear(&mut rig, Vec::new());
+    assert_eq!((built(&rig), chat(&rig).thread.items().len()), (before, old));
+
+    hear(&mut rig, vec![message(500, "New")]);
+    assert_eq!(built(&rig), before + 1, "only the new row is built");
+}
+
+#[test]
+fn two_thousand_messages_open_without_a_hitch() {
+    let mut rig = scene("captain/chat");
+    let thread = shown(&rig);
+    let read = demo::long(2_000);
+    let start = now();
+    rig.rt.update(|app, tx| app.hear_chat(&thread, read, tx));
+    let heard = start.elapsed();
+    rig.rt.frame(1.0 / 60.0);
+    let shown = start.elapsed();
+    println!("2,000 items: {heard:?} to take in, {shown:?} with the first frame");
+    assert!(chat(&rig).rows().rows().len() <= super::window::INITIAL);
+    // Without optimizations and beside other tests, this is many times what the app needs.
+    assert!(shown < Duration::from_secs(2), "{shown:?}");
+}
+
+#[expect(clippy::disallowed_methods, reason = "measures how long something takes")]
+fn now() -> Instant {
+    Instant::now()
+}
+
+#[test]
+fn a_message_says_that_it_was_not_sent() {
+    let mut rig = scene("captain/chat");
+    write(&mut rig, "Ship it tonight?");
+    assert!(chat(&rig).can_send());
+    rig.key(Key::Enter, NONE);
+    assert!(!chat(&rig).can_send(), "the box is empty again");
+    assert!(matches!(chat(&rig).posts[0].fate, Fate::NotSent(_)));
+    let tree = spoken(&rig);
+    assert!(tree.contains("Ship it tonight?"));
+    assert!(tree.contains("not sent (dry run)"));
+    assert!(tree.contains("Send a message to the captain"));
+
+    let id = chat(&rig).posts[0].id;
+    rig.click(&format!("take-back-{id}"));
+    assert_eq!(chat(&rig).draft.markdown(), "Ship it tonight?");
+    assert!(chat(&rig).posts.is_empty());
+    assert_eq!(focused(&rig).as_deref(), Some("Message"));
+}
+
+#[test]
+fn stopping_and_the_queue_say_that_nothing_happened() {
+    let mut rig = scene("captain/queue");
+    for (key, would) in [
+        ("Steer-run-2", "Send a queued message to the captain"),
+        ("Send now-run-2", "Send a queued message to the captain"),
+        ("Remove-run-2", "Take back a message queued for the captain"),
+    ] {
+        rig.update(|app, _| app.toasts.dismiss_all());
+        rig.click(key);
+        assert!(toasts(&rig).iter().any(|toast| toast.contains(would)), "{key}: {:?}", toasts(&rig));
+        assert!(chat(&rig).pushing.is_empty());
+    }
+    rig.update(|app, tx| {
+        app.toasts.dismiss_all();
+        let shown = app.chats().unwrap().shown.clone().unwrap();
+        app.stop_turn(&shown, tx);
+    });
+    let [toast] = &toasts(&rig)[..] else { panic!("{:?}", toasts(&rig)) };
+    assert!(toast.contains("Dry run: nothing was sent"), "{toast}");
+    assert!(toast.contains("Stop the captain's turn"), "{toast}");
+}
+
+#[test]
+fn a_model_that_was_not_changed_goes_back() {
+    let mut rig = scene("captain/chat");
+    let on = chats(&rig).shown.clone().unwrap();
+    let before = chat(&rig).model().unwrap().clone();
+    let other = clawban_domain::board::workspace::ThreadModel {
+        model: "claude-sonnet-5-5".to_owned(),
+        ..before.model.clone()
+    };
+    let next = before.switched_to(other, chats(&rig).providers());
+    rig.update(|app, tx| app.set_model(&on, before.clone(), tx));
+    assert!(toasts(&rig).is_empty(), "nothing to change");
+    rig.update(|app, tx| app.set_model(&on, next.clone(), tx));
+    assert!(toasts(&rig)[0].contains("Change the captain's model"), "{:?}", toasts(&rig));
+    assert_eq!(chat(&rig).model(), Some(&before));
+    assert!(!chat(&rig).is_changing_model);
+
+    // One that was taken shows until T3 says what the thread uses now.
+    let thread = shown(&rig);
+    rig.update(|app, _| app.chats_mut().chat(&thread).picked_model = Some(next.clone()));
+    assert!(spoken(&rig).contains("Claude Sonnet 5.5"));
+    hear(&mut rig, Vec::new());
+    assert_eq!(chat(&rig).model(), Some(&next));
+    let mut facts = chat(&rig).facts.clone();
+    facts.model.as_mut().unwrap().selection = next.clone();
+    let lines = Lines::Merge(Vec::new());
+    rig.update(|app, tx| app.hear_chat(&thread, Read::Changed(Batch { lines, facts }), tx));
+    assert_eq!((chat(&rig).model(), &chat(&rig).picked_model), (Some(&next), &None));
+}
+
+#[test]
+fn each_kind_of_request_is_answered_by_keyboard_and_not_sent() {
+    for (name, kind) in [
+        ("captain/question", RequestKind::Question),
+        ("captain/approval", RequestKind::Approval),
+        ("captain/secret", RequestKind::Secret),
+    ] {
+        let mut rig = scene(name);
+        let request = chat(&rig).facts.request.clone().unwrap();
+        assert_eq!(request.kind, kind);
+        let thread = shown(&rig);
+        let reply = match kind {
+            RequestKind::Question => {
+                clawban_kit::chat::FormReply::Answers(vec![vec!["Ask first".to_owned()]])
+            }
+            RequestKind::Approval => clawban_kit::chat::FormReply::Decision {
+                option: 0,
+                note: String::new(),
+            },
+            _ => clawban_kit::chat::FormReply::Secret(None),
+        };
+        rig.update(|app, tx| {
+            let shown = app.chats().unwrap().shown.clone().unwrap();
+            app.answer_request(&shown, &reply, tx);
+        });
+        assert!(toasts(&rig)[0].contains("Answer the agent's request"), "{:?}", toasts(&rig));
+        // It wasn't answered, so it still stands.
+        assert!(chats(&rig).get(&thread).unwrap().open_form().is_some());
+        // Every control of the form is reached with Tab.
+        let mut reached = std::collections::BTreeSet::new();
+        for _ in 0..40 {
+            rig.key(Key::Tab, NONE);
+            reached.extend(focused(&rig));
+        }
+        assert!(reached.len() > 3, "{name}: {reached:?}");
+    }
+}
+
+#[test]
+fn a_captain_starts_a_minion_starts_and_a_lost_chat_starts_again_only_when_live() {
+    let mut rig = Rig::new();
+    let empty = rig.board("Chores");
+    rig.update(|app, tx| app.start_crew(empty, tx));
+    // Nowhere to work: this is no dry run's business.
+    let starts = &chats(&rig).starts;
+    assert_eq!(
+        starts.error(empty),
+        Some("Link the board to a project or repo in Board Settings first.")
+    );
+
+    let mut rig = scene("captain/recovery");
+    let board = rig.app().selected.unwrap();
+    rig.click("recover-start");
+    assert!(toasts(&rig)[0].contains("Start a new captain session"), "{:?}", toasts(&rig));
+    assert!(chat(&rig).can_send(), "what was written stays");
+    rig.update(|app, tx| {
+        app.toasts.dismiss_all();
+        app.captain_act(board, "start-minion", tx);
+    });
+    assert!(toasts(&rig)[0].contains("Start a new minion session"), "{:?}", toasts(&rig));
+    rig.update(|app, tx| {
+        app.toasts.dismiss_all();
+        app.owed_pressed(board, clawban_kit::board::ObligationsPress::ResendDigest, tx);
+    });
+    assert!(toasts(&rig)[0].contains("Send the captain its inbox again"), "{:?}", toasts(&rig));
+}
+
+#[test]
+fn a_draft_goes_to_the_new_thread_unless_something_is_there() {
+    let (old, new) = (ThreadId::new("old"), ThreadId::new("new"));
+    let mut chats = Chats::default();
+    chats.chat(&old).draft.set("Unsent note");
+    chats.hand_over(&old, &new);
+    assert_eq!(chats.chat(&new).draft.markdown(), "Unsent note");
+    assert!(!chats.chat(&old).can_send());
+
+    chats.chat(&old).draft.set("Another");
+    chats.hand_over(&old, &new);
+    assert_eq!(chats.chat(&new).draft.markdown(), "Unsent note");
+}
+
+#[test]
+fn a_draft_outlives_another_tab_and_another_theme() {
+    let mut rig = scene("captain/chat");
+    let words = "Keep this half-typed reply";
+    write(&mut rig, words);
+    let board = rig.app().selected.unwrap();
+    for tab in [PanelTab::Inbox, PanelTab::Canvas, PanelTab::Chat] {
+        rig.update(|app, tx| {
+            let edit = PanelEdit::OpenOn(tab);
+            app.apply(UiCommand::Panel { board, edit }, tx);
+        });
+    }
+    assert_eq!(chat(&rig).draft.markdown(), words);
+    assert!(rig.rt.find(FIELD).is_some());
+}
+
+#[test]
+fn an_agents_chat_opens_in_the_panel_and_the_captain_comes_back() {
+    let mut rig = scene("captain/chat");
+    let board = rig.app().selected.unwrap();
+    let view = rig.app().view().unwrap();
+    let is_it = |card: &&clawban_domain::card::Card| {
+        card.agent.as_ref().is_some_and(clawban_domain::card::agent::CardAgent::can_chat)
+    };
+    let card = view.cards_on(board).find(is_it).unwrap().id;
+    let who = |app: &AppState| subject::on_show(app).map(|subject| subject.who);
+    let open = |rig: &mut Rig| rig.update(|app, tx| {
+        app.apply(UiCommand::OpenAgentChat(card), tx);
+    });
+    open(&mut rig);
+    assert_eq!(who(rig.app()), Some(Who::Agent(card)));
+    assert!(spoken(&rig).contains("Back to the captain"));
+    rig.click("back-to-captain");
+    assert_eq!(who(rig.app()), Some(Who::Captain));
+
+    // Closing the panel forgets the agent as well.
+    open(&mut rig);
+    rig.run(Command::ClosePanel);
+    rig.update(|app, tx| {
+        let edit = PanelEdit::OpenOn(PanelTab::Chat);
+        app.apply(UiCommand::Panel { board, edit }, tx);
+    });
+    assert_eq!(who(rig.app()), Some(Who::Captain));
+}
+
+#[test]
+fn a_failed_reading_keeps_what_was_read_and_a_lost_thread_says_so() {
+    let mut rig = scene("captain/chat");
+    let thread = shown(&rig);
+    rig.update(|app, tx| app.hear_chat(&thread, Read::Failed("busy".to_owned()), tx));
+    assert_eq!(chat(&rig).status, Status::Ready);
+    rig.update(|app, tx| app.hear_chat(&thread, Read::Missing, tx));
+    assert!(spoken(&rig).contains("T3 can't find this thread any more."));
+}
+
+#[test]
+fn a_sent_message_goes_once_the_thread_has_it() {
+    let mut chat = Chat::default();
+    chat.heard(demo::long(8), "captain");
+    chat.draft.set("One more");
+    let (id, sent) = chat.post();
+    assert_eq!(sent, "One more");
+    chat.settle_post(id, Fate::Sent);
+    assert_eq!(chat.posts.len(), 1);
+    let mut line = message(100, "One more");
+    if let ItemKind::Message { is_user, .. } = &mut line.item.kind {
+        *is_user = true;
+    }
+    let lines = Lines::Merge(vec![line]);
+    chat.heard(Read::Changed(Batch { lines, facts: Facts::default() }), "captain");
+    assert!(chat.posts.is_empty());
+}
+
+#[test]
+fn a_queued_message_goes_from_the_chat_once_t3_lists_it() {
+    let mut chat = Chat::default();
+    chat.heard(demo::long(8), "captain");
+    chat.draft.set("Then the notes");
+    let (id, _) = chat.post();
+    let mut facts = Facts::default();
+    facts.queue.queued.push(clawban_integrations::t3::db::queue::QueuedRun {
+        id: clawban_integrations::t3::command::RunId::new("r"),
+        text: Some("Then the notes\n\n[Clawban] and what rides along".to_owned()),
+        automatic: false,
+    });
+    let lines = Lines::Merge(Vec::new());
+    chat.heard(Read::Changed(Batch { lines, facts }), "captain");
+    assert_eq!(chat.posts.len(), 1, "it is still on its way");
+    chat.settle_post(id, Fate::Sent);
+    assert!(chat.posts.is_empty());
+}
+
+#[test]
+fn escape_closes_the_panel_and_dragging_its_edge_is_remembered() {
+    let mut rig = scene("captain/chat");
+    let board = rig.app().selected.unwrap();
+    let width = |rig: &Rig| clawban_engine::query::captain_width(&rig.app().ui(), board);
+    let before = width(&rig);
+    let (x, y) = rig.rt.find("resize-panel").unwrap();
+    rig.rt.pointer_move(x, y);
+    rig.rt.pointer_down(x, y);
+    for step in 1..=5 {
+        #[expect(clippy::cast_precision_loss, reason = "a few points")]
+        rig.rt.pointer_move(x - 12.0 * step as f32, y);
+        rig.rt.frame(1.0 / 60.0);
+    }
+    rig.rt.pointer_up(x - 60.0, y);
+    rig.frames();
+    assert!((width(&rig) - before - 60.0).abs() < 4.0, "{before} then {}", width(&rig));
+
+    rig.click(FIELD);
+    rig.key(Key::Escape, NONE);
+    assert!(rig.rt.find(FIELD).is_none());
+}
+
+#[test]
+fn every_control_of_the_panel_has_a_name_and_the_keyboard_gets_to_it() {
+    for (name, wanted) in [
+        ("captain/chat", ["Captain options", "Close", "Attach files", "Copy debug info"].as_slice()),
+        ("captain/recovery", &["New Captain & Send", "Switch Thread…", "Dismiss"]),
+        ("captain/queue", &["Steer", "Send now", "Remove", "Stop"]),
+    ] {
+        let mut rig = scene(name);
+        let elements = rig.rt.elements();
+        for element in elements.iter().filter(|e| e.role == "button") {
+            let has_name = element.accessible_name.as_ref().is_some_and(|name| !name.is_empty());
+            assert!(has_name, "{name}: a button without a name: {:?}", element.key);
+        }
+        let mut reached = Vec::new();
+        for _ in 0..80 {
+            rig.key(Key::Tab, NONE);
+            reached.extend(focused(&rig));
+        }
+        for control in wanted {
+            assert!(reached.iter().any(|name| name.starts_with(control)), "{name}: {control} in {reached:?}");
+        }
+    }
+}
+
+#[test]
+fn command_return_steers_only_while_a_turn_runs() {
+    let mut rig = scene("captain/chat");
+    write(&mut rig, "Now");
+    rig.key(Key::Enter, STEER);
+    assert_eq!(chat(&rig).posts.len(), 1, "without a turn it is just sent");
+    let mut rig = scene("captain/queue");
+    write(&mut rig, "Pivot");
+    rig.key(Key::Enter, STEER);
+    assert_eq!(chat(&rig).posts.len(), 1);
 }
