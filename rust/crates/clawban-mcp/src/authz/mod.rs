@@ -98,6 +98,7 @@ pub enum Reason {
     OtherBoardsCard,
     OtherCard,
     AutoMove,
+    ImagePath,
 }
 
 impl Reason {
@@ -111,6 +112,7 @@ impl Reason {
             Self::OtherBoardsCard => "cross_board_card",
             Self::OtherCard => "cross_card",
             Self::AutoMove => "card_cannot_toggle_auto_move",
+            Self::ImagePath => "image_path_interactive_only",
         }
     }
 }
@@ -141,6 +143,8 @@ pub enum Denied {
     OtherCard,
     #[error("Card agents cannot change `auto_move`.")]
     AutoMove,
+    #[error("`image_path` is restricted to interactive callers.")]
+    ImagePath,
 }
 
 fn is_in(coordinator: &CoordinatorThread, block: &RexBlockId) -> bool {
@@ -346,10 +350,17 @@ impl Guard<'_> {
     }
 
     /// Whether the caller may say if a card moves with its agent.
-    #[allow(dead_code, reason = "clawban_update_card asks it, in the next part")]
     pub(crate) fn auto_move(&self) -> Result<(), Denied> {
         if self.caller.is_confined && matches!(self.caller.who, Who::Card { .. }) {
             return Err(self.deny(Reason::AutoMove, Denied::AutoMove));
+        }
+        Ok(())
+    }
+
+    /// Whether the caller may have Clawban read a file on this Mac. No agent of a board may, confined or not.
+    pub(crate) fn image_path(&self) -> Result<(), Denied> {
+        if self.caller.who != Who::User {
+            return Err(self.deny(Reason::ImagePath, Denied::ImagePath));
         }
         Ok(())
     }

@@ -321,6 +321,18 @@ impl Tokens {
         }
     }
 
+    /// Ends the tokens of everybody on these boards: coordinators and card agents.
+    pub(crate) fn end_on(&self, boards: &[BoardId]) {
+        let gone: Vec<AgentId> = {
+            let kept = self.lock();
+            let gone = kept.panes.values().filter(|r| boards.contains(&r.board));
+            gone.map(|r| r.agent.clone()).collect()
+        };
+        if !gone.is_empty() {
+            self.revoke(&gone);
+        }
+    }
+
     fn make(&self, owner: &TokenOwner) -> Result<PathBuf, TokenError> {
         let file = self.file(&owner.agent)?;
         let mut kept = self.lock();

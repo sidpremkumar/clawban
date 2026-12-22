@@ -32,11 +32,11 @@ const PARENT: &str = "This card is a parent: the work happens on its subtasks an
                       an agent on it (start them on the subtasks); the captain moves it as they progress.";
 
 /// To the second, as the tools always gave it.
-fn iso(at: Timestamp) -> String {
+pub(super) fn iso(at: Timestamp) -> String {
     Timestamp::from_unix(at.unix_millis().div_euclid(1000)).to_string()
 }
 
-fn column_name(id: ColumnId, board: &Board) -> String {
+pub(super) fn column_name(id: ColumnId, board: &Board) -> String {
     let column = board.columns.iter().find(|c| c.id == id);
     column.map_or_else(|| "?".to_owned(), |c| c.name.clone())
 }
@@ -543,9 +543,10 @@ impl CardInfo {
         card: &Card,
         board: &Board,
         relations: Option<Relations>,
+        view: &View,
         ask: &Ask<'_>,
     ) -> Self {
-        let (view, zone) = (&ask.view, &*ask.engine.ports().zone);
+        let zone = &*ask.engine.ports().zone;
         let is_linear = board.linear.is_some();
         let linear = match &card.linear {
             Some(link) => Some(Linear::Issue(issue(link))),
@@ -590,6 +591,13 @@ impl CardInfo {
                 .as_ref()
                 .map(|p| parent_info(p, board, view)),
             subtasks: subtasks(&relations, board, view),
+        }
+    }
+
+    pub(super) fn without_notes(self) -> Self {
+        Self {
+            notes: None,
+            ..self
         }
     }
 }
