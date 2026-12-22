@@ -103,7 +103,7 @@ fn said(
         let url = url.to_owned();
         Button::icon(&icons::ARROW_UP_RIGHT, "Open on GitHub")
             .key(format!("said-open-{}", what.id))
-            .on_press(move |app: &mut AppState, tx| app.open_text_link(&url, tx))
+            .on_press(move |app: &mut AppState, tx| app.open_link_outside(&url, tx))
             .build(theme)
     });
     let header = row()

@@ -488,14 +488,11 @@ fn a_page_of_t3_in_a_message_is_told_from_others() {
 /// Each way a link in what an agent, a ticket or a pull request says is opened.
 type Way = (&'static str, fn(&mut AppState, &str, &mut Tx));
 
-const WAYS: [Way; 8] = [
+const WAYS: [Way; 7] = [
     ("a message", |app, link, tx| app.open_named_link(link, tx)),
     ("a chat", |app, link, tx| app.open_chat_link(link, tx)),
     ("PR Review's chat", |app, link, tx| {
         app.open_review_link(link, tx);
-    }),
-    ("the Bridge, a form or a description", |app, link, tx| {
-        app.open_text_link(link, tx);
     }),
     ("a pull request", |app, link, tx| {
         app.open_pull_request_by_settings(link, tx);

@@ -474,7 +474,7 @@ fn check_row(page: &Page<'_>, at: usize, check: &Check) -> El {
         .on_press(move |app: &mut AppState, tx: &mut Tx| {
             let is_mention = app.is_mention(|| words::of_check(&pressed), tx);
             if let Some(url) = pressed.url.as_ref().filter(|_| !is_mention) {
-                app.open_text_link(url, tx);
+                app.open_link_outside(url, tx);
             }
         })
         .grow(1.0)

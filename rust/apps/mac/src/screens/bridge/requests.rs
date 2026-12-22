@@ -359,7 +359,7 @@ fn framed(theme: &Theme, waiting: &WaitingAgent, id: &TranscriptItemId, form: &R
             app.answer_agent(&answers.0, &answers.1, reply, tx);
         },
     )
-    .on_open_url(|app: &mut AppState, url, tx| app.open_text_link(url, tx))
+    .on_open_url(|app: &mut AppState, url, tx| app.open_named_link(url, tx))
     .on_open_in_t3(move |app: &mut AppState, tx| app.run(Command::OpenAgentApp(card), tx));
     el().w_full()
         .key(format!("request-{id}"))

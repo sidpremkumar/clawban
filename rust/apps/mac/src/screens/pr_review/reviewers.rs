@@ -123,7 +123,7 @@ fn chip(page: &Page<'_>, reviewer: &Reviewer) -> El {
                         app.act_on_pull(&pr, what, |_, _| {}, tx);
                     }
                     Some("profile") => {
-                        app.open_text_link(&format!("https://github.com/{login}"), tx);
+                        app.open_link_outside(&format!("https://github.com/{login}"), tx);
                     }
                     _ => {}
                 },
