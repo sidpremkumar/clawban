@@ -204,6 +204,28 @@ fn the_arrows_go_through_the_queue_and_mark_it_seen() {
     assert_eq!(focus(&rig), detail::TABS);
 }
 
+/// Return goes to the tab on show, and doesn't press it or the other one.
+#[test]
+fn return_keeps_the_tab_on_show() {
+    let mut rig = scene("pr_review/files");
+    rig.key(Key::Enter, NONE);
+    settle(&mut rig);
+    assert_eq!(focus(&rig), detail::TABS);
+    assert_eq!(pull(&rig).tab, Tab::Files);
+}
+
+/// The keyboard is in the Bridge's queue, wherever it was before.
+#[test]
+fn the_bridge_takes_the_keyboard_from_a_field() {
+    let mut rig = open();
+    rig.click(bar::OPEN_FORM);
+    settle(&mut rig);
+    assert_eq!(focus(&rig), bar::SUMMARY);
+    rig.run(crate::shell::command::Command::ToggleBridge);
+    settle(&mut rig);
+    assert_eq!(focus(&rig), "bridge-queue");
+}
+
 #[test]
 fn the_search_narrows_the_queue() {
     let mut rig = open();
