@@ -154,6 +154,25 @@ class BetaNotes(RepoTest):
         self.assertIn('data-sparkle-version="202612200300"', html)
         self.assertIn("<li>Feature X</li>", html)
 
+    def test_the_last_release_is_found_behind_more_betas_than_one_page_holds(self):
+        stable = self.commit("Stable", "s.txt")
+        self.commit("Feature A", "a.txt")
+        beta = self.commit("Feature B", "b.txt")
+        self.commit("Feature C", "c.txt")
+        answers = {
+            "repos/o/r/releases?per_page=100": [release("0.1.12", beta, "202612200200")],
+            "repos/o/r/releases/latest": release("0.1.10", stable, prerelease=False),
+        }
+        gh = self.dir / "bin/gh"
+        gh.parent.mkdir()
+        gh.write_text(f"#!/usr/bin/python3 -I\nimport json, sys\nprint(json.dumps({answers!r}[sys.argv[2]]))\n")
+        gh.chmod(0o755)
+        self.env["PATH"] = f"{gh.parent}:{self.env['PATH']}"
+        _, html = self.notes("0.1.13", "--repo", "o/r")
+        for item in ("Feature A", "Feature B", "Feature C"):
+            self.assertIn(f"<li>{item}</li>", html)
+        self.assertNotIn("<li>Stable</li>", html)
+
 
 if __name__ == "__main__":
     unittest.main()
