@@ -94,6 +94,7 @@ fn lists(pane: &RexPane, k: &Kit) -> El {
         let (label, variant) = match plan {
             Ok(Plan { status, .. }) => match status {
                 HookStatus::Installed => ("Installed", BadgeVariant::Success),
+                HookStatus::Outdated => ("Outdated", BadgeVariant::Warning),
                 HookStatus::Untrusted => ("Not trusted yet", BadgeVariant::Warning),
                 HookStatus::NotInstalled => ("Not installed", BadgeVariant::Subtle),
             },
@@ -239,6 +240,10 @@ fn plan_detail(cli: RexCli, plan: &Plan, k: &Kit) -> El {
         (true, _) => "Installing would change nothing.".to_owned(),
         (false, true) => format!(
             "Installing would make {}. Nothing is written from here.",
+            plan.file
+        ),
+        (false, false) if plan.status == HookStatus::Outdated => format!(
+            "The hook in {} isn't as this app installs it now. Installing would repair it. Nothing is written from here.",
             plan.file
         ),
         (false, false) => format!(
