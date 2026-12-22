@@ -525,3 +525,16 @@ fn a_reported_question_is_cut_and_says_whose_it_is_to_answer() {
     assert!(told.contains("the user answered the agent's question — \"Use Postgres\""));
     assert_eq!(message(&[line.clone(), line]).lines().count(), 3);
 }
+
+#[test]
+fn version_9_keeps_chat_replies_to_two_sentences() {
+    let budget = "Two sentences in chat; the structure goes in a sketch.";
+    for (role, is_told) in [
+        (Role::Captain, true),
+        (Role::CaptainWithMinion, true),
+        (Role::Minion, false),
+    ] {
+        assert_eq!(told(8, role).contains(budget), is_told, "{role:?}");
+        assert!(!told(9, role).contains(budget), "{role:?}");
+    }
+}

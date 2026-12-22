@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::http::fake::FakeHttp;
 use crate::process::{FakeRunner, Output};
-use crate::t3::command::{Answer, ProviderSessionId};
+use crate::t3::command::{Answer, ProviderSessionId, RunId};
 use crate::t3::fixture::{TestClock, TestHome, id};
 use crate::t3::models::{OptionSelection, OptionValue};
 use crate::t3::ws::fake::{FakeServer, TOKEN};
@@ -441,4 +441,17 @@ fn which_errors_mean_the_session_is_gone() {
     let refused = |text: &str| ServerError::from(WsError::Refused(text.to_owned()));
     assert!(refused("Provider session x was not found.").is_session_gone());
     assert!(!refused("Thread x was not found.").is_session_gone());
+}
+
+#[test]
+fn a_run_moved_to_the_back_of_the_queue_has_nothing_after_it() {
+    let command = Command::ReorderQueued {
+        thread: id("t"),
+        run: RunId::new("q"),
+        before: None,
+    };
+    // T3 wants the field, even empty.
+    let expected =
+        json!({"type": "queued-run.reorder", "threadId": "t", "runId": "q", "beforeRunId": null});
+    assert_eq!(sent(&command), expected);
 }

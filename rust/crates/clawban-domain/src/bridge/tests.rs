@@ -486,3 +486,18 @@ fn nobody_has_it_without_a_mate_or_when_hands_off_or_busy() {
         "no captain on the board"
     );
 }
+
+// PendingRequestTests
+#[test]
+fn only_an_agent_with_a_request_on_a_card_still_open_waits() {
+    let board = board("Trailhead");
+    let waiting = asking(&board, "Fix export", 0);
+    let mut settled = asking(&board, "Filed away", 0);
+    edit(&mut settled, |a| a.settled = true);
+    let idle = card_with(&board, "Idle", AgentStatus::Completed);
+    let mut alone = idle.clone();
+    alone.agent = None;
+    let found = WaitingAgent::among([&waiting, &idle, &settled, &alone]);
+    let found: Vec<_> = found.iter().map(|w| (w.card_id, w.kind)).collect();
+    assert_eq!(found, [(waiting.id, Some(RequestKind::Approval))]);
+}

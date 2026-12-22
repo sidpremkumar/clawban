@@ -155,6 +155,14 @@ impl Syncer {
     fn sync(&self, linear: &LinearReader) -> Option<Duration> {
         self.read_team_keys(linear);
         let view = self.engine.view();
+        {
+            // Only a pass adds any, so none is of something newer than the view.
+            let mut withheld = lock(&self.withheld);
+            withheld.boards.retain(|id, _| view.board(*id).is_some());
+            withheld
+                .missions
+                .retain(|id, _| view.mission(*id).is_some());
+        }
         let boards = view.workspace().boards.iter();
         let boards: Vec<_> = boards.filter(|b| b.linear.is_some()).collect();
         for board in boards {

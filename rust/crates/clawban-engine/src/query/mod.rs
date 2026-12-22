@@ -25,6 +25,7 @@ pub use panel::{captain_chat_shows, captain_width, mission_filter, shows_shippin
 
 use std::sync::Arc;
 
+use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::mission_facts::MissionFacts;
 use clawban_domain::board::{Board, BoardSection};
 use clawban_domain::card::Card;
@@ -124,6 +125,17 @@ impl View {
         let board = *self.indexes.missions.get(&id)?;
         let mut missions = self.work.missions_on(board).iter();
         Some((self.board(board)?, missions.find(|m| m.id == id)?))
+    }
+
+    /// Whether what a link names is still there.
+    pub fn has_link(&self, link: DeepLink) -> bool {
+        match link {
+            DeepLink::Board(id) | DeepLink::Captain(id) | DeepLink::Inbox(id) => {
+                self.board(id).is_some()
+            }
+            DeepLink::Card(id) | DeepLink::AgentChat(id) => self.card(id).is_some(),
+            DeepLink::Mission(id) => self.mission(id).is_some(),
+        }
     }
 
     pub fn missions_on(&self, board: BoardId) -> &[Mission] {

@@ -1,4 +1,4 @@
-//! Measures what editing one card costs on a large workspace while a screen holds a snapshot.
+//! Measures what editing one card costs on a large workspace while a screen holds a snapshot, and finding a mention.
 //!
 //! `cargo run --release -p clawban-engine --example edit_cost`
 
@@ -10,6 +10,7 @@ use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::Card;
 use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::mission::model::Mission;
+use clawban_domain::search::mentions;
 use clawban_domain::time::{Clock, SystemClock, Timestamp};
 use clawban_engine::command::{BoardCommand, BoardDraft, CardCommand, CardField, ColumnsDraft};
 use clawban_engine::engine::Engine;
@@ -149,6 +150,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         time(|| held = engine.view())
     });
     println!("engine.view after it:   {took:>9.1?}");
+    let (view, mut found) = (engine.view(), 0);
+    let took = median(|n| {
+        let (work, query) = (view.workspace(), format!("Card {}", n % 100));
+        let home = work.boards.iter().next().map(|board| board.id);
+        time(|| {
+            let cards = mentions::cards(&work.cards, &work.boards, &query, home, |_| None, 8);
+            found += cards.len() + mentions::boards(&work.boards, &query, home, 5).len();
+        })
+    });
+    println!("a mention, {found} found: {took:>9.1?}");
     if refused > 0 {
         return Err(format!("{refused} edits were refused").into());
     }

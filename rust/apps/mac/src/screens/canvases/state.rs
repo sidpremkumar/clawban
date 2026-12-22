@@ -104,8 +104,8 @@ pub struct Canvases {
     answers: HashMap<Question, (Timestamp, String)>,
     /// The canvas picked in the Shipping Yard, and the main one it was picked over.
     picked: Option<(CanvasId, CanvasId)>,
-    /// The files of the pages agents drew in chats.
-    pub pages: HashMap<String, Loadable<Arc<str>>>,
+    /// The files of the pages agents drew in a chat, until the chat is let go of.
+    pub pages: HashMap<(ThreadId, String), Loadable<Arc<str>>>,
     /// The canvas the user is asked about before it goes.
     pub deleting: Option<(BoardId, CanvasId)>,
 }
@@ -140,6 +140,19 @@ impl Canvases {
 
     pub fn forget_answers(&mut self, canvas: &CanvasId) {
         self.answers.retain(|(id, ..), _| id != canvas);
+    }
+
+    /// A chat was let go of: forgets its pages, and those of inbox items that are gone.
+    pub fn forget_chat(&mut self, thread: &ThreadId, has_item: impl Fn(&InboxItemId) -> bool) {
+        self.pages.retain(|(chat, _), _| chat != thread);
+        let stays = |place: &Place| match place {
+            Place::Tab => true,
+            Place::Chat(chat, _) => chat != thread,
+            Place::Inbox(item) | Place::Bridge(item) => has_item(item),
+        };
+        self.tries.retain(|place, _| stays(place));
+        self.heights.retain(|place, _| stays(place));
+        self.tall.retain(stays);
     }
 
     /// Whether its queries are out.
@@ -186,6 +199,38 @@ mod tests {
         assert_eq!(own.answers.len(), 1, "an old answer is kept");
         own.forget_answers(&CanvasId::new("cv"));
         assert_eq!(own.answered(&question("6h"), at(200)), None);
+    }
+
+    #[test]
+    fn a_chats_pages_go_with_it_and_an_items_with_the_item() {
+        let mut own = Canvases::default();
+        let (gone, stays) = (ThreadId::new("gone"), ThreadId::new("stays"));
+        let item = InboxItemId::new;
+        let places = [
+            Place::Tab,
+            Place::Chat(stays.clone(), "i".into()),
+            Place::Inbox(item("open")),
+            Place::Bridge(item("open")),
+            Place::Chat(gone.clone(), "i".into()),
+            Place::Inbox(item("gone")),
+            Place::Bridge(item("gone")),
+        ];
+        for place in &places {
+            own.heights.insert(place.clone(), 100.0);
+            own.tries.insert(place.clone(), 1);
+            own.tall.insert(place.clone());
+        }
+        for thread in [&gone, &stays] {
+            let page = (thread.clone(), "page".to_owned());
+            own.pages.insert(page, Loadable::Loading);
+        }
+        own.forget_chat(&gone, |id| *id == item("open"));
+        assert_eq!(own.pages.len(), 1);
+        assert!(own.pages.contains_key(&(stays, "page".to_owned())));
+        let left: HashSet<_> = places[..4].iter().cloned().collect();
+        assert_eq!(own.tall, left);
+        assert_eq!(own.tries.into_keys().collect::<HashSet<_>>(), left);
+        assert_eq!(own.heights.into_keys().collect::<HashSet<_>>(), left);
     }
 
     #[test]

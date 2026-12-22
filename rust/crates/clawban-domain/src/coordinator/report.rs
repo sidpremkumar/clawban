@@ -214,6 +214,11 @@ impl AgentWatch {
             .insert((thread.clone(), Told::Merged(number)))
     }
 
+    /// The cards something is known of.
+    pub fn cards(&self) -> impl Iterator<Item = CardId> {
+        self.last_seen.keys().chain(self.told.keys()).copied()
+    }
+
     /// Forgets the card.
     pub fn forget(&mut self, card: CardId) {
         self.last_seen.remove(&card);
@@ -628,6 +633,16 @@ impl ReadyAnnouncements {
     /// True the first time `url` is announced.
     pub fn claim(&mut self, url: &str) -> bool {
         self.told.insert(url.to_owned())
+    }
+
+    /// The pull requests that were announced.
+    pub fn told(&self) -> impl Iterator<Item = &str> {
+        self.told.iter().map(String::as_str)
+    }
+
+    /// Forgets the pull request.
+    pub fn forget(&mut self, url: &str) {
+        self.told.remove(url);
     }
 
     /// Takes every look at a pull request.
