@@ -164,9 +164,7 @@ fn status(
         ))));
     }
     let (agent, board, now) = (card.agent.as_ref()?, site.on.board, site.now);
-    let need = NeedsYou::of(card, site.on, now.at);
-    // A run that merely waits on its own work asks nothing.
-    if let Some(need) = need.filter(|n| n.failed || !agent.is_waiting_on_work()) {
+    if let Some(need) = NeedsYou::of(card, site.on, now.at) {
         let help = if need.failed {
             let why = agent.failure.as_deref();
             let fix = suggested_fix(why, agent.branch.as_deref());

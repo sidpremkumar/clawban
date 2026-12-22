@@ -513,6 +513,29 @@ fn a_watched_pull_request_holds_the_card_until_the_watch_ends() {
     assert_eq!(watch.agent(card).display_state(false), "PR open");
 }
 
+/// T3 says "waiting" of a thread whose turn ended while it watches its pull request.
+#[test]
+fn a_waiting_thread_that_asks_nothing_moves_on_once_its_wait_ends() {
+    for (pulls, end) in [
+        (vec![open_pr()], ColumnRole::Review),
+        (vec![merged_pr()], ColumnRole::Done),
+        (vec![], ColumnRole::Review),
+    ] {
+        let watch = Watch::new();
+        let running = with_pulls(THREAD, AgentStatus::Running, &pulls);
+        let card = watch.with_card(ColumnRole::InProgress, running);
+        review_on_finish(&watch, watch.card(card).board_id);
+        watch.eyes.pulls(THREAD, &pulls);
+        watch.eyes.status(THREAD, AgentStatus::Waiting);
+        watch.monitor.refresh(card);
+        assert_eq!(watch.role(card), ColumnRole::InProgress);
+        assert!(!watch.agent(card).needs_input());
+        watch.eyes.status(THREAD, AgentStatus::Completed);
+        watch.monitor.refresh(card);
+        assert_eq!(watch.role(card), end);
+    }
+}
+
 #[test]
 fn a_pull_request_opened_during_a_run_waits_for_its_end() {
     let watch = Watch::new();
