@@ -11,10 +11,11 @@ use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
 use clawban_domain::mission::linear::RemoteMilestone;
-use clawban_integrations::github::GhError;
 use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::linear::sync::{Executed, Plan, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
+use clawban_integrations::process::ProcessRunner;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
 use super::live::{Origin, Permit, ShippedApp};
@@ -61,6 +62,8 @@ pub(crate) struct FakeHands {
     /// The Linear that is written to, in tests of that.
     pub linear: Mutex<Option<Arc<dyn LinearApi>>>,
     pub failures: Mutex<VecDeque<RuntimeError>>,
+    /// The GitHub that is changed, and what runs commands, in tests of that.
+    pub github: Option<(Client, Arc<dyn ProcessRunner>)>,
     /// Runs while a session is being started.
     pub on_start: Mutex<Option<OnStart>>,
     /// Runs while a thread is being settled, or unsettled.
@@ -70,6 +73,17 @@ pub(crate) struct FakeHands {
 impl FakeHands {
     pub(crate) fn shared() -> Arc<Self> {
         Arc::default()
+    }
+
+    /// Hands that ask `runner` for `gh` and for the user's shell.
+    pub(crate) fn on_github(
+        runner: Arc<dyn ProcessRunner>,
+        clock: Arc<dyn clawban_domain::time::Clock>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            github: Some((Client::new(runner.clone(), clock), runner)),
+            ..Self::default()
+        })
     }
 
     /// A gate that is open, with these hands behind it.
@@ -239,7 +253,10 @@ impl Hands for FakeHands {
 
     fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError> {
         let _ = self.call(act.to_string());
-        Ok(GitHubDone::Sent)
+        match &self.github {
+            Some((github, programs)) => act.run(github, &**programs),
+            None => Ok(GitHubDone::Sent),
+        }
     }
 
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError> {

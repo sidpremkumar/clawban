@@ -5,6 +5,7 @@ use clawban_domain::agent_runtime::{SendRequest, StartIn, StartRequest};
 use clawban_domain::board::column::LinearStateKind;
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::coordinator::CoordinatorThread;
+use clawban_domain::pr::ids::PrId;
 use clawban_domain::secrets::Redacted;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::process::{FakeRunner, Output, Tool};
@@ -89,6 +90,10 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
         in_thread(out, push(Push::Interrupt)),
         in_thread(out, ThreadAct::CancelQueued(RunId::new("run-2"))),
         in_thread(out, set_model()),
+        told(out.change_github(&GitHubAct::Comment {
+            pr: PrId::parse("acme/trailhead#1").unwrap(),
+            body: "Nice".to_owned(),
+        })),
     ]
 }
 
@@ -155,7 +160,8 @@ fn secret(value: &str) -> Response {
 }
 
 /// Every way there is to act: each method of `Hands`, and for `change_thread` each [`ThreadAct`].
-const WAYS: usize = 23;
+/// Every [`GitHubAct`] is in `github::tests`.
+const WAYS: usize = 24;
 
 #[test]
 fn a_dry_run_reaches_no_runtime_github_or_linear() {
@@ -175,7 +181,7 @@ fn with_leave_every_act_is_done() {
     let out = hands.live(Arc::new(FakeClock::at(T0)));
     assert_eq!(do_everything(&out), [true; WAYS]);
     assert_eq!(hands.take().len(), WAYS);
-    assert_eq!(out.summary(), "live, 23 sent");
+    assert_eq!(out.summary(), "live, 24 sent");
 }
 
 #[test]

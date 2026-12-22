@@ -175,3 +175,6 @@ impl Outbound {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

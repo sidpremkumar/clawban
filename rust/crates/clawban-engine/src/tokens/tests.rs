@@ -1,8 +1,12 @@
 use std::os::unix::fs::PermissionsExt as _;
 
+use clawban_store::lock::LockedRoot;
+use clawban_store::store::Store;
 use tempfile::TempDir;
 
 use super::*;
+use crate::engine::Engine;
+use crate::events::{Change, Event};
 use crate::ports::fakes::Fakes;
 use crate::testing::T0;
 
@@ -57,6 +61,66 @@ fn t3s_token_is_kept_in_a_file_only_the_user_can_read() {
     assert_eq!(mode(&again.folder), 0o700);
     let shown = desk.redactor.redact("it said sample-t3-token-123");
     assert!(!shown.contains("sample-t3-token-123"));
+}
+
+#[test]
+fn t3s_token_can_be_forgotten_and_a_restart_finds_none() {
+    let desk = Desk::new();
+    let tokens = desk.open().unwrap();
+    let pane = std::fs::read_to_string(tokens.issue(&owner("cb_1")).unwrap()).unwrap();
+    tokens.activate(&"cb_1".into(), &"block:1".into()).unwrap();
+    let secret = Redacted::new("sample-t3-token-123".to_owned());
+    tokens.save(&secret).unwrap();
+
+    tokens.forget_t3().unwrap();
+    assert!(tokens.load().is_none());
+    assert!(!tokens.t3_file().exists());
+    let shown = desk.redactor.redact("it said sample-t3-token-123");
+    assert!(!shown.contains("sample-t3-token-123"), "T3 still takes it");
+    tokens.forget_t3().unwrap();
+
+    let again = desk.open().unwrap();
+    assert!(again.load().is_none());
+    assert!(matches!(again.whose(&pane), Bearer::Pane { .. }));
+}
+
+#[test]
+fn a_token_for_t3_that_cant_be_read_is_not_forgotten() {
+    let desk = Desk::new();
+    let tokens = desk.open().unwrap();
+    tokens
+        .save(&Redacted::new("sample-t3-token-123".to_owned()))
+        .unwrap();
+    let broken = b"sample-t3-token-123\xff";
+    std::fs::write(tokens.t3_file(), broken).unwrap();
+    let refused = tokens.forget_t3();
+    assert!(matches!(refused, Err(TokenError::NotText(_))));
+    assert_eq!(std::fs::read(tokens.t3_file()).unwrap(), broken);
+}
+
+#[test]
+fn subscribers_hear_when_t3_is_connected_and_disconnected() {
+    let desk = Desk::new();
+    let tokens = Arc::new(desk.open().unwrap());
+    let folder = tempfile::tempdir().unwrap();
+    let locked = LockedRoot::acquire(DataRoot::new(folder.path().to_owned()).unwrap()).unwrap();
+    let fakes = Fakes::at(T0);
+    let (store, _) = Store::open(locked, &*fakes.clock).unwrap();
+    let mut ports = fakes.ports();
+    ports.tokens = Some(tokens.clone());
+    let engine = Engine::new(store, ports).unwrap();
+    let events = engine.subscribe();
+    let heard = || events.try_iter().collect::<Vec<_>>();
+    let changed = [Event::Change(Change::T3ConnectionChanged)];
+
+    tokens
+        .save(&Redacted::new("sample-t3-token-123".to_owned()))
+        .unwrap();
+    assert_eq!(heard(), changed);
+    tokens.forget_t3().unwrap();
+    assert_eq!(heard(), changed);
+    tokens.forget_t3().unwrap();
+    assert_eq!(heard(), [], "nothing was left to forget");
 }
 
 #[test]
