@@ -381,21 +381,17 @@ fn a_missions_mate_hears_what_the_user_told_the_captain() {
         "{answer}"
     );
     let text = "[Clawban] Decision D1 on mission \"Lake\" (the user's words): What cap should prod get? -> 16GB";
-    let sent = wait_for(&rig, text);
+    let sent = told(&rig, text);
     assert_eq!(sent, "lake-mate");
 }
 
-/// Who gets `text`, once it is sent.
+/// Who is told `text`.
 #[track_caller]
-fn wait_for(rig: &Rig, text: &str) -> String {
-    for _ in 0..500 {
-        let sent = rig.hands.take_sent().into_iter();
-        if let Some((to, _)) = sent.into_iter().find(|(_, said)| said.contains(text)) {
-            return to;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!("nobody got {text}");
+fn told(rig: &Rig, text: &str) -> String {
+    let sent = rig.all_sent();
+    let found = sent.iter().find(|(_, said)| said.contains(text));
+    let (to, _) = found.unwrap_or_else(|| panic!("nobody got {text}: {sent:?}"));
+    to.clone()
 }
 
 #[test]
@@ -411,7 +407,7 @@ fn a_plan_waits_for_the_user_and_the_minion_is_asked_to_review_it() {
     assert_eq!(titles, ["Stage 1", "Stage 2"]);
     assert_eq!(mission.agent_defaults, ["50 trails"]);
     assert_eq!(rig.engine.view().cards_on(board).count(), 0);
-    assert_eq!(wait_for(&rig, "S1 Stage 1"), "minion-1");
+    assert_eq!(told(&rig, "S1 Stage 1"), "minion-1");
 }
 
 #[test]
@@ -537,7 +533,7 @@ fn the_minion_reads_the_plan_then_its_verdict_is_recorded() {
         (MissionVerdict::NeedsWork, RunBy::Minion)
     );
     assert_eq!(review.findings, [finding]);
-    assert_eq!(wait_for(&rig, "NEEDS WORK"), "mate-1");
+    assert_eq!(told(&rig, "NEEDS WORK"), "mate-1");
 
     let pass = json!({"verdict": "pass", "summary": "ok", "board": "Trailhead"});
     let said = rig.refused(From::T3("card-agent"), "clawban_review_plan", pass);
@@ -756,14 +752,15 @@ fn who_presses_continue_gets_what_it_means_in_the_answer_and_not_as_a_message() 
     let board = crewed(&rig, false);
     let id = building(&rig, board);
     pull(&rig, id, 0, PrState::Merged);
-    rig.hands.take_sent();
+    let sent = rig.all_sent();
+    let is_approval = |(_, said): &&(String, String)| said.contains("approved the plan");
+    assert_eq!(sent.iter().filter(is_approval).count(), 1, "{sent:?}");
     let go_on = json!({"continue": "S2"});
     let said = rig.ok(CAPTAIN, "clawban_update_mission", go_on);
     let (_, after) = said.split_once("Pressed Continue to S2. ").unwrap();
     let told = after.split("\n\n").next().unwrap();
     assert!(told.contains("S2"), "{said}");
-    let sent = rig.hands.take_sent();
-    assert!(sent.iter().all(|(to, _)| to != "mate-1"), "{sent:?}");
+    assert_eq!(rig.all_sent(), [], "it was in the answer");
 }
 
 #[test]
