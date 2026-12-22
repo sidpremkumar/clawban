@@ -1,17 +1,17 @@
 //! The board's elements, and the handlers that feed [`BoardState`].
 //!
-//! One drag handler sits on the board itself, not one per card: Rune cancels a drag when the element that heard the
-//! press leaves the tree, and a card in a virtual column does that as soon as an edge scroll carries it away.
+//! Each card hears its own drag. Rune keeps a held drag going while its card is scrolled out of a virtual column, as
+//! long as the card's key is still in the list.
 //!
-//! The board takes keyboard focus for the same reason, and names the focused card as its active descendant. It also has
-//! to: Rune gives a press only to the topmost element that takes input, and a focusable card would be one.
+//! The board takes keyboard focus, not the cards, so focus outlives a card's row. It names the focused card as its
+//! active descendant.
 
 use std::rc::Rc;
 
 use rune::machine::Attempt;
 use rune::{
-    AnimExt, Color, Cx, El, GrowthSpec, Key, KeyEvent, Phase, ScrollPos, ScrollSpec, Spring,
-    TextStyle, Transition, Tx, col, el, row, text,
+    AnimExt, Color, Cx, DragAutoScroll, El, GrowthSpec, Key, KeyEvent, Phase, ScrollPos,
+    ScrollSpec, Spring, TextStyle, Transition, Tx, col, el, row, text,
 };
 
 use super::drag::DragState;
@@ -129,6 +129,7 @@ impl<S: 'static> Board<S> {
             .w_full()
             .h_full()
             .scroll_x()
+            .scroll_drag_auto_scroll(edge_scroll(state))
             .on_scroll_offset_state(scroll_handler(&wiring, None, 0))
             .child(
                 row()
@@ -138,7 +139,7 @@ impl<S: 'static> Board<S> {
                     .py(12.0)
                     .children(columns),
             );
-        let (drag, keys, focus) = (wiring.clone(), wiring.clone(), wiring.clone());
+        let (keys, focus) = (wiring.clone(), wiring.clone());
         el().key("board")
             .role("group")
             .label("Board")
@@ -148,19 +149,6 @@ impl<S: 'static> Board<S> {
             .clip_soft(0.0)
             .fill(palette::canvas())
             .drawn_rect_into(&state.frames.board)
-            .on_drag(move |s: &mut S, d, tx| {
-                drag.run(s, tx, |board, tx| match d.phase {
-                    Phase::Down => {
-                        board.pointer_down(d.window_point(), tx);
-                        None
-                    }
-                    Phase::Move => {
-                        board.pointer_moved(d.window_point(), tx);
-                        None
-                    }
-                    Phase::Up => board.pointer_up(d.cancelled(), tx),
-                });
-            })
             .focusable(true)
             .no_focus_ring()
             .active_descendant(
@@ -178,6 +166,13 @@ impl<S: 'static> Board<S> {
             .child(strip)
             .children(floating(&wiring, state, cx.is_reduced_motion()))
     }
+}
+
+/// How the board and its columns scroll under a card held near their edges: from 56 points in, up to the Swift board's
+/// 18 points a tick. Only once a card is lifted, so a press near an edge scrolls nothing.
+fn edge_scroll(state: &BoardState) -> DragAutoScroll {
+    let dragging = matches!(state.drag(), DragState::Dragging { .. });
+    DragAutoScroll::new(56.0, 18.0 * 60.0).on_pointer_drag(dragging)
 }
 
 fn scroll_handler<S: 'static>(
@@ -333,15 +328,15 @@ fn list<S: 'static>(
             move |_: &S, i, emit| emit(&keys[i].id),
             move |_: &S, i| {
                 let hidden = floating.as_ref() == Some(&cards[i].id);
-                let ringed = ring.as_ref() == Some(&cards[i].id);
-                let border = if ringed {
-                    palette::FOCUS
+                let face = if hidden {
+                    // It keeps its room and its handlers: the drag is its own, and it can be caught again as it lands.
+                    el().w(CARD_WIDTH).h(cards[i].height)
+                } else if ring.as_ref() == Some(&cards[i].id) {
+                    card_face(&cards[i]).border(1.5, palette::FOCUS)
                 } else {
-                    palette::CARD_BORDER
+                    card_face(&cards[i])
                 };
-                card(&wires, &cards[i], &title, i, cards.len())
-                    .border(if ringed { 1.5 } else { 1.0 }, border)
-                    .opacity(if hidden { 0.0 } else { 1.0 })
+                card(face, &wires, &cards[i], &title, i, cards.len())
                     .offset(
                         0.0,
                         if hidden {
@@ -374,6 +369,7 @@ fn list<S: 'static>(
         .scroll(ScrollSpec::default())
         // Every height is known, so nothing above the view changes size under it.
         .no_scroll_anchor()
+        .scroll_drag_auto_scroll(edge_scroll(state))
         .on_scroll_offset_state(scroll_handler(wiring, Some(column.id.clone()), 1))
         .child(content);
     if let Some(probe) = state.frames.probe(&column.id) {
@@ -383,6 +379,7 @@ fn list<S: 'static>(
 }
 
 fn card<S: 'static>(
+    face: El,
     wiring: &Wiring<S>,
     card: &BoardCard,
     column: &str,
@@ -395,8 +392,22 @@ fn card<S: 'static>(
             wiring.run(s, tx, |board, tx| board.nudge(&card, key, tx));
         })
     };
-    let face = card_face(card)
+    let (drag, id) = (wiring.clone(), card.id.clone());
+    let face = face
         .key(&*card.id)
+        .on_drag(move |s: &mut S, d, tx| {
+            drag.run(s, tx, |board, tx| match d.phase {
+                Phase::Down => {
+                    board.pointer_down(&id, d.window_point(), [d.x, d.y], tx);
+                    None
+                }
+                Phase::Move => {
+                    board.pointer_moved(d.window_point(), tx);
+                    None
+                }
+                Phase::Up => board.pointer_up(d.cancelled(), tx),
+            });
+        })
         .role("listitem")
         .role_description("card")
         .label(format!("{}, {column}", card.title))

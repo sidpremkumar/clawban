@@ -7,7 +7,7 @@
 //! - `stack`: where the cards of one column sit, from their heights alone.
 //! - `frames`: where the board and its columns are on screen.
 //! - `drag`: the drag as a state machine.
-//! - `swing`: how far a carried card leans, and how fast an edge scrolls.
+//! - `swing`: how far a carried card leans.
 //! - `state`: ties those together for the view's handlers.
 //! - `view`: the elements.
 //!

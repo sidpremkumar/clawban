@@ -14,7 +14,7 @@ use super::frames::{BoardFrames, Rect, Scroll};
 use super::metrics::CARD_GAP;
 use super::model::{BoardCard, BoardColumn, CardMove, Id, Slot, apply_move};
 use super::stack::{Hole, Stack};
-use super::swing::{CardSwing, edge_speed};
+use super::swing::CardSwing;
 
 /// How far the pointer travels before a press lifts a card.
 const THRESHOLD: f32 = 4.0;
@@ -53,8 +53,6 @@ pub(crate) struct Carry {
     pressed: [f32; 2],
     /// From the card's top left to the pointer.
     grab: [f32; 2],
-    /// When an edge last scrolled something.
-    scrolled: Option<f64>,
 }
 
 impl Default for Carry {
@@ -69,7 +67,6 @@ impl Default for Carry {
             pointer: [0.0; 2],
             pressed: [0.0; 2],
             grab: [0.0; 2],
-            scrolled: None,
         }
     }
 }
@@ -269,27 +266,6 @@ impl BoardState {
         )
     }
 
-    /// The card under a window point, and its rect. Only inside a column's scroll view.
-    fn card_at(&self, [x, y]: [f32; 2]) -> Option<(Held, Rect)> {
-        self.columns.iter().find_map(|column| {
-            let [_, top, _, height] = self.frames.probe(&column.id)?.list.get();
-            let stack = self.stack(&column.id)?;
-            if y < top || y > top + height {
-                return None;
-            }
-            let index = stack.card_at(self.frames.content_y(&column.id, y)?)?;
-            let rect = self.frames.card(&column.id, stack, index)?;
-            let held = Held {
-                card: column.cards.get(index)?.id.clone(),
-                from: Slot {
-                    column: column.id.clone(),
-                    index,
-                },
-            };
-            (x >= rect[0] && x <= rect[0] + rect[2]).then_some((held, rect))
-        })
-    }
-
     /// The slot under the floating card's middle, which the pointer places.
     fn target(&self) -> Option<Slot> {
         let height = self.carry.card.as_ref()?.height;
@@ -314,7 +290,6 @@ impl BoardState {
         self.carry.card = self.card(slot).cloned();
         self.carry.swing = CardSwing::default();
         self.carry.resting = true;
-        self.carry.scrolled = None;
         self.carry.tilt.snap(0.0);
         self.carry.scale.snap(1.0);
         if let Some([x, y, ..]) = self
@@ -380,23 +355,26 @@ impl BoardState {
         committed
     }
 
-    pub(crate) fn pointer_down(&mut self, at: [f32; 2], tx: &mut Tx) {
-        let Some((held, [x, y, ..])) = self.card_at(at) else {
+    /// The pointer went down on `card`, at `at` in the window and `grab` from the card's top left.
+    pub(crate) fn pointer_down(&mut self, card: &Id, at: [f32; 2], grab: [f32; 2], tx: &mut Tx) {
+        let Some(from) = self.find(card) else {
             tx.live_only();
             return;
         };
         self.carry.pointer = at;
         self.carry.pressed = at;
-        self.carry.grab = [at[0] - x, at[1] - y];
-        self.focus = Some(held.card.clone());
+        self.carry.grab = grab;
+        self.focus = Some(card.clone());
         self.focus_ring = false;
-        self.dispatch(DragEvent::Press(held), tx);
+        let card = card.clone();
+        self.dispatch(DragEvent::Press(Held { card, from }), tx);
     }
 
-    /// The pointer moved, or a held press asked to hear it again (`Tx::drag_repeat`).
+    /// The pointer moved, a held press asked to hear it again (`Tx::drag_repeat`), or an edge scrolled something
+    /// under a pointer that stayed where it was.
     pub(crate) fn pointer_moved(&mut self, at: [f32; 2], tx: &mut Tx) {
         let now = tx.clock();
-        self.carry.pointer = at;
+        let still = std::mem::replace(&mut self.carry.pointer, at) == at;
         if matches!(self.drag, DragState::Pressed(_)) {
             let [dx, dy] = [at[0] - self.carry.pressed[0], at[1] - self.carry.pressed[1]];
             if dx.hypot(dy) < THRESHOLD {
@@ -410,7 +388,7 @@ impl BoardState {
             return;
         }
         let was_resting = self.carry.resting;
-        if !tx.drag_repeat() {
+        if !still {
             let tilt = self.carry.swing.moved(at[0], now);
             self.carry.tilt.set(tilt);
             self.carry.resting = false;
@@ -419,10 +397,7 @@ impl BoardState {
             self.carry.resting = true;
         }
         self.follow(tx, was_resting != self.carry.resting);
-        let scrolling = self.scroll_at_edges(now, tx);
-        if scrolling {
-            tx.drag_repeat_next_frame();
-        } else if !self.carry.resting {
+        if !self.carry.resting {
             tx.drag_repeat_after(Duration::from_secs_f64(CardSwing::REST_AFTER));
         }
     }
@@ -440,49 +415,6 @@ impl BoardState {
         } else if !changed {
             tx.live_only();
         }
-    }
-
-    /// Scrolls the column and the board under a pointer near their edges. Returns whether anything is moving.
-    fn scroll_at_edges(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let [x, y] = self.carry.pointer;
-        let dt = self
-            .carry
-            .scrolled
-            .map_or(0.0, |last| (now - last).clamp(0.0, 1.0 / 30.0)) as f32;
-        let next = |speed: f32, scroll: Scroll| {
-            let to = (scroll.offset + speed * dt).clamp(0.0, scroll.max);
-            let moves =
-                (speed < 0.0 && scroll.offset > 0.0) || (speed > 0.0 && scroll.offset < scroll.max);
-            moves.then_some(Scroll {
-                offset: to,
-                ..scroll
-            })
-        };
-        let mut moving = false;
-        if let Some([left, _, width, _]) = self.frames.board()
-            && let Some(to) = next(edge_speed(x, left, left + width), self.frames.scroll.get())
-        {
-            tx.scroll_to_x(BOARD_SCROLL_KEY, to.offset);
-            // Kept now, not when Rune reports it: a move and a repeat can both come before that, and the second
-            // would scroll from the old place, undoing the first.
-            self.frames.scroll.set(to);
-            moving = true;
-        }
-        if let DragState::Dragging {
-            target: Some(target),
-            ..
-        } = &self.drag
-            && let Some(probe) = self.frames.probe(&target.column)
-        {
-            let [_, top, _, height] = probe.list.get();
-            if let Some(to) = next(edge_speed(y, top, top + height), probe.scroll.get()) {
-                tx.scroll_to_y(list_key(&target.column), to.offset);
-                probe.scroll.set(to);
-                moving = true;
-            }
-        }
-        self.carry.scrolled = moving.then_some(now);
-        moving
     }
 
     pub(crate) fn pointer_up(&mut self, cancelled: bool, tx: &mut Tx) -> Option<CardMove> {
@@ -507,10 +439,7 @@ impl BoardState {
         };
         let by = to.offset - cell.replace(to).offset;
         match &self.drag {
-            // An edge scroll of our own was noted as it was asked for, so it doesn't show in `by`.
-            DragState::Dragging { .. } if by != 0.0 || self.carry.scrolled.is_some() => {
-                return self.follow(tx, false);
-            }
+            DragState::Dragging { .. } if by != 0.0 => return self.follow(tx, false),
             DragState::Lifted { target: slot, .. } | DragState::Settling { at: slot, .. }
                 if by != 0.0 =>
             {
