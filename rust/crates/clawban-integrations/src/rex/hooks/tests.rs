@@ -189,12 +189,7 @@ fn the_shipped_apps_entries_stay_byte_for_byte_and_are_not_ours() {
         }
         apply(&plan).unwrap();
         let after = fs::read_to_string(path).unwrap();
-        // Not even a comma: what is added after an entry of theirs puts it on the end of the line.
-        let kept = shipped_lines(&after);
-        assert_eq!(kept.len(), theirs.len());
-        for (kept, theirs) in kept.iter().zip(&theirs) {
-            assert_eq!(kept.trim_end_matches(','), theirs.trim_end_matches(','));
-        }
+        assert_eq!(shipped_lines(&after), theirs);
         assert_eq!(after.matches(HOOK).count(), events(cli).len());
         assert_eq!(after.matches("--state-dir").count(), events(cli).len());
 
