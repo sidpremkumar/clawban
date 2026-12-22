@@ -105,6 +105,29 @@ fn rex_writes_to_the_log_that_others_are_given() {
 }
 
 #[test]
+fn whoever_reads_github_waits_for_the_same_rate_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    assert!(Arc::ptr_eq(&mac.github(), &mac.github));
+}
+
+#[test]
+fn the_hook_writes_into_the_data_folder_where_the_telemetry_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    let states = Telemetry::states_dir_in(mac.parts.root.path());
+    assert!(states.is_absolute() && states.starts_with(dir.path()));
+    let read = mac.telemetry.file_of(&"cb_1".into(), &"block:1".into());
+    assert_eq!(read.parent(), Some(states.as_path()));
+    let hooks = mac.hooks("/Applications/Sample.app/clawban-rex-hook");
+    for cli in [RexCli::Claude, RexCli::Codex, RexCli::Agy] {
+        let command = hooks.command(cli);
+        let told = command.split_once(" --state-dir ").unwrap().1;
+        assert!(told.contains(states.to_str().unwrap()), "{command}");
+    }
+}
+
+#[test]
 fn rex_goes_by_the_engines_settings_as_they_are_now() {
     let dir = tempfile::tempdir().unwrap();
     let Launch { engine, mac } = launch(&dir, 1);

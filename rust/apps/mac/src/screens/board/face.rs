@@ -9,7 +9,7 @@ use clawban_domain::card::needs_you::{GENERIC_FAILURE, NeedsYou};
 use clawban_domain::card::session::Workspace;
 use clawban_domain::card::{Card, Priority, needs_you};
 use clawban_domain::pr::list::deduplicated;
-use clawban_domain::pr::status::{ShownState, is_failing, shown_state};
+use clawban_domain::pr::status::{is_failing, shown_state};
 use clawban_domain::pr::{PrDetails, PrReview};
 use clawban_domain::subtask::{Parent, Relations};
 use clawban_integrations::t3::db::failures::suggested_fix;
@@ -18,6 +18,8 @@ use clawban_kit::board::{CardFace, CardStatus};
 
 use super::hold;
 use super::words::Now;
+/// The captain's pictures ask for it here.
+pub use crate::screens::prs::parts::drawn as pr_state;
 
 const YOUR_TURN: &str = "The agent finished without opening a PR and nothing is running, so the next step is yours. It \
     clears when you reply, a PR opens or the card moves to Done. Done with it? Settle the thread (right-click the card \
@@ -259,16 +261,6 @@ fn actions(agent: &CardAgent, pulls: &[PrDetails]) -> kit::AgentActions {
             })
             .collect(),
         chat: agent.can_chat(),
-    }
-}
-
-pub fn pr_state(state: ShownState) -> kit::PrState {
-    match state {
-        ShownState::Open => kit::PrState::Open,
-        ShownState::Draft => kit::PrState::Draft,
-        ShownState::Merged => kit::PrState::Merged,
-        ShownState::Closed => kit::PrState::Closed,
-        ShownState::Unknown => kit::PrState::Unknown,
     }
 }
 

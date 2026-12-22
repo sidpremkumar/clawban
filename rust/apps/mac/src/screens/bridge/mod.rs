@@ -12,7 +12,7 @@ mod goldens;
 #[cfg(test)]
 pub mod outside;
 mod queue;
-mod requests;
+pub mod requests;
 mod scenes;
 mod state;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Every place the window can show, and which of them is on show.
 
-use clawban_domain::ids::BoardId;
+use clawban_domain::ids::{BoardId, ColumnId};
 use clawban_integrations::http::status::Service;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -78,6 +78,19 @@ pub enum Area {
     Sheet,
 }
 
+/// Where new cards come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportSource {
+    /// One Linear issue.
+    Linear,
+    /// A thread the user started in T3 Code.
+    T3,
+    /// A pane the user started in Rex.
+    Rex,
+    /// The tickets due on a "Due Today" board's day.
+    DueToday,
+}
+
 /// What a sheet was opened for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum About {
@@ -89,6 +102,12 @@ pub enum About {
     Text(String),
     /// A part of the settings.
     Service(Service),
+    /// What to bring onto the board on show.
+    Import {
+        source: ImportSource,
+        /// Where the card goes; `None` leaves that to the sheet.
+        column: Option<ColumnId>,
+    },
 }
 
 /// A screen over the window.

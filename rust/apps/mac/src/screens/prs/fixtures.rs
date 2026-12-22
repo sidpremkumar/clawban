@@ -1,7 +1,5 @@
 //! The demo's pull requests, which are nobody's: `demo/trailhead` isn't on GitHub.
 
-use std::collections::HashMap;
-
 use clawban_domain::color::HexColor;
 use clawban_domain::pr::ids::RepoId;
 use clawban_domain::pr::labels::Label;
@@ -84,15 +82,22 @@ pub fn demo() -> Reading {
     let pulls = vec![
         PrDetails {
             is_draft: true,
+            labels: vec![label("dependencies", "#0366d6")],
             ..with(tiles, Checks::Pending, Review::None)
         },
-        with(export, Checks::Pending, Review::ReviewRequired),
+        PrDetails {
+            labels: vec![label("enhancement", "#a2eeef")],
+            ..with(export, Checks::Pending, Review::ReviewRequired)
+        },
         with(trips, Checks::Passing, Review::Approved),
         PrDetails {
             mergeable: PrMergeable::Conflicting,
             ..with(undo, Checks::Passing, Review::ChangesRequested)
         },
-        with(saved, Checks::Failing, Review::ReviewRequired),
+        PrDetails {
+            labels: vec![label("enhancement", "#a2eeef"), label("search", "#5319e7")],
+            ..with(saved, Checks::Failing, Review::ReviewRequired)
+        },
         PrDetails {
             in_merge_queue: true,
             queue_position: Some(2),
@@ -102,20 +107,11 @@ pub fn demo() -> Reading {
             auto_merge: true,
             ..with(index, Checks::Pending, Review::Approved)
         },
-        with(chart, Checks::Passing, Review::ReviewRequired),
+        PrDetails {
+            labels: vec![label("enhancement", "#a2eeef"), label("design", "#fbca04")],
+            ..with(chart, Checks::Passing, Review::ReviewRequired)
+        },
     ];
-    let labels = HashMap::from([
-        (43, vec![label("dependencies", "#0366d6")]),
-        (42, vec![label("enhancement", "#a2eeef")]),
-        (
-            36,
-            vec![label("enhancement", "#a2eeef"), label("search", "#5319e7")],
-        ),
-        (
-            31,
-            vec![label("enhancement", "#a2eeef"), label("design", "#fbca04")],
-        ),
-    ]);
     let repo = RepoId::new("demo", "trailhead");
     Reading {
         repos: repo
@@ -123,7 +119,6 @@ pub fn demo() -> Reading {
             .map(|repo| RepoPulls {
                 repo,
                 pulls: pulls.clone(),
-                labels: labels.clone(),
                 is_cut: false,
             })
             .collect(),

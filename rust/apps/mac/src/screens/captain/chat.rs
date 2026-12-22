@@ -1,18 +1,14 @@
 //! One chat: what was read of it, what is being written, and what was sent that the thread doesn't show yet.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use clawban_domain::card::agent::RequestKind;
 use clawban_domain::chat::transcript::ItemKind;
 use clawban_domain::ids::{CanvasId, TranscriptItemId};
-use clawban_domain::secrets::Redacted;
-use clawban_integrations::t3::command::{Answer, RunId};
+use clawban_integrations::t3::command::RunId;
 use clawban_integrations::t3::models::ModelSelection;
-use clawban_integrations::t3::requests::{Form, PendingRequest, Response};
 use clawban_integrations::t3::transcript::RunState;
-use clawban_integrations::t3::transcript::{file_marker, image_marker};
-use clawban_kit::chat::{self as kit, FormReply, Request, RequestForm};
+use clawban_kit::chat::RequestForm;
 use clawban_kit::composer::{Attachment, Draft};
 use clawban_kit::markdown::LinkIndex;
 use clawban_kit::ui::DryRunNotice;
@@ -21,6 +17,8 @@ use super::recovery::Notice;
 use super::source::{Batch, Facts, Lines, Read};
 use super::thread::{Rows, Thread};
 use super::window::{Following, Sample, Window, pin};
+use crate::screens::bridge::requests;
+use crate::screens::quick_task::files::{is_picture, message_text};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Status {
@@ -30,13 +28,6 @@ pub enum Status {
     /// Its runtime can't find it any more.
     Missing,
     Failed(String),
-}
-
-/// A file added to a message, copied to Clawban's own folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct File {
-    pub path: PathBuf,
-    pub is_image: bool,
 }
 
 /// What became of a message that was sent.
@@ -53,7 +44,7 @@ pub enum Fate {
 pub struct Post {
     pub id: u64,
     pub text: String,
-    pub files: Vec<File>,
+    pub files: Vec<PathBuf>,
     pub fate: Fate,
     /// It is in the thread once the user has this many messages there.
     settles_at: usize,
@@ -127,7 +118,7 @@ pub struct Chat {
     sample: Sample,
 
     pub draft: Draft,
-    pub files: Vec<File>,
+    pub files: Vec<PathBuf>,
     /// The same, as the box shows them.
     pub attachments: Vec<Attachment>,
     pub picker: Picker,
@@ -281,7 +272,7 @@ impl Chat {
             return;
         };
         if self.form.as_ref().is_none_or(|(id, _)| *id != request.id) {
-            let form = RequestForm::new(form_of(request), who);
+            let form = RequestForm::new(requests::shown(request), who);
             self.form = Some((request.id.clone(), form));
             self.aside = None;
         }
@@ -365,7 +356,7 @@ impl Chat {
         let post = self.posts.remove(at);
         if !self.can_send() {
             self.draft.set(&post.text);
-            self.attachments = post.files.iter().map(attachment).collect();
+            self.attachments = post.files.iter().map(|file| attachment(file)).collect();
             self.files = post.files;
         }
     }
@@ -420,116 +411,16 @@ impl Chat {
     }
 }
 
-pub fn attachment(file: &File) -> Attachment {
-    Attachment {
-        name: super::attachments::display_name(&file.path),
-        picture: None,
-        is_image: file.is_image,
-    }
-}
-
 /// What the agent gets: the words, and each file by its path.
-pub fn body(text: &str, files: &[File]) -> String {
-    let markers = files.iter().map(|file| {
-        if file.is_image {
-            image_marker(&file.path)
-        } else {
-            file_marker(&file.path)
-        }
-    });
-    let markers: Vec<_> = markers.collect();
-    if markers.is_empty() {
-        return text.to_owned();
-    }
-    let words = if !text.is_empty() {
-        text
-    } else {
-        let plural = files.len() != 1;
-        match (files.iter().all(|file| file.is_image), plural) {
-            (true, false) => "Please look at the attached image.",
-            (true, true) => "Please look at the attached images.",
-            (false, false) => "Please look at the attached file.",
-            (false, true) => "Please look at the attached files.",
-        }
-    };
-    format!("{words}\n\n{}", markers.join("\n"))
+pub fn body(text: &str, files: &[PathBuf]) -> String {
+    message_text(text, files.iter().map(PathBuf::as_path))
 }
 
-/// What the form's reply says to T3. `None` when it doesn't fit the request.
-pub fn response(request: &PendingRequest, reply: &FormReply) -> Option<Response> {
-    Some(match (&request.form, reply) {
-        (Form::Questions(asked), FormReply::Answers(answers)) => {
-            let answers = asked
-                .questions
-                .iter()
-                .zip(answers)
-                .filter_map(|(question, said)| {
-                    let answer = if question.multi_select {
-                        (!said.is_empty()).then(|| Answer::Many(said.clone()))?
-                    } else {
-                        Answer::One(said.first()?.clone())
-                    };
-                    Some((question.id.clone(), answer))
-                });
-            Response::Answers(answers.collect())
-        }
-        (Form::Approval(approval), FormReply::Decision { option, note }) => Response::Decision {
-            option: approval.options.get(*option)?.clone(),
-            feedback: Some(note.clone()).filter(|note| !note.trim().is_empty()),
-        },
-        (Form::Secret(_), FormReply::Secret(secret)) => {
-            Response::Secret(secret.clone().map(Redacted::new))
-        }
-        _ => return None,
-    })
-}
-
-fn form_of(request: &PendingRequest) -> Request {
-    match &request.form {
-        Form::Questions(asked) => Request::Questions(
-            asked
-                .questions
-                .iter()
-                .map(|question| kit::Question {
-                    text: question.text.clone(),
-                    options: question
-                        .options
-                        .iter()
-                        .map(|option| kit::QuestionOption {
-                            label: option.label.clone(),
-                            detail: option.detail.clone(),
-                        })
-                        .collect(),
-                    multi_select: question.multi_select,
-                })
-                .collect(),
-        ),
-        Form::Approval(approval) => Request::Approval(kit::Approval {
-            question: approval.question().to_owned(),
-            prompt: approval.prompt.clone(),
-            reason: approval.reason.clone(),
-            options: approval
-                .options
-                .iter()
-                .map(|option| kit::ApprovalOption {
-                    label: option.label.clone(),
-                    warning: option.warning.clone(),
-                    declines: option.declines(),
-                })
-                .collect(),
-        }),
-        Form::Secret(secret) => Request::Secret(kit::SecretPrompt {
-            label: secret.label.clone(),
-            reason: secret.reason.clone(),
-            placeholder: secret.placeholder.clone(),
-            url: secret.url.as_ref().map(ToString::to_string),
-        }),
-        Form::InT3 => Request::OnlyInT3 {
-            kind: super::thread::request_kind(request.kind),
-            title: match request.kind {
-                RequestKind::Link => "Link another environment".to_owned(),
-                _ => request.title.clone(),
-            },
-        },
+pub fn attachment(file: &Path) -> Attachment {
+    let name = file.file_name().unwrap_or_default();
+    Attachment {
+        name: name.to_string_lossy().into_owned(),
+        picture: None,
+        is_image: is_picture(file),
     }
 }

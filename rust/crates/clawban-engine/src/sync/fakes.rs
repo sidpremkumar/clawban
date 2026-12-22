@@ -24,6 +24,7 @@ pub(crate) struct Remote {
     pub states: Vec<WorkflowState>,
     pub milestones: Vec<RemoteMilestone>,
     pub due: Vec<IssueDetail>,
+    pub my_projects: Vec<MyProject>,
     /// Answers everything with this.
     pub error: Option<LinearError>,
     /// Turns every write down with this.
@@ -65,6 +66,7 @@ impl FakeLinear {
             states: states(),
             milestones: Vec::new(),
             due: Vec::new(),
+            my_projects: Vec::new(),
             error: None,
             refusal: None,
             calls: Vec::new(),
@@ -177,7 +179,7 @@ impl LinearApi for FakeLinear {
     }
 
     fn my_projects(&self) -> Answer<Vec<MyProject>> {
-        self.read("my projects").map(|_| Vec::new())
+        Ok(self.read("my projects")?.my_projects.clone())
     }
 
     fn states(&self, _: &LinearTeamId) -> Answer<Vec<WorkflowState>> {

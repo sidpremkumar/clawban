@@ -6,7 +6,7 @@ pub mod github;
 #[cfg(test)]
 mod goldens;
 mod hover;
-mod menu;
+pub mod menu;
 pub mod parts;
 mod review;
 mod rows;
@@ -20,7 +20,7 @@ use clawban_domain::time::{Span, Timestamp};
 use clawban_engine::events::Change;
 use clawban_integrations::linear::dates::LocalTime;
 use clawban_kit::effects::spinner;
-use clawban_kit::theme::{Theme, ThemeColor};
+use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{
@@ -34,7 +34,8 @@ use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 use github::Trouble;
-use state::{FIELD, LIST, Listed, Prs, STEP};
+use parts::tint;
+use state::{FIELD, LIST, Prs, STEP};
 
 const ROOT: &str = "prs-screen";
 
@@ -72,8 +73,7 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         });
     let Some(prs) = app.prs() else { return root };
     let all = app.all_pulls();
-    let items: Vec<PrItem> = all.iter().map(|pr| pr.item.clone()).collect();
-    let counts = Counts::of(&items);
+    let counts = Counts::of(&all);
     let to_review = app.pulls_to_review(&all);
     let sections = app.pull_sections(&all);
     let trouble = prs.read.as_ref().and_then(|read| read.trouble.as_ref());
@@ -106,12 +106,13 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
 }
 
 /// The pull request whose card is on show, while its row is.
-fn hovered<'a>(prs: &Prs, sections: &[state::Section], all: &'a [Listed]) -> Option<&'a PrItem> {
+fn hovered<'a>(prs: &Prs, sections: &[state::Section], all: &'a [PrItem]) -> Option<&'a PrItem> {
     let url = prs.hovered.as_ref().filter(|_| !prs.picking)?;
     let mut shown = sections.iter().flat_map(|section| &section.items);
-    let is_shown = shown.any(|pr| pr.item.pr.url == *url);
-    let listed = all.iter().find(|pr| pr.item.pr.url == *url);
-    listed.filter(|_| is_shown).map(|pr| &pr.item)
+    let is_shown = shown.any(|item| item.pr.url == *url);
+    all.iter()
+        .find(|item| item.pr.url == *url)
+        .filter(|_| is_shown)
 }
 
 fn header(app: &AppState, theme: &Theme, counts: &Counts, to_review: &[PrItem]) -> El {
@@ -136,18 +137,6 @@ fn header(app: &AppState, theme: &Theme, counts: &Counts, to_review: &[PrItem]) 
         .chain(review::button(app, theme, to_review))
         .chain([refresh]);
     workspace_header(theme, leading, trailing)
-}
-
-fn tint(theme: &Theme, filter: PrFilter) -> ThemeColor {
-    let p = &theme.p;
-    match filter {
-        PrFilter::All => p.blue,
-        PrFilter::Open => p.green,
-        PrFilter::NeedsReview => p.amber,
-        PrFilter::Failing => p.red,
-        PrFilter::Merged => p.purple,
-        PrFilter::Closed => p.text_dim,
-    }
 }
 
 fn filters(theme: &Theme, prs: &Prs, counts: &Counts) -> El {

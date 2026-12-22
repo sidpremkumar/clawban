@@ -1,7 +1,8 @@
-//! The marks a pull request is drawn with, here and in PR Review.
+//! The marks a pull request is drawn with, here, on the board and in PR Review.
 
 use clawban_domain::color::HexColor;
 use clawban_domain::pr::labels::Label;
+use clawban_domain::pr::list::PrFilter;
 use clawban_domain::pr::status::ShownState;
 use clawban_domain::pr::{PrChecks, PrDetails, PrReview};
 use clawban_kit::board::PrState;
@@ -44,6 +45,52 @@ pub fn review_chip(theme: &Theme, review: PrReview) -> Option<El> {
         PrReview::None => return None,
     };
     Some(chip.build(theme))
+}
+
+/// Its place in the merge queue, while it is there.
+pub fn queue_chip(theme: &Theme, details: &PrDetails) -> Option<El> {
+    let words = details.queue_position.map_or_else(
+        || "In merge queue".to_owned(),
+        |at| format!("In merge queue #{at}"),
+    );
+    let chip = Chip::new(words).tint(theme.p.purple).icon(&icons::MERGE);
+    details.in_merge_queue.then(|| chip.build(theme))
+}
+
+/// It merges by itself once it can, and isn't in the queue yet.
+pub fn auto_merge_chip(theme: &Theme, details: &PrDetails) -> Option<El> {
+    let chip = Chip::new("Auto-merge").icon(&icons::BOLT);
+    (details.auto_merge && !details.in_merge_queue).then(|| chip.build(theme))
+}
+
+/// What GitHub says about a pull request, as a row has it: the queue, its review, its checks and its size.
+pub fn facts(theme: &Theme, details: &PrDetails, state: ShownState) -> Vec<El> {
+    let mut facts = Vec::new();
+    if state == ShownState::Open {
+        facts.extend(queue_chip(theme, details));
+        facts.extend(review_chip(theme, details.review));
+        facts.extend(auto_merge_chip(theme, details));
+    }
+    if state.is_live() {
+        facts.push(checks_dot(theme, details.checks));
+    }
+    if let (Some(added), Some(removed)) = (details.additions, details.deletions) {
+        facts.push(size(theme, added, removed));
+    }
+    facts
+}
+
+/// The colour of a filter's tab.
+pub fn tint(theme: &Theme, filter: PrFilter) -> ThemeColor {
+    let p = &theme.p;
+    match filter {
+        PrFilter::All => p.blue,
+        PrFilter::Open => p.green,
+        PrFilter::NeedsReview => p.amber,
+        PrFilter::Failing => p.red,
+        PrFilter::Merged => p.purple,
+        PrFilter::Closed => p.text_dim,
+    }
 }
 
 pub const fn checks_words(checks: PrChecks) -> &'static str {

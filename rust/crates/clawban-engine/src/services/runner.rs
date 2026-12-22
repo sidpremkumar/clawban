@@ -20,6 +20,9 @@ const MAIL: Duration = pace(1000);
 /// Between two looks for errands: a mission's messages, and mates and agents to start.
 const ERRANDS: Duration = pace(250);
 
+/// Between two looks at how full the coordinators' sessions are.
+const CONTEXT: Duration = pace(15_000);
+
 /// Between two looks at the files with T3 Code's theme.
 const THEME: Duration = pace(2000);
 
@@ -118,6 +121,13 @@ impl Runner {
         // Apart from the sync, as it can start a captain.
         let at = desk.clone();
         runner.spawn("clawban-due-today", MAIL, move || at.due_today.tick())?;
+
+        let at = desk.clone();
+        runner.spawn("clawban-suggestions", MAIL, move || at.suggestions.tick())?;
+
+        // Apart from the round: a long transcript takes a while to read.
+        let at = desk.clone();
+        runner.spawn("clawban-context", CONTEXT, move || at.gauge.look(&[]))?;
 
         let at = desk.clone();
         runner.spawn("clawban-theme", THEME, move || at.theme.look())?;

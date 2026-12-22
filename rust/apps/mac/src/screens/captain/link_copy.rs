@@ -9,8 +9,6 @@ use crate::shell::state::AppState;
 
 /// How long a link's name gets in the menu.
 const NAME: usize = 40;
-/// What ends a sentence, not an address.
-const CLOSING: [char; 12] = ['.', ',', ';', ':', '!', '?', '\'', '"', '>', '*', '_', '~'];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -47,54 +45,16 @@ fn in_table(table: &Table, found: &mut Vec<Link>) {
 
 fn in_line(markdown: &str, found: &mut Vec<Link>) {
     let line = Inline::parse(markdown);
-    // The kit ends a bare address at its first `)`, which can be a part of it, so those are found here.
-    let is_bare = |link: &InlineLink| {
-        line.text[link.range.clone()] == link.url && link.url.starts_with("http")
-    };
-    let links = || line.links.iter().filter(|link| !is_bare(link));
-    let named = links().map(|link| {
-        let label = &line.text[link.range.clone()];
-        (link.range.start, label, link.url.as_str())
-    });
-    let is_named = |at: usize| links().any(|link| link.range.contains(&at));
-    let bare = bare(&line.text)
-        .into_iter()
-        .filter(|(at, _)| !is_named(*at));
-    let mut all: Vec<_> = named.chain(bare.map(|(at, url)| (at, url, url))).collect();
-    all.sort_by_key(|(at, ..)| *at);
-    for (_, label, url) in all {
-        if found.iter().any(|link| link.url == url) {
+    for InlineLink { range, url } in &line.links {
+        let label = &line.text[range.clone()];
+        if found.iter().any(|link| link.url == *url) {
             continue;
         }
         found.push(Link {
             label: if label.is_empty() { url } else { label }.to_owned(),
-            url: url.to_owned(),
+            url: url.clone(),
         });
     }
-}
-
-/// The web addresses written out in `text`, and where each starts.
-fn bare(text: &str) -> Vec<(usize, &str)> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(at) = text[from..].find("http").map(|at| from + at) {
-        let rest = &text[at..];
-        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '|' | '`'));
-        let mut url = rest[..end.unwrap_or(rest.len())].trim_end_matches(CLOSING);
-        while url.ends_with(')') && url.matches(')').count() > url.matches('(').count() {
-            url = url[..url.len() - 1].trim_end_matches(CLOSING);
-        }
-        let host = url
-            .strip_prefix("https://")
-            .or_else(|| url.strip_prefix("http://"));
-        if host.is_some_and(|host| !host.is_empty()) {
-            found.push((at, url));
-            from = at + url.len();
-        } else {
-            from = at + "http".len();
-        }
-    }
-    found
 }
 
 /// What the menu calls a link.

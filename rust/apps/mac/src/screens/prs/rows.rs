@@ -2,19 +2,19 @@
 
 use clawban_domain::ids::CardId;
 use clawban_domain::pr::link;
-use clawban_domain::pr::list::PrFilter;
+use clawban_domain::pr::list::{PrFilter, PrItem};
 use clawban_domain::pr::status::{ShownState, shown_state};
 use clawban_engine::query::View;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, REGULAR, TypeRole, radius};
+use clawban_kit::ui::Button;
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, Chip};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
 use std::time::Duration;
 
 use super::menu;
-use super::parts::{checks_dot, known_title, label_chip, review_chip, size, state_mark};
-use super::state::{LIST, Listed, NO_CARD, STEP, Section};
+use super::parts::{self, known_title, label_chip, state_mark};
+use super::state::{LIST, NO_CARD, STEP, Section};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -49,15 +49,15 @@ pub fn list(app: &AppState, theme: &Theme, sections: &[Section], limit: usize) -
                     .py(6.0),
             );
         }
-        for listed in &section.items {
+        for item in &section.items {
             if index >= limit {
                 break;
             }
             let is_picked = index == picked;
             if is_picked {
-                current = row_key(&listed.item.pr.url);
+                current = row_key(&item.pr.url);
             }
-            rows = rows.child(entry(theme, view.as_deref(), listed, (index, is_picked)));
+            rows = rows.child(entry(theme, view.as_deref(), item, (index, is_picked)));
             index += 1;
         }
         if section.is_cut && index < limit {
@@ -176,26 +176,24 @@ fn more(theme: &Theme, total: usize, limit: usize) -> El {
 }
 
 /// The words a screen reader says for a row.
-fn spoken(listed: &Listed, state: ShownState) -> String {
-    let item = &listed.item;
+fn spoken(item: &PrItem, state: ShownState) -> String {
     let details = item.details.as_ref();
-    let mut parts = vec![format!("Pull request #{}", item.pr.number)];
-    parts.extend(known_title(details).map(str::to_owned));
-    parts.push(super::parts::drawn(state).label().to_owned());
+    let mut said = vec![format!("Pull request #{}", item.pr.number)];
+    said.extend(known_title(details).map(str::to_owned));
+    said.push(parts::drawn(state).label().to_owned());
     if let Some(d) = details.filter(|_| state.is_live()) {
-        parts.push(super::parts::checks_words(d.checks).to_owned());
+        said.push(parts::checks_words(d.checks).to_owned());
     }
-    parts.join(", ")
+    said.join(", ")
 }
 
 fn entry(
     theme: &Theme,
     view: Option<&View>,
-    listed: &Listed,
+    item: &PrItem,
     (index, is_picked): (usize, bool),
 ) -> El {
     let p = &theme.p;
-    let item = &listed.item;
     let details = item.details.as_ref();
     let state = shown_state((&item.pr, details));
     let title = known_title(details)
@@ -215,40 +213,16 @@ fn entry(
     if let Some(card) = card {
         facts.push(card_link(theme, card.id, &item.pr.url, &card.title));
     }
-    let labels = listed.labels.iter().take(LABELS);
-    facts.extend(labels.map(|label| label_chip(theme, label)));
-    if listed.labels.len() > LABELS {
-        let rest = &listed.labels[LABELS..];
+    let labels = details.map_or(&[][..], |details| &details.labels);
+    facts.extend(labels.iter().take(LABELS).map(|l| label_chip(theme, l)));
+    if labels.len() > LABELS {
+        let rest = &labels[LABELS..];
         let names: Vec<&str> = rest.iter().map(|label| label.name.as_str()).collect();
-        let rest = format!("+{}", rest.len());
-        let rest = theme.text(rest, TypeRole::Micro, p.text_faint);
+        let rest = theme.text(format!("+{}", rest.len()), TypeRole::Micro, p.text_faint);
         facts.push(rest.shrink_by(0.0).help(names.join(", ")));
     }
-    if let Some(d) = details {
-        if state == ShownState::Open {
-            if d.in_merge_queue {
-                let words = d.queue_position.map_or_else(
-                    || "In merge queue".to_owned(),
-                    |at| format!("In merge queue #{at}"),
-                );
-                facts.push(
-                    Chip::new(words)
-                        .tint(p.purple)
-                        .icon(&icons::MERGE)
-                        .build(theme),
-                );
-            }
-            facts.extend(review_chip(theme, d.review));
-            if d.auto_merge && !d.in_merge_queue {
-                facts.push(Chip::new("Auto-merge").icon(&icons::BOLT).build(theme));
-            }
-        }
-        if state.is_live() {
-            facts.push(checks_dot(theme, d.checks));
-        }
-        if let (Some(added), Some(removed)) = (d.additions, d.deletions) {
-            facts.push(size(theme, added, removed));
-        }
+    if let Some(details) = details {
+        facts.extend(parts::facts(theme, details, state));
     }
     let url = &item.pr.url;
     let copied = url.clone();
@@ -259,7 +233,7 @@ fn entry(
     let face = ring(theme, row())
         .key(row_key(url))
         .role("option")
-        .label(spoken(listed, state))
+        .label(spoken(item, state))
         .checked(is_picked)
         .w_full()
         .shrink_by(0.0)
@@ -278,7 +252,7 @@ fn entry(
         })
         .on_secondary_press(move |app: &mut AppState, at, tx: &mut Tx| {
             app.prs_mut().at = index;
-            menu::open(app, number, &menu_url, at, tx);
+            menu::open(number, &menu_url, at, tx);
         })
         .child(state_mark(theme, state))
         .child(

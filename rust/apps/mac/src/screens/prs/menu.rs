@@ -1,4 +1,4 @@
-//! What a right click on a pull request offers.
+//! What a right click on a pull request offers, here and on the board.
 
 use clawban_domain::pr::link::PrLink;
 use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
@@ -28,7 +28,7 @@ pub fn entries(number: u64, url: &str) -> Vec<(String, Pick)> {
     entries
 }
 
-pub fn open(_: &mut AppState, number: u64, url: &str, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
+pub fn open(number: u64, url: &str, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
     let entries = entries(number, url);
     let mut menu = PopupMenu::new();
     for (index, (title, pick)) in entries.iter().enumerate() {

@@ -1,16 +1,14 @@
 //! Reading pull requests from GitHub through `gh`: the open ones of each board's repo, and those agents opened. Only
 //! reads, and never on the UI thread.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use clawban_domain::pr::PrDetails;
 use clawban_domain::pr::ids::RepoId;
-use clawban_domain::pr::labels::Label;
 use clawban_domain::time::Timestamp;
 use clawban_integrations::git::Git;
 use clawban_integrations::github::pr::{BATCH_SIZE, Batch, open_prs};
-use clawban_integrations::github::review::queue;
 use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::process::ProcessRunner;
 
@@ -28,8 +26,6 @@ pub struct Ask {
 pub struct RepoPulls {
     pub repo: RepoId,
     pub pulls: Vec<PrDetails>,
-    /// By number. Those GitHub lists last are left out, so a pull request without any may have some.
-    pub labels: HashMap<u64, Vec<Label>>,
     /// There are more than were read.
     pub is_cut: bool,
 }
@@ -147,19 +143,9 @@ impl FromGitHub {
 
     fn open_in(&self, repo: RepoId) -> Result<RepoPulls, GhError> {
         let listed = open_prs(&self.client, &repo)?;
-        let mut labels = HashMap::new();
-        if !listed.items.is_empty() {
-            let search = format!("is:pr is:open repo:{repo}");
-            // The list is worth showing without them.
-            if let Ok(found) = queue::load(&self.client, &[search], &[]) {
-                let with = found.prs.into_iter().filter(|pr| !pr.labels.is_empty());
-                labels.extend(with.map(|pr| (pr.id.number, pr.labels)));
-            }
-        }
         Ok(RepoPulls {
             repo,
             pulls: listed.items,
-            labels,
             is_cut: listed.is_cut,
         })
     }
