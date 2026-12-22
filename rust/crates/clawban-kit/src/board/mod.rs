@@ -54,7 +54,11 @@ mod touch_tests;
 mod view_tests;
 
 pub use card_view::CardView;
-pub use claw::{agent_claw, card_in_claw};
+pub use claw::{
+    GRIP as CLAW_GRIP, Grip, PIVOT_ABOVE as CLAW_PIVOT, agent_claw, card_in_claw, carrying_claw,
+    dent_shade,
+};
+pub use dent::surface as dented;
 pub use drag::{Announcement, DragEffect, DragEvent, DragState, Held, step};
 pub use face::{
     AgentActions, AgentApp, Assignee, CardAction, CardFace, CardMeta, CardPress, CardStatus, Due,

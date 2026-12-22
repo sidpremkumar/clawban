@@ -201,6 +201,41 @@ fn coverage_card(theme: &Theme, of: &ScopeCoverage) -> El {
         .children(found)
 }
 
+/// The commit a criterion was met on that is no longer the newest. `stale` has these by id in capitals.
+fn stale_of<'s>(item: &AcceptanceItem, stale: &'s BTreeMap<String, String>) -> Option<&'s String> {
+    let is_met = item.status == AcceptanceStatus::Passing;
+    stale.get(&item.id.to_uppercase()).filter(|_| is_met)
+}
+
+/// How a mission's criteria stand. Replaced ones aren't active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tally {
+    pub met: usize,
+    /// Met on an older commit.
+    pub stale: usize,
+    pub active: usize,
+    pub replaced: usize,
+}
+
+impl Tally {
+    /// `None` when there are no criteria.
+    pub fn of(items: &[AcceptanceItem], stale: &BTreeMap<String, String>) -> Option<Self> {
+        if items.is_empty() {
+            return None;
+        }
+        let count = |status| items.iter().filter(|item| item.status == status).count();
+        let old = items.iter().filter(|item| stale_of(item, stale).is_some());
+        let old = old.count();
+        let replaced = count(AcceptanceStatus::Superseded);
+        Some(Self {
+            met: count(AcceptanceStatus::Passing) - old,
+            stale: old,
+            active: items.len() - replaced,
+            replaced,
+        })
+    }
+}
+
 /// The criteria the mission is held to, each met, open or replaced. `stale` has the ones met on an older commit, by id in
 /// capitals. `None` when the plan has none.
 pub fn acceptance(
@@ -208,19 +243,13 @@ pub fn acceptance(
     items: &[AcceptanceItem],
     stale: &BTreeMap<String, String>,
 ) -> Option<El> {
-    if items.is_empty() {
-        return None;
-    }
+    let Tally {
+        met,
+        stale: old,
+        active,
+        replaced,
+    } = Tally::of(items, stale)?;
     let p = &theme.p;
-    let stale_of = |item: &AcceptanceItem| {
-        let is_met = item.status == AcceptanceStatus::Passing;
-        stale.get(&item.id.to_uppercase()).filter(|_| is_met)
-    };
-    let count = |of: &dyn Fn(&&AcceptanceItem) -> bool| items.iter().filter(of).count();
-    let old = count(&|item| stale_of(item).is_some());
-    let met = count(&|item| item.status == AcceptanceStatus::Passing) - old;
-    let replaced = count(&|item| item.status == AcceptanceStatus::Superseded);
-    let active = items.len() - replaced;
     let mut sum = format!("{met}/{active} passing");
     if old > 0 {
         sum = format!("{sum} · {old} stale");
@@ -238,7 +267,7 @@ pub fn acceptance(
     let sum = theme.styled(sum, theme.t.font_weight(TypeRole::Mono, SEMIBOLD), ink);
     let rows = items
         .iter()
-        .map(|item| criterion(theme, item, stale_of(item)));
+        .map(|item| criterion(theme, item, stale_of(item, stale)));
     Some(
         col()
             .w_full()
@@ -449,4 +478,43 @@ fn digests(
         ))
         .child(entry(format!("Effective ({how})"), tone.ink, effective))
         .children(frozen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaced_criteria_dont_count_and_those_met_on_an_older_commit_count_apart() {
+        use AcceptanceStatus::{Failing, Passing, Superseded};
+        let item = |id: &str, status| AcceptanceItem {
+            status,
+            ..AcceptanceItem::new(id, "text", "S1", "a test")
+        };
+        let items = [
+            item("AC-1", Passing),
+            item("ac-2", Passing),
+            item("AC-3", Failing),
+            item("AC-4", Superseded),
+        ];
+        let of = |stale: &str| {
+            let stale = BTreeMap::from([(stale.to_owned(), "4c1d9e2".to_owned())]);
+            Tally::of(&items, &stale).unwrap()
+        };
+        let all = Tally {
+            met: 2,
+            stale: 0,
+            active: 3,
+            replaced: 1,
+        };
+        assert_eq!(of(""), all);
+        let one_old = Tally {
+            met: 1,
+            stale: 1,
+            ..all
+        };
+        assert_eq!(of("AC-2"), one_old);
+        assert_eq!(of("AC-3"), all, "it was never met");
+        assert_eq!(Tally::of(&[], &BTreeMap::new()), None);
+    }
 }

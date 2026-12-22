@@ -1,5 +1,6 @@
 //! The chat in the whole app, on the demo's boards.
 
+mod note;
 mod panels;
 mod readers;
 mod review;

@@ -32,6 +32,8 @@ pub mod goldens;
 #[cfg(test)]
 pub mod tests;
 
+use clawban_domain::board::Board;
+use clawban_kit::theme::Theme;
 use rune::{Cx, El, col};
 
 use self::chats::Chats;
@@ -91,6 +93,17 @@ pub fn tab(app: &AppState, body: impl FnOnce(&mut Vec<El>) -> El) -> El {
     };
     let header = header.build(&mut layer);
     let body = body(&mut layer);
+    standing(
+        app,
+        &theme,
+        board,
+        col().w_full().h_full().child(header).child(body),
+        layer,
+    )
+}
+
+/// The panel around `inside`, with what lies over it.
+fn standing(app: &AppState, theme: &Theme, board: &Board, inside: El, layer: Vec<El>) -> El {
     let picker = app.chats().and_then(|chats| chats.picker.as_ref());
     let picker = picker.filter(|picker| picker.board == board.id);
     col()
@@ -98,14 +111,34 @@ pub fn tab(app: &AppState, body: impl FnOnce(&mut Vec<El>) -> El) -> El {
         .w_full()
         .h_full()
         .child(on_show::teller(app))
-        .child(header)
-        .child(body)
+        .child(inside)
         .children(layer)
-        .children(picker.map(|picker| picker.view(app, &theme)))
+        .children(picker.map(|picker| picker.view(app, theme)))
+}
+
+/// A mission picked in the Shipping Yard has a view of its own around its chat.
+fn workbench(app: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
+    let view = app.view()?;
+    let board = app.board(&view)?;
+    let panel = subject::panel(app, board.id);
+    let mission = subject::mission(&view, board, &panel)?;
+    if !missions::workbench::is_on_show(app, mission.id) {
+        return None;
+    }
+    let state = view.mission_state(mission.id, app.seen_here())?;
+    let who = subject::on_panel(&view, board, &panel);
+    let chat = Subject::of(&view, board, who)?;
+    let theme = app.theme();
+    let mut layer = Vec::new();
+    let bench = missions::workbench::view(app, cx, &theme, &state, &chat, &mut layer);
+    Some(standing(app, &theme, board, bench, layer))
 }
 
 /// The captain's chat, a mission's, the minion's or a card's agent's, whichever is picked.
 pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
+    if let Some(bench) = workbench(app, cx) {
+        return bench;
+    }
     let theme = app.theme();
     let room = Room::docked(panel_width(app), cx);
     let room = if app.main_route() == Some(Route::Yard) {

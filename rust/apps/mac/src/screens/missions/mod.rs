@@ -20,13 +20,14 @@ mod stages;
 mod state;
 mod tabs;
 mod tray;
+pub mod workbench;
 
 #[cfg(test)]
 mod crew_tests;
 #[cfg(test)]
 mod goldens;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use clawban_domain::board::Board;
 use clawban_domain::mission::Mission;
@@ -42,6 +43,12 @@ use crate::shell::state::AppState;
 pub const SCREEN: Screen = Screen {
     init: |states| states.insert(Missions::default()),
     on_change: act::hear,
+    poll: |app: &mut AppState, now, tx| {
+        let claw = &mut app.missions_mut().bench.claw;
+        let is_changed = claw.poll(now);
+        claw.arm(tx);
+        is_changed
+    },
     draws_own_bar: true,
     scenes: scenes::ALL,
     ..Screen::new(Route::Missions, ("missions", "Missions"), captain::view)

@@ -22,7 +22,7 @@ use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::testing::Rig;
 
-const NONE: Mods = Mods {
+pub const NONE: Mods = Mods {
     shift: false,
     cmd: false,
     alt: false,
@@ -31,9 +31,9 @@ const NONE: Mods = Mods {
 };
 const NOT_SENT: &str = "Dry run: nothing was sent";
 
-type At = (BoardId, MissionId);
+pub type At = (BoardId, MissionId);
 
-fn rig(set: impl FnOnce(&mut AppState) -> Option<At>) -> (Rig, At) {
+pub fn rig(set: impl FnOnce(&mut AppState) -> Option<At>) -> (Rig, At) {
     let mut rig = Rig::new();
     let mut at = None;
     rig.update(|app, _| at = set(app));
@@ -41,18 +41,18 @@ fn rig(set: impl FnOnce(&mut AppState) -> Option<At>) -> (Rig, At) {
     (rig, at.unwrap())
 }
 
-fn mission(rig: &Rig, (_, id): At) -> Mission {
+pub fn mission(rig: &Rig, (_, id): At) -> Mission {
     let view = rig.app().view().unwrap();
     view.mission(id).unwrap().1.clone()
 }
 
-fn focused(rig: &Rig) -> Option<String> {
+pub fn focused(rig: &Rig) -> Option<String> {
     let elements = rig.rt.elements();
     elements.into_iter().find(|e| e.focused)?.key
 }
 
 /// Goes to a control with Tab, wherever it is scrolled to, and presses Return.
-fn press(rig: &mut Rig, key: &str) {
+pub fn press(rig: &mut Rig, key: &str) {
     for _ in 0..200 {
         if focused(rig).as_deref() == Some(key) {
             rig.key(Key::Enter, NONE);
@@ -64,7 +64,7 @@ fn press(rig: &mut Rig, key: &str) {
 }
 
 /// The dry run's notice says what would have left the Mac. Clears it.
-fn was_withheld(rig: &mut Rig, what: &str) {
+pub fn was_withheld(rig: &mut Rig, what: &str) {
     let said = toasts(rig);
     let is_said = said
         .iter()

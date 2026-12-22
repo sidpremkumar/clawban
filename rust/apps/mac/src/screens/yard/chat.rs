@@ -38,24 +38,17 @@ pub fn view(
         // An agent's chat has a header of its own.
         return chat(app, cx, Route::Captain, None);
     }
+    let is_board = !panel.crew_open;
     let mission = view.and_then(|view| subject::mission(view, board, panel));
-    let mission = mission.filter(|_| !panel.crew_open);
-    let is_board = mission.is_none() && !panel.crew_open;
+    if is_board && mission.is_some() {
+        // So does a mission's workbench.
+        return chat(app, cx, Route::Missions, None);
+    }
     let has_canvas = is_board && !panel.board_canvas_hidden;
-    let title = match mission {
-        _ if panel.crew_open => "Crew",
-        Some(mission) => &mission.title,
-        None => "Board chat",
-    };
-    let about = match mission {
-        _ if panel.crew_open => Some("the message board"),
-        Some(mission) if mission.live_mate().is_some() => Some("mission mate"),
-        _ => None,
-    };
-    let route = if mission.is_some() {
-        Route::Missions
+    let (title, about) = if is_board {
+        ("Board chat", None)
     } else {
-        Route::Captain
+        ("Crew", Some("the message board"))
     };
     let body = if has_canvas {
         row()
@@ -81,10 +74,10 @@ pub fn view(
                     .w(rail_width(room))
                     .shrink_by(0.0)
                     .h_full()
-                    .child(chat(app, cx, route, None)),
+                    .child(chat(app, cx, Route::Captain, None)),
             )
     } else {
-        chat(app, cx, route, Some(READABLE))
+        chat(app, cx, Route::Captain, Some(READABLE))
     };
     col()
         .w_full()

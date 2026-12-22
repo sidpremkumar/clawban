@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use clawban_domain::board::Board;
 use clawban_domain::mission::plan::stage_tag as stage_name;
-use clawban_domain::mission::review::MissionVerdict;
+use clawban_domain::mission::review::{MissionReview, MissionVerdict};
 use clawban_domain::mission::step::MissionEvent;
 use clawban_domain::mission::{Mission, dag};
 use clawban_kit::theme::Theme;
@@ -34,13 +34,11 @@ struct Standing {
 impl Standing {
     fn of(board: &Board, mission: &Mission) -> Self {
         let has_minion = board.minion.is_some();
-        let verdict = mission.review.as_ref().map(|r| r.effective_verdict());
-        let counts = |v: &MissionVerdict| mission.is_reviewed() || *v == MissionVerdict::Blocked;
         Self {
             has_minion,
             can_approve: mission.check_approval(has_minion, false).is_ok(),
             waits: mission.awaits_review(has_minion),
-            verdict: verdict.filter(counts),
+            verdict: review::current(mission).map(MissionReview::effective_verdict),
             is_running: mission.review_requested_at.is_some(),
             revision: mission.plan_revision.unwrap_or(1),
         }

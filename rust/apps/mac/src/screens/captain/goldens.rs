@@ -2,7 +2,7 @@
 //! change with the board beside it.
 
 use clawban_kit::testing::{Golden, MONO_FAMILY, Tolerance, assert_golden};
-use rune::{Cx, El, col};
+use rune::{AppSpec, Cx, El, col};
 
 use crate::app;
 use crate::screens::at;
@@ -26,8 +26,17 @@ pub const DOCKED: (u32, u32) = (380, 756);
 /// Compares the panel in `scene`, this big, with the golden `area/name`.
 pub fn check_in(area: &str, name: &str, scene: &str, size: (u32, u32)) {
     let mut spec = app::spec("Clawban".to_owned());
-    spec.families = ("Inter", MONO_FAMILY);
     spec.view = panel;
+    check_view(spec, area, name, scene, size);
+}
+
+/// The same for the whole window.
+pub fn check_window(area: &str, name: &str, scene: &str, size: (u32, u32)) {
+    check_view(app::spec("Clawban".to_owned()), area, name, scene, size);
+}
+
+fn check_view(mut spec: AppSpec<AppState>, area: &str, name: &str, scene: &str, size: (u32, u32)) {
+    spec.families = ("Inter", MONO_FAMILY);
     let folder = tempfile::tempdir().unwrap();
     let place = Place::demo(folder.path()).unwrap();
     let phase = Phase::of(place.open());

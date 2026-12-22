@@ -9,6 +9,7 @@ use clawban_domain::mission::amendment::{AmendmentDraft, SupersessionDraft};
 use clawban_domain::mission::build::NoteKind;
 use clawban_domain::mission::checks::{CheckDraft, RunBy};
 use clawban_domain::mission::dag;
+use clawban_domain::mission::decisions::QuestionDraft;
 use clawban_domain::mission::plan::{PlanDraft, StageDraft, stage_tag};
 use clawban_domain::mission::proof::ProofDraft;
 use clawban_domain::mission::step::MissionEvent;
@@ -23,6 +24,7 @@ use clawban_store::settings::ui_state::PanelTab;
 use super::state::Ask;
 use crate::screens::Scene;
 use crate::screens::captain::subject;
+use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
 pub const PLANNING: &str = "Offline mode";
@@ -79,6 +81,24 @@ pub const ALL: &[Scene] = &[
             app.missions_mut().ask = Some(Ask::ApproveAnyway(id));
         }
     }),
+    ("missions/workbench", |app| {
+        in_yard(app, |app| open(app, Some(PLANNING)));
+    }),
+    ("missions/workbench-queue", |app| {
+        in_yard(app, queued);
+    }),
+    ("missions/workbench-approve", |app| {
+        in_yard(app, |app| open(app, Some(PLANNED)));
+    }),
+    ("missions/workbench-build", |app| {
+        in_yard(app, amended);
+    }),
+    ("missions/workbench-checks", |app| {
+        in_yard(app, checking);
+    }),
+    ("missions/workbench-caught-up", |app| {
+        in_yard(app, caught_up);
+    }),
 ];
 
 fn run(app: &AppState, command: impl Into<Command>) {
@@ -125,6 +145,53 @@ pub fn open(app: &mut AppState, title: Option<&str>) -> Option<(BoardId, Mission
     panel(app, board, PanelEdit::OpenOn(PanelTab::Chat));
     fill(app);
     Some((board, picked))
+}
+
+/// The same mission in the Shipping Yard's workbench.
+pub fn in_yard(
+    app: &mut AppState,
+    scene: impl FnOnce(&mut AppState) -> Option<(BoardId, MissionId)>,
+) -> Option<(BoardId, MissionId)> {
+    let at = scene(app)?;
+    app.show_route(Route::Board);
+    app.selected = Some(at.0);
+    panel(app, at.0, PanelEdit::ShippingYard(true));
+    Some(at)
+}
+
+/// A mission that asks for three decisions at once.
+pub fn queued(app: &mut AppState) -> Option<(BoardId, MissionId)> {
+    let at = open(app, Some(PLANNING))?;
+    let asked = [
+        (
+            "What happens to a map that is too old?",
+            ["Refresh it on Wi-Fi (Recommended)", "Ask first"],
+        ),
+        (
+            "Where are saved maps listed?",
+            ["In the profile", "In a tab of their own"],
+        ),
+    ];
+    for (question, options) in asked {
+        let question = QuestionDraft {
+            question: question.to_owned(),
+            options: options.map(str::to_owned).to_vec(),
+            ..QuestionDraft::default()
+        };
+        step(app, at, MissionEvent::DecisionAsked(question));
+    }
+    Some(at)
+}
+
+/// Everything asked is answered, and there is no plan yet.
+pub fn caught_up(app: &mut AppState) -> Option<(BoardId, MissionId)> {
+    let at = open(app, Some(PLANNING))?;
+    let view = app.view()?;
+    for asked in &view.mission(at.1)?.1.questions {
+        let (question, answer) = (asked.id, asked.options.first()?.clone());
+        step(app, at, MissionEvent::DecisionAnswered { question, answer });
+    }
+    Some(at)
 }
 
 /// Cancels every mission of the board, for a picture of what stands under them.

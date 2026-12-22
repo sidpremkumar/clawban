@@ -56,7 +56,7 @@ fn outline([width, height]: [f32; 2], grip: f32, inset: f32) -> Vec<[f32; 2]> {
 }
 
 /// The surface of a carried card: what is behind its text.
-pub(crate) fn surface(
+pub fn surface(
     size: [f32; 2],
     held: bool,
     fill: ThemeColor,
