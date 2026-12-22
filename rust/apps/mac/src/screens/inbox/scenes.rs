@@ -11,6 +11,7 @@ use clawban_engine::command::{
 use clawban_store::settings::ui_state::PanelTab;
 
 use crate::screens::Scene;
+use crate::screens::missions::scenes::cancel_all;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -69,7 +70,8 @@ pub fn add(app: &AppState, board: BoardId, item: InboxItem) {
     apply(app, InboxCommand::Add { board, item });
 }
 
-/// Opens the captain's panel of the board called `name` on `tab`, with a captain when it has none.
+/// Opens the captain's panel of the board called `name` on `tab`, with a captain when it has none. No mission stands
+/// over the chat or in the inbox.
 pub fn open(app: &mut AppState, name: &str, tab: PanelTab) -> Option<BoardId> {
     let view = app.view()?;
     let boards = view.boards();
@@ -78,6 +80,7 @@ pub fn open(app: &mut AppState, name: &str, tab: PanelTab) -> Option<BoardId> {
         let captain = Box::new(Captain::new("demo-captain", app.now()));
         apply(app, CoordinatorCommand::SetCaptain(board.id, Some(captain)));
     }
+    cancel_all(app, board.id);
     app.show_route(Route::Board);
     app.selected = Some(board.id);
     for edit in [PanelEdit::Select(None), PanelEdit::OpenOn(tab)] {

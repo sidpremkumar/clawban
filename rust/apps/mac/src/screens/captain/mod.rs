@@ -30,14 +30,15 @@ mod window;
 #[cfg(test)]
 pub mod goldens;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use rune::{Cx, El, col};
 
 use self::chats::Chats;
 use self::conversation::Room;
 use self::header::Header;
-use super::{Screen, ScreenStates};
+use self::subject::{Subject, Who};
+use super::{Screen, ScreenStates, missions};
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::shell::views::points;
@@ -60,6 +61,9 @@ pub const SCREEN: Screen = Screen {
 
 /// The whole panel, wherever it stands.
 const PANEL: &str = "captain-panel";
+
+/// What the tabs and the mission over it leave to the chat.
+const UNDER: &str = "captain-chat";
 
 /// How wide the panel is inside its edge.
 pub fn panel_width(app: &AppState) -> f32 {
@@ -100,7 +104,8 @@ pub fn tab(app: &AppState, body: impl FnOnce(&mut Vec<El>) -> El) -> El {
         .children(picker.map(|picker| picker.view(app, &theme)))
 }
 
-fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
+/// The captain's chat, a mission's, the minion's or a card's agent's, whichever is picked.
+pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let theme = app.theme();
     let room = Room::docked(panel_width(app), cx);
     let room = if app.main_route() == Some(Route::Yard) {
@@ -108,12 +113,37 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     } else {
         room
     };
-    tab(app, |_| {
-        if let Some(subject) = subject::on_show(app) {
-            return conversation::view(app, &theme, &subject, room);
-        }
+    let laid_out = cx.layout_with(UNDER, |rect| [rect[2].round(), rect[3].round()]);
+    tab(app, |layer| {
         let view = app.view();
         let board = view.as_ref().and_then(|view| app.board(view));
-        board.map_or_else(col, |board| empty::view(app, board, &theme))
+        let (Some(view), Some(board)) = (view.as_deref(), board) else {
+            return col();
+        };
+        let panel = subject::panel(app, board.id);
+        let who = subject::on_panel(view, board, &panel);
+        let Some(chat) = Subject::of(view, board, who.clone()) else {
+            return empty::view(app, board, &theme);
+        };
+        let has_missions = matches!(who, Who::Captain | Who::MissionMate(_));
+        let over = has_missions.then(|| {
+            let mission = subject::mission(view, board, &panel);
+            let on = (view, board);
+            missions::over_chat(app, &theme, on, mission, room.height, layer)
+        });
+        let left = room.standing_in(laid_out);
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .children(over.unwrap_or_default())
+            .child(
+                col()
+                    .key(UNDER)
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .child(conversation::view(app, &theme, &chat, left)),
+            )
     })
 }

@@ -15,7 +15,7 @@ use super::chats::message_notice;
 use super::demo;
 use super::recovery::{Role, notice};
 use super::source::Read;
-use crate::screens::Scene;
+use crate::screens::{Scene, missions};
 use crate::shell::state::AppState;
 
 pub const ALL: &[Scene] = &[
@@ -81,7 +81,7 @@ pub const ALL: &[Scene] = &[
             agent.is_some_and(|agent| agent.status.is_finished_badly())
         };
         if let Some(thread) = agent_thread(app, failed) {
-            fill(app, &thread);
+            app.fill_demo_chat(&thread);
         }
     }),
 ];
@@ -103,15 +103,18 @@ fn captain(app: &mut AppState) -> Option<ThreadId> {
         };
         let _ = engine.apply(panel);
     }
-    fill(app, &thread);
+    missions::scenes::cancel_all(app, board.id);
+    app.fill_demo_chat(&thread);
     Some(thread)
 }
 
-/// Puts what the demo has of a thread in its chat.
-fn fill(app: &mut AppState, thread: &ThreadId) {
-    if let Some(view) = app.view() {
-        let read = demo::read(&view, thread);
-        app.chats_mut().chat(thread).heard(read, "agent");
+impl AppState {
+    /// Puts what the demo has of a thread in its chat.
+    pub fn fill_demo_chat(&mut self, thread: &ThreadId) {
+        if let Some(view) = self.view() {
+            let read = demo::read(&view, thread);
+            self.chats_mut().chat(thread).heard(read, "agent");
+        }
     }
 }
 

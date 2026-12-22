@@ -7,8 +7,9 @@ use clawban_domain::mission::mates::{MateBrief, MateStart};
 use clawban_domain::mission::model::MissionDraft;
 use clawban_domain::mission::phase::MissionAutonomy;
 use clawban_domain::mission::plan::{PlanDraft, StageDraft};
+use clawban_domain::mission::proof::ProofDraft;
 use clawban_domain::mission::{Effect, MissionEvent, MissionPhase};
-use clawban_domain::pr::PrState;
+use clawban_domain::pr::{PrDetails, PrState};
 use clawban_store::settings::MissionSettings;
 use clawban_store::settings::ui_state::PanelTab;
 
@@ -17,6 +18,7 @@ use crate::command::{
     SettingsCommand, UiCommand,
 };
 use crate::events::{Change, Errand};
+use crate::query::Seen;
 use crate::testing::{Rig, agent, pr, step};
 
 /// A brief an agent could work from.
@@ -522,4 +524,42 @@ fn a_caller_hears_its_own_step_in_the_answer_and_another_mate_as_an_errand() {
     assert_eq!(ask(None), (0, 1));
     assert_eq!(ask(Some(Seat::Minion)), (0, 1));
     assert_eq!(ask(Some(Seat::Captain)), (1, 0));
+}
+
+#[test]
+fn a_stage_has_its_pull_request_and_says_when_its_proof_is_old() {
+    let rig = Rig::new();
+    let board = rig.personal("Trailhead");
+    let (mission, approved) = building(&rig, board);
+    let Made::Cards(cards) = approved.made else {
+        panic!("no cards");
+    };
+    let open = pr(7, PrState::Open);
+    let mut worker = agent("t-1", AgentStatus::Completed);
+    worker.pull_requests = vec![open.clone()];
+    rig.set_agent(cards[0], worker);
+    let proof = ProofDraft {
+        stage: Some("S1".to_owned()),
+        proof: "Opened the list and saw it".to_owned(),
+        head_sha: Some("4c1d9e2a7b".to_owned()),
+        ..ProofDraft::default()
+    };
+    rig.step(board, mission, MissionEvent::ProofRecorded(proof));
+
+    let view = rig.view();
+    let stale_at = |head: &str| {
+        let mut pull = PrDetails::open(7, open.url.clone(), "List");
+        pull.head_sha = Some(head.to_owned());
+        let pulls = [pull];
+        let seen = Seen {
+            pulls: &pulls,
+            ..rig.seen()
+        };
+        let state = view.mission_state(mission, seen).unwrap();
+        assert_eq!(state.stages[0].pull.map(|pull| pull.number), Some(7));
+        assert!(state.stages[1].pull.is_none() && state.stages[1].stale.is_none());
+        state.stages[0].stale.clone()
+    };
+    assert_eq!(stale_at("4c1d9e2a7b"), None);
+    assert_eq!(stale_at("9f3ab201c4").as_deref(), Some("4c1d9e2 → 9f3ab20"));
 }
