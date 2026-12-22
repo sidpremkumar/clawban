@@ -248,6 +248,46 @@ fn scrolling_to_the_top_builds_earlier_messages_and_keeps_the_place() {
     assert_eq!(chat(&rig).hidden(), hidden);
 }
 
+/// Item ids are only told apart within a thread.
+#[test]
+fn two_chats_with_the_same_ids_share_no_row() {
+    let mut rig = scene("captain/chat");
+    let captain = shown(&rig);
+    let view = rig.app().view().unwrap();
+    let mut cards = view.cards_on(rig.app().selected.unwrap());
+    let is_other = |card: &clawban_domain::card::Card| {
+        let agent = card.agent.as_ref();
+        agent.is_some_and(|agent| agent.can_chat() && agent.thread_id != captain)
+    };
+    let card = cards.find(|card| is_other(card)).unwrap();
+    let agents = card.agent.as_ref().unwrap().thread_id.clone();
+    let id = card.id;
+    // Each starts afresh with one message of the same id.
+    let says = [(&captain, "From the captain"), (&agents, "From the agent")];
+    for (thread, text) in says {
+        let lines = Lines::All(vec![message(0, text)]);
+        let facts = Facts::default();
+        rig.update(|app, tx| {
+            *app.chats_mut().chat(thread) = Chat::default();
+            let read = Read::Changed(Box::new(Batch { lines, facts }));
+            app.hear_chat(thread, read, tx);
+        });
+    }
+    let row = |rig: &Rig| {
+        let row = &chat(rig).rows().rows()[0];
+        (row.block.id().to_owned(), row.version)
+    };
+    let first = row(&rig);
+    assert!(spoken(&rig).contains("From the captain"));
+    rig.update(|app, tx| {
+        app.apply(UiCommand::OpenAgentChat(id), tx);
+    });
+    assert_eq!(shown(&rig), agents);
+    assert_eq!(row(&rig), first, "the same id and version");
+    let said = spoken(&rig);
+    assert!(said.contains("From the agent") && !said.contains("From the captain"));
+}
+
 #[test]
 fn a_tick_with_nothing_new_builds_nothing() {
     let mut rig = scene("captain/chat");

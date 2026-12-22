@@ -47,6 +47,8 @@ fn surroundings(draw: &Draw<'_>) -> u64 {
     theme.p.dark.hash(&mut hash);
     theme.t.scaled(100.0).to_bits().hash(&mut hash);
     draw.width.to_bits().hash(&mut hash);
+    // Two threads can have an item of the same id, and rows of the same version.
+    draw.subject.thread().hash(&mut hash);
     draw.chats.pictures.version.hash(&mut hash);
     hash.finish()
 }
