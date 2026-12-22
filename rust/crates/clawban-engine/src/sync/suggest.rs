@@ -186,7 +186,7 @@ mod tests {
     use clawban_integrations::linear::model::Team;
 
     use super::*;
-    use crate::command::{BoardCommand, BoardField};
+    use crate::command::{BoardCommand, BoardField, SettingsCommand};
     use crate::sync::fakes::FakeLinear;
     use crate::testing::{Rig, changes};
 
@@ -290,5 +290,24 @@ mod tests {
 
         let filled = suggestions.prefill(&project("b", &["t1"])).unwrap();
         assert_eq!((filled.team.as_str(), filled.t3), ("t1", None));
+    }
+
+    // BoardCreationAndPRLabelsRexTests
+
+    #[test]
+    fn a_repo_for_rex_is_taken_over_only_while_rex_is_turned_on() {
+        let (rig, linear) = (Rig::new(), FakeLinear::with(vec![]));
+        let board = rig.linear("Core", "t", None);
+        rig.use_rex(board);
+        let suggestions = Suggestions::new(rig.engine.clone(), linear.asked());
+        let filled = |on| {
+            let mut rex = rig.engine.settings().rex.clone();
+            rex.enabled = on;
+            rig.run(SettingsCommand::Rex(Box::new(rex)));
+            suggestions.prefill(&project("a", &["t"])).unwrap()
+        };
+        assert_eq!(filled(true).rex.unwrap().repo_path, "/nowhere/repo");
+        assert_eq!(filled(true).t3, None);
+        assert_eq!(filled(false).rex, None);
     }
 }

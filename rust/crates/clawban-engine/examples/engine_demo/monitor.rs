@@ -19,6 +19,7 @@ use clawban_domain::time::{Clock, Span};
 use clawban_engine::command::{
     BoardCommand, BoardDraft, BoardField, CardCommand, CardDraft, ColumnsDraft, CoordinatorCommand,
 };
+use clawban_engine::demo;
 use clawban_engine::engine::Engine;
 use clawban_engine::events::{Errand, Event};
 use clawban_engine::monitor::Monitor;
@@ -127,7 +128,7 @@ struct NoNetwork;
 
 impl HttpClient for NoNetwork {
     fn send(&self, _: &Request) -> Result<Response, HttpError> {
-        Err(HttpError::Unreachable("the demo has no network".to_owned()))
+        Err(HttpError::HostNotFound)
     }
 }
 
@@ -157,7 +158,7 @@ struct Replay {
 impl Replay {
     fn new(root: &DataRoot) -> Done<Self> {
         let fakes = Fakes::at(SAMPLE_NOW);
-        let engine = super::open(root, &fakes, 2)?;
+        let engine = demo::empty(root.path(), &fakes)?;
         let scene = Arc::new(Mutex::new(Scene {
             thread: thread("queued", ""),
             pull: ("OPEN", "PENDING"),
@@ -311,17 +312,21 @@ impl Replay {
         Some((column, status))
     }
 
-    /// Two minutes on, everything looks once, and what came of it is printed.
+    /// The services go round for a few minutes, and what came of it is printed.
     fn go_on(&mut self, what: &str, card: CardId) -> Done {
         println!("\n> {what}");
         let before = self.column_and_status(card).ok_or("the card is gone")?;
-        self.fakes.clock.advance(Span::minutes(2));
-        self.monitor.poll(true);
-        self.monitor.poll_pulls();
-        self.dispatcher.tick();
-        let queued = self.mail.lock().outbox.has_pending();
-        self.fakes.clock.advance(Span::seconds(30));
-        self.dispatcher.tick();
+        let mut queued = false;
+        for _ in 0..5 {
+            self.fakes.clock.advance(Span::minutes(1));
+            self.monitor.poll(true);
+            self.monitor.poll_pulls();
+            // It keeps lines for a few seconds, to send them in one message.
+            self.dispatcher.tick();
+            queued |= self.mail.lock().outbox.has_pending();
+            self.fakes.clock.advance(Span::seconds(30));
+            self.dispatcher.tick();
+        }
 
         let after = self.column_and_status(card).ok_or("the card is gone")?;
         for (kind, old, new) in [("card ", before.0, after.0), ("agent", before.1, after.1)] {
@@ -374,9 +379,8 @@ fn in_t3(replay: &mut Replay, board: BoardId) -> Done {
     println!("    (a dry run starts nobody, so a thread of the sample database takes the seat)");
 
     replay.t3_says(NEW_THREAD, thread("queued", ""))?;
-    let agent = CardAgent::new(THREAD, AgentStatus::Queued, replay.engine.now());
+    let agent = CardAgent::new(THREAD, AgentStatus::Idle, replay.engine.now());
     replay.seat(card, agent)?;
-    replay.go_on("the thread waits for its turn", card)?;
     replay.t3_says(RUNS, thread("running", r#","branch":"sample/gpx""#))?;
     replay.go_on("the agent works", card)?;
     replay.t3_says(ASKS, thread("waiting", r#","pendingRequestCount":1"#))?;
@@ -400,11 +404,14 @@ fn in_t3(replay: &mut Replay, board: BoardId) -> Done {
 fn in_rex(replay: &mut Replay, board: BoardId) -> Done {
     let card = replay.card(board, "Dark map tiles")?;
     println!("\n== \"Dark map tiles\", with an agent in a Rex pane ==");
+    let repo = serde_json::from_str(r#"{"repoPath":"/sample/trailhead","repoTitle":"Trailhead"}"#)?;
+    let edit = BoardCommand::Edit(board, BoardField::Rex(Some(repo)));
+    replay.engine.apply(edit)?;
     let pane: RexAgentRef = serde_json::from_str(&format!(
         r#"{{"agentID":"{REX_AGENT}","sessionID":"session:0001","windowID":"window:0001",
             "blockID":"block:0001","cli":"claude","worktreeKind":"none"}}"#
     ))?;
-    let mut agent = CardAgent::new("rex:block:0001", AgentStatus::Queued, replay.engine.now());
+    let mut agent = CardAgent::new("rex:block:0001", AgentStatus::Idle, replay.engine.now());
     agent.runtime = Some(RuntimeKind::Rex);
     agent.rex = Some(pane);
     replay.seat(card, agent)?;
@@ -422,7 +429,7 @@ fn in_rex(replay: &mut Replay, board: BoardId) -> Done {
 
 pub fn run() -> Done {
     let dir = tempfile::tempdir()?;
-    let root = DataRoot::new(dir.path().to_owned())?;
+    let root = DataRoot::new(dir.path().canonicalize()?)?;
     let mut replay = Replay::new(&root)?;
     let board = replay.board()?;
     replay.events.try_iter().for_each(drop);
