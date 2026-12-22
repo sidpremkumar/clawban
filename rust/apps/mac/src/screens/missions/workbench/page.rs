@@ -2,7 +2,6 @@
 
 use clawban_domain::mission::dag;
 use clawban_domain::mission::plan::stage_tag as stage_name;
-use clawban_domain::mission::review::MissionVerdict;
 use clawban_engine::query::MissionState;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, SEMIBOLD, TypeRole, radius};
@@ -39,10 +38,7 @@ pub fn view(
         .child(label(theme, "GOAL"))
         .child(goal.wrap().selectable(true));
     let has_plan = matches!(rail, Rail::Approve | Rail::Build);
-    let found = mission.review.as_ref().filter(|_| rail != Rail::Approve);
-    let found = found.filter(|review| {
-        mission.is_reviewed() || review.effective_verdict() == MissionVerdict::Blocked
-    });
+    let found = review::current(mission).filter(|_| rail != Rail::Approve);
     let review =
         found.map(|found| block(theme, 12.0).child(review::view(app, theme, mission, found)));
     let scoping = (!has_plan).then(|| plan_facts::scoping(app, theme, mission, layer));

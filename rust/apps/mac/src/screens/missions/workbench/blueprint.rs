@@ -2,7 +2,6 @@
 //! page.
 
 use clawban_domain::board::Board;
-use clawban_domain::mission::acceptance::{AcceptanceItem, AcceptanceStatus};
 use clawban_domain::mission::decisions::MissionDecision;
 use clawban_domain::mission::phase::MissionPhase;
 use clawban_domain::mission::plan::stage_tag;
@@ -16,8 +15,9 @@ use rune::{Cx, El, col, el, row};
 use super::super::parts::{
     Tone, bullet, code, label, pressable, small, small_glyph, tag, tinted_code,
 };
+use super::super::plan_facts::Tally;
 use super::super::state::Peek;
-use super::super::{overview, plan_facts};
+use super::super::{overview, plan_facts, review};
 use super::page;
 use super::rail::Rail;
 use crate::screens::at;
@@ -91,7 +91,7 @@ fn strip(
     if rail != Rail::Build {
         pills.extend(plan_facts::digest_chip(app, theme, mission, layer));
     }
-    pills.extend(review(theme, state.board, mission));
+    pills.extend(verdict(theme, state.board, mission));
     pills.extend(criteria(theme, state));
     pills.extend(amendments(theme, mission));
     pills.extend(waves(app, theme, mission));
@@ -242,12 +242,9 @@ fn waiting(theme: &Theme, number: u32, question: &str) -> El {
         .child(theme.styled(format!("D{number}"), style, p.amber_text))
 }
 
-fn review(theme: &Theme, board: &Board, mission: &Mission) -> Vec<El> {
-    use clawban_domain::mission::review::MissionVerdict;
+fn verdict(theme: &Theme, board: &Board, mission: &Mission) -> Vec<El> {
     let amber = Tone::amber(theme);
-    let found = mission.review.as_ref().map(|r| (r, r.effective_verdict()));
-    let counts = |verdict| mission.is_reviewed() || verdict == MissionVerdict::Blocked;
-    let Some((review, verdict)) = found.filter(|(_, verdict)| counts(*verdict)) else {
+    let Some(review) = review::current(mission) else {
         if !mission.awaits_review(board.minion.is_some()) {
             return Vec::new();
         }
@@ -261,6 +258,7 @@ fn review(theme: &Theme, board: &Board, mission: &Mission) -> Vec<El> {
     } else {
         "Review"
     };
+    let verdict = review.effective_verdict();
     let label = verdict.label();
     let help = format!("Effective review verdict: {label} — {}", review.summary);
     let mut pills = vec![
@@ -280,13 +278,13 @@ fn review(theme: &Theme, board: &Board, mission: &Mission) -> Vec<El> {
     pills
 }
 
-/// "AC 3/5 · 1 stale".
+/// How many of the criteria are met.
 fn criteria(theme: &Theme, state: &MissionState<'_>) -> Option<El> {
-    let is_stale =
-        |item: &AcceptanceItem| state.stale_criteria.contains_key(&item.id.to_uppercase());
-    let sum = Criteria::of(&state.mission.acceptance, is_stale)?;
-    let Criteria { met, stale, active } = sum;
-    let words = sum.words();
+    let sum = Tally::of(&state.mission.acceptance, &state.stale_criteria)?;
+    let words = short(sum);
+    let Tally {
+        met, stale, active, ..
+    } = sum;
     let help = if stale > 0 {
         format!(
             "{met} of {active} active acceptance criteria verified at current HEAD; {stale} stale after new PR commits"
@@ -304,39 +302,15 @@ fn criteria(theme: &Theme, state: &MissionState<'_>) -> Option<El> {
     Some(pill.help(help))
 }
 
-/// The criteria that count: replaced ones don't.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Criteria {
-    met: usize,
-    /// Met on an older commit.
-    stale: usize,
-    active: usize,
-}
-
-impl Criteria {
-    fn of(items: &[AcceptanceItem], is_stale: impl Fn(&AcceptanceItem) -> bool) -> Option<Self> {
-        if items.is_empty() {
-            return None;
-        }
-        let count = |status| items.iter().filter(|item| item.status == status).count();
-        let passing = items
-            .iter()
-            .filter(|item| item.status == AcceptanceStatus::Passing);
-        let stale = passing.filter(|item| is_stale(item)).count();
-        Some(Self {
-            met: count(AcceptanceStatus::Passing) - stale,
-            stale,
-            active: items.len() - count(AcceptanceStatus::Superseded),
-        })
-    }
-
-    fn words(self) -> String {
-        let Self { met, stale, active } = self;
-        if stale > 0 {
-            format!("AC {met}/{active} · {stale} stale")
-        } else {
-            format!("AC {met}/{active}")
-        }
+/// "AC 3/5 · 1 stale".
+fn short(sum: Tally) -> String {
+    let Tally {
+        met, stale, active, ..
+    } = sum;
+    if stale > 0 {
+        format!("AC {met}/{active} · {stale} stale")
+    } else {
+        format!("AC {met}/{active}")
     }
 }
 
@@ -455,20 +429,18 @@ mod tests {
 
     #[test]
     fn criteria_met_on_an_older_commit_are_counted_apart() {
-        use AcceptanceStatus::{Failing, Passing, Superseded};
-        let item = |id: &str, status| AcceptanceItem {
-            status,
-            ..AcceptanceItem::new(id, "text", "S1", "a test")
+        let sum = Tally {
+            met: 2,
+            stale: 0,
+            active: 3,
+            replaced: 1,
         };
-        let items = [
-            item("AC-1", Passing),
-            item("AC-2", Passing),
-            item("AC-3", Failing),
-            item("AC-4", Superseded),
-        ];
-        let sum = |stale: &str| Criteria::of(&items, |item| item.id == stale).map(Criteria::words);
-        assert_eq!(sum("").as_deref(), Some("AC 2/3"));
-        assert_eq!(sum("AC-2").as_deref(), Some("AC 1/3 · 1 stale"));
-        assert_eq!(Criteria::of(&[], |_| true), None);
+        assert_eq!(short(sum), "AC 2/3");
+        let older = Tally {
+            met: 1,
+            stale: 1,
+            ..sum
+        };
+        assert_eq!(short(older), "AC 1/3 · 1 stale");
     }
 }

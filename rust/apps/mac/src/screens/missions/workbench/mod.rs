@@ -77,7 +77,10 @@ pub fn is_on_show(app: &AppState, mission: MissionId) -> bool {
         return false;
     };
     let panel = subject::panel(app, board);
-    panel.mission == Some(mission) && !panel.crew_open && panel.agent_card.is_none()
+    let has_agent = app
+        .view()
+        .is_some_and(|view| view.agent_chat_card(board, &panel).is_some());
+    panel.mission == Some(mission) && !panel.crew_open && !has_agent
 }
 
 pub fn view(

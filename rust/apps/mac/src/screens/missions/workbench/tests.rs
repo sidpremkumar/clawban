@@ -1,10 +1,12 @@
 //! The workbench in the whole app, on the demo's boards. `MissionWorkbenchTests.swift` has its maths in `claw`.
 
 use clawban_domain::mission::phase::MissionPhase;
+use clawban_engine::command::{CardCommand, UiCommand};
 use rune::Key;
 
 use super::rail::ASKS;
 use crate::screens::bridge::tests::{has, settle, tab_reaches_everything};
+use crate::screens::captain::subject;
 use crate::screens::missions::scenes::{self, PLANNED, PLANNING, in_yard, open};
 use crate::screens::missions::tests::{At, NONE, focused, mission, press, rig, was_withheld};
 use crate::shell::route::Route;
@@ -57,6 +59,30 @@ fn tab_reaches_every_control() {
         seen += 1;
     }
     assert_eq!(seen, 6);
+}
+
+/// The panel remembers the card whose agent's chat was open, also once that agent is gone.
+#[test]
+fn an_agent_that_is_gone_leaves_the_workbench_as_it_was() {
+    let (mut rig, (board, id)) = planning();
+    let is_bench = |rig: &Rig| rig.rt.find("blueprint").is_some();
+    assert!(is_bench(&rig));
+    let view = rig.app().view().unwrap();
+    let can_chat = |c: &&clawban_domain::card::Card| c.agent.as_ref().is_some_and(|a| a.can_chat());
+    let card = view.cards_on(board).find(can_chat).unwrap().id;
+    drop(view);
+    rig.update(|app, tx| {
+        app.apply(UiCommand::OpenAgentChat(card), tx);
+    });
+    settle(&mut rig);
+    assert!(!is_bench(&rig));
+    rig.update(|app, tx| {
+        app.apply(CardCommand::SetAgent(card, None), tx);
+    });
+    settle(&mut rig);
+    let panel = subject::panel(rig.app(), board);
+    assert_eq!((panel.agent_card, panel.mission), (Some(card), Some(id)));
+    assert!(is_bench(&rig), "the workbench doesn't come back");
 }
 
 #[test]

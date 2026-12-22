@@ -31,6 +31,13 @@ const fn lens_icon(lens: ReviewLens) -> &'static Icon {
     }
 }
 
+/// The review that counts for the plan as it is now. One of an earlier plan only does while it blocks.
+pub fn current(mission: &Mission) -> Option<&MissionReview> {
+    let review = mission.review.as_ref()?;
+    let counts = mission.is_reviewed() || review.effective_verdict() == MissionVerdict::Blocked;
+    counts.then_some(review)
+}
+
 pub fn view(app: &AppState, theme: &Theme, mission: &Mission, review: &MissionReview) -> El {
     let p = &theme.p;
     let lenses = review.ordered_lenses();
