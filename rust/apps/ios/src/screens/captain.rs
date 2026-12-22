@@ -7,7 +7,7 @@ use clawban_kit::chat::{
 use clawban_kit::theme::ThemeColor;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::status_dot;
+use clawban_kit::ui::{EmptyState, status_dot};
 use rune::{El, KeyboardDismissMode, ScrollSpec, col, el, row};
 
 use super::parts::{SIDE, TOUCH};
@@ -38,6 +38,11 @@ pub fn captain(ui: &Ui<'_>) -> El {
         let id = format!("{}-{i}", scroll_key(&nav.thread));
         message(ui, &id, each)
     });
+    let said = if messages.is_empty() {
+        empty(ui)
+    } else {
+        col().w_full().px(SIDE).py(14.0).gap(14.0).children(rows)
+    };
     let chat = col()
         .key(scroll_key(&nav.thread))
         .role("log")
@@ -47,7 +52,7 @@ pub fn captain(ui: &Ui<'_>) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::stick_bottom())
         .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
-        .child(col().w_full().px(SIDE).py(14.0).gap(14.0).children(rows));
+        .child(said);
     let placeholder = if mission.is_some() {
         "Message this mission's mate"
     } else {
@@ -60,13 +65,24 @@ pub fn captain(ui: &Ui<'_>) -> El {
         |app| &mut app.drafts.captain,
         App::send_to_captain,
     );
-    col()
-        .key("captain")
-        .child(header::header(ui))
-        .child(threads(ui))
-        .children(mission.map(|each| mission::plan(ui, each)))
-        .child(chat)
-        .child(composer)
+    let screen = col().key("captain");
+    let screen = if ui.cramped {
+        screen
+    } else {
+        screen
+            .child(header::header(ui))
+            .child(threads(ui))
+            .children(mission.map(|each| mission::plan(ui, each)))
+    };
+    screen.child(chat).child(composer)
+}
+
+/// Nobody has said anything here yet.
+fn empty(ui: &Ui<'_>) -> El {
+    EmptyState::new(&icons::SPARKLES, "No messages yet")
+        .body("Anything you send goes to this board's captain.")
+        .build(&ui.theme)
+        .h_full()
 }
 
 /// The board's captain, then a chip for each open mission. An amber dot is one that needs you.

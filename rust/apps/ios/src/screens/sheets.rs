@@ -43,7 +43,18 @@ pub fn switcher(ui: &Ui<'_>, cx: &Cx<App>, layer: &mut Vec<El>) {
                 .children(found.into_iter().map(|board| board_row(ui, board)))
         })
     });
-    let content = col().w_full().gap(16.0).child(search).children(sections);
+    let sections: Vec<_> = sections.collect();
+    let none = sections.is_empty().then(|| {
+        EmptyState::new(&icons::SEARCH, "No boards found")
+            .body("No board's name has that in it.")
+            .build(&ui.theme)
+    });
+    let content = col()
+        .w_full()
+        .gap(16.0)
+        .child(search)
+        .children(sections)
+        .children(none);
     Sheet::new("switcher", &app.switcher)
         .label("Switch board")
         .desktop_presentation(SheetDesktopPresentation::Sheet)
@@ -61,6 +72,24 @@ fn board_row(ui: &Ui<'_>, board: &Board) -> El {
     let works = (working > 0).then(|| format!("{working} working"));
     let label = [Some(board.name.clone()), waits.clone(), works.clone()];
     let label = label.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let name = ui
+        .theme
+        .strong(&*board.name, TypeRole::Body, p.text)
+        .key(format!("board-name-{}", board.id));
+    let chips = [
+        waits.map(|text| ui.chip(Chip::new(text).tint(p.amber))),
+        works.map(|text| ui.chip(Chip::new(text).tint(WORKING_TEXT))),
+    ];
+    let chips = chips.into_iter().flatten();
+    let says = if ui.large() {
+        let under =
+            (waiting + working > 0).then(|| row().w_full().flex_wrap().gap(8.0).children(chips));
+        let both = col().grow(1.0).min_w(0.0).gap(6.0);
+        vec![both.child(name.w_full().truncate()).children(under)]
+    } else {
+        let name = name.grow(1.0).min_w(0.0).truncate();
+        std::iter::once(name).chain(chips).collect()
+    };
     let face = row()
         .w_full()
         .min_h(TOUCH)
@@ -76,15 +105,7 @@ fn board_row(ui: &Ui<'_>, board: &Board) -> El {
                 .radius(radius::LG)
                 .fill(board.color.color()),
         )
-        .child(
-            ui.theme
-                .strong(&*board.name, TypeRole::Body, p.text)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        )
-        .children(waits.map(|text| ui.chip(Chip::new(text).tint(p.amber))))
-        .children(works.map(|text| ui.chip(Chip::new(text).tint(WORKING_TEXT))))
+        .children(says)
         .children(
             current.then(|| glyph(&ui.theme, &icons::CHECKMARK, TypeRole::Body, ACCENT_TEXT)),
         );

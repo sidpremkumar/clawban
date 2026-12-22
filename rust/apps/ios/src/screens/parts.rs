@@ -12,10 +12,17 @@ use crate::state::model::PullRequest;
 
 /// Beside everything on a screen.
 pub const SIDE: f32 = 16.0;
+/// From this text size on, what stands side by side goes one under the other where it wouldn't fit.
+const LARGE: f32 = 1.4;
 /// The least a finger needs.
 pub const TOUCH: f32 = 44.0;
 
 impl Ui<'_> {
+    /// The text is so large that a row of words doesn't fit across a phone.
+    pub fn large(&self) -> bool {
+        self.theme.t.zoom.get() >= LARGE
+    }
+
     /// The name of a board or a card, where it is what the screen is about.
     pub fn headline(&self, text: &str) -> El {
         let style = self.theme.t.sized(22.0, BOLD);
@@ -161,8 +168,12 @@ impl Ui<'_> {
         let mark = |icon, tint| glyph(&self.theme, icon, TypeRole::Meta, tint);
         let number = format!("#{}", pr.number);
         let lines = format!("+{} −{}", pr.additions, pr.deletions);
-        row()
-            .role("group")
+        let line = if self.large() {
+            row().w_full().flex_wrap()
+        } else {
+            row()
+        };
+        line.role("group")
             .label(format!(
                 "Pull request {}, {checks}, {} added, {} removed",
                 pr.number,
@@ -177,7 +188,11 @@ impl Ui<'_> {
             .child(mark(icon, tint))
             .child(self.small(checks, p.text_dim))
             .child(self.small("·", p.text_dim))
-            .child(self.theme.text(lines, TypeRole::Mono, p.text_dim))
+            .child(
+                self.theme
+                    .text(lines, TypeRole::Mono, p.text_dim)
+                    .key(format!("pr-lines-{}", pr.number)),
+            )
     }
 
     /// A chip in a colour, with its words in another when that one is hard to read.
