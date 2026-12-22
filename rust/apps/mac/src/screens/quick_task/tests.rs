@@ -180,12 +180,15 @@ fn the_model_and_how_hard_it_thinks_are_picked_from_menus() {
     assert_eq!(options.len(), 1);
     assert_eq!(options[0].id, "effort");
     assert_eq!(options[0].value, OptionValue::Choice("low".to_owned()));
+    let told = [("effort".to_owned(), "low".to_owned())];
+    assert_eq!(sheet(&rig).picked_options(), told, "the start is told");
 
     // Its first line goes back to the default.
     rig.click("pick-model-button");
     settle(&mut rig);
     rig.click("pick-model-0");
     assert!(sheet(&rig).picked_model().is_none());
+    assert!(sheet(&rig).picked_options().is_empty());
 }
 
 #[test]

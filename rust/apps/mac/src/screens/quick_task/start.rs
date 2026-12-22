@@ -67,6 +67,7 @@ impl AppState {
         let options = StartOptions {
             worktree: Some(new.worktree),
             model: new.picked_model(),
+            options: new.picked_options(),
             ..StartOptions::default()
         };
         let task = QuickTask {

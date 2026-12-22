@@ -166,6 +166,16 @@ impl NewSession {
             .map(|m| m.model.clone())
     }
 
+    /// What is set on that model, such as its reasoning level.
+    pub fn picked_options(&self) -> Vec<(String, String)> {
+        let is_t3 = self.runtime == RuntimeKind::T3;
+        let picked = self.model.iter().filter(|_| is_t3);
+        let options = picked.flat_map(|model| &model.options);
+        options
+            .map(|option| (option.id.clone(), option.value.cli_value().to_owned()))
+            .collect()
+    }
+
     pub fn folder(&self) -> Option<&str> {
         match self.runtime {
             RuntimeKind::T3 => self.t3.as_ref().map(|t| t.workspace_root.as_str()),
