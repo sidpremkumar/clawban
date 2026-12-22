@@ -16,6 +16,8 @@ pub enum Tool {
     Gh,
     Rex,
     Clove,
+    /// The T3 Code CLI.
+    T3,
     Claude,
     Codex,
     /// Antigravity.
@@ -46,6 +48,7 @@ impl Tool {
             Self::Gh => "gh",
             Self::Rex => "rex",
             Self::Clove => "clove",
+            Self::T3 => "t3",
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Agy => "agy",
@@ -63,6 +66,7 @@ impl Tool {
             Self::Lsof => vec!["/usr/sbin", "/usr/bin"],
             Self::Du => vec!["/usr/bin", "/bin"],
             Self::Zsh => vec!["/bin"],
+            Self::T3 => vec!["~/.t3/bin"],
             Self::Rex => [USER_INSTALLED, &[REX_IN_APP]].concat(),
             Self::Clove | Self::Claude | Self::Codex | Self::Agy => USER_INSTALLED.to_vec(),
         }
