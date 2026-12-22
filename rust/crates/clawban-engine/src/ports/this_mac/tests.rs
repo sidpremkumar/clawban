@@ -12,6 +12,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::command::SettingsCommand;
+use crate::outbound::fakes::FakeApp;
 use crate::ports::Ports;
 use crate::ports::fakes::{FakeSecrets, Fakes};
 use crate::testing::T0;
@@ -39,6 +40,7 @@ fn launch(dir: &TempDir, seed: u8) -> Launch {
         tokens: tokens.clone(),
         redactor,
         show_rex: Arc::new(|| {}),
+        shipped: Arc::new(FakeApp::default()),
         build: "1".to_owned(),
     }));
     let ports = Ports {

@@ -11,6 +11,7 @@ use clawban_domain::ids::ThreadId;
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
 use clawban_domain::time::Timestamp;
+use clawban_integrations::github::GhError;
 use clawban_integrations::github::cache::Refreshed;
 use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
@@ -85,6 +86,9 @@ pub trait Eyes: Send + Sync {
 
     /// Reads the pull requests whose time has come, or with `force` all of them.
     fn refresh_pulls(&self, urls: &[String], working: &HashSet<String>, force: bool) -> Refreshed;
+
+    /// Why nothing can be read from GitHub now: `gh` is missing or signed out, or the rate limit is used up.
+    fn github_pause(&self) -> Option<GhError>;
 
     /// What GitHub last said about a pull request. Asks nobody.
     fn pull(&self, url: &str) -> Option<PrDetails>;

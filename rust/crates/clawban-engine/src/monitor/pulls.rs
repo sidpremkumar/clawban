@@ -14,9 +14,10 @@ use clawban_integrations::github::cache::Changed;
 use clawban_integrations::github::labels::LabelError;
 
 use super::agent::Event;
-use super::{Monitor, Progress};
+use super::{Monitor, Progress, Reach};
 use crate::automation::labels::{End, Job};
 use crate::command::{BoardCommand, BoardField, CardCommand, Command};
+use crate::events::Change;
 use crate::outbound::OutboundError;
 use crate::query::View;
 
@@ -72,11 +73,23 @@ impl Monitor {
         }
         let working = being_worked_on(&self.engine.view());
         let read = self.eyes.refresh_pulls(urls, &working, force);
+        let pause = self.eyes.github_pause();
+        self.note_health(|health| {
+            health.github = pause.map_or(Reach::Answers, Reach::Silent);
+        });
         self.pulls_changed(&read.changed)
     }
 
     /// GitHub says something new about some pull requests.
     fn pulls_changed(&self, changes: &[Changed]) -> Vec<Progress> {
+        let boards: BTreeSet<_> = {
+            let view = self.engine.view();
+            let cards = changes.iter().flat_map(|c| view.cards_with_pr(&c.new.url));
+            cards.map(|card| card.board_id).collect()
+        };
+        for board in boards {
+            self.engine.announce(Change::PullsChanged(board));
+        }
         let mut progress = Vec::new();
         for change in changes {
             self.herald.pull_changed(change);

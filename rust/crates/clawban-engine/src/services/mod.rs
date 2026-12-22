@@ -154,6 +154,7 @@ impl Services {
         if let Some((desk, runner)) = self.outside.take() {
             self.engine.withdraw_services();
             drop(runner);
+            desk.errands.leave();
             desk.dispatcher.save();
         }
         if let Some(stop) = self.stop.take() {

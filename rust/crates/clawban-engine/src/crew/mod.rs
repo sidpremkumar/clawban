@@ -2,6 +2,8 @@
 
 mod brief;
 pub mod connection;
+pub mod errands;
+pub mod finished;
 pub mod prompts;
 pub mod restarts;
 mod start;

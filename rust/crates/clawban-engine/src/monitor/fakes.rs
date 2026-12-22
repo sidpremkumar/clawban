@@ -12,6 +12,7 @@ use clawban_domain::ids::{BoardId, CardId, ThreadId, TranscriptItemId};
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
 use clawban_domain::time::Span;
+use clawban_integrations::github::GhError;
 use clawban_integrations::github::cache::{Changed, Refreshed};
 use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
@@ -72,6 +73,7 @@ struct Sights {
     looks: Vec<ThreadId>,
     asked_pulls: Vec<String>,
     searches: usize,
+    github_pause: Option<GhError>,
     under_way: usize,
     most_at_once: usize,
 }
@@ -192,6 +194,11 @@ impl FakeEyes {
 
     pub(crate) fn connected(&self, on: bool) {
         self.sights().is_connected = on;
+    }
+
+    /// GitHub can't be asked, for this reason.
+    pub(crate) fn github_pauses(&self, why: Option<GhError>) {
+        self.sights().github_pause = why;
     }
 
     pub(crate) fn no_repos(&self) {
@@ -325,6 +332,10 @@ impl Eyes for FakeEyes {
             }
         }
         refreshed
+    }
+
+    fn github_pause(&self) -> Option<GhError> {
+        self.sights().github_pause.clone()
     }
 
     fn pull(&self, url: &str) -> Option<PrDetails> {

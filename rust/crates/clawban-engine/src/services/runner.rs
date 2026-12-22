@@ -17,6 +17,9 @@ const PULLS: Duration = pace(5000);
 /// Between two looks for mail that is due.
 const MAIL: Duration = pace(1000);
 
+/// Between two looks for errands: a mission's messages, and mates and agents to start.
+const ERRANDS: Duration = pace(250);
+
 /// Tests don't wait for real rounds.
 const fn pace(millis: u64) -> Duration {
     Duration::from_millis(if cfg!(test) { millis / 100 } else { millis })
@@ -99,6 +102,17 @@ impl Runner {
 
         let at = desk.clone();
         runner.spawn("clawban-outbox", MAIL, move || at.dispatcher.tick())?;
+
+        let at = desk.clone();
+        runner.spawn("clawban-errands", ERRANDS, move || {
+            at.errands.send(&at.monitor, &at.dispatcher);
+        })?;
+
+        // On a thread of their own, as a start can take a minute and nobody should wait for it to be told something.
+        let at = desk.clone();
+        runner.spawn("clawban-starts", ERRANDS, move || {
+            at.errands.start(&at.monitor)
+        })?;
 
         let at = desk.clone();
         runner.spawn("clawban-rex", ROUND, move || {

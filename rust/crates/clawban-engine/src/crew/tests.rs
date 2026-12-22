@@ -1,8 +1,13 @@
+use std::sync::Arc;
+
 use clawban_domain::agent_runtime::RuntimeError;
 use clawban_domain::board::Board;
-use clawban_domain::ids::BoardId;
+use clawban_domain::board::workspace::{ByRole, ThreadModel};
+use clawban_domain::ids::{BoardId, MissionId, StageId};
 use clawban_domain::mission::mates::MateBrief;
 use clawban_domain::mission::model::Mission;
+use clawban_domain::mission::phase::MissionPhase;
+use clawban_domain::mission::plan::MissionStage;
 
 use super::*;
 use crate::command::{BoardCommand, BoardField, CanvasCommand, SettingsCommand};
@@ -418,4 +423,138 @@ fn a_mission_handed_over_is_announced() {
         &sent[0].1,
         &["moved to its own mate", "clawban_tell_mission_mate"],
     );
+}
+
+// MateUpdatesTests
+
+#[test]
+fn each_coordinator_gets_the_model_the_board_has_for_it() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    let model = |provider: &str, model: &str| ThreadModel {
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+    };
+    let (big, small) = (model("claudeAgent", "big"), model("codex", "small"));
+    let models = ByRole {
+        captain: Some(big.clone()),
+        minion: Some(small.clone()),
+        agent: None,
+    };
+    rig.run(BoardCommand::Edit(board, BoardField::Models(Some(models))));
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    start_captain_with_minion(&rig.engine, &out, board)
+        .0
+        .unwrap();
+    assert_eq!(*hands.models.lock().unwrap(), [Some(small), Some(big)]);
+}
+
+#[test]
+fn a_board_keeps_the_minion_it_has() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    rig.set_minion(board, "minion-1");
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    let (captain, trouble) = start_captain_with_minion(&rig.engine, &out, board);
+    captain.unwrap();
+    assert!(trouble.is_none());
+    assert_eq!(hands.take(), ["start [⚓ captain]: Trailhead"]);
+    let minion = rig.board(board).minion.unwrap();
+    assert_eq!(minion.thread.thread_id.as_str(), "minion-1");
+}
+
+#[test]
+fn a_minion_stays_when_the_captain_cant_start() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    let failing = Arc::downgrade(&hands);
+    // While the minion starts: the next one to start is the captain.
+    *hands.on_start.lock().unwrap() = Some(Box::new(move || {
+        let hands = failing.upgrade().unwrap();
+        hands.fail(RuntimeError::Failed("T3 is asleep".to_owned()));
+    }));
+    let (captain, trouble) = start_captain_with_minion(&rig.engine, &out, board);
+    assert!(captain.unwrap_err().to_string().contains("T3 is asleep"));
+    assert!(trouble.is_none());
+    let board = rig.board(board);
+    assert!(board.minion.is_some() && board.captain.is_none());
+}
+
+// MissionMateTests
+
+#[test]
+fn a_mission_mate_is_told_of_its_own_mission_and_no_other() {
+    for is_rex in [false, true] {
+        let rig = Rig::new();
+        let board = rig.project("Trailhead");
+        if is_rex {
+            rig.use_rex(board);
+        }
+        let mission = rig.propose(board, "Offline mode");
+        let other = rig.propose(board, "Faster trail search");
+        let prompt = prompt(&rig, board, Seat::MissionMate(mission));
+        has(
+            &prompt,
+            &[
+                "Offline mode",
+                &format!("clawban://mission/{mission}"),
+                "clawban_post_to_board",
+                "clawban_mission_ask",
+                "never message",
+            ],
+        );
+        for others in ["Faster trail search".to_owned(), other.to_string()] {
+            assert!(!prompt.contains(&others), "{others}");
+        }
+        assert_eq!(prompt.contains("Rex terminal panes"), is_rex);
+    }
+}
+
+#[test]
+fn a_mate_that_takes_over_is_told_where_the_mission_stands() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    let id = rig.propose(board, "Offline mode");
+    rig.put(|work| {
+        let missions = work.missions.get_mut(&board).unwrap().edit();
+        let mission = missions.iter_mut().find(|m| m.id == id).unwrap();
+        mission.phase = MissionPhase::Build;
+        mission.plan = Some("Cache first, then the banner".to_owned());
+        mission.canvas_id = Some("canvas-9".into());
+        let stage =
+            |byte, title: &str| MissionStage::new(StageId::from_bytes([byte; 16]), title, "b");
+        mission.stages = vec![stage(1, "Cache"), stage(2, "Banner")];
+    });
+    let view = rig.view();
+    let place = Place::find(&view, board, Seat::MissionMate(id)).unwrap();
+    let handoff = place.prompt(&rig.engine, &view, MateBrief::Handoff);
+    has(
+        &handoff,
+        &[
+            "taking this mission over",
+            "Phase: Build",
+            "Cache first, then the banner",
+            "S1 Cache",
+            "S2 Banner",
+            "canvas-9",
+        ],
+    );
+    let planning = place.prompt(&rig.engine, &view, MateBrief::Planning);
+    assert!(!planning.contains("taking this mission over"));
+}
+
+#[test]
+fn a_mission_that_is_gone_gets_no_mate() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    let gone = MissionId::from_bytes([1; 16]);
+    let started = start_mission_mate(&rig.engine, &out, board, gone, MateBrief::Planning);
+    assert!(started.is_err());
+    assert!(hands.take().is_empty());
 }

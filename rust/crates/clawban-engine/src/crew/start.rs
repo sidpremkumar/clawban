@@ -6,11 +6,12 @@ use clawban_domain::coordinator::{
     Captain, CoordinatorThread, CrewMember, CrewMessage, Minion, MissionMate,
 };
 use clawban_domain::ids::{BoardId, MessageId, MissionId};
+use clawban_domain::mission::MissionEvent;
 use clawban_domain::mission::mates::MateBrief;
 
 use super::prompts::minion_split_note;
 use super::{CrewError, Place, part_of};
-use crate::command::{Command, CommandError, CoordinatorCommand, Seat};
+use crate::command::{Command, CommandError, CoordinatorCommand, MissionCommand, Seat};
 use crate::engine::Engine;
 use crate::outbound::{Answer, Outbound, StartCoordinator};
 
@@ -91,24 +92,59 @@ fn start(engine: &Engine, out: &Outbound, board: BoardId, seat: Seat, brief: Mat
     let old = current(engine, board, seat);
     let answer = launch(engine, out, (board, seat), brief, None)?;
     if let Answer::Done(thread) = &answer {
-        let thread = thread.clone();
-        engine.apply(match seat {
-            Seat::Captain => {
-                CoordinatorCommand::SetCaptain(board, Some(Box::new(Captain { thread })))
-            }
-            Seat::Minion => CoordinatorCommand::SetMinion(board, Some(Box::new(Minion { thread }))),
-            Seat::MissionMate(mission) => CoordinatorCommand::SetMissionMate {
-                board,
-                mission,
-                mate: Some(Box::new(MissionMate {
-                    thread,
-                    settled: false,
-                })),
-            },
-        })?;
+        let seated = engine.apply(take_seat(board, seat, brief, thread, old.is_some()));
+        let has_seat =
+            current(engine, board, seat).is_some_and(|c| c.thread_id == thread.thread_id);
+        if !has_seat {
+            // The board or the mission went away, or somebody was quicker: nobody would ever hear of this session.
+            let _ = out.retire(thread);
+            seated?;
+            return Err(gone(seat).into());
+        }
         leave_pane(out, old.as_ref());
     }
     Ok(answer)
+}
+
+fn take_seat(
+    board: BoardId,
+    seat: Seat,
+    brief: MateBrief,
+    thread: &CoordinatorThread,
+    replaces: bool,
+) -> Command {
+    let thread = thread.clone();
+    let mission = match seat {
+        Seat::Captain => {
+            let captain = Some(Box::new(Captain { thread }));
+            return CoordinatorCommand::SetCaptain(board, captain).into();
+        }
+        Seat::Minion => {
+            let minion = Some(Box::new(Minion { thread }));
+            return CoordinatorCommand::SetMinion(board, minion).into();
+        }
+        Seat::MissionMate(mission) => mission,
+    };
+    let mate = MissionMate {
+        thread,
+        settled: false,
+    };
+    if replaces {
+        return CoordinatorCommand::SetMissionMate {
+            board,
+            mission,
+            mate: Some(Box::new(mate)),
+        }
+        .into();
+    }
+    // The mission says who has to hear of its first mate.
+    MissionCommand::Step {
+        board,
+        mission,
+        event: Box::new(MissionEvent::MateStarted { mate, brief }),
+        seen: Box::default(),
+    }
+    .into()
 }
 
 /// Starts a new captain for the board, in place of the one it has.
