@@ -281,6 +281,7 @@ fn failed(shown: &Shown<'_>, agent: &CardAgent, is_gone: bool) -> El {
     });
     let detach = Button::secondary("Detach pane")
         .key(key("detach", id))
+        .disabled(shown.app.is_letting_go(id))
         .on_press(move |app: &mut AppState, tx: &mut Tx| app.detach_agent(id, tx));
     block.child(
         row()
@@ -406,7 +407,7 @@ fn settle_error(shown: &Shown<'_>, agent: &CardAgent) -> Option<El> {
     let (theme, id) = (shown.theme, shown.detail.card.id);
     let agents = shown.app.agents()?;
     let (_, why) = agents.settle_error.as_ref().filter(|(of, _)| *of == id)?;
-    let is_busy = agents.settling == Some(id);
+    let is_busy = shown.app.is_letting_go(id);
     let says = theme
         .styled(
             why,

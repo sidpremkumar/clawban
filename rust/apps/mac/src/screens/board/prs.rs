@@ -78,7 +78,7 @@ pub fn view(app: &AppState, theme: &Theme, filter: PrFilter, picked: usize) -> O
     let (mut body, mut rows, mut urls) = (Vec::new(), Vec::new(), Vec::new());
     for (nth, group) in groups.iter().enumerate() {
         if let Some(card) = view.card(group.card) {
-            body.push(header(theme, card, nth == 0));
+            body.push(header(app, theme, card, nth == 0));
         }
         for item in &group.items {
             let key = format!("pr-{}", item.pr.url);
@@ -149,7 +149,7 @@ fn pick_filter(app: &mut AppState, to: PrFilter, _: &mut Tx) {
     }
 }
 
-fn header(theme: &Theme, card: &Card, is_first: bool) -> El {
+fn header(app: &AppState, theme: &Theme, card: &Card, is_first: bool) -> El {
     let p = &theme.p;
     let id = card.id;
     let name = ring(theme, row())
@@ -196,7 +196,7 @@ fn header(theme: &Theme, card: &Card, is_first: bool) -> El {
         Button::secondary(label)
             .key(format!("prs-settle-{id}"))
             .help(help)
-            .disabled(!is_settled && is_busy)
+            .disabled((!is_settled && is_busy) || app.is_letting_go(id))
             .on_press(move |app: &mut AppState, tx| {
                 app.settle_agent(id, !is_settled, Worktree::Keep, tx);
             })

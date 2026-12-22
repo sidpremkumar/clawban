@@ -193,6 +193,10 @@ fn running_the_checks_again_resets_them_and_asks_once() {
     assert!(w.m.checks.iter().all(|c| c.findings.is_empty()));
     assert_eq!(w.m.check_requested_at, None);
     has(
+        &w.refused(MissionEvent::ChecksRerun),
+        &["asked for already"],
+    );
+    has(
         &checking::rerun(&w.m, Minion),
         &["earlier results are cleared"],
     );

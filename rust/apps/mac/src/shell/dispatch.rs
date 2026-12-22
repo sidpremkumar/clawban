@@ -314,13 +314,13 @@ impl AppState {
     }
 
     /// Does something that may take a while off the UI thread, and gives the app what came of it. Without a running app,
-    /// as in tests, it is done here.
+    /// as in tests, it is done here. `false` when it couldn't be started, and `done` never hears.
     pub fn in_background<T: Send + 'static>(
         &mut self,
         work: impl FnOnce() -> T + Send + 'static,
         done: impl FnOnce(&mut Self, T, &mut Tx) + Send + 'static,
         tx: &mut Tx,
-    ) {
+    ) -> bool {
         match self.handle.clone() {
             Some(handle) => {
                 let started = (self.background)(Box::new(move || {
@@ -329,10 +329,12 @@ impl AppState {
                 }));
                 if let Err(why) = started {
                     self.warn(format!("Can't start a thread: {why}"), tx);
+                    return false;
                 }
             }
             None => done(self, work(), tx),
         }
+        true
     }
 
     /// [`Self::apply`] for a change that [touches files](clawban_engine::command::Command::touches_files).

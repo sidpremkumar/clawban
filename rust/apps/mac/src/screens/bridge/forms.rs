@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::mission_facts::stage_tag;
-use clawban_domain::bridge::{Item, ItemId};
+use clawban_domain::bridge::{Item, ItemId, ItemKind};
 use clawban_domain::ids::{MissionId, QuestionId};
 use clawban_domain::inbox::{InboxItem, InboxKind};
 use clawban_domain::mission::decisions::MissionQuestion;
@@ -28,6 +28,7 @@ use crate::screens::canvases::state::Place;
 use crate::screens::captain::subject;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -113,6 +114,10 @@ fn reply_field(
     let blank = rune::TextEdit::default();
     let typed = app.answer_to(&id).map_or(&blank, |answer| &answer.typed);
     let is_blank = typed.text.trim().is_empty();
+    let is_sending = match &item.kind {
+        ItemKind::Inbox(inbox) => is_sending(app, item, inbox),
+        _ => false,
+    };
     let (edits, sends, presses) = (id.clone(), item.clone(), item.clone());
     let field = Field::new(label, typed)
         .placeholder(placeholder)
@@ -123,7 +128,7 @@ fn reply_field(
         .build(theme);
     let send = Button::primary("Send")
         .key(format!("send-{}", item_key(&id)))
-        .disabled(is_blank)
+        .disabled(is_blank || is_sending)
         .on_press(move |app: &mut AppState, tx| app.send_typed(&presses, tx));
     row()
         .w_full()
@@ -539,13 +544,20 @@ pub fn inbox(
         } else {
             button
         };
-        acts(button, item, inbox, Reply::Answer(option.label.clone())).build(theme)
+        acts(
+            app,
+            button,
+            item,
+            inbox,
+            Reply::Answer(option.label.clone()),
+        )
+        .build(theme)
     });
     let options =
         (!inbox.options.is_empty()).then(|| row().w_full().flex_wrap().gap(6.0).children(options));
     let act = |label: &str, key: &str, reply| {
         let button = Button::secondary(label).key(format!("{key}-{}", item_key(&id)));
-        acts(button, item, inbox, reply).build(theme)
+        acts(app, button, item, inbox, reply).build(theme)
     };
     let chat = card
         .filter(|card| card.agent.as_ref().is_some_and(|a| a.can_chat()))
@@ -582,7 +594,13 @@ pub fn inbox(
         )
 }
 
-fn acts(button: Button, item: &Item, inbox: &InboxItem, reply: Reply) -> Button {
+/// Whether what the user did with it is on its way to the minion or the captain.
+fn is_sending(app: &AppState, item: &Item, inbox: &InboxItem) -> bool {
+    app.is_sending(&Sending::Inbox(item.board_id, inbox.id.clone()))
+}
+
+fn acts(app: &AppState, button: Button, item: &Item, inbox: &InboxItem, reply: Reply) -> Button {
+    let button = button.disabled(is_sending(app, item, inbox));
     let (board, inbox) = (item.board_id, inbox.clone());
     button.on_press(move |app: &mut AppState, tx| app.reply_to(board, &inbox, reply.clone(), tx))
 }

@@ -23,6 +23,7 @@ use rune::Tx;
 use super::detail;
 use super::forms;
 use crate::shell::command::Command;
+use crate::shell::sending::Sending;
 use crate::shell::state::{AppState, Phase};
 
 /// Between the services' stop and the app's end, or when they never started.
@@ -55,14 +56,15 @@ impl AppState {
     }
 
     /// Sends or starts something outside Clawban: `act` does it off the UI thread, past the engine's gate, and `done` hears
-    /// what came of it. A dry run and a failure are told to the user, the first with `would_have` in their words.
+    /// what came of it. A dry run and a failure are told to the user, the first with `would_have` in their words. `false`
+    /// when it couldn't be started. What must not go twice goes with [`Self::act_once`].
     pub fn act_outside<T: Send + 'static, E: Display>(
         &mut self,
         would_have: impl Into<String>,
         act: impl FnOnce(&Desk) -> Result<Answer<T>, E> + Send + 'static,
         done: impl FnOnce(&mut Self, Sent<T>, &mut Tx) + Send + 'static,
         tx: &mut Tx,
-    ) {
+    ) -> bool {
         let would_have = would_have.into();
         let done = move |app: &mut Self, outcome: Sent<T>, tx: &mut Tx| {
             match &outcome {
@@ -72,7 +74,7 @@ impl AppState {
             }
             done(app, outcome, tx);
         };
-        self.reach_outside(act, done, tx);
+        self.reach_outside(act, done, tx)
     }
 
     /// [`Self::act_outside`] for a screen with its own place for a dry run and a failure: `done` tells the user.
@@ -81,7 +83,7 @@ impl AppState {
         act: impl FnOnce(&Desk) -> Result<Answer<T>, E> + Send + 'static,
         done: impl FnOnce(&mut Self, Sent<T>, &mut Tx) + Send + 'static,
         tx: &mut Tx,
-    ) {
+    ) -> bool {
         let Some(desk) = self.engine().and_then(Engine::services) else {
             // The demo has no outside to act on. Anywhere else the services were stopped.
             let outcome = if self.place.is_demo() {
@@ -90,23 +92,24 @@ impl AppState {
                 Sent::Failed(NOT_RUNNING.to_owned())
             };
             done(self, outcome, tx);
-            return;
+            return true;
         };
         let work = move || match act(&desk) {
             Ok(Answer::Done(made)) => Sent::Done(made),
             Ok(Answer::DryRun) => Sent::DryRun,
             Err(why) => Sent::Failed(why.to_string()),
         };
-        self.in_background(work, done, tx);
+        self.in_background(work, done, tx)
     }
 
     pub fn say_withheld(&mut self, would_have: impl Into<String>, tx: &mut Tx) {
         self.show_toast(DryRunNotice::new(would_have).toast(), tx);
     }
 
-    /// Sends a coordinator a message of the user's.
+    /// Sends a coordinator a message of the user's, once while `what` is on its way.
     pub fn tell_coordinator(
         &mut self,
+        what: Sending,
         to: &CoordinatorThread,
         message: String,
         would_have: String,
@@ -126,7 +129,7 @@ impl AppState {
                 done(app, tx);
             }
         };
-        self.act_outside(would_have, send, sent, tx);
+        self.act_once(what, would_have, send, sent, tx);
     }
 
     /// Puts the keyboard on the first thing to fill in or press in the picked item.
@@ -213,6 +216,10 @@ impl AppState {
         let Some(on) = view.as_ref().and_then(|view| view.board(board)) else {
             return;
         };
+        let what = Sending::Inbox(board, item.id.clone());
+        if self.is_sending(&what) {
+            return;
+        }
         let about = item.display_summary();
         let minion = on.minion.as_ref().map(|minion| &minion.thread);
         let (hears, says, would_have) = match &reply {
@@ -255,7 +262,7 @@ impl AppState {
         match hears {
             Some(minion) => {
                 let message = messages::answer(item, &says, by);
-                self.tell_coordinator(minion, message, would_have, settle, tx);
+                self.tell_coordinator(what, minion, message, would_have, settle, tx);
             }
             None => settle(self, tx),
         }
@@ -297,7 +304,8 @@ impl AppState {
                 app.focus_queue(tx);
             }
         };
-        self.act_outside(would_have, send, sent, tx);
+        let what = Sending::Inbox(board, item.id.clone());
+        self.act_once(what, would_have, send, sent, tx);
     }
 
     /// Hides "Your Turn" for a card until its agent runs again.
