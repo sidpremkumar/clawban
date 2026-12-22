@@ -1,6 +1,6 @@
 //! The user's Linear projects that have no board yet, which the sidebar offers to give a captain.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use clawban_domain::board::workspace::{RexWorkspace, T3Workspace};
@@ -61,6 +61,18 @@ impl Suggestions {
             linear,
             state: Mutex::new(State::NotConnected),
             known: Mutex::default(),
+        }
+    }
+
+    /// Suggests these, and asks nobody: for a demo.
+    pub fn sample(engine: Engine, projects: Vec<MyProject>) -> Self {
+        let known = Known {
+            projects,
+            error: None,
+        };
+        Self {
+            known: Mutex::new(known),
+            ..Self::new(engine, Arc::new(|| None))
         }
     }
 
@@ -178,8 +190,6 @@ impl Suggestions {
 #[cfg(test)]
 mod tests {
     //! SuggestedMatesTests.swift
-
-    use std::sync::Arc;
 
     use clawban_domain::time::Span;
     use clawban_integrations::linear::LinearError;

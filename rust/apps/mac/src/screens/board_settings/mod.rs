@@ -15,6 +15,7 @@ mod worktrees;
 
 use clawban_domain::board::{Board, LinearLink};
 use clawban_domain::ids::BoardId;
+use clawban_engine::sync::suggest::Prefill;
 use clawban_integrations::linear::model::{Project, Team};
 use clawban_kit::theme::Theme;
 use clawban_kit::ui::{Button, SheetChrome, icons};
@@ -139,6 +140,10 @@ impl Settings {
         self.of.is_some() && asked > self.opened_at
     }
 
+    fn prefill(&self) -> Option<&Prefill> {
+        prefill_of(self.of.as_ref()?)
+    }
+
     fn can_save(&self) -> bool {
         self.draft.can_save(self.linear.is_connected())
     }
@@ -161,26 +166,37 @@ fn state(app: &mut AppState) -> &mut Settings {
 fn board_of(app: &AppState, about: &About) -> Option<BoardId> {
     match about {
         About::Board(board) => Some(*board),
-        About::NewBoard => None,
+        About::NewBoard | About::NewBoardFor(_) => None,
         _ => app.selected,
     }
 }
 
-/// Filled in from the board, with nothing looked up yet.
+/// What a new board starts with, when it was suggested.
+const fn prefill_of(about: &About) -> Option<&Prefill> {
+    match about {
+        About::NewBoardFor(prefill) => Some(prefill),
+        _ => None,
+    }
+}
+
+/// Filled in from the board or for a suggested project, with nothing looked up yet.
 fn fresh(app: &AppState, of: Option<About>, asked: u64) -> Settings {
     let settings = app.settings();
     let today = Outside::of(app).today();
     let view = app.view();
     let board = of.as_ref().and_then(|about| board_of(app, about));
     let board = view.as_ref().and_then(|view| view.board(board?));
+    let prefill = of.as_ref().and_then(prefill_of);
+    let draft = match (board, prefill) {
+        (Some(board), _) => Draft::of(board, &settings, today),
+        (None, Some(prefill)) => Draft::filled(prefill, &settings, today),
+        (None, None) => Draft::new(&settings, today),
+    };
     Settings {
         of,
         asked,
         opened_at: asked,
-        draft: match board {
-            Some(board) => Draft::of(board, &settings, today),
-            None => Draft::new(&settings, today),
-        },
+        draft,
         // The first thing that takes the focus may be a menu, but a new board needs a name first.
         starts_at: "board-name",
         saving: false,
@@ -255,6 +271,9 @@ fn look_around(app: &mut AppState, tx: &mut Tx) {
                 return;
             }
             let state = state(app);
+            if state.prefill().is_some() {
+                state.draft.agents.keep_to(&workspaces.projects);
+            }
             state.workspaces = Some(workspaces);
             state.linear.connected = Some(connected);
             labels::load(app, false, tx);

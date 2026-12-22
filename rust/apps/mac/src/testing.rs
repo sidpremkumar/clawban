@@ -71,7 +71,10 @@ pub fn app_at(place: Place, phase: Phase) -> AppState {
     let outside = Outside {
         has_handler: |_| true,
     };
-    AppState::new(place, phase, build, outside)
+    let mut app = AppState::new(place, phase, build, outside);
+    // Only the scene about them shows them, so the other pictures have the sidebar to themselves.
+    app.sidebar.sample_projects.clear();
+    app
 }
 
 const SIZE: (f32, f32) = (1280.0, 800.0);

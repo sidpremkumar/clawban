@@ -10,6 +10,7 @@ use clawban_store::workspace::file::LoadError;
 use super::route::{About, Area, Over, Route, Sheet};
 use super::state::{AppState, Phase};
 use crate::screens::Scene;
+use crate::screens::settings::fixtures;
 use crate::startup::StartupError;
 
 macro_rules! scenes {
@@ -22,6 +23,9 @@ macro_rules! scenes {
                 app.phase = Phase::Importing;
             }),
             ("store-error", store_error),
+            ("sidebar/suggested", |app| {
+                app.sidebar.sample_projects = fixtures::my_projects();
+            }),
             $(($name, |app| app.show_route(Route::$route))),+
         ];
     };

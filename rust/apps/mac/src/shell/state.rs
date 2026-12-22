@@ -35,7 +35,7 @@ use super::sidebar::SidebarState;
 use crate::identity::{Identity, IdentityError};
 use crate::platform::menu;
 use crate::screens::canvases::render::note_palette;
-use crate::screens::settings::followed;
+use crate::screens::settings::{fixtures, followed};
 use crate::screens::{self, ScreenStates};
 use crate::services::Running;
 use crate::startup::{self, Session, StartupError};
@@ -118,6 +118,10 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(place: startup::Place, phase: Phase, build: Build, outside: Outside) -> Self {
+        let mut sidebar = SidebarState::default();
+        if place.is_demo() {
+            sidebar.sample_projects = fixtures::my_projects();
+        }
         let mut state = Self {
             phase: Phase::Importing,
             place,
@@ -129,7 +133,7 @@ impl AppState {
             over: Over::default(),
             sheet: None,
             sidebar_shown: true,
-            sidebar: SidebarState::default(),
+            sidebar,
             quick_add: QuickAdd::default(),
             dialog: None,
             section_name: TextEdit::new(""),
