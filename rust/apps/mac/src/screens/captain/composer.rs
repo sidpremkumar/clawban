@@ -167,7 +167,7 @@ fn actions(subject: &Subject) -> ComposerActions<AppState> {
     .on_stop(on(|app, subject, tx| app.stop_turn(subject, tx)))
     .on_attach(on(|app, subject, tx| app.pick_files(subject.thread(), tx)))
     .on_drop_files(move |app: &mut AppState, files, tx| {
-        app.attach_files(&drops, files.to_vec(), tx);
+        app.attach_to_chat(&drops, files.to_vec(), tx);
     })
     .on_paste(move |app: &mut AppState, content, tx| app.paste_files(&pastes, content, tx))
     .on_key(move |app: &mut AppState, key, tx| app.composer_key(&keys, key, tx))

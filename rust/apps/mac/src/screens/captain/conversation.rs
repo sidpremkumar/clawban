@@ -89,7 +89,7 @@ pub fn view(
         .items_center()
         .on_drop_files(move |app: &mut AppState, files, tx| {
             app.chats_mut().chat(&thread).dropping = false;
-            app.attach_files(&thread, files.to_vec(), tx);
+            app.attach_to_chat(&thread, files.to_vec(), tx);
         })
         .on_drop_hover(move |app: &mut AppState, over, _| {
             app.chats_mut().chat(&hovers).dropping = over;

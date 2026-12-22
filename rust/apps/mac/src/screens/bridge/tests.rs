@@ -19,14 +19,14 @@ use crate::shell::state::{AppState, Phase};
 use crate::startup::Place;
 use crate::testing::{Rig, app_at};
 
-const NONE: Mods = Mods {
+pub const NONE: Mods = Mods {
     shift: false,
     cmd: false,
     alt: false,
     ctrl: false,
     logo: false,
 };
-const CMD: Mods = Mods { cmd: true, ..NONE };
+pub const CMD: Mods = Mods { cmd: true, ..NONE };
 
 /// Tabs through the window, and checks that everything with a role to press gets the focus and has a name.
 pub fn tab_reaches_everything(rig: &mut Rig) -> Vec<String> {
@@ -97,7 +97,7 @@ fn pick(rig: &mut Rig, is_it: fn(&ItemKind) -> bool) -> Item {
     item
 }
 
-fn focus(rig: &Rig) -> String {
+pub fn focus(rig: &Rig) -> String {
     let elements = rig.rt.elements();
     let focused = elements.iter().find(|e| e.focused);
     focused.and_then(|e| e.key.clone()).unwrap_or_default()
@@ -111,7 +111,7 @@ fn is_inbox(kind: &ItemKind) -> bool {
     matches!(kind, ItemKind::Inbox(_))
 }
 
-fn type_text(rig: &mut Rig, text: &str) {
+pub fn type_text(rig: &mut Rig, text: &str) {
     rig.key(Key::Text(text.into()), NONE);
 }
 

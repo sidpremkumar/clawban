@@ -195,7 +195,7 @@ fn a_picture_and_files_are_attached_and_words_are_not() {
     rig.update(|app, tx| {
         took.push(app.paste_files(&thread, &picture, tx));
         let files: Vec<PathBuf> = vec![video, folder.path().to_owned()];
-        app.attach_files(&thread, files, tx);
+        app.attach_to_chat(&thread, files, tx);
         let words = rune::ClipboardContent::new("just words");
         took.push(app.paste_files(&thread, &words, tx));
     });

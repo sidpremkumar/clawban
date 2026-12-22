@@ -539,7 +539,7 @@ impl AppState {
     }
 
     /// Adds files to the message being written.
-    pub fn attach_files(&mut self, thread: &ThreadId, files: Vec<PathBuf>, tx: &mut Tx) {
+    pub fn attach_to_chat(&mut self, thread: &ThreadId, files: Vec<PathBuf>, tx: &mut Tx) {
         let folder = attachments::folder(&self.place.root);
         let copy = move || {
             let copied = files.iter().map(|file| attachments::copy(&folder, file));
@@ -572,7 +572,7 @@ impl AppState {
         tx: &mut Tx,
     ) -> bool {
         if !content.files().is_empty() {
-            self.attach_files(thread, content.files().to_vec(), tx);
+            self.attach_to_chat(thread, content.files().to_vec(), tx);
             return true;
         }
         let Some(image) = content.image() else {
@@ -596,7 +596,7 @@ impl AppState {
             ..FileDialogOptions::default()
         };
         tx.open_files(options, move |app: &mut Self, picked, tx| match picked {
-            Ok(Some(files)) => app.attach_files(&thread, files, tx),
+            Ok(Some(files)) => app.attach_to_chat(&thread, files, tx),
             Ok(None) => {}
             Err(why) => app.warn(why.to_string(), tx),
         });
