@@ -1,7 +1,6 @@
 //! Which agents take the board's cards, in which repo, and how the cards follow them.
 
 use clawban_domain::agent_runtime::RuntimeKind;
-use clawban_engine::command::SettingsCommand;
 use clawban_integrations::clove::{DOCS_URL, INSTALL_COMMAND, Layout};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
@@ -554,12 +553,7 @@ pub(super) fn add_repo(
         Err(Refused::DryRun(_)) => return,
     };
     let path = repo.path.clone();
-    let mut rex = app.settings().rex.clone();
-    rex.local_repos.retain(|known| known.path != repo.path);
-    rex.local_repos.push(repo);
-    rex.local_repos
-        .sort_by_key(|repo| repo.title.to_lowercase());
-    app.apply(SettingsCommand::Rex(Box::new(rex)), tx);
+    app.remember_repo(repo, tx);
     agents(app).repo = Some(path);
     repo_chosen(app, tx);
 }

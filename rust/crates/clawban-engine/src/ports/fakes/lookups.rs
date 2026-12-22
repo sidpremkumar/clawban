@@ -321,7 +321,13 @@ impl Lookups for FakeLookups {
         Some(LinearReader::new(linear))
     }
 
-    fn labels(&self, _: &LabelSource, _: bool) -> Result<Vec<Label>, LabelError> {
+    /// As `gh` does, it finds no repo at a path whose `~` nobody has spelled out.
+    fn labels(&self, source: &LabelSource, _: bool) -> Result<Vec<Label>, LabelError> {
+        if let LabelSource::Folder(folder) = source
+            && folder.starts_with("~")
+        {
+            return Err(LabelError::NoFolder(folder.clone()));
+        }
         Ok(self.labels.clone())
     }
 

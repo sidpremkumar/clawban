@@ -421,12 +421,7 @@ fn rex(app: &AppState, theme: &Theme, new: &NewSession, layer: &mut Vec<El>) -> 
     let choices = settings.rex.local_repos.iter().map(|repo| {
         let says = format!("{} — {}", repo.title, abbreviated(&repo.path, &home));
         let is_on = picked.is_some_and(|rex| rex.repo_path == repo.path);
-        let repo = RexWorkspace {
-            repo_title: repo.title.clone(),
-            base_branch: repo.default_branch.clone(),
-            use_clove: repo.uses_clove,
-            ..RexWorkspace::new(repo.path.clone())
-        };
+        let repo = RexWorkspace::from(repo);
         Choice::new(says, is_on, move |app: &mut AppState, tx| {
             app.pick_repo(repo.clone(), tx);
         })

@@ -80,9 +80,12 @@ impl Screen {
     }
 }
 
-pub static ALL: [Screen; 17] = [
+pub static ALL: [Screen; 20] = [
     board::SCREEN,
     card::SCREEN,
+    card::labels::SCREEN,
+    card::thread::SCREEN,
+    card::ticket::SCREEN,
     captain::SCREEN,
     inbox::SCREEN,
     missions::SCREEN,
