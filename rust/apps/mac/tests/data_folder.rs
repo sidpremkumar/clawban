@@ -1,25 +1,21 @@
 //! Which data folder the app takes, by running it.
 
-use std::process::Command;
+use clawban_integrations::process::{Invocation, ProcessRunner, SystemRunner, Tool};
 
-/// Runs the app without a window, in a home folder of its own.
+/// Runs the app without a window, in a home folder of its own. Through a shell, since the runner starts only tools it knows.
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the environment of the app itself is what is tested"
-)]
 fn an_empty_clawban_home_counts_as_none() {
     let home = tempfile::tempdir().unwrap();
     let picture = home.path().join("shell.png");
-    let output = Command::new(env!("CARGO_BIN_EXE_clawban"))
-        .args(["--snap".as_ref(), picture.as_os_str()])
+    let app = env!("CARGO_BIN_EXE_clawban");
+    let run = Invocation::new(Tool::Zsh, ["-fc", r#"exec "$0" --snap "$PICTURE""#, app])
+        .env("PICTURE", &picture)
         .env("HOME", home.path())
-        .env("CLAWBAN_HOME", "")
-        .output()
-        .unwrap();
+        .env("CLAWBAN_HOME", "");
+    let output = SystemRunner::new().run(&run).unwrap();
 
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{said}");
+    let said = output.stderr_text();
+    assert!(output.is_success(), "{said}");
     assert!(picture.exists(), "{said}");
     let dev = home
         .path()
