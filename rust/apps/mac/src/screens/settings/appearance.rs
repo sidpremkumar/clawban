@@ -155,7 +155,7 @@ fn swatches(shown: &Shown<'_>, options: &[(String, String, String)], t3: Option<
     let mode = shown.settings.appearance.mode;
     let system_dark = shown.app.is_system_dark();
     let side = shell::appearance(mode, system_dark);
-    let colors = |id: &str| shell::palette(id, t3, side, system_dark);
+    let colors = |id: &str| shell::palette(shown.app.theme_id(id), t3, side, system_dark);
     let rows = options.chunks(COLUMNS).map(|line| {
         let tiles = line
             .iter()
@@ -253,6 +253,9 @@ fn following(shown: &Shown<'_>, t3: Option<&T3Theme>) -> El {
         Some(t3) => {
             let (followed, side) = followed::followed(t3, shown.app.is_system_dark());
             format!("Following T3 Code: {} ({})", followed.name, side.label())
+        }
+        None if shown.app.theme_id(SYNC_THEME) == CLASSIC_ID => {
+            "T3 Code theme not detected — using Clawban Classic".to_owned()
         }
         None => "T3 Code theme not detected — using T3 Code's default theme".to_owned(),
     };

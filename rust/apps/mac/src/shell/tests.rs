@@ -401,24 +401,38 @@ fn the_text_grows_until_its_menu_item_is_off() {
     assert!((rig.app().ui().effective_zoom() - 1.0).abs() < 0.001);
 }
 
+/// The themes that are checked in the menu, and whether it offers light and dark.
+fn theme_menu(rig: &Rig) -> (Vec<String>, bool) {
+    let menu = entries(rig.app());
+    let theme = menu.iter().find(|e| e.title == "Theme").unwrap();
+    let Does::Open(items) = &theme.does else {
+        panic!("the themes are a submenu");
+    };
+    let mode = |e: &&Entry| matches!(&e.does, Does::Run(Command::Appearance(_)));
+    let themes = items.iter().filter(|e| !mode(e) && e.checked == Some(true));
+    let themes = themes.map(|e| e.title.clone()).collect();
+    (themes, items.iter().any(|e| mode(&e)))
+}
+
 #[test]
 fn a_theme_from_the_menu_colours_the_window() {
     let mut rig = Rig::new();
     let before = rig.app().theme().p.canvas;
     rig.run(Command::Theme("clawban-classic".to_owned()));
     assert_ne!(rig.app().theme().p.canvas, before);
-    let menu = entries(rig.app());
-    let theme = menu.iter().find(|e| e.title == "Theme").unwrap();
-    let Does::Open(items) = &theme.does else {
-        panic!("the themes are a submenu");
-    };
-    let checked: Vec<_> = items.iter().filter(|e| e.checked == Some(true)).collect();
+    // Classic is dark only.
     assert_eq!(
-        checked.len(),
-        1,
-        "Classic has no appearances to choose from"
+        theme_menu(&rig),
+        (vec!["Clawban Classic".to_owned()], false)
     );
-    assert_eq!(checked[0].title, "Clawban Classic");
+    rig.run(Command::Theme("iris".to_owned()));
+    assert!(theme_menu(&rig).1);
+    // T3 Code says which side shows.
+    rig.run(Command::Theme("sync".to_owned()));
+    assert_eq!(
+        theme_menu(&rig),
+        (vec!["Sync with T3 Code".to_owned()], false)
+    );
 }
 
 // History

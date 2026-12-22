@@ -77,6 +77,9 @@ pub trait Eyes: Send + Sync {
     /// How a coordinator's latest run stands. `None` when that can't be told.
     fn latest_run(&self, coordinator: &CoordinatorThread) -> Option<LatestRun>;
 
+    /// When Rex's hook last said something about a coordinator. `None` when it never did.
+    fn hook_spoke_at(&self, coordinator: &CoordinatorThread) -> Option<Timestamp>;
+
     /// The titles of those of `threads` T3 knows.
     fn titles(&self, threads: &[ThreadId]) -> HashMap<ThreadId, String>;
 
