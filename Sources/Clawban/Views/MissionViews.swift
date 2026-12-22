@@ -11,6 +11,8 @@ struct MissionTabs: View {
     var matesOpen = false
     var select: (UUID?) -> Void
     var openMates: () -> Void = {}
+    /// Sends to the board's captain: where Cancel mission's note goes when the mission has no mate of its own.
+    var boardSend: (String) -> Void = { _ in }
 
     var body: some View {
         let missions = board.allMissions.filter { $0.isOpen && $0.phase != .proposed }
@@ -26,6 +28,7 @@ struct MissionTabs: View {
                             chip(m.title, color: m.questions.isEmpty ? Theme.green : Theme.amber,
                                  badge: m.questions.isEmpty ? (p.total > 0 ? "\(p.done)/\(p.total)" : nil) : "asks",
                                  isSelected: selected == m.id && !matesOpen, mission: m.id) { select(m.id) }
+                            .modifier(CancelMissionContextMenu(board: board, mission: m, boardSend: boardSend))
                         }
                     }
                     .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
@@ -285,11 +288,13 @@ private struct MissionHeader: View {
                         .padding(.horizontal, 6).padding(.vertical, 1.5)
                         .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.selectionFill))
                         .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.selectionBorder, lineWidth: 1))
+                        .fixedSize()
                     Text(mission.title).dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
                         .lineLimit(1).truncationMode(.tail).layoutPriority(1)
                     if progress.total > 0 {
                         Text("\(progress.done)/\(progress.total)").dsFont(.mono)
                             .foregroundStyle(Theme.textDim)
+                            .fixedSize()
                             .help("\(progress.done) of \(progress.total) cards done")
                     }
                 }
@@ -309,7 +314,7 @@ private struct MissionHeader: View {
                 .help("The mate is waiting on a decision from you")
             }
             if let note {
-                Text(note).dsFont(.micro).foregroundStyle(Theme.textFaint).fixedSize()
+                Text(note).dsFont(.micro).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                     .help(note == "handing off…"
                           ? "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's captain has it."
                           : "This mission has no mate of its own yet, so the board's captain runs it. Opening its tab again tries in a few minutes.")
@@ -318,6 +323,8 @@ private struct MissionHeader: View {
             if folded { foldedAction(cards: cards).fixedSize() }
             planButton.fixedSize()
             ShowOnBoardToggle(board: board, mission: mission, inFullView: inFullView, compact: true)
+            // `send` already goes to the mission's own mate, else to the board's captain.
+            MissionActionsMenu(board: board, mission: mission, boardSend: send)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -462,6 +469,154 @@ struct MissionLinearRow: View {
                 .foregroundStyle(mission.linearNote == nil ? Theme.textFaint : Theme.amberText)
                 .lineLimit(2)
         }
+    }
+}
+
+/// Cancels `missionID` (`AppStore.cancelMission`) and tells its mate, or the board's captain when it has none
+/// (`boardSend`), what happened. Returns false when the mission wasn't open any more.
+@MainActor
+@discardableResult
+func cancelMission(_ missionID: UUID, board: Board, deleteUnstarted: Bool, store: AppStore,
+                   boardSend: @escaping (String) -> Void) -> Bool {
+    guard let before = store.board(board.id)?.allMissions.first(where: { $0.id == missionID }),
+          let live = store.board(board.id) else { return false }
+    let preview = Missions.cancelPreview(before, cards: store.cards(in: board.id), board: live)
+    guard store.cancelMission(missionID, boardID: board.id, deleteUnstartedCards: deleteUnstarted) != nil else { return false }
+    let message = Missions.cancelledMessage(before, deletedCards: deleteUnstarted ? preview.unstartedIDs.count : 0,
+                                            keptCards: preview.runningTitles)
+    let boardID = board.id
+    Task {
+        await MissionMates.send(message, missionID: missionID, boardID: boardID, store: store, fallback: { boardSend($0) })
+    }
+    // Its tab is gone: the chat that showed it goes back to the Board tab. (The board filter is already dropped.)
+    withAnimation(Theme.snappy) {
+        store.updateMatePanel(for: boardID) { if $0.missionID == missionID { $0.select(missionID: nil) } }
+    }
+    return true
+}
+
+/// The mission's "…" menu, for every open phase past Proposed (which has Not now): in the docked panel's mission
+/// header and in the Shipping Yard's workbench header. Holds Cancel mission… and its confirmation.
+struct MissionActionsMenu: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    /// Sends to the board's captain, for a mission without a mate of its own.
+    var boardSend: (String) -> Void
+    @State private var confirmCancel = false
+
+    var body: some View {
+        Menu {
+            Button("Cancel mission…", role: .destructive) { confirmCancel = true }
+        } label: {
+            Image(systemName: "ellipsis")
+                .dsFont(.meta, weight: .bold)
+                .foregroundStyle(Theme.textDim)
+                .frame(width: 24, height: 22)
+                .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More: cancel mission…")
+        .accessibilityLabel("Mission actions")
+        .modifier(CancelMissionConfirmation(board: board, mission: mission, isPresented: $confirmCancel, boardSend: boardSend))
+    }
+}
+
+/// Cancel mission… in the context menu of a mission's tab (docked panel) or row (Shipping Yard).
+struct CancelMissionContextMenu: ViewModifier {
+    var board: Board
+    var mission: Mission
+    var boardSend: (String) -> Void
+    @State private var confirmCancel = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu { Button("Cancel mission…", role: .destructive) { confirmCancel = true } }
+            .modifier(CancelMissionConfirmation(board: board, mission: mission, isPresented: $confirmCancel, boardSend: boardSend))
+    }
+}
+
+/// Presents `CancelMissionSheet` and cancels on confirm.
+private struct CancelMissionConfirmation: ViewModifier {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    @Binding var isPresented: Bool
+    var boardSend: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            CancelMissionSheet(board: board, mission: mission) { deleteUnstarted in
+                cancelMission(mission.id, board: board, deleteUnstarted: deleteUnstarted, store: store, boardSend: boardSend)
+            }
+        }
+    }
+}
+
+/// The confirmation for Cancel mission…: what cancelling does, the agents and PRs it leaves alone, and whether to
+/// delete the cards nothing was started on (on by default).
+struct CancelMissionSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var board: Board
+    var mission: Mission
+    var confirm: (_ deleteUnstarted: Bool) -> Void
+    @State private var deleteUnstarted = true
+
+    var body: some View {
+        let preview = Missions.cancelPreview(mission, cards: store.cards(in: board.id), board: board)
+        let unstarted = preview.unstartedIDs.count
+        SheetChrome(
+            title: "Cancel \"\(mission.title)\"?",
+            cancelTitle: "Keep mission",
+            cancelShortcut: .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: "Cancel mission",
+            primaryTint: Theme.red,
+            onPrimary: {
+                confirm(unstarted > 0 && deleteUnstarted)
+                dismiss()
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("The mission closes and its tab goes away. Its cards stay on the board, no longer part of a mission, "
+                     + "and its mate is told to stop.")
+                    .dsFont(.body).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if preview.runningAgents > 0 || preview.openPRs > 0 {
+                    Label(leftAlone(preview), systemImage: "exclamationmark.triangle.fill")
+                        .dsFont(.meta).foregroundStyle(Theme.amberText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if unstarted > 0 {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle("Delete \(unstarted) unstarted card\(unstarted == 1 ? "" : "s")", isOn: $deleteUnstarted)
+                            .toggleStyle(.checkbox)
+                            .dsFont(.body)
+                        Text("Cards no agent has worked on. Cards with an agent, a branch or a PR, hands-off cards and "
+                             + "Done cards are never deleted."
+                             + (preview.unstartedLinear > 0 ? " Deleting archives their Linear issues." : ""))
+                            .dsFont(.meta).foregroundStyle(Theme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 20)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: 440)
+    }
+
+    private func leftAlone(_ p: Missions.CancelPreview) -> String {
+        var parts: [String] = []
+        if p.runningAgents > 0 { parts.append("\(p.runningAgents) agent\(p.runningAgents == 1 ? " is" : "s are") running") }
+        if p.openPRs > 0 { parts.append("\(p.openPRs) PR\(p.openPRs == 1 ? " is" : "s are") open") }
+        let them = p.runningAgents + p.openPRs == 1 ? "it" : "them"
+        let verb = p.runningAgents == 0 ? "close" : p.openPRs == 0 ? "stop" : "stop or close"
+        return parts.joined(separator: " and ") + " on its cards. Cancelling leaves \(them) alone; \(verb) \(them) yourself."
     }
 }
 

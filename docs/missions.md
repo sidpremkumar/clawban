@@ -200,6 +200,37 @@ A mission's mate is settled 10 minutes after the mission finishes or is
 cancelled, so a last question can still be answered. Completing a board settles
 the mates of its open missions too, and reopening the board brings them back.
 
+### Cancelling a mission
+
+A proposed mission is turned down with **Not now** on its proposal card. Once
+planning has started (Plan, Approve, Build or Checks), **Cancel mission…** is in
+the context menu of the mission's tab (docked panel) or row (Shipping Yard), and
+in the "…" menu at the end of its header (the docked panel's mission header and
+the Shipping Yard workbench's). It asks first, in a small sheet:
+
+- What cancelling does: the mission closes and its tab goes away, its cards stay
+  on the board without a mission, and its mate is told to stop.
+- How many agents are still running and how many PRs are open on its cards.
+  Cancelling leaves them alone: nothing is stopped, closed or merged.
+- **Delete N unstarted cards**, on by default, shown only when there are some.
+  A card is unstarted when no agent was ever attached to it (so no branch or
+  worktree), it has no PR, it isn't hands-off and it isn't in Done
+  (`Missions.isUnstarted`). Every other card stays. Deleting a card synced with
+  Linear archives its issue, as Delete does.
+
+Confirming sets the mission to Cancelled, drops its open questions, rejects any
+pending amendment and takes every card out of it, frozen stage cards too:
+cancelling is the user's act, so the rule that a mate can't detach a frozen
+stage card without an amendment doesn't apply. The mission's mate (or the
+board's captain, for a mission without one) gets `Missions.cancelledMessage`,
+which names the kept cards whose agent is still running so it can tell you.
+The board filter is cleared and, if the chat showed the mission, the Board tab
+is selected. A mission mirrored to a Linear milestone stops pulling: issues in
+its milestone no longer join it, while the push still takes the released cards
+out of the milestone. Cancelling is only
+in the app: no MCP tool cancels a mission, and a cancelled mission can't be
+reopened.
+
 ### What a click opens
 
 Clicking a mission, in the sidebar or as a tab, opens the captain on that
@@ -269,6 +300,10 @@ captain saves where the last mission stands and reads the next one's canvas.
   Start planning and is settled 10 minutes after the mission ends. The board's
   captain is the overview; the captain and mates talk through the board's message board. Missions
   from older builds are handed to their own mate on first tab open.
+- **Cancelling releases the cards** (decided 22 Dec 2026): the user is asked
+  each time, with "Delete unstarted cards" on by default. Cards with an agent,
+  a branch or a PR, hands-off cards and Done cards are never deleted; they stay
+  on the board without a mission. Agents and PRs are left alone.
 - **Ask first by default**: pause after each stage. Merging and anything outward-facing is always the
   user's call, whatever the autonomy setting is.
 
@@ -488,7 +523,6 @@ run in parallel), and a token and time budget per card.
 - Should a card be able to belong to two missions? This doc says no.
 - When a Linear milestone gains an issue, does the card join the mission on its
   own, or does the captain ask?
-- What happens to a mission's cards when the mission is cancelled?
 - Should the Shipping Yard be the default when you open a board that has missions,
   or should the board stay the default?
 - Where should the mission live for teammates: a Linear project (Joi), a

@@ -1879,6 +1879,62 @@ enum Missions {
         "[Clawban] The user said not now to mission \"\(m.title)\". Drop it; don't propose it again unless they ask."
     }
 
+    /// The user pressed Cancel mission… on an open mission past Proposed. Running agents and open PRs were left alone;
+    /// `keptCards` names the kept cards whose agent is still running, so the mate can tell the user.
+    static func cancelledMessage(_ m: Mission, deletedCards: Int, keptCards: [String]) -> String {
+        var s = "[Clawban] The user cancelled mission \"\(m.title)\" (it was in \(m.shownPhase.label)). Stop work on it: "
+            + "start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no "
+            + "longer part of any mission."
+        if deletedCards > 0 {
+            s += " \(deletedCards) unstarted card\(deletedCards == 1 ? " was" : "s were") deleted."
+        }
+        if !keptCards.isEmpty {
+            s += " These cards still have a running agent, which Clawban did not stop: "
+                + keptCards.map { "\"\($0)\"" }.joined(separator: ", ")
+                + ". Tell the user, and leave stopping them to them."
+        }
+        return s + " Confirm to the user in one line that the mission is cancelled."
+    }
+
+    /// A mission card that cancelling the mission may delete: nothing was ever started on it. No agent was ever
+    /// attached (no agent thread now or before, so no branch or worktree), it has no PR, the user hasn't taken it
+    /// hands-off, and it isn't in a Done column. Everything else stays on the board when a mission is cancelled.
+    static func isUnstarted(_ card: Card, board: Board) -> Bool {
+        guard card.agent == nil, (card.pastThreadIDs ?? []).isEmpty, (card.labelledPRs ?? []).isEmpty,
+              !card.isHandsOff, !card.pendingArchive else { return false }
+        return board.columns.first(where: { $0.id == card.columnID })?.role != .done
+    }
+
+    /// What cancelling `m` would touch, for the confirmation: its cards, the ones it may delete, and the agents and
+    /// PRs it leaves alone.
+    struct CancelPreview: Equatable {
+        var cardIDs: [UUID] = []
+        var unstartedIDs: [UUID] = []
+        /// Titles of the mission's cards whose agent is still working (also in the background) or needs input.
+        var runningTitles: [String] = []
+        var openPRs = 0
+        /// Unstarted cards synced with Linear: deleting them archives their issues there.
+        var unstartedLinear = 0
+
+        var runningAgents: Int { runningTitles.count }
+    }
+
+    static func cancelPreview(_ m: Mission, cards: [Card], board: Board) -> CancelPreview {
+        var p = CancelPreview()
+        for c in cards where c.missionID == m.id && !c.pendingArchive {
+            p.cardIDs.append(c.id)
+            if isUnstarted(c, board: board) {
+                p.unstartedIDs.append(c.id)
+                if c.linear != nil && !c.isLocalOnly { p.unstartedLinear += 1 }
+            }
+            if let a = c.agent {
+                if !a.isSettled && (a.isWorking || a.needsInput) { p.runningTitles.append(c.title) }
+                p.openPRs += a.pullRequests.filter { PRLogic.state($0, nil).isLive }.count
+            }
+        }
+        return p
+    }
+
     static func answerMessage(_ m: Mission, _ d: MissionDecision) -> String {
         "[Clawban] Decision \(d.tag) on mission \"\(m.title)\" (the user's words): \(d.question) -> \(d.answer)"
     }
@@ -2473,6 +2529,43 @@ extension AppStore {
             if finished { list[i].phase = .done }
             list[i].updatedAt = .now
             out = (list[i], finished)
+        }
+        return out
+    }
+
+    /// The user pressed Cancel mission… (any open phase; Proposed has "Not now"). The mission is Cancelled, its
+    /// questions are dropped and pending amendments rejected, so nothing waits on the user. Every card leaves it,
+    /// frozen stage cards too: this is the user's own act, so the MCP rule against detaching a frozen stage card
+    /// doesn't apply. With `deleteUnstartedCards`, the cards `Missions.isUnstarted` allows are deleted; the rest stay
+    /// on the board. Agents and PRs are left alone. Returns nil when the mission isn't open.
+    @discardableResult
+    func cancelMission(_ missionID: UUID, boardID: UUID, deleteUnstartedCards: Bool) -> Mission? {
+        guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }), m.isOpen else { return nil }
+        let preview = Missions.cancelPreview(m, cards: cards(in: boardID), board: b)
+        var out: Mission?
+        batch {
+            updateMissions(boardID: boardID) { list in
+                guard let i = list.firstIndex(where: { $0.id == missionID }), list[i].isOpen else { return }
+                list[i].phase = .cancelled
+                list[i].questions = []
+                if var amendments = list[i].amendments {
+                    for k in amendments.indices where amendments[k].status == .pending { amendments[k].status = .rejected }
+                    list[i].amendments = amendments
+                }
+                for k in list[i].stages.indices { list[i].stages[k].cardID = nil }
+                list[i].updatedAt = .now
+                out = list[i]
+            }
+            guard out != nil else { return }
+            let deleting = deleteUnstartedCards ? Set(preview.unstartedIDs) : []
+            for id in preview.cardIDs {
+                // Detached first, so a Linear card's tombstone (kept until its issue is archived) is mission-free too.
+                if var c = card(id) {
+                    c.missionID = nil
+                    updateCard(c)
+                }
+                if deleting.contains(id) { deleteCard(id) }
+            }
         }
         return out
     }

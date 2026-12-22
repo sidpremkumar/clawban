@@ -487,9 +487,11 @@ final class LinearSync {
                                             uniquingKeysWith: { a, _ in a })
             let fallback = board.columns.first(where: { !$0.hidden })?.id ?? board.columns.first?.id
             var seen = Set<String>()
-            // Milestones mirrored by this board's synced missions: an issue in one belongs to that mission.
+            // Milestones mirrored by this board's synced missions: an issue in one belongs to that mission. A cancelled
+            // mission released its cards, so its milestone's issues are never pulled back onto it.
             let missionForMilestone = Dictionary(
-                board.allMissions.compactMap { m in Self.syncedMilestone(m, projectID: board.linear?.projectID).map { ($0, m.id) } },
+                board.allMissions.filter { $0.phase != .cancelled }
+                    .compactMap { m in Self.syncedMilestone(m, projectID: board.linear?.projectID).map { ($0, m.id) } },
                 uniquingKeysWith: { a, _ in a })
             let syncedMissionIDs = Set(missionForMilestone.values)
             // Where each issue's card is + current minimum sortOrder per column on this board, computed once in O(C).
