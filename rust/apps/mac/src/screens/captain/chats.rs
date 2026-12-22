@@ -156,6 +156,12 @@ impl Chats {
         self.on_show(thread).is_some()
     }
 
+    #[cfg(test)]
+    pub fn read_by(&mut self, thread: &ThreadId, follower: Follower) {
+        let mut open = self.open.iter_mut();
+        open.find(|(on, _)| on.thread() == thread).unwrap().1 = Some(follower);
+    }
+
     fn on_show(&self, thread: &ThreadId) -> Option<&(Subject, Option<Follower>)> {
         self.open.iter().find(|(on, _)| on.thread() == thread)
     }
@@ -274,7 +280,7 @@ impl AppState {
         self.open_chat_of(subject.clone(), tx);
     }
 
-    fn follow(&mut self, key: Key, tx: &mut Tx) {
+    pub(super) fn follow(&mut self, key: Key, tx: &mut Tx) {
         let Some(handle) = self.handle.clone() else {
             return;
         };

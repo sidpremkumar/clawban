@@ -20,6 +20,7 @@ use super::rules;
 use super::state::Shown;
 use super::words;
 use crate::screens::bridge::act::Sent;
+use crate::screens::captain::starts::Opening;
 use crate::screens::captain::subject::{Subject, Who};
 use crate::shell::state::AppState;
 
@@ -91,11 +92,7 @@ fn started_thread(started: &Started, now: Timestamp) -> CoordinatorThread {
 
 /// How a chat whose thread is lost starts again. A pull request's hears about it once more, with the message that couldn't
 /// be sent; a buddy hears who it is.
-pub fn reopen(
-    app: &AppState,
-    lost: &Subject,
-    message: String,
-) -> Result<Box<dyn FnOnce(&Desk) -> Result<Answer<()>, String> + Send>, String> {
+pub fn reopen(app: &AppState, lost: &Subject, message: String) -> Result<Opening, String> {
     let shown = app.review_board().filter(|shown| shown.board == lost.board);
     let shown = shown.ok_or("Open its board first.")?;
     let on_show = app.review_pull(&shown);
