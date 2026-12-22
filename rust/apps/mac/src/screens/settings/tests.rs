@@ -530,6 +530,7 @@ fn a_theme_picked_in_t3_recolours_clawban_while_it_follows() {
     desk.theme.look();
     assert_eq!(rig.app().theme().p, Palette::CLASSIC, "no T3 Code");
     assert_eq!(views::color_scheme(rig.app()), ColorScheme::Dark);
+    assert!(!rig.app().has_both_appearances(SYNC_THEME));
 
     let mut pick = |id: &str| {
         let json = format!(r#"{{"defaultTheme":"{id}"}}"#);

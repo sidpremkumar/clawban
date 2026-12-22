@@ -500,6 +500,7 @@ impl AppState {
 
     /// Whether a theme has colours for light and dark. Classic is dark only.
     pub fn has_both_appearances(&self, id: &str) -> bool {
+        let id = self.theme_id(id);
         let theme = definition(id, self.t3_theme().as_deref());
         id != CLASSIC_ID && theme.supports(Appearance::Light) && theme.supports(Appearance::Dark)
     }
