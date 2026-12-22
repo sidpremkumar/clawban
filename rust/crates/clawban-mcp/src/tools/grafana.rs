@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::lookup::given;
 use super::outside::Nothing;
 use super::refusal::Refusal;
-use super::{Answer, Ask, Tool, ToolError, reason};
+use super::{Answer, Ask, Tool, ToolError};
 
 /// How many rows of an answer are shown.
 const ROWS: usize = 5;
@@ -66,7 +66,7 @@ impl Tool for ListDatasources {
         if said.is_empty() {
             "No datasources.".clone_into(&mut said);
         }
-        Ok(Answer::Plain(said, Sources { datasources }))
+        Ok(Answer::Fenced(said, Sources { datasources }))
     }
 }
 
@@ -107,13 +107,13 @@ impl Tool for RunQuery {
         let total_rows = rows(&result);
         let said = format!(
             "{total_rows} row(s); columns: {}.",
-            result.columns().join(", ")
+            ask.quote(&result.columns().join(", "))
         );
         match &mut result {
             QueryResult::TimeSeries { rows, .. } => rows.truncate(ROWS),
             QueryResult::Table { rows, .. } => rows.truncate(ROWS),
         }
-        Ok(Answer::Plain(said, FirstRows { result, total_rows }))
+        Ok(Answer::Fenced(said, FirstRows { result, total_rows }))
     }
 }
 
@@ -135,7 +135,7 @@ impl Ask<'_> {
                             .to_owned(),
                     ];
                 }
-                Err(why) => warnings.push(format!("Query \"{name}\" failed: {}.", reason(&why))),
+                Err(why) => warnings.push(format!("Query \"{name}\" failed: {}.", self.why(&why))),
             }
         }
         warnings

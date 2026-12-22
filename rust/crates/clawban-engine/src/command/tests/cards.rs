@@ -304,9 +304,11 @@ fn a_card_is_linked_to_an_issue_that_no_other_card_has() {
     };
     // Onto a Linear board in one go; nothing is pushed.
     let idea = rig.add(personal, Todo, "Idea");
+    rig.set_agent(idea, agent("t-1", AgentStatus::Running));
     let linked = rig.run(link(idea, 1, Some(eng)));
     assert_eq!(linked.errands, []);
     let card = rig.card(idea);
+    assert_eq!(card.agent.as_ref().unwrap().thread_id.as_str(), "t-1");
     assert_eq!((card.board_id, card.title.as_str()), (eng, "From Linear"));
     assert_eq!((rig.role(idea), card.dirty), (InProgress, false));
     let other = rig.add_local(eng, Todo, "Other");
@@ -315,6 +317,12 @@ fn a_card_is_linked_to_an_issue_that_no_other_card_has() {
         refused,
         "ENG-1 is already on this board (card \"From Linear\")."
     );
+    // A move that is refused leaves the card where and as it was.
+    let stays = rig.add(personal, Todo, "Stays");
+    let before = rig.card(stays);
+    let refused = rig.refuse(link(stays, 1, Some(eng))).to_string();
+    assert!(refused.contains("already on \"Eng\""), "{refused}");
+    assert_eq!(rig.card(stays), before);
     let away = rig.linear("Away", "t", None);
     let far = rig.add_local(away, Todo, "Far");
     let refused = rig.refuse(link(far, 1, None)).to_string();

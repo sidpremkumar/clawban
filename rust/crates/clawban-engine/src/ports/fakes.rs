@@ -21,7 +21,7 @@ use super::{
 
 pub use crate::outbound::fakes::FakeHands;
 pub use linear::SampleLinear;
-pub use lookups::{FakeGrafana, FakeLookups};
+pub use lookups::{FakeGrafana, FakeLookups, Meanwhile};
 pub use outside::Quiet;
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {

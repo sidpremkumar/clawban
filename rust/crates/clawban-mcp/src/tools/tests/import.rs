@@ -66,7 +66,7 @@ fn an_issue_becomes_a_card_once() {
     ] {
         let answer = import(args);
         assert!(
-            answer.is_error && answer.text.starts_with(why),
+            answer.is_error && below(&answer.text).starts_with(why),
             "{}",
             answer.text
         );
@@ -184,7 +184,7 @@ fn a_rex_pane_becomes_a_card_when_rex_is_on() {
     ] {
         let answer = import(args);
         assert!(
-            answer.is_error && answer.text.starts_with(why),
+            answer.is_error && below(&answer.text).starts_with(why),
             "{}",
             answer.text
         );

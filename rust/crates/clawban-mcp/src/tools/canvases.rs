@@ -84,6 +84,21 @@ impl Ask<'_> {
         }
     }
 
+    /// Asks the caller to tidy up, once there are too many canvases. What each is for is fenced in it.
+    fn nudge(
+        &self,
+        board: &Board,
+        missions: &[MissionFacts],
+        just_published: Option<&CanvasId>,
+    ) -> Option<String> {
+        let mut board = board.clone();
+        for canvas in &mut board.canvases {
+            canvas.summary = canvas.summary.take().map(|about| self.quote(&about));
+        }
+        let now = self.engine.now();
+        tidy::nudge(board.with(missions), self.tidies(), just_published, now)
+    }
+
     fn missions_of(&self, board: &Board) -> Vec<MissionFacts> {
         self.engine.view().facts(board, Seen::at(self.engine.now()))
     }
@@ -221,8 +236,7 @@ fn publish(page: Page<'_>, ask: &Ask<'_>) -> Result<String, ToolError> {
         let view = ask.engine.view();
         let board = view.board(board.id).ok_or(CommandError::BoardGone)?;
         let missions = ask.missions_of(board);
-        let on = board.with(&missions);
-        let nudge = tidy::nudge(on, ask.tidies(), Some(id), ask.engine.now());
+        let nudge = ask.nudge(board, &missions, Some(id));
         said += &nudge
             .map(|nudge| format!("\n\n{nudge}"))
             .unwrap_or_default();
@@ -317,7 +331,8 @@ impl Tool for GetCanvas {
         let page = ask.engine.files().canvas_page(&canvas.id);
         let page =
             page.map_err(|why| Refusal::PageUnread(canvas.title.clone(), why.to_string()))?;
-        let about = canvas.summary.as_ref().map(|about| format!(" {about}."));
+        let about = canvas.summary.as_ref();
+        let about = about.map(|about| format!(" {}.", ask.quote(about)));
         let mut said = format!(
             "Canvas \"{}\" (id {}, version {}).{}",
             canvas.title,
@@ -328,6 +343,7 @@ impl Tool for GetCanvas {
         if canvas.favorite {
             said += " A favorite (main canvas).";
         }
+        let page = ask.fence.block(&page);
         Ok(Answer::Said(format!("{said} Its HTML:\n\n{page}")))
     }
 }
@@ -370,9 +386,6 @@ impl Tool for ListCanvases {
                 let is_over = if mission.is_open() { "" } else { " (finished)" };
                 line += &format!(" · mission \"{}\"{is_over}", mission.title);
             }
-            if let Some(about) = &canvas.summary {
-                line += &format!(": {about}");
-            }
             lines.push(line);
             canvases.push(CanvasInfo {
                 mission: mission.map(|mission| mission.title.clone()),
@@ -384,7 +397,7 @@ impl Tool for ListCanvases {
         } else {
             lines.join("\n")
         };
-        let tidy = tidy::nudge(on, ask.tidies(), None, now);
+        let tidy = ask.nudge(board, &missions, None);
         if let Some(tidy) = &tidy {
             said += &format!("\n\n{tidy}");
         }
@@ -394,7 +407,7 @@ impl Tool for ListCanvases {
             canvases,
             tidy,
         };
-        Ok(Answer::Plain(said, listing))
+        Ok(Answer::Fenced(said, listing))
     }
 }
 
@@ -480,7 +493,7 @@ impl Tool for DeleteCanvas {
             kept,
             remaining,
         };
-        Ok(Answer::Plain(said, deleted))
+        Ok(Answer::Fenced(said, deleted))
     }
 }
 
@@ -511,7 +524,7 @@ fn links(ask: &Ask<'_>, board: &Board, said: String) -> Result<Answer<Links>, To
         canvases: board.linked_canvases.iter().map(info).collect(),
         how_to_use: HOW_TO,
     };
-    Ok(Answer::Plain(said, links))
+    Ok(Answer::Fenced(said, links))
 }
 
 pub(super) struct LinkedCanvases;
