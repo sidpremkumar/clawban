@@ -9,6 +9,7 @@ use std::sync::Arc;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::PrDetails;
+use clawban_engine::automation::guard;
 use clawban_engine::command::CardCommand;
 use clawban_engine::monitor::acts::{ActError, Worktree};
 use clawban_engine::monitor::start::{StartError, StartOptions};
@@ -37,6 +38,10 @@ pub struct Agents {
     pressed: Vec<CardId>,
     /// Why settling a card's agent failed.
     pub settle_error: Option<(CardId, String)>,
+    /// The card whose agent is being settled.
+    pub settling: Option<CardId>,
+    /// The card whose agent and pull requests are being read.
+    pub reading: Option<CardId>,
     /// What triage was last told the user looks at.
     pub on_show: OnShow,
 }
@@ -118,12 +123,14 @@ impl AppState {
         agents.starting.extend(new);
     }
 
-    /// What the user looks at: nothing while another app is in front.
+    /// What the user looks at: nothing while another app is in front. The Shipping Yard shows the board's captain at
+    /// work, but no card.
     pub fn on_show(&self) -> OnShow {
-        let is_board = self.is_in_front && self.main_route() == Some(Route::Board);
+        let route = self.main_route().filter(|_| self.is_in_front);
+        let shows_board = matches!(route, Some(Route::Board | Route::Yard));
         OnShow {
-            board: self.selected.filter(|_| is_board),
-            card: self.card.filter(|_| is_board),
+            board: self.selected.filter(|_| shows_board),
+            card: self.card.filter(|_| route == Some(Route::Board)),
         }
     }
 
@@ -199,8 +206,12 @@ impl AppState {
         };
         if let Some(agents) = self.agents_mut() {
             agents.settle_error = None;
+            agents.settling = Some(id);
         }
         let done = move |app: &mut Self, came: Came<ActError>, tx: &mut Tx| {
+            if let Some(agents) = app.agents_mut() {
+                agents.settling = None;
+            }
             let act = Act::Settle {
                 thread: agent.thread_id,
                 settled,
@@ -231,7 +242,6 @@ impl AppState {
     }
 
     /// Takes the agent off the card. Its thread or pane goes on.
-    #[allow(dead_code, reason = "the card panel's")]
     pub fn detach_agent(&mut self, id: CardId, tx: &mut Tx) {
         let Some(agent) = self.agent_of(id) else {
             return;
@@ -250,6 +260,32 @@ impl AppState {
             done,
             tx,
         );
+    }
+
+    /// Reads a card's agent and its pull requests again.
+    pub fn refresh_agent(&mut self, id: CardId, tx: &mut Tx) {
+        let Some(desk) = self.desk() else { return };
+        if let Some(agents) = self.agents_mut() {
+            agents.reading = Some(id);
+        }
+        let done = move |app: &mut Self, (), tx: &mut Tx| {
+            if let Some(agents) = app.agents_mut() {
+                agents.reading = agents.reading.filter(|each| *each != id);
+            }
+            app.board_changed(tx);
+        };
+        let read = move || {
+            desk.monitor.refresh(id);
+        };
+        self.in_background(read, done, tx);
+    }
+
+    /// Lets the captain steer a stuck agent again.
+    pub fn reset_loop(&mut self, id: CardId, tx: &mut Tx) {
+        if let Some(engine) = self.engine() {
+            guard::reset_card(engine, id, "Reset from Card Detail");
+        }
+        self.board_changed(tx);
     }
 
     /// Looks at the board's agents and pull requests again, unless that was just done.

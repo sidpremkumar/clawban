@@ -1,6 +1,7 @@
 //! The board's menus: a card's, a column's, and the board's own. Each entry runs one command.
 
 use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::board::workspace::RexWorkspace;
 use clawban_domain::board::{Board, card_refs};
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::session::Workspace;
@@ -13,6 +14,7 @@ use clawban_engine::command::{
 };
 use clawban_engine::monitor::acts::Worktree;
 use clawban_engine::monitor::start::StartOptions;
+use clawban_engine::ports::Openable;
 use clawban_store::settings::ui_state::PanelTab;
 use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
 
@@ -36,6 +38,13 @@ pub enum Pick {
     Run(Command),
     DismissTurn(bool),
     Settle(bool),
+    SettleAndRemove,
+    ResetLoop,
+    Detach,
+    Refresh,
+    Reveal(String),
+    /// The repo the card's agent works in.
+    Repo(Box<RexWorkspace>),
     Start,
     CreateTicket,
     OpenPr(String),
@@ -69,11 +78,11 @@ impl Menu {
         PopupItem::new((self.picks.len() - 1).to_string(), title)
     }
 
-    fn add(&mut self, title: impl Into<String>, pick: Pick) {
+    pub fn add(&mut self, title: impl Into<String>, pick: Pick) {
         self.add_with(title, pick, |item| item);
     }
 
-    fn add_with(
+    pub fn add_with(
         &mut self,
         title: impl Into<String>,
         pick: Pick,
@@ -83,7 +92,7 @@ impl Menu {
         self.menu = std::mem::take(&mut self.menu).item(item);
     }
 
-    fn separator(&mut self) {
+    pub fn separator(&mut self) {
         self.menu = std::mem::take(&mut self.menu).separator();
     }
 
@@ -95,7 +104,7 @@ impl Menu {
         self.menu = std::mem::take(&mut self.menu).submenu(title, inner);
     }
 
-    fn open(self, about: Option<CardId>, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
+    pub fn open(self, about: Option<CardId>, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
         let picks = self.picks;
         tx.popup_menu(
             self.menu,
@@ -498,8 +507,14 @@ impl AppState {
         self.sync_board(Some(tx));
     }
 
+    fn is_in(&self, card: CardId, column: ColumnId) -> bool {
+        self.view()
+            .is_some_and(|view| view.card(card).is_some_and(|c| c.column_id == column))
+    }
+
     fn pick_for_card(&mut self, card: CardId, pick: Pick, tx: &mut Tx) {
         let command = match pick {
+            Pick::MoveTo(column) if self.is_in(card, column) => return,
             Pick::MoveTo(column) => CardCommand::Move {
                 card,
                 to: MoveTo::Column(column),
@@ -514,6 +529,14 @@ impl AppState {
             Pick::DismissTurn(on) => CardCommand::DismissTurn(card, on),
             Pick::CreateTicket => CardCommand::CreateTicket(card),
             Pick::Delete => CardCommand::Delete(card),
+            Pick::Repo(repo) => CardCommand::Edit(card, vec![CardField::Rex(Some(*repo))]),
+            Pick::SettleAndRemove => {
+                let remove = Worktree::Remove { keep_forks: false };
+                return self.settle_agent(card, true, remove, tx);
+            }
+            Pick::ResetLoop => return self.reset_loop(card, tx),
+            Pick::Detach => return self.detach_agent(card, tx),
+            Pick::Refresh => return self.refresh_agent(card, tx),
             Pick::Settle(on) => return self.settle_agent(card, on, Worktree::Keep, tx),
             Pick::Start => return self.start_agent(card, StartOptions::default(), tx),
             Pick::Show => {
@@ -533,6 +556,7 @@ impl AppState {
             Pick::OpenPr(url) => self.open_pull_request_by_settings(&url, tx),
             Pick::Copy(text) => tx.copy(text),
             Pick::OpenUrl(url) => self.open_link_outside(url, tx),
+            Pick::Reveal(path) => self.open_on_mac(&Openable::Reveal(path.into()), tx),
             Pick::Color(column) => self.pick_color(column),
             Pick::Shift(column, index) => self.shift_column(column, index, tx),
             Pick::Collapse(column, on) => {

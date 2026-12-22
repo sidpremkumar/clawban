@@ -11,6 +11,7 @@ use crate::shell::state::AppState;
 /// How many more pull requests each "Show more" adds.
 pub const WINDOW: usize = 40;
 
+#[derive(Default)]
 pub struct CardPanel {
     /// The card the rest is about.
     of: Option<CardId>,
@@ -25,8 +26,6 @@ pub struct CardPanel {
     pub due: Option<DatePickerState>,
     pub pulls: Pulls,
     pub start: Start,
-    /// The agent's pane is being settled.
-    pub settling: bool,
 }
 
 /// How the list of pull requests is looked at.
@@ -56,23 +55,6 @@ pub struct Start {
     pub extra: TextEdit,
     /// `None` leaves it to the board.
     pub worktree: Option<bool>,
-}
-
-impl Default for CardPanel {
-    fn default() -> Self {
-        Self {
-            of: None,
-            title: None,
-            notes: None,
-            notes_open: false,
-            reply_open: false,
-            request_open: false,
-            due: None,
-            pulls: Pulls::default(),
-            start: Start::default(),
-            settling: false,
-        }
-    }
 }
 
 /// A text of the card that can be edited in the panel.

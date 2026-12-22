@@ -7,6 +7,7 @@ use clawban_engine::command::{
     BoardCommand, By, CardCommand, CardDraft, CardField, ColumnField, MoveTo, PanelEdit, UiCommand,
 };
 use clawban_engine::monitor::start::StartOptions;
+use clawban_engine::ports::Openable;
 use clawban_integrations::linear::urls;
 use clawban_kit::board::{BoardEvent, CardMove, CardPress, ColumnPress, NextPress};
 use clawban_kit::theme::ThemeColor;
@@ -279,11 +280,12 @@ impl AppState {
     }
 
     pub fn open_link_outside(&mut self, url: String, tx: &mut Tx) {
-        use clawban_engine::ports::Openable;
+        self.open_on_mac(&Openable::Url(url), tx);
+    }
 
-        let opened = self
-            .engine()
-            .map(|engine| engine.ports().opener.open(&Openable::Url(url)));
+    /// Opens or reveals something with macOS.
+    pub fn open_on_mac(&mut self, what: &Openable, tx: &mut Tx) {
+        let opened = self.engine().map(|engine| engine.ports().opener.open(what));
         if let Some(Err(why)) = opened {
             self.warn(why.to_string(), tx);
         }

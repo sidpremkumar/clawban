@@ -1,28 +1,28 @@
 //! The board: columns of cards side by side, what waits for the user above them, and what opens over them.
 
-mod agents;
+pub mod agents;
 mod banners;
 mod canvas;
-mod columns;
+pub mod columns;
 #[cfg(test)]
 mod desk_tests;
 mod events;
-mod face;
+pub mod face;
 #[cfg(test)]
 mod goldens;
 mod header_drag;
 mod hold;
 mod listing;
-mod menus;
+pub mod menus;
 mod next;
-mod prs;
+pub mod prs;
 mod refs;
-mod scenes;
+pub mod scenes;
 mod state;
 #[cfg(test)]
 mod tests;
 mod tools;
-mod words;
+pub mod words;
 
 use clawban_domain::board::column::Column;
 use clawban_domain::color::HexColor;

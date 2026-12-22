@@ -1,14 +1,171 @@
-//! The card panel. A stub: S18 builds it, in this folder.
+//! The card panel: a card's title and facts, its agent and what can be done about it, its pull requests and notes.
 
-use rune::{Cx, El};
+mod agent;
+mod cta;
+mod due;
+#[cfg(test)]
+mod goldens;
+mod header;
+mod menu;
+mod meta;
+mod notes;
+mod parts;
+mod pulls;
+mod scenes;
+mod start;
+mod state;
+#[cfg(test)]
+mod tests;
 
+use clawban_engine::query::CardDetail;
+use clawban_kit::theme::Theme;
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, el};
+
+use self::cta::{PrimaryCta, primary, shows_request};
 use super::Screen;
-use super::stub::stub;
+use super::board::words::Now;
+use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
-pub const SCREEN: Screen = Screen::new(Route::Card, ("card", "The card panel"), view);
+pub const SCREEN: Screen = Screen {
+    scenes: scenes::ALL,
+    ..Screen::new(Route::Card, ("card", "The card panel"), view)
+};
+
+/// What every section of the panel is drawn from.
+struct Shown<'a> {
+    app: &'a AppState,
+    theme: &'a Theme,
+    detail: &'a CardDetail<'a>,
+    now: Now,
+    cta: PrimaryCta,
+    /// The agent finished and the next step is the user's.
+    is_turn: bool,
+    /// The agent finished and the captain hears of it first.
+    is_with_captain: bool,
+}
 
 fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
-    stub(app, Route::Card, "S18")
+    let theme = app.theme();
+    let panel = col().key("card-screen").w_full().h_full();
+    let (Some(data), Some(id)) = (app.view(), app.card) else {
+        return panel;
+    };
+    let Some(detail) = data.card_detail(id, app.seen_here()) else {
+        return panel;
+    };
+    let (card, now) = (detail.card, Now::of(app));
+    let facts = data.facts(detail.board, app.seen_here());
+    let on = detail.board.with(&facts);
+    let shown = Shown {
+        app,
+        theme: &theme,
+        detail: &detail,
+        now,
+        cta: primary(card, detail.board),
+        is_turn: on.awaits_user(card, now.at),
+        is_with_captain: on.is_with_coordinator(card, now.at),
+    };
+    let mut layer = Vec::new();
+    let agent = match &card.agent {
+        Some(agent) => agent::view(&shown, agent),
+        None => start::view(&shown),
+    };
+    let sections = col()
+        .w_full()
+        .shrink_by(0.0)
+        .gap(10.0)
+        .padding(12.0)
+        .child(header::view(app, &theme, &detail, shown.is_turn))
+        .children(agent)
+        .child(meta::view(&shown, &mut layer))
+        .children(pulls::view(&shown))
+        .child(notes::view(&shown));
+    let resets = resets_loop(&shown);
+    panel
+        .on_key(move |app: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
+            press_key(app, event, resets, tx)
+        })
+        .child(focuses(&shown))
+        .child(
+            col()
+                .key(format!("card-scroll-{id}"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(sections),
+        )
+        .children(layer)
+}
+
+/// ⌘⇧⏎ resets a stuck loop while something else has the filled button.
+fn resets_loop(shown: &Shown<'_>) -> Option<clawban_domain::ids::CardId> {
+    let agent = shown.detail.card.agent.as_ref()?;
+    let is_stuck = agent.loop_state.as_ref().is_some_and(|l| l.shows_badge());
+    is_stuck.then_some(shown.detail.card.id)
+}
+
+fn press_key(
+    app: &mut AppState,
+    event: &KeyEvent,
+    resets: Option<clawban_domain::ids::CardId>,
+    tx: &mut Tx,
+) -> bool {
+    match (&event.key, resets) {
+        (Key::Escape, _) => {
+            app.run(Command::ClosePanel, tx);
+            true
+        }
+        (Key::Enter, Some(card)) if event.mods.cmd && event.mods.shift => {
+            app.reset_loop(card, tx);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Nothing to see. It puts the keyboard on the filled button when a card opens, so Return does what it says.
+fn focuses(shown: &Shown<'_>) -> El {
+    let id = shown.detail.card.id;
+    let has_button = !matches!(shown.cta, PrimaryCta::InlineRequest | PrimaryCta::None);
+    el().key(format!("card-focus-{id}")).a11y_hidden().on_mount(
+        move |_: &mut AppState, tx: &mut Tx| {
+            if has_button {
+                tx.focus_when_shown(primary_key(id), false);
+            }
+        },
+    )
+}
+
+/// The key of the filled button.
+fn primary_key(card: clawban_domain::ids::CardId) -> String {
+    parts::key("primary", card)
+}
+
+impl Shown<'_> {
+    /// The key of an action: the filled one has the panel's own.
+    fn button_key(&self, name: &str, cta: PrimaryCta) -> String {
+        let id = self.detail.card.id;
+        if self.is_filled(cta) {
+            primary_key(id)
+        } else {
+            parts::key(name, id)
+        }
+    }
+
+    /// Whether the action has the panel's one filled button. An open form has its own instead of the loop's.
+    fn is_filled(&self, cta: PrimaryCta) -> bool {
+        self.cta == cta && !(cta == PrimaryCta::ResetLoop && self.asks())
+    }
+
+    /// The form for the agent's request is open.
+    fn asks(&self) -> bool {
+        let card = self.detail.card;
+        let panel = self.app.card_panel(card.id);
+        let is_unfolded = panel.is_some_and(|panel| panel.request_open);
+        let agent = card.agent.as_ref();
+        agent.is_some_and(|agent| shows_request(agent, self.cta, is_unfolded))
+    }
 }

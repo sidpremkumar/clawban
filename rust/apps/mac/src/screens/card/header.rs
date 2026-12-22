@@ -1,14 +1,14 @@
 //! Where the card is and how its agent does, and its title.
 
-use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::Priority;
+use clawban_domain::card::agent::CardAgent;
 use clawban_engine::query::CardDetail;
 use clawban_kit::board as kit;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, Chip, Field, Pill, status_dot};
-use rune::{El, Tx, col, el, row};
+use clawban_kit::ui::{Button, Chip, Pill, status_dot};
+use rune::{El, Tx, col, el, row, text_input};
 
 use super::menu;
 use super::parts::{key, saver};
@@ -157,22 +157,39 @@ fn title(app: &AppState, theme: &Theme, detail: &CardDetail<'_>) -> El {
     let id = detail.card.id;
     let own = rune::TextEdit::new(detail.card.title.clone());
     let typed = app.card_panel(id).and_then(|panel| panel.title.as_ref());
+    let edit = typed.unwrap_or(&own);
+    let p = &theme.p;
     let end = move |app: &mut AppState, tx: &mut Tx| app.end_card_draft(id, Draft::Title, tx);
-    Field::new("Card title", typed.unwrap_or(&own))
+    let done = move |app: &mut AppState, tx: &mut Tx| {
+        end(app, tx);
+        tx.blur();
+    };
+    let style = theme.t.font_weight(TypeRole::Title, SEMIBOLD);
+    let line = style.line_px();
+    let field = text_input(edit, style)
         .key(key("title", id))
-        .placeholder("Title")
-        .role(TypeRole::Title)
-        .weight(SEMIBOLD)
-        .lines(1, 3)
-        .padding(6.0, 4.0)
-        .fill(theme.p.column)
+        .label("Card title")
+        .color(p.text.color())
+        .placeholder("Title", p.text_faint.color())
+        .caret(p.accent.color(), p.accent.faded(0.35))
+        .no_focus_ring()
+        .w_full()
+        .min_w(0.0)
+        .min_h(line)
+        .max_h(line * 3.0)
+        .return_inserts_newline(false)
         .on_edit(move |app: &mut AppState| app.card_draft(id, Draft::Title))
-        .on_submit(move |app: &mut AppState, tx: &mut Tx| {
-            end(app, tx);
-            tx.blur();
-        })
-        .on_focus_lost(end)
-        .build(theme)
+        .on_submit(done)
+        .on_escape(done)
+        .on_focus_lost(end);
+    // Only words until it is being edited.
+    let ring = p.focus_ring.faded(if edit.focused { 1.0 } else { 0.0 });
+    el().w_full()
+        .px(3.0)
+        .py(1.0)
+        .radius(radius::SM)
+        .border(1.0, ring)
+        .child(field)
 }
 
 /// "↳ PLA-1591" on a subtask, and how far a parent's subtasks are.
@@ -204,22 +221,27 @@ fn relations(theme: &Theme, detail: &CardDetail<'_>) -> Option<El> {
                     .on_press(move |app: &mut AppState, tx: &mut Tx| app.show_card(to, tx))
                     .child(chip.build(theme).a11y_hidden())
             }
-            clawban_domain::subtask::Parent::OffBoard { identifier } => chip
-                .build(theme)
-                .help(format!("Subtask of {identifier}, which isn't on this board")),
+            clawban_domain::subtask::Parent::OffBoard { identifier } => chip.build(theme).help(
+                format!("Subtask of {identifier}, which isn't on this board"),
+            ),
         });
     }
     let rollup = detail.relations.rollup;
     if !detail.relations.children.is_empty() {
-        chips.push(kit::subtask_chip(
-            theme,
-            kit::Subtasks {
-                total: rollup.total,
-                done: rollup.done,
-                started: rollup.in_progress,
-                canceled: rollup.canceled,
-            },
-        ));
+        let tasks = kit::Subtasks {
+            total: rollup.total,
+            done: rollup.done,
+            started: rollup.in_progress,
+            canceled: rollup.canceled,
+        };
+        let help = format!(
+            "{} on this board: {} done, {} in progress",
+            tasks.summary(),
+            tasks.done,
+            tasks.started
+        );
+        let chip = Chip::new(tasks.summary()).icon(&icons::CHECKLIST).mono();
+        chips.push(chip.build(theme).help(help));
     }
     (!chips.is_empty()).then(|| row().w_full().flex_wrap().gap(5.0).children(chips))
 }

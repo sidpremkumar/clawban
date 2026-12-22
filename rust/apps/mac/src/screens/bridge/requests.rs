@@ -187,11 +187,7 @@ impl AppState {
         self.in_background(read, done, tx);
     }
 
-    pub(super) fn got_requests(
-        &mut self,
-        thread: &ThreadId,
-        read: Result<Vec<PendingRequest>, String>,
-    ) {
+    pub fn got_requests(&mut self, thread: &ThreadId, read: Result<Vec<PendingRequest>, String>) {
         let Some(bridge) = self.bridge_mut() else {
             return;
         };

@@ -222,7 +222,7 @@ fn header(theme: &Theme, card: &Card, is_first: bool) -> El {
         .children(settle)
 }
 
-fn state_mark(theme: &Theme, state: ShownState) -> El {
+pub fn state_mark(theme: &Theme, state: ShownState) -> El {
     let p = &theme.p;
     let (icon, color, name) = match state {
         ShownState::Open => (&icons::PULL_REQUEST, p.green, "Open"),
@@ -234,7 +234,7 @@ fn state_mark(theme: &Theme, state: ShownState) -> El {
     glyph(theme, icon, TypeRole::Meta, color).help(name)
 }
 
-fn review_chip(theme: &Theme, review: PrReview) -> Option<Chip> {
+pub fn review_chip(theme: &Theme, review: PrReview) -> Option<Chip> {
     let p = &theme.p;
     Some(match review {
         PrReview::Approved => Chip::new("Approved").tint(p.green).icon(&icons::CHECKMARK),
@@ -246,7 +246,7 @@ fn review_chip(theme: &Theme, review: PrReview) -> Option<Chip> {
     })
 }
 
-fn checks_dot(theme: &Theme, checks: PrChecks) -> El {
+pub fn checks_dot(theme: &Theme, checks: PrChecks) -> El {
     let p = &theme.p;
     let (dot, help) = match checks {
         PrChecks::Passing => (status_dot(p.green, 7.0), "Checks passing"),
