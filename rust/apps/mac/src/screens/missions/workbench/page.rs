@@ -12,6 +12,7 @@ use super::super::parts::{label, small, stage_tag};
 use super::super::{plan_facts, review, stages};
 use super::blueprint::stale;
 use super::rail::Rail;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 fn block(theme: &Theme, padding: f32) -> El {
@@ -64,7 +65,7 @@ pub fn view(
         .children(scoping)
         .children(criteria)
         .children(all_stages(theme, state))
-        .child(no_canvas(theme, state))
+        .child(no_canvas(app, theme, state))
 }
 
 fn decisions(theme: &Theme, state: &MissionState<'_>) -> Option<El> {
@@ -139,12 +140,13 @@ fn all_stages(theme: &Theme, state: &MissionState<'_>) -> Option<El> {
     Some(col().w_full().gap(8.0).child(title).child(rows))
 }
 
-fn no_canvas(theme: &Theme, state: &MissionState<'_>) -> El {
+fn no_canvas(app: &AppState, theme: &Theme, state: &MissionState<'_>) -> El {
     let p = &theme.p;
     let id = state.mission.id;
     let draw = Button::secondary("Draw Blueprint Canvas")
         .leading(&icons::PLUS)
         .key("draw-blueprint")
+        .disabled(app.is_sending(&Sending::PlanCanvas(id)))
         .on_press(move |app: &mut AppState, tx| app.ask_for_plan_canvas(id, tx));
     let about = "Ask the mission mate to publish a live HTML diagram of the system boundary, decisions, and stages here.";
     col()

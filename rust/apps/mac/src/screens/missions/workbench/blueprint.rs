@@ -24,6 +24,7 @@ use crate::screens::at;
 use crate::screens::captain::subject::Subject;
 use crate::shell::open;
 use crate::shell::route::Route;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 pub fn view(
@@ -394,6 +395,7 @@ fn details(
         let draw = Button::secondary(words)
             .leading(&icons::ARROW_CYCLE)
             .key("bench-draw")
+            .disabled(app.is_sending(&Sending::PlanCanvas(id)))
             .on_press(move |app: &mut AppState, tx| {
                 app.missions_mut().peek = None;
                 app.ask_for_plan_canvas(id, tx);
