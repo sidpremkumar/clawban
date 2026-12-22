@@ -1,0 +1,87 @@
+#!/bin/bash
+# Build Clawban.app with `rune bundle`, then add what `rune bundle` has no field for and sign the result:
+#   - the two helper binaries in Contents/MacOS (clawban-mcp-bridge, clawban-rex-hook)
+#   - a display name that differs from the app's file name
+#   - the updater's settings in Info.plist (left out unless all are given: such a build never updates itself)
+#
+#   scripts/bundle-mac.sh [--debug]      build target/bundle/Clawban.app
+#   scripts/bundle-mac.sh --tool <bin>   print the path of `rune` or `rune-update-sign` at the pinned Rune rev,
+#                                        building it first if needed (a few minutes, once per rev)
+#
+# Environment, all optional:
+#   VERSION, BUILD             default 0.1.<commit count> and the UTC time, as scripts/publish-update.sh does today
+#   APPLE_SIGN_IDENTITY        the identity to sign with; ad hoc without it
+#   CLAWBAN_STABLE_FEED, CLAWBAN_BETA_FEED, CLAWBAN_UPDATE_KEY, CLAWBAN_UPDATE_TEAM   the updater's settings
+#   CLAWBAN_UPDATE_REQUIREMENT a codesign requirement instead of "Apple Development, that team", or "any"; debug
+#                              builds only
+#   SPARKLE_PUBLIC_KEY         the Swift app's SUPublicEDKey. Sparkle refuses an update that drops the key, so the build it
+#                              hands over to, and every build a Swift copy may still update to, has to carry it
+#
+# The bundle id and URL scheme come from apps/mac/rune.toml. A debug build is what the update lab needs: Rune refuses a
+# feed on http://127.0.0.1 in a release build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+DISPLAY_NAME=${CLAWBAN_DISPLAY_NAME:-Clawban Lab}
+HELPERS=(clawban-mcp-bridge clawban-rex-hook)
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+tool() {
+  local rev root package features=()
+  rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+  [ -n "$rev" ] || die "no Rune rev in Cargo.toml"
+  root=$ROOT/target/rune-tools/$rev
+  case "$1" in
+    rune) package=rune-cli ;;
+    rune-update-sign) package=rune-update features=(--features manifest-sign) ;;
+    *) die "unknown tool $1" ;;
+  esac
+  if [ ! -x "$root/bin/$1" ]; then
+    echo "Building $1 at Rune ${rev:0:8}" >&2
+    CARGO_TARGET_DIR=$ROOT/target/rune-tools/build cargo install -q --locked --root "$root" \
+      --git https://github.com/anomalyco/rune --rev "$rev" "$package" --bin "$1" ${features[@]+"${features[@]}"} >&2
+  fi
+  echo "$root/bin/$1"
+}
+
+RELEASE=(--release) PROFILE=release
+case "${1:-}" in
+  --tool) tool "${2:?--tool needs a name}"; exit ;;
+  --debug) RELEASE=() PROFILE=debug ;;
+  "") ;;
+  *) die "unknown argument $1" ;;
+esac
+
+VERSION=${VERSION:-0.1.$(git rev-list --count HEAD)}
+BUILD=${BUILD:-$(date -u +%Y%m%d%H%M)}
+RUNE=$(tool rune)
+APP=$ROOT/target/bundle/Clawban.app
+
+cargo build --locked ${RELEASE[@]+"${RELEASE[@]}"} -p clawban-mac -p clawban-mcp-bridge -p clawban-rex-hook
+# Ad hoc here, whatever identity is set: adding the helpers would break this signature, so the real one comes last.
+env -u APPLE_SIGN_IDENTITY "$RUNE" bundle --manifest-path apps/mac/Cargo.toml --bin-path "target/$PROFILE/clawban" \
+  --out-dir target/bundle --version "$VERSION" --build-version "$BUILD" >/dev/null
+
+PLIST=$APP/Contents/Info.plist
+set_key() { plutil -replace "$1" -string "$2" "$PLIST"; }
+set_key CFBundleDisplayName "$DISPLAY_NAME"
+[ -z "${SPARKLE_PUBLIC_KEY:-}" ] || set_key SUPublicEDKey "$SPARKLE_PUBLIC_KEY"
+if [ -n "${CLAWBAN_UPDATE_KEY:-}" ]; then
+  set_key ClawbanUpdatePublicKey "$CLAWBAN_UPDATE_KEY"
+  set_key ClawbanUpdateStableFeed "${CLAWBAN_STABLE_FEED:?needed with CLAWBAN_UPDATE_KEY}"
+  set_key ClawbanUpdateBetaFeed "${CLAWBAN_BETA_FEED:?needed with CLAWBAN_UPDATE_KEY}"
+  set_key ClawbanUpdateTeam "${CLAWBAN_UPDATE_TEAM:?needed with CLAWBAN_UPDATE_KEY}"
+  [ -z "${CLAWBAN_UPDATE_REQUIREMENT:-}" ] || set_key ClawbanUpdateRequirement "$CLAWBAN_UPDATE_REQUIREMENT"
+fi
+
+# Inside out: codesign seals the helpers into the app's signature. No hardened runtime, like the Swift app (D5: not
+# notarised, so nothing asks for it).
+IDENTITY=${APPLE_SIGN_IDENTITY:--}
+for helper in "${HELPERS[@]}"; do
+  cp "target/$PROFILE/$helper" "$APP/Contents/MacOS/$helper"
+  codesign --force --sign "$IDENTITY" --identifier "$(plutil -extract CFBundleIdentifier raw "$PLIST").$helper" \
+    "$APP/Contents/MacOS/$helper"
+done
+codesign --force --sign "$IDENTITY" "$APP"
+codesign --verify --deep --strict "$APP" || die "signature check failed"
+echo "$APP $VERSION ($BUILD), signed with ${APPLE_SIGN_IDENTITY:-an ad hoc signature}"
