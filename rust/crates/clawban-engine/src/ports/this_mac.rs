@@ -279,6 +279,10 @@ impl Outside for ThisMac {
         self.telemetry
             .listen(&*self.parts.runner, cancel, &mut on_event, &mut on_gap);
     }
+
+    fn github(&self) -> Arc<Client> {
+        self.github.clone()
+    }
 }
 
 /// A connection, and the secret it was made with.

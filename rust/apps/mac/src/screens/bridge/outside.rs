@@ -18,8 +18,8 @@ use clawban_engine::monitor::eyes::{Eyes, Recent};
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::outbound::{Act, Hands};
 use clawban_engine::ports::Outside;
-use clawban_integrations::github::GhError;
 use clawban_integrations::github::cache::Refreshed;
+use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
@@ -62,6 +62,10 @@ impl Outside for Still {
         while !cancel.is_cancelled() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    fn github(&self) -> Arc<Client> {
+        unreachable!("the demo reads no GitHub")
     }
 }
 
