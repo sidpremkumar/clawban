@@ -1,5 +1,7 @@
 //! The cards behind a count of the next bar: working, open or done ones, of the board or of one mission.
 
+use std::rc::Rc;
+
 use clawban_domain::board::BoardContext;
 use clawban_domain::board::card_refs::{self, CardRefs, Filter};
 use clawban_domain::card::Card;
@@ -73,10 +75,10 @@ pub fn view(
             body.push(header(theme, name, color, group.cards.len(), nth == 0));
         }
         for card in &group.cards {
-            let key = format!("ref-{}", card.id);
+            let key: Rc<str> = format!("ref-{}", card.id).into();
             let is_starting = seen.starting.contains(&card.id);
             let said = card_refs::status_line(card, on, is_starting, !has_headers, seen.now);
-            let shell = line(theme, key.clone(), ids.len(), picked);
+            let shell = line(theme, &key, ids.len() == picked);
             body.push(entry(app, theme, shell, card, on, said, is_starting));
             rows.push(key);
             ids.push(card.id);
@@ -126,7 +128,7 @@ pub fn view(
         tabs,
         height: theme.t.scaled(list_height(headers, rows.len())),
         body,
-        rows,
+        rows: rows.into(),
         empty: nothing(filter, mission.is_some()),
         note: Some("Click a card to show it on the board".to_owned()),
         keys: "↑↓ select · ↩ show · ⌘C copy link",
