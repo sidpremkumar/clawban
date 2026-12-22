@@ -47,7 +47,7 @@ pub fn view(theme: &Theme) -> El {
         .child(group(
             theme,
             "Loading",
-            [room(spinner), row().child(skeleton)],
+            [room(spinner), row().w(272.0).child(skeleton)],
         ))
         .child(group(theme, "Dry run", [dry.badge(theme)]))
 }

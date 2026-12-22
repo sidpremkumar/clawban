@@ -58,7 +58,7 @@ pub fn loading(theme: &Theme) -> El {
         row_height: 60.0,
         width: 640.0,
     };
-    el().padding(20.0).child(skeleton.build(theme))
+    el().w_full().padding(20.0).child(skeleton.build(theme))
 }
 
 pub fn failed(app: &AppState, theme: &Theme, why: &Trouble) -> El {

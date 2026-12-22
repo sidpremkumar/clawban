@@ -6,12 +6,11 @@ use clawban_integrations::github::review::{DraftComment, Thread, ThreadComment};
 use clawban_kit::chat::Speaker;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, rule};
+use clawban_kit::ui::{Button, counted, rule};
 use rune::{El, TextEdit, Tx, col, el, row};
 
 use super::detail::ago;
 use super::parts::{Page, avatar, login, long_field, message, pill, semibold, sends_form};
-use super::rules::counted;
 use super::state::Lines;
 use super::{diff, words};
 use crate::shell::state::AppState;

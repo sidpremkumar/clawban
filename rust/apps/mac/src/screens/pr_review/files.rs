@@ -11,7 +11,7 @@ use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, ErrorState, Field, LoadingState, rule};
+use clawban_kit::ui::{Button, ErrorState, Field, LoadingState, counted, rule};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row};
 
 use super::parts::{Page, lit};
@@ -225,11 +225,7 @@ fn totals(theme: &Theme, files: &[ChangedFile], viewed: &HashSet<String>) -> El 
         .iter()
         .filter(|file| viewed.contains(&file.path))
         .count();
-    let count = if files.len() == 1 {
-        "1 file".to_owned()
-    } else {
-        format!("{} files", files.len())
-    };
+    let count = counted(files.len(), "file");
     row()
         .w_full()
         .gap(6.0)
@@ -316,7 +312,7 @@ fn spoken(file: &ChangedFile, is_viewed: bool, threads: usize) -> String {
     }
     if threads > 0 {
         out.push_str(", ");
-        out.push_str(&super::rules::counted(threads, "review thread"));
+        out.push_str(&counted(threads, "review thread"));
     }
     out
 }

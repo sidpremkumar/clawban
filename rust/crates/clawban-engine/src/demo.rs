@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
+use clawban_domain::ids::CanvasId;
 use clawban_domain::time::Timestamp;
+use clawban_store::files::{FileError, Files};
 use clawban_store::import_v1::{self, ImportError};
 use clawban_store::lock::LockedRoot;
 use clawban_store::paths::DataRoot;
@@ -19,6 +21,13 @@ pub const NOW: Timestamp = Timestamp::from_unix(1_796_904_000);
 
 const STORE: &[u8] = include_bytes!("../../clawban-store/tests/fixtures/demo-store.json");
 
+/// The pages of the canvases on those boards.
+const PAGES: [(&str, &str); 3] = [
+    ("demo-board-handoff", include_str!("demo/handoff.html")),
+    ("demo-offline-plan", include_str!("demo/offline-plan.html")),
+    ("d66c81e739", include_str!("demo/export-plan.html")),
+];
+
 /// Why there is no demo.
 #[derive(Debug, thiserror::Error)]
 pub enum DemoError {
@@ -30,6 +39,8 @@ pub enum DemoError {
     Lock(#[from] clawban_store::lock::LockError),
     #[error("can't make the demo's boards: {0}")]
     Import(#[from] ImportError),
+    #[error("can't write the demo's canvases: {0}")]
+    Canvas(#[from] FileError),
     #[error(transparent)]
     Store(#[from] clawban_store::store::OpenError),
     #[error(transparent)]
@@ -58,6 +69,10 @@ pub fn fill(locked: &LockedRoot) -> Result<(), DemoError> {
     let imported = import_v1::import(locked, &source, NOW, Seed::fixed([1; 16]), Origin::Own);
     std::fs::remove_file(&source)?;
     imported?;
+    let files = Files::new(locked.root().clone());
+    for (id, page) in PAGES {
+        files.write_canvas(&CanvasId::from(id), page)?;
+    }
     Ok(())
 }
 
@@ -84,6 +99,20 @@ mod tests {
         assert!(!engine.view().boards().is_empty());
         assert_eq!(engine.root().path(), dir.path().canonicalize().unwrap());
         assert!(!dir.path().join("demo-store.json").exists());
+    }
+
+    #[test]
+    fn every_canvas_has_its_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = open(dir.path(), &Fakes::at(NOW)).unwrap();
+        let view = engine.view();
+        let boards = view.boards();
+        let canvases = boards.iter().flat_map(|board| &board.canvases);
+        let ids: Vec<_> = canvases.map(|canvas| canvas.id.clone()).collect();
+        assert_eq!(ids.len(), PAGES.len());
+        for id in ids {
+            assert!(engine.files().canvas_page(&id).unwrap().contains("<h2"));
+        }
     }
 
     #[test]

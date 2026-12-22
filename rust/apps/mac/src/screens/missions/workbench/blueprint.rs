@@ -9,7 +9,7 @@ use clawban_domain::mission::{Mission, dag};
 use clawban_engine::query::MissionState;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole, radius};
-use clawban_kit::ui::{Button, PopoverTrigger, icons, popover, rule, status_dot};
+use clawban_kit::ui::{Button, PopoverTrigger, counted, icons, popover, rule, status_dot};
 use rune::{Cx, El, col, el, row};
 
 use super::super::parts::{
@@ -137,7 +137,7 @@ pub fn stale(theme: &Theme, name: &str, diff: &str) -> El {
 fn progress(state: &MissionState<'_>) -> String {
     let (cards, mission) = (state.progress, state.mission);
     if cards.total > 0 {
-        return format!("{}/{} cards", cards.done, cards.total);
+        return format!("{}/{}", cards.done, counted(cards.total, "card"));
     }
     let decided = mission.decisions.len();
     let all = decided + mission.questions.len();

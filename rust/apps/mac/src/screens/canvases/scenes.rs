@@ -1,5 +1,5 @@
-//! The states of a canvas worth a picture. The demo's canvases have no pages, so the scenes publish one. Without a window
-//! nothing draws a page: its place is empty in goldens.
+//! The states of a canvas worth a picture. Most publish a page of their own. Without a window nothing
+//! draws a page: its place is empty in goldens.
 
 use std::collections::BTreeMap;
 
@@ -36,6 +36,7 @@ pub const ALL: &[Scene] = &[
     }),
     ("canvases/unreadable", |app| {
         tab(app);
+        forget_pages(app);
     }),
     ("canvases/delete", |app| {
         if let Some(board) = page(app) {
@@ -83,6 +84,23 @@ pub fn tab(app: &mut AppState) -> Option<BoardId> {
     panel(app, board, PanelEdit::ShippingYard(false));
     panel(app, board, PanelEdit::OpenOn(PanelTab::Canvas));
     Some(board)
+}
+
+/// Takes a canvas's page out of the data folder, as if someone had deleted the file.
+pub fn forget_page(app: &AppState, canvas: &CanvasId) {
+    if let Some(engine) = app.engine() {
+        engine.files().remove_canvas(canvas);
+    }
+}
+
+/// The same for every canvas.
+pub fn forget_pages(app: &AppState) {
+    let Some(view) = app.view() else { return };
+    for board in view.boards() {
+        for canvas in &board.canvases {
+            forget_page(app, &canvas.id);
+        }
+    }
 }
 
 /// Publishes the sample page as a new version of `id`.

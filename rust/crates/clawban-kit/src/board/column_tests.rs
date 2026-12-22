@@ -353,3 +353,30 @@ fn a_height_that_changes_out_of_sight_moves_the_cards_below_it() {
     }
     assert!(seen > 3, "the column didn't scroll");
 }
+
+#[test]
+fn a_first_card_moves_nothing_but_the_foot() {
+    let mut rig = Rig::new([&[], &["4"], &["5"]], 1.0);
+    rig.0.enable_key_warnings();
+    rig.frames(1);
+    for cards in [["1"].as_slice(), &["1", "2"], &[]] {
+        rig.0
+            .update(|app, _| app.board.set_columns(columns([cards, &["4"], &["5"]])));
+        rig.frames(2);
+    }
+    assert_eq!(rig.0.key_warnings(), Some(&[][..]));
+}
+
+#[test]
+fn a_column_says_how_many_cards_it_has() {
+    let rig = Rig::new([&["1"], &["2", "3"], &[]], 1.0);
+    let said: Vec<_> = rig
+        .0
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.label)
+        .collect();
+    for label in ["A, 1 card", "B, 2 cards", "C, 0 cards"] {
+        assert!(said.iter().any(|each| *each == *label), "{label}");
+    }
+}

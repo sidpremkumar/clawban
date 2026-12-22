@@ -335,6 +335,7 @@ impl fmt::Display for Act {
                 write!(f, "take {} off {pull}", labels.join(", "))
             }
             Self::ChangeGitHub(act) => act.fmt(f),
+            Self::WriteLinear(1) => f.write_str("make 1 change in Linear"),
             Self::WriteLinear(count) => write!(f, "make {count} changes in Linear"),
             Self::SaveMilestone(name) => write!(f, "save the Linear milestone {name}"),
             Self::CreateProject(name) => write!(f, "create the Linear project {name}"),

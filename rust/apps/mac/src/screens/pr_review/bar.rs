@@ -10,13 +10,13 @@ use clawban_integrations::github::review::{MergeMethod, Verdict};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, rule, segmented};
+use clawban_kit::ui::{Button, counted, rule, segmented};
 use clawban_store::settings::{MergeMethod as SavedMethod, ReviewAction, ReviewSettings};
 use rune::{El, PopupItem, PopupMenu, Tx, col, el, row};
 
 use super::act::{Asked, OwnButton};
 use super::parts::{Page, long_field, semibold, sends_form};
-use super::rules::{self, Cta, counted};
+use super::rules::{self, Cta};
 use super::state::{ARMED_FOR, Form, Note, Pull};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;

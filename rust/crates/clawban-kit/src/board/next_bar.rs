@@ -13,7 +13,7 @@ use crate::effects::loading_bar;
 use crate::theme::{Theme, ThemeColor};
 use crate::tokens::{MEDIUM, SEMIBOLD, TypeRole, radius};
 use crate::ui::icons::{self, glyph};
-use crate::ui::{Button, PopoverTrigger, popover};
+use crate::ui::{Button, PopoverTrigger, counted, popover};
 
 const PAD: f32 = 14.0;
 const GAP: f32 = 10.0;
@@ -152,6 +152,11 @@ impl Strip {
     }
 }
 
+/// Parts come and go, so each has a name: what stays isn't taken for its neighbor.
+fn named(key: &str, (part, width): (El, f32)) -> (El, f32) {
+    (part.key(key), width)
+}
+
 fn width(text: &str, style: TextStyle) -> f32 {
     measure(text, &[], style, None).0.ceil()
 }
@@ -191,11 +196,6 @@ fn link<S: 'static>(
         .on_press(move |s: &mut S, tx: &mut Tx| on_press(s, press.clone(), tx))
         .child(text.group_color(theme.p.text.color()));
     (link, wide + 2.0 * pad)
-}
-
-fn plural(count: usize, one: &str, many: &str) -> String {
-    let word = if count == 1 { one } else { many };
-    format!("{count} {word}")
 }
 
 impl NextBar {
@@ -269,7 +269,7 @@ impl NextBar {
         let meta = theme.t.font_weight(TypeRole::Meta, MEDIUM);
         let mut strip = Strip::new(tier.gap());
         if let Some((first, rest)) = self.waiting.split_first() {
-            strip.push(blocker(theme, tier, first, on_press));
+            strip.push(named("next-first", blocker(theme, tier, first, on_press)));
             if !rest.is_empty() {
                 strip.push(self.more(theme, rest, on_press, layer));
             }
@@ -290,14 +290,18 @@ impl NextBar {
             ));
         } else if self.waiting.is_empty() {
             let style = theme.t.font(TypeRole::Meta);
-            strip.push(words(theme, "Nothing needs you", style, p.text_dim));
+            let nothing = words(theme, "Nothing needs you", style, p.text_dim);
+            strip.push(named("next-nothing", nothing));
         }
         if let Some(mission) = self
             .mission
             .as_ref()
             .filter(|_| tier != NextBarTier::Narrow)
         {
-            strip.push(mission_chip(theme, mission, on_press));
+            strip.push(named(
+                "next-mission",
+                mission_chip(theme, mission, on_press),
+            ));
         }
         strip.done()
     }
@@ -395,7 +399,7 @@ impl NextBar {
             let text = quiet(&format!("{} working", self.working));
             let press = (on_press, NextPress::Working);
             counts.push(link(theme, "next-working", &help, text, 4.0, press));
-            counts.push(quiet("·"));
+            counts.push(named("next-dot", quiet("·")));
         }
         let help = match self.open {
             0 => "Show cards on this board".to_owned(),
@@ -405,11 +409,11 @@ impl NextBar {
         let text = quiet(&format!("{} open", self.open));
         let press = (on_press, NextPress::Open);
         counts.push(link(theme, "next-open", &help, text, 4.0, press));
-        strip.push(counts.done());
+        strip.push(named("next-counts", counts.done()));
 
         if let Some((repo, help)) = self.repo.as_ref().filter(|_| full) {
             let (text, wide) = quiet(repo);
-            strip.push((text.help(&**help), wide));
+            strip.push((text.key("next-repo").help(&**help), wide));
         }
         match &self.linear {
             // A failed sync is said however little room there is.
@@ -479,11 +483,12 @@ fn blocker<S: 'static>(
             .w(wide)
             .shrink_by(0.0)
             .truncate();
-        strip.push((title, wide));
+        strip.push((title.key("next-title"), wide));
     }
     if tier == NextBarTier::Full {
         let style = theme.t.font(TypeRole::Meta);
-        strip.push(words(theme, &first.headline, style, p.text_dim));
+        let headline = words(theme, &first.headline, style, p.text_dim);
+        strip.push(named("next-headline", headline));
     }
     let (part, wide) = strip.done();
     let why = first.detail.as_ref().unwrap_or(&first.headline);
@@ -505,7 +510,7 @@ fn mission_chip<S: 'static>(
     let name = format!("Mission: {}", mission.title);
     strip.push(words(theme, &name, strong, green));
     strip.push(words(theme, "·", meta, green));
-    let cards = plural(mission.cards, "card", "cards");
+    let cards = counted(mission.cards, "card");
     strip.push(link(
         theme,
         "next-mission-cards",
@@ -670,5 +675,31 @@ mod tests {
                 NextPress::Show("b".into()),
             ]
         );
+    }
+
+    #[test]
+    fn what_comes_and_goes_moves_nothing_else() {
+        let app = TestApp {
+            bar: NextBar::default(),
+            width: 1200.0,
+            pressed: Vec::new(),
+        };
+        let mut rt = Runtime::new(app, view, (1200.0, 400.0), Env::new(true, 1.0));
+        rt.enable_key_warnings();
+        rt.frame(0.0);
+        let full = bar();
+        let steps: [fn(&mut NextBar, &NextBar); 6] = [
+            |bar, full| bar.working = full.working,
+            |bar, full| bar.waiting = full.waiting.clone(),
+            |bar, full| bar.inbox = full.inbox,
+            |bar, full| bar.repo = full.repo.clone(),
+            |bar, full| bar.linear = full.linear.clone(),
+            |bar, _| bar.waiting.clear(),
+        ];
+        for step in steps {
+            rt.update(|app, _| step(&mut app.bar, &full));
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.key_warnings(), Some(&[][..]));
     }
 }

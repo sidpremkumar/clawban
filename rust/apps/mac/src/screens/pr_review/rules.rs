@@ -206,12 +206,6 @@ pub fn took(span: Span) -> String {
     }
 }
 
-/// "1 PR", "3 PRs"
-pub fn counted(count: usize, noun: &str) -> String {
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {noun}{plural}")
-}
-
 /// The one filled button of the review bar, so that no two compete.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cta {

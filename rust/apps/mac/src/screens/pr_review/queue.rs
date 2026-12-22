@@ -10,14 +10,16 @@ use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, Field, mono_badge, rule, segmented, status_dot, workspace_header};
+use clawban_kit::ui::{
+    Button, Field, counted, mono_badge, rule, segmented, status_dot, workspace_header,
+};
 use rune::{
     El, Key, KeyEvent, LiveRegion, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx,
     col, el, row,
 };
 
 use super::parts::{lit, pill, state_of, verdict_pill};
-use super::rules::{self, Group, counted};
+use super::rules::{self, Group};
 use super::sheets::Sheet;
 use super::state::Shown;
 use crate::screens::prs::advice;

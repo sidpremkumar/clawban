@@ -5,7 +5,7 @@ use clawban_domain::mission::phase::MissionPhase;
 use clawban_kit::theme::ThemeColor;
 use clawban_kit::tokens::{BOLD, TypeRole};
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{Button, status_dot};
+use clawban_kit::ui::{Button, counted, status_dot};
 use rune::{El, col, el, row};
 
 use super::Ui;
@@ -114,7 +114,11 @@ pub fn stage_bar(ui: &Ui<'_>, cards: &[&WorkItem]) -> El {
         .gap(4.0)
         .a11y_hidden()
         .children(cards.iter().map(piece));
-    let says = format!("{} of {} stages done", done_count(cards), cards.len());
+    let says = format!(
+        "{} of {} done",
+        done_count(cards),
+        counted(cards.len(), "stage")
+    );
     col()
         .w_full()
         .gap(6.0)

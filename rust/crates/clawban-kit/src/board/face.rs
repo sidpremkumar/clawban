@@ -6,7 +6,7 @@ use rune::Icon;
 
 use super::pr::CardPr;
 use crate::theme::{Theme, ThemeColor};
-use crate::ui::icons;
+use crate::ui::{counted, icons};
 
 /// Everything on one card's face. [`card_height`](super::card_height) is its height, and
 /// [`CardView`](super::CardView) draws it.
@@ -157,7 +157,7 @@ impl Subtasks {
                 canceled => format!("{canceled} canceled"),
             };
         }
-        let noun = plural(self.total, "subtask");
+        let noun = counted(self.total, "subtask");
         if self.is_complete() {
             format!("{noun} · all done")
         } else {
@@ -172,15 +172,11 @@ impl Subtasks {
         };
         format!(
             "{} on this board: {} done, {} in progress{canceled}",
-            plural(self.total + self.canceled, "subtask"),
+            counted(self.total + self.canceled, "subtask"),
             self.done,
             self.started,
         )
     }
-}
-
-pub(crate) fn plural(count: usize, noun: &str) -> String {
-    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
 /// An agent that keeps failing: a badge, and what went wrong.

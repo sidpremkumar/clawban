@@ -552,3 +552,24 @@ fn a_mac_keeps_its_sizes() {
     }
     assert_eq!(areas.len(), 32, "{areas:?}");
 }
+
+#[test]
+fn a_skeleton_is_no_wider_than_its_room() {
+    let view = |room: &f32, _: &mut Cx<f32>| {
+        let theme = Theme::new(Palette::CLASSIC, Tokens::MAC);
+        let skeleton = LoadingState::Skeleton {
+            label: "Loading".to_owned(),
+            rows: 2,
+            row_height: 40.0,
+            width: 640.0,
+        };
+        // The outermost takes the whole window.
+        row().child(el().w(*room).child(skeleton.build(&theme)))
+    };
+    for (room, middle) in [(300.0, 150.0), (900.0, 320.0)] {
+        let mut rt = Runtime::new(room, view, (1000.0, 300.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, _) = rt.find("skeleton-0").expect("a row");
+        assert!((x - middle).abs() < 0.5, "{room}: {x}");
+    }
+}
