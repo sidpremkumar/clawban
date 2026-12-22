@@ -104,8 +104,9 @@ instructions. Ids, titles, links and names aren't fenced, since other tools take
 
 A tool that would start or message somebody goes through the engine's gate. In a dry run nobody is started or messaged,
 and the answer says "This is a dry run" and what would have happened. Changes to Clawban's own boards are made as usual.
-An inbox item whose answer the minion wasn't sent stays open. Linear and T3 are read as usual; an icon at `image_url` isn't downloaded. In `--demo` nothing runs that could start
-anybody, so those tools say that Clawban's services aren't running.
+An inbox item whose answer the minion wasn't sent stays open. Linear and T3 are read as usual; an icon at `image_url`
+isn't downloaded. In `--demo` nothing runs that could start anybody, so those tools say that Clawban's services aren't
+running.
 
 ## The server
 
