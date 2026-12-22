@@ -43,6 +43,21 @@ fn planning(title: &str) -> MissionFacts {
     MissionFacts::new(mission_id(), title, "g", MissionStanding::Planning)
 }
 
+#[test]
+fn an_agent_watching_its_pr_is_not_on_the_bridge() {
+    let b = board("B");
+    let mut card = card_with(&b, "Watching", AgentStatus::Waiting);
+    let found = |card: &Card| kinds(&items(b.with(&[]), std::slice::from_ref(card), T0));
+    assert!(found(&card).is_empty());
+    edit(&mut card, |a| a.waiting_request = Some("Which?".into()));
+    assert_eq!(found(&card), ["agent:Watching"]);
+    edit(&mut card, |a| {
+        a.waiting_request = None;
+        a.runtime = Some(RuntimeKind::Rex);
+    });
+    assert_eq!(found(&card), ["agent:Watching"]);
+}
+
 // BridgeTests
 
 #[test]

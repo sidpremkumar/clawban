@@ -22,7 +22,7 @@ pub enum AgentState {
     /// A run was asked for and hasn't begun.
     Queued,
     Running,
-    /// It asked something, or its run is held up.
+    /// It asked the user something.
     WaitingOnUser,
     /// Its run ended, and its runtime still waits on something for it, such as a pull request's checks.
     Background,
