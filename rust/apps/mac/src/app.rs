@@ -10,8 +10,9 @@ use rune::{
 };
 
 use crate::args::Args;
-use crate::identity::Identity;
+use crate::identity::{Identity, IdentityError};
 use crate::platform::{activate, links, notify, opener, tray};
+use crate::profile::Profile;
 use crate::screens;
 use crate::shell::command::Command;
 use crate::shell::state::{AppState, Build, Outside, Phase};
@@ -24,6 +25,7 @@ const MIN_SIZE: (f32, f32) = (900.0, 560.0);
 
 /// Starts the app, or hands over to the copy that already has the data folder.
 pub fn run(exe: PathBuf, args: Args, lab: LabArgs, home_override: Option<PathBuf>) -> ExitCode {
+    let identity = Identity::of(&exe);
     // Kept until the end: dropping it deletes the demo's boards.
     let demo = args.demo.then(tempfile::tempdir);
     let place = match &demo {
@@ -33,7 +35,10 @@ pub fn run(exe: PathBuf, args: Args, lab: LabArgs, home_override: Option<PathBuf
             return ExitCode::FAILURE;
         }
         None => match std::env::home_dir() {
-            Some(home) => Place::real(home_override, &home, args.live),
+            Some(home) => match Profile::of(&identity) {
+                Profile::Release => Place::release(&home),
+                Profile::Dev => Place::real(home_override, &home, args.live),
+            },
             None => {
                 eprintln!("this user has no home folder");
                 return ExitCode::FAILURE;
@@ -55,12 +60,17 @@ pub fn run(exe: PathBuf, args: Args, lab: LabArgs, home_override: Option<PathBuf
         eprintln!("Clawban already runs on this data folder (process {pid}); brought it forward");
         return ExitCode::SUCCESS;
     }
-    build(exe, lab, place, Phase::of(found)).run();
+    build(exe, identity, lab, place, Phase::of(found)).run();
     ExitCode::SUCCESS
 }
 
-fn build(exe: PathBuf, lab: LabArgs, place: Place, phase: Phase) -> App<AppState> {
-    let identity = Identity::of(&exe);
+fn build(
+    exe: PathBuf,
+    identity: Result<Identity, IdentityError>,
+    lab: LabArgs,
+    place: Place,
+    phase: Phase,
+) -> App<AppState> {
     let title = match &identity {
         Ok(identity) => identity.name.clone(),
         Err(_) => "Clawban".to_owned(),
@@ -154,6 +164,7 @@ fn started(app: &mut AppState, tx: &mut Tx) {
         }
     }
     tx.set_color_scheme(views::color_scheme(app));
+    app.take_over(tx);
     app.settle(tx);
     screens::diagnostics::watch(app);
     screens::tour::greet(app, tx);

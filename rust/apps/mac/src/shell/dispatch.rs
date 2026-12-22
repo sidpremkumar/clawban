@@ -47,6 +47,7 @@ impl AppState {
                 self.open_sheet(Route::Settings, about);
             }
             Command::Diagnostics => self.over = Over::Diagnostics,
+            Command::ShowBackup => self.show_backup(tx),
             Command::GettingStarted => self.open_sheet(Route::Tour, About::Nothing),
             Command::Quit => tx.quit(),
             Command::Zoom(step) => self.zoom(step),
@@ -573,7 +574,7 @@ impl AppState {
             Dialog::CompleteBoard { board, reopen } => {
                 self.change(BoardCommand::SetCompleted(board, !reopen), tx);
             }
-            Dialog::NotLive(_) => {}
+            Dialog::NotLive(_) | Dialog::TookOver(_) => {}
         }
         self.settle(tx);
     }

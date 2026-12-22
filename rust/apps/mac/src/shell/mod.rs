@@ -17,6 +17,7 @@ pub mod scroll;
 pub mod sidebar;
 pub mod state;
 pub mod states;
+pub mod takeover;
 pub mod toolbar;
 pub mod views;
 

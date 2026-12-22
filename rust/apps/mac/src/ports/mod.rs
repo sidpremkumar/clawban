@@ -7,12 +7,10 @@ use std::sync::Arc;
 
 use clawban_domain::time::SystemClock;
 use clawban_engine::outbound::live::{Permit, ShippedApp};
-use clawban_engine::ports::{
-    AgentCli, AtOnce, CliRegistration, CliStatus, Later, OnThread, Outside, PortError, Ports,
-    ThisMac, ThisMacParts,
-};
+use clawban_engine::ports::{AtOnce, Later, OnThread, Outside, Ports, ThisMac, ThisMacParts};
 use clawban_engine::tokens::{TokenError, Tokens};
 use clawban_integrations::process::SystemRunner;
+use clawban_mcp::{McpProfile, Setup};
 use clawban_store::paths::DataRoot;
 use clawban_store::secrets::SecretFile;
 use clawban_store::seed::Seed;
@@ -24,22 +22,26 @@ use crate::platform::sounds::MacSounds;
 use crate::platform::zone::SystemZone;
 use crate::screens::canvases::render::OffScreen;
 
-/// The real ones. Agents are started and written to only with a `permit`. `seed` makes the tokens agents show, so it has to
+/// The real ones. Agents are started and written to only with a `permit`, and the agent CLIs
+/// are told about the bridge in `mcp`. `seed` makes the tokens agents show, so it has to
 /// be random.
 pub fn real(
     root: &DataRoot,
+    mcp: &McpProfile,
     notifier: Arc<MacNotifier>,
     permit: Option<&Permit>,
     shipped: Arc<dyn ShippedApp>,
     seed: Seed,
 ) -> Result<Ports, TokenError> {
     let clock = Arc::new(SystemClock);
+    let runner = Arc::new(SystemRunner::new());
+    let clis = Setup::new(mcp, runner.home(), runner.clone(), runner.clone());
     let secrets = Arc::new(SecretFile::new(root));
     let redactor = ThisMac::redactor_for(secrets.clone());
     let tokens = Arc::new(Tokens::open(root, seed, redactor.clone(), clock.clone())?);
     let mac = Arc::new(ThisMac::new(ThisMacParts {
         root: root.clone(),
-        runner: Arc::new(SystemRunner::new()),
+        runner,
         clock: clock.clone(),
         secrets: secrets.clone(),
         tokens: tokens.clone(),
@@ -57,7 +59,7 @@ pub fn real(
         opener: Arc::new(MacOpener),
         runtimes: runtimes::guarded(&mac, permit),
         canvases: Arc::new(OffScreen::new(mac.clone())),
-        clis: Arc::new(LaterStage),
+        clis: Arc::new(clis),
         tokens: Some(tokens),
         lookups: mac.clone(),
         later: later(),
@@ -84,27 +86,4 @@ fn build() -> String {
     let exe = std::env::current_exe().ok();
     let identity = exe.and_then(|exe| Identity::of(&exe).ok());
     identity.map_or_else(|| "development".to_owned(), |identity| identity.build)
-}
-
-/// What no stage has built yet, saying so.
-struct LaterStage;
-
-impl LaterStage {
-    fn no_tools() -> PortError {
-        PortError("this build can't add Clawban's tools to agent CLIs yet".to_owned())
-    }
-}
-
-impl CliRegistration for LaterStage {
-    fn status(&self, _: AgentCli) -> Result<CliStatus, PortError> {
-        Err(Self::no_tools())
-    }
-
-    fn register(&self, _: AgentCli) -> Result<(), PortError> {
-        Err(Self::no_tools())
-    }
-
-    fn unregister(&self, _: AgentCli) -> Result<(), PortError> {
-        Err(Self::no_tools())
-    }
 }
