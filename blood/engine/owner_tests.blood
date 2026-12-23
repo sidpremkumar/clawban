@@ -80,6 +80,23 @@ layer NoMissions: data.MissionRules {
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
+/// Stands in for `linear`. A list renames the first card and sends it. Of what was sent it says how it went, in the title.
+layer Syncs: data.SyncRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        if by != .Clawban { fail data.Refused { why: "Only Clawban sends a card to Linear." } }
+        let next: Vec<data.Command> = []
+        match command {
+            .Noticed(.Issues { board, .. }) => {
+                boards.cards[0].value.title = "synced"
+                next.push(.Card(.PushIssue(data.IssuePush { board, card: FIRST, sent: data.AgreedIssue { title: "synced" } })))
+            }
+            .Noticed(.IssuePushed { went, .. }) => { boards.cards[0].value.title = std.json.encode<data.Went>(went) }
+            _ => fail data.Refused { why: "Not for a sync." }
+        }
+        data.Outcome { answer: data.Answer { made: [], notes: ["from the sync"] }, next }
+    }
+}
+
 /// Saves without what `store` does besides: that needs a real folder, one for each engine. See `keep_tests`.
 layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
     fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
@@ -92,7 +109,7 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
     }
 }
 
-bundle Titles = { TitleRules, NoMissions, Plain, OnThisMac }
+bundle Titles = { TitleRules, NoMissions, Syncs, Plain, OnThisMac }
 
 fn titled(card: base.Id<base.of.Card>, title: str) -> data.Command { .Card(.Edit { card, edits: [.Title(title.clone())] }) }
 fn asking(change: str, title: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(FIRST, title) } }
@@ -241,7 +258,7 @@ fn speaking() -> Vec<data.MissionCommand> {
 }
 
 test "the rules of missions hear who asked just as it came" {
-    provide { files.Fake, TitleRules, Hears, Plain, OnThisMac } {
+    provide { files.Fake, TitleRules, Syncs, Hears, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let callers: Vec<data.Caller> = agents()
         callers.push(.User)
@@ -250,7 +267,7 @@ test "the rules of missions hear who asked just as it came" {
 }
 
 test "what only the user says about a mission is refused to all others, also deep in a Together, whatever the rules say" {
-    provide { files.Fake, TitleRules, Hears, Plain, OnThisMac } {
+    provide { files.Fake, TitleRules, Syncs, Hears, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let _ = o.act(asking("a", "Prune"), AT)?
         let (file, boards): (str, json.Kept<data.Workspace>) = (std.sys.Fs.read_text("$FOLDER/$FILE")?, o.boards.clone())
@@ -288,7 +305,7 @@ layer Follows(what: data.MissionCommand): data.MissionRules {
 
 test "nothing that only the user says follows from another change, also deep in a Together, and then none of it is done" {
     for what in speaking() {
-        provide { files.Fake, TitleRules, Follows(what), Plain, OnThisMac } {
+        provide { files.Fake, TitleRules, Syncs, Follows(what), Plain, OnThisMac } {
             let o: Owner = opened("one")?
             let boards: json.Kept<data.Workspace> = o.boards.clone()
             // Not even from the user's own.
@@ -299,7 +316,7 @@ test "nothing that only the user says follows from another change, also deep in 
             assert o.boards == boards && !std.sys.Fs.exists("$FOLDER/$FILE")?
         }
     }
-    provide { files.Fake, TitleRules, Follows(.Together([.Edit { mission: MISSION, edits: [] }])), Plain, OnThisMac } {
+    provide { files.Fake, TitleRules, Syncs, Follows(.Together([.Edit { mission: MISSION, edits: [] }])), Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let _ = o.act(asked_by(.Agent, .RequestReview { mission: MISSION }), AT)?
         assert titles(o)[0] == "Mow"

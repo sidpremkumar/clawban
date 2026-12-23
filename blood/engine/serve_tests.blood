@@ -1,8 +1,14 @@
 namespace engine
 
 /// Whoever connects is this program, `.None` for one that isn't ours.
-layer From(program: Option<data.Program>): Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .Some(Peer { program }) } }
-layer Stranger: Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .None } }
+layer From(program: Option<data.Program>): Who {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .Some(Peer { program, token: Token {} }) }
+    fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool { true }
+}
+layer Stranger: Who {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .None }
+    fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool { true }
+}
 layer Quiet: Outside {
     fn after(commands: Vec<data.Command>) {}
     fn send(messages: Vec<Message>) {}
@@ -17,14 +23,16 @@ fn bench(dir: str, listener: std.os.Fd) -> Bench needs { Serves } fails { std.sy
     Bench { server: Server.new(owner, "7"), hub: Hub.open(listener)?, path: std.path.join(dir, SOCKET) }
 }
 
-/// Connects as `program` and is let in.
+/// Connects as `program`, is let in and hears the engine's hello.
 fn Bench.joined(mut b: Bench, listener: std.os.Fd, program: Option<data.Program>) -> std.os.Fd needs { Serves } fails { std.sys.IoError } {
     let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
     errdefer std.sys.Net.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?
     provide { From(program) } { b.server.turn(mut b.hub, listener)? }
+    is_greeted(b.line(listener, fd)?)
     fd
 }
+fn is_greeted(line: str) { assert line.contains("Hello") }
 
 fn send(fd: std.os.Fd, text: str) needs { std.sys.Net } fails { std.sys.IoError } {
     let (out, sent): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
@@ -100,6 +108,47 @@ test "nobody but the app speaks for the user, whatever it says it is" {
         b.server.turn(mut b.hub, listener)?
         let input: std.bytes.Bytes = std.bytes.Bytes.new()
         assert std.sys.Net.recv_upto(stranger, mut input, 64)? == 0
+    }
+}
+
+test "the rules hear who asks just as the MCP server says it, and nobody else gets that far" {
+    provide { std.sys.Host, TitleRules, Syncs, Hears, Plain, OnThisMac, Stranger, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let edit: data.MissionCommand = .Edit { mission: MISSION, edits: [] }
+        let go_on: data.MissionCommand = .Continue { mission: MISSION, stage: .None }
+        // Who connects, as whom, with what, and whether it comes to the rules, which say yes to all.
+        let cases: Vec<(data.Program, data.Caller, data.MissionCommand, bool)> = [
+            (.App, .User, go_on.clone(), true), (.App, .Captain { board: HOME }, go_on.clone(), false), (.App, .Clawban, edit.clone(), false)
+            (.Server, .User, edit.clone(), false), (.Server, .User, go_on.clone(), false), (.Server, .Clawban, edit.clone(), false)
+        ]
+        for by in agents() { if by != .Clawban { cases.push((.Server, by, edit.clone(), true)) } }
+        for (program, by, what, is_heard) in cases {
+            let fd: std.os.Fd = b.joined(listener, .Some(program))?
+            defer std.sys.Net.close_quiet(move fd)
+            assert b.ask(listener, fd, .Hello { build: "7" })? is .Hello { .. }
+            let reply: data.Reply = b.ask(listener, fd, .Act(asked_by(by, what)))?
+            if is_heard { assert reply is .Did(answer) && answer.notes == [std.json.encode<data.Caller>(by)] }
+            else { assert is_refused(reply, "Clawban's engine doesn't take that from this program.") }
+        }
+    }
+}
+
+test "who speaks before the engine did is hung up on without a word" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
+        defer std.sys.Net.close_quiet(move fd)
+        send(fd, "{")?
+        b.server.turn(mut b.hub, listener)?
+        assert b.end(fd)? == 0
     }
 }
 
@@ -258,6 +307,9 @@ test "while there is no room for a connection the engine rests, and lets it in a
             turns += 1
         }
         assert turns >= 2 && turns <= 8
-        provide { From(.Some(.App)) } { assert b.ask(listener, fd, .Hello { build: "7" })? is .Hello { .. } }
+        provide { From(.Some(.App)) } {
+            is_greeted(b.line(listener, fd)?)
+            assert b.ask(listener, fd, .Hello { build: "7" })? is .Hello { .. }
+        }
     }
 }

@@ -151,7 +151,8 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   again at every `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
   through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
   send a note, so it can't make one count as told. A note goes in a message of its own, and a card that goes hands-off doesn't
-  take it back. While nobody has the seat none is sent. After five tries it is given up and shown like any other, and goes again when it is still owed an hour later.
+  take it back. While nobody has the seat none is sent. After five tries it is given up and shown like any other, and goes again
+  when it is still owed an hour later.
 - **`MissionRules.reminders` go behind the user's own words** when they send to a coordinator's thread, never behind an agent's.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
@@ -268,6 +269,12 @@ What a command starts outside, such as an agent or an issue in Linear, comes aft
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
 The three commands that must tell the caller how it went (`Start`, `Draw`, `CreateTicket`) answer when it is done.
 
+**From inside.** What runs beside the engine in its process, such as `monitor`, has `data.Engine` too: `engine.Inside`. It asks from
+its own thread and gets the answer without JSON. Only `by: .Clawban` comes this way. When the engine ends it hears `Gone`.
+
+**The end.** After `Quit` the engine finishes the save it is at, answers, takes its socket away and ends the process. It doesn't
+wait for anything beside it: a service that never answers can't hold it up.
+
 **A page.** `read(Read)` gives a `Page` from memory. Pages that need the network say so in `Read`; the engine may answer with
 what it had, and says `Changed` when it has newer.
 
@@ -278,13 +285,15 @@ shows. Nothing is lost by a slow or dead listener, and none can hold up the engi
 **Over the socket.** `engine.sock` lies in the app's folder (0700, the socket 0600), and each side checks the other's user
 with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` with a `data.Call`, and the answer
 `{"v":1,"reply":…}` with a `data.Reply`, one connection for each call after
-`Hello`; the app keeps one open for `News`. A line is at most 32 MB. Another `v` is answered with `Refused`, and
+`Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
+other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`; it belongs to the engine's
 card. Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
-`by: User`. So before the first line the engine asks macOS which program is at the other end (`LOCAL_PEERPID` and the path of
-its executable) and compares that with the two in its own bundle. `Call.may_come_from` is the rule:
+`by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
+program's code, and compares that with the two in its own bundle, read at the start. Every signature has the hash, also the
+ones without a certificate our own builds have. A path or a pid could be another program's by then. `Call.may_come_from` is the rule:
 
 | Program | May |
 | --- | --- |
@@ -314,9 +323,12 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
   user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
-- `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
-  tests one that opens the socket, keeps a copy, and then becomes the app's program: a path looked up late would be fooled.
-- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app.
+- macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
+  speaks first, and why the token has to be the same after every line. The app and the MCP server do their part: they never
+  use a socket they were started with, not even as their output.
+- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app. Nor does it against one
+  that starts the app's program with a library of its own in it (`DYLD_INSERT_LIBRARIES`), for as long as the app isn't
+  signed with the hardened runtime. Step 10 decides on that; the check is the same with and without.
 
 **When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
