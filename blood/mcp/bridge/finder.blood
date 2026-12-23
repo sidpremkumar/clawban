@@ -34,9 +34,10 @@ fn Finder.new(env: Env, program: str) -> Finder needs { std.sys.Fs } fails { Tro
     try {
         let folder: str = store.Place.for_program(program, .Some(told), home)?.path()
         let own: str = store.Place.of_the_installed_app(home)?.path()
-        Finder { opens: opening(store.bundle_of(program), folder, own), folder, name, token_file: env.token_file.clone() }
+        Finder { opens: opening(store.bundle_of(program)?, folder, own), folder, name, token_file: env.token_file.clone() }
     } catch {
         store.BadPlace.InstalledApp => fail no("This is a development build's bridge. It doesn't talk to the installed Clawban.")
+        store.BadPlace.NoInfo => fail no("Clawban can't read its own Info.plist, so this bridge doesn't know which Clawban it belongs to. Open Clawban again, or install it again.")
         store.BadPlace.NotAbsolute => fail no("CLAWBAN_HOME and CLAWBAN_MCP_CONFIG have to be full paths without \"..\".")
         store.BadPlace.Disk { why } => fail no("Clawban's folder can't be looked at: $why.")
     }

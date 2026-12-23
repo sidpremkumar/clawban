@@ -247,10 +247,13 @@ test "a link counts for the bridge that it leads to" {
         // One outside, and one right among another app's programs.
         for link in ["$base/clawban-mcp", "$base/B.app/Contents/MacOS/clawban-mcp"] {
             std.sys.Fs.symlink("$base/A.app/Contents/MacOS/clawban-mcp", link)?
-            let .Some((real, info)) = store.bundle_of(link) else { return assert false }
+            let .Some((real, info)) = store.bundle_of(link)? else { return assert false }
             assert info == info_of("com.example.A") && opening(at(real, info), own, own).is_none()
             assert opening(at(real, info_of(store.INSTALLED)), own, own) == .Some(["-g", "$base/A.app"])
         }
+        // An app that can't say which one it is: no folder, and nothing is opened.
+        std.sys.Fs.remove("$base/A.app/Contents/Info.plist")?
+        assert (try Finder.new(Env { home: base.clone() }, "$base/clawban-mcp")) is .Err(why) && why.why.contains("can't read its own Info.plist") && !std.sys.Fs.exists("$base/Library")?
     }
 }
 
