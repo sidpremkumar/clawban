@@ -223,7 +223,7 @@ priv fn Server.withdraw(s: Server, folder: files.Folder) needs { std.sys.Fs, std
     let there: Option<Vec<u8>> = folder.load(FILE, 4_096) catch { e => return std.sys.Stdio.eprintln(e.text()) }
     let .Some(bytes) = there else { return }
     let address: Address = std.json.decode<Address>(std.text.from_utf8_lossy(bytes)) ?? return
-    if address.pid != std.os.current_pid() || address.port != s.port { return }
+    if address.token != s.token.exposed() { return }
     folder.remove(FILE) catch { e => std.sys.Stdio.eprintln(e.text()) }
 }
 

@@ -85,8 +85,8 @@ priv fn asks(what: str, folder: files.Folder, stage: Shared<std.sync.Mutex<Stage
             }
             "ends" => {
                 let all: Vec<(str, str, str)> = at_the_ends(a)
-                // The next one is faster than this one's end.
-                folder.save(FILE, std.bytes.of_str(NEXT))?
+                // The next one is faster than this one's end. Only its token tells it from this one, as this test is one process.
+                folder.save(FILE, std.bytes.of_str(std.json.encode<Address>(Address { token: "next", ..a })))?
                 all
             }
             "pane" => from_a_pane(a)
@@ -116,13 +116,11 @@ priv fn heard(what: str, limits: Limits, stage: Shared<std.sync.Mutex<Stage>>) -
             done?
             // Its file goes with it, but not one that another server has written since.
             let left: Option<Vec<u8>> = folder.load(FILE, 4_096)?
-            heard.push(("its file", if left is .Some(bytes) { std.text.from_utf8_lossy(bytes) } else { "gone" }, if what == "ends" { NEXT } else { "gone" }))
+            heard.push(("its file", if left is .Some(bytes) { std.text.from_utf8_lossy(bytes) } else { "gone" }, if what == "ends" { "\"token\":\"next\"" } else { "gone" }))
             heard
         }
     }
 }
-
-const NEXT: str = "{\"pid\":1,\"port\":2,\"token\":\"next\"}"
 
 priv fn at_the_gate(a: Address) -> Vec<(str, str, str)> needs { std.sys.Net, outside.Hashes } {
     let (host, auth): (str, str) = ("Host: 127.0.0.1:${a.port}", "Authorization: Bearer ${a.token}")
