@@ -32,6 +32,7 @@ ONLY = {"clawban-rex-protocol": {"serde", "serde_json"}}
 # A name ending in "/" is a folder; anything else is one file.
 UNSAFE_MODULES = [
     "crates/clawban-kit/src/webview.rs", "crates/clawban-kit/src/webview/",
+    "crates/clawban-kit/src/effects/native/layers.rs",
     "apps/ios/src/ffi.rs", "apps/ios/src/ffi/",
     "apps/mac/src/platform.rs", "apps/mac/src/platform/",
 ]
@@ -102,7 +103,7 @@ for folder, folders, files in os.walk("."):
             if lints & GROUPS:
                 problems.append(f"{path}: {level}({sorted(lints & GROUPS)[0]}) hides the banned-call and unsafe rules")
             if "unsafe_code" in lints and not within(path, UNSAFE_MODULES):
-                problems.append(f"{path}: {level}(unsafe_code) outside the three modules AGENTS.md lists")
+                problems.append(f"{path}: {level}(unsafe_code) outside the four modules AGENTS.md lists")
             if "clippy::disallowed_methods" in lints:
                 if not within(path, BANNED_CALL_SITES):
                     problems.append(f"{path}: {level}(clippy::disallowed_methods) outside the sites AGENTS.md lists")

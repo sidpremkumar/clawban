@@ -58,9 +58,9 @@ source files in a folder. Split by responsibility before you reach them.
 
 ### Unsafe
 
-`unsafe_code` is denied. Three modules may open with `#![allow(unsafe_code)]`, and every block in them needs a
-`// SAFETY:` comment: `clawban-kit`'s `webview`, `apps/ios/src/ffi.rs` (exported functions) and
-`apps/mac/src/platform/`.
+`unsafe_code` is denied. Four modules may open with `#![allow(unsafe_code)]`, and every block in them needs a
+`// SAFETY:` comment: `clawban-kit`'s `webview` and `effects/native/layers.rs`, `apps/ios/src/ffi.rs` (exported
+functions) and `apps/mac/src/platform/`.
 
 ### Banned calls
 

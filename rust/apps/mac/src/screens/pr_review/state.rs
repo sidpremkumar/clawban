@@ -328,7 +328,7 @@ impl Reviews {
 }
 
 impl AppState {
-    pub(super) fn reviews(&self) -> Option<&Reviews> {
+    pub fn reviews(&self) -> Option<&Reviews> {
         self.screens.get::<Reviews>()
     }
 

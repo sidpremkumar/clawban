@@ -1,6 +1,8 @@
 //! Buttons, badges, fields, overlays, sheets, toasts and effects.
 
-use clawban_kit::effects::{done_spark, loading_bar, pulse_dot, running_border, shimmer, spinner};
+use clawban_kit::effects::{
+    COMET, done_spark, loading_bar, pulse_dot, running_border, shimmer, spinner,
+};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{Platform, TypeRole, radius};
 use clawban_kit::ui::{
@@ -288,9 +290,10 @@ fn overlays(theme: &Theme, state: &Primitives, layer: &mut Vec<El>) -> El {
 
 fn effects(theme: &Theme, state: &Primitives) -> El {
     let p = &theme.p;
+    let size = [150.0, 44.0];
     let card = |text: &str| {
-        el().w(150.0)
-            .h(44.0)
+        el().w(size[0])
+            .h(size[1])
             .center()
             .radius(radius::LG)
             .fill(p.card.color())
@@ -303,7 +306,12 @@ fn effects(theme: &Theme, state: &Primitives) -> El {
         [
             spinner(p.blue.color(), 14.0, 1.8),
             pulse_dot(p.amber, 7.0),
-            running_border(p.working(), radius::LG, card("An agent works")),
+            running_border(
+                p.working(),
+                radius::LG,
+                size.map(|side| side + 2.0 * COMET),
+                card("An agent works"),
+            ),
             shimmer(theme, 150.0, radius::LG, card("Starting")),
             col()
                 .gap(6.0)

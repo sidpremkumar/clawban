@@ -165,7 +165,7 @@ impl Prs {
 }
 
 impl AppState {
-    pub(super) fn prs(&self) -> Option<&Prs> {
+    pub fn prs(&self) -> Option<&Prs> {
         self.screens.get::<Prs>()
     }
 

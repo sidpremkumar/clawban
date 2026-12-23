@@ -1,6 +1,7 @@
 //! The window: the sidebar, the screen beside it with its panel, and what lies over them.
 
 use clawban_engine::command::{PanelEdit, UiCommand};
+use clawban_kit::effects::with_native_loops;
 use clawban_kit::theme::{Appearance, CLASSIC_ID, Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::Button;
@@ -66,6 +67,26 @@ pub fn over(panel: El) -> El {
         .center()
         .fill(ThemeColor::rgba(0.0, 0.0, 0.0, 0.35).color())
         .child(panel)
+}
+
+/// Whether something modal is open: a sheet, a dialog, or a popover that takes every press. Rune hides native views
+/// behind one, so what moves for hours is drawn by Rune until it closes.
+fn is_behind_a_modal(app: &AppState) -> bool {
+    app.sheet.is_some()
+        || app.dialog.is_some()
+        || app.chats().is_some_and(|own| own.picker.is_some())
+        || app.canvases().is_some_and(|own| own.deleting.is_some())
+        || app.board_screen().is_some_and(|own| own.popover.is_some())
+        || app.missions().is_some_and(|own| own.ask.is_some())
+        || app.prs().is_some_and(|own| own.picking)
+        || app
+            .reviews()
+            .is_some_and(|own| own.sheets.contains_key(&app.selected))
+}
+
+/// The window as a running app shows it: macOS moves what moves for hours. A picture has only what Rune draws.
+pub fn on_screen(app: &AppState, cx: &mut Cx<AppState>) -> El {
+    with_native_loops(cx, !is_behind_a_modal(app), |cx| window(app, cx))
 }
 
 pub fn window(app: &AppState, cx: &mut Cx<AppState>) -> El {
