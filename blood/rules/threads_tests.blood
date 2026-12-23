@@ -160,3 +160,47 @@ test "a quick task is a card named after its first line, and its agent starts" {
         assert card.title_follows_thread.is_none() == in_rex && w.boards[0].value.last_task_project_id == .Some(base.TextId<base.of.Project> { text: project.clone() })
     }
 }
+
+priv fn a_pane(block: str) -> data.Thread {
+    let pane: data.RexPane = data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "theirs" }, block_id: base.TextId<base.of.RexBlock> { text: block.clone() }, cli: .Codex
+        session_id: base.TextId<base.of.RexSession> { text: "session:ab-0" }, window_id: base.TextId<base.of.RexWindow> { text: "window:ab-1" }, worktree_kind: .Git
+    }
+    data.Thread { folder: .Some("/work/trailhead"), id: text_of("rex:$block"), pane: .Some(pane), runtime: .Rex, status: .Idle, title: "Explore" }
+}
+
+test "a pane of the user's gets a card of its own, once, and always hands-off" {
+    let w: data.Workspace = world()
+    let import: data.Command = .Agent(.Import { board: n<base.of.Board>(GARDEN), thread: text_of("rex:block:1"), card: .None, column: .None, ticket: .None, hands_off: false })
+    let _ = with_issues(mut w, import, saw([a_pane("block:1")]), data.Settings {})?
+    let card: view data.Card = w.cards[0].value
+    assert card.title == "Explore" && card.hands_off == .Some(true) && card.column_id == col(GARDEN, 1) && card.title_follows_thread.is_none()
+    let .Some(place) = card.rex.clone() else { assert false; return }
+    let .Some(agent) = card.agent.clone() else { assert false; return }
+    let .Some(pane) = agent.value.rex.clone() else { assert false; return }
+    assert place.value.repo_path == "/work/trailhead" && place.value.repo_title == "trailhead" && agent.value.worktree_path == .Some("/work/trailhead")
+    assert agent.value.thread_id == text_of("rex:block:1") && runtime_of(agent.value) == .Rex && agent.value.status == .Running
+    assert pane.value.agent_id.text == "cb_00000000000000010000000000000001" && pane.value.worktree_kind == .None && pane.value.cli == .Codex
+
+    // What is wrong with the pane, and what is said.
+    let on_card: str = "That Rex pane is on a card already. [Explore]"
+    let folder: str = "Clawban can't use that pane's folder."
+    let cases: Vec<(str, Option<str>, str)> = [
+        ("block:1", .None, on_card), ("block:2", .None, ""), ("block:3", .Some("work"), folder.clone()), ("block:3", .Some("/work\0/x"), folder)
+        ("block:7", .None, "That Rex pane coordinates a board, so it can't be on a card. [House]"), ("ab-1", .None, "Rex wouldn't write such an id. [ab-1]")
+        ("block:", .None, "Rex wouldn't write such an id. [block:]"), ("block:AB", .None, "Rex wouldn't write such an id. [block:AB]"), ("block:a;b", .None, "Rex wouldn't write such an id. [block:a;b]")
+    ]
+    w.boards[1].value.captain = a_seat("rex:block:7")
+    if w.boards[1].value.captain.clone() is .Some(seat) {
+        if a_pane("block:7").pane is .Some(own) { seat.value.rex = .Some(json.keep(own)) }
+        w.boards[1].value.captain = .Some(seat)
+    }
+    for (block, at, why) in cases {
+        let one: data.Workspace = w.clone()
+        let thread: data.Thread = a_pane(block)
+        thread.folder = at.clone()
+        assert why_not(mut one, taking("rex:$block", .None, GARDEN), saw([thread])) == why
+        if why.is_empty() { assert one.cards[1].value.rex.is_none() }
+    }
+    assert why_not(mut w, taking("rex:block:2", .Some(w.cards[0].value.id), GARDEN), saw([a_pane("block:2")])) == "A Rex pane gets a card of its own. Bring it in without naming a card."
+}
