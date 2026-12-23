@@ -199,7 +199,7 @@ def a_trap_leaves_nobody_waiting(t):
     assert p.returncode != 0
     next_one = t.start()
     t.hello(next_one)
-    assert t.act(*send)["Refused"]["may_have_happened"] is True
+    assert t.act(*send)["Refused"]["0"]["may_have_happened"] is True
     assert next_one.poll() is None
 
 
