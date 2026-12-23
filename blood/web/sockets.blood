@@ -12,7 +12,8 @@ priv const MOST_BYTES: u64 = 67_108_864
 pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll } {
     fn open(url: str, headers: Vec<outside.Header>) -> u64 fails { outside.Failed } {
         let id = Native.connect(std.bytes.of_str(url), packed(headers)?, OPEN_MS, MOST_BYTES)
-        match try heard(id, .None) {
+        let opened = try heard(id, .None)
+        match opened {
             .Ok(_) => id,
             .Err(trouble) => {
                 Native.close(id)
@@ -25,7 +26,8 @@ pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll } {
         if Native.say(socket, std.bytes.of_str(text)) == 0 { fail Trouble { code: E_STOPPED }.failed() }
     }
     fn next(socket: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } {
-        match try heard(socket, .Some(wait_ms)) {
+        let got = try heard(socket, .Some(wait_ms))
+        match got {
             .Ok(.Some(taken)) => .Some(std.text.from_utf8_lossy(taken.bytes)),
             .Ok(.None) => .None,
             .Err(trouble) => fail trouble.failed(),
