@@ -95,22 +95,22 @@
 | `clawban-domain/src/pr/tests/action.rs` `review_action_quotes_placeholders` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it". How it is shown is the page's, in step 8 |
 | `clawban-domain/src/pr/tests/action.rs` `action_placeholders_both_styles` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it". How it is shown is the page's, in step 8 |
 | `clawban-domain/src/pr/tests/board_list.rs` `aggregates` | not covered: nothing in the app calls the function |
-| `clawban-domain/src/pr/tests/board_list.rs` `filters` | later: step 8: the lists of pull requests, with their filters, order and search |
-| `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/board_list.rs` `filters` | `screens/pick/pulls_tests.blood` "the most urgent pull request comes first, each once, and every filter keeps its own" |
+| `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | `screens/pick/pulls_tests.blood` "the most urgent pull request comes first, each once, and every filter keeps its own" |
 | `clawban-domain/src/pr/tests/board_list.rs` `groups_follow_the_most_urgent_pr` | later: step 8: the lists of pull requests, with their filters, order and search |
 | `clawban-domain/src/pr/tests/board_list.rs` `badges_of_open_prs` | not covered: nothing in the app calls the function |
 | `clawban-domain/src/pr/tests/card_list.rs` `mixed_open_and_merged_is_not_fully_merged` | `rules/pages_tests.blood` "a board's page has its cards by column, with their family and pull requests", `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it", `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
 | `clawban-domain/src/pr/tests/card_list.rs` `all_merged_is_fully_merged` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark", `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
 | `clawban-domain/src/pr/tests/card_list.rs` `merged_plus_closed_is_fully_merged` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
 | `clawban-domain/src/pr/tests/card_list.rs` `no_prs_or_no_merge_or_unknown_state_is_not_done` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
-| `clawban-domain/src/pr/tests/card_list.rs` `counts_offer_only_filters_that_narrow_the_list` | later: step 8: the lists of pull requests, with their filters, order and search |
-| `clawban-domain/src/pr/tests/card_list.rs` `all_open_with_some_failing_offers_only_all_and_failing` | later: step 8: the lists of pull requests, with their filters, order and search |
-| `clawban-domain/src/pr/tests/card_list.rs` `query_matches_number_title_repo_branch_and_every_word` | later: step 8: the lists of pull requests, with their filters, order and search |
-| `clawban-domain/src/pr/tests/card_list.rs` `deduplicated_preserves_first_seen_order` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `counts_offer_only_filters_that_narrow_the_list` | `screens/pick/pulls_tests.blood` "a list offers only the filters that narrow it, and says what it has" |
+| `clawban-domain/src/pr/tests/card_list.rs` `all_open_with_some_failing_offers_only_all_and_failing` | `screens/pick/pulls_tests.blood` "a list offers only the filters that narrow it, and says what it has" |
+| `clawban-domain/src/pr/tests/card_list.rs` `query_matches_number_title_repo_branch_and_every_word` | `screens/pick/pulls_tests.blood` "a search finds what has all its words, in five hundred too" |
+| `clawban-domain/src/pr/tests/card_list.rs` `deduplicated_preserves_first_seen_order` | `screens/pick/pulls_tests.blood` "the most urgent pull request comes first, each once, and every filter keeps its own" |
 | `clawban-domain/src/pr/tests/card_list.rs` `refresh_order_puts_live_prs_first` | not covered: nothing in the app calls the function |
-| `clawban-domain/src/pr/tests/card_list.rs` `has_multiple_repos` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `has_multiple_repos` | `screens/card/agent_tests.blood` "the pull requests are listed by urgency, opened and copied" |
 | `clawban-domain/src/pr/tests/card_list.rs` `closed_pr_card_line_fallback` | not covered: nothing in the app calls the function |
-| `clawban-domain/src/pr/tests/card_list.rs` `filtering_and_sorting_five_hundred_prs` | later: step 8: the lists of pull requests, with their filters, order and search |
+| `clawban-domain/src/pr/tests/card_list.rs` `filtering_and_sorting_five_hundred_prs` | `screens/pick/pulls_tests.blood` "a search finds what has all its words, in five hundred too" |
 | `clawban-domain/src/pr/tests/card_list.rs` `the_review_line_is_about_the_most_urgent_pr` | not covered: nothing in the app calls the function |
 | `clawban-domain/src/pr/tests/ids.rs` `key_from_link_and_shorthand` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests/ids.rs` `a_pull_request_link_names_its_repo` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |

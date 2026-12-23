@@ -1,0 +1,33 @@
+/// Asking Claude Code where a setting is, below the search. Nothing goes out before the button is pressed, and the page says what does.
+namespace screens.settings
+
+/// `found` are the sections that Claude named for `words`.
+@derive(Eq) struct Asked { words: str = "", found: Vec<str> = [], said: Option<Said> = .None }
+
+fn Screen.ask_claude(mut s: Screen) {
+    let words = s.query.value.trim().clone()
+    if words == "" || s.is_busy(.Find) { return }
+    s.asked = Asked { words: words.clone() }
+    s.start(.FindSetting { words })
+}
+
+/// An answer to other words than those in the search by now isn't shown.
+fn Screen.forget_asked(mut s: Screen) { if s.asked.words != s.query.value.trim() { s.asked = Asked {} } }
+
+/// `words` are the ids that the engine passed on, or why there are none.
+fn Screen.claude_told(mut s: Screen, words: str, failed: bool) {
+    if s.asked.words == "" { return }
+    let ids = words.split(" ")
+    s.asked.found = if failed { [] } else { [one.id.clone() for one in tables.sections() if ids.view_of().any({ id => id == one.id })] }
+    s.asked.said = if failed { .Some(Said { words: words.clone(), bad: true }) } else if s.asked.found.len() == 0 { .Some(Said { words: "Claude found no setting for that.", bad: false }) } else { .None }
+}
+
+fn draw_asked(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.query.value.trim() == "" { return }
+    v.col("claude", ui.Box { gap: 4.0 }) { mut v =>
+        v.text("goes", "Your words and the names of the settings go to Claude Code.", t.words(mut v, .Meta, .SidebarMuted))
+        kit.button(mut v, "ask", if s.is_busy(.Find) { "Asking Claude…" } else { "Ask Claude" }, kit.ButtonLook { busy: s.is_busy(.Find) }, t, .Ask)
+        for id in s.asked.found { for one in tables.sections() { if one.id == id { press_row(mut v, one.id, one.title, one.icon, false, false, one.blurb, t, .Jump { section: one.id.clone() }) } } }
+        if s.asked.said is .Some(said) { v.text("said", said.words, t.words(mut v, .Meta, if said.bad { .RedText } else { .SidebarMuted })) }
+    }
+}

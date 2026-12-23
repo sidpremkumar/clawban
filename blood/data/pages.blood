@@ -259,6 +259,9 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
 /// Whether it waits on the user at that moment. Screens list only these: a card that a coordinator has is a row, too.
 pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is .Card { row: card, .. } { card.asks(at).is_some() } else { true } }
 
+/// How many do. The Dock, the sidebar and the Bridge itself say the same number.
+pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row in rows if row.waits(at)].len() }
+
 @derive(std.Json, Eq) pub enum Waits {
     /// `requests` are those of its agent that can be answered in place.
     Card { row: CardRow, requests: Vec<Request> }
@@ -427,6 +430,9 @@ pub const GRAFANA_ADDRESS: str = "grafana-address"
 
 /// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
 @derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
+
+/// One that nobody asked yet counts as connected.
+pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | .NeedsSetup) }
 
 /// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
 @derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }

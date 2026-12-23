@@ -189,6 +189,29 @@ pub fn Card.runs_in(card: Card, board: Board) -> Runtime {
     if card.rex.is_some() || card.t3.is_none() { .Rex } else { .T3 }
 }
 
+/// Whether cards move with their agents where this one works, and whether one that ends well without a pull request goes to In
+/// Review. A card's own project says the first, its board's too the second.
+pub fn Card.moves_with(card: Card, board: Board, agent: Agent) -> (bool, bool) {
+    if agent.runs_in() == .T3 {
+        let .Some(place) = (if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() }) else { return (false, false) }
+        let on_board: bool = if board.t3 is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
+        return (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))
+    }
+    let .Some(place) = (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }) else { return (false, false) }
+    let on_board: bool = if board.rex is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
+    (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))
+}
+/// Its cause is on this Mac, so trying again can't end it.
+pub fn LoopKind.is_of_the_mac(kind: LoopKind) -> bool { kind is .AuthExpired | .MissingExe | .BadArgs }
+/// The loop it can't get out of by itself: one that is paused, or whose cause is on this Mac.
+pub fn Agent.stuck(agent: Agent) -> Option<LoopGuard> {
+    if agent.loop_guard is .Some(guard) && (guard.value.paused_at.is_some() || guard.value.kind.is_of_the_mac()) { .Some(guard.value.clone()) } else { .None }
+}
+/// The worktree Clawban made for an agent in Rex. T3 Code looks after its own, and an agent may work in the project's folder.
+pub fn Agent.own_worktree(agent: Agent) -> Option<str> {
+    if agent.runs_in() == .Rex && agent.rex is .Some(pane) && pane.value.worktree_kind != .None { agent.worktree_path.clone() } else { .None }
+}
+
 /// Its run goes on, or is about to.
 pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
 

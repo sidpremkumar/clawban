@@ -49,7 +49,7 @@ fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cm
             .Words { what: .Change { change } } => { let _ = s.sent.typed[i].words.apply_change(change) }
             .Words { what: .Escape } => s.to_list(mut cmds)
             .Words { .. } => {}
-            other => s.answers(row, it, i, move other)
+            other => s.answers(row, it, i, other)
         }
         return
     }
@@ -61,27 +61,13 @@ fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cm
 priv const GONE: str = "That isn't asked any more, so nothing was sent."
 
 /// A press on an option, or Send.
-priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: Asked, i: u64, move what: kit.FormIn) {
+priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: Asked, i: u64, what: kit.FormIn) {
     let key = key_of(row)
     if ask.kind == .Link || s.sent.is_busy(key) { return }
-    let words = s.sent.typed[i].words.value.clone()
-    let picked: Vec<str> = []
-    let text: Option<str> = .None
-    if ask.many {
-        if what is .Pick { ix } {
-            let marks = s.sent.typed[i].marks.clone()
-            if marks.contains(ix) { marks.retain({ m => m != ix }) } else { marks.push(ix) }
-            s.sent.typed[i].marks = marks
-            return
-        }
-        for ix in 0..ask.choices.len() { if s.sent.typed[i].marks.contains(ix) { picked.push(ask.choices[ix].text.clone()) } }
-        if words.trim() != "" { text = .Some(words.trim().clone()) }
-    } else {
-        let is_pick = what is .Pick { .. }
-        let .Some(said) = s.look_of(key, ask).answer(what, words) else { return }
-        if is_pick { picked.push(said) } else { text = .Some(said) }
-    }
-    if picked.is_empty() && text.is_none() { return }
+    let draft = kit.FormDraft { words: s.sent.typed[i].words.clone(), marks: s.sent.typed[i].marks.clone() }
+    let out = draft.sends(s.look_of(key, ask), what)
+    s.sent.typed[i].marks = draft.marks.clone()
+    let .Some((picked, text)) = out else { return }
     match row.what {
         .Question { mission, question, .. } => s.asks(key, .Mission(.Answer { mission, question: question.id, answer: if picked.is_empty() { text ?? "" } else { picked[0].clone() } }), ask.id)
         .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked, text }), ask.id, ask.kind == .Secret) }
