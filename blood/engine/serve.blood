@@ -1,4 +1,5 @@
-/// `engine.sock`: whoever may, asks the engine here. A line each way, `{"v":1,"call":…}` and `{"v":1,"reply":…}`.
+/// `engine.sock`: whoever may, asks the engine here. A line each way, `{"v":1,"call":…}` and `{"v":1,"reply":…}`. The engine
+/// says `Hello` first, and nobody may speak before that.
 namespace engine
 
 pub const SOCKET: str = "engine.sock"
@@ -12,19 +13,28 @@ const MS: u64 = 1_000_000
 @derive(std.Json) pub struct Says { pub v: u32, pub reply: data.Reply }
 
 /// Says who is at the other end of a connection: a program of our own bundle, `.None` for any other of the same user, and
-/// nothing at all for another user's. It is asked before the first line is read.
-pub shareable service Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer>; }
-@derive(Copy, Eq) pub struct Peer { pub program: Option<data.Program> }
+/// nothing at all for another user's. `is_still` says whether nobody else has used the connection since. See `caller.blood`.
+pub shareable service Who {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<Peer>;
+    fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool;
+}
+@derive(Copy, Eq) pub struct Peer { pub program: Option<data.Program>, pub token: Token }
 
 @derive(Copy) struct Guest {
-    program: Option<data.Program>
+    peer: Peer
     has_said_hello: bool = false
     /// The last event it knows, while it waits for the next.
     waits_after: Option<u64> = .None
 }
 
-/// Outside of the boards, whoever starts the engine does what `after` says.
-pub shareable service Outside { fn after(commands: Vec<data.Command>); }
+/// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. How a message went it says
+/// with `Owner.sent`.
+pub shareable service Outside {
+    fn after(commands: Vec<data.Command>);
+    /// Every one of these gets its `Owner.sent`, also when it ran into its time limit or the sending trapped (`.Failed`). One
+    /// that doesn't is on its way for good: neither it nor what waits behind it goes out before the next engine.
+    fn send(messages: Vec<Message>);
+}
 
 pub struct Server {
     pub owner: Owner
@@ -43,19 +53,27 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
-priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
-pub fn Server.serve(mut s: Server, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {
-    let hub: Hub = Hub.open(listener)?
-    while !s.is_over() { s.turn(mut hub, listener)? }
+pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
+    s.owner.take_rusts(today())
+    let waits: Vec<Waiting> = []
+    let came: Result<(), std.sys.IoError> = try {
+        while !s.is_over() {
+            s.turn(mut hub, listener, waits.fold(FOREVER, { first, w => std.num.min<u64>(first, w.until) }))?
+            s.hear(mut hub, desk, mut waits)
+        }
+    }
+    for w in move waits { gone(move w) }
+    came?
 }
 
-/// Waits until something happens and does all of it.
-fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {
+/// Waits until something happens, or until `end`, and does all of it.
+fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FOREVER) needs { Serves } fails { std.sys.IoError } {
     // Commands that came at the same time share a save.
     let acts: Vec<(u64, data.Ask)> = []
-    for what in hub.next(s.wake())? {
+    for what in hub.next(std.num.min<u64>(s.wake(), end))? {
         match what {
             .Knock => s.let_in(mut hub, listener)
             .Came { id } => s.came(mut hub, id, mut acts)
@@ -64,11 +82,13 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves 
         }
     }
     s.act(mut hub, acts)
+    let messages: Vec<Message> = s.owner.due(today())
+    if !messages.is_empty() { Outside.send(messages) }
     s.tell_all(mut hub)
 }
 
 priv fn Server.has_app(s: Server) -> bool {
-    for guest in s.guests.values_view() { if guest.program == .Some(.App) { return true } }
+    for guest in s.guests.values_view() { if guest.peer.program == .Some(.App) { return true } }
     false
 }
 
@@ -76,14 +96,25 @@ fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
     s.has_quit || (!s.has_app() && data.is_left_behind(false, s.alone_ms, uptime_ms()))
 }
 
-priv fn Server.wake(s: Server) -> u64 { if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS } }
+priv fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
+    let alone: u64 = if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS }
+    let .Some(at) = s.owner.next_due() else { return alone }
+    std.num.min<u64>(alone, std.sys.Clock.now() + std.num.max<i64>(at.since(today()).ms, 0).to_u64() * MS)
+}
 
 priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } {
     loop {
         let .Some(fd) = hub.accept(listener) else { return }
         let who: Option<Peer> = Who.is_there(fd.borrow())
         let id: Option<u64> = hub.add(move fd, if who.is_some() { MOST_CONNECTIONS } else { 0 })
-        if id is .Some(id) && who is .Some(peer) { s.guests.insert(id, Guest { program: peer.program }) }
+        let (.Some(id), .Some(peer)) = (id, who) else { continue }
+        // Our programs wait for the engine's word. What is there already may be from before this process was what it is now.
+        if hub.has_spoken(id) {
+            hub.drop(id)
+            continue
+        }
+        s.guests.insert(id, Guest { peer })
+        say(mut hub, id, .Hello { build: s.build.clone(), engine: s.owner.name.clone() }, false)
     }
 }
 
@@ -99,9 +130,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
     if guest.waits_after.is_some() { return refuse(mut hub, id, "One call at a time.") }
     if hub.input(id).len() > MOST_BYTES { return refuse(mut hub, id, "That is too much at once.") }
     let .Some(line) = hub.take_line(id) else { return }
+    if !hub.is_still(id, guest.peer) { return refuse(mut hub, id, "Another program uses this connection now.") }
     if !hub.input(id).is_empty() { return refuse(mut hub, id, "One call at a time.") }
     let call: data.Call = heard(line) catch { data.Refused { why, .. } => return refuse(mut hub, id, why) }
-    if !call.may_come_from(guest.program) { return refuse(mut hub, id, "Clawban's engine doesn't take that from this program.") }
+    if !call.may_come_from(guest.peer.program) { return refuse(mut hub, id, "Clawban's engine doesn't take that from this program.") }
     if !guest.has_said_hello && !(call is .Hello { .. }) { return refuse(mut hub, id, "Say hello first.") }
     match call {
         .Hello { .. } => {
@@ -150,7 +182,7 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
 }
 
 /// Everybody who waited for something new.
-priv fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
+fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
     let last: u64 = s.owner.last()
     let late: Vec<u64> = []
     for id in s.guests.keys_view() {

@@ -1,0 +1,58 @@
+/// Who is at the other end of `engine.sock`. Every program of the user's can open it and say that it is the user, so only
+/// what macOS says of it counts.
+///
+/// macOS names the process that used the connection last, and that isn't always who sent what is read: a program can send
+/// its words and then become ours (`exec`), or leave the connection to another. So:
+/// 1. The engine speaks first. Who sent something before it was looked at is hung up on.
+/// 2. After each line the process has to be the one from the start. It gets another token when it becomes another program.
+///
+/// Our programs do their part: they never use a connection they were started with, not even as their output.
+namespace engine
+
+pub shareable extern service Codes {
+    fn token(fd: i32, mut out: [u8]) -> i32 = "engine_caller_token";
+    fn caller(token: [u8], mut out: [u8]) -> i32 = "engine_caller_code";
+    fn program(path: [u8], mut out: [u8]) -> i32 = "engine_program_code";
+}
+
+/// A process while it is one program.
+@derive(Copy, Eq) pub struct Token { a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0 }
+
+/// The code of the app's programs. It is read once at the start, so one that is put in their place later isn't taken for them.
+pub struct Own { priv app: Option<Vec<u8>>, priv server: Option<Vec<u8>> }
+
+pub fn Own.read(app: str, server: str) -> Own needs { Codes } { Own { app: code_at(app), server: code_at(server) } }
+
+priv fn code_at(path: str) -> Option<Vec<u8>> needs { Codes } {
+    let out: Vec<u8> = Vec.filled(20, 0)
+    if Codes.program(std.bytes.of_str(path), mut out) == 1 { .Some(out) } else { .None }
+}
+
+priv fn token_of(fd: std.os.BorrowedFd) -> Option<Vec<u8>> needs { Codes } {
+    let out: Vec<u8> = Vec.filled(32, 0)
+    if Codes.token(fd.raw_fd(), mut out) == 1 { .Some(out) } else { .None }
+}
+
+priv fn packed(bytes: Vec<u8>) -> Token {
+    let parts: Vec<u64> = []
+    for i in 0..4u64 {
+        let part: u64 = 0
+        for b in bytes[i * 8..i * 8 + 8] { part = part << 8 | b.to_u64() }
+        parts.push(part)
+    }
+    Token { a: parts[0], b: parts[1], c: parts[2], d: parts[3] }
+}
+
+/// The real `Who`.
+pub layer Callers(own: Own): Who needs { Codes } {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> {
+        let token: Vec<u8> = token_of(fd) ?? return .None
+        let code: Vec<u8> = Vec.filled(20, 0)
+        let is_known: bool = Codes.caller(token, mut code) == 1
+        let program: Option<data.Program> = .None
+        if is_known && own.app == .Some(code.clone()) { program = .Some(.App) }
+        if is_known && own.server == .Some(code) { program = .Some(.Server) }
+        .Some(Peer { program, token: packed(token) })
+    }
+    fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool { if token_of(fd) is .Some(now) { packed(now) == peer.token } else { false } }
+}

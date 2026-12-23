@@ -127,6 +127,7 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             if !sh.is_open() { continue }
             for f in kit.text.slanted() { let _ = sh.font(f.0, f.1, 0) }
             Native.watch(sh.host_handle())
+            if spec.lights is .Some((x, y)) { Native.lights(sh.host_handle(), x, y) }
             l.opened += 1
             let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, spec.w, spec.h)
             if l.system is .Some(is) { scene.prefer(motion_of(is)) }

@@ -14,6 +14,7 @@ const READ_AT_ONCE: u64 = 65_536
 /// How long nobody is let in after macOS had no room for another connection.
 const REST_NS: u64 = SECOND_NS / 10
 const LISTENER: u64 = 9_223_372_036_854_775_808
+const BELL: u64 = LISTENER + 1
 
 @derive(Copy)
 pub enum Happened {
@@ -61,6 +62,9 @@ pub fn Hub.open(listener: std.os.Fd) -> Hub needs { std.sys.Net, std.sys.Poll } 
     Hub { poll: poll, conns: [], last_id: 0, listener: listener.borrow().raw_fd(), rests_until: .None }
 }
 
+/// Ends the wait of `next`, from any thread.
+pub fn Hub.bell(mut h: Hub) -> std.sys.Waker fails { std.sys.IoError } { h.poll.waker(std.sys.Token { raw: BELL })? }
+
 /// The next connection that waits. When there is no room for it, such as no descriptor left, it goes on waiting, and that would
 /// wake `next` again and again. So the listener is left alone for a moment.
 pub fn Hub.accept(mut h: Hub, listener: std.os.Fd) -> Option<std.os.Fd> from {} needs { std.sys.Unix, std.sys.Poll, std.sys.Clock } {
@@ -99,6 +103,20 @@ pub fn Hub.add(mut h: Hub, move fd: std.os.Fd, most: u64) -> Option<u64> needs {
         is_lost: false
     })
     .Some(id)
+}
+
+/// Whether something came already, or the other side is gone.
+pub fn Hub.has_spoken(mut h: Hub, id: u64) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let .Some(i) = h.at(id) else { return true }
+    h.conns[i].receive().is_some()
+}
+
+pub fn Hub.is_still(h: Hub, id: u64, peer: Peer) -> bool needs { Who } {
+    let .Some(i) = h.at(id) else { return false }
+    let fd: std.os.Fd = std.os.from_raw(h.conns[i].fd)
+    let is_it: bool = Who.is_still(fd.borrow(), peer)
+    let _ = std.os.into_raw(move fd)
+    is_it
 }
 
 /// Hangs up, and there is no `Gone` for it. Nothing happens when it is closed already.

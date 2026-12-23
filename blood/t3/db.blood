@@ -4,14 +4,16 @@ namespace t3
 
 /// `native/db.c`.
 pub shareable extern service Sqlite {
-    fn which(path: [u8], mut device: u64, mut file: u64) -> i32 = "t3_which";
-    fn open(path: [u8], mut still: u64) -> u64 = "t3_open";
+    fn which(path: [u8], mut device: u64, mut file: u64, mut written: u64) -> i32 = "t3_which";
+    fn open(path: [u8], mut still: u64, mut mark: u64, until: u64) -> u64 = "t3_open";
     fn close(db: u64) = "t3_close";
-    fn prepare(db: u64, sql: [u8]) -> u64 = "t3_prepare";
+    fn prepare(db: u64, sql: [u8], until: u64) -> u64 = "t3_prepare";
     fn bind(query: u64, at: i32, text: [u8]) -> i32 = "t3_bind";
     fn step(query: u64) -> i32 = "t3_step";
     fn columns(query: u64) -> i32 = "t3_columns";
     fn cell(query: u64, at: i32, mut out: [u8]) -> i64 = "t3_cell";
+    fn until(ms: u64) -> u64 = "t3_until";
+    fn waited(db: u64) -> i32 = "t3_waited";
     fn finish(query: u64) = "t3_finish";
     fn reason(db: u64, mut out: [u8]) -> i64 = "t3_reason";
 }
@@ -36,10 +38,20 @@ pub struct Db {
     handle: u64 = 0
     device: u64 = 0
     file: u64 = 0
+    /// When the file was last written. The log beside it isn't counted.
+    written: u64 = 0
+    /// Tells this opening from every other, also from those of an earlier start of Clawban.
+    mark: u64 = 0
+    /// When whoever asks stops waiting, by SQLite's clock; 0 is never.
+    until: u64 = 0
     /// 1 when T3 isn't running, and it was opened for one query only.
     still: u64 = 0
     /// How often it was opened.
     opens: u64 = 0
+    /// How many queries it was asked.
+    asked: u64 = 0
+    /// What the last look saw.
+    seen: Option<Seen> = .None
 }
 
 /// Doesn't touch the file yet.
@@ -63,7 +75,8 @@ fn Row.time(row: Row, at: u64) -> Option<base.Moment> { base.Moment.parse(row.ce
 priv fn Db.ready(mut db: Db) needs { Sqlite } fails { outside.Failed } {
     let device: u64 = 0
     let file: u64 = 0
-    let error = Sqlite.which(db.path, mut device, mut file)
+    let written: u64 = 0
+    let error = Sqlite.which(db.path, mut device, mut file, mut written)
     if error != 0 {
         db.close()
         if error == ENOENT { fail outside.Failed { fault: .NotReady, why: "T3 Code has no database at ${db.path}" } }
@@ -72,7 +85,10 @@ priv fn Db.ready(mut db: Db) needs { Sqlite } fails { outside.Failed } {
     if db.handle != 0 && db.device == device && db.file == file && db.still == 0 { return }
     db.close()
     let still: u64 = 0
-    db.handle = Sqlite.open(db.path, mut still)
+    let mark: u64 = 0
+    db.handle = Sqlite.open(db.path, mut still, mut mark, db.until)
+    db.mark = mark
+    db.written = written
     db.still = still
     if db.handle == 0 { fail unreadable("It can't be opened.") }
     db.device = device
@@ -86,10 +102,17 @@ priv fn unreadable(quoted: str) -> outside.Failed {
     outside.Failed { fault: .Unreadable, why: "T3's database can't be read.", quoted: quoted.clone() }
 }
 
+/// The most a call of this package waits for the database, whatever it asks it.
+const MOST_MS: u64 = 5_000
+
+/// Every call from outside starts with this, and what it asks then shares the time.
+fn Db.begin(mut db: Db) needs { Sqlite } { db.until = Sqlite.until(MOST_MS) }
+
 /// All rows of a query, whose `?1`, `?2` and so on are `args`.
 fn Db.rows(mut db: Db, sql: str, args: Vec<str>) -> Vec<Row> needs { Sqlite } fails { outside.Failed } {
     db.ready()?
-    let query = Sqlite.prepare(db.handle, sql)
+    db.asked += 1
+    let query = Sqlite.prepare(db.handle, sql, db.until)
     if query == 0 { fail db.why(sql)? }
     defer Sqlite.finish(query)
     for i in 0..args.len() {
@@ -99,18 +122,33 @@ fn Db.rows(mut db: Db, sql: str, args: Vec<str>) -> Vec<Row> needs { Sqlite } fa
     loop {
         let step = Sqlite.step(query)
         if step == 0 { return out }
-        if step == -1 { fail outside.Failed { fault: .TimedOut, why: "T3 Code kept its database locked." } }
         // An open database learns only here that T3 has changed the layout since the last query.
         if step < 0 { fail db.why(sql)? }
         out.push(Row { cells: [read_text { mut room => Sqlite.cell(query, i, mut room) } for i in 0..Sqlite.columns(query)] })
     }
 }
 
+/// The database at this moment, in a word. While two are the same, nothing was written between them. In doubt they differ: after
+/// it was opened again, or replaced. Ask before the reads it stands for, so that what T3 writes during them counts as new.
+fn Db.stamp(mut db: Db) -> str needs { Sqlite } fails { outside.Failed } {
+    let rows = db.rows(VERSION, [])?
+    if rows.is_empty() { fail unreadable("It has no data version.") }
+    // While T3 is closed, the file is all there is.
+    if db.still == 1 { "closed ${db.device} ${db.file} ${db.written}" } else { "open ${db.mark} ${rows[0].text(0) ?? ""}" }
+}
+
+/// A number that moves when anyone else has written, seen from the same connection.
+const VERSION: str = "PRAGMA data_version"
+
 /// Why a query failed: what the layout lacks, else what SQLite says.
 priv fn Db.why(mut db: Db, sql: str) -> outside.Failed needs { Sqlite } fails { outside.Failed } {
-    let failed = unreadable(reason(db.handle))
+    let failed = match Sqlite.waited(db.handle) {
+        1 => return outside.Failed { fault: .TimedOut, why: "T3 Code kept its database locked." },
+        2 => return outside.Failed { fault: .TimedOut, why: "T3 Code's database took too long to answer." },
+        _ => unreadable(reason(db.handle)),
+    }
     // The check asks something too. When that fails, it says nothing about the layout.
-    if sql != COLUMNS { db.check()? }
+    if sql != COLUMNS { db.compare()? }
     failed
 }
 
@@ -130,6 +168,11 @@ priv fn read_text(read: |mut [u8]| -> i64) -> Option<str> {
 
 /// Fails with the names of the tables and columns the queries use and T3's database doesn't have.
 pub fn Db.check(mut db: Db) needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    db.compare()?
+}
+
+priv fn Db.compare(mut db: Db) needs { Sqlite } fails { outside.Failed } {
     let missing: Vec<str> = []
     for line in LAYOUT.lines() {
         let parts = line.split(": ")
