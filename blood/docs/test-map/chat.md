@@ -84,7 +84,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests.rs` `two_thousand_messages_open_without_a_hitch` | `chat/chat_tests.blood` "two thousand messages: opened at the end, up to the first and back, with only what is near laid out". Its times are measured by card 3c |
 | `mac/src/screens/captain/tests.rs` `long_chats_keep_up_with_what_is_written` | `chat/chat_tests.blood` "a word costs the same at the end of a long answer as at its start" |
 | `mac/src/screens/captain/tests.rs` `a_message_says_that_it_was_not_sent` | later: step 8: needs the engine and its threads |
-| `mac/src/screens/captain/tests.rs` `stopping_and_the_queue_say_that_nothing_happened` | later: step 8: needs the engine and its threads |
+| `mac/src/screens/captain/tests.rs` `stopping_and_the_queue_say_that_nothing_happened` | not covered: no engine of ours only says what it would do. What the buttons do: `chat/queued_tests.blood` "Steer, Send now and Take back are reached with Tab, once each, and only for the user's own message" |
 | `mac/src/screens/captain/tests.rs` `a_model_that_was_not_changed_goes_back` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `each_kind_of_request_is_answered_by_keyboard_and_not_sent` | `chat/chat_tests.blood` "a question is answered, or set aside, from the keyboard". That a dry run sends nothing, approvals and secrets are step 8's |
 | `mac/src/screens/captain/tests.rs` `a_captain_starts_a_minion_starts_and_a_lost_chat_starts_again_only_when_live` | later: step 8: needs the engine and its threads |
@@ -94,7 +94,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests.rs` `an_agents_chat_opens_in_the_panel_and_the_captain_comes_back` | `chat/chat_tests.blood` "Return sends, a line break doesn't, and each conversation keeps its own draft". The panel is step 8's |
 | `mac/src/screens/captain/tests.rs` `a_failed_reading_keeps_what_was_read_and_a_lost_thread_says_so` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `a_sent_message_goes_once_the_thread_has_it` | later: step 8: needs the engine and its threads |
-| `mac/src/screens/captain/tests.rs` `a_queued_message_goes_from_the_chat_once_t3_lists_it` | later: step 8: needs the engine and its threads |
+| `mac/src/screens/captain/tests.rs` `a_queued_message_goes_from_the_chat_once_t3_lists_it` | `chat/sync_tests.blood` "a message that was sent shows once, whether the page has it before the answer or after", `mac/chats_tests.blood` "a message that waits for the end of the turn shows once and says so, and the same again is another one" |
 | `mac/src/screens/captain/tests.rs` `escape_closes_the_panel_and_dragging_its_edge_is_remembered` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room". Escape in the chat's box is step 8's, in `mac` |
 | `mac/src/screens/captain/tests.rs` `every_control_of_the_panel_has_a_name_and_the_keyboard_gets_to_it` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" |
 | `mac/src/screens/captain/tests.rs` `a_card_named_from_elsewhere_goes_in_at_the_caret` | later: step 8: cards are named from the board, which is another screen |
