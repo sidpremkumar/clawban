@@ -110,18 +110,15 @@ test "labels for pull requests are set and turned off" {
     assert does(w, "set_pr_labels", r#"{"board":"Garden"}"#).why.starts_with("Missing `labels`.")
 }
 
-test "a board is deleted only by its exact name, and when no agent is at work on it" {
+test "a board is deleted only by its exact name, and the rules' refusal is passed on" {
     let w: World = world()
     let delete: fn(World, str) -> Did = { w, name => does(w, "delete_board", "{\"board\":\"Garden\",\"confirm_name\":\"$name\"}") }
     assert delete(w, "garden").why.contains("must be exactly \"Garden\"")
     let done: Did = delete(w, " Garden ")
     assert done.words() == "Deleted board \"Garden\" and its 2 card(s)." && done.commands() == [.Board(.Delete { board: n<base.of.Board>(GARDEN) })]
-    // Also one on a card that the user handles.
-    for (agent, needs, stops) in [(data.AgentStatus.Running, Option<data.Needs>.None, true), (.Waiting, .None, true), (.Completed, .Some(.Answer), true), (.Completed, .Some(.Review), false)] {
-        w.rows = [data.CardRow { agent: .Some(agent), needs, hands_off: true, ..row_of(w.cards[0]) }]
-        let did: Did = delete(w, "Garden")
-        assert did.asks.is_empty() == stops && did.why.contains("still working on \"Mend the fence\"") == stops
-    }
-    w.boards[0] = linear_board(w)
-    assert delete(w, "Garden").why.contains("is a Linear board") && delete(w, "Garden").asks.is_empty()
+    // Whether an agent is still at work there, and whose board it is, the rules say.
+    let why: str = "An agent is still at work on a card of that board. Stop it before you delete the board."
+    let call: Call = a_call("delete_board", r#"{"board":"Garden","confirm_name":"Garden"}"#, .Agent, false)
+    let kept: Did = with_engine(w, call, data.Pretend { refuses: .Some(data.Refused { why: why.clone(), quoted: "Mend the fence" }) })
+    assert kept.said.is_none() && kept.why == why
 }

@@ -57,7 +57,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     let model = (launch.model.clone() ?? "").trim().clone()
     if !base.is_agent(agent) { fail refused("That isn't the id of an agent in Rex.") }
     if !folder.starts_with("/") || folder.contains("\0") { fail refused("The folder of an agent in Rex has to be a whole path.") }
-    if !model.is_empty() && !is_model(model) { fail outside.Failed { fault: .Refused, why: "That isn't the name of a model.", quoted: model } }
+    if !model.is_empty() && !base.is_model(model) { fail outside.Failed { fault: .Refused, why: "That isn't the name of a model.", quoted: model } }
     let program = outside.Programs.find(tool_of(cli)) ?? fail outside.Failed { fault: .NotReady, why: "${tool_of(cli)} CLI was not found in a trusted directory." }
     let title = one_line(launch.title, 48)
     let label = if title.is_empty() { "agent-${agent[29..]}" } else { title }
