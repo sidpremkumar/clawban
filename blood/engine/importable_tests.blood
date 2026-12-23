@@ -3,10 +3,10 @@ namespace engine
 priv fn from_app(id: str, runtime: data.Runtime) -> data.Thread {
     data.Thread { id: text_id(id), project: if runtime == .T3 { .Some(base.TextId<base.of.Project> { text: "p" }) } else { .None }, runtime, status: .Idle, title: id.clone() }
 }
-priv fn importing(from: data.Source) -> data.Read { .Importable { from: from.clone(), board: HOME } }
+priv fn taking_in(from: data.Source) -> data.Read { .Importable { from: from.clone(), board: HOME } }
 /// What an owner with these boards answers once it was read, and what was asked for it.
 priv fn taken_in(o: Owner, from: data.Source, known: outside.Known) -> (Result<data.Page, data.Refused>, Vec<str>) needs { Rules } {
-    let what: data.Read = importing(from)
+    let what: data.Read = taking_in(from)
     let .Some(wants) = o.wants(what, AT) else { return ((try o.read(what)), []) }
     let (came, asked) = far(what, wants, known.clone())
     match came { .Ok(page) => ((try o.importable(what, page)), asked), .Err(why) => (.Err(data.Refused { why: why.why.clone() }), asked) }
@@ -41,7 +41,7 @@ test "nothing is read for Rex while it is turned off, for a board that has no da
             assert came is .Err(why) && why.why == says && asked.is_empty()
         }
         // It may be turned off, or the board deleted, while it is being read.
-        assert (try o.importable(importing(.Panes), .Importable([]))) is .Err(why) && why.why == "Rex is turned off in Settings."
+        assert (try o.importable(taking_in(.Panes), .Importable([]))) is .Err(why) && why.why == "Rex is turned off in Settings."
         // The day and the overdue ones are the board's own.
         for overdue in [false, true] {
             o.boards.value.boards[0].value.due_today = .Some(json.keep(data.DueToday { day: "2026-03-14", include_overdue: overdue }))
@@ -66,7 +66,7 @@ test "only the app gets what can be imported, and nothing is asked for anybody e
             let one: std.os.Fd = b.joined(listener, .Some(program))?
             defer std.sys.Net.close_quiet(move one)
             let _ = b.ask(listener, one, .Hello { build: "7" })?
-            send(one, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(importing(.Threads { project: .None })) })}\n")?
+            send(one, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(taking_in(.Threads { project: .None })) })}\n")?
             b.server.turn(mut b.hub, listener)?
             assert Shared.with_mutex(asked) { mut all => all.len() } == count && b.server.reading.len() == count
         }
