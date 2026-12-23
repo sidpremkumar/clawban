@@ -31,6 +31,11 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
             if boards.cards[i].value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) { boards.cards[i].value.agent = .None }
         }
         .Labelled { card, pull, missing } => labelled(mut boards, card_at(boards, card)?, pull, missing)?
+        .PullsLabelled { board, .. } => {
+            let _ = board_at(boards, board)?
+            // The engine says it to whoever waits.
+            out.next.push(.Noticed(what.clone()))
+        }
         .Watched { board, seat, pulls } => tell_watchers(mut boards, board_at(boards, board)?, seat, pulls, now, mut out)?
         .Clock { looks } => {
             remind_all(mut boards, settings, now, mut out)
