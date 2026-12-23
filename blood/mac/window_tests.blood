@@ -124,3 +124,19 @@ test "the sidebar's agents stay folded the next time, and one is marked as read 
     next.restore(r.a.window.left)
     assert next.side.folded.agents
 }
+
+test "a click on a notification opens the window at its board, also at one that comes only with the next page" {
+    let r = rig()
+    r.page(boards(2))
+    r.hear(.Closed)
+    r.hear(.Opens { at: opened_by(std.json.encode<data.Place>(.Inbox(number(2)))) })
+    assert r.a.open && r.a.window.side.on == .Board(number(2))
+    r.hear(.Opens { at: .Some(.Board(number(3))) })
+    assert r.a.window.side.on == .Board(number(2))
+    r.page(boards(3))
+    assert r.a.window.side.on == .Board(number(3))
+    // One that is about nothing, or has something else in it.
+    r.hear(.Closed)
+    r.hear(.Opens { at: opened_by("https://example.com") })
+    assert r.a.open && r.a.window.side.on == .Board(number(3))
+}

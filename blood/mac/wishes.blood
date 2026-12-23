@@ -1,0 +1,24 @@
+/// What the engine wishes of the app and the app can do by itself: notifications, the number on the Dock icon and the alert sound. The
+/// engine has decided by then that it is to be so.
+namespace mac
+
+/// Whether the window's thread does it. The other wishes are still refused.
+fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .Badge(_) | .Play(_) }
+
+/// Only on the main thread.
+fn carry_out(wish: data.Wish) needs { shell.Notices } {
+    match wish {
+        .Notify { id, title, text, at, sound } => {
+            // Outside an app bundle macOS takes none, and a development build has none.
+            let _ = shell.Notice { id: id.clone(), title: title.clone(), text: text.clone(), opens: if at is .Some(place) { std.json.encode<data.Place>(place) } else { "" }, sound }.post()
+        }
+        .Clear { ids } => shell.take_back(ids)
+        .Badge(count) => shell.Notices.badge(count.to_u64())
+        // The Mac's own alert sound for each of them.
+        .Play(_) => shell.Notices.alert_sound()
+        _ => ()
+    }
+}
+
+/// Where the user goes who clicked on a notification that has this in it. A click on one that is about nothing only shows the window.
+fn opened_by(text: str) -> Option<data.Place> { try { .Some(std.json.decode<data.Place>(text)?) } catch { std.json.Bad { .. } => .None } }

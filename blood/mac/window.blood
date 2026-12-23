@@ -83,6 +83,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     }
     if what is .Ended { n, how } { let _ = w.chats.ended(n, how) }
     match what {
+        .Wished { .. } => ()
         .Joined => {
             w.stand = .There
             w.looked = .None
@@ -178,6 +179,12 @@ fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str
         w.saved = std.u64.MAX
         why.text()
     } }
+}
+
+/// Opens a place, as soon as the sidebar's page has its board. What has no screen here yet stays closed.
+fn Window.go(mut w: Window, at: data.Place) {
+    match at { .Board(id) | .Inbox(id) => w.made = .Some(id), _ => () }
+    w.go_to_made()
 }
 
 /// The page with it may come before the answer that names it, or after.
