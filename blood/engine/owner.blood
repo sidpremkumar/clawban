@@ -201,7 +201,8 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     o.boards = next
     if o.sidebar_changed() { topics.push(.Boards) }
-    if o.trouble.take().is_some() || before != now { topics.push(.Health) }
+    let is_forgotten: bool = o.forget_gone()
+    if o.trouble.take().is_some() || before != now || is_forgotten { topics.push(.Health) }
     o.tell(topics)
     remove_noted(mut o.boards, o.home)
     .None
