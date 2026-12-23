@@ -71,8 +71,8 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,282 lines of product and 3,140 of tests, 282 and 140 over, if every package
-there fills its share. The captain accepted 152 of the product's and none of the tests' so far. The PR that goes over says so.
+budget in `scripts/budget.txt`, but for step 5: 5,282 lines of product, 282 over, if every package
+there fills its share. The captain accepted that. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
@@ -98,14 +98,14 @@ there fills its share. The captain accepted 152 of the product's and none of the
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,650 |
-| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 900 |
-| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,100 |
-| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 650 |
-| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 350 |
-| `screens.bridge` | The Bridge | the same | 8 | 900 | 350 |
-| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 250 |
-| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 425 |
+| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,610 |
+| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 875 |
+| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,075 |
+| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 635 |
+| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 340 |
+| `screens.bridge` | The Bridge | the same | 8 | 900 | 340 |
+| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 245 |
+| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 415 |
 | `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 200 |
 | `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
@@ -231,12 +231,15 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 | Program | May |
 | --- | --- |
 | The app of the same bundle | speak for `User`, and send `Quit` and `Granted` |
-| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`) |
+| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`); `Answer` and `Continue` of a mission only as the board's `Captain` or that mission's own `MissionMate` |
 | Any other, or one macOS can't name | nothing: it gets `Refused` and the connection closes |
 
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
   too, and so is the user's word inside a record: an amendment that says it is approved, an inbox item that says it is answered.
+- **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
+  that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
+  `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` edit by an agent that changes the board's `project_folder`.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
@@ -353,7 +356,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss`, `Withdraw`, `Discuss` |
 | `start_mission` | `MissionCommand.Propose` |
 | `mission_ask` | `MissionCommand.Ask` |
-| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards. `Answer` and `Continue` stay the user's until the captain has decided |
+| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
 | `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
 | `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
 | `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |

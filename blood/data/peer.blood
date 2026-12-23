@@ -50,6 +50,8 @@ pub fn Command.has_tool(command: Command) -> bool {
         }
         .Mission(what) => match what {
             .Propose { .. } | .Edit { .. } | .Ask { .. } | .Review { .. } | .Prove { .. } | .Escaped { .. } | .Check { .. } => true
+            // The user's word, passed on by the board's captain or the mission's own mate. That it is one of them, the engine checks.
+            .Answer { .. } | .Continue { .. } => true
             // Records of the file have room for the user's word, too. An agent can't write it there.
             .Submit { stages, .. } => !stages.any({ s => s.continued_at.is_some() })
             .Amend { amendment, .. } => amendment.status == .Pending
@@ -59,7 +61,6 @@ pub fn Command.has_tool(command: Command) -> bool {
             .Add { item, .. } => item.user_spoke_at.is_none() && item.resolution.is_none()
             .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } => true
             .Discuss { on, .. } => on
-            _ => false
         }
         .Canvas(what) => match what {
             .Publish { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } | .Draw { .. } => true

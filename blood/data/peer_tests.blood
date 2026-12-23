@@ -1,7 +1,6 @@
 namespace data
 
 priv fn mission() -> base.Id<base.of.Mission> { base.Id<base.of.Mission> { uuid: std.Uuid { hi: 3, lo: 4 } } }
-priv fn board() -> base.Id<base.of.Board> { base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 2 } } }
 priv fn card() -> base.Id<base.of.Card> { base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } } }
 priv fn column() -> base.Id<base.of.Column> { base.Id<base.of.Column> { uuid: std.Uuid { hi: 5, lo: 1 } } }
 priv fn section() -> base.Id<base.of.Section> { base.Id<base.of.Section> { uuid: std.Uuid { hi: 6, lo: 1 } } }
@@ -69,6 +68,7 @@ test "an agent gets only what a tool does" {
         .Agent(.Settle { card: card(), settled: true, remove_worktree: false }),
         .Agent(.Import { board: board(), thread: thread(), card: .None, column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
+        .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
         submit(.None), amend(.Pending), note(.None, .None), .Inbox(.Discuss { board: board(), item: item(), on: true }),
         .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
     ]
@@ -123,8 +123,6 @@ test "an agent gets only what a tool does" {
         .Mission(.ShowLive { board: board(), mission: .None }),
         .Mission(.Approve { mission: mission(), skip_review: false }),
         .Mission(.SendBack { mission: mission(), note: .None }),
-        .Mission(.Answer { mission: mission(), question: question(), answer: "a" }),
-        .Mission(.Continue { mission: mission(), stage: .None }),
         .Mission(.ResolveAmendment { mission: mission(), seq: 1, approved: true }),
         .Mission(.Rerun { mission: mission() }),
         .Mission(.FinishAnyway { mission: mission() }),
