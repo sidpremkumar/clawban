@@ -2,19 +2,20 @@ namespace engine
 
 const YARD: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
 
-/// Sends two pushes for the first card and one for the second, and refuses an answer that says "no card".
+/// Sends two pushes for the first card and one for the second, tells what Linear refused, and doesn't take an answer that says "no card".
 layer Sends: data.SyncRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        let next: Vec<data.Command> = []
+        let (next, notes): (Vec<data.Command>, Vec<str>) = ([], [])
         match command {
             .Noticed(.Issues { board, .. }) => { for card in [FIRST, SECOND, FIRST] { next.push(.Card(.PushIssue(pushing(board, card)))) } }
             .Noticed(.IssuePushed { went, .. }) => {
                 boards.cards[0].value.title = std.json.encode<data.Went>(went)
                 if went == .Refused("no card") { fail data.Refused { why: "That card is gone." } }
+                if went is .Refused(why) { notes.push("Linear says $why.") }
             }
             _ => ()
         }
-        data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+        data.Outcome { answer: data.Answer { made: [], notes }, next }
     }
 }
 fn pushing(board: base.Id<base.of.Board>, card: base.Id<base.of.Card>) -> data.IssuePush { data.IssuePush { board, card, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "Water" } } }
@@ -22,28 +23,35 @@ fn issues(board: base.Id<base.of.Board>) -> data.Ask { noticing(.Issues { board,
 fn answered(card: base.Id<base.of.Card>, went: data.Went) -> data.Ask { noticing(.IssuePushed { push: pushing(HOME, card), went: went.clone() }) }
 
 /// How often it was told that the list of `HOME` changed.
-fn told(o: Owner) -> u64 { o.news("one", 0).events.filter({ e => e == .Changed(.Pushes(HOME)) }).len() }
+fn told(o: Owner) -> u64 { o.news("one", 0, true).events.filter({ e => e == .Changed(.Pushes(HOME)) }).len() }
 
-test "a card is on its way to Linear from the save to the answer, whichever that is" {
-    let ways: Vec<data.Went> = [.Saved(data.SavedIssue { link: data.IssueLink { identifier: "OPS-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i" }, url: "" } }), .Archived, .Refused("no"), .Refused("no card"), .NotSent, .Unknown]
-    for went in ways {
+test "a card is on its way to Linear from the save to the answer, whichever that is, and what went wrong is there with the last" {
+    let saved: data.Went = .Saved(data.SavedIssue { link: data.IssueLink { identifier: "OPS-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i" }, url: "" } })
+    // What Linear answers each time, how often why it refused is said then, and whether the two may differ.
+    let ways: Vec<(data.Went, u64, bool)> = [(saved, 0, false), (.Archived, 0, false), (.Refused("no"), 1, false), (.Refused("no card"), 0, true), (.NotSent, 0, true), (.Unknown, 0, true)]
+    for (went, refused, unsure) in ways {
         provide { files.Fake, TitleRules, NoMissions, Sends, Plain, OnThisMac } {
             let o: Owner = opened("one")?
-            assert o.read(.Pushes { board: HOME })? == .Pushes([]) && told(o) == 0
+            assert o.read(.Pushes { board: HOME })? == .Pushes(data.Pushing {}) && told(o) == 0
             // The engine does one batch after the other, so this is the first that anybody can read.
             assert o.act_all([issues(HOME)], AT).after.len() == 3
-            assert o.read(.Pushes { board: HOME })? == .Pushes([FIRST, SECOND]) && told(o) == 1
-            assert o.read(.Pushes { board: YARD })? == .Pushes([])
-            // The first card has another on its way, so nothing changed.
+            assert o.read(.Pushes { board: HOME })? == .Pushes(data.Pushing { cards: [FIRST, SECOND] }) && told(o) == 1
+            assert o.read(.Pushes { board: YARD })? == .Pushes(data.Pushing {})
+            // The first card has another on its way, so only what went wrong is new.
             let _ = o.act_all([answered(FIRST, went)], AT)
-            assert o.pushing(HOME) == [FIRST, SECOND] && told(o) == 1
+            let is_news: u64 = if unsure || refused > 0 { 1 } else { 0 }
+            assert o.pushing(HOME) == data.Pushing { cards: [FIRST, SECOND], refused: Vec.filled(refused, "Linear says no."), unsure } && told(o) == 1 + is_news
             let _ = o.act_all([answered(SECOND, went)], AT)
-            assert o.pushing(HOME) == [FIRST]
+            assert o.pushing(HOME).cards == [FIRST]
             let _ = o.act_all([answered(FIRST, went)], AT)
-            assert o.read(.Pushes { board: HOME })? == .Pushes([]) && told(o) == 3
-            // One that nobody waits for changes nothing.
-            let _ = o.act_all([answered(FIRST, went)], AT)
-            assert told(o) == 3
+            let end: data.Pushing = data.Pushing { cards: [], refused: Vec.filled(3 * refused, "Linear says no."), unsure }
+            assert o.read(.Pushes { board: HOME })? == .Pushes(end.clone()) && told(o) == 3 + is_news
+            // One that nobody waits for changes nothing, and neither does another board's pass.
+            let _ = o.act_all([answered(FIRST, went), issues(YARD)], AT)
+            assert o.pushing(HOME) == end && told(o) == 3 + is_news
+            // The next pass begins anew.
+            let _ = o.act_all([issues(HOME)], AT)
+            assert o.pushing(HOME) == data.Pushing { cards: [FIRST, SECOND] } && told(o) == 4 + is_news
         }
     }
 }
@@ -54,15 +62,73 @@ test "a push that wasn't saved with its change isn't on its way, and an answer t
         let _ = o.act_all([issues(HOME)], AT)
         std.sys.Fs.remove_tree(FOLDER)?
         let lost: Done = o.act_all([issues(YARD), data.Ask { change: "a", by: .User, command: titled(FIRST, "Mow") }], AT)
-        assert lost.after.is_empty() && o.pushing(YARD).is_empty()
-        assert o.act_all([answered(SECOND, .Archived)], AT).answers[0].is_err() && o.pushing(HOME) == [FIRST]
+        assert lost.after.is_empty() && o.pushing(YARD) == data.Pushing {}
+        assert o.act_all([answered(SECOND, .Archived)], AT).answers[0].is_err() && o.pushing(HOME) == data.Pushing { cards: [FIRST], unsure: true }
         // Another engine knows of none.
         std.sys.Fs.make_dir_all(FOLDER)?
-        assert opened("two")?.pushing(HOME).is_empty()
+        assert opened("two")?.pushing(HOME) == data.Pushing {}
     }
 }
 
-test "only the engine's own watchers read what is on its way" {
-    for program in [data.Program.App, .Server] { assert !data.Call.Read(.Pushes { board: HOME }).may_come_from(.Some(program)) }
+test "what is for the loops in the engine's process nobody else reads, says or hears" {
+    let suggested: data.Command = .Noticed(.Suggested { projects: [] })
+    let clawban: data.Caller = .Clawban
+    let callers: Vec<data.Caller> = [.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, clawban]
+    for program in [data.Program.App, .Server] {
+        assert !data.Call.Read(.Pushes { board: HOME }).may_come_from(.Some(program))
+        assert data.Call.Read(.Looking).may_come_from(.Some(program)) == (program == .Server)
+        for by in callers { assert !data.Call.Act(data.Ask { change: "a", by, command: suggested.clone() }).may_come_from(.Some(program)) }
+    }
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for by in callers { assert o.act_all([data.Ask { change: "a", by, command: suggested.clone() }], AT).answers[0].is_ok() == (by == clawban) }
+        for (event, is_inside) in [
+            (data.Event.SyncNow { board: HOME }, true), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
+            (.Changed(.Boards), false), (.Changed(.Board(HOME)), false), (.Changed(.Pull("p")), false), (.Changed(.Chat(text_id("t"))), false), (.Changed(.Health), false)
+        ] {
+            let before: u64 = o.last()
+            o.say(event)
+            assert o.news("one", before, true).events == [event.clone()] && o.news("one", before).events.is_empty() == is_inside
+        }
+        // As whoever did something outside says it.
+        assert o.grant(.Acted(.LookAtPull("p")), AT) is .Done && o.news("one", o.last() - 1, true).events == [data.Event.Changed(.LookAtPull("p"))]
+    }
     assert data.Read.Pushes { board: HOME }.shows(.Pushes(HOME)) && !data.Read.Pushes { board: HOME }.shows(.Pushes(YARD))
 }
+
+test "whoever syncs hears once of each wish for it, and nothing is done outside" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let ask: data.Ask = data.Ask { change: "now", by: .User, command: .Board(.Sync { board: HOME }) }
+        assert o.act_all([ask.clone()], AT).answers[0].is_err() && o.last() == 0
+        o.boards.value.boards[0].value.linear = .Some(json.keep(data.LinearLink { project_id: .None, team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+        // The same press twice is one, and another press is another.
+        for (change, count) in [("now", 1u64), ("now", 1), ("then", 2)] {
+            let done: Done = o.act_all([data.Ask { change: change.clone(), ..ask.clone() }], AT)
+            assert done.answers[0].is_ok() && done.after.is_empty()
+            assert o.news("one", 0, true).events.filter({ e => e == .SyncNow { board: HOME } }).len() == count
+        }
+    }
+}
+
+test "the user's projects without a board are suggested, and the sidebar is told only when it shows others" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        // The project's id and its teams, what is suggested then, and whether that is news.
+        let steps: Vec<(Vec<(str, str)>, Vec<str>, bool)> = [
+            ([], [], false), ([("a", "t"), ("b", "t,u"), ("d", "")], ["a", "b"], true), ([("a", "t"), ("b", "t,u")], ["a", "b"], false), ([("b", "t")], ["b"], true)
+        ]
+        for (projects, shown, is_news) in steps {
+            let before: u64 = o.last()
+            assert o.act_all([noticing(.Suggested { projects: [data.Named { id: p.0.clone(), more: p.1.clone(), name: "Beds" } for p in projects] })], AT).after.is_empty()
+            assert suggested(o)? == shown && o.news("one", before).events == (if is_news { [data.Event.Changed(.Boards)] } else { [] })
+        }
+        // It has a board now.
+        let link: data.LinearLink = data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "b" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }
+        let _ = o.act(data.Ask { change: "link", by: .User, command: .Board(.Edit { board: HOME, edits: [.Linear(.Some(link))] }) }, AT)?
+        assert suggested(o)?.is_empty()
+        // They are in no file, and another engine knows of none.
+        assert !std.text.from_utf8_lossy(std.sys.Fs.read("$FOLDER/$FILE")?).contains("Beds")
+    }
+}
+fn suggested(o: Owner) -> Vec<str> needs { Rules } fails { data.Refused } { if o.read(.Boards)? is .Boards(it) { [p.id.clone() for p in it.suggested] } else { [] } }

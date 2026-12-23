@@ -46,7 +46,7 @@ pub struct Server {
     priv has_quit: bool
 }
 
-pub bundle Serves = { Rules, Saves, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside }
+pub bundle Serves = { Rules, Saves, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Zone }
 
 pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock } {
     Server { owner, build: build.clone(), guests: Map.new(), alone_ms: uptime_ms(), has_quit: false }
@@ -55,6 +55,11 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
 fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+/// For the rules. The user may have come to another zone since the last time.
+fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone } {
+    s.owner.seen.zone_minutes = Zone.minutes()
+    today()
+}
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
@@ -191,7 +196,7 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
     if acts.is_empty() { return }
     let asks: Vec<data.Ask> = []
     for (_, ask) in acts { asks.push(ask.clone()) }
-    let Done { answers, after } = s.owner.act_all(asks, today())
+    let Done { answers, after } = s.owner.act_all(asks, s.now())
     for i in 0..acts.len() {
         let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
         say(mut hub, acts[i].0, reply, false)

@@ -104,7 +104,7 @@ fn Syncer.hear_pushes(mut s: Syncer) needs { data.Engine, std.sys.Clock } fails 
     let left: Vec<Sending> = []
     for one in s.sending.clone() {
         let page: data.Page = try { data.Engine.read(.Pushes { board: one.board })? } catch { data.Refused { .. } => { left.push(one.clone()); continue }, _ => ? }
-        let .Pushes(cards) = page else { left.push(one.clone()); continue }
+        let .Pushes(data.Pushing { cards, .. }) = page else { left.push(one.clone()); continue }
         s.passes.sends(one.board, cards, moment())
         if cards.is_empty() { let _ = tell_engine("", sync_ended(one.board, one.link, one.trouble))? } else { left.push(one.clone()) }
     }

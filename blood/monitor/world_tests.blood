@@ -50,7 +50,7 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
                 .Pushes { .. } => {
                     let there: Vec<base.Id<base.of.Card>> = []
                     for (from, cards) in n.pushes { if from <= now { there = cards.clone() } }
-                    data.Page.Pushes(there)
+                    data.Page.Pushes(data.Pushing { cards: there })
                 }
                 .Looking => {
                     let there: data.Page = data.Page.Looking { at: .None, board: .None, chat: .None, since: .None }

@@ -29,9 +29,21 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
             continue
         }
         let came: Result<(), outside.Failed> = done(errands[i])?
+        if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if came is .Err(why) { failed.push((i, why.clone())) }
     }
     failed
+}
+
+fn may_have_happened(why: outside.Failed) -> bool { why.fault is .TimedOut | .Unreadable }
+
+/// What shows only at a look what the act did to it. What else the engine does with a thread it says itself.
+priv fn looked_at(command: data.Command) -> Option<data.Topic> {
+    match command {
+        .Agent(.Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread }) => .Some(.LookAtThread(thread.clone()))
+        .Pull(.Act { pull, act }) => if act is .Merge { .. } | .Labels { .. } | .Comment { .. } | .Reply { .. } | .Resolve { .. } { .Some(.LookAtPull(pull.clone())) } else { .None }
+        _ => .None
+    }
 }
 
 /// What the user or an agent is told of it.

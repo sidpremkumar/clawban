@@ -88,7 +88,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
         let call: data.Call = match move what {
             .Call(call) => call
             .Wish(wish) => {
-                give(move back, .Granted(s.owner.grant(wish, today())))
+                give(move back, .Granted(s.owner.grant(wish, s.now())))
                 continue
             }
         }
@@ -111,7 +111,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             _ => answer(move back, .Refused(data.Refused { why: "Not from inside." }))
         }
     }
-    let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, today()) }
+    let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, s.now()) }
     let n: u64 = 0
     for back in move backs {
         answer(move back, match answers[n] { .Ok(said) => .Did(said.clone()), .Err(why) => .Refused(why.clone()) })
