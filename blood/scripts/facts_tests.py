@@ -41,9 +41,9 @@ class Beside(unittest.TestCase):
     def test_the_caller_and_its_parents_do_not_count(self):
         self.assertEqual(self.found("/bin/bash rust/scripts/check.sh", me=41), set())
 
-    def test_a_check_may_run_beside_the_rust_check_but_nothing_beside_a_measurement(self):
+    def test_a_check_and_a_window_may_run_beside_the_rust_check_but_nothing_beside_a_measurement(self):
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
-        self.assertIn("the Rust check", facts.KEEPS_OUT["window"])
+        self.assertNotIn("the Rust check", facts.KEEPS_OUT["window"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
         self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
 
