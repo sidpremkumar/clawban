@@ -51,8 +51,10 @@ impl Says {
             Tool::Git if has("status") => Output::ok(self.status.replace('\n', "\0")),
             Tool::Git if has("HEAD") && has("rev-parse") => Output::ok(self.head.clone()),
             // Somewhere else, as for a worktree of git's.
-            Tool::Git if has("--git-common-dir") => Output::ok("/\n"),
+            Tool::Git if has("--git-common-dir") || has("--git-dir") => Output::ok("/\n"),
             Tool::Git if has("symbolic-ref") => Output::ok(self.branch.clone()),
+            // Only a clone's are listed one by one, and it has none.
+            Tool::Git if has("rev-list") && !has("--count") => Output::ok(""),
             Tool::Git if has("@{u}..HEAD") => match self.ahead {
                 Some(ahead) => count(ahead),
                 None => Output::failed(128, "fatal: no upstream configured"),

@@ -76,6 +76,33 @@ pub(super) fn status(output: &[u8]) -> Status {
     status
 }
 
+/// What `git ls-files -v --stage -z` says about tracked files that isn't plain.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Index {
+    /// Files git was told to assume unchanged or to skip.
+    pub hidden: Vec<PathBuf>,
+    pub submodules: Vec<PathBuf>,
+}
+
+/// `None` when it isn't the list it should be. An entry is `H 100644 <id> 0<tab><path>`.
+pub(super) fn index(output: &[u8]) -> Option<Index> {
+    let mut index = Index::default();
+    for entry in output.split(|byte| *byte == 0).filter(|e| !e.is_empty()) {
+        let tab = entry.iter().position(|byte| *byte == b'\t')?;
+        let (about, path) = (std::str::from_utf8(&entry[..tab]).ok()?, &entry[tab + 1..]);
+        let (tag, rest) = about.split_once(' ')?;
+        let path = PathBuf::from(OsStr::from_bytes(path));
+        // Lower case is for assume-unchanged, whatever else the file is.
+        if tag == "S" || tag.chars().any(|tag| tag.is_ascii_lowercase()) {
+            index.hidden.push(path.clone());
+        }
+        if rest.split_once(' ')?.0 == "160000" {
+            index.submodules.push(path);
+        }
+    }
+    Some(index)
+}
+
 /// A clone or repo Clove lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClovePath {
@@ -146,7 +173,7 @@ pub(super) fn says_forked(output: &Output) -> bool {
     says(output, &["--keep-forks", "forked", "has forks"])
 }
 
-/// A pull request in `gh pr list --json state,headRefOid,mergedAt,url`.
+/// A pull request in `gh pr list --json state,headRefOid,mergedAt,url,headRepository,headRepositoryOwner`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct GhPr {
@@ -158,9 +185,48 @@ pub(super) struct GhPr {
     pub merged_at: Option<String>,
     #[serde(default)]
     pub url: Option<String>,
+    /// `null` once it was deleted, like its owner.
+    #[serde(default)]
+    pub head_repository: Option<GhRepo>,
+    #[serde(default)]
+    pub head_repository_owner: Option<GhOwner>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(super) struct GhRepo {
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(super) struct GhOwner {
+    #[serde(default)]
+    pub login: String,
 }
 
 impl GhPr {
+    /// The `owner/name` its branch is in.
+    pub fn head_repo(&self) -> Option<String> {
+        let owner = self.head_repository_owner.as_ref()?.login.trim();
+        let name = self.head_repository.as_ref()?.name.trim();
+        (!owner.is_empty() && !name.is_empty()).then(|| format!("{owner}/{name}"))
+    }
+
+    /// The `owner/name` it was opened in, from its address. `gh` lists only those of the project's.
+    fn base_repo(&self) -> Option<String> {
+        let mut parts = self.url.as_deref()?.trim().rsplit('/');
+        parts.next()?.parse::<u64>().ok()?;
+        let (pull, name, owner) = (parts.next()?, parts.next()?, parts.next()?);
+        let is_whole = pull == "pull" && !name.is_empty() && !owner.is_empty();
+        is_whole.then(|| format!("{owner}/{name}"))
+    }
+
+    /// Whether its branch is in the project's repository, not in a fork. `false` when GitHub doesn't say.
+    pub fn is_from_own_repo(&self) -> bool {
+        let both = self.head_repo().zip(self.base_repo());
+        both.is_some_and(|(head, base)| head.eq_ignore_ascii_case(&base))
+    }
+
     pub fn merged_at(&self) -> Option<Timestamp> {
         self.merged_at.as_deref()?.trim().parse().ok()
     }

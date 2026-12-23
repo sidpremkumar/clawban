@@ -107,7 +107,6 @@ impl RexRuntime {
         let how = RemoveOptions {
             approve_clove_steps: remove.approve_clove_steps,
             keep_forks: remove.keep_forks,
-            force: false,
         };
         worktrees
             .remove(&target, how, Confirmed::by_user(path))
