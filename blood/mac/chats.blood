@@ -6,7 +6,7 @@ namespace mac
 priv const MOST: u32 = 100
 
 /// What waits for the engine's answer: what was done with `id` of the chat `key`.
-priv struct Asked { n: u64, key: str, id: str, what: Did }
+priv struct Asked { n: u64, key: str, id: str, what: Did, pictures: Vec<str> = [] }
 @derive(Copy, Eq) priv enum Did { Sent, Answered, Queued }
 
 pub struct Chats {
@@ -148,13 +148,13 @@ priv fn tool_of(tool: data.ChatTool) -> chat.Tool {
 /// How a command of the chat's ended. False when it wasn't one.
 fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
     let .Some(at) = c.asked.view_of().find_index({ a => a.n == n }) else { return false }
-    let .Some(Asked { key, id, what, .. }) = c.asked.try_remove(at) else { return false }
+    let .Some(Asked { key, id, what, pictures, .. }) = c.asked.try_remove(at) else { return false }
     // Nobody but the user does anything a second time that may be done already.
     let went: chat.Went = match how { .Did(_) => .Did, .Gone(gone) => if gone.may_have_acted { .Unsure } else { .Not }, .Refused(why) => if why.may_have_happened { .Unsure } else { .Not } }
     match what {
         .Answered => c.screen.answer_went(key, id, went is .Did)
         .Queued => c.screen.queue_went(key, id, went)
-        .Sent => match went { .Did => c.screen.taken(key, id), .Unsure => c.screen.unsure(key, id), .Not => c.screen.not_sent(key, id) }
+        .Sent => match went { .Did => { c.screen.taken(key, id); c.screen.received(pictures) }, .Unsure => c.screen.unsure(key, id), .Not => c.screen.not_sent(key, id) }
     }
     true
 }
@@ -170,23 +170,17 @@ fn Window.shows_chat(mut w: Window, is_open: bool) {
     let outs: Vec<chat.Out> = if is_open { [] } else { w.chats.screen.leave() }
     w.chats.screen.update(.Seen { seen: is_open }, mut ui.Cmds.new<chat.In>())
     outs.append_move(w.chats.screen.take())
-    let _ = w.heed_chat(move outs)
+    w.heed_chat(move outs)
 }
 
-/// Does what the chat gave out. Whatever the app can't do yet is named.
-fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) -> str {
-    let later = ""
+/// Does what the chat gave out.
+fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
     for out in move outs {
         match move out {
             .Send { chat: key, id, text, pictures, steer } => {
-                // No engine passes them on yet, and the agent shouldn't get the words without them.
-                if !pictures.is_empty() {
-                    w.chats.screen.not_sent(key, id)
-                    later = "Sending pictures"
-                    continue
-                }
-                w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn } }))
-                w.chats.asked.push(Asked { n: w.count, key, id, what: .Sent })
+                // `with_copies` puts names in the place of these paths.
+                w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn }, pictures: pictures.clone() }))
+                w.chats.asked.push(Asked { n: w.count, key, id, what: .Sent, pictures })
             }
             .Answer { chat: key, item, text, picked, secret } => {
                 let words: Option<str> = if picked.is_empty() { .Some(text) } else { .None }
@@ -224,7 +218,6 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) -> str {
             }
         }
     }
-    later
 }
 
 priv fn thread_of(key: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: key.clone() } }
