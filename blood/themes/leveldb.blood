@@ -63,7 +63,8 @@ priv fn sized(b: [u8], mut at: u64) -> Option<Vec<u8>> {
 
 /// Adds what a log holds. A write that is too long for one block is cut into a first, middle and last record.
 fn Records.add_log(mut r: Records, file: [u8]) {
-    let pieces: Option<Vec<u8>> = .None
+    let whole: Vec<u8> = []
+    let is_begun = false
     let start: u64 = 0
     while start < file.len() {
         let block = file[start..std.num.min(start + LOG_BLOCK, file.len())].to_vec()
@@ -74,15 +75,18 @@ fn Records.add_log(mut r: Records, file: [u8]) {
             let .Some(record) = take(block, mut at, header[4].to_u64() + header[5].to_u64() * 256) else { break }
             match header[6] {
                 1 => {
-                    pieces = .None
+                    is_begun = false
                     let _ = r.add_batch(record)
                 }
-                2 => pieces = .Some(record),
+                2 => {
+                    whole = record
+                    is_begun = true
+                }
                 3 | 4 => {
-                    let .Some(whole) = pieces.clone() else { continue }
+                    if !is_begun { continue }
                     for b in record { whole.push(b) }
-                    pieces = if header[6] == 4 { .None } else { .Some(whole.clone()) }
                     if header[6] == 4 { let _ = r.add_batch(whole) }
+                    is_begun = header[6] == 3
                 }
                 // The rest of the block is padding.
                 _ => break,
