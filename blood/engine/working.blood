@@ -46,7 +46,8 @@ priv fn hand_out(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>, 
 fn lanes(errands: Vec<Errand>) -> Vec<Job> {
     let out: Vec<Job> = []
     for errand in errands {
-        let lane: str = lane_of(errand.command)
+        // Reading for one command holds nothing else up.
+        let lane: str = if errand.looks.is_empty() { lane_of(errand.command) } else { "look ${errand.change}" }
         if out.find_index({ job => job.lane == lane }) is .Some(i) && out[i].work is .Errands(others) {
             let all: Vec<Errand> = others.clone()
             all.push(errand.clone())

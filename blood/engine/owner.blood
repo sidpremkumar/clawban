@@ -95,6 +95,15 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     done
 }
 
+/// One whose rules need what was just read outside for it. That counts for this one alone.
+fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment) -> Done needs { Rules, Saves } {
+    let was: data.Seen = o.seen.clone()
+    o.seen = data.Seen { issues: found.issues.clone(), due: found.due.clone(), states: found.states.clone(), threads: found.threads.clone(), projects: found.projects.clone(), files: found.files.clone(), ..was.clone() }
+    let done: Done = o.act_all([ask.clone()], at)
+    o.seen = data.Seen { at: o.seen.at, pulls: o.seen.pulls.clone(), starting: o.seen.starting.clone(), ..was }
+    done
+}
+
 priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
     // A refusal by its place. One by a rule spoils the copy, for it may have changed a part before: then the rest is done anew
     // without it, so this goes round at most once for each ask.
@@ -238,8 +247,10 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         }
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
-        let change: str = if is_kept && answers_late(ask.command) && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
-        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { move command }, by_user: ask.by == .User && is_theirs, asked_by, change })
+        // The board of a day is saved before its icon is fetched, and whoever asked for both hears of both.
+        let is_extra: bool = ask.command is .Board(.DueToday { .. }) && command is .Board(.Edit { .. })
+        let change: str = if is_kept && (is_extra || (answers_late(ask.command) && (is_theirs || is_their_message(ask.command, command)))) { ask.change.clone() } else { "" }
+        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { move command }, by_user: ask.by == .User && is_theirs, asked_by, change, is_extra })
     }
     drop_completed(mut kept.value, at)
     // Before it is kept: the same change again hears what was so the first time.

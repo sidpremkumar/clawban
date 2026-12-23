@@ -6,10 +6,13 @@ namespace engine
 const MOST_LATE: u64 = 64
 
 /// `saved` is what the change itself was answered. What came of it outside is added to that.
-struct Late { change: str, hash: u64, saved: data.Answer, guests: Vec<u64> = [], reply: Option<data.Reply> = .None }
+/// `ask` is there while something is read outside for it, and nothing is saved yet.
+struct Late { change: str, hash: u64, saved: data.Answer, guests: Vec<u64> = [], reply: Option<data.Reply> = .None, ask: Option<data.Ask> = .None }
 
 /// Lets the connection `id` wait for what comes of `ask`. True when it is to be begun now, and only then: later
 /// `Lates.over` has to say what came of it, also after a trap or a time limit.
+///
+/// Nobody is judged here: whoever begins a command that the rules don't see has to look at who asks before this.
 fn Server.waits(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, saved: data.Answer = data.Answer { made: [], notes: [] }) -> bool needs { Serves } {
     let guest: Guest = s.guests.lookup(id) ?? return false
     let hash: u64 = ask.hash()
@@ -74,13 +77,19 @@ fn answers_late(command: data.Command) -> bool {
     }
 }
 
+<<<<<<< HEAD
 /// For a change whose end nobody saw.
 pub fn not_known() -> data.Reply { .Refused(data.Refused { why: "Clawban doesn't know whether that was done. Look before you ask for it again.", may_have_happened: true }) }
 
 /// For the thread that did it: says what came of the command that `change` names.
 pub shareable service Lates { fn over(change: str, reply: data.Reply); }
+=======
+/// For the thread that did it: says what came of the command that `change` names, or what was read for it.
+pub shareable service Lates { fn over(change: str, reply: data.Reply); fn found(change: str, seen: data.Seen); }
+>>>>>>> 1af5f727ba2da139664eb4c622e47b72eb9e200d
 
 /// An engine that is gone needs no word of it.
 pub layer InLates(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Lates {
     fn over(change: str, reply: data.Reply) { let _ = (try asked_of(desk, bell, .Late { change: change.clone(), reply: reply.clone() })).is_ok() }
+    fn found(change: str, seen: data.Seen) { let _ = (try asked_of(desk, bell, .Found { change: change.clone(), seen: seen.clone() })).is_ok() }
 }

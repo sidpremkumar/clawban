@@ -61,15 +61,16 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
 fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
-/// For the rules. The user may have come to another zone since the last time.
-fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone } {
+/// For the rules and the log. The user may have come to another zone since the last time, or added a key.
+fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers } {
+    s.owner.redactor = Bearers.secrets()
     s.owner.seen.zone_minutes = Zone.minutes()
     today()
 }
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
-    s.owner.take_rusts(today())
+    s.owner.take_rusts(s.now())
     let waits: Vec<Waiting> = []
     let came: Result<(), std.sys.IoError> = try {
         while !s.is_over() {
@@ -214,16 +215,24 @@ priv fn heard(line: str) -> data.Call fails { data.Refused } {
     asks.call
 }
 
-priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) needs { Serves } {
+priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) needs { Serves } {
+    if came.is_empty() { return }
+    let at: base.Moment = s.now()
+    let acts: Vec<(u64, data.Ask)> = []
+    for (id, ask) in came { if !s.looks_first(mut hub, id, ask, at) { acts.push((id, ask.clone())) } }
     if acts.is_empty() { return }
     let asks: Vec<data.Ask> = []
     for (_, ask) in acts { asks.push(ask.clone()) }
+<<<<<<< HEAD
     // Saved before now: this is asked again, and what was done outside is over, or ended with the engine before this one.
     let is_old: Vec<bool> = [answers_late(ask.command) && s.owner.boards.value.changes.any({ c => c.value.id == ask.change }) for ask in asks]
     let Done { answers, after } = s.owner.act_all(asks, s.now())
+=======
+    let Done { answers, after } = s.owner.act_all(asks, at)
+>>>>>>> 1af5f727ba2da139664eb4c622e47b72eb9e200d
     for i in 0..acts.len() {
         let ask: data.Ask = asks[i].clone()
-        if answers[i] is .Ok(saved) && !ask.change.is_empty() && (after.any({ e => e.change == ask.change }) || s.owner.waiting.any({ e => e.change == ask.change })) {
+        if answers[i] is .Ok(saved) && !ask.change.is_empty() && s.goes_on(after, ask.change) {
             let _ = s.waits(mut hub, acts[i].0, ask, saved)
             continue
         }
@@ -233,12 +242,17 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
     if !after.is_empty() { Outside.after(after) }
 }
 
+<<<<<<< HEAD
 /// What is wished of the app is said to nobody else.
 fn Server.news(s: Server, guest: Guest, engine: str, after: u64) -> data.News {
     let news: data.News = s.owner.news(engine, after)
     if guest.peer.program != .Some(.App) { news.events = news.events.filter { e => !(e is .Wished { .. }) } }
     news
 }
+=======
+/// Whether something is still done outside for that change, whose answer waits for it.
+fn Server.goes_on(s: Server, after: Vec<Errand>, change: str) -> bool { after.any({ e => e.change == change }) || s.owner.waiting.any({ e => e.change == change }) }
+>>>>>>> 1af5f727ba2da139664eb4c622e47b72eb9e200d
 
 /// Everybody who waited for something new.
 fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
