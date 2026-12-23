@@ -81,7 +81,7 @@ test "whoever has no seat on the board watches nothing there, unless for its cap
     }
     for i in 0..3 { assert watches(w, args, roles(GARDEN)[i]).commands() == watch(.None) }
     // A mission that is over has no seat for its mate, and one that was settled has none either.
-    let open: data.Phase = w.missions[0].1.phase.clone()
+    let open: data.Phase = w.missions[0].1.phase
     for over in [data.Phase.Done, .Cancelled] {
         w.missions[0].1.phase = over
         for did in [watches(w, args, roles(GARDEN)[1]), watches(w, args, .Agent, .Some("mcp:t-mate"))] { assert did.why == only && did.asks.is_empty() }
