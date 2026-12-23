@@ -37,7 +37,7 @@ The window is `screens.settings`, a page at a time; what it asks for is done by 
 | `mac/src/screens/settings/tests.rs` `the_demos_mcp_button_says_what_it_would_do` | later: step 8: `screens.settings`: the page MCP |
 | `mac/src/screens/settings/tests.rs` `a_key_is_saved_when_it_works_and_forgotten_when_asked` | later: step 8: the engine's side of the settings |
 | `mac/src/screens/settings/tests.rs` `a_file_of_keys_that_cant_be_read_can_only_be_tried_again` | `screens/settings/pages_tests.blood` "how a service stands is said, and a file of keys that can't be read can only be tried again" |
-| `mac/src/screens/settings/tests.rs` `t3_is_folded_and_its_models_arent_missed_only_with_rex_alone` | later: step 8: `screens.settings`: the page T3 Code & Models |
+| `mac/src/screens/settings/tests.rs` `t3_is_folded_and_its_models_arent_missed_only_with_rex_alone` | `screens/settings/models_tests.blood` "a missing list of models is said, but not to who has Rex alone" |
 | `mac/src/screens/settings/tests.rs` `rex_is_looked_at_only_while_it_is_on` | later: step 8: `screens.settings`: the page Rex Runtime |
 | `mac/src/screens/settings/tests.rs` `a_repo_is_added_once_and_a_folder_without_one_says_so` | later: step 8: `screens.settings`: adding a repository |
 | `mac/src/screens/settings/tests.rs` `an_argument_is_one_token_and_none_that_a_launch_leaves_out` | later: step 8: `screens.settings`: arguments for the command lines |
