@@ -244,7 +244,11 @@ priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) need
             let _ = s.waits(mut hub, acts[i].0, ask, saved)
             continue
         }
-        let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
+        let reply: data.Reply = match answers[i] {
+            // It was drawn too long ago to say where, or is lost with the engine before this one.
+            .Ok(answer) => if ask.command is .Canvas(.Draw { .. }) { not_known() } else { .Did(answer.clone()) }
+            .Err(why) => .Refused(why.clone())
+        }
         say(mut hub, acts[i].0, reply, false)
     }
     if !after.is_empty() { Outside.after(after) }

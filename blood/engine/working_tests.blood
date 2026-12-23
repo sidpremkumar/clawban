@@ -76,7 +76,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
     defer Shared.release_mutex<outside.Known>(move state)
     let works: Works = Works.open()
     defer works.release()
-    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Offline, NoFiles, NoPocket, SetsNothing } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Offline, NoFiles, NoPocket, SetsNothing, Notes(state) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

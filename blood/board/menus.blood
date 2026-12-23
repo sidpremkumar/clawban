@@ -24,7 +24,7 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
             m.line()
             m.item("Start Agent", send(about(card.id, .Press { what: .Start })))
         }
-    } else {
+    } else if card.agent.is_there() {
         m.line()
         if card.agent is .Waiting { .. } { m.item("Answer", send(about(card.id, .Press { what: .Answer }))) }
         m.item("Open Chat", send(about(card.id, .Press { what: .Chat })))

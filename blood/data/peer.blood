@@ -7,6 +7,8 @@ namespace data
 /// `from` is `.None` for any other program, and when macOS can't tell.
 pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     let .Some(program) = from else { return false }
+    // Where a picture may go is for the rules to say, so nobody sends it.
+    if call is .Act(ask) && ask.command is .Canvas(.Draw { into, .. }) && !into.is_empty() { return false }
     match call {
         .Hello { .. } | .News { .. } => true
         .Read(.Who { .. }) | .Denied(_) => program == .Server

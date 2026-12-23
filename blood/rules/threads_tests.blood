@@ -68,7 +68,7 @@ test "a thread's card has its link, its agent and its project" {
 }
 
 test "a session has an issue if that is asked for, else if the board says so" {
-    let how: data.Start = NOTHING_CHOSEN
+    let how: data.Start = data.Start {}
     how.prompt = .Some("Weed")
     // What was asked for, what the board says, and whether there is one.
     let cases: Vec<(Option<bool>, Option<bool>, bool)> = [(.None, .None, true), (.Some(false), .None, false), (.None, .Some(false), false), (.Some(true), .Some(false), true)]
@@ -129,7 +129,7 @@ test "a thread that somebody has, or that nobody read, is not taken" {
     }
     // Nothing starts or comes on a card that is on its way out.
     let leaving: base.Id<base.of.Card> = w.cards[going].value.id
-    for command in [taking("free-1", .Some(leaving), GARDEN), .Agent(.Start { card: leaving, how: NOTHING_CHOSEN })] { assert why_not(mut w, command, saw(threads)) == "That card is being deleted." }
+    for command in [taking("free-1", .Some(leaving), GARDEN), .Agent(.Start { card: leaving, how: data.Start {} })] { assert why_not(mut w, command, saw(threads)) == "That card is being deleted." }
 }
 
 test "another thread on a card leaves it where it is and remembers the old one" {
@@ -159,7 +159,7 @@ test "a quick task is a card named after its first line, and its agent starts" {
     ]
     for (prompt, title) in titles_of { assert task_title(prompt) == title }
 
-    let how: data.Start = NOTHING_CHOSEN
+    let how: data.Start = data.Start {}
     let task: data.Command = .Agent(.QuickTask { board: n<base.of.Board>(GARDEN), column: .None, ticket: .None, hands_off: true, how: how.clone() })
     let w: data.Workspace = world()
     assert why_not(mut w, task, saw([])) == "Say what the agent should do."
@@ -172,7 +172,7 @@ test "a quick task is a card named after its first line, and its agent starts" {
         if in_rex { w.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/garden", repo_title: "garden" })) } else { w.boards[0].value.t3 = .Some(json.keep(a_place("p-1"))) }
         let came: data.Outcome = with_issues(mut w, task, saw([]), data.Settings {})?
         let card: view data.Card = w.cards[0].value
-        assert came.next == [.Agent(.Start { card: card.id, how: NOTHING_CHOSEN })] && came.answer.made == [.Card(card.id)]
+        assert came.next == [.Agent(.Start { card: card.id, how: data.Start {} })] && came.answer.made == [.Card(card.id)]
         assert card.title == "/review it" && card.notes == "/review it" && card.column_id == col(GARDEN, 1) && card.hands_off == .Some(true) && card.allow_slash_passthrough == .Some(true)
         assert card.title_follows_thread.is_none() == in_rex && w.boards[0].value.last_task_project_id == .Some(base.TextId<base.of.Project> { text: project.clone() })
     }
