@@ -62,3 +62,19 @@ test "a board tells when a message to its coordinators was given up, goes again 
     left.outbox = [json.keep(data.Letter { given_up: .Some("it was tried 5 times."), ..letter })]
     for other in [old, new] { assert changed(other, left) == [.Board(HOME)] && changed(left, other) == [.Board(HOME)] }
 }
+
+test "a mission's mate that is settled, replaced or gone renews its board's page, which shows the seats" {
+    let mate: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "mate" } }
+    let there: data.Mission = data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(mate.clone())), title: "Grow" }
+    let old: data.Workspace = boards()?
+    old.missions.insert(HOME.text(), [json.keep(there.clone())])
+    let settled: data.Coordinator = data.Coordinator { settled: .Some(true), ..mate.clone() }
+    let next: data.Coordinator = data.Coordinator { thread_id: base.TextId<base.of.Thread> { text: "next" }, ..mate }
+    let after: Vec<Option<json.Kept<data.Coordinator>>> = [.Some(json.keep(settled)), .Some(json.keep(next)), .None]
+    for now in after {
+        let new: data.Workspace = boards()?
+        new.missions.insert(HOME.text(), [json.keep(data.Mission { mate: now.clone(), ..there.clone() })])
+        let told: Vec<data.Topic> = changed(old, new)
+        assert told == [.Board(HOME), .Missions(HOME)] && changed(new, old) == told && told.any({ t => data.Read.Board(HOME).shows(t) })
+    }
+}

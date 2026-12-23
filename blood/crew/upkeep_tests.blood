@@ -258,7 +258,7 @@ test "a session that lost its tools is started anew and told, but not in the mid
 /// From when on each of them is said to be gone.
 priv fn gone_since(e: Evening) -> Vec<(i64, str)> {
     let out: Vec<(i64, str)> = []
-    for (at, all) in e.house.saw { for one in all { if one.gone && !(out.any { o => o.1 == one.thread.text }) { out.push((at, one.thread.text.clone())) } } }
+    for (at, all) in e.house.saw { for one in all { if one.status == .Some(.Missing) && !(out.any { o => o.1 == one.thread.text }) { out.push((at, one.thread.text.clone())) } } }
     out
 }
 
