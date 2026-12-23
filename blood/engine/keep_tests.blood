@@ -55,6 +55,40 @@ test "a save by the engine keeps yesterday's boards, and stops when the folder i
     }
 }
 
+test "a folder that was moved away, and one put in its place, get no log, lose no file and give no messages" {
+    for is_replaced in [false, true] {
+        provide { std.sys.Host, TitleRules, NoMissions, OnThisMac } {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place: store.Place = store.Place.new(dir.join("data")?)?
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start("one", place, held, data.Settings {}, seen())?
+                std.sys.Fs.rename(place.path(), dir.join("away")?)?
+                let kept: str = dir.join("data/canvases/Beds.html")?
+                let theirs: str = dir.join("data/outbox.json")?
+                if is_replaced {
+                    std.sys.Fs.make_dir_all(dir.join("data/canvases")?)?
+                    for file in [kept.clone(), theirs.clone()] { std.sys.write_text(file, "theirs")? }
+                }
+                let moves: Moves = Moves.new(o.boards.value, o.on_way)
+                moves.log(AT, "a line")
+                assert !moves.write(o.folder, o.home)
+                set_noted(mut o.boards, ["canvases/Beds.html"])
+                remove_noted(mut o.boards, o.home)
+                // It stays noted, for an engine that has the folder.
+                assert noted(o.boards) == .Some(["canvases/Beds.html"])
+                // Gone, and never "there is nothing".
+                o.take_rusts(AT)
+                assert o.left_behind is .Some(trouble) && trouble.text.contains("folder")
+                assert std.sys.Fs.exists(place.path())? == is_replaced && !std.sys.Fs.exists(dir.join("data/logs")?)? && !std.sys.Fs.exists(dir.join("away/logs")?)?
+                if is_replaced { assert text_of(kept)? == "theirs" && text_of(theirs)? == "theirs" }
+            }
+        }
+    }
+}
+
 test "boards that turn up, can't be read or are missing are never written over" {
     provide { std.sys.Host, TitleRules, NoMissions, OnThisMac } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
@@ -70,8 +104,9 @@ test "boards that turn up, can't be read or are missing are never written over" 
             assert why(try o.act(asking("a", "Mow"), AT)).contains("turned up in the data folder")
             assert text_of(dir.join("new/workspace.json")?)? == "theirs"
             // Nor do the boards of one folder go into another.
-            let other: Owner = Owner.new("two", dir.join("other")?, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, seen())?
-            assert why(try other.act(asking("a", "Mow"), AT)) == "Nothing was changed. These boards are from another folder."
+            let other: str = dir.join("other")?
+            assert (try Keeper.save(other, o.boards)) is .Err(refused) && refused.why == "Nothing was changed. These boards are from another folder."
+            assert (try Owner.new("two", other, o.boards.clone(), data.Settings {}, seen())).is_err() && !std.sys.Fs.exists(other)?
         }
         let bad: store.Place = store.Place.new(dir.join("bad")?)?
         std.sys.Fs.make_dir_all(bad.path())?

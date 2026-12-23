@@ -5,9 +5,12 @@ namespace engine
 pub shareable service Keeper {
     /// Replaces the boards in the data folder `home`, or leaves the file as it is.
     fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused };
-    /// The folder of the icons' pictures. It is asked for anew before each use.
-    fn icons(home: str) -> files.Folder fails { data.Refused };
+    /// The data folder, or the one of the canvases or icons in it, made when it isn't there. Everything with it fails once the data
+    /// folder was moved or replaced.
+    fn folder(home: str, which: Which) -> files.Folder fails { data.Refused };
 }
+
+@derive(Copy, Eq) pub enum Which { Data, Canvases, Icons }
 
 /// The real one. `held` is the folder at `place`, which this engine holds as long as it lives.
 pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>): Keeper needs { std.sys.Fs, std.sys.Random } {
@@ -16,9 +19,11 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
         let saved: Result<(), store.NotSaved> = Shared.with_mutex(held) { mut h => try h.save(boards) }
         if saved is .Err(e) { fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
-    fn icons(home: str) -> files.Folder fails { data.Refused } {
+    fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
-        let found: Result<files.Folder, files.Failed> = Shared.with_mutex(held) { mut h => try h.inner(.Icons) }
+        let found: Result<files.Folder, files.Failed> = Shared.with_mutex(held) { mut h =>
+            try { match which { .Data => h.folder.clone(), .Canvases => h.inner(.Canvases)?, .Icons => h.inner(.Icons)? } }
+        }
         match move found { .Ok(folder) => folder, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
 }
@@ -30,5 +35,5 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     if found.refusal(place.path()) is .Some(why) { fail why }
     let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(data.Workspace {}) }
     if found is .New { Keeper.save(place.path(), boards)? }
-    Owner.new(name, place.path(), boards, settings, seen) catch { e => fail data.Refused { why: e.text() } }
+    Owner.new(name, place.path(), boards, settings, seen)?
 }

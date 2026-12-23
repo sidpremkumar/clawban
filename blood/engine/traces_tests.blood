@@ -3,7 +3,7 @@ namespace engine
 fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
 /// A board with two canvases and an icon, and their files in `home`. The second canvas's name leads out of the folder.
-fn furnished(home: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad } {
+fn furnished(home: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad, data.Refused } {
     let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
     for id in ["Beds", "../workspace"] {
         o.boards.value.boards[0].value.canvases.push(json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: id.clone() }, title: "Beds", updated_at: AT }))

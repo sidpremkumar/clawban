@@ -4,7 +4,7 @@ namespace engine
 const THEIRS: str = r#"{"version":2,"pending":{"captain":[{"text":"two"},{"text":"three","card":"00000000-0000-0001-0000-000000000001"}],"nobody":[{"text":"lost"}]},"batches":[{"id":"00000000-0000-0009-0000-000000000001","threadID":"captain","lines":[{"text":"one"}],"stage":"dead","attempts":5,"failedSends":6,"deferrals":0,"firstFailedAt":"2026-02-20T09:00:00Z","lastError":"down"}]}"#
 
 fn put(name: str, text: str) needs { Saves } fails { files.Failed } { files.Folder.open(FOLDER)?.save(name, std.bytes.of_str(text))? }
-fn seated_owner(name: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad } {
+fn seated_owner(name: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad, data.Refused } {
     let o: Owner = opened(name)?
     seat_somebody(mut o)
     o

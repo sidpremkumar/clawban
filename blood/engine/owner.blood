@@ -21,6 +21,7 @@ pub struct Owner {
     pub trouble: Option<data.Trouble> = .None
     /// The data folder, by its path.
     home: str
+    /// The same as it is held: everything with it fails once it was moved or replaced.
     folder: files.Folder
     /// Messages somebody is sending for this engine, by their ids, and whether they may have been there before.
     on_way: Map<str, bool> = Map.new()
@@ -42,8 +43,8 @@ bundle Saves = { std.sys.Fs, std.sys.Random, Keeper, Pictures }
 
 /// `boards` are what the file in `home` has. Only `Owner.start` and tests call this: outside of the package there is no engine
 /// without the folder `store` holds.
-fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move settings: data.Settings, move seen: data.Seen) -> Owner needs { data.BoardRules, std.sys.Fs } fails { files.Failed } {
-    let folder: files.Folder = files.Folder.open(home)?
+fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move settings: data.Settings, move seen: data.Seen) -> Owner needs { data.BoardRules, std.sys.Fs, Keeper } fails { data.Refused } {
+    let folder: files.Folder = Keeper.folder(home, .Data)?
     // What the engine before this one didn't come to.
     remove_noted(mut boards, home)
     let sidebar: Option<data.Page> = data.BoardRules.page(boards.value, settings, .Boards, seen)
@@ -83,7 +84,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         if is_spoilt { continue }
         if next == o.boards {
             // What a rule left out it says also when that was all.
-            let _ = moves.write(o.home)
+            let _ = moves.write(o.folder, o.home)
             return Done { answers, after }
         }
         let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
@@ -93,7 +94,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             for i in 0..asks.len() { none.push(.Err(refused.lookup(i) ?? why.clone())) }
             return Done { answers: none, after: [] }
         }
-        let _ = moves.write(o.home)
+        let _ = moves.write(o.folder, o.home)
         return Done { answers, after }
     }
 }

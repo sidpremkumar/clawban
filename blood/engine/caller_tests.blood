@@ -22,7 +22,7 @@ fn started(dir: str, program: str, args: Vec<str>) -> std.sys.IoChild needs { st
 fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: ms * 1_000_000 }) }
 
 /// An engine for which `app` is the app's program, with the two lines a caller needs in its folder.
-fn guarded(dir: str, listener: std.os.Fd) -> Bench needs { Serves, std.sys.Fs } fails { std.sys.IoError, files.Failed, std.json.Bad } {
+fn guarded(dir: str, listener: std.os.Fd) -> Bench needs { Serves, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, data.Refused } {
     let b: Bench = bench(dir, listener)?
     for (name, call) in [("hello", data.Call.Hello { build: "7" }), ("claim", .Act(asking("a", "Taken")))] {
         std.sys.write_text(std.path.join(dir, name), "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?

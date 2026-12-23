@@ -64,7 +64,8 @@ priv fn Owner.take(mut o: Owner, at: base.Moment, is_again: bool) needs { Rules,
     let batches: Vec<RustBatch> = read(bytes)?
     if batches.is_empty() && !is_again { return }
     if !is_again {
-        std.sys.Fs.rename(std.path.join(o.home, RUSTS), std.path.join(o.home, TAKEN)) catch { _ => fail data.Refused { why: "$RUSTS can't be taken over. Clawban leaves it as it is." } }
+        let (from, to): (str, str) = try { (folder.path_of(RUSTS)?, folder.path_of(TAKEN)?) } catch { e => fail data.Refused { why: e.text() } }
+        std.sys.Fs.rename(from, to) catch { _ => fail data.Refused { why: "$RUSTS can't be taken over. Clawban leaves it as it is." } }
     }
     let next: json.Kept<data.Workspace> = o.boards.clone()
     for b in batches {
