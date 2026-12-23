@@ -13,6 +13,8 @@ pub enum Came {
     Unread { it: data.Unread }
     /// How the command `n` ended. Nothing asks for it a second time after this.
     Ended { n: u64, how: Ended }
+    /// For `carry_out`.
+    Wished { wish: data.Wish }
 }
 
 pub enum Ended { Did(data.Answer), Refused(data.Refused), Gone(data.Gone) }
@@ -55,7 +57,7 @@ pub shareable service ForApp {
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
 }
 
-pub bundle Threads = { data.Engine, data.EngineHost, ForApp, shell.Waker }
+pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker }
 
 pub fn Link.new() -> Link {
     Link {
@@ -163,7 +165,11 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
             let news: data.News = ForApp.listen(engine, last, NEWS_MS) catch { data.Gone { .. } => break }
             engine = news.engine.clone()
             last = news.last
-            for event in news.events { if event is .Wished { number, .. } { ForApp.answer(number, false, "This Clawban can't do that yet.") } }
+            for event in news.events {
+                let .Wished { number, wish } = event else { continue }
+                // Yes means that the window has it: whether macOS shows it nobody can tell.
+                if is_ours(wish) { tell(came, .Wished { wish: wish.clone() }); ForApp.answer(number, true, "") } else { ForApp.answer(number, false, "This Clawban can't do that yet.") }
+            }
             if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
         }
         if !tries.is_closed() { tell(came, .Apart { why: data.Refused { why: "Clawban's engine stopped. It starts again by itself." }, gave_up: false }) }
@@ -196,13 +202,19 @@ fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs
     }
 }
 
-fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker } {
+fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { Copies, data.Engine, shell.Waker } {
     loop {
         let Order { n, ask, hides } = from.recv() catch { std.sync.ChannelClosed { .. } => return }
-        let how: Ended = try { .Did(data.Engine.act(ask)?) } catch {
+        let copies: Vec<str> = []
+        let how: Ended = try {
+            let (sent, names) = with_copies(ask)?
+            copies = names
+            .Did(data.Engine.act(sent)?)
+        } catch {
             data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted }, may_have_happened })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
         }
+        if how is .Refused(data.Refused { may_have_happened: false, .. }) | .Gone(data.Gone { may_have_acted: false }) { Copies.drop(copies) }
         tell(came, .Ended { n, how })
     }
 }

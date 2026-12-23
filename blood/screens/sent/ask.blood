@@ -37,19 +37,9 @@ pub fn Sent.hears(mut s: Sent, key: str, ask: Ask, move what: kit.FormIn) -> Opt
     let i = s.typing(key, ask.id, ask.kind == .Secret)
     if what is .Words { what: .Change { change } } { let _ = s.typed[i].words.apply_change(change) }
     if what is .Words { .. } || ask.kind == .Link || s.is_busy(key) { return .None }
-    let words = s.typed[i].words.value.clone()
-    if !ask.many {
-        let is_pick = what is .Pick { .. }
-        let said = s.look(key, ask).answer(what, words)?
-        return .Some(if is_pick { Said { picked: [said] } } else { Said { text: .Some(said) } })
-    }
-    let marks = s.typed[i].marks.clone()
-    if what is .Pick { ix } {
-        if marks.contains(ix) { marks.retain({ m => m != ix }) } else { marks.push(ix) }
-        s.typed[i].marks = marks
-        return .None
-    }
-    let picked: Vec<str> = [ask.choices[ix].text.clone() for ix in 0..ask.choices.len() if marks.contains(ix)]
-    let text: Option<str> = if words.trim() != "" { .Some(words.trim().clone()) } else { .None }
-    if picked.is_empty() && text.is_none() { .None } else { .Some(Said { picked, text }) }
+    let draft = kit.FormDraft { words: s.typed[i].words.clone(), marks: s.typed[i].marks.clone() }
+    let out = draft.sends(s.look(key, ask), what)
+    s.typed[i].marks = draft.marks.clone()
+    let (picked, text) = out?
+    .Some(Said { picked, text })
 }
