@@ -110,7 +110,7 @@ In all of these the script starts the engine again, as the app would.
 
 ## Size
 
-902 lines of Blood, comments and blank lines included; 721 without, 21 over the 700 this card had. About ten are only there to
-trap on request. Tests: 133 lines of Blood, and 428 of `proof.py` and `proof.sh`, which `blood/scripts/facts.py lines` counts as
-tests too. No native code of our own. Both packages declare the system's `lstat`, because Blood's `Stat` has no owner, and the
-server its `timingsafe_bcmp`.
+As `blood/scripts/facts.py lines` counts, comments and blank lines included: 902 lines of product, all Blood, and 561 of tests, of
+which 133 are Blood and 428 `proof.py` and `proof.sh`. Without comments and blank lines the product is 721 lines, 21 over the 700
+this card had; about ten are only there to trap on request. No native code of our own. Both packages declare the system's
+`lstat`, because Blood's `Stat` has no owner, and the server its `timingsafe_bcmp`.
