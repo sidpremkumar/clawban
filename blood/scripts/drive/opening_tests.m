@@ -76,6 +76,11 @@ int main(void) { @autoreleasepool {
     for (NSString *name in @[@"missing.png", @"nowhere.png", @"round.png"]) check(name.UTF8String, at(name), @"a beep");
     check("a path from nowhere", @"good.png", @"a beep");
     check("no path", @"", @"a beep");
+    // macOS's own calls throw for some of these, or stop reading at the NUL.
+    check("a script behind a NUL", [at(@"good.png") stringByAppendingString:@"\0.command"], @"a beep");
+    check("a picture behind a NUL", [at(@"run.command") stringByAppendingString:@"\0.png"], @"a beep");
+    check("100,000 characters", [at(@"") stringByPaddingToLength:100000 withString:@"a" startingAtIndex:0], @"a beep");
+    check("too long only once macOS spells it out", [at(@"") stringByPaddingToLength:500 withString:@"é" startingAtIndex:0], @"a beep");
     [files removeItemAtPath:dir error:NULL];
     if (g_failed) printf("%d failed\n", g_failed);
     return g_failed > 0;
