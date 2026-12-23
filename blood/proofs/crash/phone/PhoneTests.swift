@@ -26,6 +26,7 @@ final class PhoneTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.activate()
         app.buttons["Plant the garlic"].tap()
+        XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5), "the first tap after coming back opens the card")
         text.tap()
         text.typeText("Half a message about the gar")
         keep("typed")

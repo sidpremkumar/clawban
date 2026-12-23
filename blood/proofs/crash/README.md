@@ -79,6 +79,22 @@ report and shows a fresh screen in the same process, one for each fault. The thi
 - Faults that end the app send the user to the home screen. The next start brings the text back and says the app didn't close
   normally, but our report is missing: only Apple's has it.
 
+### A tap can be lost
+
+Twice, on a very busy Mac, the first tap after coming back to the app did nothing. Which of these it was hasn't been traced, but
+Blood's `ui` package 0.0.19 (`ios/BloodViewController.m`, "BVC") can lose a tap in three ways, without a word:
+
+1. **The app isn't active yet.** From "will resign active" to "did become active" every event is refused (BVC 210-222, 253). A
+   finger that goes down in that time is never told to Blood, so lifting it presses nothing.
+2. **The screen is laid out while the finger is down.** Becoming active always asks for that. It forgets the finger (BVC 218-221,
+   230, 319) and sends a resize, even to the same size, and a resize cancels the press (`ios/surface.blood` 50-57).
+3. **A frame is dropped while the finger is down,** at any time and not only after coming back. The next tick is then sent as a
+   resize (BVC 113, 249), which cancels the press as in 2. Frames are dropped when the GPU or the screen has no room for one.
+
+Only a run can tell whether iOS delivers a touch that early, and how often frames are dropped on a real iPhone. Our own code can
+mend 3 with a few lines: treat a resize to the same size as a repaint. 1 and 2 sit in Blood's private view, so they need
+our own view or a change in Blood. Nothing is mended here.
+
 ## The report
 
 `crash-<time>.txt` in the app's own folder, readable only by the user, the newest ten:
