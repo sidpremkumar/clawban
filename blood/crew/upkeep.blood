@@ -88,7 +88,7 @@ priv fn leaving(boards: data.Workspace, at_work: Vec<Worker>) -> Vec<(base.Id<ba
     for board in boards.boards {
         for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
             let .Some(mate) = mission.value.mate else { continue }
-            if !(mission.value.phase is .Done | .Cancelled) || (mate.value.settled ?? false) || busy.contains(data.thread_key(mate.value.thread_id)) { continue }
+            if mission.value.phase.is_open() || (mate.value.settled ?? false) || busy.contains(data.thread_key(mate.value.thread_id)) { continue }
             out.push((board.value.id, mission.value.clone(), mate.value.clone()))
         }
     }

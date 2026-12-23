@@ -16,12 +16,12 @@ const OVER: str = "That mission was over by the time its new mate had started."
 fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Option<base.TextId<base.of.Thread>>, handoff: Option<data.HandoffDigest>) fails { data.Refused } {
     if now.settled ?? false {
         // Only the mate that is there, and only once the mission is over.
-        if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) && !is_open(m.phase) {
+        if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) && !m.phase.is_open() {
             m.mate = .Some(json.Kept<data.Coordinator> { value: now.clone(), extras: there.extras.clone() })
         }
         return
     }
-    if !is_open(m.phase) {
+    if !m.phase.is_open() {
         // Said twice, it had the mission already. Anybody else would stay behind with nothing to do.
         if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) { return }
         fail no(OVER, m.title)
@@ -128,7 +128,7 @@ priv fn all_questions(missions: Vec<json.Kept<data.Mission>>) -> str {
     let lines: Vec<str> = []
     for kept in missions {
         let m: view data.Mission = kept.value
-        if m.phase == .Proposed || !is_open(m.phase) { continue }
+        if m.phase == .Proposed || !m.phase.is_open() { continue }
         for line in questions_of(m, "mission \"${m.title}\" (id ${m.id.text()}) ") { lines.push(line.clone()) }
     }
     if lines.is_empty() { return "" }
@@ -155,7 +155,7 @@ fn reminders_for(missions: Vec<json.Kept<data.Mission>>, site: Site, seat: data.
         .Captain => "${all_questions(missions)}${continues(missions, site)}"
         .Minion => ""
         .MissionMate(id) => {
-            let own: Vec<json.Kept<data.Mission>> = missions.filter { m => m.value.id == id && is_open(m.value.phase) && has_mate(m.value) }
+            let own: Vec<json.Kept<data.Mission>> = missions.filter { m => m.value.id == id && m.value.phase.is_open() && has_mate(m.value) }
             if own.is_empty() { "" } else { "${own_questions(own[0].value)}${continues(own, site)}" }
         }
     }
