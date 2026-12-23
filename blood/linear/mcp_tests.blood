@@ -69,6 +69,11 @@ test "by the tools: a board's issues are the team's own, all of them or a failur
         }
         says(state, "list_issues", r#"{"issues":[]}"#)
         assert told_issues(board(.None)) == ""
+        // A team without a key is asked for by its id.
+        for key in ["", ",\"key\":\"\"", ",\"key\":null"] {
+            says(state, "list_teams", "{\"teams\":[{\"id\":\"$ENG\",\"name\":\"Engineering\"$key}]}")
+            assert told_issues(board(.None)) == "" && asked_of(state, "list_issues").contains("\"team\":\"$ENG\"")
+        }
         // It goes on where the page before ended, and not for ever.
         says(state, "list_issues", "{\"issues\":[${tool_issue("")}],\"hasNextPage\":true,\"cursor\":\"c-1\"}")
         assert told_issues(board(.None)).starts_with("Refused: That is more than 6000 issues.") && asked_of(state, "list_issues").ends_with(",\"cursor\":\"c-1\"}")

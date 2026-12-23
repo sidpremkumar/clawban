@@ -272,8 +272,8 @@ priv fn mcp_issues(session: Shared<std.sync.Mutex<SignedIn>>, what: outside.Issu
     match what {
         .Of { team, project } => {
             let states: Vec<data.Named> = mcp_states(session, team)?
-            // A team's id takes in the issues of every team below it too. Its key, with those off, doesn't.
-            let name: str = if mcp_teams(session)?.find({ t => t.id == team }) is .Some(t) { t.more } else { team.clone() }
+            // A team's id takes in the issues of every team below it too. Its key, with those off, doesn't. Not every answer has one.
+            let name: str = if mcp_teams(session)?.find({ t => t.id == team && !t.more.is_empty() }) is .Some(t) { t.more } else { team.clone() }
             let me: Option<str> = viewer(session)
             let of: str = if project is .Some(p) { ",\"project\":${quote(p)}" } else { "" }
             let pages: Vec<std.json.Value> = all_pages(session, "list_issues", "\"team\":${quote(name)},\"includeSubTeams\":false,\"limit\":250,\"includeArchived\":false,\"fields\":$ISSUE_FIELDS$of", "issues", MOST_TOOL_PAGES)?
