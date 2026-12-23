@@ -239,6 +239,8 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 
 @derive(std.Json, Eq) pub struct StageRow {
     pub card: Option<CardRow> = .None
+    /// The stages it builds on directly that haven't merged, by their tags.
+    pub after: Vec<str> = []
     /// The last commit of its pull request, while that is open.
     pub head: Option<str> = .None, pub stage: Stage
     /// Proof or criteria that no longer fit the head of the pull request, in words.
@@ -251,10 +253,26 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
     pub wave: u32 = 1
 }
 
+/// What cancelling a mission would touch.
+@derive(std.Json, Eq) pub struct CancelPreview {
+    /// Its cards that nothing was ever started on, so they may be deleted, and how many of them have an issue in Linear.
+    pub unstarted: Vec<base.Id<base.of.Card>> = [], pub in_linear: u32 = 0
+    /// The titles of the cards whose agent goes on, and how many pull requests stay open.
+    pub running: Vec<str> = [], pub open_prs: u32 = 0
+}
+
+/// What the user can do for a mission now. Each is a `MissionCommand` of theirs.
+@derive(std.Json, Eq) pub enum Press {
+    Plan, Decline, Approve, SendBack, ApproveAnyway, ResolveAmendment, Rerun, FinishAnyway, Cancel(CancelPreview)
+    /// The stages of that wave that haven't started, by their tags. `shared` when the wave has more than one, started or not.
+    Continue { wave: u32, stages: Vec<str>, shared: bool }
+}
+
 @derive(std.Json, Eq) pub struct MissionRow {
-    pub done: u32, pub mission: Mission
-    /// What the user can do now, as the buttons say it.
-    pub next: Vec<str> = [], pub stages: Vec<StageRow> = []
+    /// How many of its cards are in a Done column, and how many it has.
+    pub done: u32, pub cards: u32 = 0, pub mission: Mission
+    /// The next step first.
+    pub next: Vec<Press> = [], pub stages: Vec<StageRow> = []
     /// By the id of a passing criterion, how far its pull request has moved on since: `abc1234 → def5678`.
     pub stale: Map<str, str> = Map.new()
     /// What counts of the review: the worst of its own verdict and its lenses'.
