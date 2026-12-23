@@ -51,6 +51,10 @@ class Trial:
         assert p.returncode == 0, p.stderr
         return p.stdout
 
+    def act(self, change, command, by="User", name=APP):
+        """What the engine replies. `0` is how Blood writes a value without a name."""
+        return json.loads(self.app("say", json.dumps({"Act": {"0": {"change": change, "by": by, "command": command}}}), name=name))
+
     def hello(self, p, within=10):
         end = time.monotonic() + within
         while time.monotonic() < end and p.poll() is None:
@@ -156,8 +160,8 @@ def quits_at_once(t):
     p = t.start()
     t.hello(p)
     t.heard(p, "waiting for Linear")
-    board = {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "Todo"}], "edits": []}}
-    assert "Did" in t.app("say", json.dumps({"Act": {"change": "last", "by": "User", "command": {"Board": board}}}))
+    board = {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "todo"}], "edits": []}}
+    assert "Did" in t.act("last", {"Board": {"0": board}})
     assert "Did" in t.app("say", json.dumps("Quit"))
     p.communicate(timeout=30)
     assert '"Last"' in (t.home / "workspace.json").read_text() and not (t.home / "engine.sock").exists()
@@ -170,8 +174,8 @@ def only_the_app_is_the_user(t):
     replies = {}
     for name in APP, SERVER:
         for by in "User", "Agent":
-            what = {"Agent": {"Answer": {"thread": "t-1", "request": f"{name} {by}", "picked": ["Approve once"], "text": None}}}
-            replies[name, by] = json.loads(t.app("say", json.dumps({"Act": {"change": f"{name} {by}", "by": by, "command": what}}), name=name))
+            answer = {"Answer": {"thread": "t-1", "request": f"{name} {by}", "picked": ["Approve once"], "text": None}}
+            replies[name, by] = t.act(f"{name} {by}", {"Agent": {"0": answer}}, by, name)
     assert "Refused" in replies[APP, "Agent"] and "Refused" in replies[SERVER, "User"], replies
     assert sorted(t.heard(p, "answer by ", 2)) == sorted([f"answer by the user: {APP} User", f"answer by somebody else: {SERVER} Agent"])
 
