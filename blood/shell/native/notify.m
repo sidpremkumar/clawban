@@ -37,6 +37,8 @@ static NSMutableDictionary<NSString *, UNNotificationRequest *> *g_waiting;
 }
 @end
 
+uint64_t shell_notices_can_post(void) { return center() != nil; }
+
 // Before the app runs, or the click that started it is lost.
 void shell_notices_start(void) {
     static ShellNotices *hears;

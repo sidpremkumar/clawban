@@ -27,13 +27,13 @@ test "a link goes to its board, brings the window back, and waits for the first 
     assert r.a.open && r.a.window.side.on is .Nothing
     r.page(boards(3))
     assert r.is_on(2) && r.a.window.goal is .None
-    for (view_of_it, n) in [("mate", 3u64), ("inbox", 1)] {
+    for (view_of_it, n, tab) in [("mate", 3u64, screens.captain.Tab.Chat), ("inbox", 1, .Inbox), ("inbox", 3, .Inbox), ("mate", 3, .Chat)] {
         r.hear(.Link { url: "${at("board", n)}/$view_of_it" })
-        assert r.is_on(n)
+        assert r.is_on(n) && r.a.window.panel.left.open && r.a.window.panel.left.tab == tab && left_of(r, n).open
     }
-    // One in a chat goes the same way.
+    // One in a chat goes the same way. To the board alone, its panel stays as it was.
     r.hear(.Chat { it: .Open { url: at("board", 2) } })
-    assert r.is_on(2)
+    assert r.is_on(2) && !r.a.window.panel.left.open
     for (url, says) in [(at("board", 9), "That is gone."), (at("mission", 4), "Opening a mission isn't in this version yet."), ("clawban://settings/1", "That link opens nothing in Clawban.")] {
         r.hear(.Link { url: url.clone() })
         assert r.is_on(2) && r.says(says)

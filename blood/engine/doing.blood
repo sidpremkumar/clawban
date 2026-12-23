@@ -25,9 +25,12 @@ namespace engine
     pub looks: Vec<Lookup> = []
 }
 
-pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, Pocket, Passes, Chairs, Lates, Drawer }
+pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, outside.Desktop, Pocket, Passes, Chairs, Lates, Drawer }
 
 /// Does them in their order, and gives what failed, by its place.
+///
+/// This is the one place that says an errand is over: to whoever waits for its `change`, and to the engine, which keeps its thread, seat or card
+/// for it until then. All outside comes back after its limit. A trap ends the whole engine, and whoever waits with it: the next engine says `not_known`.
 ///
 /// Of what goes to Linear nothing follows a push that didn't get there, or of which nobody knows: what comes next was planned
 /// on it. The sync hears that it wasn't sent, and plans anew.
@@ -101,6 +104,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, deliver, reset_loop, .. }) => send_on(errand, thread, text, deliver, reset_loop, mut more)?
+        .Agent(.Push { thread, .. }) => if !errand.by_user && asks_user(agent_now(thread)) { .Err(failed(.Refused, ASKS)) } else { try simply(errand) }
         .Crew(.Settle { board, seat, settled }) => {
             // With nobody there by now there is nothing to do. The board shows nothing of it.
             let .Some(boards) = boards_now()? else { return .Ok(()) }
@@ -112,6 +116,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
             .Ok(())
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
+        .Crew(.NotifyUser { .. }) => if errand.command is .Crew(what) { notify(what)? } else { .Ok(()) }
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
         .Canvas(.Draw { .. }) => match (try Drawer.draw(errand)) {
             .Ok(drawn) => { more.drawn = .Some(drawn.clone()); .Ok(()) }
@@ -154,12 +159,9 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
 /// and refuses by itself.
 priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: data.Deliver, mut more: data.Answer) needs { Reach } fails { outside.Failed } {
     if errand.change.is_empty() || thread.text.starts_with("rex:") { return simply(errand)? }
-    let runs: bool = false
-    let sights: Option<Vec<outside.Sight>> = try { .Some(outside.Agents.look([thread.clone()])?) } catch { outside.Failed { .. } => .None }
-    if sights is .Some(all) && !all.is_empty() && all[0] is .Seen(agent) {
-        if !errand.by_user && agent.needs_input() { fail failed(.Refused, "The agent is waiting for the user's answer to its question, so it can't take messages now.") }
-        runs = agent.status.is_active()
-    }
+    let now: Option<data.Agent> = agent_now(thread)
+    if !errand.by_user && asks_user(now) { fail failed(.Refused, ASKS) }
+    let runs: bool = if now is .Some(agent) { agent.status.is_active() } else { false }
     if (try simply(errand)) is .Err(why) {
         // Only when it surely isn't there: nobody is told the same twice.
         if deliver != .Steer || may_have_happened(why) || why.fault == .DryRun { fail why.clone() }
@@ -170,6 +172,15 @@ priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: 
     }
     if runs && deliver == .Steer { more.notes.push("It steers the agent's current turn right away.") }
     if runs && deliver == .Interrupt { more.notes.push("It stopped the agent's current turn and runs as its next one.") }
+}
+
+const ASKS: str = "The agent is waiting for the user's answer to its question, so it can't take messages now."
+priv fn asks_user(now: Option<data.Agent>) -> bool { if now is .Some(agent) { agent.needs_input() } else { false } }
+/// As T3 says it now. `.None` when nobody can say, and of one in Rex, which refuses by itself.
+priv fn agent_now(thread: base.TextId<base.of.Thread>) -> Option<data.Agent> needs { outside.Agents } {
+    if thread.text.starts_with("rex:") { return .None }
+    let sights: Vec<outside.Sight> = outside.Agents.look([thread.clone()]) catch { outside.Failed { .. } => return .None }
+    if !sights.is_empty() && sights[0] is .Seen(agent) { .Some(agent.clone()) } else { .None }
 }
 
 /// What needs nothing but the command.

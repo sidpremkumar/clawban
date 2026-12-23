@@ -74,3 +74,79 @@ test "an agent's words are cut, and the notification of an Inbox item leads ther
     after.boards = []
     assert done_with(boards, after) == ["inbox-i-1"]
 }
+
+test "a notification goes to the app by the way of all that is outside, and one that nobody answered is said" {
+    let errand: Errand = Errand { command: .Crew(telling(.None, .Some(FIRST), .Notice)), by_user: false }
+    let came: Seen = does([errand.clone()], false, outside.Known {})?
+    assert came.failed.is_empty() && came.asked.len() == 1 && came.asked[0].starts_with("app.grant {\"Notify\":") && came.asked[0].contains("Which way?")
+    assert does([errand], false, failing("app.grant", .TimedOut))?.failed.len() == 1
+}
+
+test "a dry run shows no notification and sets no Dock number" {
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, with_agent(false)?)] })
+    defer Shared.release_mutex<data.Pretend>(move boards)
+    provide { data.FakeEngine(boards), outside.FakeSystem(system) } {
+        provide { outside.DryRun } {
+            assert notify(telling(.None, .Some(FIRST), .Notice))? is .Err(why) && why.fault == .DryRun
+            show(.Badge(2))
+        }
+        assert outside.asked(system).is_empty()
+        // Without it both get there.
+        assert notify(telling(.None, .Some(FIRST), .Notice))?.is_ok()
+        show(.Badge(2))
+        assert outside.asked(system).len() == 2
+    }
+}
+
+/// Keeps what the app is to show.
+layer Shown(state: Shared<std.sync.Mutex<Vec<data.Wish>>>): Outside {
+    fn after(errands: Vec<Errand>) {}
+    fn send(messages: Vec<Message>) {}
+    fn show(wish: data.Wish) { Shared.with_mutex(state) { mut all => all.push(wish.clone()) } }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+}
+
+/// What came since it was looked at last.
+priv fn shown(state: Shared<std.sync.Mutex<Vec<data.Wish>>>) -> Vec<data.Wish> { Shared.with_mutex(state) { mut all => std.mem.replace(mut all, []) } }
+
+test "the app hears the Dock number once it listens and when it changes, a new app anew, and what was settled is taken back" {
+    let state: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move state)
+    provide { std.sys.Host, Titles, Stranger, Shown(state), NoBearers } { provide { BoardsBridge([paused()]) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let s: Server = bench(dir.path(), listener)?.server
+        let peer: Peer = Peer { program: .Some(.App), token: Token {} }
+        s.guests.insert(1, Guest { peer })
+        s.tell_app()
+        assert shown(state).is_empty()
+        for _ in 0..2 {
+            s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
+            s.tell_app()
+            assert shown(state) == [.Badge(1)]
+            s.tell_app()
+            assert shown(state).is_empty()
+            let _ = s.guests.remove(1)
+            s.tell_app()
+        }
+        s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
+        s.tell_app()
+        s.owner.settings.value.app.value.dock_badge = false
+        s.owner.tell([.Settings])
+        s.tell_app()
+        assert shown(state) == [.Badge(1), .Badge(0)]
+        let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
+        s.owner.boards.value.boards[0].value.inbox = [json.keep(item)]
+        let next: json.Kept<data.Workspace> = s.owner.boards.clone()
+        next.value.boards[0].value.inbox = []
+        assert s.owner.commit(next, AT).is_none()
+        s.tell_app()
+        assert shown(state) == [.Clear { ids: ["inbox-i-1"] }]
+        s.tell_app()
+        assert shown(state).is_empty()
+    } }
+}

@@ -47,13 +47,17 @@ priv fn stands(known: data.Connections, service: data.Service) -> Option<data.Se
 priv fn is_silent(r: data.ServiceRow) -> bool { r.state is .NeedsSetup | .Refused | .Unreadable }
 
 /// What opening Rex's app does about it, if that helps.
-priv fn rex_words(why: str) -> str {
-    let why = std.text.ascii_lower_str(why)
+priv fn rex_words(says: str) -> str {
+    let why = std.text.ascii_lower_str(says)
     if why.contains("remote control") { return "Enable Remote Control" }
     if ["not running", "isn't running", "not reachable", "connect", "daemon"].any({ w => why.contains(w) }) { "Start Rex" } else { "" }
 }
 
-fn Window.banners(w: Window) -> Vec<Banner> { if w.board() is .Some(row) { banners_for(row, w.uses, w.services, w.left.value.dismissed.value.rex_banner) } else { [] } }
+fn Window.banners(w: Window) -> Vec<Banner> {
+    let .Some(row) = w.board() else { return [] }
+    let uses = if w.page is .Some((page, _)) { uses_of(page.board) } else { Uses {} }
+    banners_for(row, uses, w.services, w.left.value.dismissed.value.rex_banner)
+}
 
 /// What isn't there yet is named.
 fn Window.heed_banner(mut w: Window, does: BannerDo) -> str {

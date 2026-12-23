@@ -65,7 +65,7 @@
 | `clawban-engine/src/command/tests/boards.rs` `a_column_is_coloured_hidden_and_collapsed` | `rules/boards_tests.blood` "a column is named, coloured, hidden and collapsed", `rules/boards_tests.blood` "a refused board command says why and changes nothing" |
 | `clawban-engine/src/command/tests/boards.rs` `moving_a_column_skips_the_hidden_ones` | `rules/boards_tests.blood` "a moved column goes before another one, or behind the last on show" |
 | `clawban-engine/src/command/tests/boards.rs` `moving_columns_makes_no_card_dirty_and_asks_for_no_sync` | `rules/boards_tests.blood` "a moved column goes before another one, or behind the last on show" |
-| `clawban-engine/src/command/tests/boards.rs` `cards_of_a_removed_column_go_to_the_first` | `rules/boards_tests.blood` "cards of a removed column go to the first, and a kept column keeps what it had", `rules/boards_tests.blood` "a refused board command says why and changes nothing" |
+| `clawban-engine/src/command/tests/boards.rs` `cards_of_a_removed_column_go_to_the_first` | `rules/boards_tests.blood` "cards of a removed column go to the first with their issues, and a kept column keeps what it had", `rules/boards_tests.blood` "a refused board command says why and changes nothing" |
 | `clawban-engine/src/command/tests/boards.rs` `a_watch_is_replaced_kept_and_handed_to_a_new_thread` | `rules/watch_tests.blood` "watching again keeps since when, and a board watches only so many", `rules/crew_tests.blood` "who takes over has the digest and the pull requests of the one before, each once" |
 | `clawban-engine/src/command/tests/boards.rs` `there_is_one_review_board_of_each_kind` | `rules/boards_tests.blood` "there is one review board of each kind, and its settings can be edited" |
 | `clawban-engine/src/command/tests/boards.rs` `a_board_turns_into_a_review_board_whose_settings_can_be_edited` | later: step 8: the chat of a review. Its settings are in `rules/boards_tests.blood` "there is one review board of each kind, and its settings can be edited" |
@@ -76,9 +76,9 @@
 | `clawban-engine/src/command/tests/sections.rs` `boards_move_between_sections_and_sections_are_reordered` | `rules/boards_tests.blood` "sections group boards, move, and give their boards back" |
 | `clawban-engine/src/command/tests/sections.rs` `a_section_that_is_gone_or_has_no_name_is_refused` | `rules/boards_tests.blood` "a refused board command says why and changes nothing" |
 | `clawban-engine/src/command/tests/sections.rs` `completed_boards_leave_their_group` | `rules/pages_tests.blood` "the sidebar has the completed boards last, the latest first", `sidebar/sidebar_tests.blood` "a completed board has a check in its row, under a title that folds" |
-| `clawban-engine/src/command/tests/panels.rs` `a_new_board_starts_closed_on_the_chat_at_the_usual_width` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `tab_and_width_are_each_boards_own_and_survive_a_restart` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `a_width_stays_within_the_limits_and_the_shared_one_is_the_default` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `a_new_board_starts_closed_on_the_chat_at_the_usual_width` | `mac/panel_tests.blood` "each board has its panel as it was left, also the next time, and shows none before its page came" |
+| `clawban-engine/src/command/tests/panels.rs` `tab_and_width_are_each_boards_own_and_survive_a_restart` | `mac/panel_tests.blood` "each board has its panel as it was left, also the next time, and shows none before its page came". The width is the same for all boards |
+| `clawban-engine/src/command/tests/panels.rs` `a_width_stays_within_the_limits_and_the_shared_one_is_the_default` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
 | `clawban-engine/src/command/tests/panels.rs` `a_new_width_tells_only_of_the_width` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/panels.rs` `a_panel_left_as_new_and_a_deleted_boards_panel_are_not_kept` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/panels.rs` `a_mention_shows_a_chat_one_can_write_in` | later: step 6: `engine` or the app's own state |

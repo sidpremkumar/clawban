@@ -1,10 +1,12 @@
 /// The user's notifications, the number on the Dock icon and the Mac's alert sound (native/notify.m). What is shown, and when, isn't decided
-/// here. Only the app calls it, from the main thread. No test does: it would ask macOS for a permission, show something or make a sound.
+/// here. Only the app calls it, from the main thread. No test posts one or makes a sound.
 namespace shell
 
 pub extern service Notices {
     /// Before the first turn of the loop, or the click that started the app is lost.
     fn start() = "shell_notices_start";
+    /// Whether macOS would take one from this program, 0 or 1. Nothing here asks macOS for anything while it is 0.
+    fn can_post() -> u64 = "shell_notices_can_post";
     fn post(parts: [u8], sound: u64) = "shell_notice_post";
     fn take_back(ids: [u8]) = "shell_notices_clear";
     fn next() -> u64 = "shell_notice_next";
