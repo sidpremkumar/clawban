@@ -29,3 +29,11 @@ test "T3's names for a thread are one thread, and Rex's ids are each their own" 
         assert same_thread(first, second) == are_one && (thread_key(first) == thread_key(second)) == are_one
     }
 }
+
+test "an agent in T3 is ours when Clawban began it, or changed its title before that was written down" {
+    let plain: Agent = Agent { pull_requests: [], started_at: base.Moment { ms: 0 }, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "t-1" } }
+    let cases: Vec<(Option<bool>, Option<bool>, Option<Runtime>, bool)> = [
+        (.None, .None, .None, false), (.Some(true), .None, .None, true), (.Some(false), .Some(true), .None, false), (.None, .Some(false), .None, true), (.Some(true), .Some(true), .Some(.Rex), false)
+    ]
+    for (launched_by_clawban, title_prefixed, runtime, is_ours) in cases { assert Agent { launched_by_clawban, title_prefixed, runtime, ..plain.clone() }.is_ours_in_t3() == is_ours }
+}
