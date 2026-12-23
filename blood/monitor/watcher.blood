@@ -8,6 +8,9 @@ const FOR_EVER_MS: u64 = 9_000_000_000_000
 /// How far the update time of an agent may move, with nothing else new, before it is said.
 const SLACK: base.Span = base.Span { ms: 60_000 }
 
+/// How long T3 must know none of the threads on the boards before that is believed.
+const EMPTY_FOR: base.Span = base.Span { ms: 300_000 }
+
 /// How often what is known of cards that are gone is let go of. Not at once: the user may undo that.
 const TIDY_EVERY: base.Span = base.Span { ms: 600_000 }
 
@@ -36,6 +39,8 @@ pub struct Watcher {
     priv reads: Map<str, Read> = Map.new()
     /// T3's mark for its next news.
     priv stamp: str = ""
+    /// Since when T3 has known none of the threads on the boards.
+    priv t3_empty_since: Option<base.Moment> = .None
     /// GitHub said to leave it alone until then.
     priv github_held: Option<base.Moment> = .None
     priv said: u64 = 0
@@ -49,6 +54,8 @@ pub struct Watcher {
     priv had: Map<str, Had> = Map.new()
     priv labels: Vec<Label> = []
 }
+
+pub fn Watcher.new(in_front: bool, asks: Vec<Asks>) -> Watcher { Watcher { in_front, asks: asks.clone() } }
 
 pub bundle Watches = { data.Engine, outside.Agents, outside.GitHub, Carries }
 
@@ -134,6 +141,7 @@ fn Watcher.last_look(w: Watcher, on: OnCard) -> Option<base.Moment> {
 /// still to come.
 fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
     w.tidied_at = not_after(w.tidied_at, now)
+    w.t3_empty_since = not_after(w.t3_empty_since, now)
     let is_time: bool = if w.tidied_at is .Some(at) { now.since(at).ms >= TIDY_EVERY.ms } else { true }
     if is_time { w.tidied_at = .Some(now) }
     // The thread on each card.
@@ -175,8 +183,6 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
         due = w.worth_it(agents, due, now)
         if due.is_empty() { return }
     }
-    let threads: Vec<base.TextId<base.of.Thread>> = [on.agent.thread_id.clone() for on in due]
-    let seen: Option<Vec<outside.Sight>> = try { .Some(outside.Agents.look(threads)?) } catch { outside.Failed { .. } => .None }
     // One that failed has had its turn too, and is tried again when the next one is due.
     for on in due {
         let i: u64 = w.looks.ensure(on.card.text(), on.unseen())
@@ -185,16 +191,15 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
             look.unread = true
         })
     }
-    let .Some(found) = seen else { return }
     let news: Vec<(OnCard, Option<data.Agent>)> = []
-    for i in 0..std.num.min<u64>(due.len(), found.len()) {
+    for (on, sight) in if rex { sights(due) } else { w.believed(agents, due, now) } {
         // One that couldn't be read isn't gone: nothing is said of it, as when the whole look fails.
-        let agent: Option<data.Agent> = match found[i] { .Seen(agent) => .Some(agent.clone()), .Gone => .None, .Unread(_) => { continue } }
-        let _ = w.looks.modify(due[i].card.text(), { mut look =>
+        let agent: Option<data.Agent> = match sight { .Seen(agent) => .Some(agent.clone()), .Gone => .None, .Unread(_) => { continue } }
+        let _ = w.looks.modify(on.card.text(), { mut look =>
             look.seen_at = .Some(now)
             look.unread = false
         })
-        if w.is_news(due[i], agent) { news.push((due[i].clone(), agent)) }
+        if w.is_news(on, agent) { news.push((on.clone(), agent)) }
     }
     if news.is_empty() { return }
     // Something may have happened to a card while its agent was looked at, such as a message from the user. What was seen is
@@ -212,6 +217,41 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
         let _ = w.say(.Agent { card: on.card, agent: agent.clone() })?
         let _ = w.looks.put(key, Look { at: .Some(now), seen_at: .Some(now), said: .Some((agent.clone(), on.agent.clone())), ..on.unseen() })
     }
+}
+
+/// What their app says of each. Nothing when it doesn't answer.
+fn sights(of: Vec<OnCard>) -> Vec<(OnCard, outside.Sight)> needs { outside.Agents } {
+    let threads: Vec<base.TextId<base.of.Thread>> = [on.agent.thread_id.clone() for on in of]
+    let found: Vec<outside.Sight> = try { outside.Agents.look(threads)? } catch { outside.Failed { .. } => [] }
+    [(of[i].clone(), found[i].clone()) for i in 0..std.num.min<u64>(of.len(), found.len())]
+}
+
+/// What T3 says of those in `due`, as far as it can be believed. A database that is new, or is being replaced, knows no thread at
+/// all, and that would take the agents off every card. So when T3 knows none of several threads, that has to hold for a while. When
+/// it knows one of them, the others are gone.
+fn Watcher.believed(mut w: Watcher, agents: Vec<OnCard>, due: Vec<OnCard>, now: base.Moment) -> Vec<(OnCard, outside.Sight)> needs { outside.Agents } {
+    let found: Vec<(OnCard, outside.Sight)> = sights(due)
+    if !knows_none(found) {
+        if found.any({ one => one.1 is .Seen(_) }) { w.t3_empty_since = .None }
+        return found
+    }
+    if w.t3_empty_since is .Some(since) && now.since(since).ms < EMPTY_FOR.ms { return [] }
+    let all: Vec<OnCard> = [on.clone() for on in agents if !is_rex(on.agent)]
+    if !(all.any { on => !data.same_thread(on.agent.thread_id, due[0].agent.thread_id) }) { return found }
+    if all.len() > due.len() { found = sights(all) }
+    if found.is_empty() { return [] }
+    if !knows_none(found) { w.t3_empty_since = .None } else if w.t3_empty_since.is_none() {
+        w.t3_empty_since = .Some(now)
+        return []
+    }
+    // Those that are never looked at were only asked for as witnesses.
+    found.retain { one => next_look(one.0.agent, .None, w.in_front).is_some() }
+    found
+}
+
+/// Some are gone, and none is there.
+fn knows_none(found: Vec<(OnCard, outside.Sight)>) -> bool {
+    found.any({ one => one.1 is .Gone }) && !found.any({ one => one.1 is .Seen(_) })
 }
 
 /// Asks T3 which threads it wrote to since the last time. When it doesn't know since when, any may be new. When it doesn't answer,
@@ -354,7 +394,7 @@ pub fn watch(in_front: bool) needs { Watches, std.sys.Clock, std.tasks.Tasks } {
 }
 
 priv fn watch_one(who: Asks, in_front: bool, first: Option<data.Workspace>) needs { Watches, std.sys.Clock } {
-    let w: Watcher = Watcher { in_front, asks: [who] }
+    let w: Watcher = Watcher.new(in_front, [who])
     if first is .Some(boards) { w.find_new(boards) }
     // It ends in one way only: the engine is gone.
     let _ = (try w.run()).is_err()

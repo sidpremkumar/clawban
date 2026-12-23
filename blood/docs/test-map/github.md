@@ -12,7 +12,7 @@ The 107 tests of `rust/crates/clawban-integrations/src/github` and the 12 of `gr
 | `clawban-integrations/src/github/tests/batches.rs` `picker_refresh_is_not_stuck_behind_a_sweep` | later: step 6: the package `github` |
 | `clawban-integrations/src/github/tests/batches.rs` `cache_fetches_many_prs_in_batches_of_20` | later: step 6: the package `github` |
 | `clawban-integrations/src/github/tests/batches.rs` `cache_follows_the_schedule` | later: step 6: the package `github` |
-| `clawban-integrations/src/github/tests/batches.rs` `cache_reports_what_changed` | later: step 6: the package `github` |
+| `clawban-integrations/src/github/tests/batches.rs` `cache_reports_what_changed` | `monitor/watcher_tests.blood` "a pull request is said again once it changed, and not before" |
 | `clawban-integrations/src/github/tests/batches.rs` `cache_pauses_when_the_rate_limit_is_low` | later: step 6: the package `github` |
 | `clawban-integrations/src/github/tests/batches.rs` `cache_pauses_on_a_rate_limit_error` | later: step 6: the package `github` |
 | `clawban-integrations/src/github/tests/batches.rs` `cache_backs_off_missing_prs` | later: step 6: the package `github` |

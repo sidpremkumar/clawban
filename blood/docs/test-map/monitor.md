@@ -3,6 +3,9 @@
 The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` and `poller`. Those of `services` are in
 `engine.md`. A row that waits is filled by the pull request that brings what it tests.
 
+Stricter than Rust: when T3 knows none of several threads, as with a new database, their agents are gone only when it still says so
+five minutes later. `monitor/watcher_tests.blood` has the cases.
+
 | Rust test | Blood |
 | --- | --- |
 | `clawban-engine/src/monitor/real_eyes.rs` `a_folders_repo_is_known_for_a_while_and_then_goes` | later: step 6: what follows from a look |
