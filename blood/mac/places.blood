@@ -3,6 +3,8 @@ namespace mac
 
 /// Where a link leads. A card's page names the board it is on.
 @derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission }
+/// What of the panel it opens there.
+@derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>) }
 
 /// The scheme of a build that isn't made to ship, so that it doesn't take the installed app's links.
 priv const DEV: str = "clawban-runelab://"
@@ -14,6 +16,9 @@ fn read_link(url: str) -> Option<kit.text.AppLink> {
     kit.text.AppLink.parse(if std.text.eq_ignore_ascii_case(text[..start], DEV) { "clawban://${text[start..]}" } else { text })
 }
 
+/// A link that the user pressed. The one place from which a web address leaves for the browser: never for a link that macOS hands over.
+fn Window.press_link(mut w: Window, url: str) { if base.is_web(url) { w.chats.asks.push(.OpenWeb { url: url.clone() }) } else { let _ = w.follow(url) } }
+
 /// False for what is no link to a place in Clawban.
 fn Window.follow(mut w: Window, url: str) -> bool {
     let .Some(link) = read_link(url) else { return false }
@@ -23,14 +28,14 @@ fn Window.follow(mut w: Window, url: str) -> bool {
         .Mission => .Some(.Mission)
     }
     w.goal = goal
-    w.tab = match link.place { .Captain => .Some(.Chat), .Inbox => .Some(.Inbox), _ => .None }
+    w.part = match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.Tab(.Inbox)), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None }
     goal is .Some(_)
 }
 
 /// The same for a place that a notification has. One about a coordinator's chat or the inbox opens the panel there.
 fn Window.go(mut w: Window, to: Opens) {
     w.goal = match to { Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), .. } => .Some(.Board(id)), Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id)), _ => .None }
-    w.tab = match to.at { .Some(.Inbox(_)) => .Some(.Inbox), .Some(.Thread(_)) => .Some(.Chat), _ => .None }
+    w.part = match to.at { .Some(.Inbox(_)) => .Some(.Tab(.Inbox)), .Some(.Thread(_)) => .Some(.Tab(.Chat)), _ => .None }
 }
 
 /// After each message. Goes where a link leads once that is known, and stays where it is when that is gone, with a word about it. Then the
@@ -47,7 +52,7 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
         if w.has(id) {
             w.side.on = .Board(id)
             w.panel_comes(.Some(id))
-            if std.mem.replace(mut w.tab, .None) is .Some(tab) { w.panel.open(tab) }
+            match std.mem.replace(mut w.part, .None) { .Some(.Tab(tab)) => w.panel.open(tab), .Some(.Agent(card)) => w.panel.open_agent(card), .None => {} }
         } else { says = .Some(kit.Toast { mood: .Info, title: "That is gone.", key: "link" }) }
     }
     if !(w.side.on is .Nothing) { w.been.visit(w.side.on) }

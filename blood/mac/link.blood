@@ -206,7 +206,7 @@ fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { 
     loop {
         let Order { n, ask, hides } = from.recv() catch { std.sync.ChannelClosed { .. } => return }
         let how: Ended = try { .Did(data.Engine.act(ask)?) } catch {
-            data.Refused { why, quoted, .. } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted } })
+            data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted }, may_have_happened })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
         }
         tell(came, .Ended { n, how })

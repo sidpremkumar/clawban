@@ -45,7 +45,7 @@ pub struct Window {
     /// Where a link leads, until the page is there that says so.
     goal: Option<Goal> = .None
     /// What of the panel a link to a board opens.
-    tab: Option<screens.captain.Tab> = .None
+    part: Option<Part> = .None
     been: sidebar.History<sidebar.On> = sidebar.History.new<sidebar.On>()
     /// Whether what is typed goes to the app.
     is_front: bool = false
@@ -259,7 +259,7 @@ fn Window.heed(mut w: Window) -> str {
             .AppSettings | .Fix(_) | .OfferRex => later = "Clawban's settings"
             .Settings(_) => later = "Board settings"
             .NewBoard | .NewBoardFor { .. } => later = "Making a board"
-            .Browse { .. } => later = "Opening a page"
+            .Browse { url } => w.press_link(url)
         }
     }
     later
