@@ -187,7 +187,7 @@ fn World.leaves(w: World, by: data.Caller, command: data.Command) -> str {
 
 /// Why no agent may start on a stage's card, or nothing.
 fn World.start(w: World, at: u64, worktree: Option<bool>) -> str {
-    let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree }
+    let how: data.Start = data.Start { worktree }
     provide { Folded, Rules } {
         let asked: data.Command = .Agent(.Start { card: w.card_id(at), how })
         if (try data.MissionRules.allows(w.boards, w.settings, w.seen(), asked, .Captain { board: board_id() })) is .Err(refused) { "${refused.why} [${refused.quoted}]" } else { "" }

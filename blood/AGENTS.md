@@ -11,7 +11,7 @@ blood/scripts/store/check.sh                                 # after a change to
 blood/scripts/engine/check.sh                                # after a change to engine or store: kills the real engine 100 times while it saves, 20 seconds
 blood/scripts/mcp/check.sh                                   # after a change to mcp, or to who may speak to the engine: engine, server and bridge as programs, 10 seconds
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
-blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the app's empty window
+blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
 ```
 
@@ -42,7 +42,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
 | `scenes` | `base`, `board`, `chat`, `data`, `json`, `kit`, `screens.bridge`, `screens.captain`, `screens.missions`, `screens.settings`, `screens.theme`, `shell`, `sidebar`, `ui` | no | One screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
 | `screens.missions` | `base`, `data`, `json`, `kit`, `ui` | no | The missions over a board's chat, in `screens/missions`: tabs, proposal, the plan to approve, the build with its Continue and amendments, the closing checks. What can be pressed is `MissionRow.next`. `Screen.show`, `answered`, `draw`, `draw_over`; what only the window can do is a `Wish` |
-| `screens.settings` | `base`, `data`, `json`, `kit`, `screens.theme`, `tables`, `ui` | no | Settings, in `screens/settings`: its rows come from `tables`. `Screen.show`, `answered`, `told`, `themes`, `draw`, `draw_over`; what only the app can do is a `Wish` |
+| `screens.settings` | `base`, `data`, `json`, `kit`, `screens.pick`, `screens.theme`, `tables`, `ui` | no | Settings, in `screens/settings`: its rows come from `tables`. `Screen.show`, `answered`, `told`, `themes`, `reads`, `show_models`, `draw`, `draw_over`; what only the app can do is a `Wish` |
 | `sidebar` | `base`, `data`, `json`, `kit`, `shell`, `ui` | no | The sidebar, from the page `Boards`: messages in, commands and wishes out. `Sidebar.show`, `draw`, `draw_over`, `menu` |
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
@@ -64,8 +64,9 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `rex.hook` | `base`, `files`, `json`, `store` | no | `clawban-rex-hook`, a program of its own in `rex/hook`: agents in Rex start it at each of their events, and it writes how they are doing |
 | `t3` | `base`, `data`, `json`, `keys`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
 | `skills` | `base`, `data`, `json`, `outside` | no | The skills and slash commands that agents' command lines know, for T3 Code and Rex: `skills.skills`. The engine asks it |
-| `screens.bridge` | `base`, `data`, `json`, `kit`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went` |
-| `screens.captain` | `base`, `data`, `json`, `kit`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went` |
+| `screens.bridge` | `base`, `data`, `json`, `kit`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked, with the forms that answer an agent and a mission. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went` |
+| `screens.captain` | `base`, `data`, `json`, `kit`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went` |
+| `screens.pick` | `data` | no | What to pick from, as rows for whoever draws them, and what a picked row stands for. T3's models, and how hard one thinks: `models`, `model_of`, `thinking`, `think`, `kept` |
 | `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. Also the colour of each kind of column: `role_colour` |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
@@ -131,7 +132,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
 | `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
 
-`mac parts` shows them all and `kit/parts/scenes.blood` is the example for each.
+`windows parts` shows them all and `kit/parts/scenes.blood` is the example for each.
 
 Put a new colour or size in those tables, never in a screen.
 

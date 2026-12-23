@@ -10,6 +10,13 @@ priv fn launch(model: Option<str>, provider: Option<str>, worktree: data.Worktre
 /// Starts one with the sample database, after `sql`. What the command was given, and how it went.
 priv fn started(launch: outside.Launch, sql: str, play: World) -> (Vec<str>, Result<data.Agent, outside.Failed>)
     needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let (said, got, _) = started_and_shown(launch, sql, play)?
+    (said, got)
+}
+
+/// The same, and the model that the screens show for the project.
+priv fn started_and_shown(launch: outside.Launch, sql: str, play: World) -> (Vec<str>, Result<data.Agent, outside.Failed>, Result<data.Named, outside.Failed>)
+    needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
     let home = std.r#test.TempDir.with_prefix("t3-")?
     defer std.r#test.TempDir.close(move home)?
     std.sys.Fs.make_dir_all(home.join("userdata")?)?
@@ -21,7 +28,11 @@ priv fn started(launch: outside.Launch, sql: str, play: World) -> (Vec<str>, Res
     let system = Shared.new_mutex<outside.System>(outside.System { folders: with_models(folder, mut files), files })
     defer Shared.release_mutex<outside.System>(move system)
     let got = provide { outside.FakeSystem(system) } { provide { MadeUp(world) } { try start(folder, launch, now()) } }
-    (Shared.with_mutex(world) { mut w => w.said.clone() }, got)
+    let db = Db.at("$folder/userdata/statev2.sqlite")
+    db.begin()
+    let shown = provide { outside.FakeSystem(system) } { try db.starts_with(folder, "project-trailhead") }
+    db.close()
+    (Shared.with_mutex(world) { mut w => w.said.clone() }, got, shown)
 }
 
 priv fn says(output: str) -> World { World { ran: [outside.Ran { status: 0, output: output.clone(), errors: "" }] } }
@@ -74,11 +85,16 @@ test "without a model it is the project's, then the last used, then a fixed one"
         let others = "UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id != 'thread-maps';"
         for (sql, want) in [
             ("", "--provider claudeAgent --model claude-opus-5-5 --option effort=high project"),
+            (bare.replace("NULL", "'{\"instanceId\":\"claudeAgent\",\"model\":\"opus-1\",\"options\":[{\"id\":\"effort\",\"value\":\"high\"}]}'"), "--provider claudeAgent --model opus-1 --option effort=high project"),
             ("$bare$others$used", "--provider codex --model gpt-x --option fast=true project"),
             ("$bare${others}UPDATE orchestration_v2_projection_threads SET payload_json = '{}'", "--provider claudeAgent --model claude-opus-5-5 project"),
         ] {
-            let (said, _) = started(launch(.None, .None, .None), sql, says("{\"id\":\"x\"}"))?
+            let (said, _, shown) = started_and_shown(launch(.None, .None, .None), sql, says("{\"id\":\"x\"}"))?
             assert said[0].contains(want)
+            // The screens show the very same one, with T3's names for what is in its list.
+            let model = shown?
+            if model.id == "claudeAgent/opus-1" { assert model.name == "Opus" && model.more == "Claude" && model.choices[0].label == "High" && model.choices[0].of == "Reasoning" }
+            std.test.assert_eq("$sql", "--provider ${model.id.replace("/", " --model ")}${std.text.join([" --option ${c.sets.id}=${c.sets.value}" for c in model.choices], "")} project", want)
         }
     }
 }

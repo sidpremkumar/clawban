@@ -247,9 +247,6 @@ priv fn shown_pulls(card: Card) -> Vec<Pull> {
     out
 }
 
-/// It has a chat, and an app it runs in.
-priv fn Agent.is_there(a: Agent) -> bool { !(a is .None { .. } | .Starting) }
-
 /// What a right click on a row offers.
 pub fn List.menu<Msg>(l: List, row: u64, send: |ListIn| -> Msg) -> shell.Menu<Msg> {
     let m = shell.Menu.new<Msg>()
@@ -373,7 +370,7 @@ priv fn chip(mut v: ui.View<ListIn>, key: str, words: str, as_: kit.Badge, tint:
 }
 
 /// The button of what is drawn over or under it.
-priv fn hidden(mut v: ui.View<ListIn>, label: str, picked: bool, t: kit.Theme, move msg: ListIn) {
+fn hidden<Msg>(mut v: ui.View<Msg>, label: str, picked: bool, t: kit.Theme, move msg: Msg) {
     let (clear, fill) = (ui.Color.clear(), t.color(.SelectionFill))
     let style = ui.Style {
         font: ui.Font.sized(0.0, 0), color: .Some(clear), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(if picked { t.color(.SelectionBorder) } else { clear })

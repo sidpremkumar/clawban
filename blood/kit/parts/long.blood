@@ -1,0 +1,30 @@
+/// A text that shows its beginning until the user asks for the rest.
+namespace kit
+
+/// More than this many letters or lines are folded.
+priv const FOLD_CHARS: u64 = 150
+priv const FOLD_LINES: u64 = 2
+
+/// `open` is the screen's to keep, and turns with the message of the button.
+@derive(Copy) pub struct LongLook { pub open: bool = false, pub role: TextRole = .Body, pub tone: Tone = .TextDim }
+
+/// The beginning of a long text, cut between two words where there are any. None for a short one.
+priv fn beginning(text: str) -> Option<str> {
+    let lines: Vec<str> = text.split("\n")
+    lines.truncate(std.num.min(lines.len(), FOLD_LINES))
+    let head: str = std.text.join(lines, "\n")
+    let cut: str = base.first_chars(head, FOLD_CHARS)
+    if cut.len() == text.len() { return .None }
+    if cut.len() < head.len() && head.byte(cut.len()) != ' ' { cut = cut[..cut.rfind(" ") ?? cut.len()].clone() }
+    .Some("${cut.trim_end()}…")
+}
+
+/// A short text is whole and has no button.
+pub fn long_text<Msg>(mut v: ui.View<Msg>, key: str, text: str, f: LongLook, t: Theme, move msg: Msg) {
+    let all: str = text.trim().clone()
+    let head: Option<str> = beginning(all)
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        v.text("words", if f.open { all } else { head.clone() ?? all }, t.words(mut v, f.role, f.tone))
+        if head.is_some() { button(mut v, "more", if f.open { "Show less" } else { "Show more" }, ButtonLook { kind: .Bare }, t, move msg) }
+    }
+}
