@@ -8,7 +8,7 @@ priv fn titles(s: Scenes) -> Vec<str> {
 
 priv fn click(mut a: Seat, mut scene: ui.Scene<Msg>, mut sh: ui.Window, at: ui.Id) {
     let q = place(scene, at)
-    let (x, y) = (q.x + 30.0, q.y + q.h / 2.0)
+    let (x, y) = (q.x + std.num.min(30.0, q.w / 2.0), q.y + q.h / 2.0)
     for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { scene.input(mut a, ev); assert settle(mut a, mut scene, mut sh) }
 }
 
@@ -21,7 +21,7 @@ test "both screens share the window, and each has its place" {
     assert left.x == 0.0 && left.w == 230.0 && left.h == HEIGHT && kit.TOP_BAR == 44.0
     assert middle.x == left.w && middle.w == WIDTH - 230.0 - PANEL && middle.y == kit.TOP_BAR + 32.0 && middle.y + middle.h == HEIGHT
     // One bar over both, and under it the chat's own, with its line.
-    let bar = place(scene, screens_id().child("rest").child("top").child("bar"))
+    let bar = place(scene, screens_id().child("rest").child("top").child("tools").child("bar"))
     assert bar.x == left.w && bar.w == WIDTH - left.w && bar.h == kit.TOP_BAR && right.y == kit.TOP_BAR + a.s.theme.bar(.Header) + 1.0
     assert right.x == WIDTH - PANEL + RULE && right.w == PANEL - RULE
     // The board gets what the sidebar gives up, and the chat stays as wide as it is.
@@ -62,9 +62,30 @@ test "the line over the board names the card that failed first, and a press show
     assert a.s.both.next.waiting.len() == 3 && a.s.both.next.working == 2 && a.s.both.bar.title == "Harbour"
     click(mut a, mut scene, mut sh, a.s.both.next.at.child("lead").child("first").child("show"))
     assert a.s.board.selected == a.s.both.next.waiting[0].card && a.s.both.next.waiting[0].failed
+    // One that the filter hides ends it.
+    a.s.filter("tide")
+    assert titles(a.s).len() == 1 && a.s.both.next.waiting.len() == 3
+    click(mut a, mut scene, mut sh, a.s.both.next.at.child("lead").child("first").child("show"))
+    assert titles(a.s).len() > 10 && a.s.both.whole is .None && a.s.board.selected == a.s.both.next.waiting[0].card
     // Another board has its own.
     click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(2)))
     assert a.s.both.next.waiting.len() == 0 && a.s.both.bar.title == "Chores"
+}
+
+test "Back and Forward go through the boards the user was on, also from beside the window's buttons" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    for n in [2u64, 5] { click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(n))) }
+    shell.App.update(mut a.s, Msg.Sidebar { what: .Back }, mut ui.Cmds.new<Msg>())
+    assert a.s.both.bar.title == "Chores" && a.s.sidebar.s.can_forward
+    shell.App.update(mut a.s, Msg.Sidebar { what: .Toggle }, mut ui.Cmds.new<Msg>())
+    assert settle(mut a, mut scene, mut sh)
+    let (nav, bar) = (place(scene, a.s.sidebar.s.beside), place(scene, a.s.both.bar.at))
+    assert nav.x == 0.0 && nav.w > kit.LIGHTS_ROOM && bar.x == nav.w && bar.x + bar.w == WIDTH
+    click(mut a, mut scene, mut sh, a.s.sidebar.s.beside.child("back"))
+    assert a.s.both.bar.title == "Harbour" && !a.s.sidebar.s.can_back
 }
 
 test "a card in hand, its shadow and its claw end where the captain's panel begins" {
