@@ -88,15 +88,23 @@ pub struct Known {
     priv ends: Map<str, End> = Map.new()
     /// By the thread.
     priv panes: Map<str, data.RexPane> = Map.new()
+    /// The folders the agents work in, and what was read for their chats, by the thread.
+    priv folders: Map<str, str> = Map.new()
+    priv chats: Map<str, Chat> = Map.new()
     /// Whether an agent is just being started.
     opening: bool = false
     /// Threads in the order in which they were last looked at.
     priv looked: Vec<str> = []
 }
 
-/// Tells of a pane that is on a card or in a coordinator's seat. The engine does so at its start for all in the boards.
-pub fn know(state: Shared<std.sync.Mutex<Known>>, pane: data.RexPane) {
-    Shared.with_mutex(state) { mut known => known.panes.insert(thread_of(pane.block_id).text.clone(), pane.clone()) }
+/// Tells of a pane that is on a card or in a coordinator's seat, and of the folder its agent works in: its worktree, or the board's
+/// repository. Without that its transcript isn't read. The engine does so at its start for all in the boards.
+pub fn know(state: Shared<std.sync.Mutex<Known>>, pane: data.RexPane, folder: str) {
+    let thread = thread_of(pane.block_id).text
+    Shared.with_mutex(state) { mut known =>
+        known.panes.insert(thread.clone(), pane.clone())
+        if !folder.is_empty() { known.folders.insert(thread.clone(), folder.clone()) }
+    }
 }
 
 pub fn pane_of(state: Shared<std.sync.Mutex<Known>>, thread: base.TextId<base.of.Thread>) -> Option<data.RexPane> {
@@ -124,6 +132,8 @@ pub fn forget(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, pane: 
     Shared.with_mutex(state) { mut known =>
         let _ = known.ends.remove(pane.block_id.text)
         let _ = known.panes.remove(thread_of(pane.block_id).text)
+        let _ = known.folders.remove(thread_of(pane.block_id).text)
+        let _ = known.chats.remove(thread_of(pane.block_id).text)
         known.looked.retain({ thread => thread != thread_of(pane.block_id).text })
     }
     if is_agent(pane.agent_id.text) && is_block(pane.block_id.text) { own(states)?.remove(state_file(pane.agent_id.text, pane.block_id.text))? }

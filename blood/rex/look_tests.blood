@@ -101,7 +101,7 @@ test "panes in the same session need one look at it, and come in the order asked
     provide { std.sys.Host } {
         let w = World.new([session([BLOCK, "block:03"]), runs(), runs()])?
         defer World.close(move w)
-        for block in ["block:02", "block:03"] { know(w.known, pane(block)) }
+        for block in ["block:02", "block:03"] { know(w.known, pane(block), "") }
         provide { outside.FakeSystem(w.system) } {
             let all = look(w.known, w.states, w.secrets, [thread("block:03"), thread("block:02"), thread()])?
             assert seen(all[0]).is_some() && all[1] == .Gone && seen(all[2]).is_some()
@@ -143,7 +143,7 @@ test "a session that hangs or talks rubbish leaves the news of all others alone,
             defer World.close(move w)
             let asked = Shared.new_mutex<Vec<str>>([])
             defer Shared.release_mutex<Vec<str>>(move asked)
-            for (number, block) in [("01", "01"), ("01", "01a"), ("02", "02")] { know(w.known, in_session(number, block)) }
+            for (number, block) in [("01", "01"), ("01", "01a"), ("02", "02")] { know(w.known, in_session(number, block), "") }
             provide { std.sys.Clock.Test } { provide { Many(asked, 1, rubbish) } {
                 let sights = look(w.known, w.states, w.secrets, [thread("block:01"), thread("block:01a"), thread("block:02")])?
                 let why: Option<outside.Fault> = .Some(if rubbish { .Unreadable } else { .TimedOut })
@@ -162,7 +162,7 @@ test "however slow Rex is, every pane has its turn within a few looks" {
         let asked = Shared.new_mutex<Vec<str>>([])
         defer Shared.release_mutex<Vec<str>>(move asked)
         let numbers: Vec<str> = ["01", "02", "03", "04", "05"]
-        for number in numbers { know(w.known, in_session(number, number)) }
+        for number in numbers { know(w.known, in_session(number, number), "") }
         let turns: Map<str, u32> = Map.new()
         provide { std.sys.Clock.Test } { provide { Many(asked, 2_000, false) } {
             for _ in 0..6 {

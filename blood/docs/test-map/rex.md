@@ -78,16 +78,16 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/rex/transcript/tests.rs` `only_transcripts_of_the_same_workspace_are_opened` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `a_transcript_is_read_as_it_grows` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `a_line_that_is_too_long_is_left_out` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `tools_and_thoughts_are_items_too` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `the_text_of_a_pane_is_asked_for_every_two_seconds` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `an_unchanged_transcript_is_not_read_again` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `a_transcript_written_anew_replaces_the_old_one` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `a_long_addition_is_read_to_its_end` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `a_pane_is_replaced_only_when_its_text_changed` | later: step 6: `rex`: transcripts and what is on a pane's screen |
-| `clawban-integrations/src/rex/transcript/tests.rs` `polling_200_unchanged_transcripts` | later: step 6: `rex`: transcripts and what is on a pane's screen |
+| `clawban-integrations/src/rex/transcript/tests.rs` `only_transcripts_of_the_same_workspace_are_opened` | `rex/chat_tests.blood` "only a transcript of the agent's own folder is read"; that a link is refused on a real disk is `work`'s, with `outside.Others.part` |
+| `clawban-integrations/src/rex/transcript/tests.rs` `a_transcript_is_read_as_it_grows` | `rex/chat_tests.blood` "a transcript is read as it grows, without secrets, and afresh when it was written anew" |
+| `clawban-integrations/src/rex/transcript/tests.rs` `a_line_that_is_too_long_is_left_out` | `rex/chat_tests.blood` "a line that is too long is left out, and of a long transcript the end is read" |
+| `clawban-integrations/src/rex/transcript/tests.rs` `tools_and_thoughts_are_items_too` | `rex/chat_tests.blood` "tools and thoughts are entries too, and a long text is cut" |
+| `clawban-integrations/src/rex/transcript/tests.rs` `the_text_of_a_pane_is_asked_for_every_two_seconds` | `rex/chat_tests.blood` "the text in a pane is asked for every two seconds, and is only shown". A pane that can't be read says why, where Rust showed its last text |
+| `clawban-integrations/src/rex/transcript/tests.rs` `an_unchanged_transcript_is_not_read_again` | `rex/chat_tests.blood` "a transcript is read as it grows, without secrets, and afresh when it was written anew". What was read isn't read again; whether the page is new is for the engine to compare |
+| `clawban-integrations/src/rex/transcript/tests.rs` `a_transcript_written_anew_replaces_the_old_one` | `rex/chat_tests.blood` "a transcript is read as it grows, without secrets, and afresh when it was written anew"; that another file in its place has another `Part.file` is `work`'s |
+| `clawban-integrations/src/rex/transcript/tests.rs` `a_long_addition_is_read_to_its_end` | `rex/chat_tests.blood` "a line that is too long is left out, and of a long transcript the end is read": one longer than a chunk is read afresh from its end |
+| `clawban-integrations/src/rex/transcript/tests.rs` `a_pane_is_replaced_only_when_its_text_changed` | `rex/chat_tests.blood` "the text in a pane is asked for every two seconds, and is only shown" |
+| `clawban-integrations/src/rex/transcript/tests.rs` `polling_200_unchanged_transcripts` | not covered: a measurement; speed is measured in step 11 |
 
 ## The hook in the command lines' settings
 

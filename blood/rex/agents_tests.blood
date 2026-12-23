@@ -148,7 +148,7 @@ test "only the user's own words reach an agent that waits" {
             ] {
                 let pane = pane()
                 pane.cli = cli
-                know(w.known, pane)
+                know(w.known, pane, "")
                 if says.is_empty() { w.states.remove(state_file(AGENT, BLOCK))? } else { w.states.save(state_file(AGENT, BLOCK), state(says))? }
                 for by_user in [false, true] {
                     w.answers([ok("{\"foreground\":{\"name\":\"${tool_of(cli)}\"}}"), ok("")])
@@ -183,19 +183,19 @@ test "a pane is closed only when it is alone, and is gone when that comes back" 
             // One that is gone, or a Rex that doesn't run, has nothing to close.
             let cases: Vec<Vec<outside.Ran>> = [[session([])], [no("Session not found")], [no("could not connect"), no("could not connect")]]
             for gone in cases {
-                know(w.known, pane())
+                know(w.known, pane(), "")
                 w.answers(gone)
                 outside.Agents.act(thread(), .Settle(true), true)?
                 assert outside.asked(w.system).len() == gone.len() && !outside.asked(w.system).contains(CLOSE)
             }
             // A Rex that runs and says something else hasn't said that the pane is gone, nor has one that wouldn't close it.
-            know(w.known, pane())
+            know(w.known, pane(), "")
             w.answers([no("internal error"), sessions_with("x")])
             assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.quoted == "internal error" } else { false }
             w.answers([there.clone(), no("won't close"), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there])
             assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.quoted == "won't close" } else { false }
             assert pane_of(w.known, thread()).is_some()
-            know(w.known, pane())
+            know(w.known, pane(), "")
             w.answers([])
             outside.Agents.act(thread(), .LetGo, false)?
             assert outside.asked(w.system).is_empty() && pane_of(w.known, thread()).is_none()

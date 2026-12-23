@@ -20,7 +20,7 @@ const TURN_MS: u64 = 20_000
 const REX_APP: str = "com.superlogical.rex"
 
 pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places): outside.Agents
-    needs { outside.Programs, outside.Desktop, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    needs { outside.Programs, outside.Others, outside.Desktop, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } { look(state, places.states, secrets, threads)? }
     /// Rex has no mark for what is new.
     fn news(since: str) -> outside.AgentNews fails { outside.Failed } { outside.AgentNews { stamp: "", threads: .None } }
@@ -36,13 +36,13 @@ pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mut
         }
     }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } {
-        fail refused("Clawban can't read chats in Rex yet.")
+        chat(state, secrets, places, pane_of(state, thread) ?? fail unread(thread), most, before)?
     }
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } { panes(state, secrets)? }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
 }
 
-priv fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
+fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 
 /// Opens a pane in the folder the engine chose, in the session of its board, and starts the command line in it. The engine made
 /// the worktree, if there is one, and takes it away again when this fails.
@@ -81,7 +81,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
         pane_count: .Some(1), session_id: base.TextId<base.of.RexSession> { text: session }, window_id: base.TextId<base.of.RexWindow> { text: window }
         worktree_kind: launch.worktree,
     }
-    know(state, pane)
+    know(state, pane, folder)
     let entry = Entry.of("spawn", pane)
     entry.role = .Some(role_of(owner.seat))
     entry.board_id = .Some(owner.board.text())
@@ -100,9 +100,11 @@ priv fn role_of(seat: outside.PaneRole) -> str { match seat { .Card(_) => "card"
 
 /// Where a pane finds programs. Written out in full, since nothing there would put a home folder for a `~`.
 priv fn path_for(home: str) -> str {
-    let at = if home.ends_with("/") { home[..home.len() - 1] } else { home }
+    let at = bare(home)
     "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$at/.local/bin:$at/.cargo/bin:$at/.bun/bin"
 }
+
+fn bare(home: str) -> str { if home.ends_with("/") { home[..home.len() - 1].clone() } else { home.clone() } }
 
 /// One start at a time asks which sessions there are and opens its pane, or two would each make the board's session.
 priv fn take_turn(state: Shared<std.sync.Mutex<Known>>) needs { std.sys.Clock } fails { outside.Failed } {
@@ -262,13 +264,16 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
             for block in window.blocks {
                 let program = if hangs { Program {} } else { program_of(secrets, session, block.id, until) catch { e => { hangs = e.fault == .TimedOut; Program {} } } }
                 let id = base.TextId<base.of.RexBlock> { text: block.id.clone() }
-                let pane = pane_of(state, thread_of(id)) ?? data.RexPane {
+                let known = pane_of(state, thread_of(id))
+                // A program may go elsewhere later, so the folder an agent was started in stays.
+                let folder = if known.is_none() { program.folder.clone() } else { "" }
+                let pane = known ?? data.RexPane {
                     agent_id: base.TextId<base.of.Agent> { text: new_agent()? }, block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
                     session_id: base.TextId<base.of.RexSession> { text: session.clone() }, window_id: base.TextId<base.of.RexWindow> { text: window.id.clone() }
                 }
                 pane.pane_count = .Some(window.blocks.len().to_u32())
                 // So that it keeps its id until it is put on a card.
-                know(state, pane)
+                know(state, pane, folder)
                 let status: data.AgentStatus = if program.exit is .Some(code) { if code == 0 { .Completed } else { .Failed } } else if program.name.is_empty() { .Unknown } else { .Running }
                 let title = title_of(block, window, program.folder, session_name)
                 all.push((session_name.clone(), window.label.clone(), block.id.clone(), data.Thread {
