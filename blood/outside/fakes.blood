@@ -1,0 +1,69 @@
+/// One fake for the whole system: it answers from what the test gave it, and says what it was asked.
+namespace outside
+
+/// What the system answers, each list from its front. An empty one fails as `NotReady`.
+pub struct System {
+    pub web: Vec<Response> = []
+    pub ran: Vec<Ran> = []
+    /// What the sockets and the programs that go on say, line by line.
+    pub lines: Vec<str> = []
+    pub secrets: Map<str, str> = Map.new()
+    pub apps: Vec<str> = []
+    /// What it was asked, a line each, such as `run git status`. A secret never shows in one.
+    pub asked: Vec<str> = []
+}
+
+priv fn not_ready(what: str) -> Failed { Failed { fault: .NotReady, why: "The fake has no answer for $what." } }
+
+priv fn first<T>(mut from: Vec<T>, what: str) -> T fails { Failed } {
+    from.remove(0) ?? fail not_ready(what)
+}
+
+/// The test keeps `state`, made with `Shared.new_mutex<System>(…)`, and looks at it with `asked`.
+pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Programs, Secrets, Desktop {
+    fn ask(request: Request) -> Response fails { Failed } {
+        Shared.with_mutex(state) { mut s =>
+            s.asked.push("${request.method} ${request.url}")
+            first(mut s.web, request.url)?
+        }
+    }
+    fn open(url: str, headers: Vec<Header>) -> u64 fails { Failed } { note(state, "connect $url") }
+    fn send(socket: u64, text: str) fails { Failed } { let _ = note(state, "say $text") }
+    fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed } { line(state) }
+    fn close(socket: u64) { let _ = note(state, "hang up") }
+    fn run(what: Run) -> Ran fails { Failed } {
+        Shared.with_mutex(state) { mut s =>
+            s.asked.push("run ${what.tool} ${std.text.join(what.args, " ")}")
+            first(mut s.ran, what.tool)?
+        }
+    }
+    fn follow(what: Run) -> u64 fails { Failed } { note(state, "follow ${what.tool} ${std.text.join(what.args, " ")}") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed } { line(state) }
+    fn stop(program: u64) { let _ = note(state, "stop") }
+    fn get(name: str) -> Option<Secret> fails { Failed } {
+        Shared.with_mutex(state) { mut s => if s.secrets.lookup(name) is .Some(text) { .Some(Secret.new(text)) } else { .None } }
+    }
+    fn set(name: str, value: Option<Secret>) fails { Failed } {
+        Shared.with_mutex(state) { mut s =>
+            s.asked.push("keep $name")
+            if value is .Some(secret) { s.secrets.insert(name.clone(), secret.expose()) } else { let _ = s.secrets.remove(name) }
+        }
+    }
+    fn grant(wish: data.Wish) -> bool fails { Failed } {
+        let _ = note(state, "wish ${std.json.encode<data.Wish>(wish)}")
+        if wish is .HasApp(app) { Shared.with_mutex(state) { mut s => s.apps.contains(app) } } else { true }
+    }
+}
+
+priv fn note(state: Shared<std.sync.Mutex<System>>, text: str) -> u64 {
+    Shared.with_mutex(state) { mut s =>
+        s.asked.push(text.clone())
+        s.asked.len()
+    }
+}
+
+priv fn line(state: Shared<std.sync.Mutex<System>>) -> Option<str> {
+    Shared.with_mutex(state) { mut s => try { .Some(s.lines.remove(0)?) } catch { std.NotFound { .. } => .None } }
+}
+
+pub fn asked(state: Shared<std.sync.Mutex<System>>) -> Vec<str> { Shared.with_mutex(state) { mut s => s.asked.clone() } }

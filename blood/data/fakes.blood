@@ -1,0 +1,43 @@
+/// An engine for tests of a screen, a tool or a watcher: it shows the pages it was given and remembers what was asked.
+namespace data
+
+pub struct Pretend {
+    /// The first that fits a `Read` is shown.
+    pub pages: Vec<(Read, Page)> = []
+    /// Taken from the front; with none left the answer is empty.
+    pub answers: Vec<Answer> = []
+    pub refuses: Option<Refused> = .None
+    pub gone: Option<Gone> = .None
+    pub events: Vec<Event> = []
+    pub asks: Vec<Ask> = []
+    pub reads: Vec<Read> = []
+}
+
+/// The test keeps `state`, made with `Shared.new_mutex<Pretend>(…)`, and finds in it what was asked.
+pub layer FakeEngine(state: Shared<std.sync.Mutex<Pretend>>): Engine {
+    fn act(ask: Ask) -> Answer fails { Refused, Gone } {
+        Shared.with_mutex(state) { mut s =>
+            s.asks.push(ask.clone())
+            if s.gone is .Some(gone) { fail gone }
+            if s.refuses is .Some(why) { fail why.clone() }
+            s.answers.remove(0) ?? Answer { made: [], notes: [] }
+        }
+    }
+    fn read(what: Read) -> Page fails { Refused, Gone } {
+        Shared.with_mutex(state) { mut s =>
+            s.reads.push(what.clone())
+            if s.gone is .Some(gone) { fail gone }
+            for (when, page) in s.pages {
+                if when == what { return page.clone() }
+            }
+            fail Refused { why: "The fake has no such page." }
+        }
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> News fails { Gone } {
+        Shared.with_mutex(state) { mut s =>
+            if s.gone is .Some(gone) { fail gone }
+            let last: u64 = s.events.len()
+            News { engine: "fake", last, missed: engine != "fake", events: s.events.slice(std.num.min(after, last), last) }
+        }
+    }
+}
