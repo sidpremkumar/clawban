@@ -61,6 +61,8 @@ test "a file that could be somebody else's says nothing" {
     }
 }
 
+fn why_of<T>(got: Result<T, files.Failed>) -> Option<files.Why> { if got is .Err(e) { .Some(e.why) } else { .None } }
+
 test "a link in place of the folder is neither read nor cleared" {
     provide { std.sys.Host } {
         let w = World.new([])?
@@ -75,6 +77,21 @@ test "a link in place of the folder is neither read nor cleared" {
         assert if (try clear_old(Places { states: linked.clone(), prompts: w.places.prompts.clone(), logs: w.places.logs.clone(), home: "/" }, later)) is .Err(e) { e.why == .NotAFile } else { false }
         assert if (try forget(w.known, linked, pane())) is .Err(e) { e.why == .NotAFile } else { false }
         assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
+        // One that was put there after it was opened. Without asking for it a folder may be a link.
+        std.sys.write_text("$home/states/.old.0a1b2c3d.clawban-tmp", "x")?
+        let before = std.sys.Fs.list("$home/states")?.len()
+        for (own, refuses) in [(files.Folder.open("$home/later")?.unlinked()?, true), (files.Folder.open("$home/later")?, false)] {
+            if refuses {
+                std.sys.Fs.rename("$home/later", "$home/moved")?
+                std.sys.Fs.symlink("$home/states", "$home/later")?
+            }
+            let name = state_file(AGENT, BLOCK)
+            for why in [
+                why_of(try own.save("new.json", "x")), why_of(try own.append("a.log", "x", 99)), why_of(try own.load(name, MOST)), why_of(try own.clear_leftovers())
+                why_of(try own.remove_older(".json", std.time.Timestamp { ns: std.i64.MAX })), why_of(try own.remove(name))
+            ] { assert why == (if refuses { .Some(.NotAFile) } else { .None }) }
+            assert !refuses || std.sys.Fs.list("$home/states")?.len() == before && w.states.load(name, MOST)?.is_some()
+        }
     }
 }
 

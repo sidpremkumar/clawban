@@ -64,7 +64,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     for entry in env { if entry.ends_with("=") || entry.contains("\0") || entry.contains("\n") || entry.contains("\r") { fail refused("An agent in Rex can't be told that.") } }
     let prompt = if launch.prompt.len() <= LONGEST_PROMPT { launch.prompt.clone() } else {
         try {
-            places.prompts.save("$agent$PROMPT", launch.prompt)?
+            places.prompts.unlinked()?.save("$agent$PROMPT", launch.prompt)?
             "Read and execute the task instructions in ${places.prompts.path_of("$agent$PROMPT")?}"
         } catch { e => fail refused(e.text()) }
     }
@@ -202,7 +202,7 @@ priv fn beside(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPan
 }
 
 priv fn drop_prompt(places: Places, agent: str) -> bool needs { std.sys.Fs } {
-    try { places.prompts.remove("$agent$PROMPT")?; true } catch { files.Failed { .. } => false }
+    try { places.prompts.unlinked()?.remove("$agent$PROMPT")?; true } catch { files.Failed { .. } => false }
 }
 
 /// Forgets the pane, with the files that were kept about it. What can't be deleted goes after a week.

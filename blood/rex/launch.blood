@@ -59,7 +59,8 @@ priv fn without_blocked(args: Vec<str>, cli: data.RexCli) -> Vec<str> {
 priv fn is_blocked(arg: str, next: str, cli: data.RexCli) -> bool {
     match cli {
         .Claude => arg == "--permission-mode" && next == "bypassPermissions" || arg == "--append-system-prompt-file" && !next.is_empty(),
-        .Codex => (arg == "-s" || arg == "--sandbox") && next == "danger-full-access" || (arg == "-a" || arg == "--ask-for-approval") && next == "never",
+        .Codex => (arg == "-s" || arg == "--sandbox") && next == "danger-full-access" || (arg == "-a" || arg == "--ask-for-approval") && next == "never"
+            || (arg == "-c" || arg == "--config") && loosens(next),
         .Agy => std.text.lower(arg) == "--mode" && std.text.lower(next) == "auto",
     }
 }
@@ -69,7 +70,15 @@ priv fn is_blocked_alone(arg: str, has_next: bool, cli: data.RexCli) -> bool {
         .Claude => arg is "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions" | "--permission-mode=bypassPermissions"
             || arg.starts_with("--append-system-prompt-file=") || arg == "--append-system-prompt-file" && !has_next,
         .Codex => arg is "--dangerously-bypass-approvals-and-sandbox" | "--approve-for-me" | "--dangerously-bypass-hook-trust" | "-sdanger-full-access"
-            | "-s=danger-full-access" | "--sandbox=danger-full-access" | "-anever" | "-a=never" | "--ask-for-approval=never",
+            | "-s=danger-full-access" | "--sandbox=danger-full-access" | "-anever" | "-a=never" | "--ask-for-approval=never"
+            || arg.starts_with("--config=") && loosens(arg[9..]) || arg.starts_with("-c") && loosens(if arg.starts_with("-c=") { arg[3..] } else { arg[2..] }),
         .Agy => arg == "--dangerously-skip-permissions" || std.text.lower(arg) == "--mode=auto",
     }
+}
+
+/// Whether `key=value` sets when Codex asks, or what it may touch. Any other setting is the user's to make.
+priv fn loosens(setting: str) -> bool {
+    let parts = setting.split("=")
+    let key = parts[0].replace("\"", "").replace("'", "").replace(" ", "").replace("\t", "")
+    key is "approval_policy" | "sandbox_mode" | "sandbox_workspace_write" || key.starts_with("sandbox_workspace_write.")
 }
