@@ -17,6 +17,8 @@ namespace screens.canvases
     Tell { slot: u32, name: str, json: str }
     /// Read this canvas's page again.
     Again(base.TextId<base.of.Canvas>)
+    /// Read `data.Read.Query` with these, and hand what comes of it to `answered`, whatever it is.
+    Ask { query: data.CanvasQuery, minutes: u32 }
     Copy { text: str }
     /// Open the menu `Screen.menu` makes, at a point of the window.
     Menu { of: Of, x: f32, y: f32 }
@@ -60,6 +62,8 @@ pub enum In {
     Cancel
     /// Tries the page again that couldn't be shown.
     Retry
+    /// Has the page ask Grafana again.
+    Refresh
     Tabs { what: kit.ScrollIn }
     Tip { what: kit.LayerIn }
 }
@@ -80,6 +84,8 @@ pub struct Screen {
     got: Option<(base.TextId<base.of.Canvas>, Got)> = .None
     page: Option<OnShow> = .None
     loads: u64 = 0
+    answers: Vec<Answer> = []
+    waiting: Vec<Waiting> = []
     look: kit.Palette = kit.Palette.plain(.Dark)
     zoom: f32 = 1.0
     board: Option<data.BoardPage> = .None
@@ -265,7 +271,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Favorite { canvas, on } => s.outs.push(.Do(.Favorite { board, canvas, on }))
         .Delete(id) => if s.canvas(id) is .Some(_) {
             s.asking = .Some(.Delete(id))
-            cmds.focus(s.sheet_id().child("foot").child("no").child("press"))
+            cmds.focus(s.sheet_id().child("foot").child("cancel").child("press"))
         }
         .Link { address, title } => {
             s.asking = .Some(.Link)
@@ -288,6 +294,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.retry()
             if s.has_tabs() && s.on_show() is .Some(id) { cmds.focus(s.tab_id(id)) }
         }
+        .Refresh => s.refresh()
         .Tabs { what } => s.tabs.on(what, mut cmds, { what => .Tabs { what } })
         .Tip { what } => s.tips.on(what, mut cmds)
     }

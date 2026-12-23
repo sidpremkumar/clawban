@@ -569,8 +569,6 @@ priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + st
 /// then, such as the one that starts an agent. A field gets its spaces. Native boxes and pages have their keys from AppKit.
 priv fn is_held_press<Msg>(w: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool {
     if (ev.mods & ui.engine.MOD_REPEAT) == 0 { return false }
-    let is_text = ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT
-    if ev.kind != ui.engine.EV_KEY && !is_text { return false }
     let key = ui.engine.mac_key(ev.a)
     key is .Enter || key == .Char { ch: 32 } && w.field_route(w.focused()).is_none()
 }
