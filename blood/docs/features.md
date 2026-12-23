@@ -26,7 +26,7 @@ line here is open**, that is until every line says "merged".
 | The settings say which model a project starts with | 6 | 6e | being built | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
-| The engine as a program of its own, which the app starts beside it | 6 | 6a | being built | 420 / 570 |
+| The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
 | The program keeps the MCP server running | 6 | 6a, right after the program | not begun | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | being built | 74 / 44 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
