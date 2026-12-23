@@ -23,7 +23,7 @@ fn filled_of(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mute
     let used = tail.used.clone()
     Shared.with_mutex(state) { mut known => known.counts.insert(thread.text.clone(), tail) }
     let (tokens, model) = used?
-    .Some(data.Filled { tokens, limit: limit_of(model ?? pane.model.clone() ?? ""), exact: true })
+    .Some(data.Filled { tokens, limit: limit_of([model ?? "", pane.model.clone() ?? ""], tokens), exact: true })
 }
 
 /// The tokens and the model of an answer, if this line of a transcript is one that says them.
@@ -40,8 +40,14 @@ fn used_in(line: str) -> Option<(u64, Option<str>)> {
     .Some((sum, json.text_in(message, "model")))
 }
 
-/// How many tokens a model in Claude Code can hold.
-fn limit_of(model: str) -> u64 {
-    let name = std.text.lower(model.trim())
-    if name.contains("[1m]") || name.contains("-1m") || name.ends_with("1m") || name.contains("gemini") { 1_000_000 } else { 200_000 }
+const USUAL: u64 = 200_000
+
+/// How many tokens a model in Claude Code can hold, by any of its `names`: the transcript can leave out what the pane was started
+/// with. One that holds more than usual already has the larger limit, whatever it is called.
+fn limit_of(names: Vec<str>, used: u64) -> u64 {
+    let is_large = names.any({ model =>
+        let name = std.text.lower(model.trim())
+        name.contains("[1m]") || name.contains("-1m") || name.ends_with("1m") || name.contains("gemini")
+    })
+    if is_large || used > USUAL { 1_000_000 } else { USUAL }
 }

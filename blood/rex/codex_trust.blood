@@ -22,8 +22,8 @@ fn Setup.trust_keys(s: Setup, root: json.Node) -> Vec<str> needs { std.sys.Fs } 
     out
 }
 
-/// A note: whose it is, its first line, and the one after its last value.
-struct Note { key: str, from: u64, to: u64, trusted: bool }
+/// A note: whose it is, its first line, and the one after its last value. `is_plain` when all of it was understood, line by line.
+struct Note { key: str, from: u64, to: u64, trusted: bool, is_plain: bool }
 
 priv fn notes_in(lines: Vec<str>) -> Vec<Note> {
     let out: Vec<Note> = []
@@ -41,12 +41,22 @@ priv fn notes_in(lines: Vec<str>) -> Vec<Note> {
             is_open = false
             if key_of(line) is .Some(key) {
                 is_open = true
-                out.push(Note { key, from: i, to: i + 1, trusted: false })
+                out.push(Note { key, from: i, to: i + 1, trusted: false, is_plain: true })
             }
-        } else if is_open && !line.is_empty() && !line.starts_with("#") { out[out.len() - 1].to = i + 1 }
+        } else if is_open && !line.is_empty() && !line.starts_with("#") {
+            let last = out.len() - 1
+            out[last].to = i + 1
+            if !is_one_line(line) { out[last].is_plain = false }
+        }
     }
     for note in mut out { note.trusted = is_trusted(lines[note.from + 1..note.to].to_vec()) }
     out
+}
+
+/// Whether a value starts and ends in this line. A list doesn't count, even in one line: Codex writes none in a note.
+priv fn is_one_line(line: str) -> bool {
+    let value = line[(try { line.find("=")? } catch { std.NotFound { .. } => return false }) + 1..].trim()
+    !(value.is_empty() || value.starts_with("[") || value.starts_with("{") || value.contains("\"\"\"") || value.contains("'''"))
 }
 
 /// The name in the first line of a note.
@@ -94,12 +104,14 @@ priv fn value_of(text: str) -> str {
 fn trusted_in(config: str) -> Vec<str> { [note.key.clone() for note in notes_in(config.split("\n")) if note.trusted] }
 
 /// `config` without the notes about `keys`. All other lines stay as they are, but of the empty ones around a note one side is enough.
+/// All stays when one of these notes holds more than whole lines: what was left of it could keep Codex from reading the file.
 fn without_trust(config: str, keys: Vec<str>) -> str {
     let lines = config.split("\n")
+    let notes = [note.clone() for note in notes_in(lines) if keys.contains(note.key)]
+    if notes.any({ note => !note.is_plain }) { return config.clone() }
     let out: Vec<str> = []
     let at: u64 = 0
-    for note in notes_in(lines) {
-        if !keys.contains(note.key) { continue }
+    for note in notes {
         out.append_move(lines[at..note.from].to_vec())
         at = note.to
         if (out.is_empty() || out[out.len() - 1].is_empty()) && at < lines.len() && lines[at].is_empty() { at += 1 }
