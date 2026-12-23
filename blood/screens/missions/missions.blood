@@ -78,7 +78,7 @@ pub struct Screen {
     pub above: ui.Id
     /// How high the panel is that it stands in. It takes about half of it at most.
     pub room: f32 = 0.0
-    /// As many stages at once as the settings allow.
+    /// The settings' number of stages at once, as it is there: 0 for the usual one.
     pub at_once: u32 = 2
     pub bars: kit.Bars = .WhenScrolling
     pub outs: Vec<Out> = []
@@ -127,9 +127,9 @@ pub fn Screen.show(mut s: Screen, board: data.BoardPage, page: data.MissionsPage
     }
     if board.board.live_mission_id != s.live {
         s.live = board.board.live_mission_id
-        if s.live is .Some(id) && s.has_tab(id) { s.on = s.live }
+        if s.live is .Some(id) && s.has_tab(id) { s.turn(s.live) }
     }
-    if s.on is .Some(id) && !s.has_tab(id) { s.on = .None }
+    if s.on is .Some(id) && !s.has_tab(id) { s.turn(.None) }
     if s.filter is .Some(id) && s.row(id).is_none() { s.set_filter(.None) }
     if s.reading is .Some((id, _)) && !s.has_plan(id) { s.reading = .None }
     let gone = match s.over { .Some(.Menu(id)) => !s.may(id, .Cancel), .Some(.Ask { mission, act }) => !s.may(mission, act), .Some(.Scope(_)) => !s.shows_plan(), .None => false }
@@ -209,6 +209,8 @@ fn offers(row: data.MissionRow, act: Act) -> bool {
     row.next.any({ press => match press { .Approve => act == .Approve, .ApproveAnyway => act == .ApproveAnyway, _ => false } })
 }
 
+fn Screen.most(s: Screen) -> u64 { data.stages_at_once(s.at_once) }
+
 fn Screen.has_project(s: Screen) -> bool { s.board is .Some(page) && page.board.linear is .Some(link) && link.value.project_id.is_some() }
 
 /// The title of the mission's canvas, while the board has it.
@@ -278,16 +280,20 @@ priv fn Screen.set_filter(mut s: Screen, to: Option<base.Id<base.of.Mission>>) {
     s.outs.push(.Wish(.Filter(to)))
 }
 
+/// Another mission is on show: it is seen from its top, and its plan hasn't been read yet.
+priv fn Screen.turn(mut s: Screen, to: Option<base.Id<base.of.Mission>>) {
+    if s.on == to { return }
+    s.on = to
+    s.reading = .None
+    s.parts = []
+}
+
 /// Opens a tab, which makes its mission the live one. The filter goes with the mission it was for.
 pub fn Screen.open(mut s: Screen, mission: Option<base.Id<base.of.Mission>>) {
     let .Some(page) = s.board else { return }
     if mission is .Some(id) && !s.has_tab(id) { return }
     let board = page.board.id
-    if s.on != mission {
-        s.reading = .None
-        s.parts = []
-    }
-    s.on = mission
+    s.turn(mission)
     if s.filter != mission { s.set_filter(.None) }
     s.outs.push(.Do(.Mission(.ShowLive { board, mission })))
     s.arrange()

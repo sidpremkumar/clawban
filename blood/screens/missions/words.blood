@@ -50,12 +50,8 @@ fn scoping_sum(m: data.Mission) -> str {
     std.text.join(words, " · ")
 }
 
-/// The review that counts for the plan as it is. One of an earlier plan only does while it blocks.
-fn current(row: data.MissionRow) -> Option<data.Review> {
-    let .Some(review) = row.mission.review else { return .None }
-    let fits = row.mission.plan_revision.is_none() || review.value.plan_revision == row.mission.plan_revision
-    if fits || row.verdict == .Some(.Blocked) { .Some(review.value.clone()) } else { .None }
-}
+/// The review, while it counts.
+fn current(row: data.MissionRow) -> Option<data.Review> { if row.verdict is .Some(_) && row.mission.review is .Some(review) { .Some(review.value.clone()) } else { .None } }
 
 /// A review's lenses in their order, each with its last verdict.
 fn lenses_of(review: data.Review) -> Vec<data.LensVerdict> {
@@ -102,9 +98,12 @@ fn waves(row: data.MissionRow) -> Vec<Vec<u64>> {
     out
 }
 
-fn stages_title(waves: Vec<Vec<u64>>, most: u32) -> str {
+fn stages_title(waves: Vec<Vec<u64>>, most: u64) -> str {
     if waves.any({ w => w.len() > 1 }) { "STAGES · ${waves.len()} WAVES · UP TO $most IN PARALLEL" } else { "STAGES · ONE CARD AND ONE PR EACH" }
 }
+
+/// The stages that it names as those it builds on, merged or not. A plan without an order names none.
+fn named_by(one: data.StageRow, row: data.MissionRow) -> str { std.text.join([of.tag.clone() for of in row.stages if (one.stage.deps ?? []).contains(of.stage.id)], ", ") }
 
 /// "Sources/Share/Li…reAndMore.swift": a long one loses its middle.
 fn short_scope(scope: str) -> str {
