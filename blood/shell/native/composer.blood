@@ -111,7 +111,7 @@ fn keep_picture(dir: str, png: [u8]) -> str needs { std.sys.Fs, std.sys.Random }
 
 /// Removes a pasted picture. A path that leads out of `dir` is no name for `files`, so any other file stays.
 fn forget_picture(dir: str, path: str) needs { std.sys.Fs } {
-    let .Some(name) = path.strip_prefix("$dir/") else { return }
+    let name = path.strip_prefix("$dir/") catch { std.NotFound { .. } => return }
     // One that can't be removed stays private, and macOS clears its temporary folder by itself.
     try { files.Folder.open(dir)?.remove(name)? } catch { files.Failed { .. } => {} }
 }

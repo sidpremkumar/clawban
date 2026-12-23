@@ -12,15 +12,16 @@
 void shell_picture_ask(uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t), shell_picture_drop(uint64_t, uint64_t), shell_pictures_drop(uint64_t);
 uint64_t shell_picture_next(uint64_t *, size_t);
 
-// Blood's pictures: which are held, and the first pixel of the newest.
+// Blood's pictures: which are held, and the first pixel and a sum of all of the newest.
 static NSMutableIndexSet *g_held;
 static uint8_t g_pixel[4];
+static uint64_t g_sum;
 static bool g_full;
 static int g_failed;
 uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, size_t len, uint64_t w, uint64_t h) {
     (void)host, (void)image;
     if (g_full || len != w * h * 4) return 0;
-    memcpy(g_pixel, rgba, 4);
+    memcpy(g_pixel, rgba, 4), g_sum = crc32(0, rgba, (uInt)len);
     static uint64_t last;
     [g_held addIndex:++last];
     return last;
@@ -97,24 +98,32 @@ int main(void) {
         check("Blood has no room for another", answer(5), @"1 -");
         g_full = false;
 
-        // SVG: the first pixel of a green drawing, of one that has nothing but a picture from elsewhere, and of broken ones.
-        [picture(9, 9, false) writeToFile:at(@"red.png") atomically:NO];
+        // SVG. Where a picture can't be loaded AppKit draws a mark, the same as for one without an address. One within the file is drawn.
+        NSData *red = picture(9, 9, false);
+        [red writeToFile:at(@"red.png") atomically:NO];
         int web = socket(AF_INET, SOCK_STREAM, 0);
         struct sockaddr_in here = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
         socklen_t size = sizeof here;
         bind(web, (struct sockaddr *)&here, size), listen(web, 9), getsockname(web, (struct sockaddr *)&here, &size), fcntl(web, F_SETFL, O_NONBLOCK);
-        NSString *address = [NSString stringWithFormat:@"http://127.0.0.1:%d/red.png", ntohs(here.sin_port)], *own = @"<svg xmlns='http://www.w3.org/2000/svg' width='400' height='200'>";
+        NSString *own = @"<svg xmlns='http://www.w3.org/2000/svg' width='400' height='200'>";
         NSString *(^from)(NSString *) = ^(NSString *place) { return [NSString stringWithFormat:@"%@<style>@import url('%@');</style><image href='%@' width='400' height='200'/></svg>", own, place, place]; };
-        NSArray<NSArray<NSString *> *> *drawings = @[ @[@"green", [own stringByAppendingString:@"<rect width='400' height='200' fill='#0f0'/></svg>"], @"5 100x50, green"],
-            @[@"a file beside it", from(@"red.png"), @"5 100x50, clear"], @[@"a whole path", from([NSURL fileURLWithPath:at(@"red.png")].absoluteString), @"5 100x50, clear"],
-            @[@"the web", from(address), @"5 100x50, clear"], @[@"a broken one", @"<svg", @"5 -"], @[@"not a drawing", @"words", @"5 -"],
-            @[@"a vast one", @"<svg xmlns='http://www.w3.org/2000/svg' width='90000' height='90000'/>", @"5 -"] ];
+        NSArray<NSArray<NSString *> *> *drawings = @[ @[@"no address", from(@""), @"5 100x50, mark"],
+            @[@"a picture within", from([@"data:image/png;base64," stringByAppendingString:[red base64EncodedStringWithOptions:0]]), @"5 100x50, other"],
+            @[@"a file beside it", from(@"red.png"), @"5 100x50, mark"], @[@"a whole path", from(at(@"red.png")), @"5 100x50, mark"],
+            @[@"a file's address", from([NSURL fileURLWithPath:at(@"red.png")].absoluteString), @"5 100x50, mark"],
+            @[@"the web", from([NSString stringWithFormat:@"http://127.0.0.1:%d/red.png", ntohs(here.sin_port)]), @"5 100x50, mark"],
+            @[@"a broken one", @"<svg", @"5 -"], @[@"not a drawing", @"words", @"5 -"], @[@"a vast one", @"<svg xmlns='http://www.w3.org/2000/svg' width='90000' height='90000'/>", @"5 -"] ];
+        uint64_t mark = 0;
         for (NSArray<NSString *> *d in drawings) {
             [d[1] writeToFile:at(@"a.svg") atomically:NO encoding:NSUTF8StringEncoding error:NULL];
-            memset(g_pixel, 0, 4), ask(5, at(@"a.svg"), 100, 100);
-            NSString *got = answer(5), *colour = g_pixel[3] == 0 ? @"clear" : g_pixel[1] > 200 && g_pixel[0] < 90 ? @"green" : @"other";
-            check([@"SVG: " stringByAppendingString:d[0]].UTF8String, [got hasSuffix:@"-"] ? got : [NSString stringWithFormat:@"%@, %@", got, colour], d[2]);
+            ask(5, at(@"a.svg"), 100, 100);
+            NSString *got = answer(5);
+            if (!mark) mark = g_sum;
+            check([@"SVG: " stringByAppendingString:d[0]].UTF8String, [got hasSuffix:@"-"] ? got : [NSString stringWithFormat:@"%@, %@", got, g_sum == mark ? @"mark" : @"other"], d[2]);
         }
+        [[own stringByAppendingString:@"<rect width='400' height='200' fill='#0f0'/></svg>"] writeToFile:at(@"a.svg") atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+        ask(5, at(@"a.svg"), 100, 100), answer(5);
+        check("SVG: its colour", [NSString stringWithFormat:@"%d %d %d", g_pixel[0] < 90, g_pixel[1] > 200, g_pixel[3]], @"1 1 255");
         check("no SVG asked the web", accept(web, NULL, NULL) < 0 && errno == EAGAIN ? @"none" : @"asked", @"none");
         close(web), shell_picture_drop(1, 5);
 
