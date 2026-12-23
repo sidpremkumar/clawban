@@ -9,6 +9,9 @@ const FOR_EVER_MS: u64 = 9_000_000_000_000
 /// How often what is known of cards that are gone is let go of. Not at once: the user may undo that.
 const TIDY_EVERY: base.Span = base.Span { ms: 600_000 }
 
+/// How long after an act of Clawban's the look waits, so that several acts together make one.
+const TOGETHER: base.Span = base.Span { ms: 1_000 }
+
 /// What is known of an agent on a card.
 struct Look {
     /// The agent's thread. With another one on the card nothing of this holds.
@@ -70,6 +73,8 @@ pub struct Watcher {
     /// What the agents had when this was last looked at, and what is still to be labelled.
     priv had: Map<str, Had> = Map.new()
     priv labels: Vec<Label> = []
+    /// What Clawban just did something with, by `data.pull_key` and `data.thread_key`.
+    priv acted: Vec<str> = []
 }
 
 pub fn Watcher.new(in_front: bool, asks: Vec<Asks>) -> Watcher { Watcher { in_front, asks: asks.clone() } }
@@ -227,17 +232,24 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
             look.unread = true
         })
     }
+    w.take_in(if rex { sights(due) } else { w.believed(agents, due, now) }, rex, .Some(now))?
+}
+
+/// Says what was seen. `turn` is when these had their turn, or `.None` for a look between two turns, which moves neither.
+fn Watcher.take_in(mut w: Watcher, found: Vec<(OnCard, outside.Sight)>, rex: bool, turn: Option<base.Moment>) needs { data.Engine, outside.Agents } fails { data.Gone } {
     let news: Vec<News> = []
-    for (on, sight) in if rex { sights(due) } else { w.believed(agents, due, now) } {
+    for (on, sight) in found {
         // One that couldn't be read isn't gone: nothing is said of it, as when the whole look fails.
         let agent: Option<data.Agent> = match sight { .Seen(agent) => .Some(agent.clone()), .Gone => .None, .Unread(_) => { continue } }
-        let _ = w.looks.modify(on.card.text(), { mut look =>
-            look.seen_at = .Some(now)
-            look.unread = false
-        })
-        if agent.is_some() && !rex {
-            let i: u64 = w.heard.ensure(on.card.text(), Heard { thread: data.thread_key(on.agent.thread_id) })
-            w.heard.with_value_mut(i, { mut heard => heard.owed = true })
+        if turn.is_some() {
+            let _ = w.looks.modify(on.card.text(), { mut look =>
+                look.seen_at = turn
+                look.unread = false
+            })
+            if agent.is_some() && !rex {
+                let i: u64 = w.heard.ensure(on.card.text(), Heard { thread: data.thread_key(on.agent.thread_id) })
+                w.heard.with_value_mut(i, { mut heard => heard.owed = true })
+            }
         }
         let (told, happened) = w.compare(on, agent)
         if w.is_news(on, agent) || !happened.is_empty() { news.push(News { on: on.clone(), agent, told, happened }) } else { let _ = w.told.put(on.card.text(), told) }
@@ -253,7 +265,7 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
         let key: str = on.card.text()
         let is_same: bool = if still.get_view(key) is .Some(there) { there == on.agent } else { false }
         if !is_same {
-            let _ = w.looks.put(key, on.unseen())
+            if turn.is_some() { let _ = w.looks.put(key, on.unseen()) }
             continue
         }
         let happened: Vec<data.Happening> = one.happened.clone()
@@ -261,8 +273,44 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
         if !rex && answer is .Some(i) && !is_seated(on, boards.live_coordinators()) { happened[i] = .Answered { text: w.answer(on) } }
         let _ = w.say(.Agent { card: on.card, agent: agent.clone(), happened })?
         let _ = w.told.put(key.clone(), one.told.clone())
-        let _ = w.looks.put(key, Look { at: .Some(now), seen_at: .Some(now), said: .Some((agent.clone(), on.agent.clone())), ..on.unseen() })
+        let i: u64 = w.looks.ensure(key, on.unseen())
+        w.looks.with_value_mut(i, { mut look => look.said = .Some((agent.clone(), on.agent.clone())) })
     }
+}
+
+/// What the engine says Clawban did something with, if this loop is the one that looks at it.
+fn acted_on(asks: Vec<Asks>, event: data.Event) -> Option<str> {
+    let (who, key): (Asks, str) = match event {
+        .Changed(.LookAtPull(url)) => (.GitHub, data.pull_key(url))
+        .Changed(.LookAtThread(thread)) => (if data.thread_key(thread).starts_with("rex:") { .Rex } else { .T3 }, data.thread_key(thread))
+        _ => return .None
+    }
+    if asks.contains(who) { .Some(key) } else { .None }
+}
+
+/// Collects what else Clawban does within a moment.
+fn Watcher.hear_acts(mut w: Watcher, mut ear: Ear, news: data.News) needs { data.Engine, std.sys.Clock } fails { data.Gone } {
+    let (heard, until): (data.News, base.Moment) = (news.clone(), moment().plus(TOGETHER))
+    loop {
+        for event in heard.events { if acted_on(w.asks, event) is .Some(key) && !w.acted.contains(key) { w.acted.push(key) } }
+        if w.acted.is_empty() || until.ms <= moment().ms { return }
+        heard = ear.sleep(.Some(until), { _ => false })?
+    }
+}
+
+/// Looks once at just what Clawban did something with. All keep their turns, so when this look fails, the next turn makes up for it.
+fn Watcher.look_after_acts(mut w: Watcher, boards: data.Workspace, now: base.Moment) needs { data.Engine, outside.Agents, outside.GitHub } fails { data.Gone } {
+    let acted: Vec<str> = std.mem.take(mut w.acted)
+    if acted.is_empty() { return }
+    let agents: Vec<OnCard> = agents_on(boards)
+    for rex in [true, false] {
+        let on: Vec<OnCard> = [on.clone() for on in agents if is_rex(on.agent) == rex && acted.contains(data.thread_key(on.agent.thread_id))]
+        // Whether a thread is really gone, only a turn finds out.
+        if !on.is_empty() { w.take_in([one.clone() for one in sights(on) if one.1 is .Seen(_)], rex, .None)? }
+    }
+    let pulls: Vec<str> = [url.clone() for url in to_read(boards) if acted.contains(data.pull_key(url)) && w.reads.contains(data.pull_key(url))]
+    let is_held: bool = if w.github_held is .Some(until) { until.ms > now.ms } else { false }
+    if !pulls.is_empty() && !is_held { w.read_these(pulls, agents, now, .None)? }
 }
 
 /// What their app says of each. Nothing when it doesn't answer.
@@ -391,6 +439,11 @@ fn Watcher.read_due(mut w: Watcher, wanted: Vec<str>, at_work: std.Set<str>, age
     }
     if due.is_empty() { return }
     due.append_move(move early)
+    w.read_these(due, agents, now, .Some(now))?
+}
+
+/// Reads them all at once. `turn` is as in `take_in`.
+fn Watcher.read_these(mut w: Watcher, due: Vec<str>, agents: Vec<OnCard>, now: base.Moment, turn: Option<base.Moment>) needs { data.Engine, outside.GitHub } fails { data.Gone } {
     let found: Vec<data.Pull> = []
     try { found = outside.GitHub.look(due)? } catch { outside.Failed { fault, .. } => {
         // That holds everything back already, and says nothing about these.
@@ -415,9 +468,11 @@ fn Watcher.read_due(mut w: Watcher, wanted: Vec<str>, at_work: std.Set<str>, age
                 changed = read.pull != .Some(pull.clone())
                 if changed && read.pull.is_some() { read.changed_at = .Some(now) }
                 read.pull = .Some(pull.clone())
-                read.at = .Some(now)
-                read.failed_at = .None
-            } else { read.failed_at = .Some(now) }
+                if turn.is_some() {
+                    read.at = turn
+                    read.failed_at = .None
+                }
+            } else if turn.is_some() { read.failed_at = turn }
         })
         if changed && there is .Some(pull) {
             if has_pull(agents, url) is .Some(i) {
@@ -490,15 +545,20 @@ fn Watcher.start_from(mut w: Watcher, boards: data.Workspace) {
 /// Goes on until the engine is gone.
 pub fn Watcher.run(mut w: Watcher) needs { Watches, std.sys.Clock } fails { data.Gone } {
     let ear: Ear = Ear.open()?
+    ear.asks = w.asks.clone()
     while true {
         let next: Option<base.Moment> = .Some(moment().plus(LIVE))
-        if everything()? is .Some(boards) { next = w.round(boards, moment())? }
-        let _ = ear.sleep(next, { e => is_of_boards(e) })?
+        if everything()? is .Some(boards) {
+            w.look_after_acts(boards, moment())?
+            next = w.round(boards, moment())?
+        }
+        let news: data.News = ear.sleep(next, { e => is_of_boards(e) })?
+        w.hear_acts(mut ear, news)?
     }
 }
 
-/// What a loop heard of the engine so far.
-struct Ear { engine: str, last: u64 }
+/// What a loop heard of the engine so far. Acts of Clawban's matter to it if they are on what it looks at.
+struct Ear { engine: str, last: u64, asks: Vec<Asks> = [] }
 
 fn Ear.open() -> Ear needs { data.Engine } fails { data.Gone } {
     let start: data.News = data.Engine.news("", 0, 0)?
@@ -514,7 +574,7 @@ fn Ear.sleep(mut ear: Ear, next: Option<base.Moment>, matters: fn(data.Event) ->
         ear.engine = news.engine.clone()
         ear.last = news.last
         let is_due: bool = if next is .Some(at) { at.ms <= moment().ms } else { false }
-        if is_due || news.missed || (news.events.any { e => matters(e) }) { return news }
+        if is_due || news.missed || (news.events.any { e => matters(e) || acted_on(ear.asks, e).is_some() }) { return news }
     }
 }
 

@@ -354,3 +354,63 @@ test "a pull request is said again once it changed, and not before" {
         }
     } }
 }
+
+test "what Clawban did something with is looked at once a second later, by itself, and all keep their turns" {
+    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 7, .Open), in_rex(an_agent("rex:2", .Completed)), with_pull(an_agent("t-3", .Completed), 8, .Open)]
+    let gone: outside.Failed = outside.Failed { fault: .TimedOut, why: "No answer." }
+    let (seven, eight, one, two): (data.Topic, data.Topic, data.Topic, data.Topic) = (
+        .LookAtPull("u/7"), .LookAtPull("u/8"), .LookAtThread(an_agent("t-1", .Running).thread_id), .LookAtThread(an_agent("rex:2", .Running).thread_id)
+    )
+    let (t3, rex): (str, str) = ("agents.look [\"t-1\"]", "agents.look [\"rex:2\"]")
+    // What was done, with the second of each act; what fails from the start; and what is asked besides the usual turns, of which there is
+    // one after five minutes for a pull request that couldn't be read.
+    let cases: Vec<(Vec<(i64, data.Topic)>, Option<str>, Vec<str>)> = [
+        ([], .None, []), ([(20, seven.clone())], .None, ["github.look u/7"]), ([(20, one.clone())], .None, [t3.clone()]), ([(20, two.clone())], .None, [rex.clone()])
+        ([(20, seven.clone()), (20, eight.clone()), (20, seven.clone())], .None, ["github.look u/7 u/8"]), ([(20, seven.clone()), (30, seven.clone())], .None, ["github.look u/7", "github.look u/7"])
+        ([(20, one.clone()), (20, two.clone())], .None, [rex.clone(), t3.clone()]), ([(20, .LookAtThread(an_agent("t-9", .Running).thread_id)), (20, .LookAtPull("u/9"))], .None, [])
+        ([(20, seven.clone())], .Some("github.look"), ["github.look u/7"]), ([(20, one)], .Some("agents.look"), [t3])
+    ]
+    for (acts, fails, wanted) in cases {
+        let known: outside.Known = outside.Known { agents: agents.clone(), pulls: [a_pull(7, .Open, .Passing), a_pull(8, .Open, .Passing)], news: quiet(99, []) }
+        if fails is .Some(call) { known.fails = [(call.clone(), gone.clone())] }
+        let nights: Vec<Morning> = []
+        for is_quiet in [true, false] {
+            let later: Vec<(i64, data.Workspace, data.Event)> = if is_quiet { [] } else { [(second, boards(agents), data.Event.Changed(what.clone())) for (second, what) in acts] }
+            provide { std.sys.Clock.Test } { nights.push(sleep_through(Night { boards: boards(agents), ends_s: 310, later }, known.clone(), true)) }
+        }
+        let extra: Vec<str> = nights[1].asked.clone()
+        for line in nights[0].asked {
+            let i: u64 = extra.find_index({ l => l == line }) ?? { assert false; return }
+            let _ = extra.try_remove(i)
+        }
+        extra.sort()
+        std.test.assert_eq("looks", std.text.join(extra, ", "), std.text.join(wanted, ", "))
+        assert nights[1].asks.len() == nights[0].asks.len()
+    }
+}
+
+test "what a look after an act finds is said, one that is gone waits for its turn, and GitHub's pause holds" {
+    let runs: data.Agent = with_pull(an_agent("t-1", .Completed), 7, .Open)
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([runs.clone()]), ends_s: 60 })
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [runs.clone()], pulls: [a_pull(7, .Open, .Passing)] })
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        let w: Watcher = Watcher { in_front: true }
+        assert w.round(boards([runs.clone()]), at(100))?.is_some()
+        // What T3 and GitHub have by then, until when GitHub is left alone, and how much is said.
+        let cases: Vec<(Vec<data.Agent>, data.PrState, i64, u64)> = [([an_agent("t-1", .Running)], .Merged, 0, 2), ([], .Open, 200, 0)]
+        for (agents, state, held, said) in cases {
+            Shared.with_mutex(known) { mut k =>
+                k.agents = agents.clone()
+                k.pulls = [a_pull(7, state, .Passing)]
+            }
+            Shared.with_mutex(night) { mut n => n.asks = [] }
+            w.github_held = .Some(at(held))
+            w.acted = [data.thread_key(runs.thread_id), data.pull_key("u/7")]
+            w.look_after_acts(boards([runs.clone()]), at(110))?
+            assert Shared.with_mutex(night) { mut n => n.asks.len() } == said && w.acted.is_empty()
+            assert w.looks.values_view()[0].at == .Some(at(100)) && w.reads.values_view()[0].at == .Some(at(100))
+        }
+    } }
+}
