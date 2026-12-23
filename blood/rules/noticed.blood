@@ -92,7 +92,7 @@ priv fn labelled(mut boards: data.Workspace, i: u64, pull: str, missing: Vec<str
     }
     let of_board: Vec<str> = [std.text.lower(name) for name in tidy_labels(boards.boards[b].value.pr_labels)]
     let own: Vec<str> = [name.clone() for name in missing if !of_board.contains(std.text.lower(name))]
-    let parts: Vec<str> = [part.clone() for part in pull_name(pull).split("/")]
+    let parts: Vec<str> = [part.clone() for part in (pull_name(pull) ?? "").split("/")]
     let place: str = if parts.len() == 5 { " in ${parts[1]}/${parts[2]}" } else { "" }
     let why: str = "GitHub has no label ${in_quotes(missing)}$place. Create it on GitHub (Clawban doesn't create labels), then use Label existing PRs."
     if !own.is_empty() { why = "$why ${in_quotes(own)} comes from a card's own PR labels, not the board's." }

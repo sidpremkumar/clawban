@@ -204,7 +204,8 @@ test "what is known of a card outlives its deletion for a while, as that may be 
 test "another agent on a card is looked at and settled as if it were the first" {
     let first: data.Agent = an_agent("t-1", .Completed)
     let second: data.Agent = an_agent("t-2", .Completed)
-    for agents in [[first.clone(), second.clone()], [in_rex(first), in_rex(second)]] {
+    let pairs: Vec<Vec<data.Agent>> = [[first.clone(), second.clone()], [in_rex(first), in_rex(second)]]
+    for agents in pairs {
         provide { std.sys.Clock.Test } {
             let night: Night = Night { boards: in_done([agents[0].clone()]), ends_s: 40, later: [(10, in_done([agents[1].clone()]), changed())] }
             let m: Morning = sleep_through(night, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
