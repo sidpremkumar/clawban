@@ -18,6 +18,9 @@ layer Hub(wire: Shared<std.sync.Mutex<Wire>>): outside.Programs {
     fn stop(program: u64) {}
 }
 
+/// A clock that stands still, and Apple's own hash.
+bundle Desks = { std.sys.Clock.Test, outside.CommonCrypto, outside.AppleHashes }
+
 /// A `gh` with what it says, and what the live layer knows of it.
 linear struct Desk { wire: Shared<std.sync.Mutex<Wire>>, held: Shared<std.sync.Mutex<Held>> }
 
@@ -122,7 +125,7 @@ test "a private repository's pictures get the addresses that open without signin
 test "many are looked at in batches, by name, and each keeps the address it was asked for with" {
     let d = Desk.new([batch([n for n in 1..=20]), batch([21, 22, 23, 24, 25, 7])])
     defer Desk.close(move d)
-    provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
         let asked = links(1, 25)
         for more in [link(1), "https://example.com/nope", "https://github.com/evil/x\"){}/pull/4", "https://github.com/acme/web/pull/7"] { asked.push(more.clone()) }
         let found = outside.GitHub.look(asked)?
@@ -140,7 +143,7 @@ test "what isn't there is left out, and what was refused is said when nothing el
     let gone = r#"{"data":{"p0":null,"p1":{"pullRequest":null},"p2":{"pullRequest":NODE}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository"}]}"#
     let d = Desk.new([bad("gh: Could not resolve to a Repository", gone.replace("NODE", node(3)))])
     defer Desk.close(move d)
-    provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
         assert numbers(outside.GitHub.look(links(1, 3))?) == [3]
         d.says([bad("gh: Could not resolve to a Repository", gone.replace("NODE", "null"))])
         assert outside.GitHub.look(links(1, 3))?.is_empty()
@@ -163,7 +166,7 @@ test "each way gh fails means one thing, and polling waits after those that aski
     ] {
         let d = Desk.new([ran.clone()])
         defer Desk.close(move d)
-        provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+        provide { Desks, Hub(d.wire), Gh(d.held) } {
             assert failure(try outside.GitHub.look(links(1, 45))).fault == fault
             assert (try check(d.held)).is_err() == waits && d.runs().len() == (if waits { 1 } else { 3 })
             if waits {
@@ -179,7 +182,7 @@ test "each way gh fails means one thing, and polling waits after those that aski
 test "a failure keeps what gh said, also when it is missing or too slow" {
     let d = Desk.new([bad("HTTP 403: Resource not accessible\n")])
     defer Desk.close(move d)
-    provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
         assert failure(try outside.GitHub.search("x")).quoted == "HTTP 403: Resource not accessible"
         d.says([bad("")])
         assert failure(try outside.GitHub.search("x")).quoted == "gh ended with status 1."
@@ -202,7 +205,7 @@ test "a failure keeps what gh said, also when it is missing or too slow" {
 test "all that polls waits while little of the hour's limit is left, and the user doesn't" {
     let d = Desk.new([batch([1], 120)])
     defer Desk.close(move d)
-    provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
         assert outside.GitHub.look([link(1)])?.len() == 1
         let limited = failure(try outside.GitHub.look([link(1)]))
         assert limited.fault == .Busy { until: base.Moment.parse("1970-01-01T00:30:00Z") } && d.runs().len() == 1
@@ -222,7 +225,7 @@ test "the pull requests of branches are found, whose names are variables only" {
     let origin = ok("git@github.com:demo/trailhead.git\n")
     let d = Desk.new([origin.clone(), ok(found)])
     defer Desk.close(move d)
-    provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
         assert [(p.number, p.state) for p in outside.GitHub.find("/app", ["feat/one", "feat/two", "../ignored", "feat/one"])?] == [(101, data.PrState.Open), (100, .Closed), (102, .Merged)]
         assert d.runs()[0].args == ["-C", "/app", "remote", "get-url", "origin"] && d.runs()[1].timeout_ms == 15_000
         assert !d.query(1).contains("feat/") && d.query(1).starts_with("query($$owner:String!,$$name:String!,$$b0:String!,$$b1:String!){") && d.query(1).contains("p1:pullRequests(headRefName:$$b1,first:5")
@@ -244,7 +247,7 @@ priv fn page_of(nodes: str, next: str) -> outside.Ran { ok("{\"data\":{\"search\
 test "a search goes on to the last page, and finds only pull requests" {
     let d = Desk.new([page_of("${node(2, "\"isDraft\":true")},{}", "c1"), page_of(node(1), "")])
     defer Desk.close(move d)
-    provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
         assert numbers(outside.GitHub.search(" author:@me ")?) == [2, 1] && d.value(0, "q") == "\"is:pr author:@me\"" && d.value(0, "after") == "null" && d.value(1, "after") == "\"c1\""
         assert outside.GitHub.search("is:pr x")?.len() == 1 && d.value(2, "q") == "\"is:pr x\"" && d.runs()[2].timeout_ms == 90_000
         assert outside.GitHub.search("  ")?.is_empty() && d.runs().len() == 3
@@ -268,7 +271,7 @@ test "a review link of Linear's finds its pull request by the title" {
     for other in ["https://linear.app/demo/issue/ABC-12/something", "https://github.com/o/r/pull/1", "x"] { assert title_in(other).is_none() }
     let d = Desk.new([page_of("${node(9)},${node(42).replace("T42", title)}", "")])
     defer Desk.close(move d)
-    provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
         assert numbers(outside.GitHub.search(REVIEW)?) == [42] && d.value(0, "q") == "\"is:pr involves:@me fixci run the argo cd render check as in:title\""
         d.says([page_of(node(9), "")])
         assert failure(try outside.GitHub.search(REVIEW)).fault is .NotFound && d.runs().len() == 3 && !d.value(2, "q").contains("involves")
@@ -289,7 +292,7 @@ const FILES_OF_IT: str = r#"[{"filename":"a/b.swift","status":"modified","additi
 test "a page has all a reviewer reads" {
     let d = Desk.new([ok(DETAIL), ok(FILES_OF_IT)])
     defer Desk.close(move d)
-    provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
         let page = outside.GitHub.open("https://github.com/o/r/pull/9")?
         assert d.value(0, "number") == "9" && d.runs()[1].args == ["api", "repos/o/r/pulls/9/files?per_page=100&page=1"] && d.runs().len() == 2
         assert page.pull.title == "Add thing" && page.pull.head == .Some("abc123") && page.pull.checks is .Failing && page.base == "main" && page.merge is .Blocked && page.as_admin && page.changed == 3 && !page.is_cut
@@ -320,7 +323,7 @@ test "labels and reviewers to choose from, also in a dry run" {
     defer Desk.close(move d)
     let mac = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move mac)
-    provide { std.sys.Clock.Test, outside.FakeSystem(mac) } { provide { Hub(d.wire) } { provide { outside.DryRun } { provide { Gh(d.held) } {
+    provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } { provide { outside.DryRun } { provide { Gh(d.held) } {
         let found = outside.GitHub.names(labels)?
         assert [n.name.clone() for n in found] == ["ai", "Bug", "enhancement"] && found[1] == data.Named { id: "Bug", name: "Bug", color: .Some("#d73a4a"), more: "Broken" }
         assert d.runs()[0].args == ["label", "list", "--json", "name,color,description", "--limit", "500"] && d.runs()[0].folder == .Some("/app") && d.runs()[0].timeout_ms == 20_000

@@ -69,17 +69,17 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/outbound/real/tests.rs` `rexs_hooks_are_only_installed_and_removed_with_leave` | later: step 6: `rex`: the hooks; that a dry run doesn't is `engine`'s gate |
 | `clawban-engine/src/outbound/real/tests.rs` `clawbans_tools_are_only_added_to_a_cli_and_taken_out_with_leave` | later: step 7: `mcp.bridge`: registering the tools; that a dry run doesn't is `engine`'s gate |
 | `clawban-engine/src/outbound/real/tests.rs` `a_repo_only_gets_clove_and_loses_worktrees_with_leave` | later: step 6: `work`: Clove and worktrees; that a dry run doesn't is `engine`'s gate |
-| `clawban-engine/src/outbound/real/tests.rs` `a_github_act_goes_through_gh_and_a_review_command_through_the_shell` | later: step 6: `github`: how each act is done |
-| `clawban-engine/src/outbound/real/tests.rs` `labels_are_put_on_and_taken_off_a_pull_request` | later: step 6: `github`: how each act is done |
+| `clawban-engine/src/outbound/real/tests.rs` `a_github_act_goes_through_gh_and_a_review_command_through_the_shell` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all", `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
+| `clawban-engine/src/outbound/real/tests.rs` `labels_are_put_on_and_taken_off_a_pull_request` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_dry_run_writes_each_github_act_down_and_sends_nothing` | later: step 6: `engine`: the gate |
 | `clawban-engine/src/outbound/github/tests.rs` `with_leave_each_github_act_is_sent_once_and_written_down` | later: step 6: `engine`: the gate |
-| `clawban-engine/src/outbound/github/tests.rs` `a_thread_is_answered_resolved_and_reopened_by_its_id` | later: step 6: `github`: how each act is done |
-| `clawban-engine/src/outbound/github/tests.rs` `a_review_command_gets_its_values_as_variables_and_says_how_it_went` | later: step 6: `github`: how each act is done |
-| `clawban-engine/src/outbound/github/tests.rs` `githubs_refusal_comes_back` | later: step 6: `github`: how each act is done |
+| `clawban-engine/src/outbound/github/tests.rs` `a_thread_is_answered_resolved_and_reopened_by_its_id` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
+| `clawban-engine/src/outbound/github/tests.rs` `a_review_command_gets_its_values_as_variables_and_says_how_it_went` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
+| `clawban-engine/src/outbound/github/tests.rs` `githubs_refusal_comes_back` | `github/acts_tests.blood` "what GitHub refuses comes back in its words, and nothing is sent a second time" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_github_act_is_held_once_the_shipped_app_opens_its_data` | later: step 6: `engine`: whether an `origin` in the file still counts |
 | `clawban-engine/src/outbound/github/tests.rs` `a_dry_run_posts_no_picture` | later: step 6: `engine`: the gate |
-| `clawban-engine/src/outbound/github/tests.rs` `with_leave_a_picture_is_stored_then_posted_and_written_down_without_its_bytes` | later: step 6: `github`: how each act is done |
-| `clawban-engine/src/outbound/github/tests.rs` `a_picture_that_isnt_stored_or_is_too_large_is_not_posted` | later: step 6: `github`: how each act is done |
+| `clawban-engine/src/outbound/github/tests.rs` `with_leave_a_picture_is_stored_then_posted_and_written_down_without_its_bytes` | `github/acts_tests.blood` "a picture is stored and then shown, in a comment or in the description" |
+| `clawban-engine/src/outbound/github/tests.rs` `a_picture_that_isnt_stored_or_is_too_large_is_not_posted` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
 
 ## Tokens
 

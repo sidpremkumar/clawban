@@ -33,9 +33,9 @@ The 107 tests of `rust/crates/clawban-integrations/src/github`, the 12 of `grafa
 | `clawban-integrations/src/github/tests/bodies.rs` `lone_top_folder_merges_into_one_row` | later: step 8: the page of a pull request shows its files as a tree |
 | `clawban-integrations/src/github/tests/bodies.rs` `a_file_that_became_a_folder_shows_as_both` | later: step 8: the page of a pull request shows its files as a tree |
 | `clawban-integrations/src/github/tests/bodies.rs` `filter` | later: step 8: the page of a pull request shows its files as a tree |
-| `clawban-integrations/src/github/tests/bodies.rs` `action_outcome_reports_status_and_tail` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/bodies.rs` `an_action_gets_the_values_as_variables` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/bodies.rs` `values_round_trip_through_zsh_as_one_word_each` | later: step 6: `github`: what the user does |
+| `clawban-integrations/src/github/tests/bodies.rs` `action_outcome_reports_status_and_tail` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
+| `clawban-integrations/src/github/tests/bodies.rs` `an_action_gets_the_values_as_variables` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
+| `clawban-integrations/src/github/tests/bodies.rs` `values_round_trip_through_zsh_as_one_word_each` | `github/acts_tests.blood` "zsh gives every value back as one word, whatever quotes stand around it" |
 | `clawban-integrations/src/github/tests/client.rs` `a_missing_gh_is_not_installed_and_holds_polling_back` | `github/reading_tests.blood` "a failure keeps what gh said, also when it is missing or too slow", `github/reading_tests.blood` "each way gh fails means one thing, and polling waits after those that asking again won't help" |
 | `clawban-integrations/src/github/tests/client.rs` `a_gh_without_a_login_is_not_logged_in` | `github/reading_tests.blood` "each way gh fails means one thing, and polling waits after those that asking again won't help" |
 | `clawban-integrations/src/github/tests/client.rs` `a_login_that_works_again_ends_the_wait` | `github/reading_tests.blood` "a failure keeps what gh said, also when it is missing or too slow" |
@@ -43,8 +43,8 @@ The 107 tests of `rust/crates/clawban-integrations/src/github`, the 12 of `grafa
 | `clawban-integrations/src/github/tests/client.rs` `a_used_up_rate_limit_says_until_when` | `github/reading_tests.blood` "each way gh fails means one thing, and polling waits after those that asking again won't help" |
 | `clawban-integrations/src/github/tests/client.rs` `a_pull_request_about_rate_limits_is_no_rate_limit` | `github/reading_tests.blood` "a failure keeps what gh said, also when it is missing or too slow" |
 | `clawban-integrations/src/github/tests/client.rs` `other_failures_keep_what_was_said` | `github/reading_tests.blood` "a failure keeps what gh said, also when it is missing or too slow", `github/reading_tests.blood` "each way gh fails means one thing, and polling waits after those that asking again won't help" |
-| `clawban-integrations/src/github/tests/client.rs` `a_refused_part_of_a_mutation_is_a_failure` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/client.rs` `gh_never_prompts_and_text_to_post_stays_off_the_command_line` | later: step 6: `github`: what the user does |
+| `clawban-integrations/src/github/tests/client.rs` `a_refused_part_of_a_mutation_is_a_failure` | `github/acts_tests.blood` "what GitHub refuses comes back in its words, and nothing is sent a second time" |
+| `clawban-integrations/src/github/tests/client.rs` `gh_never_prompts_and_text_to_post_stays_off_the_command_line` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `clawban-integrations/src/github/tests/discovery.rs` `the_repo_is_read_from_the_origin_remote` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question", `github/reading_tests.blood` "the pull requests of branches are found, whose names are variables only" |
 | `clawban-integrations/src/github/tests/discovery.rs` `branch_names_are_variables_only` | `github/reading_tests.blood` "the pull requests of branches are found, whose names are variables only" |
 | `clawban-integrations/src/github/tests/discovery.rs` `reads_every_state_and_shares_the_pause` | `github/reading_tests.blood` "the pull requests of branches are found, whose names are variables only" |
@@ -54,24 +54,24 @@ The 107 tests of `rust/crates/clawban-integrations/src/github`, the 12 of `grafa
 | `clawban-integrations/src/github/tests/labels.rs` `result_from_gh_output` | `github/reading_tests.blood` "labels and reviewers to choose from, also in a dry run" |
 | `clawban-integrations/src/github/tests/labels.rs` `lists_run_gh_in_the_repo_folder_once_and_again_when_forced` | `github/reading_tests.blood` "labels and reviewers to choose from, also in a dry run". That a list is kept until it is asked for again is the page's, in step 8 |
 | `clawban-integrations/src/github/tests/labels.rs` `a_gone_folder_fails_without_running_gh` | `work/programs_tests.blood` "a tool is found in its own folders, and one that is nowhere isn't installed" |
-| `clawban-integrations/src/github/tests/labels.rs` `missing_label_from_gh_error` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/labels.rs` `outcome_of_adding_a_label` | later: step 6: `github`: what the user does |
+| `clawban-integrations/src/github/tests/labels.rs` `missing_label_from_gh_error` | `github/acts_tests.blood` "what GitHub refuses comes back in its words, and nothing is sent a second time" |
+| `clawban-integrations/src/github/tests/labels.rs` `outcome_of_adding_a_label` | `github/acts_tests.blood` "what GitHub refuses comes back in its words, and nothing is sent a second time" |
 | `clawban-integrations/src/github/tests/labels.rs` `parses_pr_labels` | `github/reading_tests.blood` "every word GitHub has for a pull request is read, and one it adds later loses nothing" |
-| `clawban-integrations/src/github/tests/labels.rs` `arguments` | later: step 6: `github`: what the user does |
+| `clawban-integrations/src/github/tests/labels.rs` `arguments` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all", `github/reading_tests.blood` "labels and reviewers to choose from, also in a dry run" |
 | `clawban-integrations/src/github/tests/live.rs` `github_live_lists_open_prs` | not covered: no test talks to the real GitHub |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_pull_request_is_named_with_its_repo` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_path_is_stable_for_each_picture_and_safe` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `markdown_and_what_is_added_to_a_description` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_placement_is_read_as_it_is_written` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `the_branch_is_made_the_picture_stored_and_the_comment_added` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_branch_that_is_there_is_left_alone` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_branch_somebody_else_just_made_is_fine` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_picture_goes_at_the_end_of_the_description` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_second_picture_goes_under_the_first_ones_heading` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_picture_that_isnt_stored_is_not_linked_to` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_picture_over_the_limit_is_refused_before_any_call` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `a_picture_stored_before_is_not_an_error` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/pictures.rs` `each_failure_says_what_failed_and_ends_it` | later: step 6: `github`: what the user does |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_pull_request_is_named_with_its_repo` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_path_is_stable_for_each_picture_and_safe` | `github/acts_tests.blood` "a picture's place is its own, and its Markdown can't be broken" |
+| `clawban-integrations/src/github/tests/pictures.rs` `markdown_and_what_is_added_to_a_description` | `github/acts_tests.blood` "a picture's place is its own, and its Markdown can't be broken" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_placement_is_read_as_it_is_written` | not covered: where it goes is a yes or no here, so there is no word to read. The tool's own words are the package `mcp`'s |
+| `clawban-integrations/src/github/tests/pictures.rs` `the_branch_is_made_the_picture_stored_and_the_comment_added` | `github/acts_tests.blood` "a picture is stored and then shown, in a comment or in the description" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_branch_that_is_there_is_left_alone` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_branch_somebody_else_just_made_is_fine` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_picture_goes_at_the_end_of_the_description` | `github/acts_tests.blood` "a picture is stored and then shown, in a comment or in the description" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_second_picture_goes_under_the_first_ones_heading` | `github/acts_tests.blood` "a picture's place is its own, and its Markdown can't be broken" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_picture_that_isnt_stored_is_not_linked_to` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_picture_over_the_limit_is_refused_before_any_call` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
+| `clawban-integrations/src/github/tests/pictures.rs` `a_picture_stored_before_is_not_an_error` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
+| `clawban-integrations/src/github/tests/pictures.rs` `each_failure_says_what_failed_and_ends_it` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
 | `clawban-integrations/src/github/tests/pull_requests.rs` `parse_fixture` | `github/reading_tests.blood` "every word GitHub has for a pull request is read, and one it adds later loses nothing" |
 | `clawban-integrations/src/github/tests/pull_requests.rs` `parse_rejects_garbage` | `github/reading_tests.blood` "every word GitHub has for a pull request is read, and one it adds later loses nothing", `github/reading_tests.blood` "each way gh fails means one thing, and polling waits after those that asking again won't help" |
 | `clawban-integrations/src/github/tests/pull_requests.rs` `check_rollup_states` | `github/reading_tests.blood` "every word GitHub has for a pull request is read, and one it adds later loses nothing" |
@@ -92,12 +92,12 @@ The 107 tests of `rust/crates/clawban-integrations/src/github`, the 12 of `grafa
 | `clawban-integrations/src/github/tests/review.rs` `queue_sections` | later: step 8: the review page puts what a search found into its sections |
 | `clawban-integrations/src/github/tests/review.rs` `files_parsing` | `github/reading_tests.blood` "a page has all a reviewer reads" |
 | `clawban-integrations/src/github/tests/review.rs` `many_files_are_read_a_page_at_a_time_up_to_five` | `github/reading_tests.blood` "a page has all a reviewer reads" |
-| `clawban-integrations/src/github/tests/review.rs` `submit_review_sends_one_review_with_its_comments` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/review.rs` `an_approval_without_words_sends_none` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/review.rs` `single_line_comment_has_no_start_line` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/review.rs` `merge_arguments` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/review.rs` `reviewer_request_arguments` | later: step 6: `github`: what the user does |
-| `clawban-integrations/src/github/tests/review.rs` `threads_and_workflow_runs` | later: step 6: `github`: what the user does |
+| `clawban-integrations/src/github/tests/review.rs` `submit_review_sends_one_review_with_its_comments` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
+| `clawban-integrations/src/github/tests/review.rs` `an_approval_without_words_sends_none` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
+| `clawban-integrations/src/github/tests/review.rs` `single_line_comment_has_no_start_line` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
+| `clawban-integrations/src/github/tests/review.rs` `merge_arguments` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
+| `clawban-integrations/src/github/tests/review.rs` `reviewer_request_arguments` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all", `github/acts_tests.blood` "what names nobody, no commit or nothing of GitHub's sends nothing" |
+| `clawban-integrations/src/github/tests/review.rs` `threads_and_workflow_runs` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all", `github/acts_tests.blood` "what names nobody, no commit or nothing of GitHub's sends nothing" |
 | `clawban-integrations/src/github/tests/review.rs` `assignable_users` | `github/reading_tests.blood` "labels and reviewers to choose from, also in a dry run" |
 | `clawban-integrations/src/github/tests/review.rs` `queue_normalizes_and_dedupes` | `github/reading_tests.blood` "a search goes on to the last page, and finds only pull requests". That two searches may find the same one is the review page's, in step 8 |
 | `clawban-integrations/src/github/tests/review.rs` `pinned_prs_are_read_by_name` | `github/reading_tests.blood` "a search goes on to the last page, and finds only pull requests", `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |

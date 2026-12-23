@@ -82,18 +82,18 @@
 | `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `every_spelling_becomes_a_quoted_reference` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `preview_writes_each_value_single_quoted` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `variables_carry_the_values_on_one_line` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `values_never_appear_in_the_command` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `preview_of_placeholder_text_stays_literal` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `a_reference_suits_the_quotes_around_it` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `quoting_keeps_awkward_values_one_word_on_one_line` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `the_longest_dollar_name_wins` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `a_bare_dollar_name_needs_a_word_boundary` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `unknown_placeholders_are_left_alone` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `review_action_quotes_placeholders` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/action.rs` `action_placeholders_both_styles` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/action.rs` `every_spelling_becomes_a_quoted_reference` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
+| `clawban-domain/src/pr/tests/action.rs` `preview_writes_each_value_single_quoted` | later: step 8: the page of a pull request shows a command with its values before it runs |
+| `clawban-domain/src/pr/tests/action.rs` `variables_carry_the_values_on_one_line` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went", `github/acts_tests.blood` "zsh gives every value back as one word, whatever quotes stand around it" |
+| `clawban-domain/src/pr/tests/action.rs` `values_never_appear_in_the_command` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went", `github/acts_tests.blood` "zsh gives every value back as one word, whatever quotes stand around it" |
+| `clawban-domain/src/pr/tests/action.rs` `preview_of_placeholder_text_stays_literal` | later: step 8: the page of a pull request shows a command with its values before it runs |
+| `clawban-domain/src/pr/tests/action.rs` `a_reference_suits_the_quotes_around_it` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
+| `clawban-domain/src/pr/tests/action.rs` `quoting_keeps_awkward_values_one_word_on_one_line` | later: step 8: the page of a pull request shows a command with its values before it runs |
+| `clawban-domain/src/pr/tests/action.rs` `the_longest_dollar_name_wins` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
+| `clawban-domain/src/pr/tests/action.rs` `a_bare_dollar_name_needs_a_word_boundary` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
+| `clawban-domain/src/pr/tests/action.rs` `unknown_placeholders_are_left_alone` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
+| `clawban-domain/src/pr/tests/action.rs` `review_action_quotes_placeholders` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it". How it is shown is the page's, in step 8 |
+| `clawban-domain/src/pr/tests/action.rs` `action_placeholders_both_styles` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it". How it is shown is the page's, in step 8 |
 | `clawban-domain/src/pr/tests/board_list.rs` `aggregates` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests/board_list.rs` `filters` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | later: step 6: `github`, which reads pull requests |
