@@ -11,6 +11,7 @@ test "a message says who sends it, and only those who may send it do" {
     let mate: data.Caller = .MissionMate { board, mission: grow }
     let as_captain: str = "[Captain] Go on (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
     let to_mate: str = "[Board captain] Go on\n(Reply to the board's captain with clawban_post_to_board; ask the user with clawban_mission_ask.)"
+    let posted: str = "[Message board] From the user: Go on\n(They wrote this on the board's message board. Answer in your chat;"
     let fence: base.Fence = a_fence(now())?
     let rest: str = ":\n\n${fence.instruction()}\n${fence.block("Go on")}\n\n(Answer here in plain text, concisely; your reply is passed back to that chat. Don't change anything for this.)"
     let by_card: str = "[Clawban] The agent of the card ${fence.inline("Fix")} (clawban://card/${c(1).text()}) writes: ${fence.inline("Go on")}\n${fence.instruction()}"
@@ -18,7 +19,8 @@ test "a message says who sends it, and only those who may send it do" {
     let asks: str = "[Clawban] The user is in a PR review chat and its review agent asks"
     // Who sends, to whom, what is read there, or why not.
     let cases: Vec<(data.Caller, data.Seat, str, str)> = [
-        (.User, .Captain, "Go on", ""), (.User, .Minion, "Go on", ""), (.User, mates, "Go on", ""), (.Captain { board }, .Minion, as_captain, "")
+        (.User, .Captain, "$posted reach a mission's mate with clawban_tell_mission_mate.)", ""), (.User, .Minion, "Go on", "")
+        (.User, mates, "$posted tell the board's captain with clawban_post_to_board if it concerns it.)", ""), (.Captain { board }, .Minion, as_captain, "")
         (.Agent, .Minion, by_agent, ""), (.CardAgent { board, card: c(1) }, .Minion, by_card, "")
         (mate, .Minion, "", "That is for the board's captain. A mission's mate reports to the board with a note."), (.Captain { board }, mates, to_mate, "")
         (.Minion { board }, .Minion, "", "That is for the board's captain. The minion can't tell itself."), (.Minion { board }, mates, "", NOT_TO_MATE)

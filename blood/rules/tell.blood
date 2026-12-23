@@ -4,7 +4,8 @@ namespace rules
 /// How much an inbox item keeps of the message that settled it.
 const SETTLED_WITH: u64 = 160
 
-/// The message as whoever sits there reads it. The user's words are as they typed them, and stay on the message board. An agent's say who sends them, and
+/// The message as whoever sits there reads it. What the user says comes from the board's message board, where their
+/// words stay as they typed them; their own chat with somebody doesn't go through here. An agent's words say who sends them, and
 /// those of a card's agent, or of one on no board, are fenced: they may be anybody's.
 priv fn tell(
     mut boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, by: data.Caller, now: data.Now
@@ -23,6 +24,13 @@ priv fn tell(
     if by == .User {
         let (to, about): (str, Option<base.Id<base.of.Mission>>) = match seat { .Captain => (CAPTAIN, .None), .Minion => ("minion", .None), .MissionMate(its) => ("mission mate: $title", .Some(its)) }
         leave(mut boards.boards[b].value, "user", .Some(to), about, first_chars(words, NOTE_LIMIT), now)?
+        // There is no such word for the minion, who reads it as typed.
+        let how: str = match seat {
+            .Captain => "Answer in your chat; reach a mission's mate with clawban_tell_mission_mate."
+            .MissionMate(_) => "Answer in your chat; tell the board's captain with clawban_post_to_board if it concerns it."
+            .Minion => ""
+        }
+        if !how.is_empty() { said = "[Message board] From the user: $words\n(They wrote this on the board's message board. $how)" }
     } else {
         match seat {
             .Minion => {
