@@ -20,6 +20,8 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
 - **2e, the web view for canvases:** five rounds of memory, with the web view's own processes counted, on both sides.
   The view is `shell/page.blood`; there is no script for this yet. Then also film `scripts/drive/cases/mac/canvas-scroll.txt` once more on a
   calm Mac, for its frame rate.
+- **2f, the guard** (`mac guard`, a second process of the app): its memory and CPU on their own, with the app at rest. `measure.sh` switches it
+  off with `CLAWBAN_REOPEN=off`, but users have it running, so Blood's total is given with it. No script for it yet.
 - **3b, a table that is still being written:** it is laid out whole for each word that comes in. One more word cost 0.3 ms at 50 rows of
   four cells, 0.9 ms at 200 and 1.7 to 1.9 ms at 400 (release, the whole frame without a window, on a busy Mac, 24 words each).
   To see at the end: whether a frame drops while a table of 200 rows is written in a window.
