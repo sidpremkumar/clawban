@@ -1,0 +1,40 @@
+/// The sidebar: its sections, and the order of boards within them.
+namespace rules
+
+priv fn section_at(boards: data.Workspace, id: base.Id<base.of.Section>) -> u64 fails { data.Refused } {
+    for i in 0..boards.sections.len() { if boards.sections[i].value.id == id { return i } }
+    fail gone("section")
+}
+
+/// Where a board stands in the sidebar: its section, else under Boards or under Linear. A section that is gone is none.
+priv fn group_of(boards: data.Workspace, board: data.Board) -> (Option<base.Id<base.of.Section>>, bool) {
+    for section in boards.sections { if board.section_id == .Some(section.value.id) { return (board.section_id, false) } }
+    (.None, board.linear.is_some())
+}
+
+/// Puts a board just before another one of its group, or last there. Only that group gets a new order.
+priv fn place_board(mut boards: data.Workspace, id: base.Id<base.of.Board>, before: Option<base.Id<base.of.Board>>, section: Option<base.Id<base.of.Section>>) fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    if section is .Some(asked) { let _ = section_at(boards, asked)? }
+    if before == .Some(id) { return }
+    boards.boards[b].value.section_id = section
+    let here: (Option<base.Id<base.of.Section>>, bool) = group_of(boards, boards.boards[b].value)
+    let group: Vec<u64> = [i for i in 0..boards.boards.len() if i != b && group_of(boards, boards.boards[i].value) == here]
+    group.sort_by { x, y => boards.boards[x].value.sort_order.value.cmp(boards.boards[y].value.sort_order.value) }
+    let place: u64 = group.len()
+    for n in 0..group.len() { if before == .Some(boards.boards[group[n]].value.id) { place = n } }
+    for n in 0..group.len() { boards.boards[group[n]].value.sort_order = json.Order { value: (if n < place { n } else { n + 1 }).to_f64() } }
+    boards.boards[b].value.sort_order = json.Order { value: place.to_f64() }
+}
+
+/// Puts a section just before another one, or last.
+priv fn move_section(mut boards: data.Workspace, id: base.Id<base.of.Section>, before: Option<base.Id<base.of.Section>>) fails { data.Refused } {
+    let _ = section_at(boards, id)?
+    if before == .Some(id) { return }
+    boards.sections.sort_by { a, b => a.value.sort_order.value.cmp(b.value.sort_order.value) }
+    let moved: json.Kept<data.Section> = boards.sections.remove(section_at(boards, id)?) ?? { return }
+    let to: u64 = boards.sections.len()
+    for i in 0..boards.sections.len() { if before == .Some(boards.sections[i].value.id) { to = i } }
+    boards.sections = with_at(boards.sections, to, moved)
+    for i in 0..boards.sections.len() { boards.sections[i].value.sort_order = json.Order { value: i.to_f64() } }
+}
