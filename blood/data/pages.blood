@@ -62,6 +62,10 @@ namespace data
 /// A card as boards, the Bridge and search show it.
 @derive(std.Json, Eq) pub struct CardRow {
     pub agent: Option<AgentStatus> = .None
+    /// When its agent was started, and the thread to open its chat. Both `.None` on a hands-off card, which is the user's own affair.
+    pub agent_since: Option<base.Moment> = .None, pub thread: Option<base.TextId<base.of.Thread>> = .None
+    /// Whose its issue is in Linear.
+    pub assignee: Option<Assignee> = .None
     /// Its agent's run is over, but work it started goes on.
     pub background: bool = false, pub board: base.Id<base.of.Board>
     pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None
@@ -134,9 +138,24 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
 }
 
 @derive(std.Json, Eq) pub struct BoardsPage {
+    /// The cards of all boards that have a group in `CardRow.group` at some moment, by board as in `boards`, then by column and
+    /// card. Which one, and whether still, the screen asks for its own moment. Hands-off cards aren't among them.
+    pub agents: Vec<CardRow> = []
     pub boards: Vec<BoardRow> = [], pub sections: Vec<Section> = []
     /// Linear projects the user might want a captain for.
     pub suggested: Vec<Named> = []
+}
+
+/// The seat of a captain, a minion or a mission's mate that somebody has or is being started for, or that has given-up messages.
+@derive(std.Json, Eq) pub struct SeatRow {
+    /// Messages to it that were given up, and why the latest was. Only the user sends them again.
+    pub given_up: u32 = 0, pub trouble: Option<str> = .None
+    /// Its thread is gone. Only the user puts somebody new there.
+    pub gone: bool = false, pub needs_user: bool = false, pub seat: Seat
+    /// Somebody new is on the way, in an empty seat or in the place of who is there.
+    pub starting: bool = false
+    /// `.None` as long as the engine hasn't seen the thread.
+    pub status: Option<AgentStatus> = .None
 }
 
 /// The board without what other pages have: inbox, canvases' pages, crew messages.
@@ -144,6 +163,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub board: Board, pub cards: Vec<CardRow> = []
     /// The board's own canvas: the first as they are listed that is no mission's plan.
     pub main_canvas: Option<base.TextId<base.of.Canvas>> = .None
+    /// The captain first, then the minion, then the mates in the order of their missions.
+    pub seats: Vec<SeatRow> = []
     /// Cards whose agent is being started.
     pub starting: Vec<base.Id<base.of.Card>> = []
 }

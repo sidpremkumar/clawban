@@ -389,6 +389,9 @@ own files.
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
 get five minutes.
 
+**What may have happened.** `Refused.may_have_happened` says that something was begun outside and no answer came in time. The
+screen offers a look, and nobody tries again by itself.
+
 **Text from outside.** `Refused.why` is in Clawban's words and `quoted` isn't. The same goes for `outside.Failed`. Whoever
 shows both keeps them apart, and `mcp` marks the second as data.
 
@@ -473,7 +476,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   page that reads the same keeps its revision. What a screen makes of one (a sorted list) is a `data.Made`, good until the
   revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
   stays in the screen until it is sent.
-- A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count or name in the sidebar changed.
+- A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count, a name or an agent in the sidebar changed.
   `engine` works that out once, by comparing the rows, and no command lists its topics by hand.
 - **A canvas and a pull request have topics of their own**, since reading one goes out to Grafana or GitHub. What a canvas shows
   of the live board the screen takes from `Board(id)`, so a card that moves runs no query again. A pull request that changed says
