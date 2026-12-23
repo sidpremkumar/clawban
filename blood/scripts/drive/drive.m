@@ -9,6 +9,8 @@
 //   win TITLE (waits for it; the rest goes to this window) · size W H · wait MS · say WORDS
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
 //   key CODE [cmd,shift,opt,ctrl] · type TEXT · shot NAME · ax NAME · press LABEL (through accessibility)
+//   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
+//   a few tenths of a second behind that tree: use it before a shot)
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
 // became active though it shouldn't, 142 the script took over two minutes.
 #import <AppKit/AppKit.h>
@@ -51,6 +53,10 @@ static void stay_behind(void) {
     replace(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL f) { (void)app, (void)f; });
     replace(NSApplication.class, @selector(activate), ^(id app) { (void)app; });
     replace(NSWindow.class, @selector(makeKeyWindow), ^(id w) { (void)w; });
+    // Asked for the real pointer and its button, macOS says far away and not pressed. The script's events carry their own.
+    replace(object_getClass(NSEvent.class), @selector(mouseLocation), ^(id c) { (void)c; return NSMakePoint(-9000, -9000); });
+    replace(object_getClass(NSEvent.class), @selector(pressedMouseButtons), ^NSUInteger(id c) { (void)c; return 0; });
+    replace(NSWindow.class, @selector(mouseLocationOutsideOfEventStream), ^(id w) { (void)w; return NSMakePoint(-9000, -9000); });
     // The first window goes behind everything; the app's later ones just above it.
     __block __weak NSWindow *first = nil;
     void (^show)(NSWindow *) = ^(NSWindow *w) {
@@ -140,7 +146,8 @@ static void eyes(NSString *what, NSString *name) {
     NSString *out = @(getenv("DRIVE_OUT") ?: "."), *pid = @(getpid()).stringValue;
     NSArray<NSString *> *args = @[@"eyes", what, pid];
     if ([what isEqual:@"shot"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", [NSString stringWithFormat:@"%@/%@.png", out, name]]];
-    if ([what isEqual:@"press"]) args = [args arrayByAddingObject:name];
+    if ([what isEqual:@"see"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", name]];
+    if ([what isEqual:@"press"] || [what isEqual:@"expect"]) args = [args arrayByAddingObject:name];
     char *argv[8] = { 0 };
     for (NSUInteger i = 0; i < args.count; i++) argv[i] = strdup(args[i].UTF8String);
     posix_spawn_file_actions_t files;
@@ -173,7 +180,7 @@ static void run_line(NSString *line) {
     else if (is(@"wait")) usleep((useconds_t)(a * 1000));
     else if (is(@"say")) fprintf(stderr, "drive: %s\n", words.UTF8String);
     else if (!g_win) stop(1, "name a window with win before ", name.UTF8String);
-    else if (is(@"shot") || is(@"ax") || is(@"press")) eyes(name, words);
+    else if (is(@"shot") || is(@"ax") || is(@"press") || is(@"expect") || is(@"see")) eyes(name, words);
     else if (is(@"size")) on_main(^{ [g_win setContentSize:NSMakeSize(a, b)]; });
     else if (is(@"move")) on_main(^{ mouse(NSEventTypeMouseMoved, a, b, 0); });
     else if (is(@"down")) on_main(^{ mouse(NSEventTypeLeftMouseDown, a, b, 1); });

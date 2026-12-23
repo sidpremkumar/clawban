@@ -145,3 +145,41 @@ impl std.Json for Moment {
         fail std.json.Bad { at: 0, expected: "an ISO 8601 date and time", found: .Missing }
     }
 }
+
+/// Milliseconds from 1970 to the start of 2001, where Apple's dates start.
+priv const START_OF_2001: f64 = 978_307_200_000.0
+
+/// This many seconds after the start of 2001, as the Swift app saved dates. Rounded to the millisecond.
+pub fn Moment.from_apple_seconds(seconds: f64) -> Moment {
+    Moment { ms: std.f64.round((seconds * 1000.0) + START_OF_2001).to_i64() }
+}
+
+pub fn Moment.apple_seconds(t: Moment) -> f64 { (t.ms.to_f64() - START_OF_2001) / 1000.0 }
+
+/// What the system's clock says, for whoever holds it: `base.Moment.at(std.sys.Clock.wall())`.
+pub fn Moment.at(t: std.time.Timestamp) -> Moment { Moment { ms: div_floor(t.ns, 1_000_000) } }
+
+/// The time between two moments. Negative when the second comes first.
+@derive(Copy, Eq, Ord)
+pub struct Span { pub ms: i64 }
+
+pub fn Span.seconds(n: i64) -> Span { Span { ms: n * 1000 } }
+pub fn Span.minutes(n: i64) -> Span { Span { ms: n * 60_000 } }
+pub fn Span.hours(n: i64) -> Span { Span { ms: n * 3_600_000 } }
+pub fn Span.days(n: i64) -> Span { Span { ms: n * DAY_MS } }
+
+pub fn Moment.since(t: Moment, earlier: Moment) -> Span { Span { ms: t.ms - earlier.ms } }
+pub fn Moment.plus(t: Moment, span: Span) -> Moment { Moment { ms: t.ms + span.ms } }
+pub fn Moment.minus(t: Moment, span: Span) -> Moment { Moment { ms: t.ms - span.ms } }
+
+/// "5m", "3h", "2d": how long something has waited. Never negative.
+pub fn Span.compact(span: Span) -> str {
+    let s: i64 = std.num.max(span.ms / 1000, 0)
+    if s < 3600 { "${s / 60}m" } else if s < 86_400 { "${s / 3600}h" } else { "${s / 86_400}d" }
+}
+
+/// "40s ago", "12m ago", "3h ago". Never negative.
+pub fn Span.ago(span: Span) -> str {
+    let s: i64 = std.num.max(span.ms / 1000, 0)
+    if s < 90 { "${s}s ago" } else if s < 5400 { "${s / 60}m ago" } else { "${s / 3600}h ago" }
+}
