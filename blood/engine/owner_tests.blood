@@ -1,0 +1,144 @@
+namespace engine
+
+const FOLDER: str = "/boards"
+const AT: base.Moment = base.Moment { ms: 1_772_400_000_000 }
+const FIRST: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }
+const SECOND: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 2 } }
+const HOME: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 1 } }
+
+/// Two cards on one board, and keys no build knows.
+const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","name":"Garden","columns":[],"createdAt":"2026-03-01T09:00:00Z","sortOrder":1.0}],"cards":[{"id":"00000000-0000-0001-0000-000000000001","boardID":"00000000-0000-0002-0000-000000000001","columnID":"00000000-0000-0003-0000-000000000001","createdAt":"2026-03-01T09:00:00Z","updatedAt":"2026-03-01T09:00:00Z","sortOrder":1.0,"title":"Water","fromTheFuture":{"kept":true}},{"id":"00000000-0000-0001-0000-000000000002","boardID":"00000000-0000-0002-0000-000000000001","columnID":"00000000-0000-0003-0000-000000000001","createdAt":"2026-03-01T09:00:00Z","updatedAt":"2026-03-01T09:00:00Z","sortOrder":2.0,"title":"Weed"}],"schema":3,"alsoNew":1}"#
+
+/// Stands in for `rules`. It gives a card its title. "done" also shows in the sidebar, "follow" changes the other card and
+/// opens a place outside, "spoil" makes a part and then fails, "speak" goes on with a mission in the user's
+/// place, "round" never ends.
+layer TitleRules: data.BoardRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let .Card(.Edit { card, edits }) = command else { fail data.Refused { why: "Only titles." } }
+        let title: str = if edits[0] is .Title(text) { text.clone() } else { "" }
+        if title.is_empty() { fail data.Refused { why: "A card needs a title." } }
+        for c in mut boards.cards { if c.value.id == card { c.value.title = title.clone() } }
+        let next: Vec<data.Command> = match title {
+            "follow" => [titled(SECOND, "followed"), .App(.Open { at: .Card(card) })]
+            "spoil" => [titled(SECOND, "spoilt"), titled(SECOND, "")]
+            "speak" => [.Mission(.Continue { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }, stage: .None })]
+            "round" => [titled(card, "round")]
+            _ => []
+        }
+        data.Outcome { answer: data.Answer { made: [.Card(card)], notes: [title] }, next }
+    }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read) -> Option<data.Page> {
+        if !(what is .Boards) { return .None }
+        let open: u32 = 0
+        for c in boards.cards { if c.value.title != "done" { open += 1 } }
+        .Some(.Boards(data.BoardsPage { boards: [data.BoardRow { id: HOME, name: "Garden", open, symbol: "" }] }))
+    }
+}
+
+layer NoMissions: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        fail data.Refused { why: "No missions here." }
+    }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read) -> Option<data.Page> { .None }
+}
+
+bundle Titles = { TitleRules, NoMissions }
+
+fn titled(card: base.Id<base.of.Card>, title: str) -> data.Command { .Card(.Edit { card, edits: [.Title(title.clone())] }) }
+fn asking(change: str, title: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(FIRST, title) } }
+
+/// An engine on the folder, which has what an engine before it saved, or `START`.
+fn opened(name: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad } {
+    let folder: files.Folder = files.Folder.open(FOLDER)?
+    let bytes: Vec<u8> = folder.load(FILE, MOST_BYTES)? ?? std.bytes.of_str(START)
+    Owner.new(name, folder, std.json.decode<json.Kept<data.Workspace>>(std.text.from_utf8_lossy(bytes))?, data.Settings {})
+}
+
+fn titles(o: Owner) -> Vec<str> { o.boards.value.cards.map { c => c.value.title.clone() } }
+/// As values: the text of a key nobody knows is kept with the spaces it has in the file.
+fn parsed(o: Owner) -> std.json.Value fails { std.json.Bad } { std.json.Value.parse(std.json.encode<json.Kept<data.Workspace>>(o.boards))? }
+fn why(came: Result<data.Answer, data.Refused>) -> str { if came is .Err(refused) { refused.why.clone() } else { "" } }
+
+test "a change is on the disk before it is answered, and the same one again changes nothing" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let answer: data.Answer = o.act(asking("a", "done"), AT)?
+        assert answer.notes == ["done"]
+        // What is confirmed is there after a restart, with the keys nobody knows and with the change's id.
+        let next: Owner = opened("two")?
+        assert parsed(next)? == parsed(o)? && titles(next) == ["done", "Weed"]
+        assert next.boards.extras.len() == 1 && next.boards.value.cards[0].extras.len() == 1
+        assert next.act(asking("a", "done"), AT)? == answer && next.last() == 0
+        assert why(try next.act(asking("a", "other"), AT)).starts_with("The id of this change")
+        assert (try next.act(asking("", "x"), AT)).is_err()
+    }
+}
+
+test "only what changed is told, once" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let _ = o.act(asking("a", "Prune"), AT)?
+        assert o.news("one", 0).events == [.Changed(.Card(FIRST)), .Changed(.Board(HOME))]
+        // The sidebar counts it too.
+        let _ = o.act(asking("b", "done"), AT)?
+        assert o.news("one", 2).events == [.Changed(.Card(FIRST)), .Changed(.Board(HOME)), .Changed(.Boards)]
+        // Nothing is different: nobody hears of it.
+        let _ = o.act(asking("c", "done"), AT)?
+        assert o.last() == 5 && !o.news("one", 5).missed && o.news("one", 5).events.is_empty()
+        assert o.news("an older one", 5).missed && o.news("one", 6).missed
+        for i in 0..EVENTS_KEPT { let _ = o.act(asking("n$i", "t$i"), AT)? }
+        assert o.news("one", 5).missed && !o.news("one", o.last() - EVENTS_KEPT).missed
+        assert o.boards.value.changes.len() == data.CHANGES_KEPT
+    }
+}
+
+test "what follows is in the same save, and what is outside comes after it" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let done: Done = o.act_all([asking("a", "follow")], AT)
+        assert done.after == [.App(.Open { at: .Card(FIRST) })] && titles(opened("two")?) == ["follow", "followed"]
+        // The same change again does nothing outside either.
+        assert o.act_all([asking("a", "follow")], AT).after.is_empty()
+        assert why(try o.act(asking("b", "round"), AT)).ends_with("without an end.") && titles(o) == ["follow", "followed"]
+        assert why(try o.act(asking("c", "speak"), AT)).starts_with("Answering for the user") && titles(o) == ["follow", "followed"]
+    }
+}
+
+test "of several at once each is answered for itself, and one that fails halfway leaves nothing" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let none: data.Ask = data.Ask { change: "d", by: .User, command: titled(SECOND, "") }
+        let done: Done = o.act_all([asking("a", "Prune"), asking("b", "spoil"), asking("a", "Prune"), none, asking("c", "Mow")], AT)
+        assert done.answers.map({ a => a.is_ok() }) == [true, false, true, false, true]
+        assert titles(o) == ["Mow", "Weed"] && titles(opened("two")?) == ["Mow", "Weed"]
+        // Together they are told as one.
+        assert o.news("one", 0).events == [.Changed(.Card(FIRST)), .Changed(.Board(HOME))]
+        assert o.boards.value.changes.map({ c => c.value.id.clone() }) == ["a", "c"]
+    }
+}
+
+test "a save that fails is said, puts the boards back, and the change can be asked for again" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let _ = o.act(asking("a", "Prune"), AT)?
+        std.sys.Fs.remove_tree(FOLDER)?
+        let done: Done = o.act_all([asking("b", "follow"), asking("c", "")], AT)
+        assert why(done.answers[0]).starts_with("Nothing was changed.") && why(done.answers[1]) == "A card needs a title."
+        assert done.after.is_empty() && titles(o) == ["Prune", "Weed"]
+        let .Health(troubles) = o.read(.Health)? else { assert false; return }
+        assert troubles.len() == 1 && troubles[0].since == AT
+        assert o.news("one", o.last() - 1).events == [.Changed(.Health)]
+        let _ = files.Folder.open(FOLDER)?
+        let _ = o.act(asking("b", "follow"), base.Moment { ms: AT.ms + 1 })?
+        assert o.trouble.is_none() && titles(opened("two")?) == ["follow", "followed"]
+        assert o.news("one", o.last() - 1).events == [.Changed(.Health)]
+    }
+}
+
+test "a watcher's words are saved but not remembered as a change" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let _ = o.act(data.Ask { change: "", by: .Clawban, command: titled(FIRST, "seen") }, AT)?
+        assert titles(opened("two")?) == ["seen", "Weed"] && o.boards.value.changes.is_empty()
+    }
+}

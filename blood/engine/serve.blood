@@ -1,0 +1,174 @@
+/// `engine.sock`: whoever may, asks the engine here. A line each way, `{"v":1,"call":…}` and `{"v":1,"reply":…}`.
+namespace engine
+
+pub const SOCKET: str = "engine.sock"
+/// The longest line. A canvas's page is the longest thing there is in one.
+pub const MOST_BYTES: u64 = 33_554_432
+/// Calls take a descriptor each, and macOS gives a program 256.
+const MOST_CONNECTIONS: u64 = 200
+const MS: u64 = 1_000_000
+
+@derive(std.Json) pub struct Asks { pub v: u32, pub call: data.Call }
+@derive(std.Json) pub struct Says { pub v: u32, pub reply: data.Reply }
+
+/// Says who is at the other end of a connection: a program of our own bundle, `.None` for any other of the same user, and
+/// nothing at all for another user's. It is asked before the first line is read.
+pub shareable service Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer>; }
+@derive(Copy, Eq) pub struct Peer { pub program: Option<data.Program> }
+
+@derive(Copy) struct Guest {
+    program: Option<data.Program>
+    has_said_hello: bool = false
+    /// The last event it knows, while it waits for the next.
+    waits_after: Option<u64> = .None
+}
+
+/// Outside of the boards, whoever starts the engine does what `after` says.
+pub shareable service Outside { fn after(commands: Vec<data.Command>); }
+
+pub struct Server {
+    pub owner: Owner
+    priv build: str
+    priv guests: Map<u64, Guest>
+    /// Since when no connection of the app's is open.
+    priv alone_ms: i64
+    priv has_quit: bool
+}
+
+pub bundle Serves = { Rules, Saves, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside }
+
+pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock } {
+    Server { owner, build: build.clone(), guests: Map.new(), alone_ms: uptime_ms(), has_quit: false }
+}
+
+/// Stands still while the Mac sleeps.
+priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
+priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment { ms: std.sys.Clock.wall().ns / 1_000_000 } }
+
+/// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
+pub fn Server.serve(mut s: Server, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {
+    let hub: Hub = Hub.open(listener)?
+    while !s.is_over() { s.turn(mut hub, listener)? }
+}
+
+/// Waits until something happens and does all of it.
+fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {
+    // Commands that came at the same time share a save.
+    let acts: Vec<(u64, data.Ask)> = []
+    for what in hub.next(s.wake())? {
+        match what {
+            .Knock => s.let_in(mut hub, listener)
+            .Came { id } => s.came(mut hub, id, mut acts)
+            .Gone { id } => s.gone(id)
+            .Due { id } => s.tell_news(mut hub, id)
+        }
+    }
+    s.act(mut hub, acts)
+    s.tell_all(mut hub)
+}
+
+priv fn Server.has_app(s: Server) -> bool {
+    for guest in s.guests.values_view() { if guest.program == .Some(.App) { return true } }
+    false
+}
+
+fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
+    s.has_quit || (!s.has_app() && data.is_left_behind(false, s.alone_ms, uptime_ms()))
+}
+
+priv fn Server.wake(s: Server) -> u64 { if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS } }
+
+priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } {
+    loop {
+        let fd: std.os.Fd = std.sys.Unix.accept(listener) catch { std.sys.IoError { .. } => return }
+        let who: Option<Peer> = Who.is_there(fd.borrow())
+        let id: Option<u64> = hub.add(move fd, if who.is_some() { MOST_CONNECTIONS } else { 0 })
+        if id is .Some(id) && who is .Some(peer) { s.guests.insert(id, Guest { program: peer.program }) }
+    }
+}
+
+priv fn Server.gone(mut s: Server, id: u64) needs { std.sys.Clock } {
+    let had_app: bool = s.has_app()
+    let _ = s.guests.remove(id)
+    if had_app && !s.has_app() { s.alone_ms = uptime_ms() }
+}
+
+priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
+    let guest: Guest = s.guests.lookup(id) ?? return
+    // One call after another: whoever waits for news has nothing else to say.
+    if guest.waits_after.is_some() { return refuse(mut hub, id, "One call at a time.") }
+    if hub.input(id).len() > MOST_BYTES { return refuse(mut hub, id, "That is too much at once.") }
+    let .Some(line) = hub.take_line(id) else { return }
+    let call: data.Call = heard(line) catch { data.Refused { why, .. } => return refuse(mut hub, id, why) }
+    if !call.may_come_from(guest.program) { return refuse(mut hub, id, "Clawban's engine doesn't take that from this program.") }
+    if !guest.has_said_hello && !(call is .Hello { .. }) { return refuse(mut hub, id, "Say hello first.") }
+    match call {
+        .Hello { .. } => {
+            guest.has_said_hello = true
+            s.guests.insert(id, guest)
+            say(mut hub, id, .Hello { build: s.build.clone(), engine: s.owner.name.clone() }, false)
+        }
+        .Quit => {
+            s.has_quit = true
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
+        }
+        .Act(ask) => acts.push((id, ask))
+        .Read(what) => {
+            let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
+            say(mut hub, id, page, false)
+        }
+        .News { engine, after, wait_ms } => {
+            let news: data.News = s.owner.news(engine, after)
+            if news.missed || !news.events.is_empty() || wait_ms == 0 { return say(mut hub, id, .News(news), false) }
+            guest.waits_after = .Some(after)
+            s.guests.insert(id, guest)
+            hub.keep(id, std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS)
+        }
+        .Granted { .. } => say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+    }
+}
+
+/// `v` is looked at first: from another version nothing else is read.
+priv fn heard(line: str) -> data.Call fails { data.Refused } {
+    let v: u64 = try { std.json.Cursor.new(line).field("v")?.as_u64()? } catch { _ => fail data.Refused { why: "That is no call." } }
+    if v != data.WIRE.to_u64() { fail data.Refused { why: "Clawban was updated. Restart it, and whatever talks to it." } }
+    let asks: Asks = std.json.decode<Asks>(line) catch { _ => fail data.Refused { why: "Clawban's engine doesn't know that call." } }
+    asks.call
+}
+
+priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) needs { Serves } {
+    if acts.is_empty() { return }
+    let asks: Vec<data.Ask> = []
+    for (_, ask) in acts { asks.push(ask.clone()) }
+    let Done { answers, after } = s.owner.act_all(asks, today())
+    for i in 0..acts.len() {
+        let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
+        say(mut hub, acts[i].0, reply, false)
+    }
+    if !after.is_empty() { Outside.after(after) }
+}
+
+/// Everybody who waited for something new.
+priv fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
+    let last: u64 = s.owner.last()
+    let late: Vec<u64> = []
+    for id in s.guests.keys_view() {
+        if s.guests.lookup(id) is .Some(guest) && guest.waits_after is .Some(after) && after < last { late.push(id) }
+    }
+    for id in late { s.tell_news(mut hub, id) }
+}
+
+/// Ends its wait, with news or because the time is up.
+priv fn Server.tell_news(mut s: Server, mut hub: Hub, id: u64) needs { Serves } {
+    let guest: Guest = s.guests.lookup(id) ?? return
+    let after: u64 = guest.waits_after ?? return
+    guest.waits_after = .None
+    s.guests.insert(id, guest)
+    say(mut hub, id, .News(s.owner.news(s.owner.name, after)), false)
+}
+
+priv fn refuse(mut hub: Hub, id: u64, why: str) needs { Serves } { say(mut hub, id, .Refused(data.Refused { why: why.clone() }), true) }
+
+priv fn say(mut hub: Hub, id: u64, move reply: data.Reply, is_last: bool) needs { Serves } {
+    hub.say(id, "${std.json.encode<Says>(Says { v: data.WIRE, reply })}\n", is_last)
+}

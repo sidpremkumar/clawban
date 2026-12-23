@@ -1,0 +1,198 @@
+namespace engine
+
+/// Whoever connects is this program, `.None` for one that isn't ours.
+layer From(program: Option<data.Program>): Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .Some(Peer { program }) } }
+layer Stranger: Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .None } }
+layer Quiet: Outside { fn after(commands: Vec<data.Command>) {} }
+
+/// A server and its socket in a folder of its own. It is in /tmp, for macOS takes no longer path to a socket than 103 letters. Everything is on the test's thread, so each step is done when it returns.
+struct Bench { server: Server, hub: Hub, path: str }
+
+fn bench(dir: str, listener: std.os.Fd) -> Bench needs { Serves } fails { std.sys.IoError, files.Failed, std.json.Bad } {
+    let boards: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(START)?
+    let owner: Owner = Owner.new("one", files.Folder.open(dir)?, boards, data.Settings {})
+    Bench { server: Server.new(owner, "7"), hub: Hub.open(listener)?, path: std.path.join(dir, SOCKET) }
+}
+
+/// Connects as `program` and is let in.
+fn Bench.joined(mut b: Bench, listener: std.os.Fd, program: Option<data.Program>) -> std.os.Fd needs { Serves } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    provide { From(program) } { b.server.turn(mut b.hub, listener)? }
+    fd
+}
+
+fn send(fd: std.os.Fd, text: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    let (out, sent): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
+    out.push_str(text)
+    while sent < out.len() { sent += std.sys.Net.send_from(fd, out, sent)? }
+}
+
+/// The next line that comes, with as many turns of the server as it takes. "" when it hung up.
+fn Bench.line(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd) -> str needs { Serves } fails { std.sys.IoError } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        let count: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut input, 65_536)?) } catch { std.sys.IoError { .. } => .None }
+        if count == .Some(0) { return "" }
+        if !input.is_empty() && input.view_of()[input.len() - 1] == '\n' { return std.text.from_utf8_lossy(input) }
+        if count.is_none() { b.server.turn(mut b.hub, listener)? }
+    }
+}
+
+fn Bench.ask(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, move call: data.Call) -> data.Reply needs { Serves } fails { std.sys.IoError, std.json.Bad } {
+    send(fd, "${std.json.encode<Asks>(Asks { v: data.WIRE, call })}\n")?
+    std.json.decode<Says>(b.line(listener, fd)?)?.reply
+}
+
+fn is_refused(reply: data.Reply, start: str) -> bool { if reply is .Refused(why) { why.why.starts_with(start) } else { false } }
+
+test "an answer is on the disk, and whoever waits hears what changed" {
+    provide { std.sys.Host, Titles, Stranger, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let app: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let other: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move other)
+        assert b.ask(listener, app, .Hello { build: "6" })? == .Hello { build: "7", engine: "one" }
+        assert b.ask(listener, other, .Hello { build: "7" })? == .Hello { build: "7", engine: "one" }
+        send(other, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .News { engine: "one", after: 0, wait_ms: 60_000 } })}\n")?
+        b.server.turn(mut b.hub, listener)?
+        let .Did(answer) = b.ask(listener, app, .Act(asking("a", "Prune")))? else { assert false; return }
+        assert answer.notes == ["Prune"] && std.sys.Fs.read_text(dir.join(FILE)?)?.contains("\"Prune\"")
+        let .News(news) = std.json.decode<Says>(b.line(listener, other)?)?.reply else { assert false; return }
+        assert news.last == 2 && news.events == [.Changed(.Card(FIRST)), .Changed(.Board(HOME))]
+        // Both are still open, and the engine ends when the app says so.
+        assert b.ask(listener, other, .Read(.Boards))? is .Page(_) && !b.server.is_over()
+        assert b.ask(listener, app, .Quit)? is .Did(_) && b.server.is_over()
+    }
+}
+
+test "nobody but the app speaks for the user, whatever it says it is" {
+    provide { std.sys.Host, Titles, Stranger, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let no: str = "Clawban's engine doesn't take that from this program."
+        for call in [data.Call.Act(asking("a", "Prune")), .Quit, .Act(data.Ask { change: "b", by: .Clawban, command: titled(FIRST, "Prune") })] {
+            let fd: std.os.Fd = b.joined(listener, .Some(.Server))?
+            defer std.sys.Net.close_quiet(move fd)
+            assert b.ask(listener, fd, .Hello { build: "7" })? is .Hello { .. }
+            // It is told why, and then hung up on.
+            assert is_refused(b.ask(listener, fd, call.clone())?, no) && b.line(listener, fd)? == ""
+        }
+        let unknown: std.os.Fd = b.joined(listener, .None)?
+        defer std.sys.Net.close_quiet(move unknown)
+        assert is_refused(b.ask(listener, unknown, .Hello { build: "7" })?, no)
+        assert titles(b.server.owner) == ["Water", "Weed"] && !b.server.is_over()
+        // Another user's program gets no word at all.
+        let stranger: std.os.Fd = std.sys.Unix.connect(b.path)?
+        defer std.sys.Net.close_quiet(move stranger)
+        b.server.turn(mut b.hub, listener)?
+        let input: std.bytes.Bytes = std.bytes.Bytes.new()
+        assert std.sys.Net.recv_upto(stranger, mut input, 64)? == 0
+    }
+}
+
+test "garbage, half a line and another version stop nobody else" {
+    provide { std.sys.Host, Titles, Stranger, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let half: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move half)
+        send(half, "{\"v\":1,")?
+        for (line, why) in [
+            ("no json", "That is no call."), ("{\"v\":1}", "Clawban's engine doesn't know that call."),
+            ("{\"v\":2,\"call\":\"Later\"}", "Clawban was updated."), ("{\"v\":1,\"call\":${std.json.encode<data.Call>(.Quit)}}", "Say hello first."),
+        ] {
+            let fd: std.os.Fd = b.joined(listener, .Some(.App))?
+            defer std.sys.Net.close_quiet(move fd)
+            send(fd, "$line\n")?
+            assert is_refused(std.json.decode<Says>(b.line(listener, fd)?)?.reply, why)
+        }
+        // The other half makes it a call.
+        send(half, "\"call\":${std.json.encode<data.Call>(.Hello { build: "7" })}}\n")?
+        assert std.json.decode<Says>(b.line(listener, half)?)?.reply is .Hello { .. }
+    }
+}
+
+/// Goes on until the engine hung up on `fd`, and says how many bytes came before that.
+fn Bench.end(mut b: Bench, fd: std.os.Fd) -> u64 needs { Serves } fails { std.sys.IoError } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop { if std.sys.Net.recv_upto(fd, mut input, 65_536)? == 0 { return input.len() } }
+}
+
+test "one that takes no answers is hung up on, and one that says nothing between two calls is not" {
+    provide { std.sys.Host, Titles, Stranger, Quiet } { provide { std.sys.Clock.Test } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let slow: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move slow)
+        let quiet: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move quiet)
+        assert b.ask(listener, slow, .Hello { build: "7" })? is .Hello { .. }
+        assert b.ask(listener, quiet, .Hello { build: "7" })? is .Hello { .. }
+        // More than macOS holds for a reader. The others are answered meanwhile.
+        for _ in 0..400u64 {
+            send(slow, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Read(.Boards) })}\n")?
+            b.server.turn(mut b.hub, listener)?
+        }
+        assert b.ask(listener, quiet, .Read(.Boards))? is .Page(_)
+        std.sys.Clock.TestControl.advance(std.time.Duration { ns: IDLE_NS.to_i64() + 1 })
+        b.server.turn(mut b.hub, listener)?
+        assert b.end(slow)? > 0 && b.ask(listener, quiet, .Read(.Boards))? is .Page(_)
+        // Nor does it wait for the time to be up when too much is left. This is its third connection.
+        let greedy: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move greedy)
+        let page: str = std.text.repeat("x", MOST_BYTES)
+        for _ in 0..3u64 { b.hub.say(3, page, false) }
+        b.server.turn(mut b.hub, listener)?
+        assert b.end(greedy)? < MOST_BYTES
+    } }
+}
+
+/// Only a gross fault should break this: in a build without optimisation a change took 0.4 s on a busy Mac, and a page 3 ms.
+const LIMIT_NS: u64 = 5 * SECOND_NS
+
+test "with 5,000 cards a page and a saved change are soon there (timed)" {
+    provide { std.sys.Host, Titles, Stranger, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        for i in 2..5_000u64 {
+            let card: json.Kept<data.Card> = b.server.owner.boards.value.cards[1].clone()
+            card.value.id = base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: i } }
+            card.value.notes = std.text.repeat("Walk the pier and write down which ropes are worn. ", i % 20)
+            b.server.owner.boards.value.cards.push(card)
+        }
+        let app: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(listener, app, .Hello { build: "7" })?
+        // The best of three, so that whatever else the Mac does counts less.
+        let (read, change): (u64, u64) = (FOREVER, FOREVER)
+        for i in 0..3u64 {
+            let start: u64 = std.sys.Clock.now()
+            assert b.ask(listener, app, .Read(.Boards))? is .Page(_)
+            let middle: u64 = std.sys.Clock.now()
+            assert b.ask(listener, app, .Act(asking("$i", "Prune $i")))? is .Did(_)
+            read = std.num.min<u64>(read, middle - start)
+            change = std.num.min<u64>(change, std.sys.Clock.now() - middle)
+        }
+        assert read < LIMIT_NS && change < LIMIT_NS
+        assert std.sys.Fs.read_text(dir.join(FILE)?)?.len() > 1_000_000
+    }
+}
