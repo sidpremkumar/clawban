@@ -58,7 +58,7 @@ line here is open**, that is until every line says "merged".
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
-| The card's page: starting an agent | 8 | 3c | in PR #651 | |
+| The card's page: starting an agent | 8 | 3c | in PR #654 | |
 | The card's page: its sheets for labels, ticket and thread | 8 | 3c | not begun | |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository, a folder or labels from | 8 | 6g | being built | 59 / 32 for places, 45 / 20 for labels |
