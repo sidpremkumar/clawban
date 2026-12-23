@@ -1,15 +1,16 @@
 /// Who a message is from, and the pictures in it.
 namespace t3
 
-const OPENINGS: [(str, data.Speaker); 5] = [
+const OPENINGS: [(str, data.Speaker); 6] = [
     (data.FROM_CAPTAIN, .Captain), (data.FROM_MATE, .MissionMate), (data.FROM_MINION, .Minion), (data.FROM_CLAWBAN, .Clawban), (data.FROM_INBOX, .Inbox),
+    (data.FROM_BOARD_CAPTAIN, .Captain),
 ]
-const STARTS: [str; 3] = [data.YOU_CAPTAIN, data.YOU_MATE, data.YOU_MINION]
-const HINTS: [str; 3] = [data.HINT_FROM_MINION, data.HINT_REPORT, data.HINT_INBOX]
+const STARTS: [str; 4] = [data.YOU_CAPTAIN, data.YOU_MATE, data.YOU_MINION, data.YOU_MISSION_MATE]
+const HINTS: [str; 4] = [data.HINT_FROM_MINION, data.HINT_REPORT, data.HINT_INBOX, data.HINT_TO_MATE]
 const NOTES: [str; 5] = [data.NOTE_NEW, data.NOTE_OPEN, data.NOTE_QUESTIONS, data.NOTE_DECISIONS, data.NOTE_CONTINUE]
 
-/// Who `text` is from, and it without its opening and the hint. What didn't come through Clawban or an agent is the user's, however
-/// it begins, and so is what the user typed in Clawban.
+/// Who `text` is from, and it without its opening and the hint. The opening of an agent that no board knows stays. What didn't come
+/// through Clawban or an agent is the user's, however it begins, and so is what the user typed in Clawban.
 fn spoken(text: str, by_agent: bool) -> (data.Speaker, str) {
     if !by_agent { return (.User, text.clone()) }
     let body = text.trim()
@@ -21,6 +22,7 @@ fn spoken(text: str, by_agent: bool) -> (data.Speaker, str) {
             return (by, said)
         }
     }
+    if body.starts_with(data.FROM_OTHER_AGENT) { return (.Clawban, body.clone()) }
     for start in STARTS { if body.starts_with(start) { return (.Instructions, body.clone()) } }
     (.User, text.clone())
 }
