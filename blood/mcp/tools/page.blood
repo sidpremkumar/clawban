@@ -26,7 +26,8 @@ priv fn is_for_user(board: data.Board, item: data.InboxItem) -> bool {
     board.captain.is_none() || board.minion.is_none() || item.reviewed_at.is_some() || item.notified_at.is_some()
 }
 
-priv fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
+/// Fit for a page, between its tags and in quotes.
+fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
 priv fn pill(text: str, tone: str) -> str { "<span class=\"pill $tone\">${escaped(text)}</span>" }
 priv fn dim(text: str) -> str { "<span class=\"dim\">${escaped(text)}</span>" }
 
