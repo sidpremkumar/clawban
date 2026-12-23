@@ -38,7 +38,7 @@ test "what got stuck shows on its board, and only the user has the Inbox sent ag
     let w: data.Workspace = crewed([data.InboxItem { digested_at: at(-700), ..an_item("ib-1", .Decision) }, an_item("ib-2", .Fyi), data.InboxItem { reviewed_at: at(0), ..an_item("ib-3", .Decision) }])
     let letter: data.Letter = data.Letter { at: NOW, board: b(GARDEN), given_up: .Some("T3 said no"), id: "l-1", lines: [json.keep(data.LetterLine { text: "t" })], seat: .Minion, since: NOW, tries: 5 }
     w.outbox = [json.keep(letter.clone()), json.keep(data.Letter { given_up: .None, ..letter.clone() }), json.keep(data.Letter { board: b(HOUSE), ..letter })]
-    let stuck: Vec<data.Stuck> = stuck_on(w, w.boards[0].value)
+    let .Some(.Board(data.BoardPage { stuck, .. })) = page_of(w, .Board(b(GARDEN)), now().seen) else { assert false; return }
     let first: data.Stuck = .Item { item: item_id("ib-1"), was_sent: true, since: NOW.plus(base.Span.seconds(-700)) }
     assert stuck == [.Letter { id: "l-1", seat: .Minion, parts: 1, tries: 5, why: "T3 said no", since: NOW }, first, .Item { item: item_id("ib-2"), was_sent: false, since: NOW }]
     assert [one.shows(NOW) for one in stuck] == [true, true, false]
