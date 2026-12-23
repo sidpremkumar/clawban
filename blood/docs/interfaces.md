@@ -176,6 +176,10 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `outside.Agents.said`, `runs` and `filled` answer for each thread by itself, and `.None` is "can't say", never "nothing" or "over":
   that the user typed nothing yet is `Typed.Nothing`. A message is news after `Nothing` or another message, not after `.None` alone.
   `monitor` asks the first two, about what the user typed to an agent and whether a captain's chat is quiet; `crew` the last.
+- **What `monitor` wants done outside goes through `monitor.Carries`**, which the engine fills in: `carry(command)` is applied
+  `by: .Clawban` like any command, and comes back once what it does outside has ended, with `Refused` or `outside.Failed` when it
+  failed. The rules refuse it for a hands-off card, but for the labels of its pull requests. `monitor` counts the tries, and says how
+  it ended as `Noticed.SettledInDone` or `Labelled`; the engine says neither.
 - `outside.Agents.look` never says that an agent is running when its program has ended: it is `Completed` or `Failed` then, with
   the time it ended. What it knows of the branch's pull requests may come in the same `Agent`.
 - The loop guard's failures are forgotten by `rules`' `forgive(...)`. Checks that pass do so. So must the rule of whoever sends the
@@ -187,6 +191,7 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
     suggestions. It starts nobody: for the day's board it asks with `CrewCommand.Start`, and it tells with `CrewCommand.Tell`.
   - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
+- The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
   `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.

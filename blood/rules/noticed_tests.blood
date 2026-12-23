@@ -544,6 +544,43 @@ test "why an agent didn't start is in the inbox once, until a later start works"
     }
 }
 
+test "a thread is settled for one stay in Done, and leaving Done unsettles nothing" {
+    let mine: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t-1" }
+    let w: data.Workspace = followed(in_t3(.Completed, []), 3)
+    let _ = says_at(mut w, 1, .SettledInDone { card: c(1), thread: mine.clone(), on: true })?
+    assert agent_in(w).settled == .Some(true) && agent_in(w).done_settle_handled == .Some(true)
+    let _ = says_at(mut w, 2, .SettledInDone { card: c(1), thread: mine.clone(), on: false })?
+    assert agent_in(w).settled == .Some(true) && agent_in(w).done_settle_handled.is_none()
+    // The card has another thread by now, or none.
+    for has_agent in [true, false] {
+        if !has_agent { w.cards[0].value.agent = .None }
+        let before: data.Workspace = w.clone()
+        let _ = says_at(mut w, 3, .SettledInDone { card: c(1), thread: base.TextId<base.of.Thread> { text: "t-old" }, on: true })?
+        assert w == before
+    }
+}
+
+test "a labelled pull request is noted once, and the board says which labels GitHub doesn't have" {
+    let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 2)
+    w.boards[0].value.pr_labels = ["Bug", "agent"]
+    let rest: str = "Create it on GitHub (Clawban doesn't create labels), then use Label existing PRs."
+    // The pull request, what is missing, and what the board says then.
+    let cases: Vec<(str, Vec<str>, str)> = [
+        ("$URL/7", ["bug"], "GitHub has no label \"bug\" in acme/garden. $rest")
+        ("$URL/7", ["bug", "mine"], "GitHub has no label \"bug\", \"mine\" in acme/garden. $rest \"mine\" comes from a card's own PR labels, not the board's.")
+        ("elsewhere", ["agent"], "GitHub has no label \"agent\". $rest")
+    ]
+    for (pull, missing, says) in cases {
+        let _ = says_at(mut w, 1, .Labelled { card: c(1), pull: pull.clone(), missing: missing.clone() })?
+        std.test.assert_eq("what it says", w.boards[0].value.pr_label_error ?? "", says)
+        assert w.cards[0].value.labelled_prs.is_empty()
+    }
+    for _ in 0..2 {
+        let _ = says_at(mut w, 2, .Labelled { card: c(1), pull: "$URL/7", missing: [] })?
+        assert w.cards[0].value.labelled_prs == ["$URL/7"] && w.boards[0].value.pr_label_error.is_none()
+    }
+}
+
 test "one thread is the same by each of its spellings, and in Rex an id is compared as it is" {
     for app in [data.Runtime.T3, .Rex] {
         let in_t3: bool = app == .T3
@@ -562,4 +599,37 @@ test "one thread is the same by each of its spellings, and in Rex an id is compa
             assert is_heard(w, w.boards[0].value, w.cards[0].value, old) == !in_t3
         }
     }
+}
+
+test "what Clawban does by itself leaves a hands-off card alone, but for its labels" {
+    let pull: str = "$URL/7"
+    let thread: base.TextId<base.of.Thread> = text_of("mcp:T-1")
+    let settle: data.Command = .Agent(.Settle { card: c(1), settled: true, remove_worktree: false })
+    let labels: data.Command = .Pull(.Act { pull: pull.clone(), act: .Labels { add: ["agent"], remove: [] } })
+    // What is asked for, and whether it is let through on a hands-off card.
+    let cases: Vec<(data.Command, bool)> = [
+        (settle.clone(), false), (labels, true), (.Pull(.Act { pull: pull.clone(), act: .Labels { add: ["agent"], remove: ["bug"] } }), false)
+        (.Pull(.Act { pull: pull.clone(), act: .Comment { text: "Hm" } }), false), (.Pull(.Act { pull: pull.clone(), act: .RerunFailed }), false)
+        (.Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .Steer }), false), (.Agent(.Stop { thread }), false), (.Agent(.Detach { card: c(1) }), false)
+    ]
+    for (command, is_let) in cases {
+        for hands_off in [true, false] {
+            let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 3)
+            w.cards[0].value.hands_off = flag(hands_off)
+            assert run(mut w, command, .Clawban).is_empty() == (is_let || !hands_off)
+            // The user may do all of it.
+            assert run(mut w, command, .User).is_empty()
+        }
+    }
+    // It left Done before it could be settled.
+    let w: data.Workspace = followed(in_t3(.Completed, []), 2)
+    assert run(mut w, settle, .Clawban) == "That card isn't in Done." && run(mut w, settle, .User).is_empty()
+}
+
+test "the log says once told that a hands-off card in Done was left alone, and nothing is noted on it" {
+    let w: data.Workspace = followed(in_t3(.Completed, []), 3)
+    w.cards[0].value.hands_off = .Some(true)
+    let before: data.Workspace = w.clone()
+    let came: data.Outcome = says_at(mut w, 1, .SettledInDone { card: c(1), thread: text_of("t-1"), on: true })?
+    assert came.log == ["Garden: “Water” suppressed auto-settle — hands-off"] && w == before
 }
