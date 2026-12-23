@@ -32,6 +32,12 @@ fn Window.follow(mut w: Window, url: str) -> bool {
     goal is .Some(_)
 }
 
+/// The same for a place that a notification has. One about a coordinator's chat or the inbox opens the panel there.
+fn Window.go(mut w: Window, to: Opens) {
+    w.goal = match to { Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), .. } => .Some(.Board(id)), Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id)), _ => .None }
+    w.part = match to.at { .Some(.Inbox(_)) => .Some(.Tab(.Inbox)), .Some(.Thread(_)) => .Some(.Tab(.Chat)), _ => .None }
+}
+
 /// After each message. Goes where a link leads once that is known, and stays where it is when that is gone, with a word about it. Then the
 /// place on show is the one that Back comes back to.
 fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
@@ -47,7 +53,7 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
             w.side.on = .Board(id)
             w.panel_comes(.Some(id))
             match std.mem.replace(mut w.part, .None) { .Some(.Tab(tab)) => w.panel.open(tab), .Some(.Agent(card)) => w.panel.open_agent(card), .None => {} }
-        } else { says = .Some(kit.Toast { mood: .Info, title: "What that link opens is gone.", key: "link" }) }
+        } else { says = .Some(kit.Toast { mood: .Info, title: "That is gone.", key: "link" }) }
     }
     if !(w.side.on is .Nothing) { w.been.visit(w.side.on) }
     w.side.can_back = w.been.can_back()

@@ -11,11 +11,6 @@ namespace mac
 /// How many characters of a title the menu shows: it is as wide as its longest line.
 priv const TITLE: u64 = 60
 
-priv fn titled(title: str) -> str {
-    let short = base.first_chars(title, TITLE)
-    if short == title { title.clone() } else { "$short…" }
-}
-
 /// The agents stand under what they are up to, the most urgent first, as in the sidebar.
 fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
     let m = shell.Menu.new<Msg>()
@@ -25,7 +20,7 @@ fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
             if c.group(now) != .Some(group) { continue }
             if is_first { m.item_if(false, sidebar.group_words(group), .Tray { what: .Open }) }
             is_first = false
-            m.item(titled(c.title), .Tray { what: .Agent { card: c.id, what: if sidebar.has_app(c) { .OpenApp } else { .Card } } })
+            m.item(base.cut_after(c.title, TITLE), .Tray { what: .Agent { card: c.id, what: if sidebar.has_app(c) { .OpenApp } else { .Card } } })
         }
         if !is_first { m.line() }
     }
@@ -41,7 +36,7 @@ fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
 }
 
 /// The window may be closed, or behind others.
-priv fn Mac.come(mut a: Mac) {
+fn Mac.come(mut a: Mac) {
     a.reopen()
     a.asks.push(.ToFront)
 }

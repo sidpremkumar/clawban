@@ -62,7 +62,8 @@ pub fn Command.has_tool(command: Command) -> bool {
             // A note makes something count as told. Only Clawban's own rules may say so.
             .Tell { notes, .. } => notes.is_empty()
             .Post { .. } => true
-            .NotifyUser { kind, .. } => kind != .Notice
+            // Nor may it take the notification of somebody else's Inbox item, or have it taken back.
+            .NotifyUser { kind, item, .. } => kind != .Notice && item.is_none()
             _ => false
         }
         .Mission(what) => what.has_tool()
