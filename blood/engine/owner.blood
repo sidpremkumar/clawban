@@ -205,13 +205,8 @@ priv fn apply(mut boards: data.Workspace, settings: data.Settings, command: data
     if is_of_missions(command) { data.MissionRules.apply(mut boards, settings, command, by, now)? } else { data.BoardRules.apply(mut boards, settings, command, by, now)? }
 }
 
-/// What a sync with Linear says of issues.
-priv fn is_of_sync(command: data.Command) -> bool {
-    match command {
-        .Card(.PushIssue(_)) | .Noticed(.Issues { .. } | .IssuePushed { .. }) => true
-        _ => false
-    }
-}
+/// What a sync with Linear says of issues. How it went as a whole, `Synced`, is for the boards, and `PushIssue` is for no rules.
+priv fn is_of_sync(command: data.Command) -> bool { command is .Noticed(.Issues { .. }) || command is .Noticed(.IssuePushed { .. }) }
 
 priv fn is_of_missions(command: data.Command) -> bool {
     match command {
