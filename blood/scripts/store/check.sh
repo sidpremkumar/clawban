@@ -71,6 +71,8 @@ hold blood rust; hold rust blood
 cp -Rp salted killed
 rounds=40 lost=0 left=0 confirmed=0
 for n in $(seq $rounds); do
+    # The new process empties it only once it runs, and until then the last one's numbers would count.
+    rm -f churn.txt
     CLAWBAN_HOME="$TMP/killed" "$BLOOD" churn >churn.txt 2>&1 & pid=$!
     until_says churn.txt "^1$" || bad "it didn't start saving: $(tail -1 churn.txt)"
     sleep "0.$(printf %03d $((RANDOM % 250)))"
