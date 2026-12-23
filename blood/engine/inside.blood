@@ -5,8 +5,8 @@ namespace engine
 /// What one of them asks, and where the answer goes. Closed without one, the engine is gone.
 pub linear struct Question { what: Within, back: std.sync.Sink<Told> }
 
-/// `Wish` is only for `InKeeps`, `Late` and `Found` for `InLates`, `App` for `InApp`, and `Went` and `Carry` for `InPosts`.
-pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, App(data.Wish), Went { id: str, how: Sent }, Carry(data.Command) }
+/// `Wish` is only for `InKeeps`, `Late` and `Found` for `InLates`, `App` for `InApp`, `Went` and `Carry` for `InPosts`, and `SetUp` for `InSettingUp`.
+pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, App(data.Wish), Went { id: str, how: Sent }, Carry(data.Command), SetUp { change: str, came: Result<SetUp, data.Refused> } }
 /// `Carries` is what whoever asked does itself now.
 pub enum Told { Reply(data.Reply), Granted(Granted), App(Result<bool, outside.Failed>), Carries(Vec<Errand>) }
 
@@ -126,6 +126,16 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             }
             .Found { change, seen } => {
                 s.found(mut hub, change, seen)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .SetUp { change, came } => {
+                let reply: data.Reply = try {
+                    let done: SetUp = came?
+                    s.owner.has_set_up(done, s.now())?
+                    .Did(done.answer.clone())
+                } catch { why => .Refused(why) }
+                s.over(mut hub, change, reply)
                 give(move back, .Granted(.Done))
                 continue
             }

@@ -5,7 +5,7 @@ priv fn stopped(what: str) -> Failed { Failed { fault: .DryRun, why: "This is a 
 
 /// Lies over the real services. It lets through a `GET`, `HasApp`, reading a file or a key, and what says that it only `reads`; all
 /// else fails with `Fault.DryRun`. So whoever forgets to say it is held back as well, and nothing slips out.
-pub layer DryRun: Web, Sockets, Programs, Others, Secrets, Desktop needs { Web, Sockets, Programs, Others, Secrets, Desktop } {
+pub layer DryRun: Web, Sockets, Programs, Others, Secrets, Desktop, Accounts needs { Web, Sockets, Programs, Others, Secrets, Desktop, Accounts } {
     fn ask(request: Request) -> Response fails { Failed } {
         if request.method != "GET" && !request.reads { fail stopped("send a request") }
         Web.ask(request)?
@@ -35,9 +35,15 @@ pub layer DryRun: Web, Sockets, Programs, Others, Secrets, Desktop needs { Web, 
     fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed } { fail stopped("write a file outside of its own folder") }
     fn make_folder(folder: str, under: str) fails { Failed } { fail stopped("make a folder for another program") }
     fn get(name: str) -> Option<Secret> fails { Failed } { Secrets.get(name)? }
+    fn may_set() fails { Failed } { fail stopped("try or keep a key") }
     fn set(name: str, value: Option<Secret>) fails { Failed } { fail stopped(if value.is_some() { "keep a key" } else { "take a key away" }) }
     fn grant(wish: data.Wish) -> bool fails { Failed } {
         if !(wish is .HasApp(_)) { fail stopped("ask the Mac for that") }
         Desktop.grant(wish)?
     }
+    fn whose(name: str, address: str, key: Secret) -> str fails { Failed } { Accounts.whose(name, address, key)? }
+    fn sign_in() -> SignedIn fails { Failed } { fail stopped("sign in") }
+    fn connect_t3() fails { Failed } { fail stopped("connect to T3 Code") }
+    fn stands(service: data.Service) -> data.ServiceRow { Accounts.stands(service) }
+    fn is_here(app: data.Runtime) -> bool { Accounts.is_here(app) }
 }

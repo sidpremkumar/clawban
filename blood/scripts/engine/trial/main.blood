@@ -48,7 +48,8 @@ layer NoLinear: outside.Linear needs { std.sys.Stdio, std.sys.Clock } {
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } { fail nothing() }
     fn who() -> str fails { outside.Failed } { fail nothing() }
 }
-layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes {
+layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes, engine.SettingUp {
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
     fn repo(folder: str) -> outside.Repo fails { outside.Failed } { fail nothing() }
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made fails { outside.Failed } { fail nothing() }
