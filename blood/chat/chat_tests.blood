@@ -535,7 +535,7 @@ test "Return sends, a line break doesn't, and each conversation keeps its own dr
     assert a.s.now == 1 && a.s.talks[1].len() == 1
     a.s.show(0)
     a.frame(mut w)
-    assert a.s.talks[0].draft.is_empty() && a.s.place().1 && a.s.talks[0].attached.len() == 0
+    assert a.s.talks[0].draft.is_empty() && a.s.place().1 && a.s.talks[0].draft.pictures.len() == 0
     let _ = a.find("First line")
 }
 
@@ -758,7 +758,7 @@ test "a pasted picture shows over the box, and its file goes when it is taken of
     let (a, w) = staged([harbour()])
     for name in ["pasted-1", "pasted-2"] { paste(mut a, mut w, 1, "/tmp/$name.png") }
     assert read_out(w).contains("Button: Picture 1") && read_out(w).contains("Button: Picture 2")
-    assert a.s.talks[0].sendable() && !a.forgot("/tmp/pasted-1.png") && a.s.talks[0].draft.pictures.is_empty()
+    assert a.s.talks[0].sendable() && !a.forgot("/tmp/pasted-1.png") && a.s.talks[0].draft.pictures.len() == 2
     heard(mut a, mut w, .Detach { ix: 5 })
     heard(mut a, mut w, .Detach { ix: 0 })
     assert a.forgot("/tmp/pasted-1.png") && !a.forgot("/tmp/pasted-2.png") && read_out(w).contains("Button: Picture 1") && !read_out(w).contains("Button: Picture 2")
@@ -777,7 +777,7 @@ test "a picture that can't be read is said and shown, and Return doesn't send wi
     let (a, w) = staged([harbour()])
     paste(mut a, mut w, 1, "")
     assert a.outs.any({ o => o is .Say { text, urgent } && text == UNREAD && urgent }) && read_out(w).contains(UNREAD)
-    assert !a.s.talks[0].sendable() && a.s.talks[0].attached.len() == 0
+    assert !a.s.talks[0].sendable() && a.s.talks[0].draft.pictures.len() == 0
     paste(mut a, mut w, 1, "/tmp/plan.png")
     assert !read_out(w).contains(UNREAD)
     typed(mut a, mut w, "Look")
@@ -796,7 +796,7 @@ test "a picture pasted and sent at once leaves nothing in the box, and its file 
         let evs: Vec<kit.composer.Heard> = if late { [.PictureComing, .Return, .PastePicture { path: "/tmp/one.png" }] } else { [.PictureComing, .PastePicture { path: "/tmp/one.png" }, .Return] }
         for it in move evs { heard(mut a, mut w, .Typed { slot: 1, heard: move it }) }
         assert a.sent() == 1 && a.outs.any({ o => o is .Send { pictures, .. } && pictures == ["/tmp/one.png"] })
-        assert a.s.talks[0].draft.pictures.is_empty() && a.s.talks[0].attached.is_empty() && !a.s.talks[0].sendable()
+        assert a.s.talks[0].draft.pictures.is_empty() && !a.s.talks[0].sendable()
         heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
         assert a.sent() == 1 && !a.forgot("/tmp/one.png")
         a.s.received(["/tmp/one.png"])
@@ -828,7 +828,7 @@ test "Return waits for its picture, and both go to their own chat wherever the u
     heard(mut a, mut w, .Show { pick: kit.Pick { ix: 1, focus: .None } })
     heard(mut a, mut w, .Typed { slot: 1, heard: .PastePicture { path: "/tmp/plan.png" } })
     assert a.sent() == 1 && a.outs.any({ o => o is .Send { text, pictures, .. } && text == "Look" && pictures == ["/tmp/plan.png"] })
-    assert a.s.talks[0].len() == harbour().len() + 1 && a.s.talks[1].len() == 1 && a.s.talks[1].attached.len() == 0
+    assert a.s.talks[0].len() == harbour().len() + 1 && a.s.talks[1].len() == 1 && a.s.talks[1].draft.pictures.len() == 0
 }
 
 test "a window that closes keeps the drafts and sends nothing more, and a screen that goes takes their pictures along" {
@@ -843,7 +843,7 @@ test "a window that closes keeps the drafts and sends nothing more, and a screen
     // The new box is dressed and has the words again.
     assert a.dressed(1) != "" && a.outs.any({ o => o is .Box { order: .Edit { parts, fresh, .. }, .. } && fresh && parts.len() == 1 && parts[0].text == "Look" })
     heard(mut a, mut w, .Typed { slot: 1, heard: .PastePicture { path: "/tmp/late.png" } })
-    assert a.sent() == 0 && a.forgot("/tmp/late.png") && a.s.talks[0].attached == ["/tmp/plan.png"]
+    assert a.sent() == 0 && a.forgot("/tmp/late.png") && a.s.talks[0].draft.pictures == ["/tmp/plan.png"]
     a.outs = a.s.close()
     assert a.forgot("/tmp/plan.png") && a.outs.any({ o => o is .Box { order: .Close, .. } })
 }

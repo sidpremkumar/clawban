@@ -25,10 +25,9 @@ pub struct Talk {
     sel: Selection = Selection {}
     /// How large the pictures seen so far are, so that they keep their room while they are away.
     pictures: Map<str, (f32, f32)> = Map.new()
-    /// The message being written, and the pasted pictures to go with it, whose files are the draft's to remove. The box stays with its conversation, also while another shows.
+    /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
     draft: kit.composer.Draft
     dressed: Option<(kit.Look, f32)> = .None
-    attached: Vec<str> = []
     /// The picture pasted last couldn't be read.
     unread: bool = false
     /// The question that waits, by its number and what it asks, and what is typed or picked for it.
@@ -341,7 +340,7 @@ fn Talk.lay_near(mut c: Talk, room: Room, t: kit.Theme, index: kit.text.LinkInde
 
 fn Talk.near_of(c: Talk, r: Row) -> Option<u64> { c.near.view_of().find_index({ n => n.row.seq == r.seq && n.row.part == r.part }) }
 
-fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() || c.attached.len() > 0 }
+fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() }
 
 /// The question that waits for the user: the newest, whatever came after it.
 fn Talk.waiting(c: Talk) -> Option<u64> { if c.asked is .Some(seq) { .Some(seq - c.first) } else { .None } }

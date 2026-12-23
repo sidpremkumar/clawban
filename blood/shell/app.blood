@@ -15,7 +15,7 @@ pub struct Spec<Win> {
 }
 
 /// What happened outside the app's own views.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Event<Win> {
     /// The window's red button or ⌘W. It stays open until the app changes its list of windows.
     CloseAsked { win: Win }
@@ -26,6 +26,7 @@ pub enum Event<Win> {
     Seen { win: Win, seen: bool }
     /// First thing, and whenever it changes.
     System { is: System }
+    Page { win: Win, slot: u32, it: PageEvent }
     /// The picture that was asked for as `id`, for `v.image` in that window: `w` by `h` pixels. After `DropPicture`, or once a new one
     /// came for the same `id`, `image` may be another picture, so don't draw it any more.
     Picture { win: Win, id: u64, image: ui.ImageId, w: u32, h: u32 }
@@ -52,6 +53,8 @@ pub enum Ask<Win, Msg> {
     Box { win: Win, slot: u32, order: kit.composer.Order }
     /// Has VoiceOver say something: when it is done with what it says now, or at once if it is urgent.
     Say { text: str, urgent: bool = false }
+    /// Calls the function `name` of a page with a value, once the page is loaded. Without that function nothing happens.
+    Tell { win: Win, slot: u32, name: str, json: str }
     /// Reads and decodes a picture beside the main thread, to at most this many pixels and 4,096 a side, and never larger than it is.
     /// One `Picture` or `NoPicture` answers it, unless it is dropped first. The app picks `id`.
     /// `path` is a plain one, or starts with `~/`. The shell opens whatever it names, and only checks that the file is a regular one, not
@@ -85,4 +88,9 @@ pub trait App<Win, Msg> {
     /// When to draw again even if nothing happens until then, such as for a tooltip, on the clock of `laid_out`. Each time
     /// counts once.
     fn due(a: Self) -> Option<u64>
+    /// The web pages a window has now, each in the slot the app draws for it. One that leaves the list is closed, so list only
+    /// what is on screen: a page takes tens of megabytes.
+    fn pages(_a: Self, _win: Win) -> Vec<Page> { [] }
+    /// The HTML of a page, asked for once for each `Page.version`.
+    fn page_html(_a: Self, _win: Win, _slot: u32) -> str { "" }
 }
