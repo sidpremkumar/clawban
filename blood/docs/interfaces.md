@@ -94,7 +94,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,300 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
-| `themes` | T3 Code's theme as our tones | `json`, `data`, `outside`, `files` | 6 | 500 | 200 |
+| `themes` | The theme that is picked in T3 Code, as `data.T3Theme`; `kit` makes the palette from it | `json`, `data`, `outside` | 6 | 500 | 200 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |

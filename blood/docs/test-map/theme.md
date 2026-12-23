@@ -26,8 +26,8 @@
 | `clawban-kit/src/theme/tests.rs` `a_theme_that_names_no_border_has_faint_lines` | later: step 6: theme files and T3's themes |
 | `clawban-kit/src/theme/tests.rs` `a_border_keeps_its_own_strength_in_every_line` | later: step 6: theme files and T3's themes |
 | `clawban-kit/src/theme/tests.rs` `light_is_the_theme_without_colours_of_its_own` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/tests.rs` `a_theme_can_put_nothing_but_numbers_into_css` | later: step 6: theme files and T3's themes |
+| `clawban-kit/src/theme/tests.rs` `a_theme_can_put_nothing_but_numbers_into_css` | later: step 6: theme files and T3's themes, in `kit`. That only what could be a colour is read from T3 is in `themes/themes_tests.blood` "only what could be a colour gets through" |
 | `clawban-kit/src/theme/css.rs` `parses_hex_and_functions` | later: step 6: theme files and T3's themes |
 | `clawban-kit/src/theme/css.rs` `oklch_matches_t3s_iris_exactly` | later: step 6: theme files and T3's themes |
 | `clawban-kit/src/theme/css.rs` `angles_come_in_every_css_unit` | later: step 6: theme files and T3's themes |
-| `clawban-kit/src/theme/css.rs` `what_only_looks_like_a_colour_is_refused` | later: step 6: theme files and T3's themes |
+| `clawban-kit/src/theme/css.rs` `what_only_looks_like_a_colour_is_refused` | later: step 6: theme files and T3's themes, in `kit`. That only what could be a colour is read from T3 is in `themes/themes_tests.blood` "only what could be a colour gets through" |
