@@ -67,13 +67,14 @@ test "a chat says that it opens until its first page came, and shows no other ch
 }
 
 test "a message whose answer was lost is sent by nobody again, and one that surely wasn't sent is in the box" {
-    for may_have_acted in [true, false] {
+    // The engine is gone, or it waited too long for the agent's app.
+    for (may_have_acted, gone) in [(true, true), (false, true), (true, false), (false, false)] {
         let r = rig()
         r.page(boards(1))
         r.board(1)
         r.chat(1, [entry("a", .Agent, "The pier is ready.")])
         let sent = r.types("Light the lamp")
-        r.came(.Ended { n: sent[0].0, how: .Gone(data.Gone { may_have_acted }) })
+        r.came(.Ended { n: sent[0].0, how: if gone { .Gone(data.Gone { may_have_acted }) } else { .Refused(data.Refused { why: "T3 Code didn't answer.", may_have_happened: may_have_acted }) } })
         r.came(.Joined)
         assert r.commands().is_empty() && r.draft() == if may_have_acted { "" } else { "Light the lamp" }
         assert r.says("may not have arrived") == may_have_acted
@@ -188,4 +189,28 @@ test "a window that closes and opens again has the draft in its box, and a messa
         let again = shell.App.asks(mut r.a)
         assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: found, path: "/tmp/pier.png", .. } && found == id })
     }
+}
+
+test "what the user does with a message that waits goes to its chat, and its words come back once it is taken back" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let acts: [(chat.Queue, data.AgentCommand); 3] = [
+        (.Steer, .Push { thread: chat_of("captain-1"), message: "q1", deliver: .Steer }), (.Now, .Push { thread: chat_of("captain-1"), message: "q1", deliver: .Interrupt }), (.TakeBack, .Unsend { thread: chat_of("captain-1"), message: "q1" })
+    ]
+    for (what, command) in acts {
+        r.chat(1, [entry("a", .Agent, "On it")], [], .None, [entry("q1", .User, "Light the lamp")])
+        r.hear(.Chat { it: .Queue { item: "q1", what } })
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 == .Agent(command.clone())
+        r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        assert r.draft() == if what is .TakeBack { "Light the lamp" } else { "" }
+    }
+}
+
+test "a web address that is pressed leaves for the browser, and one that macOS hands over doesn't" {
+    let r = rig()
+    r.page(boards(1))
+    for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Browse { url: "http://example.com/b" } }, .Link { url: "https://example.com/c" }, .Side { what: .Browse { url: "file:///usr/bin/true" } }] { r.hear(msg.clone()) }
+    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "http://example.com/b"]
 }

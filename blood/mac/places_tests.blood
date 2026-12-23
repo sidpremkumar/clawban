@@ -50,7 +50,10 @@ test "a link to a card asks the engine for its board, and the user's own step co
     r.hear(.Link { url: at("card", 31) })
     assert r.is_on(1) && r.asks()
     r.came(page.clone())
-    assert r.is_on(3) && !r.asks()
+    assert r.is_on(3) && !r.asks() && !r.a.window.panel.left.open
+    r.hear(.Link { url: "${at("card", 31)}/chat" })
+    r.came(page.clone())
+    assert r.is_on(3) && r.a.window.panel.left.open && r.a.window.panel.left.agent_card == .Some(number(31))
     // The user goes to another board before the page comes.
     r.hear(.Link { url: "${at("card", 31)}/chat" })
     r.hear(.Side { what: .Go(.Board(number(2))) })
