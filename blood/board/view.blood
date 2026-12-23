@@ -259,12 +259,14 @@ priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
         if h.column {
             v.stack("column", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 draw_shadow(mut v, 22.0, 10.0, shadow_of(COLUMN_SHADOW, t))
+                let dark = v.style(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }), radius: kit.RADIUS_LG })
+                for i in 0..COATS { v.rect("dark-${i}", ui.Box { w: .Fill, h: .Fill, style: dark }) }
                 draw_column(mut v, b, h.from.col, true, t)
             }
         } else {
             let c = b.cols[h.from.col]
             let card = c.cards[h.from.ix]
-            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint }, b.held, grip, t)
+            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint }, b.held, grip, true, t)
         }
     }
     if !h.column { draw_claw(mut v, "claw", b.area, Claw { at: Pt { x: x + b.held.w / 2.0, y }, grip, lean: v.spring("lean", b.swing.lean, LEANS) }, t) }
@@ -285,7 +287,7 @@ priv fn draw_flights(mut v: ui.View<In>, b: Board, t: kit.Theme) {
             let (x, y) = (std.num.max(p.at.x, 0.0), std.num.max(p.at.y, 0.0))
             let place = ui.Box { w: kit.pt(x + f.size.w), pad: ui.Insets { left: x, top: y }, style: above(mut v, p.shown) }
             v.col("flies-${f.card}", place) { mut v =>
-                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint }, f.size, p.grip, t)
+                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint }, f.size, p.grip, p.shown == 1.0, t)
             }
         }
         draw_claw(mut v, "claw-${f.card}", b.area, Claw { at: Pt { x: p.at.x + f.size.w / 2.0, y: p.at.y }, grip: p.grip, above: p.above, lean: p.lean, hoisted: true }, t)

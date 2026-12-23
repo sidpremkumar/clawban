@@ -32,10 +32,10 @@ priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit
 }
 
 /// A card in the claw: the same, on a surface that gives way under its fingers.
-fn draw_carried(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, size: ui.Size, grip: f32, t: kit.Theme) {
+fn draw_carried(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, size: ui.Size, grip: f32, whole: bool, t: kit.Theme) {
     let s = face_style(card, id, column, look, t)
     v.stack("carried", ui.Box { w: kit.pt(size.w) }) { mut v =>
-        draw_dented(mut v, size.w, size.h, grip, s.bg ?? t.color(.Card), s.border ?? t.color(.CardBorder), s.border_w, t)
+        draw_dented(mut v, size.w, size.h, grip, s.bg ?? t.color(.Card), s.border ?? t.color(.CardBorder), s.border_w, whole, t)
         draw_face(mut v, card, at, id, column, FaceLook { floats: true, ..look }, .None, t)
     }
 }
