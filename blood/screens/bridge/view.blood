@@ -236,11 +236,7 @@ priv fn draw_why(mut v: ui.View<In>, card: data.CardRow, agent: Option<data.Agen
 }
 
 priv fn draw_pull(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
-    let (icon, tone, state): (str, kit.Tone, str) = match pull.state {
-        .Merged => ("arrow.triangle.merge", .Purple, "merged")
-        .Closed => ("xmark.circle", .Red, "closed")
-        .Open => if pull.draft { ("circle.dashed", .TextDim, "draft") } else { ("arrow.triangle.pull", .Green, "open") }
-    }
-    let look = kit.ButtonLook { icon, tint: .Some(t.shade(tone)), tip: "Open PR #${pull.number}, $state\n${pull.url}" }
+    let (icon, tone, state) = screens.pulls.state_of(pull)
+    let look = kit.ButtonLook { icon, tint: .Some(t.shade(tone)), tip: "Open PR #${pull.number}, ${state.lower()}\n${pull.url}" }
     kit.button(mut v, "pull-${pull.url}", "#${pull.number}", look, t, .Show(.Pull { url: pull.url.clone() }))
 }
