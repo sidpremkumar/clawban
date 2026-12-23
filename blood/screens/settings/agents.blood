@@ -17,6 +17,7 @@ fn cli_id(cli: data.RexCli) -> str {
 }
 
 struct Agents {
+    needs: Vec<data.NeedRow> = []
     hooks: Vec<data.HookRow> = [], tools: Vec<data.ToolsRow> = [], bridge: str = ""
     t3: Option<Said> = .None, tool: Option<Said> = .None, hook: Option<Said> = .None, repo: Option<Said> = .None
     /// Whose arguments show, the one that is typed, and why the last one wasn't taken.
@@ -26,6 +27,7 @@ struct Agents {
 }
 
 fn Screen.show_agents(mut s: Screen, page: data.SettingsPage) {
+    s.agents.needs = page.needs.clone()
     s.agents.hooks = page.hooks.clone()
     s.agents.tools = page.tools.clone()
     s.agents.bridge = page.bridge.clone()
@@ -181,12 +183,25 @@ fn draw_rex(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         v.space()
         kit.button(mut v, "refresh", "Refresh", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look))
     }
-    draw_stands(mut v, s, .Rex, t)
+    if s.agents.needs.is_empty() { draw_stands(mut v, s, .Rex, t) } else { draw_needs(mut v, s, t) }
     draw_hooks(mut v, s, t)
     kit.rule(mut v, "above-repos", t)
     draw_repos(mut v, s, t)
     kit.rule(mut v, "above-args", t)
     draw_args(mut v, s, t)
+}
+
+priv fn draw_needs(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    for i in 0..s.agents.needs.len() {
+        let row = s.agents.needs[i].clone()
+        let (icon, tone): (str, kit.Tone) = match row.state {
+            .Works => ("checkmark.circle.fill", .Green), .Warning => ("exclamationmark.triangle", .AmberText), .Missing => ("xmark.octagon.fill", .RedText), .Optional => ("info.circle", .TextDim)
+        }
+        // What is to be done takes a line of its own.
+        let is_short = row.state is .Works | .Optional
+        draw_line(mut v, "need-$i", row.name, icon, tone, if is_short { row.says.clone() } else { "" }, t) { _ => () }
+        if !is_short { v.text("need-$i-why", row.says, t.words(mut v, .Meta, tone)) }
+    }
 }
 
 priv fn draw_hooks(mut v: ui.View<In>, s: Screen, t: kit.Theme) {

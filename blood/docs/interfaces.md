@@ -126,9 +126,12 @@ where its packages' rows add up to more.
   in `next`, alone in its `Edit`. The engine keeps that one to itself: it reads the file, puts it into `icons` under a new name, and has
   the rules set `Icon` instead, in the same save. If the picture can't be read, is over 5 MB or is no PNG, JPEG, GIF or WebP, the whole
   command is refused and nothing is written. The path is a whole one: whoever takes a `~/` from the user writes it out.
-- **Pictures pasted into a chat** go to its agent with `AgentCommand.Send`, as `pictures`, their paths. Only the app may send any: an
-  agent could have any file read that way, so `has_tool` refuses its `Send` with one. The engine takes only files that lie in
-  Clawban's own folder for pasted pictures, never through a link, and refuses the whole message over any other.
+- **Pictures pasted into a chat** go to its agent with `AgentCommand.Send`, ten at most. The app puts each, a PNG up to 5 MB, into a
+  folder of its own as `attachments/<name>/image.png`, 0700 and 0600, and `pictures` has the names: 32 of `0-9a-f`, never a path. Only
+  the user's message may have any. The engine refuses the whole message over a link, another file or one that is missing, and else
+  puts a line with each path under the words. **What was sent stays**, as the agent opens it later. The app removes one that the user
+  takes off a message, or gives up with it before anything was sent.
+  Take back puts the paths of a waiting message's pictures into the box, and sent again the app copies them anew, under new names.
 - **What the boards need from outside first**, a project for `CreateForProject` or an icon from an `https` address
   (`BoardCommand.asks_first`): the rules check the whole command, change nothing and give it back. `engine.first` makes or fetches it
   on the errands' thread and asks for the same with what it has, `by: .Clawban`, in one save; whoever asked is answered then. A picture
@@ -303,6 +306,7 @@ where its packages' rows add up to more.
 | `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
 | `canvases/<id>.html` | the page | the engine | the engine |
 | `renders/<name>.png` | a canvas's picture nobody named a file for | the app, where `engine.draw` says | who asked for it |
+| `attachments/<name>/image.png` | a picture pasted into a message | the app | the agent that gets its path |
 | `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
 | `mcp.json`, 0600 | port and token, while the server runs | the MCP server | the bridge |
 
