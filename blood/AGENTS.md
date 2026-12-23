@@ -46,7 +46,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `monitor` | `base`, `data`, `json`, `outside` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers |
 | `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
 | `rules` | `base`, `data`, `json` | no | What a command does to boards, cards, the inbox and canvases, and what their pages say: `rules.Rules` |
-| `engine` | `base`, `data`, `files`, `json`, `store` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
+| `engine` | `base`, `data`, `files`, `json`, `keys`, `store` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `t3` | `base`, `data`, `json`, `outside` | yes | T3 Code: its database, only ever read. Its JSON and SQL stay in here |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |

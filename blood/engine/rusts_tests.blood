@@ -19,6 +19,9 @@ test "the Rust app's messages are taken over once, shown, and go out only when t
         let said: Vec<str> = troubles(o)?
         assert said.len() == 2 && said[0] == "A message didn't reach the captain of Garden: $FROM_BEFORE"
         assert o.due(later(99_999)).is_empty() && o.next_due().is_none()
+        // What nobody can get any more is gone, but not without a word, and the word doesn't say what it was.
+        let log: str = std.sys.Fs.read_text("/boards/logs/moves.log")?
+        assert log == "${AT.text()} 1 unsent message(s) of the older Clawban left out: no board has the thread nobody any more\n"
         // After a change back the Rust app finds none of them, and nor does the next start here.
         assert !there("/boards/outbox.json") && !there("/boards/outbox.json.taken")
         o.take_rusts(AT)
@@ -88,5 +91,34 @@ test "a list that can't be read stays, and the user hears of it" {
             assert troubles(o)?.len() == 1 && troubles(o)?[0].starts_with(RUSTS) && letters(o).is_empty()
             assert std.sys.Fs.read_text("/boards/outbox.json")? == text
         }
+    }
+}
+
+test "a coordinator is found by any of its thread's names, and one in Rex only by its own" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        put(RUSTS, THEIRS.replace("\"captain\"", "\"local:CAPTAIN\""))?
+        let o: Owner = seated_owner("one")?
+        o.take_rusts(AT)
+        assert texts(o) == ["one", "two", "three"] && !there("/boards/outbox.json.taken")
+        let other: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "local:Captain" }
+        assert seat_of(o.boards.value, other) == .Some((HOME, .Captain))
+        if o.boards.value.boards[0].value.captain.clone() is .Some(who) {
+            who.value.runtime = .Some(.Rex)
+            o.boards.value.boards[0].value.captain = .Some(who)
+        }
+        assert seat_of(o.boards.value, other).is_none()
+    }
+}
+
+test "without a line for what isn't taken over the file stays" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        put(RUSTS, THEIRS)?
+        put("logs", "in the way")?
+        let o: Owner = seated_owner("one")?
+        o.take_rusts(AT)
+        assert letters(o).len() == 2 && there("/boards/outbox.json.taken") && troubles(o)?.any({ t => t.contains("stays") })
+        std.sys.Fs.remove("/boards/logs")?
+        o.take_rusts(AT)
+        assert letters(o).len() == 2 && !there("/boards/outbox.json.taken") && there("/boards/logs/moves.log")
     }
 }
