@@ -16,14 +16,9 @@
 #   --out DIR       where results.tsv, the samples and the pictures go; more runs are added to the same table
 #   --table         only prints the table of --out
 #
-# Both sides get a 1400 x 900 window that floats over the others, and get the same events from usage.swift, sent to that
-# window. probe.m counts frames in both alike: the drawables the app takes from its Metal layer. A spinner that Core
-# Animation turns takes none, and what the window server does for it is in no figure.
+# Both sides get a 1400 x 900 window that floats over the others, and the same events from usage.swift. probe.m counts their frames.
 # Memory is phys_footprint, CPU user and system time, both of the app and every process it answers for.
-# It doesn't start while something compiles or uses over one core, and it records what the rest of the Mac used during each run.
-# A run is spoiled when something compiles, another process uses over 80% of a core or
-# all of them over 2, the window is covered, or the focus changes. It is run again at the end, once. Stopped with kill, this ends
-# after the run it is in; --table then prints what there is.
+# README.md says when a run is spoiled; it is run again at the end, once. Stopped with kill, this ends after the run it is in.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -103,7 +98,6 @@ if in_its_way; then die "something listens on 47822, or the update lab runs"; fi
 
 usage="$out/bin/usage" stamp="$(cat "$here"/{usage,shot}.swift "$here/probe.m" | shasum | cut -c1-12)"
 if [ "$(cat "$out/bin/stamp" 2>/dev/null)" != "$stamp" ]; then
-    if pgrep -xq 'rustc|cargo|swift-frontend|clang|xcodebuild|usage' && [ -z "$trying" ]; then die "something compiles or measures; wait for it, or --try"; fi
     for tool in usage shot; do swiftc -O "$here/$tool.swift" -o "$out/bin/$tool"; done
     clang -O2 -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore "$here/probe.m" -o "$out/bin/probe.dylib"
     echo "$stamp" > "$out/bin/stamp"

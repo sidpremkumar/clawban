@@ -2,16 +2,24 @@
 
 ```sh
 blood/scripts/measure/prepare-rust.sh OUT                      # the two Rust apps, in OUT
-blood/scripts/measure/measure.sh --app "OUT/Rust whole.app"    # every scene, five rounds, then the table
-blood/scripts/measure/measure.sh --app APP --scene spinner     # one scene alone
+blood/scripts/measure/measure.sh --app "OUT/Rust whole.app"    # every scene, five rounds, then the table; --help has the rest
 ```
-
-`measure.sh --help` has the rest. The figures are in the [margins](../../PLAN.md#the-margins).
 
 **A Blood app needs** an id that begins with `dev.clawban.blood`, and an ad hoc signature without the hardened runtime, because
 `probe.m` is loaded into it. An app of the two screens reads `$MEASURE_SCENE` (`board`, `chat` or `spinner`) and, from the folder
 `$MEASURE_DATA`, `board.json` and `chat.json`. Its columns, cards and chat stand where `rust-two-screens` has them, or the pointer's
 places in `measure.sh` miss them. Look at the pictures it leaves in `--out`.
+
+## When a run is disturbed
+The limits are the same for every run and app. Fixed on 2026-12-22, before the first figure of the baseline:
+- something compiles, from just before the start to the end;
+- one other process of the user's uses over 80% of a core, or the whole rest of the Mac over 200%, on average. Not asked of a start,
+  which is too short;
+- the window is covered, or the focus changes.
+
+Such a run is left out of the table, stays in `results.tsv` with the reason, and is repeated at the end, once. The table gives the
+rest of the Mac's load for each round that counts. Nothing starts while a build, the Rust check, another measurement or any process
+over 100% of a core runs (20% for `replayd` and `shot`), nor the whole app while the update lab runs or 47822 is taken.
 
 ## What the figures leave out
 - **Scenes run without the focus**, on both sides: the window never becomes key and knows nothing of the real pointer. An app in use may
@@ -19,8 +27,6 @@ places in `measure.sh` miss them. Look at the pictures it leaves in `--out`.
 - **Frames** are the drawables an app takes from its Metal layer, counted by the same code in both. What Core Animation moves by itself
   is drawn by the window server and is in no figure, CPU included. So a native spinner costs more than its row says.
 - **The whole app's chat isn't 2,000 messages in memory.** 0.1.514 reads the last 300 and builds 30, then more. The two-screen app has all.
-- **The whole app's spinner scene has two spinners**, as 0.1.514 shows a turn that runs: over the chat, and in it. Rune draws both. Its
-  other scenes have none.
-- **The whole app isn't live:** its home and data folder are temporary ones, so there is no T3 or Linear to talk to, and its MCP server
-  listens on a free port. It opens at 1280 x 800, and `probe.m` makes it 1400 x 900.
+- **The whole app's spinner scene has two spinners**, over the chat and in it, both drawn by Rune. Its other scenes have none.
+- **The whole app isn't live:** its home and data folder are temporary, so it has no T3 or Linear. `probe.m` makes it 1400 x 900.
 - **Start** ends with the window on screen. macOS's first check of a new app isn't in it, as the app has been opened before.
