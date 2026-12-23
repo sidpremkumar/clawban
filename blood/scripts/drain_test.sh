@@ -11,6 +11,8 @@ mkdir -p build
 clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit -framework QuartzCore -x objective-c - \
     shell/native/{app,composer,menu,moving,slots}.m -o build/drain_test <<'END'
 #import "shell.h"
+#import <objc/runtime.h>
+#include <pthread.h>
 void shell_start(void), shell_watch(uint64_t), shell_bar(const uint8_t *, size_t), shell_drain(void);
 typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut[4], light; } SlotAt;
 void shell_slots_place(uint64_t, const SlotAt *, size_t), shell_moving_run(uint64_t, uint64_t);
@@ -68,8 +70,32 @@ static void draw_twice(uint64_t host) {
     shell_slots_place(host, at, 0);
 }
 
-static NSUInteger count(NSHashTable *of) { @autoreleasepool { return of.allObjects.count; } }
-static NSUInteger left(void) { return count(g_made); }
+static NSUInteger alive(NSHashTable *of) { @autoreleasepool { return of.allObjects.count; } }
+static NSUInteger left(void) { return alive(g_made); }
+
+// Another thread wakes the loop and lives on: shell_drain is for the main one only.
+static dispatch_semaphore_t g_woke, g_done;
+static void *wake(void *none) {
+    for (int i = 0; i < 100; i++) shell_wake();
+    dispatch_semaphore_signal(g_woke);
+    dispatch_semaphore_wait(g_done, DISPATCH_TIME_FOREVER);
+    return none;
+}
+static NSUInteger left_by_a_thread(void) {
+    NSHashTable *events = [NSHashTable weakObjectsHashTable];
+    Method post = class_getInstanceMethod(NSApplication.class, @selector(postEvent:atStart:));
+    IMP real = method_setImplementation(post, imp_implementationWithBlock(^(id app, NSEvent *e, BOOL first) { (void)app, (void)first; [events addObject:e]; }));
+    g_woke = dispatch_semaphore_create(0), g_done = dispatch_semaphore_create(0);
+    pthread_t thread;
+    pthread_create(&thread, NULL, wake, NULL);
+    dispatch_semaphore_wait(g_woke, DISPATCH_TIME_FOREVER);
+    NSUInteger count;
+    @autoreleasepool { count = events.allObjects.count; }
+    dispatch_semaphore_signal(g_done);
+    pthread_join(thread, NULL);
+    method_setImplementation(post, real);
+    return count;
+}
 
 int main(void) {
     shell_start();
@@ -97,15 +123,17 @@ int main(void) {
     NSUInteger drawn = left() - closed;
     shell_drain();
     NSUInteger undrawn = left() - closed;
-    NSUInteger texts = count(g_texts);
-    for (int i = 0; i < 300 && count(g_texts); i++) {
+    NSUInteger texts = alive(g_texts);
+    for (int i = 0; i < 300 && alive(g_texts); i++) {
         @autoreleasepool { [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; }
         shell_drain();
     }
-    NSUInteger held = count(g_texts);
+    NSUInteger held = alive(g_texts);
     printf("drawing leaves %lu of its 3 views, %lu after the pool\n", drawn, undrawn);
     printf("a turn leaves %lu of its 3 things, %lu after the pool, %lu after 40 turns; %lu text views, %lu once AppKit has checked them; every window was known: %s\n", before, after, closed, texts, held, g_watched ? "yes" : "no");
-    return !(before > 1 && after <= 1 && closed <= 1 && texts && !held && g_watched && drawn && !undrawn);
+    NSUInteger woken = left_by_a_thread();
+    printf("another thread that woke the loop 100 times keeps %lu events\n", woken);
+    return !(!woken && before > 1 && after <= 1 && closed <= 1 && texts && !held && g_watched && drawn && !undrawn);
 }
 END
 build/drain_test
