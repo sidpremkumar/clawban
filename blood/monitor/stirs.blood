@@ -1,0 +1,44 @@
+/// Rex says when a pane's program ends or a pane closes. That is only a reason to look at once: what became of the agent, a look says.
+namespace monitor
+
+/// The longest it listens in one go. So late it notices that nobody is left to listen for, if Rex doesn't say so.
+const LISTENS: base.Span = base.Span { ms: 1_800_000 }
+/// Rex may still have a pane when it says that it closed, so then there is one more look.
+const ONCE_MORE: base.Span = base.Span { ms: 1_000 }
+
+/// The panes of agents that are looked at, by themselves too.
+fn panes() -> Vec<(str, base.TextId<base.of.Thread>)> needs { data.Engine } fails { data.Gone } {
+    let .Some(boards) = everything()? else { return [] }
+    let out: Vec<(str, base.TextId<base.of.Thread>)> = []
+    for card in boards.cards {
+        if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) && next_look(agent.value, .None, false).is_some() { out.push((pane.value.block_id.text.clone(), agent.value.thread_id.clone())) }
+    }
+    out
+}
+
+/// Goes on until the engine is gone.
+fn listen() needs { data.Engine, outside.RexStirs, Carries, std.sys.Clock } fails { data.Gone } {
+    let (ear, there, again): (Ear, Vec<(str, base.TextId<base.of.Thread>)>, Vec<(str, base.Moment)>) = (Ear.open()?, panes()?, [])
+    while true {
+        if there.is_empty() {
+            let _ = ear.sleep(.None, is_of_boards)?
+            there = panes()?
+            continue
+        }
+        let until: Option<base.Moment> = .Some(moment().plus(LISTENS))
+        for (_, at) in again { until = sooner(until, .Some(at)) }
+        let stirs: outside.Stirs = outside.RexStirs.next(std.num.max<i64>((until ?? moment()).since(moment()).ms, 0).to_u64()) catch { outside.Failed { .. } => outside.Stirs {} }
+        // An agent may have started since. This also finds out whether the engine is gone.
+        let _ = ear.sleep(.Some(moment()), { _ => false })?
+        there = panes()?
+        for (block, thread) in there {
+            let is_due: bool = stirs.missed || stirs.all.any({ s => s.block == block }) || again.any({ a => a.0 == block && a.1.ms <= moment().ms })
+            if is_due { Carries.look_at(thread) }
+        }
+        again.retain { a => a.1.ms > moment().ms }
+        for s in stirs.all { if s.closed && there.any({ pane => pane.0 == s.block }) { again.push((s.block.clone(), moment().plus(ONCE_MORE))) } }
+        if there.is_empty() { outside.RexStirs.rest() }
+    }
+}
+
+fn keep_listening() needs { data.Engine, outside.RexStirs, Carries, std.sys.Clock } { let _ = (try listen()).is_err() }

@@ -21,6 +21,8 @@ pub struct Night {
     /// What was carried out, by the second, and how it ends, from the front; with none left it goes well.
     pub carried: Vec<(i64, data.Command)> = []
     pub ends: Vec<Option<outside.Failed>> = []
+    /// Which threads are to be looked at now, by the second.
+    pub looked: Vec<str> = []
 }
 
 pub layer FakeCarries(night: Shared<std.sync.Mutex<Night>>): Carries needs { std.sys.Clock } {
@@ -32,6 +34,7 @@ pub layer FakeCarries(night: Shared<std.sync.Mutex<Night>>): Carries needs { std
             if n.ends.try_remove(0) is .Some(.Some(why)) { fail why }
         }
     }
+    fn look_at(thread: base.TextId<base.of.Thread>) { let now: i64 = moment().ms / 1000; Shared.with_mutex(night) { mut n => n.looked.push("$now ${thread.text}") } }
 }
 
 /// The boards change only by `later`: a rule that answers what was noticed isn't here.
