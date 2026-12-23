@@ -53,11 +53,16 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
         }
     }
     fn load(path: str) -> Option<Vec<u8>> fails { Failed } { file(state, path) }
-    fn save(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed } {
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed } {
         if file(state, path) != was { fail Failed { fault: .Refused, why: "The file has changed since it was read." } }
         Shared.with_mutex(state) { mut s =>
-            s.asked.push("write $path")
-            s.files.insert(path.clone(), now.clone())
+            if now is .Some(bytes) {
+                s.asked.push("write $path")
+                s.files.insert(path.clone(), bytes.clone())
+            } else {
+                s.asked.push("delete $path")
+                let _ = s.files.remove(path)
+            }
         }
     }
     fn grant(wish: data.Wish) -> bool fails { Failed } {
