@@ -211,6 +211,13 @@ pub fn Agent.gave_back(agent: Agent) -> bool {
     !agent.pull_requests.any({ pull => pull.value.state != .Some(.Closed) })
 }
 
+/// The pull request to show for it: the last that is open, else the last.
+pub fn Agent.shown_pull(agent: Agent) -> Option<PullRequest> {
+    let last: Option<PullRequest> = .None
+    for pull in agent.pull_requests { if pull.value.state == .Some(.Open) || !(last is .Some(one) && one.state == .Some(.Open)) { last = .Some(pull.value.clone()) } }
+    last
+}
+
 pub fn Agent.has_open_pull(agent: Agent) -> bool { agent.pull_requests.any { pull => pull.value.state == .Some(.Open) } }
 
 /// At least one is merged, and none is open or unknown.

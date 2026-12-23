@@ -88,16 +88,6 @@ namespace mcp.tools
 @derive(std.Json) struct BriefInfo { stage: str, brief: str }
 @derive(std.Json) struct EscapeInfo { stage: str, kind: data.EscapeKind, description: str, recorded_at: str }
 
-/// The user's word for it.
-fn phase_name(phase: data.Phase) -> str {
-    match phase {
-        .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => "Build"
-        .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled"
-    }
-}
-
-fn check_name(kind: data.CheckKind) -> str { if kind == .Performance { "Performance sweep" } else { "Bug sweep" } }
-
 priv fn stand_name(stands: data.Stand) -> str {
     match stands { .NotStarted => "notStarted", .Working => "working", .PrOpen => "prOpen", .Merged => "merged" }
 }
@@ -141,7 +131,7 @@ priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> Stag
         id: on.tag.clone(), title: stage.title.clone(), wave: on.wave, deps, write_scopes: stage.write_scopes ?? [], size: stage.size
         card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: stand_name(on.stands)
     }
-    if cards.find({ card => stage.card_id == .Some(card.id) }) is .Some(card) && card.agent is .Some(agent) && shown_pull(agent.value) is .Some(pull) {
+    if cards.find({ card => stage.card_id == .Some(card.id) }) is .Some(card) && card.agent is .Some(agent) && agent.value.shown_pull() is .Some(pull) {
         info.pr = .Some(pull.number)
         info.pr_url = .Some(pull.url)
     }
@@ -155,15 +145,8 @@ priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> Stag
     info
 }
 
-/// The last that is open, else the last.
-priv fn shown_pull(agent: data.Agent) -> Option<data.PullRequest> {
-    let last: Option<data.PullRequest> = .None
-    for pull in agent.pull_requests { if pull.value.state == .Some(.Open) || !(last is .Some(one) && one.state == .Some(.Open)) { last = .Some(pull.value.clone()) } }
-    last
-}
-
 priv fn check_info(check: data.Check) -> CheckInfo {
-    CheckInfo { check: check.kind, name: check_name(check.kind), state: check.state, summary: check.summary.clone(), findings: check.findings.clone(), by: check.by }
+    CheckInfo { check: check.kind, name: check.kind.label(), state: check.state, summary: check.summary.clone(), findings: check.findings.clone(), by: check.by }
 }
 
 priv fn criterion_info(row: data.MissionRow, c: data.Acceptance) -> CriterionInfo {
