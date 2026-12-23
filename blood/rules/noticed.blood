@@ -8,6 +8,7 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
         .Agent { card, agent } => agent_seen(mut boards, card_at(boards, card)?, agent, now.seen.at, mut out)?
         .Pulls(pulls) => pulls_read(mut boards, pulls, now, mut out)?
         .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
+        .Instructed { board, seat, thread, version } => instructed(mut boards, board, seat, thread, version)
         .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
         .Synced { board, trouble } => {
             let b: u64 = board_at(boards, board)?
@@ -51,6 +52,30 @@ priv fn seated(
     } else { was.is_none() }
     if !is_free { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
     take_seat(mut boards.boards[b].value, seat, new, handoff)
+}
+
+/// Nothing when another thread sits there by now.
+priv fn instructed(mut boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, thread: base.TextId<base.of.Thread>, version: u32) {
+    let .Some(one) = sits(boards, board, seat) else { return }
+    if !data.same_thread(one.thread_id, thread) { return }
+    one.instructions_version = .Some(version)
+    sees_anew(mut boards, board, seat, one)
+}
+
+/// Puts down what is new of whoever has the seat already.
+priv fn sees_anew(mut boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, one: data.Coordinator) {
+    let b: u64 = board_at(boards, board) ?? { return }
+    match seat {
+        .Captain => { if boards.boards[b].value.captain.clone() is .Some(kept) { kept.value = one.clone(); boards.boards[b].value.captain = .Some(kept) } }
+        .Minion => { if boards.boards[b].value.minion.clone() is .Some(kept) { kept.value = one.clone(); boards.boards[b].value.minion = .Some(kept) } }
+        .MissionMate(id) => {
+            let _ = boards.missions.modify(board.text(), { mut there =>
+                for i in 0..there.len() {
+                    if there[i].value.id == id && there[i].value.mate.clone() is .Some(kept) { kept.value = one.clone(); there[i].value.mate = .Some(kept) }
+                }
+            })
+        }
+    }
 }
 
 /// The agent is at work again, and what failed before counts no more.

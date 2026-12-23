@@ -1,0 +1,41 @@
+/// What a coordinator hears when its instructions changed.
+namespace crew
+
+/// The versions of the changes that are for a part, those after `known`.
+priv fn versions(known: u32, part: Part) -> Vec<u32> { [one.0 for one in CHANGES if one.0 > known && one.1.has(part)] }
+
+test "every part hears what is for it, once and in order, and nothing when it knows all" {
+    let parts: Vec<(Part, str, Vec<u32>, u64)> = [
+        (.Alone, "this board's captain", [26, 27, 28], 27), (.WithMinion, "this board's captain", [26, 27, 28], 28), (.Minion, "this board's minion", [28], 18)
+        (.Mate, "this mission's mate", [26, 27, 28], 22)
+    ]
+    for (part, who, late, all) in parts {
+        assert versions(25, part) == late && versions(0, part).len() == all && what_changed(INSTRUCTIONS, part).is_none()
+        let text: str = what_changed(0, part) ?? ""
+        assert text.starts_with("[Clawban] Your instructions as $who have been updated. What changed:\n\n1. ")
+        assert text.ends_with("\n\nThese replace anything older in your starting instructions. Reply in one line to confirm.")
+        for (_, whom, said) in CHANGES { if whom.has(part) { assert text.split(said).len() == 2 } }
+    }
+    let last: u32 = 0
+    for (version, _, _) in CHANGES { assert version >= last && version != 8; last = version }
+    assert last == INSTRUCTIONS
+}
+
+test "the changes say what they are about to whom they are for" {
+    let (all, captains, not_minion): (Vec<Part>, Vec<Part>, Vec<Part>) = ([.Alone, .WithMinion, .Minion, .Mate], [.Alone, .WithMinion], [.Alone, .WithMinion, .Mate])
+    // Since which version, the words, and all who hear them.
+    let cases: Vec<(u32, Vec<str>, Vec<Part>)> = [
+        (0, ["html_render"], not_minion.clone()), (0, ["You and your minion", "clawban_tell_minion"], [.WithMinion]), (0, ["clawban_canvas_publish"], all.clone())
+        (8, [prompts.CHAT_BUDGET], not_minion.clone()), (9, [prompts.CHAT_BUDGET], [])
+        (10, ["Ask with options to pick from", "now the notification just says what you're asking"], not_minion.clone()), (10, ["`AskUserQuestion`"], all.clone()), (10, ["No question tool"], [.Minion])
+        (18, ["clawban_canvas_png", "clawban-assets"], all.clone()), (21, [DECISION_BRIEF, "switching in cold", "clawban_read_agent", "clawban_inbox", "Inbox item from the minion"], captains)
+        (25, ["Waves"], not_minion.clone()), (25, ["write_scopes"], all.clone()), (26, ["scoping"], all.clone()), (26, ["originalPlanDigest", "pending_amendment", "passing_ac"], not_minion), (27, ["plan_revision", "disagreements", "effectiveVerdict"], all.clone())
+    ]
+    let wrong: Vec<str> = []
+    for (known, words, whom) in cases {
+        for word in words {
+            for i in 0..all.len() { if (what_changed(known, all[i]) ?? "").contains(word) != whom.contains(all[i]) { wrong.push("$known $i ${word[..std.num.min<u64>(word.len(), 20)]}") } }
+        }
+    }
+    std.test.assert_eq("since when, whom and what: ${std.text.join(wrong, "; ")}", wrong.len(), 0)
+}
