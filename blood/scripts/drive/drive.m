@@ -9,11 +9,17 @@
 //   win TITLE (waits for it; the rest goes to this window) · size W H · wait MS · say WORDS
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
 //   key CODE [cmd,shift,opt,ctrl] · type TEXT · shot NAME · ax NAME · press LABEL (through accessibility)
+//   says TEXT (fails unless something in the window reads exactly so) · drop N (the display takes none of the next N frames)
+//   pixel X Y RRGGBB (fails unless the window shows about that colour there)
+//   cover on|off (as if other windows lay over it or not; it counts as seen until then) · hide · show · menu PATH (picks
+//   an item of the menu bar, such as View/Theme/Light) · pick PATH (the same in the right-click menu that opens next)
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
 // became active though it shouldn't, 142 the script took over two minutes.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/CAMetalLayer.h>
 #import <objc/runtime.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <sys/wait.h>
 #include <time.h>
 
@@ -22,6 +28,10 @@ static NSWindow *g_win;
 static double g_x, g_y;
 static bool g_focus;
 static NSPasteboard *g_clip;
+static bool g_covered;
+static NSString *g_pick;
+static bool g_right;
+static atomic_int g_drop;
 
 enum { IDLE_SECONDS = 300, LIMIT_SECONDS = 120, PER_SECOND = 120 };
 
@@ -51,6 +61,10 @@ static void stay_behind(void) {
     replace(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL f) { (void)app, (void)f; });
     replace(NSApplication.class, @selector(activate), ^(id app) { (void)app; });
     replace(NSWindow.class, @selector(makeKeyWindow), ^(id w) { (void)w; });
+    // They lie under the user's windows, which must not count, or the app would draw nothing.
+    replace(NSWindow.class, @selector(occlusionState), ^NSWindowOcclusionState(NSWindow *w) {
+        return w.isVisible && !g_covered ? NSWindowOcclusionStateVisible : 0;
+    });
     // The first window goes behind everything; the app's later ones just above it.
     __block __weak NSWindow *first = nil;
     void (^show)(NSWindow *) = ^(NSWindow *w) {
@@ -72,6 +86,7 @@ static void on_main(dispatch_block_t work) { dispatch_sync(dispatch_get_main_que
 
 static void mouse(NSEventType type, double x, double y, NSInteger clicks) {
     g_x = x, g_y = y;
+    g_right = type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp;
     bool pressed = type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseDragged || type == NSEventTypeRightMouseDown;
     [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(x, NSHeight(g_win.contentView.bounds) - y)
         modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_win.windowNumber context:nil
@@ -121,6 +136,50 @@ static void evenly(int times, void (^work)(int)) {
     }
 }
 
+// MARK: Menus
+
+static void choose(NSMenu *menu, NSString *path) {
+    NSMenuItem *item = nil;
+    for (NSString *title in [path componentsSeparatedByString:@"/"]) {
+        if (item) menu = item.submenu;
+        item = nil;
+        for (NSMenuItem *one in menu.itemArray) if ([one.title isEqual:title] || [one.submenu.title isEqual:title]) item = one;
+        if (!item || (!item.enabled && !item.submenu)) stop(1, item ? "this menu item is off: " : "no menu item ", path.UTF8String);
+    }
+    [NSApp sendAction:item.action to:item.target from:item];
+}
+
+// A real menu would open over the user's windows and take their next click, so its item is chosen without showing it.
+static void answer_menus(void) {
+    replace(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:), ^BOOL(NSMenu *menu, NSMenuItem *item, NSPoint at, NSView *view) {
+        (void)item;
+        NSPoint in = [view convertPoint:at toView:nil];
+        double x = in.x, y = NSHeight(g_win.contentView.bounds) - in.y;
+        // A button's menu may open beside it, a right click's opens at the pointer.
+        if (g_right && hypot(x - g_x, y - g_y) > 2) {
+            stop(1, "the menu isn't at the click: ", [NSString stringWithFormat:@"%.0f %.0f for %.0f %.0f", x, y, g_x, g_y].UTF8String);
+        }
+        NSMutableArray *titles = [NSMutableArray new];
+        for (NSMenuItem *one in menu.itemArray) [titles addObject:one.separatorItem ? @"-" : one.title];
+        fprintf(stderr, "drive: menu at %.0f %.0f: %s\n", x, y, [titles componentsJoinedByString:@", "].UTF8String);
+        NSString *path = g_pick;
+        g_pick = nil;
+        if (path) choose(menu, path);
+        return path != nil;
+    });
+}
+
+// MARK: Frames the display doesn't take
+
+static void refuse_frames(void) {
+    Method next = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
+    id (*real)(id, SEL) = (void *)method_getImplementation(next);
+    replace(CAMetalLayer.class, @selector(nextDrawable), ^id(id layer) {
+        if (atomic_load(&g_drop) > 0) { atomic_fetch_sub(&g_drop, 1); return nil; }
+        return real(layer, @selector(nextDrawable));
+    });
+}
+
 // MARK: The script
 
 static void find_window(NSString *title) {
@@ -140,7 +199,8 @@ static void eyes(NSString *what, NSString *name) {
     NSString *out = @(getenv("DRIVE_OUT") ?: "."), *pid = @(getpid()).stringValue;
     NSArray<NSString *> *args = @[@"eyes", what, pid];
     if ([what isEqual:@"shot"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", [NSString stringWithFormat:@"%@/%@.png", out, name]]];
-    if ([what isEqual:@"press"]) args = [args arrayByAddingObject:name];
+    if ([what isEqual:@"pixel"]) args = [[args arrayByAddingObject:g_win.title ?: @""] arrayByAddingObjectsFromArray:[name componentsSeparatedByString:@" "]];
+    if ([what isEqual:@"press"] || [what isEqual:@"says"]) args = [args arrayByAddingObject:name];
     char *argv[8] = { 0 };
     for (NSUInteger i = 0; i < args.count; i++) argv[i] = strdup(args[i].UTF8String);
     posix_spawn_file_actions_t files;
@@ -173,8 +233,16 @@ static void run_line(NSString *line) {
     else if (is(@"wait")) usleep((useconds_t)(a * 1000));
     else if (is(@"say")) fprintf(stderr, "drive: %s\n", words.UTF8String);
     else if (!g_win) stop(1, "name a window with win before ", name.UTF8String);
-    else if (is(@"shot") || is(@"ax") || is(@"press")) eyes(name, words);
+    else if (is(@"shot") || is(@"ax") || is(@"press") || is(@"pixel") || is(@"says")) eyes(name, words);
     else if (is(@"size")) on_main(^{ [g_win setContentSize:NSMakeSize(a, b)]; });
+    else if (is(@"cover")) on_main(^{
+        g_covered = [words isEqual:@"on"];
+        [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification object:g_win];
+    });
+    else if (is(@"hide")) on_main(^{ [g_win orderOut:nil]; });
+    else if (is(@"show")) on_main(^{ [g_win orderFront:nil]; });
+    else if (is(@"menu")) on_main(^{ choose(NSApp.mainMenu, words); });
+    else if (is(@"pick")) on_main(^{ g_pick = words; });
     else if (is(@"move")) on_main(^{ mouse(NSEventTypeMouseMoved, a, b, 0); });
     else if (is(@"down")) on_main(^{ mouse(NSEventTypeLeftMouseDown, a, b, 1); });
     else if (is(@"up")) on_main(^{ mouse(NSEventTypeLeftMouseUp, g_x, g_y, 1); });
@@ -186,6 +254,7 @@ static void run_line(NSString *line) {
         mouse(NSEventTypeMouseMoved, a, b, 0);
         for (int i = 1; i <= MAX(1, (int)c); i++) mouse(NSEventTypeLeftMouseDown, a, b, i), mouse(NSEventTypeLeftMouseUp, a, b, i);
     });
+    else if (is(@"drop")) atomic_store(&g_drop, (int)a);
     else if (is(@"right")) on_main(^{ mouse(NSEventTypeRightMouseDown, a, b, 1), mouse(NSEventTypeRightMouseUp, a, b, 1); });
     else if (is(@"wheel")) evenly(MAX(1, (int)d), ^(int i) { (void)i; wheel(a, b, c); });
     else if (is(@"key")) on_main(^{ key((CGKeyCode)a, flags_in(words), nil); });
@@ -210,7 +279,8 @@ __attribute__((constructor)) static void start(void) {
         stop(3, "refused --takes-focus: someone used this Mac less than 5 minutes ago", "");
     }
     alarm(LIMIT_SECONDS);
-    if (!g_focus) stay_behind();
+    if (!g_focus) stay_behind(), answer_menus();
+    refuse_frames();
     g_clip = [NSPasteboard pasteboardWithUniqueName];
     replace(object_getClass(NSPasteboard.class), @selector(generalPasteboard), ^NSPasteboard *(id class) { (void)class; return g_clip; });
     double before = untouched();
@@ -221,6 +291,7 @@ __attribute__((constructor)) static void start(void) {
             if (g_focus && untouched() < before + passed - 1) stop(3, "stopped: someone is using this Mac", "");
             run_line(line);
         }
+        if (atomic_load(&g_drop) > 0) stop(1, "frames were to be dropped, but the app never asked for that many", "");
         on_main(^{ [g_clip releaseGlobally]; });
         exit(0);
     });
