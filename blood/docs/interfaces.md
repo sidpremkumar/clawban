@@ -81,9 +81,9 @@ over, if every package there fills its share. The captain accepted up to 5,282. 
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
-| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 650 |
+| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 634 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
-| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 200 |
+| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 216 |
 | `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say | `json`, `data`, `prompts` | 6 | 5,000 | 2,400 |
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `prompts` | 6 | 4,900 | 2,380 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share | | 6 | 100 | 20 |

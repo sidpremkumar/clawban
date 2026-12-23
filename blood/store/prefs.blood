@@ -22,8 +22,7 @@ pub fn NoPrefs.text(e: NoPrefs) -> str {
 /// Of a list with something unreadable in it nothing is left, where the Rust app drops only that.
 pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment) -> Prefs<T> needs { std.sys.Fs, std.sys.Random } fails { NoPrefs } {
     let name = "$stem.json"
-    let folder = h.ours(.Load, name) catch { e => fail .Disk(e) }
-    let read = folder.load(name, MOST) catch { e => fail .Disk(e) }
+    let read = h.folder.load(name, MOST) catch { e => fail .Disk(e) }
     let bytes = read ?? std.bytes.of_str("{}")
     let text: Option<str> = try {
         let doc = strict(bytes)?
@@ -95,5 +94,5 @@ fn Held.keep_copy(h: Held, stem: str, bytes: Vec<u8>, now: base.Moment) needs { 
     for entry in std.sys.Fs.list(h.place.path()) ?? [] {
         if entry.name.starts_with(stem) && entry.kind is .File && h.folder.load(entry.name, MOST)? is .Some(had) && had == bytes { return }
     }
-    h.ours(.Save, name)?.save(name, bytes)?
+    h.folder.save(name, bytes)?
 }

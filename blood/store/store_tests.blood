@@ -450,5 +450,9 @@ test "canvases and icons lie in folders of their own, and no name leads out" {
         std.sys.Fs.remove("${place.path()}/canvases")?
         std.sys.Fs.symlink(dir.path(), "${place.path()}/canvases")?
         assert (try held.inner(.Canvases)).is_err()
+        // One that was handed out before the data folder was replaced is no way into the other.
+        std.sys.Fs.rename(place.path(), dir.join("moved")?)?
+        std.sys.Fs.make_dir_all("${place.path()}/icons")?
+        assert (try icons.save("c.png", "png")).is_err() && (try icons.load("a.png", 100)).is_err() && left_in(place.path())? == ["icons"]
     }
 }

@@ -35,7 +35,7 @@ pub fn NotSaved.text(e: NotSaved) -> str {
 /// to the app.
 pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs } {
     h.boards = .Closed
-    if !h.is_ours() { return .Unreadable { why: "the folder was moved" } }
+    if !h.folder.is_same() { return .Unreadable { why: "the folder was moved" } }
     h.seen = h.look_now()
     let found = look(h.place) ?? read_boards(h.folder)
     h.boards = match found { .New if h.who is .Engine => .New, .Boards(_) if h.who is .Engine => .Open, _ => .Closed }
@@ -102,7 +102,7 @@ priv fn unfit(e: std.json.Bad, bytes: [u8]) -> Unfit {
 /// Replaces the boards. When it returns, the drive has them; when it fails, the file is as it was.
 pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
     if h.boards is .Closed { fail .NotOpened }
-    let _ = h.ours(.Save, BOARDS) catch { _ => fail .Moved }
+    if !h.folder.is_same() { fail .Moved }
     if h.boards is .New && h.has_boards_now() { fail .TurnedUp }
     if h.boards is .Open && !h.is_backed_up { let _ = h.has_backup() }
     h.is_backed_up = true
@@ -119,8 +119,7 @@ priv fn Held.has_boards_now(h: Held) -> bool needs { std.sys.Fs } {
 /// Indented, as the Rust app does.
 fn Held.write(h: Held, name: str, text: str) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
     let bytes = std.json.format_pretty_with(text, std.json.PrettyOptions { max_output: MOST }) catch { _ => fail .NoJson }
-    let folder = h.ours(.Save, name) catch { _ => fail .Moved }
-    folder.save(name, bytes) catch { e => fail .Disk(e) }
+    h.folder.save(name, bytes) catch { e => fail if e.why is .Gone { NotSaved.Moved } else { NotSaved.Disk(e) } }
 }
 
 priv fn Held.look_now(h: Held) -> Option<std.sys.Stat> needs { std.sys.Fs } {
@@ -146,7 +145,7 @@ priv fn Held.has_backup(h: Held) -> bool needs { std.sys.Fs, std.sys.Random } {
     } catch { std.sys.IoError { .. } => false }
     if is_fresh { return true }
     try {
-        if h.folder.load(BOARDS, MOST)? is .Some(was) { h.ours(.Save, BACKUP)?.save(BACKUP, was)? }
+        if h.folder.load(BOARDS, MOST)? is .Some(was) { h.folder.save(BACKUP, was)? }
         true
     } catch { files.Failed { .. } => false }
 }
