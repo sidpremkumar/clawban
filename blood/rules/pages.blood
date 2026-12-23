@@ -48,6 +48,8 @@ priv fn board_row(boards: data.Workspace, board: data.Board) -> data.BoardRow {
         completed: board.completed_at.is_some(), icon: if board.icon is .Some(icon) { .Some(icon.value.clone()) } else { .None }
         id: board.id, linear: board.linear.is_some(), name: board.name.clone(), section: board.section_id, symbol: board.symbol.clone()
     }
+    if board.review is .Some(review) { row.review = review.value.preset }
+    if board.linear is .Some(link) { row.trouble = link.value.last_sync_error.clone() }
     for card in boards.cards {
         if card.value.board_id != board.id || card.value.pending_archive { continue }
         if !is_closed(board, card.value.column_id) { row.open += 1 }
