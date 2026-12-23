@@ -89,7 +89,7 @@ where its packages' rows add up to more.
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,050 | 2,190 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they may name, from `tables` | `tables` | 6 | 131 | 52 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
-| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, `outside.Restarts` in its file and how the program begins and ends. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
+| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, the live `outside.Accounts` (whose lines are step 8's), `outside.Restarts` in its file and how the program begins and ends. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,526 | 1,710 |
 | `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
@@ -114,7 +114,7 @@ where its packages' rows add up to more.
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 167 |
-| `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -204,7 +204,7 @@ where its packages' rows add up to more.
   - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
     isn't in front. A board that comes to the front is looked at right away, though not within ten seconds of the last.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
-    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
+    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Fleeting(.Suggested)` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
   - `Event.SyncNow` starts a pass of that board, also when Linear asked for a pause or nobody was signed in. What Linear refused is said in
     `Synced.trouble`, before what is wrong with a mission; when only `unsure` is set, nothing is said and the next pass finds out.
@@ -251,8 +251,12 @@ where its packages' rows add up to more.
   Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
   pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is
   true one of these may be lost, and the next look at its usual time finds it.
-- `Noticed.Suggested { projects }` are all of the user's projects in Linear. The engine keeps them in memory, and `BoardsPage.suggested` has
+- `Noticed.Fleeting` is what the engine only keeps in memory; no rule hears of it. `.Suggested { projects }` are all of the user's projects in Linear. `BoardsPage.suggested` has
   those with a team and without a board. The app leaves out those that the user doesn't want to see: only it knows them.
+- `Noticed.Fleeting(.Asks { thread, requests })` is all that the agent in that thread waits with, read by `monitor` once the boards say that it waits,
+  and cleaned like its chat. When it can't be read nothing is said. The engine keeps it in memory by thread until the agent waits no more,
+  has another thread, was answered (`Topic.LookAtThread`) or its card is gone. Over the socket only the app gets it, in `CardPage.requests` and the Bridge's rows. It is only to be shown: `Agent.Answer` goes by the
+  request as it is read at that moment. An agent in Rex has none, as Rex takes no answers from outside.
 - **The time zone** is asked anew for each command with `engine.MacZone`, so that a journey or the change to summer time counts at once.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
@@ -547,6 +551,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   itself, `GivenUp` for the user's own hand. The one exception: Clawban may say `GivenUp` by itself within the same start, for the
   path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may be running in there, so the
   worktree stays. `steps` is true only when the user has approved them.
+- `Worktree.ignored` has what git ignores in it, but for what the project's folder has too, byte for byte, and for folders that a tool or a
+  build makes again. `Repos.remove` refuses while there is any.
 - A pane's agent gets a `PaneOwner`, with its card or its mission in the role: the engine makes its id and its token first, passes only the token's file, and lets the token
   work once `start` has given the pane.
 - `PullAct.Merge` has the head the user saw, never an empty one. When the pull request has moved on, the merge is refused and says so.
@@ -656,6 +662,13 @@ same pages: `ios` gets a layer for `data.Engine` that answers from made-up ones.
 `Tell` of the crew, `Answer`, `Dismiss` and `Discuss` of the inbox, and `Approve`, `SendBack`, `Answer` and `Continue` of a
 mission. A connection later is one more layer that carries `Call` and `Reply`, with its own sign-in: `engine.sock` never
 leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since the phone heads them differently.
+
+`ios` leaves out `shell` and `board`, which are for a Mac's window. The made-up engine is `ios/made_up.blood` and stays in that
+package, so that the Mac app never has it. Only `ios/host.blood` and the tests name it, which `scripts/facts.py deps`
+checks, so the real connection takes its place there. Until then no build of the phone app goes to users.
+
+Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
+Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.
 
 ## The tools
 
