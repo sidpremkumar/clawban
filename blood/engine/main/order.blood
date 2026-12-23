@@ -8,7 +8,7 @@ const AGAIN_MS: u64 = 50
 const MS: u64 = 1_000_000
 
 /// What a process has. The rules are the real ones for whoever begins.
-pub bundle Starts = { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, engine.Limits, engine.Rules, engine.Pictures, engine.Zone }
+pub bundle Starts = { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, engine.Limits, engine.Codes, engine.Rules, engine.Pictures, engine.Zone }
 
 /// An engine that listens, and answers nobody before `run`.
 pub linear struct Begun {
@@ -24,7 +24,8 @@ pub fn is_led_astray() -> bool needs { engine.Codes } { !engine.begins_clean() }
 pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
     let home: str = std.sys.Env.var("CLAWBAN_HOME") ?? ""
     if home.is_empty() { fail data.Refused { why: "Clawban's engine wasn't told which data folder is meant." } }
-    let place: store.Place = store.Place.new(home) catch { e => fail data.Refused { why: e.text() } }
+    // Only macOS says which program this is. The installed app's folder is for that app's own engine, whatever `home` says.
+    let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(home), std.sys.Env.var("HOME") ?? "") catch { e => fail data.Refused { why: e.text() } }
     let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(taken(place, LEAVING_MS)?)
     errdefer let_go(move held)
     provide { engine.InStore(place, held) } {

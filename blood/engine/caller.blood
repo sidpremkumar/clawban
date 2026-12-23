@@ -31,13 +31,19 @@ pub shareable extern service Codes {
 pub struct Own { priv app: Option<Vec<u8>>, priv server: Option<Vec<u8>> }
 
 /// Those beside the engine's own program. Where that is only macOS says. When it doesn't, nobody gets in.
-pub fn Own.read() -> Own needs { Codes } {
+pub fn Own.read() -> Own needs { Codes } { if own_folder() is .Some(folder) { Own.in_folder(folder) } else { Own { app: .None, server: .None } } }
+
+/// The folder of the engine's own program, from macOS and never from an argument or the environment.
+fn own_folder() -> Option<str> needs { Codes } { if own_program() is .Some(program) { .Some(std.path.parent(program) ?? "/") } else { .None } }
+
+/// The whole path of the running program, for `store.Place.for_program` too.
+pub fn own_program() -> Option<str> needs { Codes } {
     let out: Vec<u8> = Vec.filled(4096, 0)
     let length: u64 = Codes.own_path(mut out)
-    if length == 0 { return Own { app: .None, server: .None } }
-    let folder: str = std.path.parent(std.text.from_utf8_lossy(out.slice(0, length))) ?? "/"
-    Own.at(std.path.join(folder, APP), std.path.join(folder, SERVER))
+    if length == 0 { .None } else { .Some(std.text.from_utf8_lossy(out.slice(0, length))) }
 }
+
+fn Own.in_folder(folder: str) -> Own needs { Codes } { Own.at(std.path.join(folder, APP), std.path.join(folder, SERVER)) }
 
 fn Own.at(app: str, server: str) -> Own needs { Codes } { Own { app: code_at(app), server: code_at(server) } }
 
