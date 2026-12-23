@@ -40,6 +40,7 @@ pub enum Msg {
     Sidebar { what: sidebar.In }
     Tools { what: board.ToolIn }
     Next { what: board.NextIn }
+    List { what: board.ListIn }
     Panel { what: screens.captain.In }
     Nothing
     /// What the Mac is set to.
@@ -89,13 +90,15 @@ priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     s.pages = 0
     if scene is .Some(.Both) { s.join() }
     s.put_panel()
-    s.put_bars()
+    s.put_bars(mut ui.Cmds.new<board.ListIn>())
     if s.picks && scene is .Some(.Chat | .Spinner) { s.put_chat(made_up_chat(scene is .Some(.Spinner))) }
 }
 
 priv fn Scenes.board_hears(mut s: Scenes, mut cmds: ui.Cmds<Msg>) {
-    let asked = ui.Cmds.new<board.In>()
-    s.bar_outs(mut asked)
+    let (asked, lists) = (ui.Cmds.new<board.In>(), ui.Cmds.new<board.ListIn>())
+    s.bar_outs(mut asked, mut lists)
+    s.list_outs(mut asked)
+    lists.drain({ move effect => cmds.push((move effect).map({ move what => Msg.List { what: move what } })) })
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Board { what: move what } })) })
 }
 
@@ -182,6 +185,12 @@ impl shell.App<Win, Msg> for Scenes {
                 asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Next { what: move what } })) })
                 s.board_hears(mut cmds)
             }
+            .List { what } => {
+                let asked = ui.Cmds.new<board.ListIn>()
+                s.both.list.on(what.clone(), mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.List { what: move what } })) })
+                s.board_hears(mut cmds)
+            }
             .Panel { what } => {
                 let asked = ui.Cmds.new<screens.captain.In>()
                 s.both.panel.on(what, mut asked)
@@ -205,6 +214,7 @@ impl shell.App<Win, Msg> for Scenes {
                 s.board.less_motion = less_motion
                 s.board.bars = bars
                 s.sidebar.s.bars = bars
+                s.both.list.bars = bars
                 s.bars = bars
                 if s.chat.len() > 0 { s.chat[0].set_bars(bars) }
             }
@@ -216,7 +226,11 @@ impl shell.App<Win, Msg> for Scenes {
         }
         s.put_panel()
         // Counting 2,000 cards after each message is nothing to measure.
-        if s.picks { s.put_bars() }
+        if s.picks {
+            let lists = ui.Cmds.new<board.ListIn>()
+            s.put_bars(mut lists)
+            lists.drain({ move effect => cmds.push((move effect).map({ move what => Msg.List { what: move what } })) })
+        }
         let _ = s.heed()
         if std.mem.replace(mut s.starts, false) { cmds.after(std.time.millis(700), .Tell) }
     }
@@ -246,6 +260,7 @@ impl shell.App<Win, Msg> for Scenes {
         if s.scene is .Some(.Both) {
             s.both.bar.measured(scene)
             if s.both.next.measured(scene) { again = true }
+            if s.both.list.measured(scene) { again = true }
         }
         if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }
         s.heed() || again

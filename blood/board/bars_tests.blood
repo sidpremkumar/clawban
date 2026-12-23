@@ -121,8 +121,8 @@ test "the first card, the others and the counts are a press away" {
     assert !r.shows(list)
     r.click(r.next(["facts", "counts", "open", "press"]))
     r.click(r.next(["lead", "inbox", "inbox", "press"]))
-    let at = r.w.rect_of(r.next(["facts", "counts", "open"])) ?? ui.Rect.zero()
-    assert r.a.next.outs == [NextOut.Show { card: "a" }, .Show { card: "b" }, .Cards { of: .Open, x: at.x, y: at.y + at.h }, .Inbox]
+    assert r.shows(r.a.next.count_id(.Open)) && r.shows(r.a.next.count_id(.Working))
+    assert r.a.next.outs == [NextOut.Show { card: "a" }, .Show { card: "b" }, .Cards { of: .Open }, .Inbox]
     // The list goes with the last card in it.
     r.click(r.next(["lead", "more", "more", "press"]))
     r.a.next.waiting.truncate(1)
