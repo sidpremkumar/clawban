@@ -1,0 +1,132 @@
+namespace board
+
+/// A board 820 high with 40-point cards, so a row is 48 and the numbers below can be read.
+priv fn small(counts: [u64]) -> Board {
+    let id: u64 = 0
+    let cols: Vec<Column> = []
+    for n in counts {
+        let cards: Vec<Card> = []
+        for _i in 0..n {
+            id += 1
+            cards.push(Card { id, title: "card $id", h: 40.0 })
+        }
+        cols.push(Column.new("c${cols.len()}", move cards))
+    }
+    Board { cols: move cols, w: 1090.0, h: 520.0 + HEAD + PAD }
+}
+
+/// Plays messages and answers how many effects the last one asked for.
+priv fn play(mut b: Board, msgs: [BoardMsg]) -> u64 {
+    let n: u64 = 0
+    for m in msgs {
+        let cmds = ui.Cmds.new<BoardMsg>()
+        update_board(mut b, m, mut cmds)
+        n = cmds.len()
+    }
+    n
+}
+
+priv fn ids(b: Board, col: u64) -> Vec<u64> { [c.id for c in b.cols[col].cards] }
+
+/// The middle of a card, by its unscrolled place.
+priv fn on(col: u64, ix: u64) -> Pt { Pt { x: col_x(col) + 50.0, y: HEAD + ix.to_f32() * 48.0 + 20.0 } }
+
+priv fn press(p: Pt) -> BoardMsg { .Down { x: p.x, y: p.y } }
+priv fn go(p: Pt) -> BoardMsg { .Move { x: p.x, y: p.y } }
+
+test "a drag to another column moves the card there and lands" {
+    let b = small([3, 2, 0])
+    assert play(mut b, [press(on(0, 1)), go(on(1, 1)), .Up]) == 1
+    assert ids(b, 0) == [1, 3] && ids(b, 1) == [4, 2, 5]
+    assert b.drag == Drag.Settling { card: 2, to: Slot { col: 1, ix: 1 }, attempt: 1 }
+    let _ = play(mut b, [.Landed { attempt: 1 }])
+    assert b.drag == Drag.Idle
+    assert b.say == Option<str>.Some("Dropped. c1, 2 of 3")
+}
+
+test "a drag into an empty column, and within one" {
+    let b = small([3, 2, 0])
+    let _ = play(mut b, [press(on(0, 0)), go(on(2, 6)), .Up, .Landed { attempt: 1 }])
+    assert ids(b, 2) == [1]
+    let _ = play(mut b, [press(on(0, 0)), go(on(0, 1)), .Up])
+    assert ids(b, 0) == [3, 2]
+}
+
+test "Escape puts the card back and moves nothing" {
+    let b = small([3, 2, 0])
+    let _ = play(mut b, [press(on(0, 1)), go(on(1, 1)), .Escape])
+    assert ids(b, 0) == [1, 2, 3] && ids(b, 1) == [4, 5]
+    // The release that follows means nothing.
+    let _ = play(mut b, [.Up, .Landed { attempt: 1 }])
+    assert b.drag == Drag.Idle && ids(b, 0) == [1, 2, 3]
+}
+
+test "a small wobble is a click, not a drag" {
+    let b = small([3])
+    let p = on(0, 1)
+    let _ = play(mut b, [press(p), .Move { x: p.x + 2.0, y: p.y + 2.0 }, .Up])
+    assert b.drag == Drag.Idle && b.focus == Slot { col: 0, ix: 1 }
+}
+
+test "holding a card at the bottom edge scrolls its column and moves its slot" {
+    let b = small([100])
+    let _ = play(mut b, [press(on(0, 0)), .Move { x: 70.0, y: HEAD + 515.0 }])
+    assert b.scrolling()
+    for i in 1..61 {
+        b.now_ns = i * 16_000_000
+        let _ = play(mut b, [.Frame])
+    }
+    assert b.cols[0].scroll > 500.0
+    if b.drag is .Dragging { target: .Some(at), .. } { assert at.ix > 18 } else { assert false }
+}
+
+test "the keyboard moves a card across, says so, and drops it" {
+    let b = small([3, 2, 0])
+    let _ = play(mut b, [.Go { way: .Down }, .Lift, .Go { way: .Right }])
+    assert b.say == Option<str>.Some("c1, 2 of 3")
+    let _ = play(mut b, [.Lift])
+    assert ids(b, 0) == [1, 3] && ids(b, 1) == [4, 2, 5]
+    assert b.focus == Slot { col: 1, ix: 1 }
+}
+
+test "the keyboard keeps the gap in view" {
+    let b = small([100])
+    let _ = play(mut b, [.Lift, .Go { way: .Last }])
+    // 99 other rows of 48, the gap's 48, less the 520 in view.
+    assert b.cols[0].scroll == 4280.0
+}
+
+test "a right click finds the card in a scrolled column, and none beside a card" {
+    let b = small([100, 2])
+    let p = on(0, 3)
+    let _ = play(mut b, [.Wheel { x: 60.0, dy: 480.0 }, .Context { x: p.x, y: p.y }])
+    let .Some(ask) = b.menu else { assert false; return }
+    assert ask.card == 14 && ask.at == Slot { col: 0, ix: 13 }
+    b.menu = .None
+    let _ = play(mut b, [.Context { x: p.x, y: p.y + 24.0 }, .Context { x: col_x(1) - 4.0, y: p.y }, .Context { x: p.x, y: 5.0 }])
+    assert b.menu == Option<MenuAsk>.None
+}
+
+test "the menu's move goes to the end of the column, through the same rules" {
+    let b = small([3, 2, 0])
+    let _ = play(mut b, [.Send { card: 2, col: 1 }])
+    assert ids(b, 1) == [4, 5, 2]
+    let _ = play(mut b, [.Send { card: 1, col: 0 }])
+    assert ids(b, 0) == [3, 1]
+}
+
+test "a card's drawn place does not jump when it is lifted or lands" {
+    let b = small([5, 3])
+    let before = b.slot_xy(Slot { col: 0, ix: 3 })
+    let _ = play(mut b, [press(on(0, 1)), go(on(0, 1)), .Move { x: on(0, 1).x + 9.0, y: on(0, 1).y }])
+    // Row 3 is row 2 of what is left, and the gap at 1 pushes it down by the held card's 48.
+    let held = b.slot_xy(Slot { col: 0, ix: 2 })
+    assert held.y + 48.0 == before.y
+}
+
+test "made-up cards are the same each time and count 2,000" {
+    let widths: Vec<f32> = [40.0 for _ in 0..24]
+    let cols = made_up_board(true, widths, 4.0)
+    assert cols[0].cards.len() == 2000 && cols[0].tops.len() == 2001
+    assert cols[0].cards[7].title == made_up_card(8, widths, 4.0).title
+}
