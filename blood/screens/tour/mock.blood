@@ -1,0 +1,160 @@
+/// A drawing of the real window for the tour's pictures: boards in the sidebar, the Captain button at the top right, and the
+/// captain's panel sliding in over the board's right edge. It is drawn anew for each moment, and grows with the zoom.
+namespace screens.tour
+
+/// Where something is, in points of the picture at 100 percent.
+@derive(Copy) struct Place { x: f32, y: f32, w: f32, h: f32 }
+
+/// The picture, and the window in it.
+const STAGE: ui.Size = ui.Size { w: 600.0, h: 284.0 }
+const WINDOW: Place = Place { x: 20.0, y: 38.0, w: 560.0, h: 236.0 }
+priv const TOP: f32 = 26.0
+priv const SIDE: f32 = 142.0
+const PANEL: f32 = 208.0
+const PANEL_X: f32 = WINDOW.w - PANEL
+priv const CARD: ui.Size = ui.Size { w: 88.0, h: 40.0 }
+priv const TABS: [str; 4] = ["Chat", "Minion", "Inbox", "Canvas"]
+priv const BOARDS: [str; 3] = ["Website redesign", "Mobile app", "Chores"]
+
+/// What a ring can be around, in the window.
+const BOARD_ROW: Place = Place { x: 6.0, y: TOP + 30.0, w: SIDE - 12.0, h: 24.0 }
+const CAPTAIN: Place = Place { x: WINDOW.w - 100.0, y: 3.0, w: 92.0, h: 20.0 }
+const TALK: Place = Place { x: PANEL_X + 6.0, y: TOP + 36.0, w: PANEL - 12.0, h: 150.0 }
+const CHIP: Place = Place { x: PANEL_X + 52.0, y: TOP + 36.0, w: 96.0, h: 22.0 }
+fn tab(ix: u64) -> Place {
+    let w = (PANEL - 16.0) / TABS.len().to_f32()
+    Place { x: PANEL_X + 8.0 + ix.to_f32() * w, y: TOP + 8.0, w, h: 22.0 }
+}
+
+/// From 0 at `from` to 1 at `to`, easing in and out.
+fn ramp(at: f32, from: f32, to: f32) -> f32 {
+    let x = std.num.clamp((at - from) / (to - from), 0.0, 1.0)
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Draws `body` at a place of the box around it, which is a stack.
+@inline
+fn put(mut v: ui.View<In>, key: str, p: Place, t: kit.Theme, look: ui.Style, body: |mut ui.View<In>| -> ()) {
+    let (x, y) = (t.scaled(p.x), t.scaled(p.y))
+    v.col(key, ui.Box { w: kit.pt(x + t.scaled(p.w)), h: kit.pt(y + t.scaled(p.h)), pad: ui.Insets { left: x, top: y }, style: v.style(ui.Style { opacity: look.opacity }) }) { mut v =>
+        v.stack("at", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: 1.0, ..look }) }) { mut v => body(mut v) }
+    }
+}
+
+fn filled(ink: ui.Color, radius: f32 = 0.0) -> ui.Style { ui.Style { bg: .Some(ink), radius } }
+
+/// One line of words in the middle of what it is in, from its left or in its middle.
+fn line(mut v: ui.View<In>, key: str, words: str, style: ui.StyleId, middle: bool = false, left: f32 = 0.0) {
+    v.row(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: if middle { .Center } else { .Start }, pad: ui.Insets { left } }) { mut v => v.text("words", words, style) }
+}
+
+struct MockCard { column: u64, row: u64, words: str, tint: kit.Tone, works: bool = false, shown: f32 = 1.0 }
+
+/// The words on a card and the strip of colour at its left.
+fn card_face(mut v: ui.View<In>, words: str, tint: kit.Tone, t: kit.Theme) {
+    put(mut v, "strip", Place { x: 3.0, y: 9.0, w: 3.0, h: 22.0 }, t, filled(t.color(tint), 1.5)) { _ => }
+    line(mut v, "line", words, t.words(mut v, .Meta, .Text), false, t.scaled(12.0))
+}
+
+fn draw_card(mut v: ui.View<In>, key: str, p: Place, words: str, tint: kit.Tone, shown: f32, t: kit.Theme, more: |mut ui.View<In>| -> ()) {
+    let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, opacity: shown }
+    put(mut v, key, p, t, look) { mut v =>
+        card_face(mut v, words, tint, t)
+        more(mut v)
+    }
+}
+
+/// `panel` is how far the captain's panel is open, from 0 to 1, and `step` at the moment `at` says what is in it. `call` belongs to the ring.
+struct Mock { step: Step, at: f32, panel: f32 = 0.0, tab: u64 = 0, chips: Vec<(str, str)> = [], chip: u64 = 0, cards: Vec<MockCard> = [], ring: Place = BOARD_ROW, call: str = "" }
+
+fn draw_mock(mut v: ui.View<In>, m: Mock, t: kit.Theme) {
+    let edge = kit.RADIUS_LG
+    let look = ui.Style { bg: .Some(t.color(.Canvas)), radius: edge, clip_children: true }
+    put(mut v, "window", WINDOW, t, look) { mut v =>
+        draw_side(mut v, t)
+        for i in 0..3 { put(mut v, "column-$i", Place { x: left(i), y: TOP + 6.0, w: CARD.w, h: 16.0 }, t, ui.Style {}) { mut v => line(mut v, "name", COLUMNS[i], t.words(mut v, .Micro, .TextFaint)) } }
+        for one in m.cards {
+            // It pops up a little from below.
+            let place = Place { x: left(one.column), y: TOP + 28.0 + one.row.to_f32() * 46.0 + 6.0 * (1.0 - one.shown), w: CARD.w, h: CARD.h }
+            draw_card(mut v, "card-${one.words}", place, one.words, one.tint, one.shown, t) { mut v =>
+                if one.works { put(mut v, "claw", Place { x: CARD.w - 20.0, y: 13.0, w: 14.0, h: 14.0 }, t, ui.Style {}) { mut v => kit.moving(mut v, "is", .Claw, .Accent, .Fill, .Fill) } }
+            }
+        }
+        draw_top(mut v, m.panel > 0.5, t)
+        if m.panel > 0.0 {
+            put(mut v, "panel", Place { x: PANEL_X + (1.0 - m.panel) * PANEL, y: TOP, w: PANEL, h: WINDOW.h - TOP }, t, filled(t.color(.Column))) { mut v =>
+                draw_tabs(mut v, m, t)
+                v.col("body", ui.Box { w: .Fill, gap: t.scaled(7.0), pad: ui.Insets { left: t.scaled(10.0), right: t.scaled(10.0), top: t.scaled(68.0) } }) { mut v => draw_said(mut v, m.step, m.at, t) }
+            }
+        }
+        if m.call != "" {
+            let r = m.ring
+            let pulse = 0.55 + 0.45 * std.f32.sin(m.at * 4.0 * TURN)
+            put(mut v, "ring", Place { x: r.x - 4.0, y: std.num.max(r.y - 4.0, 0.0), w: r.w + 8.0, h: r.h + 8.0 }, t, ui.Style { border_w: 2.0, border: .Some(t.color(.Accent)), radius: 7.0, opacity: pulse }) { _ => }
+        }
+    }
+    put(mut v, "edge", WINDOW, t, ui.Style { border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius: edge }) { _ => }
+    if m.call != "" { draw_call(mut v, m, t) }
+}
+
+const TURN: f32 = 6.2831855
+priv const COLUMNS: [str; 3] = ["To do", "Doing", "Done"]
+priv fn left(column: u64) -> f32 { SIDE + 12.0 + column.to_f32() * 96.0 }
+
+/// The words over the window, joined to the ring by a line.
+priv fn draw_call(mut v: ui.View<In>, m: Mock, t: kit.Theme) {
+    let middle = WINDOW.x + m.ring.x + m.ring.w / 2.0
+    let wide = v.measure_text(m.call, t.font_in(.Meta, ui.FACE_SEMIBOLD)) / t.scaled(1.0) + 20.0
+    let from = std.num.clamp(middle - wide / 2.0, 8.0, STAGE.w - wide - 8.0)
+    put(mut v, "joins", Place { x: middle - 1.0, y: 28.0, w: 2.0, h: std.num.max(WINDOW.y + m.ring.y - 32.0, 0.0) }, t, filled(t.color(.Accent))) { _ => }
+    put(mut v, "call", Place { x: from, y: 6.0, w: wide, h: 24.0 }, t, filled(t.color(.Accent), 12.0)) { mut v => line(mut v, "line", m.call, t.strong(mut v, .Meta, .AccentForeground), true) }
+}
+
+priv fn draw_side(mut v: ui.View<In>, t: kit.Theme) {
+    put(mut v, "side", Place { x: 0.0, y: 0.0, w: SIDE, h: WINDOW.h }, t, filled(t.color(.Sidebar))) { mut v =>
+        put(mut v, "heading", Place { x: 12.0, y: TOP + 8.0, w: SIDE, h: 16.0 }, t, ui.Style {}) { mut v => line(mut v, "words", "BOARDS", t.words(mut v, .Micro, .SidebarMuted)) }
+        for i in 0..BOARDS.len() {
+            let look = if i == 0 { filled(t.color(.SidebarRowSelected), 6.0) } else { ui.Style {} }
+            put(mut v, "board-$i", Place { y: BOARD_ROW.y + i.to_f32() * 27.0, ..BOARD_ROW }, t, look) { mut v =>
+                v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                    kit.symbol(mut v, "icon", "rectangle.on.rectangle", t.icon(.Micro), t.color(.Indigo))
+                    v.text("name", BOARDS[i], if i == 0 { t.strong(mut v, .Meta, .SidebarText) } else { t.words(mut v, .Meta, .SidebarMuted) })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_top(mut v: ui.View<In>, open: bool, t: kit.Theme) {
+    put(mut v, "top", Place { x: SIDE, y: 0.0, w: WINDOW.w - SIDE, h: TOP }, t, filled(t.color(.Toolbar))) { mut v => line(mut v, "name", BOARDS[0], t.strong(mut v, .Meta, .Text), false, t.scaled(10.0)) }
+    let lights: [kit.Tone; 3] = [.Red, .Amber, .Green]
+    for i in 0..3 { put(mut v, "light-$i", Place { x: 10.0 + i.to_f32() * 12.0, y: 9.0, w: 7.0, h: 7.0 }, t, filled(t.laid(t.shade(lights[i]), 0.7), 3.5)) { _ => } }
+    let ink: kit.Tone = if open { .Accent } else { .TextDim }
+    put(mut v, "captain", CAPTAIN, t, filled(if open { t.laid(t.shade(.Accent), 0.16) } else { t.color(.Card) }, 6.0)) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 4.0 }) { mut v =>
+            kit.symbol(mut v, "icon", "sailboat.fill", t.icon(.Meta), t.color(ink))
+            v.text("words", "Captain", t.words(mut v, .Meta, ink))
+        }
+    }
+}
+
+/// The panel's tabs, and under those of the chat a chip for the board and each mission.
+priv fn draw_tabs(mut v: ui.View<In>, m: Mock, t: kit.Theme) {
+    let chosen = filled(t.color(.CardHover), 5.0)
+    for i in 0..TABS.len() {
+        let at = tab(i)
+        put(mut v, "tab-$i", Place { x: at.x - PANEL_X, y: at.y - TOP, ..at }, t, if i == m.tab { chosen } else { ui.Style {} }) { mut v =>
+            line(mut v, "name", TABS[i], if i == m.tab { t.strong(mut v, .Micro, .Text) } else { t.words(mut v, .Micro, .TextDim) }, true)
+        }
+    }
+    if m.tab != 0 { return }
+    v.row("chips", ui.Box { w: .Hug, gap: 4.0, pad: ui.Insets { left: t.scaled(8.0), top: t.scaled(38.0) } }) { mut v =>
+        for i in 0..m.chips.len() {
+            let (name, count) = m.chips[i]
+            v.row("chip-$i", ui.Box { w: .Hug, h: kit.pt(t.scaled(22.0)), align: .Center, gap: 3.0, style: v.style(ui.Style { pad: ui.Insets.xy(7.0, 0.0), ..(if i == m.chip { chosen } else { ui.Style {} }) }) }) { mut v =>
+                v.text("name", name, if i == m.chip { t.strong(mut v, .Micro, .Text) } else { t.words(mut v, .Micro, .TextDim) })
+                if count != "" { v.text("count", count, t.strong(mut v, .Micro, .Green)) }
+            }
+        }
+    }
+}

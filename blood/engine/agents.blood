@@ -12,7 +12,8 @@ fn Owner.begin_card(mut o: Owner, card: base.Id<base.of.Card>) -> bool {
     true
 }
 
-fn Owner.end_card(mut o: Owner, card: base.Id<base.of.Card>) {
+fn Owner.end_card(mut o: Owner, card: base.Id<base.of.Card>) needs { Rules, Saves } {
+    o.start_over(.Card(card), o.seen.at)
     o.seen.starting.retain({ one => one != card })
     o.tell_card(card)
 }
