@@ -9,6 +9,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
+use clawban_domain::time::Timestamp;
+use clawban_engine::query::View;
+
 /// How many values were made so far, in all.
 static MADE: AtomicU64 = AtomicU64::new(0);
 
@@ -45,6 +48,23 @@ impl<T> Clone for Same<T> {
 impl<T> PartialEq for Same<T> {
     fn eq(&self, other: &Self) -> bool {
         Weak::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Stands in a key for the boards and cards as they were, in the minute they were looked at. For what also depends on the
+/// time: whose turn it is and whether a finish is still new. The board goes by the minute too.
+#[derive(Clone, PartialEq)]
+pub struct AsOf {
+    view: Same<View>,
+    minute: i64,
+}
+
+impl AsOf {
+    pub fn of(view: &Arc<View>, now: Timestamp) -> Self {
+        Self {
+            view: Same::of(view),
+            minute: now.unix_millis() / 60_000,
+        }
     }
 }
 

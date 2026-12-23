@@ -71,7 +71,7 @@ impl fmt::Debug for Tokens {
     }
 }
 
-/// The saved form, which the Swift app reads and writes too.
+/// The saved form, which the Swift app wrote too.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedTokens {
@@ -102,7 +102,7 @@ impl Tokens {
         let saved = SavedTokens {
             access_token: self.access.expose().clone(),
             refresh_token: self.refresh.as_ref().map(|r| r.expose().clone()),
-            // The Swift app can't read fractions of a second.
+            // In whole seconds, as the Swift app wrote it.
             expires_at: self.expires_at.map(whole_seconds),
             client_id: self.client_id.clone(),
         };

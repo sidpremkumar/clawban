@@ -113,8 +113,8 @@ folder, on port 47821, live. On its first start there it backs the Swift app's d
 (`clawban-store/src/takeover`), and never changes `store.json` or the preferences. Test it with `Place::release` on a
 temporary home, and never start a bundle with that id: it would take over the user's own Clawban.
 
-What both apps read keeps the Swift app's form, so the user can go back: `tokens/registry.json`, `secrets.json`, `mcp.json`
-and the hook's files in `rex-state/`.
+What the Swift app left and this app goes on with keeps its form, because agents and hooks from before the update still use
+it: `tokens/registry.json`, `secrets.json`, `mcp.json` and the hook's files in `rex-state/`.
 
 Logs go in the data folder too, under `logs/`: `~/Library/Logs/Clawban` is the shipped app's.
 
