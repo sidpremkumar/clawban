@@ -25,10 +25,10 @@ def rule(figures, points):
 
 
 def rounds(rows, key):
-    """One figure a round: the median, for a scene that ran more than once in it."""
+    """One figure a round of each call of measure.sh: the median, for a scene that ran more than once in it."""
     by = defaultdict(list)
     for r in rows:
-        by[r["round"]].append(float(r[key]))
+        by[r["call"], r["round"]].append(float(r[key]))
     return [statistics.median(v) for v in by.values()]
 
 
@@ -36,6 +36,7 @@ def main(path):
     kept, spoiled = defaultdict(list), 0
     for r in csv.DictReader(open(path), delimiter="\t"):
         if r["spoiled"] == "-":
+            r["fps"] = float(r["frames"]) / max(float(r["seconds"]), 1)
             kept[r["app"], r["source"], r["focus"]].append(r)
         else:
             spoiled += 1
@@ -43,31 +44,33 @@ def main(path):
     for (app, source, focus), rows in sorted(kept.items()):
         print(f"\n**{NAMES[app]}**, {source}. The focus was {'' if focus == '1' else 'not '}taken, in any scene. "
               f"Processes counted: {', '.join(sorted({p for r in rows for p in r['processes'].split('+')}))}.\n")
-        scenes = {s: [r for r in rows if r["scene"] == s] for s in ORDER if any(r["scene"] == s for r in rows)}
-        named = {s: SCENES[s] + (f", {rs[0]['seconds']} s" if s != "start" else "") for s, rs in scenes.items()}
+        # The same scene measured for another time is a row of its own.
+        kinds = sorted({(r["scene"], int(r["seconds"])) for r in rows}, key=lambda k: (ORDER.index(k[0]), k[1]))
+        scenes = {k: [r for r in rows if (r["scene"], int(r["seconds"])) == k] for k in kinds}
+        named = {k: SCENES[k[0]] + (f", {k[1]} s" if k[1] else "") for k in kinds}
         print("Every round:\n")
-        table("Scene", "Average CPU", "Peak CPU", "Memory", "Peak memory", "Frames", "Time", "Rest of the Mac")
-        table(*["---"] * 8)
+        table("Scene", "Average CPU", "Peak CPU", "Window server", "Memory", "Peak memory", "Frames", "Time", "Rest of the Mac")
+        table(*["---"] * 9)
         for s, rs in scenes.items():
-            each = lambda key, digits, by=1: ", ".join(f"{v / by:.{digits}f}" for v in rounds(rs, key))
-            table(named[s], *(["n/a"] * 5 + [each("start", 0), "n/a"] if s == "start" else
-                              [each("cpu", 2), each("cpu_peak", 2), each("memory", 1), each("memory_peak", 1),
-                               each("frames", 1, float(rs[0]["seconds"])), "n/a", each("others", 0)]))
+            each = lambda key, digits: ", ".join(f"{v:.{digits}f}" for v in rounds(rs, key))
+            table(named[s], *(["n/a"] * 6 + [each("start", 0), "n/a"] if s[0] == "start" else
+                              [each("cpu", 2), each("cpu_peak", 2), each("window_server", 1), each("memory", 1),
+                               each("memory_peak", 1), each("fps", 1), "n/a", each("others", 0)]))
         print("\nThe middle round, and the noise:\n")
-        table("Scene", "Average CPU", "Noise", "Peak CPU", "Noise", "Memory", "Noise", "Frames", "Time", "Noise")
-        table(*["---"] * 10)
+        table("Scene", "Average CPU", "Noise", "Peak CPU", "Noise", "Window server", "Memory", "Noise", "Frames", "Time", "Noise")
+        table(*["---"] * 11)
         limits = []
         for s, rs in scenes.items():
-            if s == "start":
+            if s[0] == "start":
                 middle, noise, worse, _ = rule(rounds(rs, "start"), 0)
-                table(named[s], *["n/a"] * 7, f"{middle:.0f}", f"{noise:.0f}")
+                table(named[s], *["n/a"] * 8, f"{middle:.0f}", f"{noise:.0f}")
                 limits.append((named[s], "n/a", "n/a", "n/a", f"{worse:.0f}", "not asked"))
                 continue
             cpu, peak, memory = rule(rounds(rs, "cpu"), 0.5), rule(rounds(rs, "cpu_peak"), 0.5), rule(rounds(rs, "memory"), 0)
-            table(named[s], *(f"{v:.2f}" for v in cpu[:2] + peak[:2]), *(f"{v:.1f}" for v in memory[:2]),
-                  f"{statistics.median(rounds(rs, 'frames')) / float(rs[0]['seconds']):.1f}", "n/a", "n/a")
-            better = f"{memory[3]:.1f}" if s in AT_REST else "not asked"
-            if s == "spinner" and app == "whole":
+            table(named[s], *(f"{v:.2f}" for v in cpu[:2] + peak[:2]), f"{statistics.median(rounds(rs, 'window_server')):.1f}",
+                  *(f"{v:.1f}" for v in memory[:2]), f"{statistics.median(rounds(rs, 'fps')):.1f}", "n/a", "n/a")
+            better = f"{memory[3]:.1f}" if s[0] in AT_REST else "not asked"
+            if s[0] == "spinner" and app == "whole":
                 better = "not counted as a gain: no native layer"
             limits.append((named[s], f"{cpu[2]:.2f}", f"{peak[2]:.2f}", f"{memory[2]:.1f}", "n/a", better))
         print("\nThe limits. No worse: at most the middle and the noise. Better: lower by more than twice the noise and at least 10%:\n")

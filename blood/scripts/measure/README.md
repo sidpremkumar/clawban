@@ -18,14 +18,17 @@ The limits are the same for every run and app. Fixed on 2026-12-22, before the f
 - the window is covered, or the focus changes.
 
 Such a run is left out of the table, stays in `results.tsv` with the reason, and is repeated at the end, once. The table gives the
-rest of the Mac's load for each round that counts. Nothing starts while a build, the Rust check, another measurement or any process
+rest of the Mac's load for each round that counts. That load, and so the 200%, includes the window server's work for the measured
+app itself: a scene that is always disturbed by "a busy Mac" while the Mac is quiet says something about the app. Nothing starts while a build, the Rust check, another measurement or any process
 over 100% of a core runs (20% for `replayd` and `shot`), nor the whole app while the update lab runs or 47822 is taken.
 
 ## What the figures leave out
 - **Scenes run without the focus**, on both sides: the window never becomes key and knows nothing of the real pointer. An app in use may
   blink a caret or draw other colours. `--takes-focus` measures it that way.
 - **Frames** are the drawables an app takes from its Metal layer, counted by the same code in both. What Core Animation moves by itself
-  is drawn by the window server and is in no figure, CPU included. So a native spinner costs more than its row says.
+  is drawn by the window server and is in no count. So read an app's CPU beside the next one.
+- **The window server's CPU** has a column of its own, because work can move there from the app. It is information and no limit: the other
+  windows on the screen are in it too, whichever app is measured.
 - **The whole app's chat isn't 2,000 messages in memory.** 0.1.514 reads the last 300 and builds 30, then more. The two-screen app has all.
 - **The whole app's spinner scene has two spinners**, over the chat and in it, both drawn by Rune. Its other scenes have none.
 - **The whole app isn't live:** its home and data folder are temporary, so it has no T3 or Linear. `probe.m` makes it 1400 x 900.

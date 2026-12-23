@@ -2,7 +2,8 @@
 //   usage check                                           what is compiling or measuring now, one a line; how long the user is idle
 //   usage run|try SHARED SAMPLES LOG SETTLE SECONDS ACTION SHOT -- BINARY ARGS..
 // Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
-// frames, the processes, what everything else on the Mac used (% of one core), and why the run is spoiled ("-" when it isn't). SAMPLES gets one line a second.
+// frames, the processes, what the window server used and what everything but the app used (% of one core), and why the run is
+// spoiled ("-" when it isn't). SAMPLES gets one line a second.
 // ACTION: none | hide | roll:X,Y (the wheel, 40 points 120 times a second, two seconds down and two up) | drag:X,Y,TOX (takes
 // the card at X,Y and sweeps it up and down the column at TOX, 120 moves a second). X and Y count from the window's top left.
 // The events go to the app's own window, never through the real pointer. From blood/spikes/board/scripts/usage.swift.
@@ -51,6 +52,19 @@ func wholeMac() -> Double {
 }
 func everyone() -> [pid_t: Double] {
     Dictionary(uniqueKeysWithValues: Set(allPids()).compactMap { pid in use(pid).map { (pid, $0.cpu) } })
+}
+/// The window server's CPU seconds and when they were read. It is another user's process, so only ps may ask.
+func windowServer() -> (cpu: Double, at: Double) {
+    let ps = Process(), pipe = Pipe()
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-Axo", "time=,comm="]
+    ps.standardOutput = pipe
+    guard (try? ps.run()) != nil else { fail("ps doesn't run") }
+    let said = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    ps.waitUntilExit()
+    guard let line = said.split(separator: "\n").first(where: { $0.hasSuffix("/WindowServer") }),
+          let time = line.split(separator: " ").first else { fail("ps names no window server") }
+    return (time.split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) }, now())
 }
 if a.count > 1, a[1] == "check" {
     busy().sorted().forEach { print($0) }
@@ -159,7 +173,7 @@ for _ in 0..<Int(settle - 1) { spoiled.formUnion(busy().map { "\($0) ran" }); pa
 
 var names = Set<String>(), first: [pid_t: Double] = [:], last: [pid_t: Double] = [:]
 var samples: [(at: Double, cpu: Double, memory: Double, frames: UInt64)] = []
-let cpuBefore = everyone(), before = shared.pointee, macBefore = wholeMac(), from = now()
+let serverBefore = windowServer(), cpuBefore = everyone(), before = shared.pointee, macBefore = wholeMac(), from = now()
 for i in 0...seconds {
     pause(from + Double(i) - now())
     guard use(pid) != nil else { fail("the app ended early; see \(a[4])") }
@@ -177,6 +191,8 @@ for i in 0...seconds {
 }
 let after = shared.pointee
 let others = max(0, (wholeMac() - macBefore - samples.last!.cpu) / max(now() - from, 0.001) * 100)
+let serverAfter = windowServer()
+let server = (serverAfter.cpu - serverBefore.cpu) / (serverAfter.at - serverBefore.at) * 100
 if seconds > 0 && others > 200 { spoiled.insert("a busy Mac") }
 if seconds > 0 {
     for (each, cpu) in everyone() where last[each] == nil && each != getpid() {
@@ -200,4 +216,4 @@ try steps.map { String(format: "%.3f\t%.1f\t%d", $0.0, $0.1, $0.2) }.joined(sepa
 let s = samples.first!, e = samples.last!, memory = samples.map(\.memory), span = max(e.at - s.at, 0.001)
 print(String(format: "%.0f\t%.3f\t%.3f\t%.1f\t%.1f\t%d", took, (e.cpu - s.cpu) / span * 100, steps.map(\.0).max() ?? 0,
              memory.reduce(0, +) / Double(memory.count), memory.max()!, e.frames - s.frames),
-      names.sorted().joined(separator: "+"), String(format: "%.0f", others), spoiled.isEmpty ? "-" : spoiled.sorted().joined(separator: ", "), separator: "\t")
+      names.sorted().joined(separator: "+"), String(format: "%.2f\t%.0f", server, others), spoiled.isEmpty ? "-" : spoiled.sorted().joined(separator: ", "), separator: "\t")

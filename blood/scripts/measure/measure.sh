@@ -128,12 +128,16 @@ one() {
     if in_its_way; then echo "$1 round $2 not started: 47822 is taken, or the update lab runs" >&2; return 1; fi
     line="$(env "${with[@]}" MEASURE_SHARED="$own/shared" MEASURE_PROBE="$out/bin/probe.dylib" "$usage" "$([ -n "$trying" ] && echo try || echo run)" "$own/shared" \
         "$out/samples/$name.tsv" "$out/samples/$name.log" "$wait" "$seconds" "$action" "$picture" -- "${command[@]}")" || { echo "$1 round $2 failed; see $out/samples/$name.log" >&2; return 1; }
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F' '%T)" "$kind" "$source" "$1" "$2" "$seconds" "${focus:-0}" "$line" >> "$results"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F' '%T)" "$kind" "$source" "$1" "$call" "$2" "$seconds" "${focus:-0}" "$line" >> "$results"
     printf '%-12s round %s  %s\n' "$1" "$2" "$line" | expand -t 10
     [ "${line##*$'\t'}" = - ]
 }
 
-[ -f "$results" ] || printf 'when\tapp\tsource\tscene\tround\tseconds\tfocus\tstart\tcpu\tcpu_peak\tmemory\tmemory_peak\tframes\tprocesses\tothers\tspoiled\n' > "$results"
+heads="$(printf 'when\tapp\tsource\tscene\tcall\tround\tseconds\tfocus\tstart\tcpu\tcpu_peak\tmemory\tmemory_peak\tframes\tprocesses\twindow_server\tothers\tspoiled')"
+[ -s "$results" ] || echo "$heads" > "$results"
+[ "$(head -1 "$results")" = "$heads" ] || die "$results is from another version of this script; give another --out"
+# Runs added later are rounds of their own.
+call=$(($(cut -f5 "$results" | sed 1d | sort -n | tail -1) + 1))
 echo "$(key CFBundleName) ($source); $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(date +%F)" | tee -a "$out/runs.txt"
 echo "$rounds rounds of ${list[*]}: about $(((total * rounds + 59) / 60)) minutes"
 for ((round = 1; round <= rounds; round++)); do
