@@ -239,6 +239,64 @@ fn programs_are_told_apart() {
 }
 
 #[test]
+fn a_program_in_front_counts_and_not_what_the_pane_was_opened_with() {
+    let child = r#""child":{"name":"2.1.0","path":"/u/.local/share/claude/versions/2.1.0"}"#;
+    for (front, is_claude) in [
+        ("", true),
+        (r#""foreground":null,"#, true),
+        (r#""foreground":{"name":"claude"},"#, true),
+        (r#""foreground":{"name":"zsh","argv0":"-zsh"},"#, false),
+        (
+            r#""foreground":{"name":"vim","path":"/usr/bin/vim"},"#,
+            false,
+        ),
+        (r#""foreground":{"pid":7},"#, false),
+    ] {
+        let program = parse::program(format!("{{{front}{child}}}").as_bytes()).unwrap();
+        assert_eq!(program.is(RexCli::Claude), is_claude, "{front}");
+    }
+}
+
+#[test]
+fn a_session_is_only_known_when_all_of_it_can_be_read() {
+    let inspect = |rest: &str| {
+        let answer = format!(r#"{{"session_id":"{SESSION}"{rest}}}"#);
+        let (client, _, _) = client(move |_| Output::ok(answer.clone()));
+        let whole = client.inspect(&ids().0);
+        let readable = client.inspect_readable(&ids().0).unwrap();
+        if let Ok(whole) = &whole {
+            assert_eq!(*whole, readable);
+        }
+        (whole.is_ok(), readable.window_of(&ids().1).is_some())
+    };
+    let window = |rest: &str| format!(r#","windows":[{{"window_id":"{WINDOW}"{rest}}}]"#);
+    let pane = format!(r#"{{"block_id":"{BLOCK}"}}"#);
+    for (rest, expected) in [
+        (r#","windows":[]"#.to_owned(), (true, false)),
+        (window(&format!(r#","blocks":[{pane}]"#)), (true, true)),
+        (
+            window(&format!(r#","layers":[{{"blocks":[{pane}]}}]"#)),
+            (true, true),
+        ),
+        (window(&format!(r#","blocks":[{pane},7]"#)), (false, true)),
+        (String::new(), (false, false)),
+        (r#","windows":null"#.to_owned(), (false, false)),
+        (r#","windows":{}"#.to_owned(), (false, false)),
+        (r#","windows":["x"]"#.to_owned(), (false, false)),
+        (
+            r#","windows":[{"window_id":7,"blocks":[]}]"#.to_owned(),
+            (false, false),
+        ),
+        (window(""), (false, false)),
+        (window(r#","blocks":[{"block_id":7}]"#), (false, false)),
+        (window(r#","layers":[{}]"#), (false, false)),
+        (window(r#","layers":7,"blocks":[]"#), (false, false)),
+    ] {
+        assert_eq!(inspect(&rest), expected, "{rest}");
+    }
+}
+
+#[test]
 fn labels_cannot_be_options() {
     assert!(is_safe_label("ENG-42 fix login"));
     for bad in ["", "--keep-open", "bad\0label", "bad\u{9B}label"] {
