@@ -42,7 +42,7 @@ pub fn Told.compare(mut told: Told, old: data.Agent, now: data.Agent) -> Vec<dat
     // One that asked may have been answered and have ended since.
     let was_live: bool = old.status.is_active() || old.status == .Waiting
     if now.status == .Failed {
-        if old.status != .Failed { found.push(("", .Failed)) }
+        if failed_anew(old, now) { found.push(("", .Failed)) }
     } else if ended_badly(now.status) {
         if !ended_badly(old.status) { found.push(("stopped $words", .Stopped)) }
     } else if was_live && now.status is .Completed | .Idle && !now.needs_input() { found.push(("finished $when $words", .Finished)) }
@@ -56,6 +56,12 @@ pub fn Told.compare(mut told: Told, old: data.Agent, now: data.Agent) -> Vec<dat
 }
 
 fn was_answered(old: data.Agent, now: data.Agent) -> bool { old.needs_input() && !now.needs_input() && !(now.status is .Failed | .Missing) }
+
+/// Also when it failed, ran and failed again between two looks. One that has failed without a reason is an old record.
+priv fn failed_anew(old: data.Agent, now: data.Agent) -> bool {
+    if old.status == .Failed && old.failure.is_none() { return false }
+    old.failure.is_none() || now.failed_at != old.failed_at
+}
 
 priv fn ended_badly(status: data.AgentStatus) -> bool { status is .Failed | .Interrupted | .Cancelled | .RolledBack | .Missing }
 

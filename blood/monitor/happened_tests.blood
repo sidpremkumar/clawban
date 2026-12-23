@@ -14,6 +14,8 @@ priv fn name(what: data.Happening) -> str {
 
 priv fn names(all: Vec<data.Happening>) -> str { std.text.join([name(what) for what in all], ", ") }
 
+priv fn fails_at(second: i64) -> data.Agent { data.Agent { failed_at: .Some(at(second)), failure: .Some("Out of seeds."), ..an_agent("t-1", .Failed) } }
+
 test "what happens to an agent is told once, a finish at the end of its run and its pull request after the watch" {
     let runs: data.Agent = an_agent("t-1", .Running)
     let asks: data.Agent = data.Agent { last_message: .Some("Which bed?"), pending_request_count: 1, status: .Waiting, ..runs.clone() }
@@ -29,6 +31,7 @@ test "what happens to an agent is told once, a finish at the end of its run and 
         ("a merge", [(with_pull(runs, 7, .Open), "opened u/7"), (with_pull(runs, 7, .Merged), "merged u/7"), (with_pull(runs, 7, .Open), ""), (with_pull(runs, 7, .Merged), "")])
         ("it was stopped", [(data.Agent { status: .Interrupted, ..runs.clone() }, "stopped"), (data.Agent { status: .Cancelled, ..runs.clone() }, "")])
         ("each failure", [(an_agent("t-1", .Failed), "failed"), (an_agent("t-1", .Failed), ""), (runs.clone(), ""), (an_agent("t-1", .Failed), "failed")])
+        ("one failure after another between two looks", [(fails_at(1), "failed"), (fails_at(1), ""), (fails_at(2), "failed"), (fails_at(2), "")])
         ("a question that ends in a failure wasn't answered", [(asks.clone(), "asks"), (an_agent("t-1", .Failed), "failed")])
         ("Rex asks the same words again", [(pane.clone(), "asks"), (in_rex(runs), "answered ?"), (data.Agent { updated_at: .Some(at(9)), ..pane.clone() }, "asks")])
     ]

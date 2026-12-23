@@ -6,14 +6,22 @@ test "what a look at an agent says happened is news once, and only when the card
     let asks: data.Agent = data.Agent { pending_request_count: 1, ..in_t3(.Waiting, [.Open]) }
     let (failed, gone): (data.Agent, data.Agent) = (in_t3(.Failed, []), in_t3(.Interrupted, []))
     let merged: data.Happening = .PullMerged { pull: "$URL/7" }
+    let (first, untimed): (data.Agent, data.Agent) = (data.Agent { failed_at: .Some(at_minute(1)), failure: .Some("Out of seeds."), ..failed.clone() }, data.Agent { failure: .Some("No."), ..failed.clone() })
+    let again: data.Agent = data.Agent { failed_at: .Some(at_minute(2)), ..first.clone() }
+    let missing: data.Agent = in_t3(.Missing, [])
     for (old, new, what) in [
-        (runs.clone(), asks.clone(), data.Happening.Asks), (asks, runs.clone(), .Answered { text: .None }), (runs.clone(), done.clone(), .Finished)
-        (runs.clone(), done, merged), (runs.clone(), failed, .Failed), (runs, gone, .Stopped)
+        (runs.clone(), asks.clone(), data.Happening.Asks), (asks.clone(), runs.clone(), .Answered { text: .None }), (runs.clone(), done.clone(), .Finished)
+        (runs.clone(), done, merged), (runs.clone(), failed.clone(), .Failed), (runs.clone(), gone, .Stopped)
+        (runs.clone(), untimed, .Failed), (runs.clone(), first.clone(), .Failed), (first.clone(), again.clone(), .Failed)
     ] {
         let said: Vec<data.Happening> = [what.clone()]
         assert still_new(old, new, said) == said
         // The same look again, and one that the card didn't believe.
         assert still_new(new, new, said).is_empty() && still_new(old, old, said).is_empty()
+    }
+    // An old record has no reason. Nobody answers one that ended, and a bad end is no finish.
+    for (old, new, what) in [(failed, again, data.Happening.Failed), (asks.clone(), missing, .Answered { text: .None }), (asks, first.clone(), .Answered { text: .None }), (runs, first, .Finished)] {
+        assert still_new(old, new, [what.clone()]).is_empty()
     }
 }
 
