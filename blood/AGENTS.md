@@ -35,6 +35,10 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
 | `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
 | `scenes` | `board`, `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
+| `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
+| `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
+| `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes |
+| `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
@@ -66,7 +70,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows |
 | `t.scaled(32.0)` | A height that has to grow with the text |
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
-| `kit.Look`, `kit.LookMode` | Dark or Light; and what Settings holds: System, Dark, Light |
+| `base.LookMode`, `kit.Look` | What Settings holds: System, Dark, Light; and what is drawn, by `Look.of(mode, system_dark)` |
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's |
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
 | `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |

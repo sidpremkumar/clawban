@@ -1,0 +1,252 @@
+/// What may be asked of the engine. Every change to the boards is one of these, whoever wants it: a screen, an agent over
+/// MCP, or the engine's own watchers. One enum for each area, so that each area's card has its own `match`.
+namespace data
+
+/// Something a link, a notification or an answer points at.
+@derive(std.Json, Eq)
+pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inbox(base.Id<base.of.Board>), Mission(base.Id<base.of.Mission>), Canvas(base.TextId<base.of.Canvas>), Thread(base.TextId<base.of.Thread>) }
+
+/// Who asks. It is only a claim: `Call.may_come_from` says whose word counts. What each may do is `tables.Tool.who`.
+@derive(std.Json, Copy, Eq) pub enum Caller {
+    /// The user in the app.
+    User
+    /// An agent of the user's that no board knows, over MCP.
+    Agent
+    Captain { board: base.Id<base.of.Board> }
+    MissionMate { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    Minion { board: base.Id<base.of.Board> }
+    CardAgent { board: base.Id<base.of.Board>, card: base.Id<base.of.Card> }
+    /// One of the engine's own watchers.
+    Clawban
+}
+
+@derive(std.Json, Eq) pub enum Command {
+    Board(BoardCommand)
+    Card(CardCommand)
+    Agent(AgentCommand)
+    Crew(CrewCommand)
+    Mission(MissionCommand)
+    Inbox(InboxCommand)
+    Canvas(CanvasCommand)
+    Pull(PullCommand)
+    App(AppCommand)
+    /// Only from the engine's own watchers.
+    Noticed(Noticed)
+}
+
+@derive(std.Json, Eq) pub enum BoardCommand {
+    Create { name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
+    CreateReview(ReviewPreset)
+    /// Makes today's board, or fills it up again. `issues` are those the user chose, by their identifier; none means all.
+    DueToday { include_overdue: bool, issues: Vec<str>, start_captain: bool }
+    Edit { board: base.Id<base.of.Board>, edits: Vec<BoardEdit> }
+    Complete { board: base.Id<base.of.Board>, done: bool }
+    Delete { board: base.Id<base.of.Board> }
+    /// Before that board, or last; in that section, or in none.
+    Place { board: base.Id<base.of.Board>, before: Option<base.Id<base.of.Board>>, section: Option<base.Id<base.of.Section>> }
+    SetColumns { board: base.Id<base.of.Board>, columns: Vec<ColumnDraft> }
+    EditColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, edit: ColumnEdit }
+    MoveColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Column>> }
+    Review { board: base.Id<base.of.Board>, edit: ReviewEdit }
+    /// Reads Linear now instead of at the next turn.
+    Sync { board: base.Id<base.of.Board> }
+    AddSection { name: str }, RenameSection { section: base.Id<base.of.Section>, name: str }
+    MoveSection { section: base.Id<base.of.Section>, before: Option<base.Id<base.of.Section>> }, DeleteSection { section: base.Id<base.of.Section> }
+}
+
+@derive(std.Json, Eq) pub struct ColumnDraft { pub id: Option<base.Id<base.of.Column>>, pub name: str, pub role: ColumnRole }
+
+/// `.None` takes away what is there, also in the other enums called `…Edit`.
+@derive(std.Json, Eq) pub enum BoardEdit {
+    Name(str), Symbol(str), Icon(Option<BoardIcon>), IconFrom { path: str }, Linear(Option<LinearLink>), T3(Option<T3Workspace>)
+    Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), RexModels(Option<ByRole<RexChoice>>), CaptainInstructions(Option<str>)
+    NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>)
+}
+
+@derive(std.Json, Eq) pub enum ColumnEdit { Name(str), Color(Option<str>), Hidden(bool), Collapsed(bool) }
+
+@derive(std.Json, Eq) pub enum ReviewEdit {
+    Queries(Vec<str>), Pinned(Vec<ReviewPr>), Hidden(Vec<ReviewPr>), HiddenRepos(Vec<str>), CollapsedRepos(Vec<str>)
+    RepoOrder(Vec<str>), Selected(Option<ReviewPr>), ShowsOwn(bool), ShowsKanban(bool), ChatHidden(bool)
+    Actions(Option<Vec<ReviewAction>>), ActiveBuddy(Option<base.Id<base.of.Buddy>>), Viewed { pull: str, files: Vec<str> }, Seen { pull: str }
+}
+
+@derive(std.Json, Eq) pub enum CardCommand {
+    Add { board: base.Id<base.of.Board>, cards: Vec<CardDraft> }
+    Edit { card: base.Id<base.of.Card>, edits: Vec<CardEdit> }
+    /// Before that card, or last.
+    Move { card: base.Id<base.of.Card>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Card>> }
+    MoveToBoard { card: base.Id<base.of.Card>, board: base.Id<base.of.Board> }
+    Delete { card: base.Id<base.of.Card> }
+    /// Makes its issue in Linear.
+    CreateTicket { card: base.Id<base.of.Card> }
+    LinkIssue { card: base.Id<base.of.Card>, issue: str, take_title: bool }
+    ImportIssue { board: base.Id<base.of.Board>, issue: str, column: Option<base.Id<base.of.Column>> }
+    SetParent { card: base.Id<base.of.Card>, parent: Option<str> }
+    SetAutoMove { card: base.Id<base.of.Card>, on: bool }
+    /// Clawban and its coordinators leave the card alone.
+    SetHandsOff { card: base.Id<base.of.Card>, on: bool }
+    DismissTurn { card: base.Id<base.of.Card>, dismissed: bool }
+    /// `.None` for all cards.
+    MarkRead { card: Option<base.Id<base.of.Card>> }
+}
+
+@derive(std.Json, Eq)
+pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column>>, pub local_only: bool, pub edits: Vec<CardEdit> }
+
+@derive(std.Json, Eq) pub enum CardEdit {
+    Title(str), Notes(str), Priority(u8), Due(Option<base.Moment>), Labels(Vec<str>), PrLabels(Option<Vec<str>>)
+    T3(Option<T3Workspace>), Rex(Option<RexWorkspace>), Mission(Option<base.Id<base.of.Mission>>), TitleFollowsThread(bool)
+}
+
+/// Where a new agent works. What is `.None` comes from the card, else its board, else the settings.
+@derive(std.Json, Eq) pub struct Start {
+    pub prompt: Option<str>, pub runtime: Option<Runtime>, pub model: Option<T3Model>, pub rex: Option<RexChoice>
+    pub base_branch: Option<str>, pub branch: Option<str>, pub worktree: Option<bool>
+}
+
+/// How a message reaches an agent at work: after its turn, into it, or instead of it.
+@derive(std.Json, Copy, Eq) pub enum Deliver { AfterTurn, Steer, Interrupt }
+
+@derive(std.Json, Eq) pub enum AgentCommand {
+    Start { card: base.Id<base.of.Card>, how: Start }
+    /// A card with an agent at once.
+    QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start }
+    Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver }
+    /// Takes back a message that still waits.
+    Unsend { thread: base.TextId<base.of.Thread>, message: str }
+    Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str> }
+    Stop { thread: base.TextId<base.of.Thread> }
+    SetModel { thread: base.TextId<base.of.Thread>, model: T3Model }
+    Settle { card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool }
+    Detach { card: base.Id<base.of.Card> }
+    /// Puts a thread or a Rex pane on a card: on this one, else on a new one. With `hands_off` Clawban and its coordinators
+    /// leave the card alone from the start; an agent can say so only here, and a Rex pane's card always is.
+    Import {
+        board: base.Id<base.of.Board>, thread: base.TextId<base.of.Thread>, card: Option<base.Id<base.of.Card>>
+        column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool
+    }
+}
+
+@derive(std.Json, Copy, Eq) pub enum Seat { Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
+
+@derive(std.Json, Eq) pub enum CrewCommand {
+    Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
+    /// Gives the seat to a thread that is there, or empties it.
+    Seat { board: base.Id<base.of.Board>, seat: Seat, thread: Option<base.TextId<base.of.Thread>> }
+    /// A new thread takes over with the old one's handoff.
+    Replace { board: base.Id<base.of.Board>, seat: Seat }
+    Tell { board: base.Id<base.of.Board>, seat: Seat, text: str }
+    /// Leaves a line on the board where the crew writes to each other.
+    Post { board: base.Id<base.of.Board>, to: Option<str>, text: str }
+    NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, title: str, text: str, action: Option<str> }
+}
+
+@derive(std.Json, Eq) pub enum InboxCommand {
+    Add { board: base.Id<base.of.Board>, item: InboxItem }
+    Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str }
+    Dismiss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+    Withdraw { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, why: str }
+    /// The user talks it over with the captain first.
+    Discuss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on: bool }
+}
+
+@derive(std.Json, Eq) pub enum CanvasCommand {
+    /// A canvas with an id that is there gets a new version.
+    Publish { board: base.Id<base.of.Board>, canvas: Canvas, html: str }
+    Favorite { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, on: bool }
+    Delete { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
+    ForMission { mission: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>> }
+    Link { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, title: Option<str> }
+    Unlink { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
+    /// Draws it into a file, and onto a pull request when one is named.
+    Draw { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: Option<str>, width: u32, scale: u32, pull: Option<str> }
+}
+
+/// What the user does comes first, then what a mission mate or the minion reports.
+@derive(std.Json, Eq) pub enum MissionCommand {
+    Propose { board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<Autonomy>, milestone: Option<str> }
+    Plan { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
+    ShowLive { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>> }
+    Approve { mission: base.Id<base.of.Mission>, skip_review: bool }
+    SendBack { mission: base.Id<base.of.Mission>, note: Option<str> }
+    Answer { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, answer: str }
+    Continue { mission: base.Id<base.of.Mission>, stage: Option<str> }
+    ResolveAmendment { mission: base.Id<base.of.Mission>, seq: u32, approved: bool }
+    Rerun { mission: base.Id<base.of.Mission> }, FinishAnyway { mission: base.Id<base.of.Mission> }
+    Cancel { mission: base.Id<base.of.Mission>, delete_unstarted: bool }
+    SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
+    Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
+    Ask { mission: base.Id<base.of.Mission>, question: Question }
+    /// Stages name each other in `deps` by the ids the caller made for them.
+    Submit { mission: base.Id<base.of.Mission>, plan: str, stages: Vec<Stage>, edits: Vec<MissionEdit> }
+    RequestReview { mission: base.Id<base.of.Mission> }
+    Review { mission: base.Id<base.of.Mission>, review: Review }
+    /// For a stage by its tag or its card, and the criteria it meets.
+    Prove { mission: base.Id<base.of.Mission>, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<Acceptance> }
+    Amend { mission: base.Id<base.of.Mission>, amendment: Amendment }
+    Escaped { mission: base.Id<base.of.Mission>, escapes: Vec<Escape> }
+    RequestChecks { mission: base.Id<base.of.Mission>, by: RunBy }
+    Check { mission: base.Id<base.of.Mission>, check: Check }
+}
+
+@derive(std.Json, Eq) pub enum MissionEdit {
+    Title(str), Goal(str), Notes(str), AgentDefaults(Vec<str>), BaseBranch(str), Scoping(Vec<Scoping>), Acceptance(Vec<Acceptance>)
+}
+
+/// `pull` is a pull request's address.
+@derive(std.Json, Eq) pub enum PullCommand {
+    Watch { board: base.Id<base.of.Board>, pull: str, thread: base.TextId<base.of.Thread>, why: Option<str> }
+    Unwatch { board: base.Id<base.of.Board>, pull: str }
+    Act { pull: str, act: PullAct }
+}
+
+@derive(std.Json, Copy, Eq) pub enum PullVerdict { Approve, RequestChanges, Comment }
+
+@derive(std.Json, Eq) pub enum PullAct {
+    Comment { text: str }
+    Review { head: str, verdict: PullVerdict, text: str, comments: Vec<PullComment> }
+    Reply { thread: str, text: str }
+    Resolve { thread: str, resolved: bool }
+    Reviewers { add: Vec<str>, remove: Vec<str> }
+    Labels { add: Vec<str>, remove: Vec<str> }
+    RerunFailed
+    Merge { method: MergeMethod, as_admin: bool }
+    /// Runs one of the user's own commands.
+    Run { action: str }
+}
+
+@derive(std.Json, Eq) pub enum AppCommand {
+    /// A setting by its key in `tables`, with its value as JSON.
+    Set { key: str, value: str }
+    /// A key or token; `.None` takes it away. It never comes back in an answer, an event or a log.
+    SetSecret { name: str, value: Option<str> }
+    /// Opens the browser to sign in to Linear, and answers when that is done or given up.
+    SignIn
+    /// What the user looks at, so that nobody is told of what they see already. `.None` when the app isn't in front.
+    Look { at: Option<Place> }
+    /// Brings the app to the front there.
+    Open { at: Place }
+    /// Registers Clawban's tools with an agent's command line, or takes them out.
+    Tools { cli: RexCli, on: bool }
+    RexHook { on: bool }
+    Clove { folder: str, on: bool }
+}
+
+/// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
+@derive(std.Json, Eq) pub enum Noticed {
+    /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was.
+    Agent { card: base.Id<base.of.Card>, agent: Option<Agent> }
+    StartFailed { card: base.Id<base.of.Card>, why: str }
+    Crew { board: base.Id<base.of.Board>, seat: Seat, now: Coordinator, handoff: Option<HandoffDigest> }
+    Pulls(Vec<Pull>)
+    /// All of a board's issues, and its team's states.
+    Issues { board: base.Id<base.of.Board>, issues: Vec<Issue>, states: Vec<Named> }
+    IssueSaved { card: base.Id<base.of.Card>, link: IssueLink }
+    IssueArchived { card: base.Id<base.of.Card> }
+    MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
+    /// `.None` when it went well.
+    Synced { board: base.Id<base.of.Board>, trouble: Option<str> }
+    /// The user was told of these inbox items, or reminded of this card.
+    Told { board: base.Id<base.of.Board>, items: Vec<base.TextId<base.of.InboxItem>>, card: Option<base.Id<base.of.Card>> }
+}
