@@ -37,7 +37,9 @@ pub fn Command.has_tool(command: Command) -> bool {
             _ => false
         }
         .Agent(what) => match what {
-            .Start { .. } | .Send { .. } | .Answer { .. } | .Detach { .. } => true
+            .Start { .. } | .Answer { .. } | .Detach { .. } => true
+            // By its path an agent could have any file of the user's read.
+            .Send { pictures, .. } => pictures.is_empty()
             // A worktree goes only at the user's word, and a card's own agent isn't replaced.
             .Settle { remove_worktree, .. } => !remove_worktree
             .Import { card, .. } => card.is_none()
