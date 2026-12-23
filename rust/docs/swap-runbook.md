@@ -1,9 +1,11 @@
 # Swapping the Swift app for the Rust one
 
+The cutover PR (#354) is merged. It published no Mac build: a repository variable held that back, and step 6 removes it.
+
 What to do, in order: what each step publishes, how to check it, and how to go back from there. Steps 1 to 5 change no
 installed copy. The details behind them are in [`releasing-rune.md`](releasing-rune.md).
 
-**Only the user merges the cutover PR.** Steps 1 to 3 are for whoever has the build Mac. No agent does a step that needs a
+**Only the user merges the PR of step 6.** Steps 1 to 3 are for whoever has the build Mac. No agent does a step that needs a
 key or a signing identity.
 
 | Step | Publishes | Who gets it |
@@ -12,8 +14,8 @@ key or a signing identity.
 | 2. The update key | nothing | |
 | 3. The updater and a dry run | nothing | |
 | 4. The iPhone app | nothing | |
-| 5. The variable | nothing by itself | |
-| 6. The merge | a Mac beta and a TestFlight build | Mac copies on beta updates, TestFlight testers |
+| 5. The plans | nothing | |
+| 6. The merge | a Mac beta | Mac copies on beta updates |
 | 7. The first copies | nothing | |
 | 8. The release | the newest beta, to everyone | every installed copy |
 
@@ -22,7 +24,7 @@ key or a signing identity.
 On the build Mac: `cd ~/actions-runner-clawban && ./svc.sh status`. `docs/releasing.md` has how to start it or register it
 again.
 
-- **Check**: the cutover PR's own checks leave the queue and pass.
+- **Check**: a PR's own checks leave the queue and pass.
 - **Go back**: nothing to undo.
 
 ## 2. The update key
@@ -43,7 +45,8 @@ On the build Mac, on `main`:
 2. `scripts/rune/publish-update.sh --dry-run`. Don't open the app it writes on a Mac whose Clawban you use: it has the
    installed app's id.
 
-- **Check**: the lab ends with `Lab passed.`, and the dry run says `release key SHA256:…`, not `lab key`.
+- **Check**: the lab ends with `Lab passed.`. The dry run says, before it builds, `release key SHA256:…`, not `lab key`, and which
+  Apple Development certificate signs. After the build it says that Swift and Rune copies accept the signature.
 - **Go back**: neither leaves anything behind. If the lab fails, don't go on.
 
 ## 4. The iPhone app
@@ -53,30 +56,26 @@ On the build Mac, on `main`:
 
 - **Check**: the archive is made. On the iPhone, boards, a card, a chat and a canvas open, and the keyboard, scrolling and
   safe areas are right.
-- **Go back**: nothing to undo. If only the iPhone app isn't ready, squash the
-  cutover PR with `[skip testflight]` in the message. It does nothing in a merge commit: the plan reads the commits inside.
+- **Go back**: nothing to undo.
 
-## 5. The variable
+The cutover PR uploaded the iPhone app to TestFlight already. Step 6 doesn't touch it, so it uploads nothing.
 
-`gh variable set CLAWBAN_RUNE_RELEASE --body 1`. Only the board captain sets it, after the PR that makes the
-Sparkle key sign the manifests is merged and a [dry run](#3-the-updater-with-the-real-identity-and-a-dry-run) on the build
-Mac has passed. Agents never set it.
+## 5. The plans
 
-- **Check**: `gh variable list` shows it. On `main`, `CLAWBAN_RUNE_RELEASE=1 scripts/ci-release-plan.sh -v` ends
-  with `release` and `CLAWBAN_RUNE_RELEASE=1 scripts/ci-promote-plan.sh -v` with `none`. If the second says `promote`,
-  stop: the next push would go to everyone.
-- **Go back**: `gh variable delete CLAWBAN_RUNE_RELEASE`.
+On the branch of step 6, with the [dry run](#3-the-updater-with-the-real-identity-and-a-dry-run) passed.
 
-The cutover PR (step 6) was merged without the variable, so no Mac build is published at all, Swift or Rust, until it is set
-and `main` gets another push.
+- **Check**: `scripts/ci-release-plan.sh -v` ends with `release` and `scripts/ci-promote-plan.sh -v` with `none`. If the second says
+  `promote`, stop: the merge would go to everyone.
+- **Go back**: nothing to undo.
 
 ## 6. The merge
 
-First note the newest Swift build, for going back: `gh release list -L 3`. Then the user merges, **without the label
-`release`**. The Mac beta is built and offered within the hour. The TestFlight build is uploaded in a run of its own.
+The PR that removes the variable: **merging it is the push that ships the first Rust Mac beta to every beta install.** First note the
+newest Swift build, for going back: `gh release list -L 3`. Then the user merges, **without the label `release`**. The Mac beta is
+built and offered within the hour.
 
 - **Check**:
-  - `gh run list --workflow rune-release.yml -L 3` and `gh run list --workflow ios.yml -L 3` end in success.
+  - `gh run list --workflow rune-release.yml -L 3` ends in success.
   - `gh release view beta-feed --json assets --jq '.assets[].name'` lists `appcast.xml` and `beta.json`.
   - `gh release view --json tagName` still names the last Swift release, so copies not on beta see nothing new.
 - **Go back**: ["After a beta is out"](#after-a-beta-is-out).
@@ -105,9 +104,10 @@ Label a later PR `release` before it is merged. A PR that only changes docs will
 
 Do these in order. Each one helps without the next.
 
-1. **Stop new builds**: `gh variable delete CLAWBAN_RUNE_RELEASE`. Then see that no run is still publishing:
-   `gh run list --workflow rune-release.yml -L 3`.
-2. **Stop offering the beta that is out.** The variable doesn't do this: Swift copies on beta that haven't updated yet are
+1. **Stop new builds**: `gh workflow disable rune-release.yml`. Then see that no run is still publishing:
+   `gh run list --workflow rune-release.yml -L 3`. Reverting the PR of step 6 does it too, and for good: publishing then waits for the
+   variable again, which isn't set. Merge that revert with the workflow enabled or disabled, it publishes nothing.
+2. **Stop offering the beta that is out.** Step 1 doesn't do this: Swift copies on beta that haven't updated yet are
    still offered it. Put the last Swift build's feed back, with that build in `OLD`:
 
    ```sh
@@ -120,7 +120,8 @@ Do these in order. Each one helps without the next.
    Check it: `curl -sL https://github.com/sidpremkumar/clawban/releases/download/beta-feed/appcast.xml | grep shortVersion`.
 3. **Take the copies back that have it**, one by one: ["One Mac"](#one-mac). Nothing moves them back by itself. They stay on
    the Rust app, and it keeps working.
-4. **Only to publish Swift builds again**: revert the removal of the Swift app first. It is part of the cutover PR, so revert
+4. **Only to publish Swift builds again**: revert the PR of step 6 first, so that the plan scripts know the Swift app's paths again.
+   Then revert the removal of the Swift app. It is part of the cutover PR, so revert
    that (`git revert <commit>` after a squash, `git revert -m 1 <commit>` after a merge commit) in a PR of its own: the Swift
    sources and their release scripts come back with it. Steps 1 to 3 don't need them. Merging that publishes at once: `ci.yml` has its Swift release job
    back, which needs no variable, and the earlier iPhone app is uploaded to TestFlight. To stop those, put
@@ -140,7 +141,7 @@ What was changed in the Rust app since the update isn't in the backup. The files
 
 ## After the release
 
-1. `gh variable delete CLAWBAN_RUNE_RELEASE`, so that nothing is promoted again.
+1. `gh workflow disable rune-release.yml`, so that nothing is promoted again.
 2. Make the last Swift release the latest one again, with that release in `OLD` and the Rust one in `BAD`:
 
    ```sh

@@ -4,7 +4,7 @@
 # stable.json was signed with the build, so this needs no key.
 #
 #   scripts/rune/promote-release.sh --dry-run [--out <folder>]   write the release's feeds and print the gh commands
-#   scripts/rune/promote-release.sh                              promote it; needs CLAWBAN_RUNE_RELEASE=1
+#   scripts/rune/promote-release.sh                              promote it; normally only CI runs it
 #
 # The notes in both feeds are rewritten to cover every commit since the previous release. Notes aren't part of what the
 # manifest's signature covers; everything else in it stays as it was. The release body ends with "Promoted at `sha`" (HEAD
@@ -27,7 +27,6 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ "$DRY_RUN" = 1 ] || [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ] || die "CLAWBAN_RUNE_RELEASE isn't 1: the Rune app doesn't ship yet"
 for tool in gh git xmllint perl python3; do command -v "$tool" >/dev/null || die "$tool not found"; done
 gh auth status >/dev/null 2>&1 || die "gh isn't logged in (gh auth login)"
 if [ "$DRY_RUN" = 0 ]; then
