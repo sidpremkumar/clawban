@@ -150,7 +150,7 @@ test "a card goes to Rex or T3 as the user picks, and a folder becomes a reposit
     r.has(["Agent runtime", "Choose T3 Code project"])
     r.press("Rex")
     assert r.says().contains("Start in Rex") && !r.says().contains("Choose T3 Code project")
-    assert r.offers("Choose Rex repository") == "(No registered local repositories), -, Choose folder???"
+    assert r.offers("Choose Rex repository") == "(No registered local repositories), -, Choose folder…"
     r.press("Choose Rex repository")
     r.press("Choose folder")
     assert r.outs() == "Wish.Folder"
@@ -215,14 +215,15 @@ test "every choice for a start is reached with Tab and has a name" {
     r.hears(.Models(.T3), .Ok([data.Named { choices: [thinks("Low", true), thinks("High")], ..named("one/big", "Big", "One") }]))
     r.hears(.StartsWith { project: "p1" }, .Ok([named("one/big", "Big")]))
     r.press("Start options")
-    let seen = ""
+    let (seen, stop) = ("", kit.composer.stop_id(r.a.s.part("agent").child("choices"), "extra"))
     for _ in 0..30 {
         r.key(.Tab)
-        let says = r.w.a11y.speak(r.w.focused())
+        // The box says its own name, and has the keyboard from here on.
+        let says = if r.w.focused() == stop { "Extra instructions" } else { r.w.a11y.speak(r.w.focused()) }
         assert says != ""
         seen.push("$says\n")
     }
-    for name in ["Start agent", "Start options", "T3 model", "Reasoning", "New worktree off main", "Linear ticket as the prompt"] { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
+    for name in ["Start agent", "Start options", "T3 model", "Reasoning", "Extra instructions", "New worktree off main", "Linear ticket as the prompt"] { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
 }
 
 test "words for an agent are a draft until it starts" {
