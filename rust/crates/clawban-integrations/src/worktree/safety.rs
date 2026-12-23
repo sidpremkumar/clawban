@@ -1,5 +1,8 @@
 //! The checks a worktree has to pass before it's removed. A check that can't be made counts as failed.
 
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -9,11 +12,13 @@ use clawban_domain::time::Timestamp;
 use super::occupants::{self, Occupant};
 use super::parse::{self, GitWorktree};
 use super::state::Checked;
-use super::{Target, WorktreeError, git, in_repo, paths};
+use super::{Target, WorktreeError, git, in_repo, paths, private};
 use crate::git::is_valid_ref;
-use crate::process::{Invocation, ProcessError, ProcessRunner, Tool};
+use crate::process::{Invocation, Output, ProcessError, ProcessRunner, Tool};
 
 const GH: Duration = Duration::from_secs(10);
+/// How many files or branches a reason names.
+const NAMED: usize = 3;
 
 /// How much has to be true.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +68,25 @@ pub enum Violation {
         count: usize,
     },
     UncommittedUnknown(String),
+    /// Files git ignores that the project folder doesn't have, or has with something else in them.
+    IgnoredOnlyHere {
+        /// The first few.
+        files: Vec<String>,
+        count: usize,
+    },
+    /// Stashes in a clone, which are deleted with it.
+    Stashed {
+        count: usize,
+    },
+    /// Commits in a clone, on other branches than the one it is on, that no remote has.
+    UnpushedElsewhere {
+        count: usize,
+        /// The first few.
+        branches: Vec<String>,
+        /// How many branches they are on.
+        of: usize,
+    },
+    CloneUnknown(String),
     Unpushed {
         count: u64,
     },
@@ -126,6 +150,24 @@ impl Violation {
             Self::HeadUnknown(why) => format!("Could not read HEAD: {why}"),
             Self::Uncommitted { count } => counted(*count as u64, "uncommitted change"),
             Self::UncommittedUnknown(why) => format!("Working tree check failed: {why}"),
+            Self::IgnoredOnlyHere { files, count } => {
+                let what = match count {
+                    1 => "Ignored file",
+                    _ => "Ignored files",
+                };
+                format!("{what} not saved anywhere else: {}", named(files, *count))
+            }
+            Self::Stashed { count: 1 } => "1 stash in this clone".to_owned(),
+            Self::Stashed { count } => format!("{count} stashes in this clone"),
+            Self::UnpushedElsewhere {
+                count,
+                branches,
+                of,
+            } => {
+                let commits = counted(*count as u64, "unpushed commit");
+                format!("{commits} on {}", named(branches, *of))
+            }
+            Self::CloneUnknown(why) => format!("Check for other work in the clone failed: {why}"),
             Self::Unpushed { count } => counted(*count, "unpushed commit"),
             Self::UnpushedUnknown(why) => format!("Unpushed commit check failed: {why}"),
             Self::Occupied(by) => format!("Occupied by {} (pid {})", by.command, by.pid),
@@ -140,6 +182,15 @@ impl Violation {
             Self::ChangedAfterMerge { file } => format!("File modified after merge ({file})"),
             Self::NoMergeTime => "Merged PR is missing merge timestamp".to_owned(),
         }
+    }
+}
+
+/// "a, b, c and 4 more".
+fn named(some: &[String], count: usize) -> String {
+    let names = some.join(", ");
+    match count.saturating_sub(some.len()) {
+        0 => names,
+        more => format!("{names} and {more} more"),
     }
 }
 
@@ -195,8 +246,8 @@ impl Report {
     pub fn into_error(self) -> WorktreeError {
         let is_dirty = |violation| matches!(violation, &Violation::Uncommitted { .. });
         let is_plainly_dirty = self.policy == Policy::LocalOnly
-            && !self.has_hard_violation()
-            && self.violations.iter().any(is_dirty);
+            && !self.is_safe()
+            && self.violations.iter().all(is_dirty);
         match is_plainly_dirty {
             true => WorktreeError::Dirty(self.worktree),
             false => WorktreeError::Unsafe(Box::new(self)),
@@ -217,12 +268,38 @@ pub(super) fn said(
     invocation: &Invocation,
     command: &str,
 ) -> Result<Vec<u8>, String> {
+    answered(runner, invocation, command).map(|output| output.stdout)
+}
+
+/// The same, where a warning means that the answer isn't complete.
+fn said_without_warning(
+    runner: &dyn ProcessRunner,
+    invocation: &Invocation,
+    command: &str,
+) -> Result<Vec<u8>, String> {
+    let output = answered(runner, invocation, command)?;
+    let warnings = output.stderr_text();
+    match warnings
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+    {
+        Some(warning) => Err(warning.to_owned()),
+        None => Ok(output.stdout),
+    }
+}
+
+fn answered(
+    runner: &dyn ProcessRunner,
+    invocation: &Invocation,
+    command: &str,
+) -> Result<Output, String> {
     let output = runner.run(invocation).map_err(|error| match error {
         ProcessError::TimedOut { .. } => format!("{command} timed out."),
         other => format!("{other}."),
     })?;
     if output.is_success() {
-        return Ok(output.stdout);
+        return Ok(output);
     }
     let said = output.stderr_text().trim().to_owned();
     Err(match said.is_empty() {
@@ -277,9 +354,8 @@ pub(super) fn check(runner: &dyn ProcessRunner, target: &Target<'_>, seen: &Seen
     checks.uncommitted(&mut report);
     let is_unborn = checks.head_and_branch(&mut report);
     let is_all_merged = target.policy == Policy::Merged && checks.pull_request(&mut report);
-    if !is_all_merged && !is_unborn {
-        checks.unpushed(&mut report);
-    }
+    let is_head_counted = is_all_merged || (!is_unborn && checks.unpushed(&mut report));
+    checks.rest_of_clone(&mut report, is_head_counted, is_unborn);
     if target.policy == Policy::Merged {
         checks.changed_since_merge(&mut report);
     }
@@ -355,21 +431,89 @@ impl Checks<'_> {
     }
 
     fn uncommitted(&self, report: &mut Report) {
-        match self.git(
-            "git status",
-            &["status", "--porcelain", "--untracked-files=all"],
-        ) {
-            Ok(status) => {
-                let count = status
-                    .lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .count();
-                if count > 0 {
-                    report.violations.push(Violation::Uncommitted { count });
-                }
-            }
-            Err(why) => report.violations.push(Violation::UncommittedUnknown(why)),
+        let args = [
+            "status",
+            "--porcelain",
+            "-z",
+            "--ignored=matching",
+            "--untracked-files=all",
+        ];
+        // It only warns about a folder it can't read, and ends well.
+        let status = match self.git_without_warning("git status", &args) {
+            Ok(status) => parse::status(&status),
+            Err(why) => return report.violations.push(Violation::UncommittedUnknown(why)),
+        };
+        if status.changed > 0 {
+            report.violations.push(Violation::Uncommitted {
+                count: status.changed,
+            });
         }
+        let private = private::only_here(self.path, self.repo, &status.ignored);
+        if !private.is_empty() {
+            let files = private.iter().take(NAMED);
+            report.violations.push(Violation::IgnoredOnlyHere {
+                files: files.map(|file| file.display().to_string()).collect(),
+                count: private.len(),
+            });
+        }
+    }
+
+    /// Finds work next to what is checked out, when the worktree is a clone: its repository goes with it.
+    /// `is_head_counted` says that the commits it is at are merged or were found by [`Self::unpushed`].
+    fn rest_of_clone(&self, report: &mut Report, is_head_counted: bool, is_unborn: bool) {
+        let found = self.is_clone().and_then(|is_clone| match is_clone {
+            true => Ok([
+                self.stashes()?,
+                self.unpushed_elsewhere(is_head_counted, is_unborn)?,
+            ]),
+            false => Ok([None, None]),
+        });
+        match found {
+            Ok(found) => report.violations.extend(found.into_iter().flatten()),
+            Err(why) => report.violations.push(Violation::CloneUnknown(why)),
+        }
+    }
+
+    /// Whether its repository is inside it, not in the project's folder.
+    fn is_clone(&self) -> Result<bool, String> {
+        let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let said = self.git_without_warning("git rev-parse", &args)?;
+        let said = said.strip_suffix(b"\n").unwrap_or(&said);
+        let common = Path::new(OsStr::from_bytes(said)).canonicalize();
+        let common = common.map_err(|_| "Its repository wasn't found.".to_owned())?;
+        Ok(common.starts_with(self.path))
+    }
+
+    fn stashes(&self) -> Result<Option<Violation>, String> {
+        let args = ["stash", "list", "--no-show-signature", "--format=%H"];
+        let stashes = self.git_without_warning("git stash list", &args)?;
+        let count = String::from_utf8_lossy(&stashes).lines().count();
+        Ok((count > 0).then_some(Violation::Stashed { count }))
+    }
+
+    fn unpushed_elsewhere(
+        &self,
+        is_head_counted: bool,
+        is_unborn: bool,
+    ) -> Result<Option<Violation>, String> {
+        // For each commit the branch it was found from.
+        let mut args = vec!["log", "--no-show-signature", "--format=%S", "--branches"];
+        args.extend(match (is_unborn, is_head_counted) {
+            (true, _) => &["--not", "--remotes"][..],
+            (false, true) => &["--not", "HEAD", "--remotes"],
+            (false, false) => &["HEAD", "--not", "--remotes"],
+        });
+        args.push("--");
+        let commits = self.git_without_warning("git log", &args)?;
+        let commits = String::from_utf8_lossy(&commits);
+        let name = |from: &str| from.strip_prefix("refs/heads/").unwrap_or(from).to_owned();
+        let branches: BTreeSet<String> = commits.lines().map(name).collect();
+        let count = commits.lines().count();
+        Ok((count > 0).then(|| Violation::UnpushedElsewhere {
+            count,
+            of: branches.len(),
+            branches: branches.into_iter().take(NAMED).collect(),
+        }))
     }
 
     /// Finds the commit and branch when the list of worktrees didn't have them, as for a clone. Says whether there is no
@@ -495,16 +639,20 @@ impl Checks<'_> {
         })
     }
 
-    fn unpushed(&self, report: &mut Report) {
+    /// Counts the commits of what is checked out that aren't pushed. Says whether it found any.
+    fn unpushed(&self, report: &mut Report) -> bool {
         // Without an upstream, whatever no remote has counts.
         let count = self
             .count(&["rev-list", "--count", "@{u}..HEAD"])
             .or_else(|_| self.count(&["rev-list", "--count", "HEAD", "--not", "--remotes"]));
-        match count {
-            Ok(0) => {}
-            Ok(count) => report.violations.push(Violation::Unpushed { count }),
-            Err(why) => report.violations.push(Violation::UnpushedUnknown(why)),
-        }
+        let violation = match count {
+            Ok(0) => return false,
+            Ok(count) => Violation::Unpushed { count },
+            Err(why) => Violation::UnpushedUnknown(why),
+        };
+        let is_found = matches!(violation, Violation::Unpushed { .. });
+        report.violations.push(violation);
+        is_found
     }
 
     fn count(&self, args: &[&str]) -> Result<u64, String> {
@@ -528,6 +676,10 @@ impl Checks<'_> {
     fn git(&self, command: &str, args: &[&str]) -> Result<String, String> {
         let output = said(self.runner, &git(in_repo(self.path, args)), command)?;
         Ok(String::from_utf8_lossy(&output).into_owned())
+    }
+
+    fn git_without_warning(&self, command: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+        said_without_warning(self.runner, &git(in_repo(self.path, args)), command)
     }
 }
 

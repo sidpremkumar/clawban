@@ -274,8 +274,7 @@ impl Worktrees {
                     result.freed_bytes += candidate.bytes.unwrap_or(0);
                 }
                 Err(super::WorktreeError::Unsafe(report)) => {
-                    let reason = report.violations.first().map(Violation::summary);
-                    result.skipped.push(issue(reason.unwrap_or_default()));
+                    result.skipped.push(issue(report.reasons()));
                 }
                 Err(error) => result.failed.push(issue(error.to_string())),
             }

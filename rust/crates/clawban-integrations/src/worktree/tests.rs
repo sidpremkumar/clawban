@@ -1,3 +1,5 @@
+mod lost;
+
 use std::collections::BTreeSet;
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::symlink;

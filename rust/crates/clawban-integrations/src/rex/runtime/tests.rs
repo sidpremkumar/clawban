@@ -534,6 +534,16 @@ fn work_in_the_worktree_keeps_the_pane_and_the_token() {
     let error = world.runtime.settle(&agent, request).unwrap_err();
     assert!(error.to_string().contains("1 unpushed commit"), "{error}");
     assert_eq!(world.take_log(), ["check"]);
+    let folder = agent.worktree_path.as_deref().unwrap();
+    std::fs::write(Path::new(folder).join(".env"), "KEY=1\n").unwrap();
+    let ignored = "!! .env\n".to_owned();
+    world
+        .machine
+        .say(|says| (says.ahead, says.status) = (Some(0), ignored));
+    let error = world.runtime.settle(&agent, request).unwrap_err();
+    let words = "Ignored file not saved anywhere else: .env";
+    assert!(error.to_string().ends_with(words), "{error}");
+    assert_eq!(world.take_log(), ["check"]);
 
     // Without removing the worktree there is nothing to check.
     let request = SettleRequest {

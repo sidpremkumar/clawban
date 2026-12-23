@@ -1,5 +1,7 @@
 //! What git, Clove, `gh` and `du` print about worktrees.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use clawban_domain::time::Timestamp;
@@ -43,6 +45,35 @@ pub(super) fn git_worktrees(output: &str) -> Vec<GitWorktree> {
         }
     }
     worktrees
+}
+
+/// What `git status --porcelain -z --ignored` lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Status {
+    /// How many files are changed or new.
+    pub changed: usize,
+    /// Files, and folders git ignores as a whole.
+    pub ignored: Vec<PathBuf>,
+}
+
+pub(super) fn status(output: &[u8]) -> Status {
+    let mut status = Status::default();
+    let mut entries = output.split(|byte| *byte == 0);
+    while let Some(entry) = entries.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some(path) = entry.strip_prefix(b"!! ") {
+            status.ignored.push(OsStr::from_bytes(path).into());
+            continue;
+        }
+        status.changed += 1;
+        // The old name of a renamed or copied file comes after it.
+        if entry.iter().take(2).any(|how| b"RC".contains(how)) {
+            entries.next();
+        }
+    }
+    status
 }
 
 /// A clone or repo Clove lists.
@@ -168,6 +199,20 @@ mod tests {
             (worktrees[0].head.as_deref(), &worktrees[0].locked),
             (Some("1111"), &None)
         );
+    }
+
+    #[test]
+    fn git_lists_changed_and_ignored_files() {
+        let list = b"R  new name\0old name\0 M a\nb\0?? c\0!! .env\0!! data/\0";
+        let ignored = vec![PathBuf::from(".env"), PathBuf::from("data/")];
+        assert_eq!(
+            status(list),
+            Status {
+                changed: 3,
+                ignored
+            }
+        );
+        assert_eq!(status(b""), Status::default());
     }
 
     #[test]

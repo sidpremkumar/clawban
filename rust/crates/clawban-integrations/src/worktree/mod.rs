@@ -8,6 +8,7 @@ mod discover;
 mod occupants;
 mod parse;
 mod paths;
+mod private;
 pub mod safety;
 pub mod state;
 #[cfg(test)]
