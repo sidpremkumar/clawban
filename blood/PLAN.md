@@ -57,7 +57,7 @@ The last two columns are filled in as each step closes.
 
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
-| [1 Measuring](#1-measuring) | 1,000 | 0 | | |
+| [1 Measuring](#1-measuring) | 0 | 1,050 | | |
 | [2 Window](#2-window) | 15,000 | 5,000 | | |
 | [3 Board and chat](#3-board-and-chat) | 10,000 | 4,000 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 1,000 | | |
@@ -68,11 +68,19 @@ The last two columns are filled in as each step closes.
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 1,000 | 0 | | |
-| **Total** | **95,000** | **40,000** | | |
+| **Total** | **94,000** | **41,050** | | |
+
+Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
+and 40,000 stands.
 
 - Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
   which step 12 removes.
-- A step that goes over its share goes to the captain with the reason before it continues.
+- Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`. In `blood/proofs/`, a script that only starts, checks or pictures a proof
+  counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
+  take over, is product.
+- Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it.
+- A step that goes over its share goes to the captain with the reason before it continues. If they accept it, its budget and the total stay as
+  they are, the table shows its true count beside the budget, and `blood/scripts/budget.txt` gets a line with the highest numbers allowed.
 - Lines are saved by design: not by dense code, dropped features, or less safety and error handling.
 - **The target is not proven.** The one part that all three have says Blood isn't shorter by itself: the bridge is 428 lines in Swift,
   818 in Rust and 752 in the Blood trial. SwiftUI also gave the Swift app its text, lists and menus, which Blood needs from us; that is
@@ -111,7 +119,7 @@ For every step, "done" also means its Blood tests pass plain and with Blood's sa
 
 ### 1 Measuring
 
-*Budget: 1,000 lines, no tests.*
+*Budget: no product code, 1,050 lines of tests, which is where scripts count.*
 
 This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust baseline and the margins.
 
