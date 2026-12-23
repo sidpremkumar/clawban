@@ -176,7 +176,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
     let id = m.id
     v.row("header", ui.Box { align: .Center, gap: 7.0, pad: ui.Insets.xy(SIDE - 6.0, 6.0) }) { mut v =>
         v.describe(0, "Mission: ${m.title}")
-        let (open, phase) = (!s.folded, phase_name(m))
+        let (open, phase) = (!s.folded, m.phase_label())
         pressed(mut v, "fold", "$phase: ${m.title}", if open { "Fold the mission away" } else { "Show the mission" }, if open { ui.EXPANDED } else { 0u8 }, .Fill, ui.Style {}, t, .Fold) { mut v =>
             kit.symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextFaint))
             kit.badge(mut v, "phase", phase, kit.BadgeLook { as_: .Pill }, t)
@@ -242,7 +242,7 @@ priv fn draw_proposal(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.The
             } }
         }
         label(mut v, "how", "AUTONOMY", t)
-        kit.segmented(mut v, "autonomy", "Autonomy", AUTONOMIES, if s.autonomy(m) == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { mission: id, pick } })
+        kit.segmented(mut v, "autonomy", "Autonomy", [data.Autonomy.PauseEachStage.label(), data.Autonomy.RunToEnd.label()], if s.autonomy(m) == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { mission: id, pick } })
         small(mut v, "always", "Merging is always your call, whichever you pick.", .TextDim, t)
         draw_refused(mut v, s, id, t)
         v.row("acts", ui.Box { gap: 8.0 }) { mut v =>
@@ -328,8 +328,7 @@ priv fn draw_ask(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, 
             small(mut v, "which", "Cards no agent has worked on. Cards with an agent, a branch or a PR, hands-off cards and Done cards are never deleted.$linear", .TextDim, t)
         }
     }, { mut v =>
-        v.space()
-        kit.button(mut v, "no", if cancels { "Keep mission" } else { "Cancel" }, kit.ButtonLook {}, t, .Layer { what: .Close })
-        kit.button(mut v, "yes", if cancels { "Cancel mission" } else if finishes { "Finish anyway" } else { "Approve anyway" }, kit.ButtonLook { kind: if cancels { .PrimaryDanger } else { .Primary } }, t, .Yes)
+        let go: str = if cancels { "Cancel mission" } else if finishes { "Finish anyway" } else { "Approve anyway" }
+        kit.foot(mut v, kit.Foot { close: if cancels { "Keep mission" } else { "Cancel" }, go, danger: cancels }, t, .Layer { what: .Close }, .Yes)
     })
 }

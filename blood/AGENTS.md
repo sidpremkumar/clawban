@@ -6,11 +6,12 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ## Commands
 
 ```sh
-blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
+blood/scripts/check.sh                                       # what every change has to pass; names the slow steps that it left out
+blood/scripts/check.sh --all                                 # with all of them
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
-blood/scripts/engine/check.sh                                # after a change to engine or store: kills the engine 100 times while it saves, and all of the next line, a minute
+blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
-blood/scripts/mcp/check.sh                                   # after a change to mcp, or to who may speak to the engine: engine, server and bridge as programs, 10 seconds
+blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
@@ -35,9 +36,9 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | --- | --- | --- | --- |
 | `base` | nothing | no | Dates, ids, the marks round text from outside, and what `rex` and its hook both have to say of a pane. Plain values |
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
-| `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
+| `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `chat`, `data`, `engine`, `hands`, `json`, `kit`, `recover`, `screens.board`, `screens.captain`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
+| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `kit`, `recover`, `screens.board`, `screens.captain`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
@@ -61,19 +62,22 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `mcp.bridge` | `base`, `data`, `files`, `json`, `outside`, `store` | yes | `clawban-mcp`, a program of its own in `mcp/bridge`: agents' command lines start it, and it passes their calls on to the MCP server |
 | `mcp.server` | `base`, `data`, `engine`, `files`, `mcp`, `outside`, `store` | yes | `clawban-mcp-server`, `mcp` as a program of its own in `mcp/server`: the engine starts it beside itself and keeps it running |
 | `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `missions`, `outside`, `rex`, `rules`, `skills`, `store`, `tables` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `rules` and `missions` only for its tests |
-| `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
+| `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `mcp`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `rex` | `base`, `data`, `files`, `json`, `keys`, `outside` | no | Rex: its panes, events and the state files its hook writes. Its words and JSON stay in here |
 | `rex.hook` | `base`, `files`, `json`, `store` | no | `clawban-rex-hook`, a program of its own in `rex/hook`: agents in Rex start it at each of their events, and it writes how they are doing |
 | `t3` | `base`, `data`, `json`, `keys`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
 | `skills` | `base`, `data`, `json`, `outside` | no | The skills and slash commands that agents' command lines know, for T3 Code and Rex: `skills.skills`. The engine asks it |
-| `screens.board` | `base`, `board`, `data`, `hands`, `json`, `kit`, `screens.settings`, `ui` | no | The page `Board` as `board` draws it: `columns`, `fill_next`, `tools`, each from the page and a `Site`, which is what the window adds. `NewCard`, `board_for` and `column_for` are a new card, for the board and the menu bar. `hands` only for its tests |
-| `screens.bridge` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked, with the forms that answer an agent and a mission. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went`. `hands` only for its tests |
-| `screens.captain` | `base`, `data`, `hands`, `json`, `kit`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went`. `hands` only for its tests |
-| `screens.card` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | A card's page from the pages `Card` and `Board`: title, facts, due date, notes and menu. `Screen.show`, `close`, `save`, `went`, `draw`, `draw_over`; what only the window can do is a `Wish`. `hands` only for its tests |
-| `screens.pick` | `data`, `hands`, `kit`, `ui` | no | What to pick from, as rows for whoever draws them, and what a picked row stands for. T3's models, and how hard one thinks: `models`, `model_of`, `thinking`, `think`, `kept`. `Rows` is a list the arrows go through. `Finder` is a field with one under it: `Finder.on` says what is left to do, and `keys`, `ask`, `found`, `line`, `tick`, `trouble` and `foot` draw it in a `kit.sheet`. `hands` only for its tests |
-| `screens.theme` | `base`, `data`, `hands`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. `hands` only for its tests |
+| `screens.board` | `base`, `board`, `data`, `hands`, `json`, `kit`, `screens.theme`, `shell`, `ui` | no | `Screen` is the whole screen: the page comes in through `show`, what the user did waits in `outs`, and `went` hears how a command ended. The page `Board` as `board` draws it: `columns`, `fill_next`, `tools`, each from the page and a `Site`, which is what the window adds. `NewCard`, `board_for` and `column_for` are a new card, for the board and the menu bar |
+| `screens.bridge` | `base`, `data`, `hands`, `json`, `kit`, `screens.pulls`, `screens.sent`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked, with the forms that answer an agent and a mission. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went`. `hands` only for its tests |
+| `screens.captain` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went`. `hands` only for its tests |
+| `screens.card` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.pulls`, `ui` | no | A card's page from the pages `Card` and `Board`: its agent with the main button, its pull requests, title, facts, due date, notes and menu. `Screen.show`, `close`, `save`, `went`, `draw`, `draw_over`; what only the window can do is a `Wish`. `hands` only for its tests |
+| `screens.pick` | `base`, `data`, `hands`, `kit`, `ui` | no | What to pick from, as rows for whoever draws them, and what a picked row stands for. T3's models, and how hard one thinks: `models`, `model_of`, `thinking`, `think`, `kept`. Where agents work, a project, a repository or a folder: `projects`, `repos`, `places`, `spot_of`. The order of a list of pull requests, its filters and its search: `listed`, `filters`, `summary`, `found`. `Rows` is a list the arrows go through. `Finder` is a field with one under it. `on` says what is left to do, and `keys`, `ask`, `results`, `line`, `tick` and `trouble` draw them. `hands` only for its tests |
+| `screens.pulls` | `base`, `data`, `kit`, `ui` | no | What is said of a pull request wherever one is shown: `title_of`, `state_of`, `checks_of`, `review_of`, `queue_of`, `size_of`, all of it in `about`, and `draw_labels`. It reads and opens nothing |
+| `screens.review` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.pulls`, `ui` | no | Pull requests, in `screens/review`: `List`, all of them from the page `AllPulls`, and `PullScreen`, one of them from its page `Pull`. They only read. `reads`, `take`, `refused`, `draw_list`, `draw_pull`, `prepare`; what is opened or copied waits in `outs`. Only `web` makes an address one that is opened |
+| `screens.sent` | `data`, `ui` | no | What a screen sent about each of its rows (busy until the engine has answered and a page came), the refusal beside a row, and the words typed there, which go once they were sent. No secret is kept: `Sent.asks`, `went`, `news`, `keep`, `unsent` |
+| `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. Also the colour of each kind of column: `role_colour` |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
@@ -83,12 +87,12 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
 | `engine.trial` | `base`, `data`, `engine`, `engine.main`, `json`, `linear`, `missions`, `monitor`, `outside`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
 | `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
-| `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
+| `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
-| `ios` | `base`, `data`, `json`, `kit`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view calls |
+| `ios` | `base`, `data`, `hands`, `json`, `kit`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view calls. `hands` only for its tests |
 | `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
 | `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
@@ -136,7 +140,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's. Draw a see-through one with `t.laid(c, 0.3)`, or `t.written(c, 0.8)` for text, never by thinning a finished colour: Blood mixes in linear light, where it comes out far too strong. `check.sh` looks for `scale_alpha` |
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
 | `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `calendar`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
-| `kit.Layers`, with `sheet`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
+| `kit.Layers`, with `sheet`, `foot`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
 | `kit.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |
 | `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
 | `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
@@ -184,7 +188,10 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
-- `check.sh` runs them plain, with `--asan` and with `--ubsan`. They don't run Objective-C: play a case for that.
+- `check.sh` always runs the facts, `blood check`, lint and all tests. It goes by what changed since the branch left `feat/blood-port`
+  (`--base REF` for another): with `--asan` and `--ubsan` it runs the changed packages that have native code, and the native scripts and
+  `engine/check.sh` and `mcp/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+- Tests don't run Objective-C: play a case for that.
 
 ## The user's Mac
 
@@ -209,9 +216,10 @@ answer is exit 0, or exit 1 with the reason:
 | Command | Before | Refuses beside |
 | --- | --- | --- |
 | `blood/scripts/facts.py busy check` | Blood's `check.sh` (asks it itself) | a measurement |
-| `blood/scripts/facts.py busy` | a window (`play.sh` asks it itself), a simulator, a release build | a measurement |
+| `blood/scripts/facts.py busy` | a simulator, a release build | a measurement |
+| `blood/scripts/facts.py busy play` | a window that a script plays in (`play.sh` asks it itself) | a measurement, a run of the tests with `--asan` or `--ubsan` |
 | `blood/scripts/facts.py busy timed` | the second run of a `(timed)` test (`check.sh` asks it itself) | a measurement, the Rust check |
-| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check |
+| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check, a run with `--asan` or `--ubsan` |
 
 - **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 30 minutes and says for
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.

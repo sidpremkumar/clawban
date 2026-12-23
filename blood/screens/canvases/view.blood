@@ -18,7 +18,16 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
             return
         }
         if s.has_tabs() { draw_bar(mut v, s, id, t) }
-        v.col("page", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut _v => }
+        v.col("page", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
+            if s.trouble() is .Some(why) {
+                kit.empty_state(mut v, "failed", .Failed, "", "Couldn't load this canvas", why, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Retry) }
+            } else if s.page is .None {
+                kit.empty_state(mut v, "loading", .Loading, "", "Loading canvas…", "", t, { mut _v => })
+            } else {
+                v.describe(0, "Canvas: ${if s.canvas(id) is .Some(c) { c.title } else { "" }}")
+                v.surface("web", s.slot, .Fill, .Fill)
+            }
+        }
     }
 }
 
@@ -94,9 +103,7 @@ priv fn draw_delete(mut v: ui.View<In>, title: str, t: kit.Theme) {
             v.text("text", "The page and its versions go away for good. The board's cards and chats stay as they are.", t.words(mut v, .Body, .TextDim))
         }
     }, { mut v =>
-        v.space()
-        kit.button(mut v, "no", "Keep Canvas", kit.ButtonLook {}, t, .Cancel)
-        kit.button(mut v, "yes", "Delete Canvas", kit.ButtonLook { kind: .PrimaryDanger }, t, .Confirm)
+        kit.foot(mut v, kit.Foot { close: "Keep Canvas", go: "Delete Canvas", danger: true }, t, .Cancel, .Confirm)
     })
 }
 
@@ -122,8 +129,6 @@ priv fn draw_link(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             }
         }
     }, { mut v =>
-        v.space()
-        kit.button(mut v, "no", "Close", kit.ButtonLook {}, t, .Cancel)
-        kit.button(mut v, "yes", "Link", kit.ButtonLook { kind: .Primary, disabled: s.typed() is .None }, t, .Confirm)
+        kit.foot(mut v, kit.Foot { close: "Close", go: "Link", can_go: s.typed() is .Some(_) }, t, .Cancel, .Confirm)
     })
 }

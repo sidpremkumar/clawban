@@ -52,6 +52,8 @@ pub struct Owner {
     projects: Vec<data.Named> = []
     /// The lists of pull requests that were read last. In memory only.
     lists: Vec<Listed> = []
+    /// What the agents that wait ask, by their threads. In memory only.
+    requests: Map<str, Vec<data.Request>> = Map.new()
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
     /// Threads that something is done with, and the messages of others that wait for one of those.
@@ -65,6 +67,8 @@ pub struct Owner {
     undone: Vec<data.Trouble> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
+    /// The notifications of what was settled since `tell_app` looked.
+    settled: Vec<str> = []
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
     sidebar: Option<data.Page> = .None
     priv events: Vec<data.Event> = []
@@ -97,6 +101,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     let before: u64 = o.last()
     let topics: Vec<data.Topic> = o.see(asks)
     let done: Done = o.act_on(asks, at)
+    for topic in o.hear_requests(asks) { topics.push(topic.clone()) }
     // What was seen counts whatever became of the asks, and is said once.
     let told: Vec<data.Event> = o.news(o.name, before, true).events
     o.tell(topics.filter({ topic => !told.contains(.Changed(topic.clone())) }))
@@ -199,6 +204,7 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
+    for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     o.boards = next
     if o.sidebar_changed() { topics.push(.Boards) }
     let is_forgotten: bool = o.forget_gone()
@@ -256,9 +262,9 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
-        if command is .Noticed(.Suggested { .. }) {
-            if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what reads Linear for Clawban says that." } }
-            // `Owner.suggest` has them already.
+        if command is .Noticed(.Fleeting(_)) {
+            if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what looks outside for Clawban says that." } }
+            // `act_all` takes them.
             return answer
         }
         if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
@@ -315,7 +321,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
 /// A notification stays on the screen and in macOS's list, so no secret is in it. Every one comes by here, whatever made it. A rule
 /// may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
 priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.Command {
-    let .Crew(.NotifyUser { board, card, mission, title, text, action, kind }) = command else { return command.clone() }
+    let .Crew(.NotifyUser { board, card, mission, title, text, action, kind, item }) = command else { return command.clone() }
     let safe: Vec<str> = []
     for words in [title.clone(), text.clone()] {
         let parts: Vec<str> = redactor.clean(words).split("…")
@@ -327,7 +333,7 @@ priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.
         }
         safe.push(std.text.join(parts, "…"))
     }
-    .Crew(.NotifyUser { board, card, mission, title: safe[0].clone(), text: safe[1].clone(), action: action.clone(), kind })
+    .Crew(.NotifyUser { board, card, mission, title: safe[0].clone(), text: safe[1].clone(), action: action.clone(), kind, item: item.clone() })
 }
 
 /// Whether what follows is the very thing that was asked for. The rules put a start in another form, of the card they made for it or

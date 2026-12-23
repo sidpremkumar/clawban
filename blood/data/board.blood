@@ -4,6 +4,14 @@ namespace data
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ColumnRole { Triage, Backlog, Todo, InProgress, Review, Done, Canceled }
 
+/// The columns of a board that has none of its own to start with.
+pub const FIRST_COLUMNS: [(str, ColumnRole); 3] = [("To Do", .Todo), ("Doing", .InProgress), ("Done", .Done)]
+
+/// What a day's board is called and shows, until the user says otherwise.
+pub fn day_name(day: base.Moment) -> str { "Due ${day.short_day()}" }
+pub const DAY_SYMBOL: str = "calendar.badge.clock"
+pub const DAY_ICON: str = "📅"
+
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Column {
     /// `.None` is false.
     @std.Json(omit_empty: true) pub collapsed: Option<bool> = .None

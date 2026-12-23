@@ -18,11 +18,19 @@ pub fn settle<A: std.Storable, Msg: std.Storable>(mut a: A, mut w: ui.Scene<Msg>
 /// All that a screen reader finds, a line each.
 pub fn says<Msg>(w: ui.Scene<Msg>) -> str { std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n") }
 
+/// Words as Blood's `speak` gives them back: each byte of a letter that isn't ASCII is a `?`.
+pub fn spoken(words: str) -> str {
+    let out = ""
+    for c in words.chars() { if c < 128 { std.text.push_char(mut out, c) } else { out.push(if c < 0x800 { "??" } else if c < 0x10000 { "???" } else { "????" }) } }
+    out
+}
+
 /// The first thing that a screen reader calls `name` or something longer. Plain text isn't one: a button often has the same words over it.
 pub fn find<Msg>(w: ui.Scene<Msg>, name: str) -> ui.Id {
+    let wanted = spoken(name)
     for n in w.a11y.curr.nodes {
         let words = w.a11y.speak(n.id)
-        if words.starts_with(name) && !words.ends_with(", text") { return n.id }
+        if words.starts_with(wanted) && !words.ends_with(", text") { return n.id }
     }
     ui.Id.none()
 }

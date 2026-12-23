@@ -23,8 +23,10 @@ priv fn Rig.sent(mut r: Rig) -> Vec<data.Command> {
 priv fn answer(request: str, picked: Vec<str>, text: Option<str> = .None) -> Vec<data.Command> {
     [.Agent(.Answer { thread: base.TextId { text: "t-4" }, request: request.clone(), picked: picked.clone(), text: text.clone() })]
 }
+/// Whether it asked for that page.
+priv fn Rig.opened(r: Rig, page: str) -> bool { r.a.s.outs.view_of().any({ one => one is .Show(.Page { url }) && url == page }) }
 /// All it keeps or asks for, as somebody would find it in a log.
-priv fn Rig.kept(r: Rig) -> str { std.text.join([t.words.value.clone() for t in r.a.s.typed], "|") }
+priv fn Rig.kept(r: Rig) -> str { std.text.join([t.words.value.clone() for t in r.a.s.sent.typed], "|") }
 
 test "a decision is answered with an option or in own words, once, and a typed answer stays when it wasn't sent" {
     let decides: fn(str) -> Vec<data.Command> = { words => [.Mission(.Answer { mission: id(20), question: id(21), answer: words.clone() })] }
@@ -108,6 +110,30 @@ test "an answer is for the request that was on screen, and for no other one" {
     assert r.sent() == answer("a-1", ["Yes"]) && r.a.s.went(1, .Refused(data.Refused { why: "That request is gone." }))
     r.settle()
     assert r.says().contains("That request is gone.")
+    // What a refusal quotes stands behind it when there was no secret.
+    let open = waiting([asks("a-1", .Question, ["Yes"])])
+    open.click(open.option("a-1", 0))
+    assert open.a.s.outs.view_of().any({ one => one is .Do { secret: false, .. } }) && open.a.s.went(1, .Refused(data.Refused { why: "That can't be said:", quoted: "Yes, but" }))
+    open.settle()
+    assert open.says().contains("That can't be said: Yes, but")
+}
+
+test "a page an agent names is opened by a press, and only on the web" {
+    let good = "https://example.com/in"
+    for kind in [data.RequestKind.Link, .Approval, .Secret] {
+        let r = waiting([data.Request { url: .Some(good.clone()), ..asks("a-1", kind) }])
+        r.key(.Enter)
+        assert !r.opened(good)
+        r.click(r.button("page"))
+        assert r.opened(good)
+        for bad in ["file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "x-apple.systempreferences:", "https:///in", "https://example.com/a b", "/Applications", ""] {
+            let other = waiting([data.Request { url: .Some(bad.clone()), ..asks("a-1", kind) }])
+            assert !other.says().contains("Open Page")
+            // Nor when something asks for it all the same.
+            other.does({ mut s, mut cmds => s.on(.Show(.Page { url: bad.clone() }), mut cmds) })
+            assert !other.opened(bad)
+        }
+    }
 }
 
 test "a secret goes out as it was typed and is in nothing that is kept, said or shown" {
@@ -116,8 +142,11 @@ test "a secret goes out as it was typed and is in nothing that is kept, said or 
     r.types(" hunter2 ")
     assert !r.says().contains("hunter2")
     r.key(.Enter)
+    // The window is told that there is one in it.
+    assert r.a.s.outs.view_of().any({ one => one is .Do { secret: true, .. } })
     assert r.sent() == answer("a-1", [], .Some(" hunter2 ")) && r.kept() == ""
-    assert r.a.s.went(1, .Refused(data.Refused { why: "It couldn't be sent." }))
+    assert r.a.s.went(1, .Refused(data.Refused { why: "It couldn't be sent.", quoted: "hunter2" }))
+    assert !(r.a.s.outs.view_of().any({ one => one is .Say { text } && text.contains("hunter2") }))
     r.settle()
     assert r.says().contains("It couldn't be sent.") && !r.says().contains("hunter2") && !r.asked().contains("hunter2")
     // Nor is it there once another item was looked at.

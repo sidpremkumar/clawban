@@ -37,7 +37,7 @@ priv fn check_delete(missions: Vec<json.Kept<data.Mission>>, canvas: data.Canvas
         if mission.id != own { fail no_for("That canvas belongs to another mission.", mission.title) }
     }
     if owner is .Some(mission) {
-        let open: bool = is_open(mission)
+        let open: bool = mission.phase.is_open()
         if open && mission.has_mate() && !(by is .MissionMate { .. }) { fail no_for("That canvas belongs to a mission that is still open and has its own mate.", mission.title) }
         if open && mission.canvas_id == .Some(canvas.id.clone()) { fail no_for("That canvas is the plan of a mission that is still open. Update it instead.", mission.title) }
     }
@@ -53,7 +53,7 @@ priv fn to_tidy(missions: Vec<json.Kept<data.Mission>>, board: data.Board, new: 
         let owner: Option<data.Mission> = drawn_for(missions, canvas.value)
         let theirs: bool = if own.is_some() {
             if owner is .Some(mission) { own == .Some(mission.id) } else { false }
-        } else if owner is .Some(mission) { !is_open(mission) || !mission.has_mate() } else { true }
+        } else if owner is .Some(mission) { !mission.phase.is_open() || !mission.has_mate() } else { true }
         if !theirs { continue }
         count += 1
         if new == .Some(canvas.value.id.clone()) { continue }
@@ -77,13 +77,13 @@ priv fn canvases_page(boards: data.Workspace, board: data.Board) -> data.Canvase
     let missions: Vec<json.Kept<data.Mission>> = boards.missions.lookup(board.id.text()) ?? []
     let rows: Vec<data.CanvasRow> = []
     for canvas in in_order(board.canvases) {
-        let mission: Option<data.DrawnFor> = if drawn_for(missions, canvas.value) is .Some(m) { .Some(data.DrawnFor { id: m.id, is_open: is_open(m), title: m.title.clone() }) } else { .None }
+        let mission: Option<data.DrawnFor> = if drawn_for(missions, canvas.value) is .Some(m) { .Some(data.DrawnFor { id: m.id, is_open: m.phase.is_open(), title: m.title.clone() }) } else { .None }
         rows.push(data.CanvasRow { canvas: canvas.value.clone(), mission })
     }
     let tidy: Vec<data.Tidy> = []
     if to_tidy(missions, board, .None, .Captain { board: board.id }) is .Some(more) { tidy.push(more) }
     for m in missions {
-        if !is_open(m.value) || !m.value.has_mate() { continue }
+        if !m.value.phase.is_open() || !m.value.has_mate() { continue }
         if to_tidy(missions, board, .None, .MissionMate { board: board.id, mission: m.value.id }) is .Some(more) { tidy.push(more) }
     }
     data.CanvasesPage { canvases: rows, tidy }
