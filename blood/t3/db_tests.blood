@@ -175,8 +175,8 @@ test "every query fits a database with just the tables and columns the check ask
         }
         let db = Db.at(home.join("s.db")?)
         db.check()?
-        for sql in [THREADS, LISTED, RUNS, PENDING, REQUESTS, LAST_SAID, FAILURES, PROVIDERS] { assert db.rows(sql, ["[]"])?.is_empty() }
-        assert db.rows(SUBAGENTS, ["[]", ""])?.is_empty()
+        for sql in [THREADS, LISTED, RUNS, PENDING, REQUESTS, LAST_SAID, FAILURES, PROVIDERS, QUEUED, ACTIVE, SESSIONS, PROVIDER] { assert db.rows(sql, ["[]"])?.is_empty() }
+        assert db.rows(SUBAGENTS, ["[]", ""])?.is_empty() && db.rows(ITEM, ["t", "i"])?.is_empty()
         db.close()
     }
 }
