@@ -115,9 +115,16 @@ test "the project's own folder and T3 Code's worktrees stay" {
 
 test "taking the agent off a card lets go of a pane and leaves a thread be" {
     let off: Errand = Errand { command: .Agent(.Detach { card: FIRST }), by_user: false }
-    assert does([off.clone()], true, outside.Known {})?.asked == ["agents.act t \"LetGo\"", "passes.revoke cb_1"] && does([off.clone()], false, outside.Known {})?.asked.is_empty()
-    // What still belongs to Clawban goes on with its token.
-    assert does([off.clone()], true, failing("agents.act", .TimedOut))?.asked.len() == 1
+    for in_rex in [true, false] {
+        let came: Seen = does([off.clone()], in_rex, outside.Known {})?
+        assert came.asked == (if in_rex { ["agents.act t \"LetGo\"", "passes.revoke cb_1"] } else { [] })
+        assert came.told.len() == 1 && came.told[0] is .Detached { card, thread } && card == FIRST && thread.text == "t"
+    }
+    // What still belongs to Clawban goes on with its token, and stays on its card.
+    for fault in [outside.Fault.TimedOut, .Refused, .DryRun] {
+        let kept: Seen = does([off.clone()], true, failing("agents.act", fault))?
+        assert kept.asked.len() == 1 && kept.told.is_empty() && kept.failed.len() == 1
+    }
     let nobody: Seen = does([Errand { command: .Agent(.Detach { card: SECOND }), by_user: true }], true, outside.Known {})?
     assert nobody.asked.is_empty() && nobody.failed[0].1.fault == .NotFound
 }

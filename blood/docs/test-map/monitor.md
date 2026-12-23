@@ -69,7 +69,7 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/monitor/tests/acts.rs` `settling_a_pane_passes_on_whether_the_board_approves_cloves_steps` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `completing_a_board_in_rex_counts_no_coordinator_and_speaks_of_panes` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_failed_message_changes_nothing` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `detaching_lets_go_of_a_pane_and_leaves_a_thread_be` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `detaching_lets_go_of_a_pane_and_leaves_a_thread_be` | `engine/doing_tests.blood` "taking the agent off a card lets go of a pane and leaves a thread be"; `rules/noticed_tests.blood` "an agent that was let go of leaves its card, and one that took its place stays" |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_dry_run_keeps_the_boards_current_and_reaches_no_agent` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `an_agent_that_settles_a_thread_doesnt_connect_clawban_to_t3` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `closing_a_pane_by_hand_keeps_the_agent_and_a_deleted_thread_takes_it_away` | `rules/noticed_tests.blood` "a thread that is gone takes its agent away and nothing else, and a closed pane leaves its agent" |
