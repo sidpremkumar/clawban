@@ -13,15 +13,37 @@ namespace data
     pub updated_at: Option<base.Moment> = .None
 }
 
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Speaker { User, Agent, Captain, MissionMate, Minion, Clawban }
+/// Who a chat shows as speaking. All but `User` and `Agent` come from how a message begins, such as "[Captain]", and anybody can
+/// type that. So this decides how a line looks, and never what somebody may do. `Instructions` is what a coordinator started with.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Speaker { User, Agent, Captain, MissionMate, Minion, Clawban, Inbox, Instructions }
+
+/// What a tool call did. A run of them folds into "Edited 2 files, ran 3 commands", in this order.
+@derive(std.Json, Copy, Eq, std.Enum) @std.Json(rename_all: "camelCase") pub enum ChatTool { Edit, Command, Search, Web, Subagent, Mcp, Other }
+
+/// `Waiting`: for the user.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ChatState { Done, Running, Waiting, Failed, Stopped }
+
+@derive(std.Json, Eq) pub struct ChatPicture { pub name: str, pub path: str }
+
+/// A page that an agent drew in the chat, as a file of the agent's app.
+@derive(std.Json, Eq) pub struct ChatDrawn { pub height: u32, pub path: str, pub title: str }
+
+/// What an entry's `text` is.
+@derive(std.Json, Eq) pub enum ChatBody {
+    /// Markdown, without the opening that says who speaks.
+    Words
+    /// A line of Markdown, such as "Ran `harbour check`". `input` and `output` come cut to a length.
+    Call { tool: ChatTool, input: str, output: str, drawn: Option<ChatDrawn> }
+    Thought
+    /// What was asked. While it waits, `ChatPage.requests` has it under the same id. `answer` is what was picked or typed, never a secret.
+    Question { kind: RequestKind, choices: Vec<InboxOption>, answer: str }
+    Notice { error: bool }
+}
 
 /// One entry of a chat.
 @derive(std.Json, Eq) pub struct ChatItem {
-    pub at: Option<base.Moment> = .None, pub by: Speaker, pub id: str
-    /// Files, by their path.
-    pub pictures: Vec<str> = [], pub text: str
-    /// Of a tool call: its name and what it was about. The text is then its output.
-    pub tool: Option<str> = .None
+    pub at: Option<base.Moment> = .None, pub body: ChatBody = .Words, pub by: Speaker, pub id: str
+    pub pictures: Vec<ChatPicture> = [], pub state: ChatState = .Done, pub text: str
 }
 
 /// A question an agent waits with.
