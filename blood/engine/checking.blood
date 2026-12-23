@@ -19,12 +19,13 @@ const LONGEST_KEY: u64 = 4_096
 pub fn takes_long(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 }
 
 /// Does one of the commands that `takes_long` names, which only the user may ask for: `Owner` saw to that. `EndSignIn` must not wait
-/// behind a `SignIn`. What it gives goes to `Owner.has_set_up`.
-pub fn set_up(what: data.AppCommand, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
+/// behind a `SignIn`. What it gives goes to `Owner.has_set_up`. `grafana` is the
+/// address in the settings.
+pub fn set_up(what: data.AppCommand, grafana: str, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
     match what {
         .SetSecret { name, value } => {
             if !SECRETS[..].any({ known => known == name }) { fail not_that("Clawban keeps no secret of that name.") }
-            if value is .Some(key) { try_and_keep(name, key.trim())? } else { taken_away(name)? }
+            if value is .Some(key) { try_and_keep(name, if name == data.GRAFANA_TOKEN { grafana.trim() } else { "" }, key.trim())? } else { taken_away(name)? }
         }
         .SignIn => sign_in(signing_in)?
         .EndSignIn => {
@@ -32,6 +33,7 @@ pub fn set_up(what: data.AppCommand, signing_in: Shared<std.sync.Mutex<SignIns>>
             SetUp { answer: told_of([]) }
         }
         .ConnectT3 => {
+            outside.Secrets.may_set()?
             outside.Accounts.connect_t3()?
             SetUp { answer: told_of(["Connected to T3 Code."]), services: [outside.Accounts.stands(.T3)], ready: ready() }
         }
@@ -52,14 +54,15 @@ priv fn ready() -> Option<Map<str, bool>> needs { outside.Secrets } {
 
 priv fn service_of(name: str) -> data.Service { if name == data.GRAFANA_TOKEN { .Grafana } else if name == data.T3_TOKEN { .T3 } else { .Linear } }
 
-priv fn try_and_keep(name: str, key: str) -> SetUp needs { SetsUp } fails { outside.Failed } {
+priv fn try_and_keep(name: str, address: str, key: str) -> SetUp needs { SetsUp } fails { outside.Failed } {
     if name == data.LINEAR_SIGN_IN { fail not_that("Only signing in to Linear makes that one.") }
     if key.is_empty() { fail not_that("That key is empty.") }
     // It goes into a header, where a line's end would begin another one.
     if key.len() > LONGEST_KEY || std.bytes.of_str(key).any({ c => c <= ' ' || c > '~' }) { fail not_that("That is no key: it is too long, or has spaces or special characters in it.") }
+    if name == data.GRAFANA_TOKEN && address.is_empty() { fail not_that("Save Grafana's address first.") }
     outside.Secrets.may_set()?
     let service: data.Service = service_of(name)
-    let whose: Result<str, outside.Failed> = try outside.Accounts.whose(name, outside.Secret.new(key))
+    let whose: Result<str, outside.Failed> = try outside.Accounts.whose(name, address, outside.Secret.new(key))
     let (says, state): (str, data.ServiceState) = match whose {
         .Ok(who) => ("Connected as ${without(key, who)}.", .Works)
         .Err(why) => match why.fault {
@@ -72,7 +75,12 @@ priv fn try_and_keep(name: str, key: str) -> SetUp needs { SetsUp } fails { outs
 }
 
 /// Whoever failed shouldn't have quoted the key. If one did, it ends here.
-priv fn without(key: str, text: str) -> str { text.replace(key, "…") }
+priv fn without(key: str, text: str) -> str {
+    let redactor: keys.Redactor = keys.Redactor.new()
+    redactor.register(key)
+    // It leaves short ones alone.
+    redactor.clean(text).replace(key, "…")
+}
 
 priv fn taken_away(name: str) -> SetUp needs { SetsUp } fails { outside.Failed } {
     outside.Secrets.set(name, .None)?

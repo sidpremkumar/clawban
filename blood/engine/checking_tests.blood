@@ -1,6 +1,7 @@
 namespace engine
 
 const KEY: str = "made-up-key-1"
+const GRAFANA: str = "https://grafana.example"
 
 /// A file of keys and the services behind it. `fails` is what trying a key comes to, `cant_keep` what the file says.
 struct KeyRing {
@@ -11,13 +12,13 @@ struct KeyRing {
 }
 
 layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Secrets {
-    fn whose(name: str, key: outside.Secret) -> str fails { outside.Failed } {
-        told_ring(ring, "try $name")?
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
+        told_ring(ring, "try $name$address")?
         "Ada"
     }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } {
         let commands: Vec<data.AppCommand> = Shared.with_mutex(ring) { mut d => std.mem.replace(mut d.meanwhile, []) }
-        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, signing_in)? } }
+        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, signing_in)? } }
         told_ring(ring, "sign in")?
         outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
     }
@@ -53,13 +54,13 @@ priv fn holding(name: str, key: str) -> Map<str, str> {
 }
 
 /// Does them one after the other with a ring, and gives what each came to and the ring after them.
-priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
+priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
     let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(move ring)
     defer Shared.release_mutex<KeyRing>(move state)
     let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
     defer Shared.release_mutex<SignIns>(move signing_in)
     let came: Vec<Result<SetUp, outside.Failed>> = []
-    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, signing_in)) } }
+    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, signing_in)) } }
     (came, Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) })
 }
 
@@ -69,7 +70,7 @@ priv fn fault_of(came: Result<SetUp, outside.Failed>) -> Option<outside.Fault> {
 test "a key is tried before it is kept, and the answer says whose it is" {
     for (name, service) in [(data.LINEAR_KEY, data.Service.Linear), (data.GRAFANA_TOKEN, .Grafana), (data.T3_TOKEN, .T3)] {
         let (came, ring) = at_ring([key(name, .Some(" $KEY\n"))], KeyRing {})
-        assert ring.asked == ["try $name", "keep $name"] && ring.secrets.lookup(name) == .Some(KEY)
+        assert ring.asked == ["try $name${if service == .Grafana { GRAFANA } else { "" }}", "keep $name"] && ring.secrets.lookup(name) == .Some(KEY)
         let .Ok(done) = came[0] else { assert false; return }
         assert done.answer.notes == ["Connected as Ada."] && done.services == [data.ServiceRow { service, state: .Works, says: "Connected as Ada." }]
         assert done.ready.clone().and_then({ move all => all.lookup(name) }) == .Some(true)
@@ -97,11 +98,14 @@ test "what Clawban keeps no secret for, and what is no key, is refused before an
     ]
     let (came, ring) = at_ring(bad, KeyRing {})
     assert came.all({ one => fault_of(one) == .Some(.Refused) }) && ring.asked.is_empty()
+    // Grafana's token belongs to an address.
+    let (homeless, ring) = at_ring([key(data.GRAFANA_TOKEN)], KeyRing {}, " ")
+    assert fault_of(homeless[0]) == .Some(.Refused) && ring.asked.is_empty()
 }
 
 test "in a dry run, or with a file of keys nobody can read, a key is not even tried" {
     for fault in [outside.Fault.DryRun, .Unreadable] {
-        let (came, ring) = at_ring([key(data.GRAFANA_TOKEN), .SignIn], KeyRing { cant_keep: unwell(fault) })
+        let (came, ring) = at_ring([key(data.GRAFANA_TOKEN), .SignIn, .ConnectT3], KeyRing { cant_keep: unwell(fault) })
         assert came.all({ one => fault_of(one) == .Some(fault) }) && ring.asked.is_empty()
     }
 }
@@ -113,7 +117,7 @@ test "no answer and no failure has the key in it, also when the service quotes i
             .Ok(done) => "${std.json.encode<data.Answer>(done.answer)} ${done.services[0].says}"
             .Err(why) => "${why.why} ${why.quoted}"
         }
-        assert said.contains("No … here.") && !said.contains(KEY)
+        assert said.contains("No [REDACTED] here.") && !said.contains(KEY)
     }
 }
 

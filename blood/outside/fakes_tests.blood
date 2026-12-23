@@ -92,8 +92,8 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
         let _ = note(state, "wish ${std.json.encode<data.Wish>(wish)}")
         if wish is .HasApp(app) { Shared.with_mutex(state) { mut s => s.apps.contains(app) } } else { true }
     }
-    fn whose(name: str, key: Secret) -> str fails { Failed } {
-        let _ = note(state, "try $name")
+    fn whose(name: str, address: str, key: Secret) -> str fails { Failed } {
+        let _ = note(state, "try $name$address")
         "Ada"
     }
     fn sign_in() -> SignedIn fails { Failed } {
