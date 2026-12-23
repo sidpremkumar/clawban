@@ -3,9 +3,6 @@ namespace screens.pulls
 
 /// A draft or not, it can still change.
 pub fn is_live(p: data.Pull) -> bool { p.state is .Open }
-pub fn is_failing(p: data.Pull) -> bool { is_live(p) && p.checks is .Failing }
-/// Nobody approved it or asked for changes.
-pub fn awaits(p: data.Pull) -> bool { p.review is .ReviewRequired | .None }
 
 /// The repository, or the address of one that names none.
 pub fn repo_of(p: data.Pull) -> str { if data.pull_parts(p.url) is .Some(parts) { parts.0.clone() } else { p.url.clone() } }
