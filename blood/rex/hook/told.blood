@@ -45,18 +45,9 @@ fn folder_of(folder: str, home: str) -> Option<str> {
     if path.starts_with("/") { .Some(path) } else { .None }
 }
 
-/// The installed app's bundle, and where the first versions of its hook wrote. They were put into the settings of the command lines
-/// without a folder, and an update of the app leaves those as they are.
-const INSTALLED: str = "com.sidpremkumar.clawban"
+/// Where the first versions of the installed app's hook wrote. They were put into the settings of the command lines without a folder, and
+/// an update of the app leaves those as they are.
 const ITS_STATES: str = "~/Library/Application Support/Clawban/rex-state"
 
-/// The folder of a hook that isn't told one. Only the installed app's has one; empty for any other.
-fn own_folder(program: str) -> str needs { std.sys.Fs } {
-    let path = std.sys.Fs.resolve(program) ?? return ""
-    let parts = path.split("/Contents/MacOS/")
-    if parts.len() != 2 || parts[1].contains("/") { return "" }
-    let found = try { files.Folder.open("${parts[0]}/Contents")?.load("Info.plist", 65_536)? } catch { files.Failed { .. } => return "" }
-    let info = std.text.from_utf8(found ?? return "") ?? return ""
-    let after = info.split("<key>CFBundleIdentifier</key>")
-    if after.len() == 2 && after[1].trim_start().starts_with("<string>$INSTALLED</string>") { ITS_STATES } else { "" }
-}
+/// The folder of a hook that isn't told one: only the installed app's has one. `app` is [[store.installed_app]]'s word.
+fn own_folder(app: Option<str>) -> str { if app.is_some() { ITS_STATES } else { "" } }

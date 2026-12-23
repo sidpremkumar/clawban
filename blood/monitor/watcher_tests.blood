@@ -18,7 +18,8 @@ test "an hour with nothing to watch has no wake-up at all" {
     for agents in cases {
         provide { std.sys.Clock.Test } {
             let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, outside.Known {}, true)
-            assert m.wakes == 0 && m.reads == 1 && m.asked.is_empty() && m.asks.is_empty()
+            // At the start it reads the boards and what the user looks at.
+            assert m.wakes == 0 && m.reads == 2 && m.asked.is_empty() && m.asks.is_empty()
         }
     }
 }
@@ -40,6 +41,17 @@ test "wake-ups in an hour are counted, and never more than Rust's" {
             let first: u64 = agents.len() + pulls_said(m)
             assert m.asks.len() == first && pulls_said(m) <= 1
         }
+    }
+}
+
+test "an agent at work is looked at less often while the app isn't in front, and again as before once it is" {
+    let runs: Vec<data.Agent> = [in_rex(an_agent("r-1", .Running))]
+    let (one, other): (data.Page, data.Page) = (looking_at(.Some(.Board(n<base.of.Board>(1)))), looking_at(.Some(.Card(n<base.of.Card>(1)))))
+    // For how long, and how often by then: each 5 seconds, from 61 on each 20, and from 122 on each 5 again.
+    for (ends_s, looks) in [(60i64, 12u64), (121, 16), (182, 27)] {
+        let later: Vec<(i64, data.Workspace, data.Event)> = [(second, boards(runs), data.Event.Changed(.Looking)) for second in [32i64, 61, 122]]
+        let night: Night = Night { boards: boards(runs), ends_s, later, shown: [(0, one.clone()), (32, other.clone()), (61, looking_at(.None)), (122, one.clone())] }
+        provide { std.sys.Clock.Test } { std.test.assert_eq("by $ends_s", sleep_through(night, outside.Known { agents: runs.clone() }, false).count("agents.look"), looks) }
     }
 }
 
