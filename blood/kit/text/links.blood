@@ -4,23 +4,16 @@ namespace kit.text
 
 /// An `http` or `https` address, taken apart as far as it is needed here.
 struct Web {
+    /// In lower case, without a name before it and a port after it.
     host: str
     /// Without the `/` it starts with, a query or a `#`.
     path: str
 }
 
 fn Web.parse(url: str) -> Option<Web> {
-    let start = scheme(url) ?? 0
-    if !std.text.eq_ignore_ascii_case(url[..start], "http") && !std.text.eq_ignore_ascii_case(url[..start], "https") { return .None }
-    if !url.matches_at(start, "://") { return .None }
-    let rest: view str = without_query(url[start + 3..])
-    let slash = std.text.find_byte_in(rest, 0, rest.len(), '/')
-    let host: view str = rest[..slash]
-    // Without a name before it and a port after it.
-    host = host[host.rskip_bytes(host.len(), { b => b != '@' })..]
-    host = host[..host.skip_bytes(0, { b => b != ':' })]
-    if host.is_empty() { return .None }
-    .Some(Web { host: std.text.ascii_lower_str(host.to_owned()), path: rest[std.num.min(slash + 1, rest.len())..].clone() })
+    if !base.is_web(url) { return .None }
+    let known = (try std.url.parse(url)).ok()?
+    .Some(Web { host: known.host, path: known.path[std.num.min(1u64, known.path.len())..].clone() })
 }
 
 /// The parts of the path of an address at `host` or `www.host`.
