@@ -6,8 +6,9 @@
 // 2 is a failure, or a call that isn't one of these.
 //   usage run|try SHARED SAMPLES LOG SETTLE SECONDS ACTION SHOT -- BINARY ARGS..
 // Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
-// frames, the processes, what the window server used and what everything but the app used (% of one core), and why the run is
-// spoiled ("-" when it isn't). SAMPLES gets one line a second. The first touch ends the app at once, and the line says "thrown away";
+// frames, the processes, what the window server used and what everything but the app used (% of one core), the user's other
+// processes over 20%, the window's sizes, how many pictures as large as it the app holds, their MB, the frames before measuring, and why the run is spoiled ("-" when it isn't). With $MEASURE_MEMORY the load spoils no run, the
+// Mac's memory does, and start and CPU stay empty. SAMPLES gets one line a second. The first touch ends the app at once, and the line says "thrown away";
 // $MEASURE_FAKE is a test's file of facts, such as "idle 400 mic 1"; no window is waited for, and the run is spoiled.
 // ACTION: none | hide | roll:X,Y (the wheel, 40 points 120 times a second, two seconds down and two up) | drag:X,Y,TOX (takes
 // the card at X,Y and sweeps it up and down the column at TOX, 120 moves a second). X and Y count from the window's top left.
@@ -123,7 +124,7 @@ func playing() -> String? {
 /// Why no window may open now.
 func mayNot() -> String? {
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-    if isSo("locked", session?["CGSSessionScreenIsLocked"] as? Bool ?? (session == nil)) { return "the screen is locked" }
+    if isSo("locked", session?["CGSSessionScreenIsLocked"] as? Bool == true || session?["kCGSSessionOnConsoleKey"] as? Bool != true) { return "the screen is locked, or another user's" }
     if isSo("asleep", CGDisplayIsAsleep(CGMainDisplayID()) != 0) { return "the display sleeps" }
     if untouched() < 300 { return "someone used this Mac \(Int(untouched())) s ago, not 5 minutes" }
     if isSo("filled", filled()) { return "an app is in full screen" }
@@ -189,9 +190,9 @@ func use(_ pid: pid_t) -> Use? {
     return Use(cpu: ticks * Double(base.numer) / Double(base.denom) / 1e9, memory: Double(info.ri_phys_footprint) / 1_048_576)
 }
 
-func window(of pid: pid_t) -> (id: CGWindowID, frame: CGRect)? {
+func window(of pid: pid_t, _ which: CGWindowListOption = .optionOnScreenOnly) -> (id: CGWindowID, frame: CGRect)? {
     if faked("window") != nil { return (0, .zero) }
-    let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]]
+    let list = CGWindowListCopyWindowInfo(which, kCGNullWindowID) as! [[String: Any]]
     for w in list where w["kCGWindowOwnerPID"] as? pid_t == pid {
         let frame = CGRect(dictionaryRepresentation: w["kCGWindowBounds"] as! CFDictionary)!
         if frame.width > 600 { return (w["kCGWindowNumber"] as! CGWindowID, frame) }
@@ -210,6 +211,40 @@ func end(_ pid: pid_t) {
     for each in below(pid) + [pid] { kill(each, SIGTERM) }
     for _ in 0..<30 { if waitpid(pid, nil, WNOHANG) != 0 { return }; pause(0.1) }
     kill(pid, SIGKILL)
+}
+
+/// The Mac's memory pressure (1 is normal), the swap in use, and the pages swapped in and out since it started.
+func swapping() -> [UInt64] {
+    if let pages = faked("swapped") { return [1, 0, UInt64(pages)!, 0] }
+    var level: Int32 = 0, swap = xsw_usage(), pages = vm_statistics64(), one = 4, all = MemoryLayout<xsw_usage>.size
+    var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / 4)
+    sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &one, nil, 0)
+    sysctlbyname("vm.swapusage", &swap, &all, nil, 0)
+    _ = withUnsafeMutablePointer(to: &pages) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count) }
+    }
+    return [UInt64(level), swap.xsu_used, pages.swapins, pages.swapouts]
+}
+
+/// How many pictures of the window's own size in pixels, such as a Metal layer's drawables, are in the memory of `pid`, and their MB.
+/// macOS's `footprint` counts them; its whole answer goes beside the samples.
+func pictures(of pid: pid_t) -> (count: Int, size: Double) {
+    let tool = Process(), pipe = Pipe(), scale = NSScreen.main?.backingScaleFactor ?? 2
+    tool.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
+    (tool.arguments, tool.standardOutput) = (["-v", "-p", String(pid)], pipe)
+    gate.lock()
+    guard (try? tool.run()) != nil else { fail("footprint doesn't run") }
+    gate.unlock()
+    let said = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    try? said.write(toFile: a[3] + ".footprint", atomically: true, encoding: .utf8)
+    let large = faked("picture") ?? window(of: pid, .optionAll).map { "\(Int($0.frame.width * scale))x\(Int($0.frame.height * scale))" } ?? "none"
+    // FROM - TO [object] resident dirty clean reclaimable IOSurface SID: ID WxH .., in pages of 16 KB
+    var held: [Double] = []
+    for line in said.split(separator: "\n") {
+        let f = line.split(separator: " ")
+        if f.count > 11, f[8] == "IOSurface", f[11] == large, let pages = Double(f[5]), pages > 0 { held.append(pages / 64) }
+    }
+    return (held.count, held.reduce(0, +))
 }
 
 func act(on pid: pid_t) {
@@ -248,13 +283,15 @@ func act(on pid: pid_t) {
     }
 }
 
-var spoiled = Set(busy().map { "\($0) ran" })
+let memoryOnly = ProcessInfo.processInfo.environment["MEASURE_MEMORY"] != nil
+func compiling() -> [String] { memoryOnly ? [] : busy().map { "\($0) ran" } }
+var spoiled = Set(compiling()), sizes = Set<String>(), busy20: [String] = []
 Thread.detachNewThread {
     _ = waitToStop()
     gate.lock()
     // The app, and whoever takes its picture.
     below(getpid()).forEach { kill($0, SIGKILL) }
-    print("0\t0\t0\t0\t0\t0\t-\t0\t0\tthrown away")
+    print("0\t0\t0\t0\t0\t0\t-\t0\t0\t-\t-\t-\t-\t-\tthrown away")
     exit(0)
 }
 let began = now(), pid = start()
@@ -266,11 +303,11 @@ let took = (now() - began) * 1000
 pause(1)
 act(on: pid)
 // A build in these seconds spoils the run too: it may end just before the first sample.
-for _ in 0..<Int(settle - 1) { spoiled.formUnion(busy().map { "\($0) ran" }); pause(1) }
+for _ in 0..<Int(settle - 1) { spoiled.formUnion(compiling()); pause(1) }
 
 var names = Set<String>(), first: [pid_t: Double] = [:], last: [pid_t: Double] = [:]
 var samples: [(at: Double, cpu: Double, memory: Double, frames: UInt64)] = []
-let serverBefore = windowServer(), cpuBefore = everyone(), before = shared.pointee, macBefore = wholeMac(), from = now()
+let serverBefore = windowServer(), cpuBefore = everyone(), before = shared.pointee, macBefore = wholeMac(), swapBefore = swapping(), from = now()
 for i in 0...seconds {
     pause(from + Double(i) - now())
     guard use(pid) != nil else { fail("the app ended early; see \(a[4])") }
@@ -284,17 +321,21 @@ for i in 0...seconds {
         memory += u.memory
     }
     samples.append((now(), last.reduce(0) { $0 + $1.value - first[$1.key]! }, memory, shared.pointee.frames))
-    spoiled.formUnion(busy().map { "\($0) ran" })
+    spoiled.formUnion(compiling())
+    if let frame = window(of: pid, .optionAll)?.frame { sizes.insert("\(Int(frame.width))x\(Int(frame.height))") }
+    if memoryOnly, swapping() != swapBefore || swapBefore[0] != 1 { spoiled.insert("memory pressure or swap") }
 }
 let after = shared.pointee
 let others = max(0, (wholeMac() - macBefore - samples.last!.cpu) / max(now() - from, 0.001) * 100)
 let serverAfter = windowServer()
 let server = (serverAfter.cpu - serverBefore.cpu) / (serverAfter.at - serverBefore.at) * 100
-if seconds > 0 && others > 200 { spoiled.insert("a busy Mac") }
+if sizes.count != 1 { spoiled.insert("the window changed its size") }
+if seconds > 0 && others > 200 && !memoryOnly { spoiled.insert("a busy Mac") }
 if seconds > 0 {
     for (each, cpu) in everyone() where last[each] == nil && each != getpid() {
         let load = (cpu - (cpuBefore[each] ?? 0)) / (now() - from) * 100
-        if load > 80 { spoiled.insert(String(format: "%@ used %.0f%%", (path(each) as NSString).lastPathComponent, load)) }
+        if load > 20 { busy20.append(String(format: "%@ %.0f%%", (path(each) as NSString).lastPathComponent, load)) }
+        if load > 80 && !memoryOnly { spoiled.insert(String(format: "%@ used %.0f%%", (path(each) as NSString).lastPathComponent, load)) }
     }
 }
 if after.changes != before.changes { spoiled.insert("focus or cover changed") }
@@ -302,6 +343,7 @@ if after.covered != 0 && action != "hide" { spoiled.insert("covered") }
 if after.active != (ProcessInfo.processInfo.environment["MEASURE_FOCUS"] == nil ? 0 : 1) && action != "hide" { spoiled.insert("wrong focus") }
 if a[1] == "try" { spoiled.insert("a try") }
 if faked("") != nil { spoiled.insert("faked") }
+let held = pictures(of: pid)
 if a[8] != "-" {
     // ../drive/eyes.swift, built beside this.
     gate.lock()
@@ -312,9 +354,10 @@ if a[8] != "-" {
 end(pid)
 
 let steps = zip(samples, samples.dropFirst()).map { (($1.cpu - $0.cpu) / ($1.at - $0.at) * 100, $1.memory, $1.frames - $0.frames) }
-try steps.map { String(format: "%.3f\t%.1f\t%d", $0.0, $0.1, $0.2) }.joined(separator: "\n").write(toFile: a[3], atomically: true, encoding: .utf8)
+try steps.map { String(format: "%.3f\t%.1f\t%d", memoryOnly ? .nan : $0.0, $0.1, $0.2) }.joined(separator: "\n").write(toFile: a[3], atomically: true, encoding: .utf8)
 let s = samples.first!, e = samples.last!, memory = samples.map(\.memory), span = max(e.at - s.at, 0.001)
 gate.lock()
-print(String(format: "%.0f\t%.3f\t%.3f\t%.1f\t%.1f\t%d", took, (e.cpu - s.cpu) / span * 100, steps.map(\.0).max() ?? 0,
-             memory.reduce(0, +) / Double(memory.count), memory.max()!, e.frames - s.frames),
-      names.sorted().joined(separator: "+"), String(format: "%.2f\t%.0f", server, others), spoiled.isEmpty ? "-" : spoiled.sorted().joined(separator: ", "), separator: "\t")
+print((memoryOnly ? "\t\t" : String(format: "%.0f\t%.3f\t%.3f", took, (e.cpu - s.cpu) / span * 100, steps.map(\.0).max() ?? 0))
+      + String(format: "\t%.1f\t%.1f\t%d", memory.reduce(0, +) / Double(memory.count), memory.max()!, e.frames - s.frames),
+      names.sorted().joined(separator: "+"), (memoryOnly ? "" : String(format: "%.2f", server)) + String(format: "\t%.0f\t", others) + (busy20.isEmpty ? "none" : busy20.sorted().joined(separator: " + ")),
+      sizes.sorted().joined(separator: ", "), String(format: "%d\t%.1f\t%d", held.count, held.size, before.frames), spoiled.isEmpty ? "-" : spoiled.sorted().joined(separator: ", "), separator: "\t")
