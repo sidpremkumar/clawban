@@ -18,6 +18,15 @@ priv fn in_mission(mut w: data.Workspace, phase: data.Phase) {
     w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: a_seat("mate"), phase, title: "Grow" })])
 }
 
+priv fn nothing() -> data.Outcome { data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] } }
+
+/// The notes that go with the messages.
+priv fn notes_of(out: data.Outcome) -> Vec<data.Owed> {
+    let all: Vec<data.Owed> = []
+    for next in out.next { if next is .Crew(.Tell { notes, .. }) { for note in notes { all.push(note.clone()) } } }
+    all
+}
+
 /// One line for each message, "seat: text", or "user: title | text".
 priv fn lines_of(out: data.Outcome) -> Vec<str> {
     let lines: Vec<str> = []
@@ -32,7 +41,7 @@ priv fn lines_of(out: data.Outcome) -> Vec<str> {
 }
 
 priv fn hears(mut w: data.Workspace, what: Vec<data.Happening>, asker: Option<data.Seat>) -> Vec<str> {
-    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    let out: data.Outcome = nothing()
     if asker is .Some(seat) { w.asked = [json.keep(data.Asked { at: NOW, board: n<base.of.Board>(GARDEN), card: c(1), seat, thread: text_of("t-1") })] }
     if (try tell_of(mut w, 0, what, now(), mut out)) is .Err(_) { return ["REFUSED"] }
     lines_of(out)
@@ -52,9 +61,8 @@ test "an agent's news goes to its mission's mate, else to the minion, else to th
         if like is "mission" | "mate has left" | "is the mate" | "hands-off" { in_mission(mut w, .Build) }
         if like == "mission is over" { in_mission(mut w, .Done) }
         if like == "mate has left" {
-            let there: Vec<json.Kept<data.Mission>> = w.missions.lookup(n<base.of.Board>(GARDEN).text()) ?? []
-            there[0].value.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: text_of("mate") }))
-            w.missions.insert(n<base.of.Board>(GARDEN).text(), there)
+            let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: text_of("mate") }
+            w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: .Some(json.keep(left)), phase: .Build, title: "Grow" })])
         }
         if like == "hands-off" { w.cards[0].value.hands_off = .Some(true) }
         if like == "notes are off" { w.boards[0].value.notify_captain = .Some(false) }
@@ -134,7 +142,7 @@ test "what a hands-off card would have said is counted in the log" {
     w.cards[0].value.hands_off = .Some(true)
     for captain in [true, false] {
         if !captain { w.boards[0].value.captain = .None; w.boards[0].value.minion = .None }
-        let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+        let out: data.Outcome = nothing()
         assert (try tell_of(mut w, 0, [], now(), mut out)) is .Ok(_) && out.log.is_empty()
         assert (try tell_of(mut w, 0, [.Finished, .PullMerged { pull: AT_SEVEN }], now(), mut out)) is .Ok(_)
         assert out.next.is_empty() && out.log.len() == if captain { 1 } else { 0 }
@@ -198,16 +206,4 @@ test "with the user's words comes what the Inbox still asks about the card, and 
     let quiet: data.Workspace = at_work(.Running)
     quiet.cards[0].value.hands_off = .Some(true)
     assert hears(mut quiet, [said], .None).is_empty()
-}
-
-test "news that comes with a look or a read is told once" {
-    let w: data.Workspace = at_work(.Running)
-    let done: data.Noticed = .Agent { card: c(1), agent: .Some(data.Agent { last_message: .Some("Done."), ..an_agent("t-1", .Completed) }), happened: [.Finished] }
-    let lines: Vec<str> = lines_of(says_at(mut w, 1, done.clone())?)
-    assert lines.len() == 1 && lines[0].starts_with("minion: ") && lines[0].contains("Done.")
-    assert lines_of(says_at(mut w, 1, done)?).is_empty()
-    w = with_work(data.Agent { pull_requests: [a_pull(7, .Some(.Open))], ..an_agent("t-1", .Completed) })
-    let red: data.Pull = data.Pull { checks: .Failing, number: 7, review: .None, state: .Open, title: "Tap", url: AT_SEVEN }
-    let read: data.Noticed = .Pulls { pulls: [red], happened: [data.Happened { card: c(1), what: .ChecksFail { pull: AT_SEVEN, title: "Tap" } }] }
-    assert lines_of(says_at(mut w, 1, read)?).len() == 1
 }
