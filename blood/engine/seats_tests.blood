@@ -23,6 +23,7 @@ layer PassesOn: data.BoardRules {
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
+fn titling(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(SECOND, "Weed $change") } }
 fn seating(seat: data.Seat) -> data.Command {
     .Crew(.Start { board: HOME, seat, how: data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None } })
 }
@@ -199,5 +200,25 @@ test "a pane whose captain is taken off the board goes on without Clawban, and i
         // With a board go the tokens of all on it.
         let done: Done = o.act_all([data.Ask { change: "gone", by: .User, command: .Board(.Delete { board: HOME }) }], AT)
         assert done.answers[0].is_ok() && does(done.after, true, outside.Known {})?.asked == ["passes.end_on"]
+    }
+}
+
+test "an agent in Rex loses its token with its card, however that goes, and nobody else does" {
+    // Whether the card syncs, so that it stays out of sight until its issue is in the archive, and whether one tool call does several things.
+    for (syncs, together) in [(false, false), (false, true), (true, false), (true, true)] {
+        provide { Real } {
+            let o: Owner = with_missions()?
+            let .Everything(boards) = with_agent(true)? else { assert false; return }
+            o.boards.value.cards = boards.cards.clone()
+            if syncs { o.boards.value.cards[0].value.linear = .Some(json.keep(link("5"))) }
+            let gone: data.CardCommand = .Delete { card: FIRST }
+            let command: data.Command = if together { .Card(.Together([.Edit { card: FIRST, edits: [.Title("Dig")] }, gone])) } else { .Card(gone) }
+            assert o.act_all([titling("a")], AT).after.is_empty()
+            let done: Done = o.act_all([data.Ask { change: "b", by: .User, command }], AT)
+            assert done.answers[0].is_ok() && has_card(o.boards.value, SECOND) && !has_card(o.boards.value, FIRST) && o.boards.value.cards.len() == (if syncs { 2 } else { 1 })
+            assert does(done.after, true, outside.Known {})?.asked == ["passes.revoke cb_1"]
+            // It ends once.
+            assert o.act_all([titling("c")], AT).after.is_empty()
+        }
     }
 }

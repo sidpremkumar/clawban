@@ -136,6 +136,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             let _ = moves.write(o.home)
             return Done { after: o.begin(move after, asks, mut answers, at), answers }
         }
+        for errand in without_card(o.boards.value, next.value) { after.push(errand.clone()) }
         let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
         if failed is .Some(why) {
             let _ = moves.drop_pictures(o.home)
@@ -147,6 +148,17 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         let _ = moves.write(o.home)
         return Done { after: o.begin(move after, asks, mut answers, at), answers }
     }
+}
+
+/// The tokens of agents in Rex whose card was deleted, by whatever command, or is being deleted. With a board go those of all on it anyway.
+priv fn without_card(old: data.Workspace, new: data.Workspace) -> Vec<Errand> {
+    let out: Vec<Errand> = []
+    for c in old.cards {
+        if c.value.agent is .Some(agent) && agent.value.rex is .Some(pane) && has_card(old, c.value.id) && !has_card(new, c.value.id) && new.boards.any({ b => b.value.id == c.value.board_id }) {
+            out.push(Errand { command: .Card(.Delete { card: c.value.id }), by_user: false, ends: .Some(pane.value.agent_id.clone()) })
+        }
+    }
+    out
 }
 
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.

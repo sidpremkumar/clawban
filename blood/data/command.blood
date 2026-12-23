@@ -33,6 +33,20 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
+/// Whether it is answered only when something outside is done, which can take minutes. Whoever asks gives it a thread of its own.
+pub fn Command.takes_long(command: Command) -> bool {
+    match command {
+        .Agent(what) => what is .Start { .. } | .QuickTask { .. }
+        .Crew(what) => what is .Start { .. } | .Replace { .. }
+        .Canvas(what) => what is .Draw { .. }
+        .Card(what) => what is .CreateTicket { .. }
+        // The user signs in, in the browser.
+        .App(what) => what is .SignIn
+        // A project in Linear, or an icon from the web.
+        .Board(what) => what.asks_first()
+        .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
+    }
+}
 
 @derive(std.Json, Eq) pub enum BoardCommand {
     Create { name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
@@ -239,8 +253,16 @@ pub const INSTRUCTIONS: u32 = 28
     SendInbox { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
-    NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
+    /// Without a board, a card or a mission a click on it opens nothing. The rules make the title when it is blank.
+    NotifyUser {
+        board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str>
+        kind: Telling = .Notice
+    }
 }
+
+/// `Question` and `ReplyToAgent`, the user's word before an agent is answered, open the chat, else the card. `Update` and `Notice`,
+/// which is Clawban's own, open the card, else the chat. Only `Update` is silent.
+@derive(std.Json, Copy, Eq) pub enum Telling { Notice, Question, ReplyToAgent, Update }
 
 /// What whoever adds an item says of it. The rest of `InboxItem` is what happened to it since, and only the rules write that.
 @derive(std.Json, Eq) pub struct InboxDraft {

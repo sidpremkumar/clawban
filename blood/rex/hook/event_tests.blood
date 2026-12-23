@@ -38,9 +38,13 @@ test "each event of a command line has its state" {
     for (cli, name, state) in all { std.test.assert_eq("${name_of(cli)} $name", after(cli, "{\"hook_event_name\":\"$name\"}"), state) }
 }
 
-test "only notifications that ask something wait" {
-    for (kind, waits) in [("permission_prompt", true), ("Idle_Prompt", true), ("elicitation_dialog", true), ("", true), ("auth_success", false)] {
-        std.test.assert_eq(kind, after(.Claude, "{\"event\":\"Notification\",\"notificationType\":\"$kind\"}").is_some(), waits)
+test "only notifications that are known to ask nothing don't wait" {
+    for (kind, waits) in [
+        ("permission_prompt", true), ("Idle_Prompt", true), ("elicitation_dialog", true), ("elicitation_url_dialog", true), ("agent_needs_input", true), ("made_up_kind", true), ("", true)
+        ("auth_success", false), ("Elicitation_Complete", false), ("elicitation_response", false)
+    ] {
+        let state: Option<base.HookState> = if waits { .Some(.Waiting) } else { .None }
+        std.test.assert_eq(kind, after(.Claude, "{\"event\":\"Notification\",\"notificationType\":\"$kind\"}"), state)
     }
 }
 

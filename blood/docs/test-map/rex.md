@@ -43,7 +43,7 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-rex-protocol/src/payload/tests.rs` `the_first_filled_key_wins_and_other_types_are_skipped` | `rex/hook/event_tests.blood` "the first filled key counts, and a value of another type is none" |
 | `clawban-rex-protocol/src/payload/tests.rs` `anything_but_an_object_is_an_empty_payload` | `rex/hook/event_tests.blood` "anything but one JSON object says nothing". Half of an emoji is written as `�` and the event counts; an event with values more than 128 deep in each other says nothing |
 | `clawban-rex-protocol/src/payload/tests.rs` `each_cli_event_has_its_state` | `rex/hook/event_tests.blood` "each event of a command line has its state" |
-| `clawban-rex-protocol/src/payload/tests.rs` `only_notifications_that_ask_something_wait` | `rex/hook/event_tests.blood` "only notifications that ask something wait" |
+| `clawban-rex-protocol/src/payload/tests.rs` `only_notifications_that_ask_something_wait` | `rex/hook/event_tests.blood` "only notifications that are known to ask nothing don't wait" |
 | `clawban-rex-protocol/src/payload/tests.rs` `only_the_first_invocation_of_a_turn_starts_it` | `rex/hook/event_tests.blood` "only the first call of a turn starts it" |
 | `clawban-rex-protocol/src/text.rs` `what_a_reader_sees_as_one_character_counts_once` | `rex/hook/event_tests.blood` "a long message and a long name are cut, and what a reader sees as one character counts once" |
 
