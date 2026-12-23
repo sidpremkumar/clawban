@@ -6,6 +6,8 @@ pub shareable extern service Sys {
     fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64 = "web_ask";
     fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64 = "web_connect";
     fn say(id: u64, bytes: [u8]) -> i32 = "web_say";
+    fn lookup(host: [u8], timeout_ms: u64) -> u64 = "web_lookup";
+    fn pipe(address: [u8], port: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64 = "web_pipe";
     fn watch(id: u64) -> i32 = "web_watch";
     fn unwatch(fd: i32) = "web_unwatch";
     fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 = "web_take";
@@ -17,6 +19,8 @@ pub shareable service Native {
     fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64;
     fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64;
     fn say(id: u64, bytes: [u8]) -> i32;
+    fn lookup(host: [u8], timeout_ms: u64) -> u64;
+    fn pipe(address: [u8], port: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64;
     fn watch(id: u64) -> i32;
     fn unwatch(fd: i32);
     fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32;
@@ -29,6 +33,10 @@ pub layer Native.Live: Native needs { Sys } {
     }
     fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64 { Sys.connect(url, headers, timeout_ms, max_bytes) }
     fn say(id: u64, bytes: [u8]) -> i32 { Sys.say(id, bytes) }
+    fn lookup(host: [u8], timeout_ms: u64) -> u64 { Sys.lookup(host, timeout_ms) }
+    fn pipe(address: [u8], port: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64 {
+        Sys.pipe(address, port, name, request, timeout_ms, max_bytes)
+    }
     fn watch(id: u64) -> i32 { Sys.watch(id) }
     fn unwatch(fd: i32) { Sys.unwatch(fd) }
     fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 { Sys.take(id, mut buffer, mut len, mut number) }
@@ -44,8 +52,16 @@ priv const FAILED: i32 = 4
 pub const OPENED: i32 = 5
 pub const TEXT: i32 = 6
 priv const MORE: i32 = 0x100
-priv const E_LOST: u32 = 1
+pub const E_LOST: u32 = 1
+pub const E_TIMED_OUT: u32 = 2
+pub const E_NOT_FOUND: u32 = 3
+pub const E_UNREACHABLE: u32 = 4
+pub const E_TOO_LARGE: u32 = 5
+pub const E_REDIRECTS: u32 = 6
+pub const E_ADDRESS: u32 = 12
 pub const E_STOPPED: u32 = 13
+/// Not from C: what `http1.blood` can't read.
+pub const E_UNREADABLE: u32 = 16
 
 /// One of `WEB_E_*`. Callers of this package get it as an `outside.Failed`.
 @derive(Copy, Eq) pub struct Trouble { pub code: u32 }
@@ -67,6 +83,7 @@ pub fn Trouble.failed(t: Trouble) -> outside.Failed {
         13 => (.Unreachable, "The connection was closed."),
         14 => (.NotReady, "The server doesn't accept the token."),
         15 => (.Refused, "The server doesn't offer this connection."),
+        16 => (.Unreadable, "The server's answer can't be read."),
         _ => (.Unreachable, "The connection was lost."),
     }
     outside.Failed { fault, why }

@@ -1,8 +1,11 @@
-// URLSession behind the C interface in web.h.
+// URLSession and Network.framework behind the C interface in web.h.
 #import "web.h"
 #import <Foundation/Foundation.h>
+#import <Network/Network.h>
 #import <Security/Security.h>
+#import <arpa/inet.h>
 #import <fcntl.h>
+#import <netdb.h>
 #import <pthread.h>
 #import <stdatomic.h>
 #import <unistd.h>
@@ -33,7 +36,7 @@ static BOOL testReaches(NSString *host);
 @end
 typedef WEB(Event) Event;
 
-/// One request or socket. Apple calls it on its own queues; Blood reads it through `take`.
+/// One request, socket, lookup or guarded connection. Apple calls it on its own queues; Blood reads it through `take`.
 @interface WEB(Exchange) : NSObject <NSURLSessionDataDelegate, NSURLSessionWebSocketDelegate> {
   @public
     pthread_mutex_t lock;
@@ -44,6 +47,7 @@ typedef WEB(Event) Event;
     uint64_t total;
     uint32_t followed, certificateError;
     NSURLSessionTask *task;
+    nw_connection_t connection;
     // Set once, before the start.
     uint64_t maxBytes;
     uint32_t redirects;
@@ -81,6 +85,7 @@ typedef WEB(Exchange) Exchange;
 - (BOOL)add:(int32_t)kind number:(uint32_t)number data:(NSData *)data {
     BOOL last = kind == WEB_DONE || kind == WEB_FAILED;
     NSURLSessionTask *old = nil;
+    nw_connection_t oldConnection = nil;
     pthread_mutex_lock(&lock);
     BOOL open = !ended;
     if (open) {
@@ -94,9 +99,12 @@ typedef WEB(Exchange) Exchange;
             ended = YES;
             old = task;
             task = nil;
+            oldConnection = connection;
+            connection = nil;
         }
     }
     pthread_mutex_unlock(&lock);
+    if (oldConnection) nw_connection_cancel(oldConnection);
     if ([old isKindOfClass:NSURLSessionWebSocketTask.class])
         [(NSURLSessionWebSocketTask *)old cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
     else
@@ -108,14 +116,18 @@ typedef WEB(Exchange) Exchange;
     [self add:WEB_FAILED number:why data:nil];
 }
 
-- (void)start:(NSURLSessionTask *)t within:(uint64_t)ms {
-    task = t;
-    t.delegate = self;
+- (void)startClock:(uint64_t)ms {
     __weak Exchange *weak = self;
     int64_t ns = (int64_t)(MIN(ms, (uint64_t)NEVER * 1000) * NSEC_PER_MSEC);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ns), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         [weak timeIsUp];
     });
+}
+
+- (void)start:(NSURLSessionTask *)t within:(uint64_t)ms {
+    task = t;
+    t.delegate = self;
+    [self startClock:ms];
     [t resume];
 }
 
@@ -245,13 +257,17 @@ static uint32_t reason(NSError *error) {
 }
 
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)t didReceiveData:(NSData *)data {
+    [self addBody:data];
+}
+
+- (BOOL)addBody:(NSData *)data {
     pthread_mutex_lock(&lock);
     total += data.length;
     BOOL over = total > maxBytes;
     pthread_mutex_unlock(&lock);
-    if (over) return [self fail:WEB_E_TOO_LARGE];
+    if (over) [self fail:WEB_E_TOO_LARGE];
     // Apple's may be in pieces and point into its own memory: keep a flat copy.
-    [self add:WEB_BYTES number:0 data:[NSData dataWithBytes:data.bytes length:data.length]];
+    return [self add:WEB_BYTES number:0 data:[NSData dataWithBytes:data.bytes length:data.length]];
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)t didCompleteWithError:(NSError *)error {
@@ -313,6 +329,91 @@ static uint32_t reason(NSError *error) {
     [(NSURLSessionWebSocketTask *)t sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:text]
                               completionHandler:^(NSError *error) {}];
     return 1;
+}
+
+// MARK: - Network.framework
+
+static uint32_t reasonOf(nw_error_t error) {
+    int code = error ? nw_error_get_error_code(error) : 0;
+    switch (error ? nw_error_get_error_domain(error) : nw_error_domain_invalid) {
+        case nw_error_domain_tls:
+            if (code == errSSLCertExpired || code == errSSLCertNotYetValid) return WEB_E_EXPIRED;
+            if (code == errSSLHostNameMismatch) return WEB_E_WRONG_NAME;
+            if (code == errSSLUnknownRootCert || code == errSSLNoRootCert || code == errSSLXCertChainInvalid || code == errSSLBadCert)
+                return WEB_E_UNTRUSTED;
+            return WEB_E_TLS;
+        case nw_error_domain_posix:
+            return code == ETIMEDOUT ? WEB_E_TIMED_OUT
+                   : code == ECONNREFUSED || code == EHOSTUNREACH || code == ENETUNREACH ? WEB_E_UNREACHABLE
+                                                                                         : WEB_E_LOST;
+        default: return WEB_E_LOST;
+    }
+}
+
+- (void)receive:(nw_connection_t)c {
+    nw_connection_receive(c, 1, 64 * 1024, ^(dispatch_data_t content, nw_content_context_t context, bool complete, nw_error_t error) {
+        if (content && ![self addBody:(NSData *)content]) return;
+        // Without TLS's goodbye the answer was cut short.
+        if (error) return [self fail:reasonOf(error)];
+        if (!complete) return [self receive:c];
+        [self add:WEB_DONE number:0 data:nil];
+    });
+}
+
+- (void)connect:(NSString *)address port:(uint32_t)port name:(NSString *)name saying:(NSData *)request {
+    nw_parameters_configure_protocol_block_t tls = ^(nw_protocol_options_t all) {
+        sec_protocol_options_t options = nw_tls_copy_sec_protocol_options(all);
+        sec_protocol_options_set_tls_server_name(options, name.UTF8String);
+        sec_protocol_options_set_min_tls_protocol_version(options, tls_protocol_version_TLSv12);
+        sec_protocol_options_add_tls_application_protocol(options, "http/1.1");
+#ifdef WEB_TEST_BUILD
+        // A block of our own replaces the system's check, so it repeats that for every chain that isn't the test's.
+        sec_protocol_options_set_verify_block(
+            options,
+            ^(sec_protocol_metadata_t metadata, sec_trust_t given, sec_protocol_verify_complete_t complete) {
+                SecTrustRef trust = sec_trust_copy_ref(given);
+                uint32_t why = 0;
+                BOOL ok = testTrusts(trust, &why);
+                if (!ok && !why) {
+                    ok = SecTrustEvaluateWithError(trust, NULL);
+                    why = ok ? 0 : WEB_E_UNTRUSTED;
+                }
+                CFRelease(trust);
+                pthread_mutex_lock(&self->lock);
+                self->certificateError = why;
+                pthread_mutex_unlock(&self->lock);
+                complete(ok);
+            },
+            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+#endif
+    };
+    nw_parameters_t parameters = nw_parameters_create_secure_tcp(tls, NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    // A proxy would look the name up again.
+    nw_parameters_set_prefer_no_proxy(parameters, true);
+    NSString *service = [NSString stringWithFormat:@"%u", port];
+    nw_connection_t c = nw_connection_create(nw_endpoint_create_host(address.UTF8String, service.UTF8String), parameters);
+    nw_connection_set_queue(c, dispatch_queue_create("web.pipe", DISPATCH_QUEUE_SERIAL));
+    dispatch_data_t bytes = dispatch_data_create(request.bytes, request.length, nil, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    __weak Exchange *weak = self;
+    nw_connection_set_state_changed_handler(c, ^(nw_connection_state_t state, nw_error_t error) {
+        Exchange *me = weak;
+        if (state == nw_connection_state_ready) {
+            nw_connection_send(c, bytes, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, false, ^(nw_error_t failed) {
+                if (failed) [weak fail:reasonOf(failed)];
+            });
+            [me receive:c];
+        } else if (me && (state == nw_connection_state_waiting || state == nw_connection_state_failed)) {
+            // `waiting` means that Apple would try again later. This address was the one to try, now.
+            pthread_mutex_lock(&me->lock);
+            uint32_t why = me->certificateError ? me->certificateError : reasonOf(error);
+            pthread_mutex_unlock(&me->lock);
+            [me fail:why];
+        } else if (state == nw_connection_state_cancelled) {
+            nw_connection_set_state_changed_handler(c, nil);
+        }
+    });
+    connection = c;
+    nw_connection_start(c);
 }
 
 @end
@@ -448,6 +549,51 @@ uint64_t WEB(connect)(const uint8_t *url, size_t url_len, const uint8_t *headers
 int32_t WEB(say)(uint64_t id, const uint8_t *bytes, size_t len) {
     @autoreleasepool {
         return [find(id) say:[NSData dataWithBytes:bytes length:len]];
+    }
+}
+
+uint64_t WEB(lookup)(const uint8_t *host, size_t host_len, uint64_t timeout_ms) {
+    @autoreleasepool {
+        NSString *name = text(host, host_len);
+        if (!name.length || [name containsString:@"\0"]) return refuse(WEB_E_ADDRESS);
+        Exchange *exchange = [Exchange new];
+        if (!exchange) return 0;
+        [exchange startClock:timeout_ms];
+        // `getaddrinfo` can't be stopped. After a cancel or the time limit it ends alone, and its answer is dropped.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *found = NULL;
+            if (getaddrinfo(name.UTF8String, NULL, &hints, &found) != 0) return [exchange fail:WEB_E_NOT_FOUND];
+            NSMutableData *addresses = [NSMutableData new];
+            for (struct addrinfo *a = found; a; a = a->ai_next) {
+                char out[INET6_ADDRSTRLEN];
+                const void *raw = a->ai_family == AF_INET ? (void *)&((struct sockaddr_in *)a->ai_addr)->sin_addr
+                                                          : (void *)&((struct sockaddr_in6 *)a->ai_addr)->sin6_addr;
+                if (inet_ntop(a->ai_family, raw, out, sizeof out)) [addresses appendBytes:out length:strlen(out) + 1];
+            }
+            freeaddrinfo(found);
+            [exchange add:WEB_BYTES number:0 data:addresses];
+        });
+        return keep(exchange);
+    }
+}
+
+uint64_t WEB(pipe)(const uint8_t *address, size_t address_len, uint32_t port, const uint8_t *name, size_t name_len,
+                   const uint8_t *request, size_t request_len, uint64_t timeout_ms, uint64_t max_bytes) {
+    @autoreleasepool {
+        NSString *number = text(address, address_len), *server = text(name, name_len);
+        // Anything but a number would be looked up again, and that is what this function is there to prevent.
+        struct in6_addr parsed;
+        BOOL numeric = number && (inet_pton(AF_INET, number.UTF8String, &parsed) == 1 || inet_pton(AF_INET6, number.UTF8String, &parsed) == 1);
+        if (!numeric || !server.length || port == 0 || port > 65535) return refuse(WEB_E_ADDRESS);
+#ifdef WEB_TEST_BUILD
+        if (!testReaches(number)) return refuse(WEB_E_ADDRESS);
+#endif
+        Exchange *exchange = [Exchange new];
+        if (!exchange) return 0;
+        exchange->maxBytes = max_bytes;
+        [exchange connect:number port:port name:server saying:[NSData dataWithBytes:request length:request_len]];
+        [exchange startClock:timeout_ms];
+        return keep(exchange);
     }
 }
 

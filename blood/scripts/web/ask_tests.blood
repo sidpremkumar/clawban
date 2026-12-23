@@ -63,8 +63,6 @@ priv fn cases(ports: Ports) -> Vec<Case> {
     split.headers.push(outside.Header { name: "X-Other", value: outside.Secret.new("a\r\nX-Smuggled: b") })
     let nul = get("$good/json")
     nul.headers.push(outside.Header { name: "X-Other\0a\0X-Smuggled", value: outside.Secret.new("b") })
-    let guarded = get("$good/json")
-    guarded.guarded = .Some("application/json")
     let card = "200 {\"title\": \"A made-up card\", \"count\": 3}"
     let methods = "Only GET and POST can be sent, and a GET has no body."
     [
@@ -89,21 +87,19 @@ priv fn cases(ports: Ports) -> Vec<Case> {
         Case { name: "a NUL in a header", request: nul, expected: "A header can't be sent." },
         Case { name: "another method", request: put, expected: methods },
         Case { name: "a GET with a body", request: get_with_body, expected: methods },
-        // Until that client is built. It must never go out as a normal one.
-        Case { name: "a guarded one", request: guarded, expected: "Guarded downloads aren't built yet." },
         Case { name: "no address", request: get(""), expected: CANT_ASK },
         Case { name: "a file", request: get("file:///etc/hosts"), expected: CANT_ASK },
     ]
 }
 
 test "requests, their limits and what goes wrong" {
-    provide { std.sys.Host, Sys, Trusting, web.Apple } {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
         with_server<std.tasks.NoError> { ports => check_all(cases(ports)) }?
     }
 }
 
 test "a post carries its headers and its body, and nothing about the user" {
-    provide { std.sys.Host, Sys, Trusting, web.Apple } {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
         with_server<std.tasks.NoError> { ports =>
             let request = with_token(post("https://localhost:${ports.good}/echo?key=post", "{\"é\":1}"))
             request.headers.push(outside.Header { name: "Content-Type", value: outside.Secret.new("application/json") })
@@ -129,7 +125,7 @@ test "a post carries its headers and its body, and nothing about the user" {
 
 /// The server behind the port would answer, so only the refusal can stop these.
 test "plain http goes to 127.0.0.1 and nowhere that only looks like it" {
-    provide { std.sys.Host, Sys, Trusting, web.Apple } {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
         with_server<std.tasks.NoError> { ports =>
             for host in [
                 "localhost", "cards.example", "127.0.0.1.example", "127.0.0.1.", "127.0.0.1%2Eexample", "127.0.0.1%00.example",
@@ -151,7 +147,7 @@ priv fn redirected(from: str, code: u64, key: str, to: str, most: u32) -> str ne
 }
 
 test "redirects are answers, or are followed over https without anything the caller sent" {
-    provide { std.sys.Host, Sys, Trusting, web.Apple } {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
         with_server<std.tasks.NoError> { ports =>
             let good = "https://localhost:${ports.good}"
             let plain = "http://127.0.0.1:${ports.plain}"
@@ -194,7 +190,7 @@ priv fn gone(ports: Ports, key: str) -> bool needs { outside.Web, std.tasks.Task
 }
 
 test "the time limit is for all of it, and a cancelled task ends its request (timed)" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Apple } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Names.Live, web.Apple } {
         with_server<std.tasks.NoError> { ports =>
             let good = "https://localhost:${ports.good}"
             for path in ["/silent", "/stream?n=0&ms=20"] {
@@ -228,7 +224,7 @@ priv fn one_of_many(ports: Ports, i: u64) -> bool needs { outside.Web, std.tasks
 }
 
 test "hundreds of requests, most of them cancelled, leave nothing behind" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Apple } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Names.Live, web.Apple } {
         with_server<std.tasks.NoError> { ports =>
             let went_well = std.tasks.for_n_bounded(300, 8) { i => one_of_many(ports, i) }
             assert went_well.filter({ well => well }).len() == 300
@@ -243,7 +239,7 @@ test "hundreds of requests, most of them cancelled, leave nothing behind" {
 
 /// The build every program gets. It has never heard of the test's authority, so each of these is untrusted besides.
 test "the normal build refuses every bad certificate, and one only the tests trust" {
-    provide { std.sys.Host, Sys, web.Sys, web.Native.Live, web.Apple } {
+    provide { std.sys.Host, Sys, web.Sys, web.Native.Live, web.Names.Live, web.Apple } {
         with_server<std.tasks.NoError> { ports =>
             assert outcome(get("http://127.0.0.1:${ports.plain}/json")).starts_with("200 ")
             for port in [ports.good, ports.expired, ports.wrong_name, ports.stranger] {

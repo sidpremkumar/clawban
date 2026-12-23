@@ -5,7 +5,7 @@ namespace web
 ///
 /// URLSession sends a GET again by itself when the server hangs up without an answer, so a GET must be harmless to repeat. A
 /// POST is sent once.
-pub layer Apple: outside.Web needs { Native, std.sys.Poll } {
+pub layer Apple: outside.Web needs { Native, Names, std.sys.Poll } {
     fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } {
         let post = request.method == "POST"
         if !post && (request.method != "GET" || !request.body.is_empty()) {
@@ -13,8 +13,7 @@ pub layer Apple: outside.Web needs { Native, std.sys.Poll } {
         }
         // Nobody needs it, and it would send the body somewhere else.
         if post && request.redirects > 0 { fail outside.Failed { fault: .Refused, why: "A POST doesn't follow redirects." } }
-        // Until the guarded client is here. URLSession looks names up itself, so it can't keep that promise.
-        if request.guarded is .Some(_) { fail outside.Failed { fault: .Refused, why: "Guarded downloads aren't built yet." } }
+        if request.guarded is .Some(kind) { return guarded(request, kind)? }
         let headers = packed(request.headers)?
         let id = Native.ask(
             std.bytes.of_str(request.url), headers, request.body, if post { 1 } else { 0 }, if request.user_typed { 1 } else { 0 },

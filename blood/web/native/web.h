@@ -54,6 +54,12 @@ uint64_t WEB(connect)(const uint8_t *url, size_t url_len, const uint8_t *headers
                       uint64_t max_bytes);
 /// Sends a message. 0 when the socket is closed. A failure on the way ends the socket.
 int32_t WEB(say)(uint64_t id, const uint8_t *bytes, size_t len);
+/// Looks `host` up, once: the bytes are `address\0`...
+uint64_t WEB(lookup)(const uint8_t *host, size_t host_len, uint64_t timeout_ms);
+/// Sends `request` over TLS to exactly `address`, which must be a number, and brings what the server called `name` says until
+/// it hangs up.
+uint64_t WEB(pipe)(const uint8_t *address, size_t address_len, uint32_t port, const uint8_t *name, size_t name_len,
+                   const uint8_t *request, size_t request_len, uint64_t timeout_ms, uint64_t max_bytes);
 /// A file descriptor that can be read while there is something to take, or -1. It is the caller's to `unwatch`, and stays good
 /// when somebody else closes the exchange.
 int32_t WEB(watch)(uint64_t id);

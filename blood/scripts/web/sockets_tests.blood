@@ -24,7 +24,7 @@ priv fn bearer(token: str) -> Vec<outside.Header> {
 }
 
 test "sockets: a token, messages, and every way they end" {
-    provide { std.sys.Host, Sys, Trusting, web.Apple, web.AppleSockets } {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple, web.AppleSockets } {
         with_server<std.tasks.NoError> { ports =>
             let at = "ws://127.0.0.1:${ports.plain}/ws"
             let closed = "The connection was closed."
@@ -73,7 +73,7 @@ priv fn close_soon(socket: u64) needs { outside.Sockets, std.tasks.Tasks } {
 }
 
 test "closing a socket wakes the task that waits for it, and the server sees it go" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Apple, web.AppleSockets } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Names.Live, web.Apple, web.AppleSockets } {
         with_server<std.tasks.NoError> { ports =>
             let at = "ws://127.0.0.1:${ports.plain}/ws"
             let socket = outside.Sockets.open("$at?key=left", []) catch { outside.Failed { .. } => { assert false; return } }
