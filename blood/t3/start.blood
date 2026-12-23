@@ -111,7 +111,8 @@ pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agen
 }
 
 /// Runs the command, with the next name for the branch at `named` as long as T3 says that the one it was given is taken: then it
-/// started nothing. After any other failure the thread may be there, so that is the end.
+/// started nothing. After any other failure the thread may be there, so that is the end. A name that is taken only after T3 looked
+/// gives a thread that fails later, and no second try.
 priv fn on_free_branch(args: Vec<str>, named: Option<u64>, prompt: str, due: Due) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let .Some(at) = named else { return t3(args, prompt, due, .Change)? }
     let stem = args[at].clone()
