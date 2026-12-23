@@ -188,6 +188,7 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         row.agent = .Some(agent.status)
         row.agent_since = .Some(agent.started_at)
         row.thread = .Some(agent.thread_id.clone())
+        row.can_chat = agent.can_chat()
         row.runtime = .Some(agent.runs_in())
         row.background = agent.is_working() && !agent.status.is_active()
         row.to_review = agent.has_open_pull() && !agent.is_working() && !agent.needs_input()
@@ -238,7 +239,7 @@ priv fn pull_row(pull: data.PullRequest, known: Map<str, data.Pull>) -> Option<d
 priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) -> str {
     if turn.needs == .Some(.Failed) { return if is_paused(agent) { paused_words(agent) } else { failure_words(agent.failure) ?? "Agent failed" } }
     if turn.needs == .Some(.Answer) { return one_line(agent.waiting_request.clone() ?? "Needs input") }
-    if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(without_tag(item.summary)), 70) } }
+    if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(data.without_tag(item.summary)), 70) } }
     agent.state()
 }
 
