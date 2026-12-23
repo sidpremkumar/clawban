@@ -12,7 +12,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// Stands in for `rules`. It gives a card its title. "done" also shows in the sidebar, "follow" changes the other card and
 /// opens a place outside, "spoil" makes a part and then fails, "speak" goes on with a mission in the user's
 /// place, "round" never ends. "tell …" is a message to the captain, "to …" a move
-/// there, and "clear" takes canvases and icon away. An agent's answer goes on outside.
+/// there, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. An agent's answer goes on outside.
 layer TitleRules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
@@ -23,6 +23,10 @@ layer TitleRules: data.BoardRules {
             if c.value.id != card { continue }
             c.value.title = title.clone()
             if title.starts_with("to ") { c.value.last_move = .Some(json.keep(data.CardMove { at: now.at, by: "you", from: "To Do", to: title.replace("to ", "") })) }
+        }
+        if title == "take" || title == "give" {
+            boards.cards[0].value.hands_off = .Some(title == "take")
+            if title == "take" { boards.boards[0].value.watched_prs.clear() }
         }
         if title == "clear" {
             boards.boards[0].value.canvases.clear()

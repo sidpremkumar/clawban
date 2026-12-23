@@ -150,7 +150,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             let now: data.Now = data.Now { at, ids: new_ids(ids)? }
             let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
             made = true
-            moves.look(kept.value)
+            moves.look(kept.value, at)
             if i == 0 { answer = came.answer }
             for command in move came.next { todo.push(command) }
         }

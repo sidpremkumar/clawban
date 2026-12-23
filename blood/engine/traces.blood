@@ -1,4 +1,5 @@
-/// What a saved change leaves behind in the data folder: a line for each card that moved, and no files of what is gone.
+/// What a saved change leaves behind in the data folder: a line for each card that moved or that the user took
+/// from its coordinators, and no files of what is gone.
 namespace engine
 
 /// Files whose canvas or icon is gone, as `canvases/<id>.html` and `icons/<name>`. They stand in `workspace.json` beside what
@@ -8,26 +9,62 @@ const REMOVALS: str = "removals"
 const MOST_LOG: u64 = 4_194_304
 
 /// The moves of a batch. It looks after every command, for a card may move twice before a save.
-struct Moves { seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>>, lines: Vec<str> }
+struct Moves {
+    seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>>
+    /// Whether a card is hands-off, for all there are.
+    held: Map<base.Id<base.of.Card>, bool>
+    /// How many pull requests a board watches.
+    watched: Map<base.Id<base.of.Board>, u64>
+    lines: Vec<str>
+}
 
 fn Moves.new(boards: data.Workspace) -> Moves {
     let seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>> = Map.new()
     for c in boards.cards { if c.value.last_move is .Some(last) { seen.insert(c.value.id, last.clone()) } }
-    Moves { seen, lines: [] }
+    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), lines: [] }
+    m.note(boards)
+    m
 }
 
-fn Moves.look(mut m: Moves, boards: data.Workspace) {
+priv fn Moves.note(mut m: Moves, boards: data.Workspace) {
+    for c in boards.cards { m.held.insert(c.value.id, c.value.hands_off == .Some(true)) }
+    for b in boards.boards { m.watched.insert(b.value.id, b.value.watched_prs.len()) }
+}
+
+/// The user took a card from its coordinators, or gave it back. A new card that is hands-off from the start isn't told.
+priv fn Moves.look_at_hands(mut m: Moves, boards: data.Workspace, at: base.Moment) {
+    for c in boards.cards {
+        let is_held: bool = c.value.hands_off == .Some(true)
+        if (m.held.lookup(c.value.id) ?? is_held) == is_held { continue }
+        let (board, ended): (str, u64) = ("?", 0)
+        for b in boards.boards {
+            if b.value.id != c.value.board_id { continue }
+            board = b.value.name.clone()
+            ended = (m.watched.lookup(b.value.id) ?? 0).saturating_sub(b.value.watched_prs.len())
+        }
+        let more: str = if is_held && ended > 0 { " (cleared $ended PR watch(es))" } else { "" }
+        m.log(at, "$board: ${label(c.value)} hands-off ${if is_held { "ON" } else { "OFF" }}$more")
+    }
+    m.note(boards)
+}
+
+fn Moves.look(mut m: Moves, boards: data.Workspace, at: base.Moment) {
     for c in boards.cards {
         let .Some(last) = c.value.last_move else { continue }
         if m.seen.lookup(c.value.id) == .Some(last.clone()) { continue }
         m.seen.insert(c.value.id, last.clone())
         let board: str = "?"
         for b in boards.boards { if b.value.id == c.value.board_id { board = b.value.name.clone() } }
-        let card: str = if c.value.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${start_of(c.value.title, 60)}”" }
-        let line: str = "$board: $card ${last.value.from} → ${last.value.to} by ${last.value.by}"
-        m.lines.push("${last.value.at.text()} ${line.replace("\n", " ").replace("\r", " ")}\n")
+        m.log(last.value.at, "$board: ${label(c.value)} ${last.value.from} → ${last.value.to} by ${last.value.by}")
     }
+    m.look_at_hands(boards, at)
 }
+
+priv fn label(card: data.Card) -> str {
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${start_of(card.title, 60)}”" }
+}
+
+priv fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${line.replace("\n", " ").replace("\r", " ")}\n") }
 
 priv fn start_of(text: str, most: u64) -> str {
     let (out, count): (str, u64) = ("", 0)

@@ -93,3 +93,18 @@ test "every move gets a line once it is saved, also two in one save" {
         assert titles(o)[0] == "to Done"
     }
 }
+
+test "a card that the user takes from its coordinators or gives back gets a line, with the watches that ended" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for n in 1..3u64 {
+            o.boards.value.boards[0].value.watched_prs.push(json.keep(data.PrWatch {
+                number: n, since: AT, thread_id: base.TextId<base.of.Thread> { text: "captain" }, url: "https://github.com/acme/garden/pull/$n"
+            }))
+        }
+        for title in ["take", "Mow", "give", "take"] { let _ = o.act(asking(title.clone(), title), AT)? }
+        let _ = o.act(asking("again", "take"), AT)?
+        let start: str = "${AT.text()} Garden:"
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "$start “take” hands-off ON (cleared 2 PR watch(es))\n$start “give” hands-off OFF\n$start “take” hands-off ON\n"
+    }
+}
