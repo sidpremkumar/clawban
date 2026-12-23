@@ -52,7 +52,7 @@ test "what Clove lists is read in every shape" {
     let keys: Vec<str> = ["path", "worktree_path", "dir"]
     let bare: Vec<(str, Option<str>)> = [("/a", .None)]
     assert clove_paths(r#"["/a", ""]"#, [], keys, "/h") == bare
-    let text = r#"{"clones":[{"path":"/a","branch":"x"},{"clone":{"path":"/b"},"head_branch":"y"},"~/c",{"name":"z"},5]}"#
-    assert clove_paths(text, ["clones"], keys, "/h") == [("/a", .Some("x")), ("/b", .Some("y")), ("/h/c", .None)]
+    let text = r#"{"clones":[{"path":"/a","branch":"x"},{"clone":{"path":"/b"},"head_branch":"y"},"~/c","~ann/d",{"name":"z"},5]}"#
+    assert clove_paths(text, ["clones"], keys, "/h") == [("/a", .Some("x")), ("/b", .Some("y")), ("/h/c", .None), ("~ann/d", .None)]
     for text in ["{}", "nope", "5"] { assert clove_paths(text, ["clones"], keys, "/h").is_empty() }
 }
