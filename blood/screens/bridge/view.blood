@@ -1,0 +1,259 @@
+/// Draws the Bridge: its header, the list, and all of an item, beside the list or in it.
+namespace screens.bridge
+
+priv const SIDE: f32 = 8.0
+/// The most room an item takes beside the list.
+priv const WHOLE: f32 = 672.0
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Bridge, t: kit.Theme) {
+    v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.describe(0, "The Bridge")
+        v.key(.Enter, ui.Mods { cmd: true }, .Submit)
+        v.key(.Escape, ui.Mods {}, .ToList)
+        draw_header(mut v, s, t)
+        kit.rule(mut v, "under", t, .ToolbarBorder)
+        v.row("body", ui.Box.fill()) { mut v =>
+            if s.keys.is_empty() { return kit.empty_state(mut v, "empty", .Empty, "checkmark.circle", "Nothing needs you", "Decisions, questions and finished work from every board show up here.", t) { _ => } }
+            let look = kit.ScrollLook { bars: s.bars }
+            if !s.is_wide() { return kit.scroll(mut v, "list", "Waiting on you", s.list, look, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
+            v.col("side", ui.Box { w: kit.pt(std.num.clamp(s.width * 0.3, 280.0, 310.0)), h: .Fill }) { mut v =>
+                draw_side(mut v, s, look, t)
+            }
+            v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
+            v.col("pane", ui.Box { style: v.style(ui.Style { bg: .Some(t.color(.Column)) }), ..ui.Box.fill() }) { mut v =>
+                kit.scroll(mut v, "item", "What waits on you", s.pane, look, t, { what => In.Pane { what } }) { mut v, _ =>
+                    v.row(s.picked, ui.Box { justify: .Center, pad: ui.Insets.xy(24.0, 18.0) }) { mut v => if s.item(s.picked) is .Some(row) { draw_whole(mut v, s, row, true, t) } }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_header(mut v: ui.View<In>, s: Bridge, t: kit.Theme) {
+    let blocking = s.rows.count { row => row.blocking && row.waits(s.now) }
+    let review = s.keys.len() - blocking
+    v.row("header", ui.Box { h: kit.pt(t.bar(.Header)), align: .Center, gap: SIDE, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+        if s.keys.is_empty() { v.text("none", "Nothing needs you", t.words(mut v, .Meta, .TextFaint)) }
+        if blocking > 0 { v.text("blocking", "$blocking blocking", t.strong(mut v, .Mono, .AmberText)) }
+        if blocking > 0 && review > 0 {
+            v.text("dot", "·", t.words(mut v, .Meta, .TextFaint))
+            v.decorative()
+        }
+        if review > 0 { v.text("review", "$review review", t.words(mut v, .Mono, .TextDim)) }
+        v.space()
+        v.stack("order", ui.Box.hug()) { mut v =>
+            kit.segmented(mut v, "by", "Order", ["Priority", "Board"], if s.by_board { 1 } else { 0 }, t, { pick => In.Order { by_board: pick.ix == 1, focus: pick.focus } })
+            kit.tip(mut v, "Priority: what blocks work first, then the longest wait. Board: the same, one board at a time.")
+        }
+    }
+}
+
+/// The list beside the picked item, and the keys that work in it.
+priv fn draw_side(mut v: ui.View<In>, s: Bridge, look: kit.ScrollLook, t: kit.Theme) {
+    kit.scroll(mut v, "list", "Waiting on you", s.list, look, t, { what => In.List { what } }) { mut v, i => draw_line(mut v, s, i, t) }
+    kit.rule(mut v, "above", t)
+    v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", "↑↓ select · ⏎ focus form · ⌘⏎ submit", t.words(mut v, .Micro, .TextFaint)) }
+}
+
+priv fn draw_line(mut v: ui.View<In>, s: Bridge, i: u64, t: kit.Theme) {
+    match s.lines[i] {
+        .Heading { title, count } => v.row("heading-$i", ui.Box { gap: 5.0, pad: ui.Insets { left: 2.0 * SIDE, right: 2.0 * SIDE, top: 12.0, bottom: 4.0 } }) { mut v =>
+            v.text("title", std.text.upper(title), t.words(mut v, .Micro, .TextFaint))
+            v.text("count", "$count", t.words(mut v, .Micro, .TextFaint))
+        }
+        .Item { at } => {
+            let (row, shown) = (s.rows[at].clone(), s.list.shown())
+            // The picked row is drawn out of sight too, for the keyboard, and has no room there.
+            let away = i < shown.first || i >= shown.end
+            let room = ui.Box { h: if away { kit.pt(0.0) } else { .Hug }, style: v.style(ui.Style { clip_children: away }), pad: if away { ui.Insets.zero() } else { ui.Insets { left: SIDE, right: SIDE, bottom: if s.is_wide() { 2.0 } else { 10.0 } } } }
+            v.stack(key_of(row), room) { mut v =>
+                if s.is_wide() { return draw_row(mut v, s, row, t) }
+                // All of it lies over the part that is pressed.
+                v.stack("row", ui.Box { h: .Fill }) { mut v => draw_press(mut v, s, row, t) }
+                draw_whole(mut v, s, row, !s.by_board, t)
+            }
+        }
+    }
+}
+
+/// The part of an item in the list that is pressed, and that the keyboard is on. What is seen lies over it.
+priv fn draw_press(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
+    let (key, clear) = (key_of(row), ui.Color.clear())
+    let chosen = key == s.picked
+    let (rest, over) = if chosen { (t.color(.SelectionFill), t.color(.SelectionFill)) } else { (clear, t.color(.CardHover)) }
+    let style = ui.Style {
+        font: ui.Font.sized(0.0, 0), color: .Some(clear), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(if chosen { t.color(.SelectionBorder) } else { clear })
+        bg: .Some(rest), hover_bg: .Some(over), pressed_bg: .Some(over), focus_for: v.scope_id().child("press")
+    }
+    let wait = s.waited(row)
+    let words = "${title_of(row)}, ${s.line_under(row)}${if wait == "" { "" } else { ", waiting $wait" }}"
+    v.button_box("press", words, .Fill, .Fill, v.style(style), .Pick { key })
+    v.describe(ui.SELECTABLE | (if chosen { ui.SELECTED } else { 0u8 }), "")
+    v.on_key(.Down, ui.Mods {}, .Step { down: true })
+    v.on_key(.Up, ui.Mods {}, .Step { down: false })
+    v.on_key(.Enter, ui.Mods {}, .ToForm)
+}
+
+priv fn draw_row(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
+    v.stack("row", ui.Box { h: kit.pt(t.scaled(34.0) + 14.0) }) { mut v =>
+        draw_press(mut v, s, row, t)
+        v.row("face", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+            v.decorative()
+            kit.dot(mut v, "dot", 7.0, t.color(if has_failed(row) { .Red } else { .Amber }))
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                v.row("first", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    draw_cut(mut v, "title", title_of(row), if key_of(row) == s.picked { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
+                    v.text("waited", s.waited(row), t.words(mut v, .Micro, .TextFaint))
+                }
+                draw_cut(mut v, "under", s.line_under(row), t.words(mut v, .Meta, .TextDim))
+            }
+        }
+    }
+}
+
+/// One line, cut off where the room ends.
+priv fn draw_cut(mut v: ui.View<In>, key: str, text: str, style: ui.StyleId) {
+    v.row(key, ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", text, style) }
+}
+
+// What an item says.
+
+fn title_of(row: data.BridgeRow) -> str {
+    match row.what {
+        .Card { row: card, .. } => if card.issue is .Some(issue) { "$issue ${card.title}" } else { card.title.clone() }
+        .Inbox(item) => item.summary.clone()
+        .Question { question, .. } => question.question.clone()
+        .Continue { title, .. } => title.clone()
+    }
+}
+
+fn has_failed(row: data.BridgeRow) -> bool { row.what is .Card { row: card, .. } && card.needs == .Some(.Failed) }
+
+/// What sort of thing waits: "D2 · Offline mode", "Continue Wave 2".
+fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
+    match row.what {
+        .Card { row: card, .. } => match card.needs {
+            .Some(.Answer) => card.says.clone() ?? "Agent waiting"
+            .Some(.Failed) => card.says.clone() ?? "Agent failed"
+            _ => "Agent finished, your turn"
+        }
+        .Inbox(item) => match item.kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" }
+        .Question { mission, title, .. } => if s.numbers.get_cloned_str(mission.text()) is .Some(n) { "D$n · $title" } else { "Decision · $title" }
+        .Continue { wave, stages, .. } => if stages.len() == 1 { "Continue ${stages[0]}" } else { "Continue Wave $wave" }
+    }
+}
+
+fn Bridge.line_under(s: Bridge, row: data.BridgeRow) -> str { if s.by_board { s.sort_of(row) } else { "${row.board_name} · ${s.sort_of(row)}" } }
+
+fn Bridge.waited(s: Bridge, row: data.BridgeRow) -> str { if row.since is .Some(since) { s.now.since(since).compact() } else { "" } }
+
+// All of an item.
+
+/// Where it comes from, how long it has waited, and what answers it.
+priv fn draw_whole(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, names_board: bool, t: kit.Theme) {
+    v.col("whole", ui.Box { max_w: WHOLE, gap: 12.0, pad: if s.is_wide() { ui.Insets.zero() } else { ui.Insets.xy(10.0, 8.0) } }) { mut v =>
+        v.row("origin", ui.Box { align: .Center, gap: SIDE }) { mut v =>
+            if names_board {
+                if s.icons.view_of().find_index({ one => one.0 == row.board }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
+                kit.button(mut v, "board", row.board_name, kit.ButtonLook { kind: .Bare, tip: "Show the board" }, t, .Show(.Board(row.board)))
+            }
+            if s.is_wide() { kit.badge(mut v, "tier", if row.blocking { "Blocking" } else { "Review" }, kit.BadgeLook { as_: .Pill, tint: if row.blocking { .Some(t.shade(.Amber)) } else { .None } }, t) }
+            let wait = s.waited(row)
+            if wait != "" { v.text("waited", "waiting $wait", t.words(mut v, .Mono, .TextFaint)) }
+        }
+        if row.what is .Card { row: card, .. } && card.needs != .Some(.Answer) { draw_card(mut v, s, key_of(row), card, t) } else { draw_other(mut v, s, row, t) }
+    }
+}
+
+/// The well every form stands in.
+@inline
+priv fn draw_form(mut v: ui.View<In>, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius: kit.RADIUS_LG }
+    v.col("form", ui.Box { gap: 12.0, pad: ui.Insets.all(14.0), style: v.style(look) }) { mut v => body(mut v) }
+}
+
+/// What is answered where it lives.
+priv fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
+    let place = place_of(row)
+    let open = match place { .Mission { .. } => "Open Mission", .Inbox { .. } => "Open Inbox", .Chat(_) => "Open Chat", _ => "Open Card" }
+    draw_form(mut v, t) { mut v =>
+        v.text("title", title_of(row), t.words(mut v, .Title, .Text))
+        v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { .AmberText } else { .TextDim }))
+        v.row("buttons", ui.Box { gap: SIDE }) { mut v => kit.button(mut v, "main", open, kit.ButtonLook { kind: .Primary }, t, .Show(place)) }
+    }
+}
+
+/// A card to go and look at: how its agent is doing, what it said last and its pull requests.
+priv fn draw_card(mut v: ui.View<In>, s: Bridge, key: str, card: data.CardRow, t: kit.Theme) {
+    let failed = card.needs == .Some(.Failed)
+    let ink: kit.Tone = if failed { .RedText } else { .AmberText }
+    let agent: Option<data.Agent> = if s.page_of(card.id) is .Some(page) && page.card.agent is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+    draw_form(mut v, t) { mut v =>
+        v.row("title", ui.Box { align: .Center, gap: SIDE }) { mut v =>
+            if card.issue is .Some(issue) { kit.badge(mut v, "issue", issue, kit.BadgeLook { as_: .Mono }, t) }
+            v.col("room", ui.Box {}) { mut v => v.text("words", card.title, t.words(mut v, .Title, .Text)) }
+        }
+        v.row("state", ui.Box { align: .Center, gap: SIDE }) { mut v =>
+            v.text("words", if !failed { "Your turn" } else if agent is .Some(a) { a.state() } else { "Failed" }, t.strong(mut v, .Meta, ink))
+            if agent is .Some(a) && a.loop_guard is .Some(guard) && guard.value.bounce_count > 1 { kit.badge(mut v, "loop", guard.value.badge(), kit.BadgeLook { tint: .Some(t.shade(if guard.value.paused_at.is_some() { .Red } else { .Amber })) }, t) }
+        }
+        draw_why(mut v, card, agent, failed, ink, t)
+        if agent is .Some(a) && a.last_message is .Some(said) && said.trim() != "" {
+            draw_well(mut v, "said", t.color(.Canvas), t.color(.Hairline)) { mut v =>
+                v.text("name", "LAST AGENT MESSAGE", t.words(mut v, .Micro, .TextFaint))
+                v.text("words", said.trim(), t.words(mut v, .Body, .TextDim))
+            }
+        }
+        if !card.pulls.is_empty() {
+            v.text("pulls", "PULL REQUESTS", t.words(mut v, .Micro, .TextFaint))
+            for line in 0..(card.pulls.len() + 5) / 6 {
+                v.row_at("line", line, ui.Box { gap: 6.0 }) { mut v => for i in line * 6..std.num.min(line * 6 + 6, card.pulls.len()) { draw_pull(mut v, card.pulls[i], t) } }
+            }
+        }
+        v.row("buttons", ui.Box { gap: SIDE }) { mut v =>
+            let chat = has_chat(card)
+            kit.button(mut v, "main", if chat { "Open Chat" } else { "Open Card" }, kit.ButtonLook { kind: .Primary }, t, .Show(if chat { .Chat(card.id) } else { .Card(card.id) }))
+            if chat { kit.button(mut v, "card", "Open Card", kit.ButtonLook {}, t, .Show(.Card(card.id))) }
+            if !failed { kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { busy: s.is_sent(key), tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
+        }
+        if s.trouble is .Some(it) && it.key == key {
+            v.text("trouble", it.why, t.words(mut v, .Meta, .RedText))
+            if it.quoted != "" { v.text("quoted", it.quoted, t.words(mut v, .Meta, .TextDim)) }
+        }
+    }
+}
+
+@inline
+priv fn draw_well(mut v: ui.View<In>, key: str, fill: ui.Color, edge: ui.Color, body: |mut ui.View<In>| -> ()) {
+    v.col(key, ui.Box { gap: 5.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(edge), radius: kit.RADIUS_MD }) }) { mut v => body(mut v) }
+}
+
+/// Why it is the user's turn, and what the captain asks or the failure says.
+priv fn draw_why(mut v: ui.View<In>, card: data.CardRow, agent: Option<data.Agent>, failed: bool, ink: kit.Tone, t: kit.Theme) {
+    let tint = t.shade(if failed { .Red } else { .Amber })
+    let says = card.says.clone() ?? ""
+    let why: str = ""
+    if agent is .Some(a) {
+        if !failed { if says != a.state() { why = says.clone() } }
+        else if a.loop_guard is .Some(guard) && guard.value.paused_at.is_some() { why = guard.value.summary.clone() ?? "" }
+        else if a.failure is .Some(it) && it != data.NO_DETAILS { why = it.trim().clone() }
+    }
+    draw_well(mut v, "why", t.laid(tint, if t.look is .Dark { 0.09 } else { 0.07 }), t.laid(tint, 0.32)) { mut v =>
+        v.row("line", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", if failed { "exclamationmark.triangle.fill" } else { "checkmark.circle.fill" }, t.icon(.Meta), t.color(ink))
+            v.text("words", if !failed { "Agent finished, your turn" } else if says == "" { "Agent failed" } else { says }, t.strong(mut v, .Body, ink))
+        }
+        if why != "" { v.text("more", why, t.words(mut v, if failed { .Mono } else { .Body }, if failed { .RedText } else { .Text })) }
+    }
+}
+
+priv fn draw_pull(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
+    let (icon, tone, state): (str, kit.Tone, str) = match pull.state {
+        .Merged => ("arrow.triangle.merge", .Purple, "merged")
+        .Closed => ("xmark.circle", .Red, "closed")
+        .Open => if pull.draft { ("circle.dashed", .TextDim, "draft") } else { ("arrow.triangle.pull", .Green, "open") }
+    }
+    let look = kit.ButtonLook { icon, tint: .Some(t.shade(tone)), tip: "Open PR #${pull.number}, $state\n${pull.url}" }
+    kit.button(mut v, "pull-${pull.url}", "#${pull.number}", look, t, .Show(.Pull { url: pull.url.clone() }))
+}

@@ -1,0 +1,219 @@
+/// The Bridge worked as someone does with a pointer, a keyboard or a screen reader, without a window.
+namespace screens.bridge
+
+priv struct Shown { s: Bridge, t: kit.Theme }
+priv struct Rig { a: Shown, w: ui.Scene<In>, rows: Vec<data.BridgeRow> }
+
+priv const NOW: i64 = 1_800_000_000_000
+priv const HOUR: i64 = 3_600_000
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) { v.row("window", ui.Box.fill()) { mut v => draw(mut v, "bridge", a.s, a.t) } }
+
+priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn waits(board: u64, blocking: bool, hours: i64, what: data.Waits) -> data.BridgeRow {
+    data.BridgeRow { blocking, board: id(board), board_name: if board == 1 { "Harbour" } else { "Garden" }, since: if hours == 0 { .None } else { .Some(base.Moment { ms: NOW - hours * HOUR }) }, what: what.clone() }
+}
+priv fn card(n: u64, title: str, needs: data.Needs) -> data.CardRow {
+    data.CardRow { agent: .Some(if needs is .Failed { .Failed } else { .Completed }), board: id(1), column: id(50), id: id(n), needs: .Some(needs), order: json.Order { value: 1.0 }, says: .Some("Finished"), thread: .Some(base.TextId { text: "t-$n" }), title: title.clone() }
+}
+
+/// One of each, in the engine's order: a request, a decision, a Continue, an inbox item, a failure and finished work.
+priv fn one_of_each() -> Vec<data.BridgeRow> {
+    let ask = data.InboxItem { created_at: base.Moment { ms: NOW }, detail: "", id: base.TextId { text: "ib-1" }, kind: .Action, summary: "Renew the permit" }
+    [
+        waits(1, true, 3, .Card { row: data.CardRow { issue: .Some("HRB-4"), says: .Some("Which rope?"), ..card(4, "Moor the ferry", .Answer) }, requests: [] })
+        waits(2, true, 2, .Question { mission: id(20), title: "Pond", question: data.Question { id: id(21), question: "How deep?" }, waiting: 1 })
+        waits(2, true, 0, .Continue { mission: id(22), title: "Fence", wave: 2, stages: ["S2", "S3"] })
+        waits(1, true, 1, .Inbox(ask))
+        waits(1, false, 30, .Card { row: data.CardRow { says: .Some("The build broke"), ..card(5, "Light the lamps", .Failed) }, requests: [] })
+        waits(2, false, 1, .Card { row: data.CardRow { board: id(2), pulls: [data.Pull { checks: .None, number: 41, review: .None, state: .Closed, title: "", url: "https://github.com/acme/garden/pull/41" }], ..card(6, "Weed the path", .Look) }, requests: [] })
+    ]
+}
+
+priv fn rig(move rows: Vec<data.BridgeRow>, width: f32) -> Rig {
+    let r = Rig { a: Shown { s: Bridge { width, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge")) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, width, 700.0), rows: move rows }
+    r.w.prefer(.Instant)
+    r.news()
+    r.does({ mut s, mut cmds => s.to_list(mut cmds) })
+    r
+}
+
+/// Lays out until nothing changes, as the main loop does.
+priv fn Rig.settle(mut r: Rig) {
+    let shell = ui.FakeShell {}
+    for _ in 0..5 {
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+        if !r.a.s.measured(r.w) { return }
+    }
+    assert false
+}
+
+/// What the window does to the screen, and then to the keyboard.
+priv fn Rig.does(mut r: Rig, act: |mut Bridge, mut ui.Cmds<In>|) {
+    let cmds = ui.Cmds.new<In>()
+    act(mut r.a.s, mut cmds)
+    r.settle()
+    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
+}
+priv fn Rig.takes(mut r: Rig, page: data.Page) { r.does({ mut s, mut cmds => s.take(page, mut cmds) }) }
+priv fn Rig.news(mut r: Rig) { let rows = r.rows.clone(); r.takes(.Bridge(rows)) }
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(m, mut cmds)
+    let rest = ui.Cmds.new<In>()
+    while cmds.pop() is .Some(effect) { match move effect { .After { .. } => {}, other => rest.push(move other) } }
+    rest
+}
+priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn, cmd: bool = false) { r.input(.Key { key, mods: ui.Mods { cmd } }) }
+priv fn Rig.click(mut r: Rig, at: ui.Id) {
+    let q = r.w.rect_of(at) ?? ui.Rect.zero()
+    assert q.w > 0.0
+    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
+}
+/// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
+priv fn plain(words: str) -> str { words.replace("·", "??") }
+priv fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
+priv fn Rig.focused(r: Rig) -> str { r.w.a11y.speak(r.w.focused()) }
+/// The titles in their order.
+priv fn Rig.titles(r: Rig) -> str {
+    let out: Vec<str> = []
+    for key in r.a.s.keys { if r.a.s.item(key) is .Some(row) { out.push(title_of(row)) } }
+    std.text.join(out, "; ")
+}
+priv fn Rig.on(r: Rig) -> str { if r.a.s.item(r.a.s.picked) is .Some(row) { title_of(row) } else { "nothing" } }
+priv fn Rig.button(r: Rig, name: str) -> ui.Id { r.a.s.whole_id(r.a.s.picked).child("form").child("buttons").child(name).child("press") }
+/// The one thing it asked for since the last time, in short.
+priv fn Rig.asked(mut r: Rig) -> str {
+    std.text.join([match one {
+        .Do { n, command } => if command is .Card(.DismissTurn { dismissed: true, .. }) { "dismiss $n" } else { "?" }
+        .Show(.Chat(card)) => if card == id(6) { "chat 6" } else { "chat" }, .Show(.Card(card)) => if card == id(6) { "card 6" } else { "card" }
+        .Show(.Board(board)) => if board == id(2) { "board 2" } else { "board" }, .Show(_) => "elsewhere", .Keep => "keep", .Say { text } => text.clone()
+    } for one in std.mem.replace(mut r.a.s.outs, [])], "; ")
+}
+
+test "what waits is listed as the engine orders it, with its sort and how long it has waited" {
+    let r = rig(one_of_each(), 1000.0)
+    assert r.titles() == "HRB-4 Moor the ferry; How deep?; Fence; Renew the permit; Light the lamps; Weed the path"
+    for words in [
+        "4 blocking", "2 review", "BLOCKING WORK", "WAITING FOR YOUR REVIEW", "HRB-4 Moor the ferry, Harbour · Which rope?, waiting 3h", "How deep?, Garden · Decision · Pond, waiting 2h"
+        "Fence, Garden · Continue Wave 2", "Renew the permit, Harbour · Action, waiting 1h", "Light the lamps, Harbour · The build broke, waiting 1d", "Weed the path, Garden · Agent finished, your turn"
+    ] { std.test.assert_eq(words, r.says().contains(plain(words)), true) }
+    // The mission's page says which decision it will be.
+    assert r.a.s.reads().contains(.Missions(id(2)))
+    let pond = data.Mission { created_at: base.Moment { ms: 0 }, decisions: [json.keep(data.Decision { answer: "Yes", number: 1, question: "Fish?" })], goal: "", id: id(20), title: "Pond" }
+    r.takes(.Missions(data.MissionsPage { missions: [data.MissionRow { done: 0, mission: pond }] }))
+    assert r.says().contains(plain("How deep?, Garden · D2 · Pond"))
+}
+
+test "by board, each board's items stand together, and the window keeps the order" {
+    let r = rig(one_of_each(), 1000.0)
+    r.click(r.a.s.at.child("header").child("order").child("by").child("Board"))
+    assert r.titles() == "HRB-4 Moor the ferry; Renew the permit; Light the lamps; How deep?; Fence; Weed the path"
+    assert r.says().contains("HARBOUR") && r.says().contains("Fence, Continue Wave 2") && r.asked() == "keep"
+}
+
+test "nothing that waits is said so" {
+    let r = rig([], 1000.0)
+    assert r.says().contains("Nothing needs you") && r.a.s.next_look() is .None && r.on() == "nothing"
+}
+
+test "the arrows stop at the ends, Return goes to what answers, and Escape back to the list" {
+    let r = rig(one_of_each(), 1000.0)
+    assert r.focused().starts_with("HRB-4 Moor the ferry")
+    r.key(.Up)
+    assert r.on() == "HRB-4 Moor the ferry"
+    r.key(.Down)
+    assert r.on() == "How deep?" && r.focused().starts_with("How deep?")
+    r.key(.Enter)
+    assert r.focused().starts_with("Open Mission") && r.asked() == ""
+    r.key(.Escape)
+    assert r.focused().starts_with("How deep?")
+    for _ in 0..9 { r.key(.Down) }
+    assert r.on() == "Weed the path" && r.focused().starts_with("Weed the path")
+    // Once, from the list too.
+    r.key(.Enter, true)
+    assert r.asked() == "chat 6"
+}
+
+test "when the picked item is gone the next is picked, or the one before the last" {
+    let all: Vec<str> = ["a", "b", "c", "d"]
+    for (picked, now, then) in [("", "a b", "a"), ("b", "a b c d", "b"), ("b", "a c d", "c"), ("a", "b c d", "b"), ("d", "a b c", "c"), ("c", "a", "a"), ("x", "b", "b"), ("b", "", "")] {
+        let left: Vec<str> = [key.clone() for key in now.split(" ") if key != ""]
+        std.test.assert_eq("$picked of $now", resolved(picked, all, left), then.clone())
+    }
+    let r = rig(one_of_each(), 1000.0)
+    r.key(.Down)
+    let _ = r.rows.try_remove(1)
+    r.news()
+    assert r.on() == "Fence" && r.focused().starts_with("Fence")
+}
+
+test "a finished card shows what its agent said, and is dismissed once" {
+    let r = rig(one_of_each(), 1000.0)
+    r.click(r.a.s.row_id(r.a.s.keys[5]))
+    let one = card(6, "Weed the path", .Look)
+    assert r.a.s.reads().contains(.Card(one.id))
+    let agent = data.Agent { last_message: .Some("The path is clear."), started_at: base.Moment { ms: 0 }, status: .Completed, thread_id: base.TextId { text: "t-6" } }
+    let page = data.Card { agent: .Some(json.keep(agent)), board_id: id(2), column_id: id(50), created_at: base.Moment { ms: 0 }, id: one.id, sort_order: json.Order { value: 1.0 }, title: "Weed the path", updated_at: base.Moment { ms: 0 } }
+    r.takes(.Card(data.CardPage { card: page, row: one }))
+    assert r.says().contains("The path is clear.") && r.says().contains("Your turn") && r.says().contains("Open PR #41, closed")
+    r.click(r.button("card"))
+    assert r.asked() == "card 6"
+    r.click(r.a.s.whole_id(r.a.s.picked).child("origin").child("board").child("press"))
+    assert r.asked() == "board 2"
+    r.click(r.button("dismiss"))
+    r.click(r.button("dismiss"))
+    assert r.asked() == "dismiss 1"
+    // It is said why it couldn't be, and may be tried again.
+    assert r.a.s.went(1, .Refused(data.Refused { why: "That card no longer exists." })) && r.asked() == "That card no longer exists."
+    r.settle()
+    assert r.says().contains("That card no longer exists.")
+    r.click(r.button("dismiss"))
+    assert r.asked() == "dismiss 2" && !r.a.s.went(2, .Done)
+    r.click(r.button("dismiss"))
+    assert r.asked() == ""
+    let _ = r.rows.try_remove(5)
+    r.news()
+    assert r.on() == "Light the lamps" && r.says().contains("The build broke") && !r.says().contains("Dismiss")
+}
+
+test "every kind of item is reached with Tab and has a name, beside the list and in it" {
+    for width in [720.0f32, 719.0] {
+        let r = rig(one_of_each(), width)
+        assert r.a.s.is_wide() == (width == 720.0) && r.says().contains("focus form") == r.a.s.is_wide()
+        if !r.a.s.is_wide() {
+            // A press beside its buttons picks it.
+            r.click(r.a.s.whole_id(r.a.s.keys[1]).child("form").child("title"))
+            assert r.on() == "How deep?"
+            r.key(.Up)
+        }
+        let heard: Vec<str> = []
+        for i in 0..6 {
+            if i > 0 { r.key(.Down) }
+            r.key(.Enter)
+            let opens = ["Open Chat", "Open Mission", "Open Mission", "Open Inbox", "Open Chat", "Open Chat"][i]
+            std.test.assert_eq("$i in $width: ${r.focused()} on ${r.on()}", r.focused().starts_with(opens), true)
+            for _ in 0..30 { r.key(.Tab); heard.push(r.focused()) }
+            r.key(.Escape)
+        }
+        for name in ["Priority", "Board", "Harbour", "Garden", "Open Card", "Dismiss", "#41"] { std.test.assert_eq(name, heard.any({ said => said.starts_with(name) }), true) }
+        assert heard.all({ said => said != "" && !said.starts_with(",") })
+    }
+}
+
+test "a redraw or an arrow lists nothing again, and a card is the user's once its coordinator had it long enough" {
+    let rows = one_of_each()
+    rows[4].what = .Card { row: data.CardRow { held_until: .Some(base.Moment { ms: NOW + 1000 }), ..card(5, "Light the lamps", .Look) }, requests: [] }
+    let r = rig(move rows, 1000.0)
+    assert r.a.s.keys.len() == 5 && r.a.s.next_look() == .Some(base.Moment { ms: NOW + 1001 })
+    r.a.s.lines[0] = .Heading { title: "As it was", count: 9 }
+    r.key(.Down)
+    r.a.s.look(base.Moment { ms: NOW + 1000 })
+    r.settle()
+    assert r.says().contains("AS IT WAS") && r.a.s.keys.len() == 5
+    r.a.s.look(base.Moment { ms: NOW + 1001 })
+    assert r.a.s.keys.len() == 6 && r.on() == "How deep?" && r.a.s.next_look() == .Some(base.Moment { ms: NOW + 61_001 })
+}

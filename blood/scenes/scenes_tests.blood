@@ -34,7 +34,7 @@ test "without a scene it lists them, and a wrong one is never measured as someth
     provide { std.sys.MemFs } {
         assert open(.None, .None, .None)?.scene is .None
         assert open(.None, .None, .Some("chat"))?.scene is .Some(.Chat)
-        let unknown = "there are board, chat, spinner, sidebar and both"
+        let unknown = "there are board, chat, spinner, sidebar, both and bridge"
         assert why_not(.Some("bord"), .Some("/data"), .None) == "no scene bord; $unknown"
         assert why_not(.Some(""), .Some("/data"), .None) == "no scene ; $unknown"
         assert why_not(.None, .None, .Some("bord")) == "no scene bord; $unknown"
@@ -182,4 +182,16 @@ test "a picture that was sent is removed once the agent is done, stopped or left
         }
         assert removes(mut a.s, "/tmp/one.png") && !removes(mut a.s, "/tmp/one.png")
     }
+}
+
+test "the scene of the Bridge has each kind of item, and one that is dismissed goes" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Bridge), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+    for words in ["4 blocking", "2 review", "How long is the pier open?", "Harbour lights", "Pick the paint", "Save crossings to a wish list", "Close the chart on Escape"] { std.test.assert_eq(words, says.contains(words), true) }
+    let done = a.s.bridge.rows.len()
+    shell.App.update(mut a.s, Msg.Bridge { what: .Dismiss { key: "", card: id(34) } }, mut ui.Cmds.new<Msg>())
+    assert settle(mut a, mut scene, mut sh) && a.s.bridge.rows.len() == done - 1
 }
