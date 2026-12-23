@@ -143,8 +143,8 @@ budget in `scripts/budget.txt`.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
   What follows from a command isn't asked about: the rules made that themselves.
-- **What counts as told is what arrived.** A `CrewCommand.Tell` can carry notes, `Owed`: what a mission owes, and inbox items.
-  The engine reports them in the same save once the message got through, a mission's as
+- **What counts as told is what arrived.** A `CrewCommand.Tell` can carry notes, `Owed`: what a mission owes, inbox items, a pull
+  request somebody watches. The engine reports them in the same save once the message got through, a mission's as
   `Noticed.NoteTold` and the others together as `Noticed.Heard`; never after a dry run or a failure. Until then the rules ask
   again, `missions` at every `Noticed.LookAtMissions`. The engine keeps what is on its way over a restart, and never sends the same
   note beside itself. An agent can't send a note, so it can't make anything count as told. A text with notes goes in a message of
@@ -168,6 +168,8 @@ budget in `scripts/budget.txt`.
   names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
+  - `Noticed.Watched` says which pull requests a seat may be told of now. When that is, is `monitor`'s to say: settled, and at a lull in
+    the chat (`Run.is_quiet`). What is news, and to whom it isn't told, is the rules'.
   - `Noticed.Clock` says only that time went by: every 15 seconds while a board with a captain and a minion has something in its Inbox
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
     count reminders and notices themselves, so one that changes nothing is neither saved nor told.

@@ -178,6 +178,8 @@ pub struct CardDraft {
     /// The seat alone doesn't say which mission it is: many may talk to one captain.
     Mission { mission: base.Id<base.of.Mission>, note: MissionNote }
     Inbox { items: Vec<base.TextId<base.of.InboxItem>>, mark: InboxMark }
+    /// A pull request the coordinator watches, as the message says it stands.
+    Pull { url: str, seen: PrSeen }
 }
 
 /// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
@@ -445,6 +447,8 @@ pub struct CardDraft {
     Asked { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: Seat }
     /// The same for a message of anybody else's that was sent with `reset_loop`.
     LoopReset { card: base.Id<base.of.Card> }
+    /// These pull requests, which that seat watches, may be told to it now: they stayed like that long enough, and its chat is quiet.
+    Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
     /// Time went by, for the reminders and for these boards' Inboxes.
     Clock { looks: Vec<InboxLook> }
 }

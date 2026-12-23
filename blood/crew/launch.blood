@@ -31,7 +31,7 @@ pub fn card_launch(
     // Nobody knows here in which app that one starts.
     if seen.starting.contains(id) { fail no("This card's agent is already starting; open it once it's up.") }
     if card.agent is .Some(agent) {
-        if !how.replace && is_live(agent.value) { fail no("This card's agent is already running; open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.") }
+        if !how.replace && agent.value.is_live() { fail no("This card's agent is already running; open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.") }
     }
 
     if how.from_ticket && ticket.is_none() {
@@ -64,11 +64,6 @@ priv fn runs_in(card: data.Card, board: data.Board) -> data.Runtime {
     if card.rex.is_some() { return .Rex }
     if card.t3.is_some() { return .T3 }
     if board.rex.is_some() { .Rex } else { .T3 }
-}
-
-/// At work, or it waits, for the user or for something it started, also after its run is over.
-priv fn is_live(agent: data.Agent) -> bool {
-    agent.status is .Preparing | .Queued | .Starting | .Running | .Waiting || agent.background_work.is_some() || agent.pending_request_count > 0 || agent.waiting_request.is_some()
 }
 
 priv fn filled(text: Option<str>) -> Option<str> {

@@ -155,11 +155,13 @@ priv fn about(what: data.Noticed) -> Option<base.Id<base.of.Mission>> {
     }
 }
 
-/// Something the engine saw or did. A mission that is gone by then is no trouble.
+/// Something the engine saw or did. A mission that is gone by then is no trouble, but for a new mate.
 priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
     let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     let places: Vec<Found> = []
     if about(what) is .Some(mission) && (try find(boards, mission)) is .Ok(found) { places.push(found) }
+    // That mate would stay behind with nothing to do.
+    if places.is_empty() && what is .Crew { now: mate, .. } && !(mate.settled ?? false) { fail no(DELETED, "") }
     if what is .LookAtMissions { board } {
         let b: u64 = board_at(boards, board)?
         if boards.missions.index_of_str_opt(board.text()) is .Some(list) {
@@ -244,7 +246,32 @@ priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.Miss
     }
     if goes_live(what) { boards.boards[found.board].value.live_mission_id = .Some(id) }
     boards.missions.with_value_mut(found.list) { mut all => all[found.at] = kept.clone() }
+    if what is .Edit { edits, .. } && edits.any({ edit => edit is .Notes(_) }) { note_handoff(mut boards, found, kept, by, now.seen.at) }
     out
+}
+
+/// What a coordinator writes into the notes counts as its handoff. Something short doesn't take the place of a whole one that it
+/// left a moment ago. A minion never gets here, since it doesn't edit missions.
+priv fn note_handoff(mut boards: data.Workspace, found: Found, mission: json.Kept<data.Mission>, by: data.Caller, at: base.Moment) {
+    let .Some(text) = mission.value.notes else { return }
+    let home: view data.Board = boards.boards[found.board].value
+    let (seat, last): (Option<json.Kept<data.Coordinator>>, Option<json.Kept<data.HandoffDigest>>) = match by {
+        .Captain { .. } => (home.captain.clone(), home.handoff_digest.clone())
+        .MissionMate { board, .. } => if board == home.id { (mission.value.mate.clone(), mission.value.handoff_digest.clone()) } else { return }
+        _ => { return }
+    }
+    let .Some(writer) = seat else { return }
+    if writer.value.settled ?? false { return }
+    let extras: Vec<json.Extra> = []
+    if last is .Some(old) {
+        let is_fresh: bool = old.value.session_id == writer.value.thread_id && at.ms - old.value.written_at.ms <= prompts.HANDOFF_AGE
+        if is_fresh && !prompts.missing_sections(text).is_empty() { return }
+        extras = old.extras.clone()
+    }
+    let new: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "mission-notes:${mission.value.id.text()}", session_id: writer.value.thread_id.clone(), written_at: at }
+    let kept: Option<json.Kept<data.HandoffDigest>> = .Some(json.Kept<data.HandoffDigest> { value: new, extras })
+    if by is .Captain { .. } { boards.boards[found.board].value.handoff_digest = kept }
+    else { boards.missions.with_value_mut(found.list) { mut all => all[found.at].value.handoff_digest = kept.clone() } }
 }
 
 /// Each is checked as if it came by itself, and works on what the ones before it left. The first refusal undoes them all.
