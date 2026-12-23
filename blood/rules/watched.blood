@@ -90,8 +90,7 @@ priv fn tell_watchers(
 priv fn end_watches(mut boards: data.Workspace, b: u64, at: base.Moment) {
     let board: data.Board = boards.boards[b].value.clone()
     if board.watched_prs.is_empty() { return }
-    let sitting: Vec<base.TextId<base.of.Thread>> = [who.thread_id.clone() for (_, who) in boards.seats_on(board.id)]
     boards.boards[b].value.watched_prs = board.watched_prs.filter({ watch =>
-        board.completed_at.is_none() && at.ms <= watch.value.since.plus(WATCHED_FOR).ms && sitting.any({ one => data.same_thread(one, watch.value.thread_id) })
+        board.completed_at.is_none() && at.ms <= watch.value.since.plus(WATCHED_FOR).ms && is_crew(boards, board, watch.value.thread_id)
     })
 }

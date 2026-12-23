@@ -177,7 +177,13 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                 if note == .AllMerged { step.poll(mut kept.value) }
             } else {
                 match what {
-                    .Crew { now: mate, was, handoff, .. } => step.seat(mut kept.value, mate, was, handoff)?
+                    .Crew { now: mate, was, handoff, .. } => {
+                        let before: Option<json.Kept<data.Coordinator>> = kept.value.mate.clone()
+                        step.seat(mut kept.value, mate, was, handoff)?
+                        if handoff.is_some() && before is .Some(old) && kept.value.mate is .Some(new) && !data.same_thread(old.value.thread_id, new.value.thread_id) {
+                            boards.boards[found.board].value.hand_watches(old.value.thread_id, new.value.thread_id)
+                        }
+                    }
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
                     .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, linear, step.board.name.clone()) { out.log.push(line.clone()) } }
                     .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)
