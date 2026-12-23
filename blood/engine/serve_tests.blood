@@ -113,6 +113,7 @@ test "garbage, half a line and another version stop nobody else" {
         for (line, why) in [
             ("no json", "That is no call."), ("{\"v\":1}", "Clawban's engine doesn't know that call."),
             ("{\"v\":2,\"call\":\"Later\"}", "Clawban was updated."), ("{\"v\":1,\"call\":${std.json.encode<data.Call>(.Quit)}}", "Say hello first."),
+            ("no json\nand more", "One call at a time."),
         ] {
             let fd: std.os.Fd = b.joined(listener, .Some(.App))?
             defer std.sys.Net.close_quiet(move fd)
