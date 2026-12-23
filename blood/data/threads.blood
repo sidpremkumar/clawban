@@ -50,9 +50,14 @@ namespace data
     pub patch: Option<str> = .None, pub path: str, pub removed: u32
 }
 
+/// Written by anybody who can write in the user's Linear: whoever puts one before an agent marks it as from outside.
+@derive(std.Json, Eq) pub struct IssueComment { pub at: Option<base.Moment> = .None, pub by: Option<str> = .None, pub text: str }
+
 @derive(std.Json, Eq) pub struct Issue {
     /// Gone to Linear's archive.
     pub archived: bool = false, pub assignee: Option<Assignee> = .None
+    /// Only of an issue asked for by itself: at most 50, each at most 20,000 bytes. Never saved with a board, nor logged.
+    pub comments: Vec<IssueComment> = []
     /// `.None` when the answer didn't say; so is `sort_order`.
     pub created_at: Option<base.Moment> = .None
     pub description: str = "", pub due: Option<str> = .None, pub labels: Vec<str> = [], pub link: IssueLink
