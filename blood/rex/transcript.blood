@@ -20,6 +20,8 @@ struct Tail {
     /// In the middle of a line that is left out.
     skips: bool = false
     lines: u64 = 0, items: Vec<data.ChatItem> = []
+    /// Whether only the tokens are of interest, and those of the last answer that says them, with its model.
+    only_counts: bool = false, used: Option<(u64, Option<str>)> = .None
 }
 
 /// The folder below `projects` where Claude Code keeps the transcripts of `folder`, if `path` is in it.
@@ -39,14 +41,14 @@ fn project_of(path: str, folder: str, projects: str) -> Option<str> needs { std.
 /// Takes in what was added since the last time. A transcript only grows: one that changed in another way was written anew and is
 /// read afresh, and so is one that grew by more than a chunk, of which only the end is of interest.
 fn Tail.read(move old: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>, path: str, under: str) -> Option<Tail> needs { outside.Others } fails { outside.Failed } {
-    let tail = if old.path == path { old } else { Tail { path: path.clone() } }
+    let tail = if old.path == path { old } else { Tail { path: path.clone(), only_counts: old.only_counts } }
     let known = tail.before.len()
     let got = outside.Others.part(path, under, tail.at - known, CHUNK + COMPARED)? ?? return .None
     if got.file == tail.file && got.size == tail.size && got.modified_ns == tail.modified_ns { return .Some(tail) }
     let goes_on = got.file == tail.file && got.size > tail.size && got.size - tail.at <= CHUNK && got.bytes.len() >= known && got.bytes[..known] == tail.before[..]
     let new: Vec<u8> = if goes_on { got.bytes[known..].to_vec() } else {
         let start = if got.size > CHUNK { got.size - CHUNK } else { 0 }
-        tail = Tail { path: path.clone(), at: start, skips: start > 0 }
+        tail = Tail { path: path.clone(), at: start, skips: start > 0, only_counts: tail.only_counts, used: tail.used.clone() }
         got = outside.Others.part(path, under, start, CHUNK)? ?? return .None
         got.bytes.clone()
     }
@@ -63,7 +65,8 @@ priv fn Tail.take(mut tail: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>
         if new[i] != '\n' { continue }
         if !tail.skips && i - start <= LONGEST_ENTRY {
             tail.lines += 1
-            take_line(secrets, std.text.from_utf8_lossy(new[start..i]), tail.lines, mut tail.items)
+            let line = std.text.from_utf8_lossy(new[start..i])
+            if !tail.only_counts { take_line(secrets, line, tail.lines, mut tail.items) } else if used_in(line) is .Some(used) { tail.used = .Some(used) }
         }
         tail.skips = false
         start = i + 1

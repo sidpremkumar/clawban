@@ -82,6 +82,8 @@ pub struct Known {
     /// The folders the agents work in, and what was read for their chats, by the thread.
     priv folders: Map<str, str> = Map.new()
     priv chats: Map<str, Chat> = Map.new()
+    /// How far each transcript was read for its tokens, by the thread.
+    priv counts: Map<str, Tail> = Map.new()
     /// Whether an agent is just being started.
     opening: bool = false
     /// Threads in the order in which they were last looked at.
@@ -127,6 +129,7 @@ pub fn forget(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, pane: 
         let _ = known.panes.remove(thread_of(pane.block_id).text)
         let _ = known.folders.remove(thread_of(pane.block_id).text)
         let _ = known.chats.remove(thread_of(pane.block_id).text)
+        let _ = known.counts.remove(thread_of(pane.block_id).text)
         known.looked.retain({ thread => thread != thread_of(pane.block_id).text })
     }
     if is_agent(pane.agent_id.text) && is_block(pane.block_id.text) { states.unlinked()?.remove(state_file(pane.agent_id.text, pane.block_id.text))? }
