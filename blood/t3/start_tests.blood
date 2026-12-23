@@ -53,7 +53,8 @@ test "a thread starts with the title, the worktree and the model, and its messag
         // Without a branch to begin from, nobody lands in the project's own folder who was to have a worktree.
         for (kind, base_branch) in [(data.WorktreeKind.Clove, ""), (.Clove, " "), (.Git, "")] {
             let (sent, refused) = started(outside.Launch { base_branch: base_branch.clone(), ..launch(.None, .None, kind) }, "", told)?
-            assert sent.is_empty() && failure(refused).fault == .Refused && failure(refused).why.contains("needs a branch")
+            assert sent.is_empty() && failure(refused).fault == .Refused
+            std.test.assert_eq("why", failure(refused).why, "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started.")
         }
         assert started(outside.Launch { base_branch: "", ..launch(.None, .None, .None) }, "", told)?.0.len() == 1
     }

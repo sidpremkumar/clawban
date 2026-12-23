@@ -57,13 +57,16 @@ pub fn Db.projects(mut db: Db) -> Vec<data.Named> needs { Sqlite } fails { outsi
     [data.Named { id: row.text(0) ?? "", name: row.text(1) ?? "", more: row.text(2) ?? "" } for row in db.rows(PROJECTS, [])?]
 }
 
+/// In the words of the board's settings, where the user chooses it.
+const NO_BASE_BRANCH: str = "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started."
+
 /// Starts a thread with its first message, within 75 seconds. As with [[act]], **`TimedOut` means that it may be there**, and so
 /// does an answer without a thread in it. T3 makes the worktree once the thread runs, so the branch comes with the next look.
 pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agent
     needs { Sqlite, outside.Programs, outside.Others, std.sys.Clock } fails { outside.Failed } {
     let .T3 { project, provider } = launch.works_in else { fail failed(.Refused, "T3 Code starts threads only in its own projects.") }
     // Without a branch to begin from it would run in the project's own folder, which only the user may choose.
-    if launch.worktree != .None && launch.base_branch.trim() == "" { fail failed(.Refused, "A worktree needs a branch to begin from. The thread wasn't started.") }
+    if launch.worktree != .None && launch.base_branch.trim() == "" { fail failed(.Refused, NO_BASE_BRANCH) }
     let due = Due.within(ACT_MS)
     let model = chosen(folder, project.text, provider, launch)?
     let args: Vec<str> = ["thread", "start", "--json"]
