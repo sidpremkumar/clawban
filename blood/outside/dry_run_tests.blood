@@ -61,8 +61,8 @@ test "in a dry run another program's file is read and not written" {
         // One that appeared meanwhile isn't overwritten.
         assert !is_held(try Others.save("/work/garden/t3.json", .None, .Some([2]))) && Others.load("/work/garden/t3.json")? == .Some([1])
         provide { DryRun } {
-            assert Others.part("/work/garden/t3.json", "/work", 0, 9)? == .Some(Part { bytes: [1], file: "1", size: 1, modified_ns: 1 }) && Programs.find("rex").is_none() && Others.list("/work", "/work", 9)?.is_none()
-            assert Others.load("/work/garden/t3.json")? == .Some([1])
+            assert Others.part("/work/garden/t3.json", "/work", 0, 9)? == .Some(Part { bytes: [1], file: "1", size: 1, modified_ns: 1 }) && Programs.find("rex").is_none() && Others.list("/work", "/work", 9, false)?.is_none()
+            assert Others.load("/work/garden/t3.json")? == .Some([1]) && is_held(try Others.make_folder("/work/garden", "/work"))
             for now in [Option<Vec<u8>>.Some([2]), .None] { assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), now)) }
         }
         assert Others.load("/work/garden/t3.json")? == .Some([1])
@@ -83,9 +83,9 @@ test "a part is taken of a growing file, and only of one below its folder and be
         assert Others.part(one, "/c/garden", 9, 5)?.map({ move p => p.bytes.len() }) == .Some(0)
         assert Others.part(one, "/c/garden", 0, 1)?.map({ move p => p.size }) == .Some(3) && Others.part("/c/garden/no", "/c/garden", 0, 1)?.is_none()
         for (path, under) in [(one, "/c"), ("/c/sub/2", "/c/sub"), ("/c/garden/../sub/2", "/c/garden"), ("/c/gardens/1", "/c/garden"), ("c/1", "c"), ("/c/garden//1", "/c/garden")] {
-            assert (try Others.list(path, under, 9)).is_err() && if (try Others.part(path, under, 0, 9)) is .Err(e) { e.fault == .Refused } else { false }
+            assert (try Others.list(path, under, 9, false)).is_err() && if (try Others.part(path, under, 0, 9)) is .Err(e) { e.fault == .Refused } else { false }
         }
-        assert Others.list("/c/garden", "/c/garden", 1)?.map({ move all => all.len() }) == .Some(1) && (try Others.list("/c/garden", "/c/garden", 0)).is_err()
+        assert Others.list("/c/garden", "/c/garden", 1, false)?.map({ move all => all.len() }) == .Some(1) && (try Others.list("/c/garden", "/c/garden", 0, false)).is_err()
     }
 }
 

@@ -75,7 +75,7 @@ budget in `scripts/budget.txt`.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
-| `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
+| `json` | `Kept` and what else `std.json` lacks. `edit.blood` changes one part of somebody else's JSON file and no other byte, for the hooks and `t3.json`; `reading.blood` reads odd JSON a field at a time. Both count in step 6 | | 5 | 110 | 40 |
 | `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,200 | 590 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 480 | 555 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 30 |
@@ -83,17 +83,18 @@ budget in `scripts/budget.txt`.
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 500 | 805 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,370 | 1,265 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 220 |
-| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 4,900 | 4,230 |
-| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `prompts` | 6 | 3,000 | 2,070 |
-| `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they name | | 6 | 60 | 50 |
-| `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,200 | 3,150 |
-| `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,800 | 1,570 |
-| `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 1,260 | 1,230 |
-| `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 2,960 | 2,030 |
-| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,000 | 1,480 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 1,860 |
-| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,550 | 830 |
-| `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,520 | 1,100 |
+| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 4,650 | 4,300 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,000 | 2,095 |
+| `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they name | | 6 | 128 | 31 |
+| `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
+| `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,500 | 1,710 |
+| `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 922 | 957 |
+| `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
+| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,880 | 1,511 |
+| `skills` | The skills and slash commands to choose from after a `/`, the same for T3 Code and Rex: `skills.skills(places, runtime)`, which the engine asks for `Source.Skills`. `Agents.names` doesn't answer for them | `json`, `data`, `outside` | 6 | 260 | 125 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
+| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 900 |
+| `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,126 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 505 | 240 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
@@ -161,6 +162,10 @@ budget in `scripts/budget.txt`.
   names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
+- `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
+  pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
+  answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
+  read it. So whoever carries out the pushes has to report each of them, also after a trap.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
   `news` itself fails, only the agents whose turn it is are looked at.
@@ -186,7 +191,7 @@ budget in `scripts/budget.txt`.
   - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
 - The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
-- `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
+- `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
   `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
 - The board screen and the sidebar come from step 3 and read the same pages. `mac` puts all screens together, and holds
@@ -364,9 +369,22 @@ ones without a certificate our own builds have. A path or a pid could be another
 - macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
   speaks first, and why the token has to be the same after every line. The app and the MCP server do their part: they never
   use a socket they were started with, not even as their output.
-- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app. Nor does it against one
-  that starts the app's program with a library of its own in it (`DYLD_INSERT_LIBRARIES`), for as long as the app isn't
-  signed with the hardened runtime. Step 10 decides on that; the check is the same with and without.
+
+Three things have to hold before any app starts the engine:
+
+1. **A program counts only when it runs with the hardened runtime**, or anybody could start it with a library of theirs in it
+   (`DYLD_INSERT_LIBRARIES`) and its code would still be ours. The engine asks macOS for that of the running process, and says no
+   to one without, the app and the MCP server too. Builds for tests get in by being signed for it as well, which takes no
+   certificate: `codesign --force --options runtime --sign - <program>`. The engine has no switch, setting or debug build that lets
+   others in. Whatever packs the app signs it so, and gives it no entitlement that opens it again, such as
+   `com.apple.security.cs.allow-dyld-environment-variables`, `disable-library-validation` or `get-task-allow`.
+2. **The app and the MCP server call `engine.begins_clean()` first in `main`** and end at once when it says false. It closes all they
+   were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
+3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp`, and only macOS says where that is
+   (`Own.read`): no argument, environment or link does.
+
+`scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's
+own files, no more than in the Rust app.
 
 **When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
@@ -388,7 +406,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Other programs' files: `t3.json`, the command lines' hooks and tools | `outside.Others` | `work` | `FakeSystem` |
 | Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
-| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes. `missions.Hashes` is the same for that package alone; the entry passes it on to this one | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
+| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
@@ -421,7 +439,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
-  lines' tools. `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
+  lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
+  `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
   (`Desktop`).
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to

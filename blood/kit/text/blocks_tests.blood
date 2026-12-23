@@ -96,6 +96,10 @@ test "pictures and videos" {
         ("![SVG](/tmp/diagram.svg)", "image|SVG|/tmp/diagram.svg"),
         ("[![Badge](${web})](https://github.com/org/repo)\n\n<img width=\"400\" alt=\"Before &amp; After\" src=\"${raw}\">\n\n<img src=\"/tmp/local.png\" alt=\"Local\">",
             "image|Badge|web ${web}\nimage|Before & After|web ${raw}\nimage|Local|/tmp/local.png"),
+        // A tag may go over more than one line, and an address may not.
+        ("<img\n  alt=\"Lines\"\n  src=\"\n    https://[::1]:4000/a.png\n  \">", "image|Lines|web https://[::1]:4000/a.png"),
+        ("<video\n  src=\"https://example.com/v.mp4\"></video>", "video||web https://example.com/v.mp4"),
+        ("Cut <img src=\"https://example.com/a\nb.png\"> off", "p|Cut <img src=\"https://example.com/a/b.png\"> off"),
         ("Before ![a](/tmp/a.png) middle ![b](/tmp/b.png) after", "p|Before\nimage|a|/tmp/a.png\np|middle\nimage|b|/tmp/b.png\np|after"),
         ("![Clip](/tmp/video.mp4)", "video|Clip|/tmp/video.mp4"),
         ("![Clip](file:///tmp/demo.MOV)", "video|Clip|/tmp/demo.MOV"),
@@ -111,6 +115,10 @@ test "pictures and videos" {
         ("Cut: <video src=\"https://example.com/v.mov\" title=\"Cut\"/> done", "p|Cut:\nvideo|Cut|web https://example.com/v.mov\np|done"),
         ("```md\n![Shot](/tmp/a.png)\n```", "code md|![Shot](/tmp/a.png)"),
     ])
+    // In both tags, the address decides whether there is something to show.
+    for (address, count) in [("http://[::1]:4000/a", 1u64), ("https://x.example/\ra", 0), ("https://x.example/\na", 0), ("https://x.example/\u{7f}a", 0), ("https://x.example/ a", 0)] {
+        for tag in ["<img\n src=\"${address}.png\">", "<video\n src=\"${address}.mp4\">"] { std.test.assert_eq(tag, [m.at.clone() for part in split_media(tag) if part is .Shown(m)].len(), count) }
+    }
 }
 
 test "other files, code and escaped marks stay text" {
@@ -127,11 +135,12 @@ test "other files, code and escaped marks stay text" {
 }
 
 test "which files are pictures and videos" {
-    let cases: [(str, str); 19] = [
+    let cases: [(str, str); 23] = [
         ("/tmp/a.mp4", "video"), ("/tmp/a.mpg", "video"), ("</tmp/My Clip.mov> \"title\"", "video"), ("/tmp/a.png", "image"),
         ("/tmp/a.mp3", ""), ("relative/a.mp4", ""),
         // From the web, only the common videos; anything that isn't known to be something else may be a picture.
         ("https://example.com/a.mpg", "image"), ("https://example.com/a.mp4", "video"), ("https://example.com/a.pdf", ""),
+        ("https://example.com/a\nb.png", ""), ("https://\\x/a.png", ""), ("http://[::1]:4000/a.mp4", "video"), ("https://a@example.com/a.mp4?b#c", "video"),
         // A file on this Mac only, which the Rust app doesn't check, and nothing that ends before its extension.
         ("file:///tmp/a.png", "image"), ("FILE://LocalHost/tmp/a.png", "image"), ("file://harbour/tmp/a.png", ""), ("file://harbour/tmp/a.mp4", ""),
         ("file://localhost.harbour/tmp/a.png", ""), ("file://~/a.png", ""), ("/tmp/a%2Epng", "image"), ("/tmp/a.png%2Fnotes", ""),

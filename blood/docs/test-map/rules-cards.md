@@ -7,9 +7,9 @@
 | `clawban-domain/src/card/place.rs` `a_card_that_syncs_or_is_going_stays_on_its_board` | `rules/cards_tests.blood` "a refused card command says why and changes nothing", `rules/moves_tests.blood` "a card goes to the same kind of column on another board, else To Do, else the first" |
 | `clawban-domain/src/card/session.rs` `quick_task_title` | `rules/threads_tests.blood` "a quick task is a card named after its first line, and its agent starts". A line with only emoji or signs outside ASCII counts as words: intended |
 | `clawban-domain/src/card/session.rs` `quick_task_default_project` | later: step 8: `screens.search`: the project a quick task starts with |
-| `clawban-domain/src/card/session.rs` `effective_project_prefers_card` | later: step 6: `rules`: starting an agent |
+| `clawban-domain/src/card/session.rs` `effective_project_prefers_card` | `crew/launch_tests.blood` "a card's own project goes before its board's, and its agent's app before both" |
 | `clawban-domain/src/card/session.rs` `a_session_goes_in_progress_else_to_do_else_first` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" and `rules/threads_tests.blood` "a quick task is a card named after its first line, and its agent starts". Without either it is Backlog, else the first on show, as for any new card: intended |
-| `clawban-domain/src/card/session.rs` `an_agent_gets_a_worktree_unless_the_workspace_says_not_to` | later: step 6: `rules`: starting an agent |
+| `clawban-domain/src/card/session.rs` `an_agent_gets_a_worktree_unless_the_workspace_says_not_to` | `crew/launch_tests.blood` "an agent works in the project's own folder only where that was chosen" |
 | `clawban-domain/src/card/session.rs` `rex_ids_and_paths_are_checked` | `rules/threads_tests.blood` "a pane of the user's gets a card of its own, once, and always hands-off" |
 | `clawban-domain/src/card/tests.rs` `prefix_any_board_name` | later: step 6: `monitor`: names and labels of threads |
 | `clawban-domain/src/card/tests.rs` `prefix_is_idempotent_and_replaces_other_marks` | later: step 6: `monitor`: names and labels of threads |

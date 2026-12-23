@@ -120,7 +120,7 @@ test "Settings says how the connection is" {
     let secrets: Map<str, str> = Map.new()
     let cases: Vec<(str, Link, u64)> = [("nothing", Link.NotConnected, 0), ("a token", .NotRunning, 0), ("a port too", .NotRunning, 1)]
     for (what, want, asked) in cases {
-        if what != "nothing" { secrets.insert(TOKEN.clone(), "sample-token") }
+        if what != "nothing" { secrets.insert(outside.T3_TOKEN.clone(), "sample-token") }
         if what == "a port too" { files.insert("/t3/userdata/server-runtime.json", std.bytes.of_str("{\"port\":3773}")) }
         let system = Shared.new_mutex<outside.System>(outside.System { files: files.clone(), secrets: secrets.clone() })
         defer Shared.release_mutex<outside.System>(move system)

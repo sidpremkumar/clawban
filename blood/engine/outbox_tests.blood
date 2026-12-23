@@ -202,7 +202,7 @@ test "what an agent asked for in secret is never in the file, nor anything to gu
             let command: data.Command = .Agent(.Answer { thread: base.TextId<base.of.Thread> { text: "t" }, request: "r", picked: [], text: .Some(secret.clone()) })
             let done: Done = o.act_all([data.Ask { change: change.clone(), by: .User, command: command.clone() }], AT)
             // It is only handed on. When it doesn't arrive, the request is still open and asks again.
-            assert done.answers[0].is_ok() && done.after == [command.clone()]
+            assert done.answers[0].is_ok() && done.after == [Errand { command: command.clone(), by_user: true }]
             let saved: str = std.text.from_utf8_lossy(files.Folder.open(FOLDER)?.load(FILE, MOST_BYTES)? ?? [])
             assert saved.contains("tell one") && !saved.contains(secret)
             hashes.push(data.Ask { change: "same", by: .User, command }.hash())

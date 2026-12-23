@@ -40,9 +40,10 @@ pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mut
     }
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } { panes(state, secrets)? }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
+    /// What is typed into a pane, Rex doesn't tell.
     fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { [.None for _ in threads] }
-    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { [.None for _ in threads] }
-    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { [.None for _ in threads] }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { [run_of(state, places.states, secrets, t) for t in threads] }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { [filled_of(state, secrets, places, t) for t in threads] }
 }
 
 fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
@@ -241,9 +242,9 @@ fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
 
 /// Rex.app in what `rex client ls` prints, if it is there and connected.
 priv fn client(answer: str) -> Option<str> {
-    for one in objects_in(object(answer)?, "clients")? {
-        let kind: Option<str> = if part(one, "info") is .Some(info) { text_in(info, "kind") } else { .None }
-        if kind == .Some("app") && text_in(one, "connection_state") == .Some("connected") {
+    for one in json.objects_in(json.object_of(answer)?, "clients")? {
+        let kind: Option<str> = if json.object_in(one, "info") is .Some(info) { json.text_in(info, "kind") } else { .None }
+        if kind == .Some("app") && json.text_in(one, "connection_state") == .Some("connected") {
             if id_in(one, "client_id", { id => has_form(id, "client:") }) is .Some(id) { return .Some(id) }
         }
     }
@@ -268,15 +269,13 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
                 let program = if hangs { Program {} } else { program_of(secrets, session, block.id, until) catch { e => { hangs = e.fault == .TimedOut; Program {} } } }
                 let id = base.TextId<base.of.RexBlock> { text: block.id.clone() }
                 let known = pane_of(state, thread_of(id))
-                // A program may go elsewhere later, so the folder an agent was started in stays.
-                let folder = if known.is_none() { program.folder.clone() } else { "" }
                 let pane = known ?? data.RexPane {
-                    agent_id: base.TextId<base.of.Agent> { text: new_agent()? }, block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
+                    agent_id: base.agent_id(std.Uuid.v4() catch { _ => fail refused("This Mac gave no random numbers.") }), block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
                     session_id: base.TextId<base.of.RexSession> { text: session.clone() }, window_id: base.TextId<base.of.RexWindow> { text: window.id.clone() }
                 }
                 pane.pane_count = .Some(window.blocks.len().to_u32())
-                // So that it keeps its id until it is put on a card.
-                know(state, pane, folder)
+                // So that it keeps its id until it is put on a card. Which folder it belongs to only the engine says.
+                know(state, pane, "")
                 let status: data.AgentStatus = if program.exit is .Some(code) { if code == 0 { .Completed } else { .Failed } } else if program.name.is_empty() { .Unknown } else { .Running }
                 let title = title_of(block, window, program.folder, session_name)
                 all.push((session_name.clone(), window.label.clone(), block.id.clone(), data.Thread {
@@ -288,10 +287,6 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     if trouble is .Some(e) { if all.is_empty() { fail e } }
     all.sort_by_key({ one => (one.0.clone(), one.1.clone(), one.2.clone()) })
     [thread.clone() for (_, _, _, thread) in all]
-}
-
-priv fn new_agent() -> str needs { std.sys.Random } fails { outside.Failed } {
-    "cb_${std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail refused("This Mac gave no random bytes.") })}"
 }
 
 /// The command line that the names around a pane tell of, else Claude Code.

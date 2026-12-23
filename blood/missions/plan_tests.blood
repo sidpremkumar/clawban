@@ -160,7 +160,23 @@ test "a refusal after the first change leaves the boards as they were" {
         (submitting(numbered(1), []), "S2"), (submitting(numbered(3), [misfit]), "S9"), (half.clone(), "can only be edited")
     ]
     for (what, why) in refused { assert w.does(mate(), what).contains(why) && w.boards == before }
+    assert w.does(mate(), .Together([good.clone(), half])).contains("can only be edited") && w.boards == before
     assert w.does(mate(), good) == "" && w.boards != before
+}
+
+test "the user's word is only about the plan they read" {
+    let w: World = World.new()?
+    let id: base.Id<base.of.Mission> = mission_id()
+    assert w.does(mate(), submitting(numbered(2), [])) == "" && w.does(mate(), submitting(numbered(3), [])) == ""
+    let others: Vec<Option<u32>> = [.Some(1), .None, .Some(3)]
+    for seen in others {
+        for what in [data.MissionCommand.Approve { mission: id, plan_revision: seen, skip_review: true }, .SendBack { mission: id, plan_revision: seen, note: .None }] {
+            assert w.does(.User, what).starts_with("The plan changed since you opened it. Read it again.") && w.m().phase == .Approve
+        }
+    }
+    let other: World = w.clone()
+    assert w.does(.User, .Approve { mission: id, plan_revision: .Some(2), skip_review: true }) == "" && w.m().phase == .Build
+    assert other.does(.User, .SendBack { mission: id, plan_revision: .Some(2), note: .None }) == "" && other.m().phase == .Planning
 }
 
 test "an agent leaves alone what the user reads beside a plan that waits" {
@@ -178,6 +194,7 @@ test "an agent leaves alone what the user reads beside a plan that waits" {
         for by in [mate(), data.Caller.Captain { board: board_id() }, .Agent] {
             let said: str = w.does(by, edit)
             assert said.starts_with("The plan waits for the user's approval.") && said.contains(why)
+            assert w.does(by, .Together([edit.clone()])) == said
         }
         let own: World = w.clone()
         assert own.does(.User, edit) == "" && own.m() != w.m()

@@ -22,9 +22,6 @@ const OPEN_MS: u64 = 5_000
 const PING_MS: u64 = 10_000
 const CHECK_MS: u64 = 5_000
 
-/// The name of T3's token in `outside.Secrets`.
-pub const TOKEN: str = "t3-token"
-
 fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
 fn unsure(what: str) -> outside.Failed { failed(.TimedOut, "$what, so Clawban doesn't know whether it happened.") }
 priv fn not_running() -> outside.Failed { failed(.Unreachable, "T3 Code isn't running.") }
@@ -47,7 +44,7 @@ fn port(folder: str) -> u64 needs { outside.Others } fails { outside.Failed } {
 }
 
 fn token() -> outside.Secret needs { outside.Secrets } fails { outside.Failed } {
-    outside.Secrets.get(TOKEN)? ?? fail failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.")
+    outside.Secrets.get(outside.T3_TOKEN)? ?? fail failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.")
 }
 
 priv fn bearer(token: outside.Secret) -> Vec<outside.Header> {

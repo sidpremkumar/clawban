@@ -1,6 +1,8 @@
 // Which program is at the other end of a socket, by its code and not by its path or number: both can be another's by now.
 #include <Security/Security.h>
+#include <libproc.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/resource.h>
@@ -36,7 +38,21 @@ static int32_t hash_of(SecStaticCodeRef code, uint8_t *out) {
     return found;
 }
 
-// Of the process with this token. 0 when it is gone, or is another program by now, or its code isn't what was signed.
+// Whether macOS runs it with the hardened runtime. Without that anybody can start it with a library of theirs in it, and its code
+// would still be the one that was signed. Asked of the process, not of its file.
+static int32_t is_hardened(SecCodeRef code) {
+    CFDictionaryRef about = NULL;
+    uint32_t status = 0;
+    if (SecCodeCopySigningInformation(code, kSecCSDynamicInformation, &about) == errSecSuccess) {
+        CFNumberRef number = CFDictionaryGetValue(about, kSecCodeInfoStatus);
+        if (number != NULL && !CFNumberGetValue(number, kCFNumberSInt32Type, &status)) { status = 0; }
+    }
+    if (about != NULL) { CFRelease(about); }
+    return (status & kSecCodeSignatureRuntime) != 0;
+}
+
+// Of the process with this token. 0 when it is gone, or is another program by now, or its code isn't what was signed, or it runs
+// without the hardened runtime.
 int32_t engine_caller_code(const uint8_t *token, size_t size, uint8_t *out, size_t room) {
     if (size != TOKEN || room != HASH) { return 0; }
     CFDataRef data = CFDataCreate(NULL, token, TOKEN);
@@ -44,7 +60,7 @@ int32_t engine_caller_code(const uint8_t *token, size_t size, uint8_t *out, size
     CFDictionaryRef which = CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     SecCodeRef code = NULL;
     int32_t found = SecCodeCopyGuestWithAttributes(NULL, which, kSecCSDefaultFlags, &code) == errSecSuccess
-        && SecCodeCheckValidity(code, kSecCSDefaultFlags, NULL) == errSecSuccess && hash_of(code, out);
+        && SecCodeCheckValidity(code, kSecCSDefaultFlags, NULL) == errSecSuccess && is_hardened(code) && hash_of(code, out);
     if (code != NULL) { CFRelease(code); }
     CFRelease(which);
     CFRelease(data);
@@ -60,6 +76,36 @@ int32_t engine_program_code(const uint8_t *path, size_t size, uint8_t *out, size
     if (code != NULL) { CFRelease(code); }
     if (url != NULL) { CFRelease(url); }
     return found;
+}
+
+// The file this process runs, as macOS has it: no argument, environment or link says another one. Its length, 0 for none.
+uint64_t engine_own_path(uint8_t *out, size_t room) {
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    int length = proc_pidpath(getpid(), path, sizeof(path));
+    if (length <= 0 || (size_t)length > room) { return 0; }
+    memcpy(out, path, (size_t)length);
+    return (uint64_t)length;
+}
+
+// Closes what this process was started with but 0, 1 and 2. 0 when it can't, or when one of those is a connection to the
+// engine: whoever opened it may have spoken on it already, or still have it.
+int32_t engine_begins_clean(void) {
+    int size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
+    struct proc_fdinfo *open = size > 0 ? malloc((size_t)size) : NULL;
+    if (open == NULL) { return 0; }
+    size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, open, size);
+    for (int i = 0; i < size / (int)sizeof(*open); i++) {
+        if (open[i].proc_fd > 2) { close(open[i].proc_fd); }
+    }
+    free(open);
+    for (int fd = 0; fd < 3; fd++) {
+        struct sockaddr_un to = {0};
+        socklen_t length = sizeof(to) - 1;
+        if (getpeername(fd, (struct sockaddr *)&to, &length) != 0 || to.sun_family != AF_UNIX) { continue; }
+        const char *name = strrchr(to.sun_path, '/');
+        if (strcmp(name == NULL ? to.sun_path : name + 1, "engine.sock") == 0) { return 0; }
+    }
+    return size > 0;
 }
 
 // Each program, agent and call takes a descriptor, and macOS gives a process 256 unless it asks for more. How many it has now.

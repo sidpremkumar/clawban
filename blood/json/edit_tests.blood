@@ -1,0 +1,79 @@
+namespace json
+
+const T3_FILE: str = r#"{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": "assets/icon.png",
+  "scripts": [
+    { "name": "Setup, }]", "command": "echo \"}\"" }
+  ]
+}
+"#
+
+const FILE: str = "{\n    \"b\": 1.0e3,\n    \"a\": {\"x\": [1,2 , 3], \"\\u0062\": \"é\\/\"},\n    \"list\": [\n        true\n    ],\n    \"none\": {}\n}\n"
+
+fn at(text: str, path: Vec<str>) -> Node fails { std.json.Bad } {
+    let node = located(text)?
+    for key in path { node = node.get(key) ?? Node { start: 0, end: 0, kind: .Other } }
+    node
+}
+
+test "every value of a file is found where it is" {
+    let (b, x) = (at(FILE, ["b"])?, at(FILE, ["a", "x"])?)
+    assert FILE[b.start..b.end] == "1.0e3" && FILE[x.start..x.end] == "[1,2 , 3]" && at(FILE, ["a", "b"])?.text() == "é/"
+    let a = located(FILE)?.parts()[1]
+    assert FILE[a.0..a.1] == "\"a\": {\"x\": [1,2 , 3], \"\\u0062\": \"é\\/\"}" && (at(FILE, ["list"])?.items() ?? []).len() == 1
+}
+
+test "what is added follows the layout, and taking it out restores the text" {
+    let value = r#"{"k":["v/\""]}"#
+    let added = add(FILE, located(FILE)?, .Some("new"), value)
+    assert added.ends_with("    \"none\": {},\n    \"new\": {\n        \"k\": [\n            \"v/\\\"\"\n        ]\n    }\n}\n")
+    assert take_out(added, located(added)?, 4) == FILE
+    assert add(FILE, at(FILE, ["a", "x"])?, .None, value).contains("[1,2 , 3, $value], ")
+    assert add(FILE, at(FILE, ["list"])?, .None, "\"t\"").contains("        true,\n        \"t\"\n    ],")
+    assert add(FILE, at(FILE, ["none"])?, .Some("k"), "\"t\"").contains("\"none\": {\n        \"k\": \"t\"\n    }\n}")
+    for (text, want) in [
+        ("{\"a\":1}", "{\"a\":1, \"n\": {\"k\":\"v\"}}"), ("{}", "{\n  \"n\": {\n    \"k\": \"v\"\n  }\n}")
+        ("{\r\n\t\"a\": 1\r\n}", "{\r\n\t\"a\": 1,\r\n\t\"n\": {\r\n\t\t\"k\": \"v\"\r\n\t}\r\n}")
+    ] { std.test.assert_eq(text, add(text, located(text)?, .Some("n"), "{\"k\":\"v\"}"), want) }
+    for (text, index, want) in [("[1, 2,3]", 0u64, "[2,3]"), ("[1, 2,3]", 1, "[1,3]"), ("[1, 2,3]", 2, "[1, 2]"), ("[ 1 ]", 0, "[]")] {
+        std.test.assert_eq(text, take_out(text, located(text)?, index), want)
+    }
+}
+
+test "whatever is added can be taken out again, in any layout" {
+    for unit in ["", " ", "  ", "\t"] {
+        for new in ["", "a\"b", "\\", "é\n\u{1}", "{}, ["] {
+            for keys in 1u64..5 {
+                let newline = if unit.is_empty() { "" } else { "\n" }
+                let text = "{${std.text.join(["$newline$unit${std.json.encode("k\"é$n")}:-$n" for n in 0..keys], ",")}$newline}"
+                let added = add(text, located(text)?, .Some("NEW"), std.json.encode(new))
+                assert at(added, ["NEW"])?.text() == new && take_out(added, located(added)?, keys) == text
+            }
+        }
+    }
+}
+
+test "a file with anything doubtful in it isn't touched" {
+    for bad in ["", "{", "{\"a\":1,}", "{\"a\":1} x", "// c\n{}", "{'a':1}", "{\"a\": {\"b\": 1, \"\\u0062\": 2}}", "${"[".repeat(5_000)}"] {
+        std.test.assert_eq(bad[..std.num.min<u64>(bad.len(), 9)], (try located(bad)).is_err(), true)
+    }
+}
+
+test "a member goes on and off again whatever is in the texts beside it, by the members of the file" {
+    let layout = r#"{"create":"clove new \"$T3_WORKTREE_BRANCH\" --json"}"#
+    for text in [T3_FILE.clone(), "{\n\t\"iconPath\": \"a.png\"\n}", r#"{"iconPath":"a.png","scripts":[{"name":"x,}]","command":"echo \"}\""}]}"#] {
+        let with = add(text, located(text)?, .Some("worktreeLayout"), layout)
+        let (same, root) = root_of(with) ?? fail std.json.Bad { at: 0, expected: "an object", found: .Str }
+        let (all, last) = (root.members(), root.members().len() - 1)
+        assert same == with && all[last].key == "worktreeLayout" && (all[last].value.get("create") ?? located("0")?).text().starts_with("clove new \"$$T3") && all[last].end == all[last].value.end
+        assert with[..all[last - 1].end] == text[..all[last - 1].end] && take_out(with, root, last) == text
+    }
+    assert add(T3_FILE, located(T3_FILE)?, .Some("worktreeLayout"), layout).contains(",\n  \"worktreeLayout\": {\n    \"create\": \"clove new")
+    let first = "{\n  \"worktreeLayout\": { \"create\": \"clove new x\" },\n  \"iconPath\": \"a.png\"\n}"
+    assert take_out(first, located(first)?, 0) == "{\n  \"iconPath\": \"a.png\"\n}"
+    let (_, none) = root_of(b"{}") ?? fail std.json.Bad { at: 0, expected: "an object", found: .Str }
+    assert none.members().is_empty()
+    for bad in ["not json", "[1]", "{\"a\": 1, \"a\": 2}", "{\"a\": "] { std.test.assert_eq(bad, root_of(bad).is_none(), true) }
+    assert root_of([0x7B, 0xFF, 0xFE, 0x7D]).is_none()
+}
