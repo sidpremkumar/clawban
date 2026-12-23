@@ -208,3 +208,15 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/link/tests.rs` `a_canvas_is_linked_with_return_and_unlinked_again` | later: step 8: linking a canvas to a board |
 | `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_looks_like_its_pictures` | later: step 8: linking a canvas to a board |
 | `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_is_used_from_the_keyboard` | later: step 8: linking a canvas to a board |
+
+## What looks different, or is still to come
+
+`facts.py` doesn't read this table, as no Rust test names these. Whoever closes the step looks here too.
+
+| What the Rust board does | Blood | Step |
+| --- | --- | --- |
+| A card in hand, or carried by the claw, tilts the way it goes | It stays level, as Blood can't turn text. Accepted for now | 12: for the QA list |
+| A lifted card is drawn 4.5% larger | It keeps its size, as Blood can't enlarge text. Accepted for now | 12: for the QA list |
+| A card with an agent at work has a small claw that opens and closes | `kit.spinner` turns there; the small claw is to come | 8 |
+| The dot of a Done column sparks when a card arrives | To come, with the count of arrivals it needs | 8 |
+| A card that comes from another board, or goes to one, is carried in or out over the top edge | To come, once real boards say which cards those are | 6 |
