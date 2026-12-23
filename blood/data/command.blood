@@ -337,6 +337,31 @@ pub struct CardDraft {
     Clove { folder: str, on: bool }
 }
 
+/// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which
+/// words, is a rule's to say. What the agent said, asks or failed with is on the card's agent. `pull` is an address on the card.
+@derive(std.Json, Eq) pub enum Happening {
+    Asks
+    /// The user answered in the agent's own app. `text` is what they said, when that could be read.
+    Answered { text: Option<str> }
+    Finished, Stopped, Failed
+    /// Said once its agent no longer waits for that pull request's checks.
+    PullOpened { pull: str }
+    /// T3 and GitHub may both say so. Only the first counts: by the second the card has it as merged.
+    PullMerged { pull: str }
+    /// It stayed ready for a review for two minutes, and its agent stopped working.
+    PullReady { pull: str, title: str }
+    ChecksFail { pull: str, title: str }
+    PullChanged { pull: str, title: str, change: PullChange }
+    /// The user wrote to the agent themselves.
+    UserWrote { text: str, via: Via }
+}
+
+/// Where the user wrote.
+@derive(std.Json, Copy, Eq) pub enum Via { T3, Clawban }
+
+/// `ReadyToMerge` covers the approval, and isn't said beside it.
+@derive(std.Json, Copy, Eq) pub enum PullChange { Approved, ChangesRequested, Queued, Closed, ReadyToMerge }
+
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
 @derive(std.Json, Eq) pub enum Noticed {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was.

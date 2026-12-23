@@ -173,6 +173,9 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
   `news` itself fails, only the agents whose turn it is are looked at.
+- `outside.Agents.said`, `runs` and `filled` answer for each thread by itself, and `.None` is "can't say", never "nothing" or "over":
+  that the user typed nothing yet is `Typed.Nothing`. A message is news after `Nothing` or another message, not after `.None` alone.
+  `monitor` asks the first two, about what the user typed to an agent and whether a captain's chat is quiet; `crew` the last.
 - `outside.Agents.look` never says that an agent is running when its program has ended: it is `Completed` or `Failed` then, with
   the time it ended. What it knows of the branch's pull requests may come in the same `Agent`.
 - The loop guard's failures are forgotten by `rules`' `forgive(...)`. Checks that pass do so. So must the rule of whoever sends the

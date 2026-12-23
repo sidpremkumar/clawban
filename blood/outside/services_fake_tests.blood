@@ -3,7 +3,7 @@
 namespace outside
 
 pub struct Known {
-    pub hooks: Map<str, data.HookState> = Map.new()
+    pub hooks: Map<str, data.HookState> = Map.new(), pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
     pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
@@ -33,6 +33,7 @@ priv fn named(state: Shared<std.sync.Mutex<Known>>, who: str, what: data.Source)
     []
 }
 
+priv fn each<T: Clone>(known: Map<str, T>, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<T>> { [known.lookup(id.text) for id in threads] }
 pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
     /// The line `agents.sees T-1` in `fails` makes only that thread `Unread`.
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Sight> fails { Failed } {
@@ -67,6 +68,9 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
         out
     }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { Failed } { each(told(state, "agents.said ${std.json.encode(threads)}")?.said, threads) }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { Failed } { each(told(state, "agents.runs ${std.json.encode(threads)}")?.runs, threads) }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { Failed } { each(told(state, "agents.filled ${std.json.encode(threads)}")?.filled, threads) }
 }
 
 pub layer FakeRexHooks(state: Shared<std.sync.Mutex<Known>>): RexHooks {
