@@ -1,0 +1,148 @@
+# Linear
+
+What `linear` does: the plan of a sync, Linear's answers, and the sign-in. Importing an issue is in `rules-cards.md`, and
+what the clock starts belongs to `monitor`.
+
+## The plan of a sync
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `columns_mirror_states` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `reordered_columns_survive_reconcile` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `column_order_maps_the_shown_index_to_the_full_list` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_column_moves_to_an_index_among_the_shown` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_new_state_goes_after_its_linear_predecessor` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_removed_state_is_dropped` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `colors_follow_linear_and_the_users_pick_stays` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `pull_inserts_updates_and_removes` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_list_that_isnt_complete_removes_nothing` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `edited_cards_are_not_overwritten` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `both_sides_edits_to_different_fields_are_kept` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `without_a_snapshot_the_card_wins` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_moved_and_a_deleted_card_are_pushed` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_kept_title_is_neither_pushed_nor_overwritten` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `parent_labels_and_assignee_follow_linear_even_with_edits` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_pinned_card_ignores_linears_status` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `turning_auto_move_back_on_follows_linear` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `the_users_own_move_of_a_pinned_card_goes_to_linear` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `local_only_cards_are_left_alone_until_they_are_not` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_refused_change_is_undone_and_reported` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_change_that_couldnt_be_sent_is_kept_for_the_next_pass` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_edit_made_during_the_pass_is_kept_for_the_next` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_edit_to_an_issue_that_left_the_board_is_not_lost` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_moved_here_brings_its_issue` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_linear_wont_move_goes_back` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_and_its_issue_go_into_a_missions_milestone_together` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_unreported_milestone_does_not_clear_the_mission` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_milestone_linear_refuses_is_reported_without_undoing_the_card` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `roles_map_to_the_matching_linear_state` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/property_tests.rs` `a_second_plan_is_empty` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/property_tests.rs` `no_edit_is_dropped_without_a_word` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/property_tests.rs` `a_refused_edit_is_undone_and_reported` | later: step 6: `linear`: the plan of a sync |
+
+## Asking Linear
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-integrations/src/linear/tests.rs` `an_api_key_goes_bare_to_graphql` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `a_rejected_api_key_is_not_retried` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `a_sign_in_wins_over_an_api_key` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `errors_are_told_apart` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `issues_are_read_page_by_page` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `a_list_cut_short_says_so` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `one_issue_comes_with_its_comments_when_asked` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `states_come_in_linears_order` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `a_mutation_that_did_not_work_is_a_refusal` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `update_set_sends_milestone_id` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `update_clear_sends_null` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `update_keep_omits_key` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `create_issue_milestone` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `list_milestones_decodes` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `create_and_update_milestone` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `issues_query_decodes_project_milestone` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `no_secret_is_ever_printed` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_sign_in_goes_to_the_mcp_server_as_bearer` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_rejected_token_is_refreshed_once_and_retried` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `states_follow_linears_type_order` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `issues_are_mapped_and_limited_to_the_team` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_reply_that_cant_be_read_is_never_an_empty_board` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `my_projects_are_active_ones_with_a_known_team` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `tool_errors_come_back_as_linear_errors` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `reads_plain_json_and_event_stream_replies` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `due_issues_are_filtered_by_day` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `deleting_moves_the_issue_to_canceled` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_save_that_leaves_something_out_is_read_back` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_new_project_named_only_by_its_slug_is_looked_up` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `parses_bare_list_and_object` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `parses_single_milestone_wrapped` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `issue_milestone_is_unreported_without_a_uuid` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `milestone_arguments` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/mcp_tests.rs` `an_assignee_is_a_name_or_an_object` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/dates.rs` `a_day_is_the_users_in_any_zone` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/dates.rs` `noon_uses_the_offset_of_that_noon` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/dates.rs` `only_real_days_are_read` | later: step 6: `linear`: asking Linear |
+
+## The sign-in
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-integrations/src/linear/oauth_tests.rs` `signing_in_trades_the_browsers_code_for_tokens` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/oauth_tests.rs` `a_server_that_wont_register_clawban_says_why` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/oauth_tests.rs` `an_expired_token_is_refreshed_and_saved` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/oauth_tests.rs` `a_token_rejected_twice_at_once_is_refreshed_once` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/oauth_tests.rs` `a_refused_refresh_asks_to_sign_in_again_but_a_broken_server_does_not` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/oauth_tests.rs` `tokens_round_trip_as_json` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/loopback_tests.rs` `it_reads_the_redirect_on_a_port_of_this_machine_only` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/loopback_tests.rs` `a_wrong_state_is_rejected` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/loopback_tests.rs` `a_second_request_is_refused` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/loopback_tests.rs` `a_redirect_after_the_timeout_is_refused` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/loopback_tests.rs` `a_connection_that_says_nothing_is_not_the_request` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/loopback_tests.rs` `the_users_no_is_passed_on` | later: step 6: `linear`: the sign-in |
+
+## Links and Donzo
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-integrations/src/linear/urls.rs` `identifier_from_issue_url` | later: step 6: `linear`: links and Donzo |
+| `clawban-integrations/src/linear/urls.rs` `app_url_mapping` | later: step 6: `linear`: links and Donzo |
+| `clawban-integrations/src/linear/urls.rs` `donzo_target_opens_the_task` | later: step 6: `linear`: links and Donzo |
+| `clawban-integrations/src/linear/urls.rs` `linear_app_target_and_fallbacks` | later: step 6: `linear`: links and Donzo |
+| `clawban-integrations/src/linear/urls.rs` `default_target_prefers_installed_app` | later: step 6: `linear`: links and Donzo |
+| `clawban-integrations/src/linear/donzo.rs` `a_ticket_is_looked_up_in_donzos_database` | later: step 6: `linear`: links and Donzo |
+| `clawban-integrations/src/linear/donzo.rs` `a_database_donzo_is_writing_to_has_no_answer` | later: step 6: `linear`: links and Donzo |
+| `clawban-integrations/src/linear/status.rs` `linear` | later: step 8: `screens.settings`: what the Settings window says of Linear |
+
+## When it syncs
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-integrations/src/linear/sync/schedule.rs` `it_runs_at_once_then_a_minute_after_each_pass` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-integrations/src/linear/sync/schedule.rs` `a_burst_of_edits_is_sent_together` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-integrations/src/linear/sync/schedule.rs` `an_edit_during_a_pass_needs_another` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-integrations/src/linear/sync/schedule.rs` `it_leaves_linear_alone_for_as_long_as_it_asked` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/suggest.rs` `projects_without_a_board_are_suggested_until_they_are_dismissed` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/suggest.rs` `a_failure_keeps_the_last_ones_and_no_key_clears_them` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/suggest.rs` `a_new_board_takes_the_workspace_of_the_newest_board_on_the_projects_team` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/suggest.rs` `a_repo_for_rex_is_taken_over_only_while_rex_is_turned_on` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `it_syncs_at_once_then_a_minute_later_and_soon_after_an_edit` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_pass_that_panics_is_over_and_the_next_one_runs` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `whoever_shows_the_sync_hears_when_it_starts_and_ends` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_dry_run_follows_linear_and_writes_down_once_what_it_would_send` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `what_linear_refuses_is_shown_until_the_next_clean_pass` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_board_that_cant_be_read_says_why_and_keeps_its_cards` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `it_leaves_linear_alone_for_as_long_as_linear_asked` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_teams_key_is_remembered` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `nothing_is_synced_while_linear_isnt_connected` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_mission_gets_a_milestone_once_and_both_follow_each_others_edits` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_milestone_deleted_in_linear_turns_its_missions_sync_off_and_says_so` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_card_moved_in_linear_goes_to_the_top_and_keeps_moving_by_itself` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `an_issue_follows_the_card_that_refers_to_it` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_move_that_panics_takes_no_other_with_it` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_dry_run_moves_no_issue` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `the_days_board_is_made_only_if_wanted_and_then_topped_up` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_new_days_board_with_instructions_gets_a_captain_through_the_gate` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_new_days_board_takes_over_a_rex_workspace_and_its_models` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `deleted_tickets_are_offered_again_and_no_linear_is_said` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_session_linked_to_a_ticket_never_makes_a_second_one` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_days_board_that_panics_can_be_asked_for_again` | later: step 6: `monitor`: the loop that runs a sync |
+| `clawban-engine/src/sync/tests.rs` `a_days_board_that_panics_by_itself_is_tried_again_at_its_next_time` | later: step 6: `monitor`: the loop that runs a sync |
