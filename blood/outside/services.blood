@@ -3,12 +3,21 @@
 namespace outside
 
 @derive(std.Json, Eq) pub enum AgentAct {
-    Send { text: str, deliver: data.Deliver }
+    /// `typed`: the user typed these words in the app. The engine sets it from who called, never from what a caller says, and not
+    /// for a message it sends again later: the agent may ask something else by then. Only a typed one reaches an agent in Rex that
+    /// waits, since it would answer the question; all others fail as `Busy` there while it waits, has failed or hasn't said
+    /// how it is doing, and with Antigravity while it works, too.
+    Send { text: str, deliver: data.Deliver, typed: bool }
     Unsend { message: str }
     Answer { request: str, picked: Vec<str>, text: Option<str> }
     Stop
     SetModel(data.T3Model)
+    /// In Rex `true` closes the pane, and comes back once it is gone; if it isn't in time, that fails as `TimedOut` and the worktree
+    /// has to stay. So the engine asks `Repos.can_remove` first, then settles, then calls `Repos.remove`. It made the pane's token
+    /// and ends it here and at `LetGo`.
     Settle(bool)
+    /// Clawban forgets about it, and it goes on without Clawban.
+    LetGo
     /// `.None` lets the agent's app make one up.
     Rename(Option<str>)
     /// So that a new version of Clawban's tools reaches it.
@@ -42,7 +51,7 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub token_file: str
     pub board: base.Id<base.of.Board>
     pub board_name: str
-    /// The board's session in Rex, if it has one already. A new window goes there.
+    /// The name the user gave the board's session in Rex. `.None` makes one from the board's name.
     pub session: Option<str> = .None
     pub seat: PaneRole
 }
@@ -104,6 +113,8 @@ pub shareable service Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// The path of a new worktree for the branch.
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind) -> str fails { Failed };
+    /// Fails with what is in it that would be lost. The agent itself, still in there, doesn't count.
+    fn can_remove(worktree: str) fails { Failed };
     /// Refuses one with work in it that is nowhere else.
     fn remove(worktree: str) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };
