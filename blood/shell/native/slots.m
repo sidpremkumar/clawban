@@ -2,8 +2,6 @@
 // Blood puts both in one transaction, so a view never trails what is drawn around it.
 #import "shell.h"
 
-typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
-
 // Cuts its view off where the slot's surroundings do, such as a scrolling list's edge.
 @interface ShellSlot : NSView
 @property uint32_t slot;
