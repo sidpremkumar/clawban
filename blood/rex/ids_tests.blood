@@ -1,0 +1,10 @@
+namespace rex
+
+test "only the exact forms of ids pass" {
+    assert is_agent(AGENT) && is_block(BLOCK) && is_block("block:${"a".repeat(64)}") && is_session("session:01ab") && is_window("window:01ab")
+    for bad in [
+        "", "cb_", "cb_0123456789ABCDEF0123456789abcdef", "cb_0123456789abcdef0123456789abcde", "cb_0123456789abcdef0123456789abcdef0"
+        "cb_../../../../../../../../../../etc"
+    ] { std.test.assert_eq(bad, is_agent(bad), false) }
+    for bad in ["", "block:", "block:A", "block:../x", "session:01", "block:01\n", "block:é", "block:${"a".repeat(65)}"] { std.test.assert_eq(bad, is_block(bad), false) }
+}

@@ -13,11 +13,13 @@ test "a message says who sends it, and only those who may send it do" {
     let to_mate: str = "[Board captain] Go on\n(Reply to the board's captain with clawban_post_to_board; ask the user with clawban_mission_ask.)"
     let fence: base.Fence = a_fence(now())?
     let rest: str = ":\n\n${fence.instruction()}\n${fence.block("Go on")}\n\n(Answer here in plain text, concisely; your reply is passed back to that chat. Don't change anything for this.)"
+    let by_card: str = "[Clawban] The agent of the card ${fence.inline("Fix")} (clawban://card/${c(1).text()}) writes: ${fence.inline("Go on")}\n${fence.instruction()}"
+    let by_agent: str = "[An agent of the user] ${fence.inline("Go on")}\n${fence.instruction()}"
     let asks: str = "[Clawban] The user is in a PR review chat and its review agent asks"
     // Who sends, to whom, what is read there, or why not.
     let cases: Vec<(data.Caller, data.Seat, str, str)> = [
-        (.User, .Captain, "Go on", ""), (.User, .Minion, "Go on", ""), (.User, mates, "Go on", ""), (.Captain { board }, .Minion, as_captain.clone(), "")
-        (.Agent, .Minion, as_captain.clone(), ""), (.CardAgent { board, card: c(1) }, .Minion, as_captain, "")
+        (.User, .Captain, "Go on", ""), (.User, .Minion, "Go on", ""), (.User, mates, "Go on", ""), (.Captain { board }, .Minion, as_captain, "")
+        (.Agent, .Minion, by_agent, ""), (.CardAgent { board, card: c(1) }, .Minion, by_card, "")
         (mate, .Minion, "", "That is for the board's captain. A mission's mate reports to the board with a note."), (.Captain { board }, mates, to_mate, "")
         (.Minion { board }, .Minion, "", "That is for the board's captain. The minion can't tell itself."), (.Minion { board }, mates, "", NOT_TO_MATE)
         (.Captain { board: n<base.of.Board>(HOUSE) }, mates, "", NOT_TO_MATE), (mate, mates, "", NOT_TO_MATE), (.CardAgent { board, card: c(1) }, mates, "", NOT_TO_MATE)
@@ -27,6 +29,7 @@ test "a message says who sends it, and only those who may send it do" {
     ]
     for (by, seat, reads, why) in cases {
         let w: data.Workspace = staffed(true, true)
+        let _ = with_card(mut w, 1, GARDEN, 0, "Fix")
         let next: Vec<data.Command> = if why.is_empty() { [.Crew(.Tell { board, seat, card: .None, text: reads.clone(), note: .None })] } else { [] }
         assert crew_does(mut w, .Tell { board, seat, card: .None, text: " Go on\n", note: .None }, by) == (why.clone(), next)
         // What a captain tells a mate stays on the board as well.
@@ -48,8 +51,9 @@ test "what the minion is told settles the items it names, once" {
         ("Re: ib-1a2b3c take the first. re:IB-000001 no", true, true), ("Re: ib-1a2b3", false, false), ("ib-1a2b3c", false, false), ("Re: ib-1a2b3x", false, false), ("Re: ib-1a2b3c", true, false)
     ]
     for (text, first, second) in cases {
-        for by in [data.Caller.Captain { board }, .CardAgent { board, card: c(1) }, .User] {
+        for by in [data.Caller.Captain { board }, .CardAgent { board, card: c(1) }, .Agent, .User] {
             let w: data.Workspace = crewed([an_item("ib-1a2b3c", .Decision), an_item("ib-000001", .Decision)])
+            let _ = with_card(mut w, 1, GARDEN, 0, "Fix")
             // Only the message itself follows: the answer is in it.
             assert crew_does(mut w, .Tell { board, seat: .Minion, card: .None, text: text.clone(), note: .None }, by).1.len() == 1
             let settles: bool = by is .Captain { .. }
@@ -94,10 +98,8 @@ test "what happens outside is passed on when the guard lets it through, and noth
         assert came.next == [theirs[i].clone()] && w == before
         assert !run(mut w, mine[i], .Agent).is_empty()
     }
-    assert count == 11
-    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    assert count == 12
     let unknown: Vec<data.Command> = [
-        .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/2", thread: text_of("other"), why: .None }), .Pull(.Unwatch { board, pull: "https://github.com/acme/garden/pull/2" })
         .Mission(.Rerun { mission: n<base.of.Mission>(1) }), .App(.SignIn), .Noticed(.Pulls([])), .Agent(.Detach { card: c(77) })
     ]
     for command in unknown {

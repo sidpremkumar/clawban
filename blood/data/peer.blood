@@ -12,7 +12,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Read(what) => !(what is .Everything)
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
-            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. }))
+            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_)))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
         }
     }
@@ -91,7 +91,7 @@ priv fn CardEdit.has_tool(edit: CardEdit) -> bool {
 
 fn MissionCommand.has_tool(what: MissionCommand) -> bool {
     match what {
-        .Propose { .. } | .Edit { .. } | .Ask { .. } | .Review { .. } | .Prove { .. } | .Escaped { .. } | .Check { .. } => true
+        .Propose { .. } | .Edit { .. } | .Ask { .. } | .Review { .. } | .Prove { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } => true
         // The user's word, passed on by the board's captain or the mission's own mate. Which of them may, `missions` alone decides.
         .Answer { .. } | .Continue { .. } => true
         // Their drafts have no room for the user's word.

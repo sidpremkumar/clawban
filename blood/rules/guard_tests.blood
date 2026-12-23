@@ -35,17 +35,18 @@ priv fn about(card: u64) -> Vec<data.Command> {
         .Card(.SetAutoMove { card: id, on: false }), .Card(.SetHandsOff { card: id, on: false }), .Card(.DismissTurn { card: id, dismissed: true })
         .Card(.MarkRead { card: .Some(id) }), .Agent(.Start { card: id, how: nothing }), .Agent(.Settle { card: id, settled: true, remove_worktree: false })
         .Agent(.Detach { card: id }), .Agent(.Import { board, thread: thread.clone(), card: .Some(id), column: .None, ticket: .None, hands_off: false })
-        .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), .Agent(.Unsend { thread: thread.clone(), message: "m-1" })
+        .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), .Agent(.Unsend { thread: thread.clone(), message: "m-1" }), .Agent(.Push { thread: thread.clone(), message: "m-1", deliver: .Interrupt })
         .Agent(.Answer { thread: thread.clone(), request: "r-1", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() })
         .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" } })
-        .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/$card/files", thread: other.clone(), why: .None })
+        .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/$card/files", thread: .None, why: .None })
         // The same thread and the same pull request by their other names.
         .Agent(.Send { thread: base.TextId<base.of.Thread> { text: "mcp:T-$card" }, text: "Go on", deliver: .Steer }), .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: "T-$card" } })
         .Agent(.Import { board, thread: base.TextId<base.of.Thread> { text: "mcp:t-$card" }, card: .None, column: .None, ticket: .None, hands_off: false })
-        .Pull(.Watch { board, pull: "github.com/Acme/Garden/pull/$card", thread: other, why: .None }), .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/77", thread, why: .None })
-        .Pull(.Unwatch { board, pull: "HTTPS://GitHub.com/ACME/garden/pull/$card?diff=split" }), .Pull(.Act { pull: "https://github.com/acme/garden/pull/$card", act: .RerunFailed })
+        .Pull(.Watch { board, pull: "github.com/Acme/Garden/pull/$card", thread: .Some(other), why: .None }), .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/77", thread: .Some(thread), why: .None })
+        .Pull(.Unwatch { board, pull: "HTTPS://GitHub.com/ACME/garden/pull/$card?diff=split", thread: .None }), .Pull(.Act { pull: "https://github.com/acme/garden/pull/$card", act: .RerunFailed })
         .Canvas(.Draw { board, canvas: canvas_id("plan"), path: .None, width: 800, scale: 1, pull: .Some("https://github.com/acme/garden/pull/$card") })
         .Crew(.Seat { board, seat: .Captain, thread: .Some(base.TextId<base.of.Thread> { text: "mcp:t-$card" }) })
+        .Card(.PushIssue(data.IssuePush { board: n<base.of.Board>(ENG), card: id, sent: data.AgreedIssue { title: "t" } }))
     ]
 }
 
@@ -82,9 +83,10 @@ test "in Rex an id is compared as it is" {
     let w: data.Workspace = shared_garden()
     if w.cards[0].value.agent.clone() is .Some(agent) {
         agent.value.runtime = .Some(.Rex)
+        agent.value.thread_id = base.TextId<base.of.Thread> { text: "rex:block:1" }
         w.cards[0].value.agent = .Some(agent)
     }
-    for (text, is_its) in [("t-1", true), ("mcp:t-1", false), ("T-1", false)] {
+    for (text, is_its) in [("rex:block:1", true), ("mcp:rex:block:1", false), ("REX:block:1", false), ("rex:other:1", false), ("1", false)] {
         assert is_about(w.cards[0].value, .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: text.clone() } })) == is_its
     }
 }

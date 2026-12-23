@@ -40,8 +40,8 @@ priv fn seated(
     let b: u64 = board_at(boards, board)?
     let is_free: bool = if sits(boards, board, seat) is .Some(one) {
         // Said twice, it has the seat already.
-        let is_was: bool = if was is .Some(before) { same_thread(one.thread_id, before, one.runs_in()) } else { false }
-        is_was || same_thread(one.thread_id, new.thread_id, one.runs_in())
+        let is_was: bool = if was is .Some(before) { data.same_thread(one.thread_id, before) } else { false }
+        is_was || data.same_thread(one.thread_id, new.thread_id)
     } else { was.is_none() }
     if !is_free { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
     take_seat(mut boards.boards[b].value, seat, new, handoff)
@@ -71,7 +71,7 @@ priv fn start_failed(mut boards: data.Workspace, i: u64, why: str, at: base.Mome
 priv fn settled_in_done(mut boards: data.Workspace, i: u64, thread: base.TextId<base.of.Thread>, on: bool, mut out: data.Outcome) fails { data.Refused } {
     let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
     // The card has another agent by now.
-    if !same_thread(agent.value.thread_id, thread, agent.value.runs_in()) { return }
+    if !data.same_thread(agent.value.thread_id, thread) { return }
     if on && (boards.cards[i].value.hands_off ?? false) {
         let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
         out.log.push(left_out(boards.cards[i].value, boards.boards[b].value, "auto-settle", ""))
@@ -115,7 +115,7 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
     let .Some(kept) = boards.cards[i].value.agent.clone() else { return }
     let old: data.Agent = kept.value.clone()
     // The card has another agent by now.
-    if seen is .Some(there) { if !same_thread(there.thread_id, old.thread_id, old.runs_in()) { return } }
+    if seen is .Some(there) { if !data.same_thread(there.thread_id, old.thread_id) { return } }
     let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
     let .Some(new) = after_look(old, seen, at) else {
         boards.cards[i].value.agent = .None
@@ -150,7 +150,7 @@ priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now
             let .Some(kept) = boards.cards[i].value.agent.clone() else { continue }
             let old: data.Agent = kept.value.clone()
             // T3 looks after the pull requests of its own threads.
-            if runtime_of(old) == .Rex {
+            if old.runs_in() == .Rex {
                 for n in 0..old.pull_requests.len() { if old.pull_requests[n].value.url == pulls[p].url { kept.value.pull_requests[n].value.state = .Some(pulls[p].state) } }
             }
             after_checks(mut kept.value, boards.cards[i].value, mut boards.boards[b].value, pulls[p], known, now.seen.at)
@@ -191,7 +191,7 @@ priv fn step_of(role: data.ColumnRole) -> u64 {
 /// Whether cards move with their agents where this one works, and whether one that ends well without a pull request goes to In
 /// Review. A card's own project says the first, its board's too the second.
 priv fn moves_there(card: data.Card, board: data.Board, agent: data.Agent) -> (bool, bool) {
-    if runtime_of(agent) == .T3 {
+    if agent.runs_in() == .T3 {
         let .Some(place) = (if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() }) else { return (false, false) }
         let on_board: bool = if board.t3 is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
         return (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))

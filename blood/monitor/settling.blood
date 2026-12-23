@@ -21,21 +21,21 @@ const SETTLE_TRIES: u32 = 3
 }
 
 /// The threads of captains and minions, which outlive any card.
-fn coordinators(boards: data.Workspace) -> std.Set<str> {
-    let out: std.Set<str> = std.Set.new()
+fn coordinators(boards: data.Workspace) -> Vec<base.TextId<base.of.Thread>> {
+    let out: Vec<base.TextId<base.of.Thread>> = []
     for board in boards.boards {
-        if board.value.captain is .Some(one) { let _ = out.insert(one.value.thread_id.text.clone()) }
-        if board.value.minion is .Some(one) { let _ = out.insert(one.value.thread_id.text.clone()) }
+        if board.value.captain is .Some(one) { out.push(one.value.thread_id.clone()) }
+        if board.value.minion is .Some(one) { out.push(one.value.thread_id.clone()) }
     }
     out
 }
 
-pub fn verdict(card: data.Card, board: data.Board, coordinators: std.Set<str>) -> Verdict {
+pub fn verdict(card: data.Card, board: data.Board, coordinators: Vec<base.TextId<base.of.Thread>>) -> Verdict {
     let .Some(kept) = card.agent else { return .Leave }
     let agent: view data.Agent = kept.value
     let handled: bool = agent.done_settle_handled ?? false
     if !(board.columns.any { c => c.value.id == card.column_id && c.value.role == .Done }) { return if handled { .LeftDone } else { .NotInDone } }
-    if handled || coordinators.contains(agent.thread_id.text) || !(board.auto_settle_on_done ?? true) { return .Leave }
+    if handled || coordinators.any({ one => data.same_thread(one, agent.thread_id) }) || !(board.auto_settle_on_done ?? true) { return .Leave }
     if card.hands_off ?? false { return .HandsOff }
     if agent.settled ?? false { return .IsSettled }
     let is_busy: bool = stand(agent) is .Queued | .Running | .Asks | .Background

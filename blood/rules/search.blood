@@ -173,8 +173,7 @@ priv fn review_rows(config: data.ReviewConfig, pulls: Vec<data.Pull>) -> Vec<dat
     for pull in pulls {
         if pull.state != .Open { continue }
         // github.com/owner/repo/pull/7
-        let parts: Vec<str> = pull_name(pull.url).split("/")
-        if parts.len() != 5 { continue }
+        let parts: Vec<str> = (pull_name(pull.url) ?? { continue }).split("/")
         let repo: str = "${parts[1]}/${parts[2]}"
         if config.hidden_repos.contains(repo) || config.hidden.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
         let rank: u8 = if pull.draft { 3 } else { match pull.review { .ChangesRequested => 1, .Approved => 2, _ => 0 } }

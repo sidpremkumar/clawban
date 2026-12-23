@@ -15,15 +15,19 @@ priv const KEPT: u64 = 32_768
 fn bundle_of(program: str) -> str { program[..std.text.find(program, "/Contents/MacOS/") ?? 0].clone() }
 
 /// Starts the guard, first thing in the app, and gives the folder it shares with it. Outside a bundle nothing is kept, as there
-/// is nothing to open again, nor with `CLAWBAN_REOPEN=off`, which is for measuring and for tests of something else.
+/// is nothing to open again, nor in the installed app's folder, nor with `CLAWBAN_REOPEN=off`, which is for measuring and for tests
+/// of something else.
 pub fn watched() -> Keep needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let home = std.sys.Env.var("CLAWBAN_HOME") ?? ""
-    // A place of its own until the storage step decides on one.
-    if home.is_empty() { home = "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Clawban Blood" }
     if (std.sys.Env.var("CLAWBAN_REOPEN") ?? "") == "off" || bundle_of(std.sys.Process.self_path() ?? "").is_empty() { return Keep { folder: .None } }
-    let path = std.path.join(home, "recovery")
+    let path = folder_in(std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
+        store.BadPlace.NotAbsolute | store.BadPlace.InstalledApp | store.BadPlace.Disk { .. } => return Keep { folder: .None }
+    }
     Native.guard_start(std.bytes.of_str(path))
     Keep.at(path)
+}
+
+fn folder_in(told: Option<str>, home: str) -> str needs { std.sys.Fs } fails { store.BadPlace } {
+    std.path.join(store.Place.for_development(told, home)?.path(), "recovery")
 }
 
 /// Waits until the app is gone, writes down why, and opens it again or has it say that it stays closed.
@@ -40,7 +44,7 @@ pub fn guard(folder: str, pid: str) needs { Native, std.sys.Clock, std.sys.Env, 
             printed.push_bytes(end)
         }
     }
-    let next = Keep.at(folder).stopped(std.text.from_utf8_lossy(printed), std.sys.Clock.wall())
+    let next = Keep.at(folder).stopped(std.text.from_utf8_lossy(printed), base.Moment.at(std.sys.Clock.wall()))
     if next is .Nothing { return }
     let home = std.sys.Env.var("CLAWBAN_HOME") ?? ""
     let open = std.sys.command(std.sys.Env.var("CLAWBAN_REOPEN") ?? "/usr/bin/open")

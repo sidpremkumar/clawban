@@ -25,10 +25,11 @@ pub struct Talk {
     sel: Selection = Selection {}
     /// How large the pictures seen so far are, so that they keep their room while they are away.
     pictures: Map<str, (f32, f32)> = Map.new()
-    /// The message being written, and the pictures to go with it. The box stays with its conversation, also while another shows.
+    /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
     draft: kit.composer.Draft
     dressed: Option<(kit.Look, f32)> = .None
-    attached: Vec<str> = []
+    /// The picture pasted last couldn't be read.
+    unread: bool = false
     /// The question that waits, by its number and what it asks, and what is typed or picked for it.
     asked: Option<u64> = .None
     asked_for: str = ""
@@ -126,12 +127,12 @@ priv fn Talk.all_rows(c: Talk) -> Vec<Row> {
 /// Takes other rows. One that was there keeps its height, and the one at the top of the view its place.
 priv fn Talk.take_rows(mut c: Talk, move rows: Vec<Row>) {
     let held = c.scroll.at_end()
-    let edge = c.rows[c.row_at(c.scroll.offset())]
+    let edge = c.rows[c.scroll.first()]
     let sizes: Vec<f32> = []
     let at: u64 = 0
     for r in rows {
         while at < c.rows.len() && c.rows[at].key() < r.key() { at += 1 }
-        sizes.push(if at < c.rows.len() && c.rows[at].key() == r.key() { c.scroll.top(at + 1) - c.scroll.top(at) } else { c.guess(r) })
+        sizes.push(if at < c.rows.len() && c.rows[at].key() == r.key() { c.scroll.size(at) } else { c.guess(r) })
     }
     c.rows = move rows
     c.scroll.refill(sizes, c.row_of(edge.seq, edge.part))
@@ -309,6 +310,7 @@ fn Talk.lay_near(mut c: Talk, room: Room, t: kit.Theme, index: kit.text.LinkInde
         c.laid_for = room
         c.near.clear()
     }
+    c.scroll.kept = if c.sel.grip is .Some((seq, part, _)) { .Some(c.row_of(seq, part)) } else { .None }
     let shown = c.scroll.shown()
     let had = std.mem.replace(mut c.near, [])
     let now: Vec<Near> = []
@@ -338,7 +340,7 @@ fn Talk.lay_near(mut c: Talk, room: Room, t: kit.Theme, index: kit.text.LinkInde
 
 fn Talk.near_of(c: Talk, r: Row) -> Option<u64> { c.near.view_of().find_index({ n => n.row.seq == r.seq && n.row.part == r.part }) }
 
-fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() || c.attached.len() > 0 }
+fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() }
 
 /// The question that waits for the user: the newest, whatever came after it.
 fn Talk.waiting(c: Talk) -> Option<u64> { if c.asked is .Some(seq) { .Some(seq - c.first) } else { .None } }

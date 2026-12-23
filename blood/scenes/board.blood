@@ -49,6 +49,18 @@ pub fn board_outs(mut b: board.Board) {
     }
 }
 
+/// The first card of the first column that has one goes to the next column but one, as when an agent took it up.
+pub fn agent_moves(mut b: board.Board) {
+    let cols = b.cols.clone()
+    for i in 0..cols.len() {
+        if cols[i].cards.try_remove(0) is .Some(card) {
+            cols[(i + 2) % cols.len()].cards.push(move card)
+            break
+        }
+    }
+    b.show(move cols)
+}
+
 priv fn card(n: u64, title: str) -> board.Card { board.Card { id: "HRB-$n", title: title.clone(), issue: "HRB-$n" } }
 
 pub fn few_columns() -> Vec<board.Column> {

@@ -79,8 +79,22 @@ test "a thread takes a seat, and leaves it with the digest for the next" {
     // The same thread again has its link of now, and is not told anew what it knows.
     assert crew_does(mut w, .Seat { board, seat: .Captain, thread: .Some(text_of("captain")) }, .User) == ("", [])
     let link: str = "https://example.com/threads/captain"
-    let again: data.Coordinator = data.Coordinator { instructions_version: .Some(3), link: .Some(link), started_at: now().seen.at, thread_id: text_of("captain") }
+    let again: data.Coordinator = data.Coordinator { instructions_version: .Some(3), link: .Some(link.clone()), started_at: now().seen.at, thread_id: text_of("captain") }
     assert sits(w, board, .Captain) == .Some(again)
+    // Under its other name it is the same thread, also when it hands over to itself, and still has what it watched.
+    for (named, handoff) in [("mcp:CAPTAIN", Option<data.HandoffDigest>.None), ("x:Captain", .Some(digest.clone()))] {
+        let there: data.Board = w.boards[0].value.clone()
+        there.watched_prs = [json.keep(data.PrWatch { number: 1, since: NOW, thread_id: text_of("captain"), url: "https://github.com/acme/garden/pull/1" })]
+        let watched: Vec<json.Kept<data.PrWatch>> = there.watched_prs.clone()
+        assert take_seat(mut there, .Captain, data.Coordinator { started_at: NOW, thread_id: text_of(named) }, handoff).is_empty() && there.watched_prs == watched
+        if there.captain.clone() is .Some(one) { assert one.value.instructions_version == .Some(3) && one.value.link == .Some(link.clone()) } else { assert false }
+    }
+    // One in Rex, as an old file has it, is not the T3 thread of that name.
+    let old: data.Board = staffed(false, false).boards[0].value.clone()
+    old.captain = .Some(json.keep(an_old_one("pane")))
+    let _ = take_seat(mut old, .Captain, data.Coordinator { started_at: NOW, thread_id: text_of("pane") }, .None)
+    if old.captain.clone() is .Some(one) { assert one.value.instructions_version.is_none() } else { assert false }
+    assert !data.same_thread(text_of("rex:pane"), text_of("pane")) && !data.same_thread(text_of("rex:a:1"), text_of("rex:b:1")) && data.same_thread(text_of("rex:pane"), text_of("rex:pane"))
     // Another one knows nothing yet.
     assert crew_does(mut w, .Seat { board, seat: .Captain, thread: .Some(text_of("free")) }, .User) == ("", [])
     assert sits(w, board, .Captain) == .Some(data.Coordinator { started_at: now().seen.at, thread_id: text_of("free") })
@@ -118,7 +132,7 @@ test "who takes over has the digest and the pull requests of the one before, eac
     for seat in [data.Seat.Captain, .Minion] {
         let there: data.Board = staffed(true, true).boards[0].value.clone()
         let old: str = if seat == .Captain { "captain" } else { "minion" }
-        for (thread, number) in [(old.clone(), 1u64), ("someone", 1u64), ("next", 2u64), (old.clone(), 2u64), (old.clone(), 3u64)] {
+        for (thread, number) in [(old.clone(), 1u64), ("someone", 1u64), ("next", 2u64), (old.clone(), 2u64), ("mcp:$old", 3u64)] {
             there.watched_prs.push(json.keep(data.PrWatch { number, since: NOW, thread_id: text_of(thread), url: "https://github.com/acme/garden/pull/$number" }))
         }
         let digest: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "digest", session_id: text_of(old), written_at: NOW }

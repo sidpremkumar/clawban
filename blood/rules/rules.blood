@@ -19,8 +19,16 @@ pub layer Rules: data.BoardRules {
                 if by != .Clawban { fail no("Only Clawban itself says what it saw.") }
                 noticed(mut boards, what, now)?
             }
-            // Watching, missions and settings are not for these rules.
-            .Pull(.Watch { .. }) | .Pull(.Unwatch { .. }) | .Mission(_) | .App(_) => fail no("The boards don't know that command.")
+            .Pull(.Watch { board, pull, thread, why }) => {
+                watch_pull(mut boards, board, pull, thread, why, by, now)?
+                data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+            }
+            .Pull(.Unwatch { board, pull, thread }) => {
+                unwatch_pull(mut boards, board, pull, thread, by)?
+                data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+            }
+            // Missions and settings are not for these rules.
+            .Mission(_) | .App(_) => fail no("The boards don't know that command.")
         }
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }

@@ -1,0 +1,79 @@
+/// The status of a thread, worked out from its runs the way T3's own command does it.
+namespace t3
+
+/// The last column is "silent": T3 compacted an idle thread, and that went well.
+const RUNS: str = "SELECT r.thread_id, r.ordinal, r.status,
+       json_extract(r.payload_json, '$.queueHeld'),
+       json_extract(r.payload_json, '$.startedAt') IS NOT NULL,
+       r.completed_at,
+       (r.status != 'failed'
+        AND EXISTS (SELECT 1 FROM orchestration_v2_projection_messages m
+                    WHERE m.message_id = json_extract(r.payload_json, '$.userMessageId')
+                      AND json_extract(m.payload_json, '$.idleCompaction') IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items e
+                        WHERE e.thread_id = r.thread_id AND e.run_id = r.run_id AND e.type = 'compaction' AND e.status = 'failed'))
+FROM orchestration_v2_projection_runs r
+WHERE r.thread_id IN (SELECT value FROM json_each(?1))
+ORDER BY r.ordinal"
+
+/// What decides a thread's status about one of its runs.
+@derive(Copy, Eq) struct Run {
+    ordinal: i64
+    status: data.AgentStatus
+    /// Queued, and the user holds the queue.
+    held: bool = false
+    started: bool = true
+    completed_at: Option<base.Moment> = .None
+    /// T3 compacted an idle thread; nobody asked for it.
+    silent: bool = false
+}
+
+/// The status T3 shows for a thread with these runs, which come in the order of their ordinals: the newest that is going,
+/// else the latest. That skips held queued runs, and runs cancelled before they started while an earlier one was still going.
+/// `.Unknown` for a status this version doesn't know.
+fn run_status(all: Vec<Run>) -> data.AgentStatus {
+    let runs = all.filter { r => !r.silent }
+    let i = runs.len()
+    while i > 0 {
+        i -= 1
+        if runs[i].status is .Preparing | .Starting | .Running | .Waiting { return runs[i].status }
+    }
+    let latest: data.AgentStatus = .Idle
+    let unfinished = false
+    let finished: Option<base.Moment> = .None
+    let at: u64 = 0
+    while at < runs.len() {
+        // Those with the same ordinal don't count as earlier than each other.
+        let end = at
+        while end < runs.len() && runs[end].ordinal == runs[at].ordinal {
+            let run = runs[end]
+            let outlived = run.status == .Cancelled && !run.started && (if run.completed_at is .Some(cancelled) {
+                unfinished || (if finished is .Some(earlier) { earlier >= cancelled } else { false })
+            } else { false })
+            if !outlived && !(run.status == .Queued && run.held) { latest = run.status }
+            end += 1
+        }
+        for k in at..end {
+            if runs[k].status == .Queued { continue }
+            let .Some(done) = runs[k].completed_at else { unfinished = true; continue }
+            if finished is .Some(earlier) { finished = .Some(std.num.max(earlier, done)) } else { finished = .Some(done) }
+        }
+        at = end
+    }
+    latest
+}
+
+/// The runs of each of `ids`, a JSON list of threads, in the order of their ordinals.
+fn Db.runs(mut db: Db, ids: str) -> Map<str, Vec<Run>> needs { Sqlite } fails { outside.Failed } {
+    let runs: Map<str, Vec<Run>> = Map.new()
+    for row in db.rows(RUNS, [ids.clone()])? {
+        let run = Run {
+            ordinal: row.number(1) ?? 0, status: status_of(row.text(2) ?? ""), held: row.text(3) is .Some("1" | "true"), started: row.flag(4),
+            completed_at: row.time(5), silent: row.flag(6),
+        }
+        // In place: a copy of the list for each run would cost the square of the runs.
+        let at = runs.ensure(row.text(0) ?? "", [])
+        runs.push_at(at, run)
+    }
+    runs
+}

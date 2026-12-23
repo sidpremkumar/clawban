@@ -1,4 +1,5 @@
-/// The Objective-C under native/. A function a card adds for its own view goes in a service of its own, not here.
+/// The Objective-C under native/. A function a card adds for its own view goes in a service of its own, not here,
+/// unless the loop calls it: then every app would have to provide it.
 namespace shell
 
 /// Where a slot is in the frame about to be shown: points from the content's top left.
@@ -37,6 +38,7 @@ pub extern service Native {
     /// `System` as bits.
     fn system() -> u64 = "shell_system";
     fn watch(host: u64) = "shell_watch";
+    fn lights(host: u64, x: f32, y: f32) = "shell_lights";
     fn seen(host: u64) -> u64 = "shell_seen";
     /// Waits until the window's last frame can't cover the next one any more. 0 if that took too long.
     fn frame_out(host: u64) -> u64 = "shell_frame_out";
@@ -51,4 +53,12 @@ pub extern service Native {
     fn pictures_drop(host: u64) = "shell_pictures_drop";
     fn open_media(path: [u8]) = "shell_open_media";
     fn popup(host: u64, x: f32, y: f32, lines: [u8]) -> i64 = "shell_popup";
+    fn page_show(host: u64, slot: u32, html: [u8], clear: u64) -> u64 = "shell_page_show";
+    fn page_zoom(host: u64, slot: u32, zoom: f32) = "shell_page_zoom";
+    fn page_tell(host: u64, slot: u32, name: [u8], json: [u8]) = "shell_page_tell";
+    fn page_keep(host: u64, slots: [u32]) = "shell_page_keep";
+    fn page_next(mut head: [u64]) -> u64 = "shell_page_next";
+    fn page_take(mut text: [u8]) = "shell_page_take";
+    fn page_passes(up: u64, down: u64, dx: f64, dy: f64) -> u64 = "shell_page_passes";
+    fn page_opens(url: [u8], since: f64) -> u64 = "shell_page_opens";
 }

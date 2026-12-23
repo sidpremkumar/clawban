@@ -48,11 +48,11 @@ test "a finished thread in Done is settled, and each reason to leave one alone h
 }
 
 test "a coordinator's thread is never settled for a card, whichever board it is the coordinator of" {
-    for is_captain in [true, false] {
+    for (is_captain, thread) in [(true, "t-1"), (false, "t-1"), (true, "mcp:T-1")] {
         let w: data.Workspace = boards([an_agent("t-1", .Completed)])
         let other: data.Board = w.boards[0].value.clone()
         other.id = n<base.of.Board>(2)
-        if is_captain { other.captain = a_seat("t-1") } else { other.minion = a_seat("t-1") }
+        if is_captain { other.captain = a_seat(thread) } else { other.minion = a_seat(thread) }
         w.boards.push(json.keep(other))
         assert judged(w, .Done) == .Leave
     }

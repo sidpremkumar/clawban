@@ -6,13 +6,15 @@ pub const WIDTH: f32 = 1400.0
 pub const HEIGHT: f32 = 900.0
 
 @derive(Copy, Eq, Show)
-pub enum Scene { Board, Chat, Spinner }
+pub enum Scene { Board, Chat, Spinner, Sidebar, Both }
 
 /// The word that picks each scene, and what it shows.
-priv const SCENES: [(Scene, str, str); 3] = [
+priv const SCENES: [(Scene, str, str); 5] = [
     (.Board, "board", "Columns of cards, each scrolling by itself"),
     (.Chat, "chat", "The captain's chat, at its end"),
     (.Spinner, "spinner", "The same chat with a turn running"),
+    (.Sidebar, "sidebar", "Boards in sections, to drag, rename and right-click"),
+    (.Both, "both", "The sidebar, a board and its captain's chat in one window"),
 ]
 
 pub fn scene_named(name: str) -> Option<Scene> {
@@ -30,10 +32,14 @@ pub enum Msg {
     Look { is: kit.Look }
     Zoom { to: kit.Zoom }
     Board { what: board.In }
+    /// What an agent does to a board.
+    AgentMoves
     Chat { it: chat.In }
     /// The next word of the made-up answer.
     Tell
-    Bars { bars: kit.Bars }
+    Sidebar { what: sidebar.In }
+    /// What the Mac is set to.
+    System { bars: kit.Bars, less_motion: bool }
     Quit
 }
 
@@ -47,26 +53,37 @@ pub struct Scenes {
     chat: Vec<chat.Screen> = []
     answer: Option<chat.Answer> = .None
     turns: u64 = 0
+    /// The pictures it was sent, until it is done with them.
+    sent: Vec<str> = []
     /// An answer was begun, and its first word needs a timer.
     starts: bool = false
     /// How many times older messages were loaded.
     pages: u64 = 0
+    /// The chat's pictures the shell was asked for, each with its number.
+    pictures: Vec<(u64, str)> = []
+    asked: u64 = 0
     bars: kit.Bars = .WhenScrolling
     asks: Vec<shell.Ask<Win, Msg>> = []
+    sidebar: SidebarScene
+    both: Both
 }
 
 pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), picks }
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), picks }
     s.show(scene)
     s
 }
 
 priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
+    if s.scene is .Some(.Both) { s.part() }
     s.scene = scene
-    if s.chat.len() > 0 { for slot in s.chat[0].slots() { s.asks.push(.Box { win: .Main, slot, order: .Close }) } }
+    s.done_with_pictures()
+    if s.chat.len() > 0 { for out in s.chat[0].close() { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
+    for (id, _) in std.mem.replace(mut s.pictures, []) { s.asks.push(.DropPicture { win: .Main, id }) }
     s.chat = []
     s.answer = .None
     s.pages = 0
+    if scene is .Some(.Both) { s.join() }
     if s.picks && scene is .Some(.Chat | .Spinner) { s.put_chat(made_up_chat(scene is .Some(.Spinner))) }
 }
 
@@ -91,7 +108,11 @@ priv fn draw_list(t: kit.Theme, mut v: ui.View<Msg>) {
 impl shell.App<Win, Msg> for Scenes {
     fn theme(s: Self) -> view kit.Theme { s.theme }
 
-    fn windows(_s: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win: Win.Main, title: "Clawban scenes", w: WIDTH, h: HEIGHT }] }
+    fn windows(s: Self) -> Vec<shell.Spec<Win>> {
+        // In the middle of the bar over the sidebar, as the Rust app's `TRAFFIC_LIGHTS`.
+        let lights: Option<(f32, f32)> = if s.scene is .Some(.Sidebar | .Both) { .Some((14.0, 15.0)) } else { .None }
+        [shell.Spec { win: Win.Main, title: "Clawban scenes", w: WIDTH, h: HEIGHT, lights }]
+    }
 
     fn menus(s: Self) -> shell.Menu<Msg> {
         let (m, zoom) = (shell.Menu.new<Msg>(), s.theme.zoom)
@@ -107,8 +128,10 @@ impl shell.App<Win, Msg> for Scenes {
         m.choice("Dark", .Look { is: .Dark }, s.theme.look is .Dark)
         m.choice("Light", .Look { is: .Light }, s.theme.look is .Light)
         m.line()
+        if s.scene is .Some(.Board | .Both) { m.item("Let an Agent Move a Card", .AgentMoves) }
         m.item("Make Text Bigger", .Zoom { to: zoom.larger() }, "⌘+")
         m.item("Make Text Smaller", .Zoom { to: zoom.smaller() }, "⌘-")
+        m.item_if(s.scene is .Some(.Sidebar | .Both), "Toggle Sidebar", .Sidebar { what: .Toggle }, "⌘B")
         m.end()
         m
     }
@@ -119,6 +142,8 @@ impl shell.App<Win, Msg> for Scenes {
             match s.scene {
                 .None => draw_list(s.theme, mut v)
                 .Some(.Board) => draw_board(s.theme, s.board, mut v)
+                .Some(.Sidebar) => draw_sidebar(s.theme, s.sidebar, mut v)
+                .Some(.Both) => draw_both(s, mut v)
                 .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v) })
             }
         }
@@ -135,21 +160,29 @@ impl shell.App<Win, Msg> for Scenes {
                 asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Board { what: move what } })) })
                 board_outs(mut s.board)
             }
+            .AgentMoves => agent_moves(mut s.board)
             // The scene may have been left since.
             .Chat { it } => if s.chat.len() > 0 {
                 let mine = ui.Cmds.new<chat.In>()
                 s.chat[0].update(it.clone(), mut mine)
-                chat.hand_on(move mine, mut cmds, { move it => .Chat { it } })
+                mine.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
             }
             .Tell => if std.mem.replace(mut s.answer, .None) is .Some(a) {
                 if a.next(mut s.chat[0]) {
                     s.answer = .Some(move a)
                     cmds.after(std.time.millis(40), .Tell)
-                }
+                } else { s.done_with_pictures() }
             }
-            .Bars { bars } => {
+            .System { bars, less_motion } => {
+                s.board.less_motion = less_motion
+                s.board.bars = bars
+                s.sidebar.s.bars = bars
                 s.bars = bars
                 if s.chat.len() > 0 { s.chat[0].set_bars(bars) }
+            }
+            .Sidebar { what } => {
+                s.sidebar.on(what.clone(), mut cmds)
+                s.follow()
             }
             .Quit => cmds.quit()
         }
@@ -157,13 +190,14 @@ impl shell.App<Win, Msg> for Scenes {
         if std.mem.replace(mut s.starts, false) { cmds.after(std.time.millis(700), .Tell) }
     }
 
-    fn hear(_s: Self, event: shell.Event<Win>) -> Option<Msg> {
+    fn hear(s: Self, event: shell.Event<Win>) -> Option<Msg> {
         match event {
             .QuitAsked | .CloseAsked { .. } => .Some(.Quit)
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
-            .System { is } => .Some(.Bars { bars: is.bars })
-            .Reopened => .None
-            .Picture { .. } | .NoPicture { .. } => .None
+            .System { is } => .Some(.System { bars: is.bars, less_motion: is.less_motion })
+            .Picture { id, image, w, h, .. } => s.pictured(id, .Some(image), w.to_f32(), h.to_f32())
+            .NoPicture { id, .. } => s.pictured(id, .None, 0.0, 0.0)
+            .Reopened | .Page { .. } => .None
         }
     }
 
@@ -171,11 +205,13 @@ impl shell.App<Win, Msg> for Scenes {
         let _ = s.heed()
         let asks = std.mem.replace(mut s.asks, [])
         asks.append_move(board_asks(mut s.board))
+        asks.append_move(s.sidebar.asks())
         asks
     }
 
     fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
-        let again = s.scene is .Some(.Board) && s.board.measured(scene, now_ns)
+        let again = s.scene is .Some(.Board | .Both) && s.board.measured(scene, now_ns)
+        if s.scene is .Some(.Sidebar | .Both) && s.sidebar.s.measured(scene) { again = true }
         if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }
         s.heed() || again
     }
@@ -183,7 +219,7 @@ impl shell.App<Win, Msg> for Scenes {
     fn due(s: Self) -> Option<u64> { s.board.next_due() }
 
     fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
-        if s.chat.len() > 0 { s.chat[0].prepare(size.w, s.theme, measure, stops) }
+        if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
     }
     fn typed(_s: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
 }
@@ -192,10 +228,11 @@ impl shell.App<Win, Msg> for Scenes {
 pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> Scenes needs { std.sys.Fs } fails { NoData } {
     let name = measured ?? picked ?? ""
     let scene = scene_named(name)
-    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat and spinner" } }
+    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat, spinner, sidebar and both" } }
     if measured is .None { return Scenes.new(scene, few_columns(), true) }
     let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
     if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, false) }
+    if scene is .Some(.Both) { return measured_both(read_board(from)?, read_chat(from)?) }
     let s = Scenes.new(scene, [], false)
     s.put_chat(measured_chat(read_chat(from)?, scene is .Some(.Spinner)))
     s
