@@ -9,6 +9,10 @@ priv fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Faile
 priv fn unreadable() -> outside.Failed { failed(.Unreadable, NOT_READABLE) }
 priv fn unavailable(status: u32) -> outside.Failed { failed(.Unreachable, "Linear returned HTTP $status.") }
 
+priv fn too_long() -> outside.Failed { failed(.Refused, "That is more than 6000 issues. Link the board to a project in Linear instead of the whole team.") }
+priv fn not_connected() -> outside.Failed { failed(.NotReady, "Linear isn't connected. Sign in, or add an API key, in Settings.") }
+priv fn no_issue(name: str) -> outside.Failed { failed(.NotFound, "Linear has no issue $name.") }
+
 /// Linear understood and said no, in its own words. Only this and `NotFound` undo what the user changed.
 priv fn refused_with(words: str, secrets: Vec<str>) -> outside.Failed {
     outside.Failed { fault: .Refused, why: "Linear said no.", quoted: without(words, secrets) }
@@ -23,6 +27,11 @@ priv fn without(words: str, secrets: Vec<str>) -> str {
 
 /// No more than its first `most` bytes, and no half letter.
 priv fn cut(text: str, most: u64) -> str { text[0..text.floor_char_boundary(std.num.min(text.len(), most))].clone() }
+
+/// The most of one comment that is handed on, and how one ends that had more. Whoever reads it, an agent too, must not take a part for all.
+const MOST_SAID: u64 = 20_000
+const CUT: str = "\n\n[Clawban cut this comment here. The rest is in Linear.]"
+priv fn comment_text(text: str) -> str { if text.len() <= MOST_SAID { text.clone() } else { "${cut(text, MOST_SAID - CUT.len())}$CUT" } }
 
 priv fn number(answer: outside.Response, header: str) -> Option<i64> {
     if answer.headers.get_view_str(header) is .Some(text) { try std.num.parse_i64(text.trim()) } else { .None }
@@ -48,14 +57,6 @@ priv fn send(request: outside.Request) -> outside.Response needs { outside.Web }
 }
 
 priv fn plain(name: str, value: str) -> outside.Header { outside.Header { name: name.clone(), value: outside.Secret.new(value) } }
-
-/// A colour as `#RRGGBB`, or none.
-priv fn color_of(text: Option<str>) -> Option<str> {
-    let .Some(color) = text else { return .None }
-    if color.len() != 7 || !color.starts_with("#") { return .None }
-    for b in std.bytes.of_str(color)[1..] { if !std.text.is_ascii_hexdigit(b) { return .None } }
-    .Some(std.text.ascii_upper_str(color))
-}
 
 /// Whether it is a day such as `2026-03-14`.
 priv fn is_day(text: str) -> bool { base.Moment.of_day(text).is_some() }

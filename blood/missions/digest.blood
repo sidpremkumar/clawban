@@ -101,10 +101,8 @@ fn canonical(m: data.Mission, amended: bool) -> str {
     std.json.encode<Plain>(plain)
 }
 
-/// Apple's SHA-256, passed in by the engine: the digest ties the user's approval to exactly this plan.
-pub shareable service Hashes { fn sha256(bytes: Vec<u8>) -> Vec<u8>; }
-
-fn digest(m: data.Mission, amended: bool) -> str needs { Hashes } { "sha256:${std.enc.hex_str(Hashes.sha256(std.bytes.of_str(canonical(m, amended))))}" }
+/// It ties the user's approval to exactly this plan.
+fn digest(m: data.Mission, amended: bool) -> str needs { outside.Hashes } { "sha256:${std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(canonical(m, amended))))}" }
 
 /// Its first eight digits, to show.
 fn short_digest(digest: str) -> str { first(digest.replace("sha256:", ""), 8) }

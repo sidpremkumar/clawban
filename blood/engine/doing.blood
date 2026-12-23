@@ -1,0 +1,163 @@
+/// Does outside what a saved change asks for, one thing after the other, on a thread of its own: any of it may take long or
+/// never answer, and the engine waits for none. What came of it goes back to the engine as `Noticed`.
+///
+/// Nothing here is done twice by itself. After `Fault.TimedOut` it may have happened, and only the user can know; after any
+/// other failure nothing was done.
+namespace engine
+
+/// One thing to do outside. `by_user` is true only for what the user asked for in the app itself, and never for what a rule
+/// made of it. The engine sets it from the connection.
+@derive(Eq) pub struct Errand { pub command: data.Command, pub by_user: bool }
+
+pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes }
+
+/// Does them in their order, and gives what failed, by its place.
+///
+/// Of what goes to Linear nothing follows a push that didn't get there, or of which nobody knows: what comes next was planned
+/// on it. The sync hears that it wasn't sent, and plans anew.
+pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Reach } fails { data.Gone } {
+    let (failed, is_cut): (Vec<(u64, outside.Failed)>, bool) = ([], false)
+    for i in 0..errands.len() {
+        if errands[i].command is .Card(.PushIssue(push)) {
+            let went: data.Went = if is_cut { .NotSent } else { pushed(push) }
+            is_cut = went is .NotSent | .Unknown
+            tell(.IssuePushed { push: push.clone(), went })?
+            continue
+        }
+        let came: Result<(), outside.Failed> = done(errands[i])?
+        if came is .Err(why) { failed.push((i, why.clone())) }
+    }
+    failed
+}
+
+/// What the user or an agent is told of it.
+pub fn in_words(why: outside.Failed) -> str { if why.fault == .TimedOut { "${why.why} It may have happened all the same, so look before you try again." } else { why.why.clone() } }
+
+/// The rules may refuse to hear it, as when the card is gone by now. That changes nothing about what was done.
+priv fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
+    let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }) catch {
+        data.Refused { .. } => data.Answer { made: [], notes: [] }
+        data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+    }
+}
+
+priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    match errand.command {
+        .Agent(.Settle { card, settled, remove_worktree }) => settle(card, settled, remove_worktree, errand.by_user)?
+        .Agent(.Detach { card }) => detach(card, errand.by_user)?
+        .Agent(.Send { thread, reset_loop, .. }) => send_on(errand, thread, reset_loop)?
+        _ => try simply(errand)
+    }
+}
+
+/// A message that is to reset a paused loop does so once it got through, and not when nobody knows whether it did. For the user's
+/// own, whoever sees that they wrote says so, never this.
+priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, reset_loop: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    if (try simply(errand)) is .Err(why) { return .Err(why.clone()) }
+    if reset_loop && !errand.by_user && boards_now()? is .Some(boards) {
+        for c in boards.cards {
+            if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) {
+                tell(.LoopReset { card: c.value.id })?
+                break
+            }
+        }
+    }
+    .Ok(())
+}
+
+/// What needs nothing but the command.
+priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
+    let by: bool = errand.by_user
+    match errand.command {
+        .Agent(.Send { thread, text, deliver }) => outside.Agents.act(thread, .Send { text: text.clone(), deliver }, by)?
+        .Agent(.Unsend { thread, message }) => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
+        .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
+        .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
+        .Agent(.Stop { thread }) => outside.Agents.act(thread, .Stop, by)?
+        .Agent(.SetModel { thread, model, options }) => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
+        .Pull(.Act { pull, act }) => outside.GitHub.act(pull, act)?
+        .App(.RexHook { cli, on }) => outside.RexHooks.set_hook(cli, on)?
+        .App(.Clove { folder, on }) => outside.Repos.set_clove(folder, on)?
+        _ => fail outside.Failed { fault: .NotReady, why: "Clawban's engine can't do that yet." }
+    }
+}
+
+priv fn boards_now() -> Option<data.Workspace> needs { data.Engine } fails { data.Gone } {
+    let page: Option<data.Page> = try { .Some(data.Engine.read(.Everything)?) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    if page is .Some(.Everything(boards)) { .Some(boards.clone()) } else { .None }
+}
+
+/// The card's agent as the engine has it now, and the Rex workspace of the card, else of its board.
+priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data.RexWorkspace>), outside.Failed> needs { data.Engine } fails { data.Gone } {
+    if boards_now()? is .Some(boards) {
+        for c in boards.cards {
+            if c.value.id != card { continue }
+            let .Some(agent) = c.value.agent.clone() else { break }
+            let place: Option<json.Kept<data.RexWorkspace>> = c.value.rex.clone()
+            for b in boards.boards { if b.value.id == c.value.board_id && place.is_none() { place = b.value.rex.clone() } }
+            return .Ok((agent.value.clone(), if place is .Some(rex) { .Some(rex.value.clone()) } else { .None }))
+        }
+    }
+    .Err(outside.Failed { fault: .NotFound, why: "That card has no agent." })
+}
+
+/// The worktree Clawban made for an agent in Rex. T3 Code looks after its own, and an agent may work in the project's folder.
+priv fn own_worktree(agent: data.Agent) -> Option<str> {
+    if agent.runs_in() == .Rex && agent.rex is .Some(pane) && pane.value.worktree_kind != .None { agent.worktree_path.clone() } else { .None }
+}
+
+/// Only the user's own hand gives work up. For everybody else its pull request has to be merged.
+priv fn why_it_goes(agent: data.Agent, worktree: str, by_user: bool) -> outside.Going needs { outside.GitHub } fails { outside.Failed } {
+    if by_user { return .GivenUp }
+    .Merged(if agent.branch is .Some(branch) { outside.GitHub.find(worktree, [branch.clone()])? } else { [] })
+}
+
+/// A worktree goes only once its agent is out of it, and nothing is closed when it can't go. The repository's own commands run
+/// only at the user's hand, and when they have approved them.
+priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let (agent, place): (data.Agent, Option<data.RexWorkspace>) = match agent_of(card)? { .Ok(found) => found.clone(), .Err(why) => return .Err(why.clone()) }
+    let worktree: Option<str> = if settled && remove_worktree { own_worktree(agent) } else { .None }
+    let going: outside.Going = .GivenUp
+    if worktree is .Some(path) {
+        going = match (try why_it_goes(agent, path, by_user)) { .Ok(why) => why.clone(), .Err(why) => return .Err(why.clone()) }
+        if (try outside.Repos.can_remove(path, going)) is .Err(why) { return .Err(why.clone()) }
+    }
+    if (try outside.Agents.act(agent.thread_id, .Settle(settled), by_user)) is .Err(why) { return .Err(why.clone()) }
+    if settled { end_token(agent) }
+    // A finished thread is looked at rarely, so it is noted here.
+    agent.settled = .Some(settled)
+    tell(.Agent { card, agent: .Some(agent.clone()) })?
+    let steps: bool = by_user && place is .Some(rex) && rex.approve_clove_steps == .Some(true)
+    if worktree is .Some(path) { try outside.Repos.remove(path, going, steps) } else { .Ok(()) }
+}
+
+/// A pane is let go of, and a thread in T3 Code goes on as it is. Neither is ended, but the pane's token is. The agent leaves the card
+/// only once that worked.
+priv fn detach(card: base.Id<base.of.Card>, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let agent: data.Agent = match agent_of(card)? { .Ok((agent, _)) => agent.clone(), .Err(why) => return .Err(why.clone()) }
+    if agent.runs_in() == .Rex {
+        if (try outside.Agents.act(agent.thread_id, .LetGo, by_user)) is .Err(why) { return .Err(why.clone()) }
+        end_token(agent)
+    }
+    tell(.Detached { card, thread: agent.thread_id.clone() })?
+    .Ok(())
+}
+
+priv fn end_token(agent: data.Agent) needs { Passes } { if agent.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) } }
+
+priv fn pushed(push: data.IssuePush) -> data.Went needs { outside.Linear } {
+    try {
+        if push.archive {
+            let .Some(issue) = push.issue.clone() else { return .Refused("There is no issue to archive.") }
+            outside.Linear.archive(issue)?
+            .Archived
+        } else { .Saved(outside.Linear.save(push.issue, push.change)?) }
+    } catch {
+        outside.Failed { fault, why, quoted } => match fault {
+            .Refused | .NotFound => .Refused(if quoted.is_empty() { why.clone() } else { quoted.clone() })
+            // It answered, or may have done it before the answer was lost.
+            .TimedOut | .Unreadable => .Unknown
+            .NotReady | .DryRun | .Busy { .. } | .Unreachable => .NotSent
+        }
+    }
+}

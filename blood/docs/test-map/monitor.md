@@ -3,14 +3,14 @@
 The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` and `poller`. Those of `services` are in
 `engine.md`. A row that waits is filled by the pull request that brings what it tests.
 
-Stricter than Rust: when T3 knows none of several threads, as with a new database, their agents are gone only when it still says so
-five minutes later. `monitor/watcher_tests.blood` has the cases.
+When T3 knows none of several threads, as with a new database, their agents are gone only when it still says so five minutes later. `monitor/watcher_tests.blood` has the cases.
 
 The thread of a captain, a minion or an open mission's mate isn't settled for a card in Done, neither when that is decided nor right
 before it happens. The cases are in `monitor/settling_tests.blood` and `rules/noticed_tests.blood`.
 
-Other than Rust: the first message the user types to an agent themselves is news when T3 said before that there was none yet. Rust
-only notes it, as it can't tell that from a message it couldn't read before.
+The first message the user types to an agent themselves is news when T3 said before that there was none yet. When T3 couldn't say,
+it is only noted, as it may be old. An answer to a question is told as one: T3 marks the message that it keeps of it. The cases are in
+`monitor/typed_tests.blood`.
 
 | Rust test | Blood |
 | --- | --- |
@@ -69,7 +69,7 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/monitor/tests/acts.rs` `settling_a_pane_passes_on_whether_the_board_approves_cloves_steps` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `completing_a_board_in_rex_counts_no_coordinator_and_speaks_of_panes` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_failed_message_changes_nothing` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `detaching_lets_go_of_a_pane_and_leaves_a_thread_be` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `detaching_lets_go_of_a_pane_and_leaves_a_thread_be` | `engine/doing_tests.blood` "taking the agent off a card lets go of a pane and leaves a thread be"; `rules/noticed_tests.blood` "an agent that was let go of leaves its card, and one that took its place stays" |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_dry_run_keeps_the_boards_current_and_reaches_no_agent` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `an_agent_that_settles_a_thread_doesnt_connect_clawban_to_t3` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `closing_a_pane_by_hand_keeps_the_agent_and_a_deleted_thread_takes_it_away` | `rules/noticed_tests.blood` "a thread that is gone takes its agent away and nothing else, and a closed pane leaves its agent" |
@@ -265,7 +265,7 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/notify/tests/said.rs` `a_message_about_a_card_the_inbox_asks_nothing_about_is_only_that` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/said.rs` `the_minion_hears_of_a_hands_off_card_only_when_the_inbox_asks_about_it` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/said.rs` `a_message_sent_from_clawban_carries_the_items_too` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/said.rs` `a_message_in_t3_frees_a_paused_card_and_settles_its_item` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/said.rs` `a_message_in_t3_frees_a_paused_card_and_settles_its_item` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is", `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
 | `clawban-engine/src/notify/tests/said.rs` `an_answer_in_t3_is_told_as_an_answer_and_not_again_as_a_message` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `what_was_told_of_an_agent_goes_with_its_card` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `when_a_pull_request_changed_goes_with_its_card` | later: step 6: telling coordinators and the user |
