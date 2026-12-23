@@ -198,7 +198,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
         }
         .Read(what) => {
             if s.reads(mut hub, id, what) { return }
-            let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
+            let page: data.Reply = try {
+                let known: data.Page = s.owner.read(what)?
+                .Page(if guest.peer.program == .Some(.App) { s.owner.with_requests(known) } else { known })
+            } catch { why => .Refused(why) }
             say(mut hub, id, page, false)
         }
         .News { engine, after, wait_ms } => {

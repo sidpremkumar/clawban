@@ -17,7 +17,7 @@ priv fn word(what: data.Command) -> str {
     match what {
         .Noticed(.Issues { .. }) => "issues"
         .Noticed(.Synced { board, trouble, .. }) => "${if board == ONE { "one" } else { "two" }}: ${trouble ?? "fine"}"
-        .Noticed(.Suggested { projects }) => "suggested ${projects.len()}"
+        .Noticed(.Fleeting(.Suggested { projects })) => "suggested ${projects.len()}"
         .Board(.DueToday { .. }) => "day"
         .App(.Set { key, value }) => "$key $value"
         _ => "mission"
