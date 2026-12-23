@@ -28,7 +28,7 @@ priv fn still_at_it(what: str) -> Said { Said { words: "Clawban is still importi
 
 priv fn import_linear_issue(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let text: str = call.words("issue")? ?? { fail refused("Missing `issue`. Pass an identifier like ENG-123 or a Linear issue URL.") }
-    let name: str = issue_named(text) ?? { fail refused("\"$text\" isn't a Linear issue identifier (like ENG-123) or issue URL.") }
+    let name: str = data.issue_named(text) ?? { fail refused("\"$text\" isn't a Linear issue identifier (like ENG-123) or issue URL.") }
     let to: data.Board = call.board_to_fill()?.board
     let answer: data.Answer = call.act("import", .Card(.ImportIssue { board: to.id, issue: name.clone(), column: call.asked_column(to)? }))?
     let .Some((card, page)) = imported(answer)? else { return still_at_it(name) }
