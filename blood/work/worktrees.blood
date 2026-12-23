@@ -183,7 +183,7 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
     if out.branch.is_none() {
         if (try said(git(at.path, ["symbolic-ref", "--short", "HEAD"]))) is .Ok(name) { out.branch = .Some(name.trim()) }
     }
-    let is_merged = if why is .Merged(known) { is_in_merged(mut out, known) } else { false }
+    let is_merged = match why { .Merged(known) => is_in_merged(mut out, known), .Swept { merged, .. } => is_in_merged(mut out, merged), .GivenUp => false }
     let apart = try is_apart(at)
     if apart is .Err(e) { out.why_not.push("Whose repository it has isn't known: ${words(e)}") }
     let is_alone = if apart is .Ok(yes) { yes } else { true }
@@ -301,15 +301,35 @@ priv fn sized(at: Place, merged: Vec<data.Pull>, seen: Seen) -> outside.Worktree
     let size = said(outside.Run { tool: "du", args: ["-sk", at.path.clone()], timeout_ms: SIZE_MS, reads: true }) ?? ""
     let kb: Option<u64> = try std.num.parse_u64(size.split("\t")[0].trim())
     out.bytes = kb.map({ move kb => kb * 1024 })
+    if out.made_again.is_empty() { return out }
+    let run = outside.Run { tool: "du", args: ["-sk"], timeout_ms: SIZE_MS, reads: true }
+    for one in out.made_again { run.args.push("${at.path}/${one.path}") }
+    // A line each, in the same order.
+    let lines: Vec<str> = [line.clone() for line in (said(run) ?? "").lines()]
+    if lines.len() == out.made_again.len() {
+        for i in 0..lines.len() {
+            let kb: Option<u64> = try std.num.parse_u64(lines[i].split("\t")[0].trim())
+            out.made_again[i].bytes = kb.map({ move kb => kb * 1024 })
+        }
+    }
     out
+}
+
+priv fn is_same_names(a: Vec<str>, b: Vec<str>) -> bool {
+    let (one, other) = (a.clone(), b.clone())
+    one.sort()
+    other.sort()
+    one == other
 }
 
 /// Fails with every reason why it stays. Whoever uses it is one only when `is_left`.
 fn may_go(path: str, why: outside.Going, is_left: bool) -> Place needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let at = place_of(path)?
     let seen = check(at, why, Seen { listed: listed(at.repo), users: users() })
-    // Nobody was asked about these.
-    if !seen.ignored.is_empty() { seen.why_not.push("It holds files that git ignores: ${few(seen.ignored)}") }
+    if why is .Swept { ignored, made_again, .. } {
+        if !is_same_names(ignored, seen.ignored) { seen.why_not.push("The files in it that git ignores aren't those that were shown") }
+        if !is_same_names(made_again, [one.path.clone() for one in seen.made_again]) { seen.why_not.push("Its build folders aren't those that were shown") }
+    } else if !seen.ignored.is_empty() { seen.why_not.push("It holds files that git ignores: ${few(seen.ignored)}") }
     if seen.used_by is .Some(who) { if is_left { seen.why_not.push("$who is using it") } }
     if !seen.why_not.is_empty() { fail refused("The worktree stays. ${std.text.join(seen.why_not, "; ")}.") }
     at

@@ -114,6 +114,8 @@ test "threads are listed as T3 lists them" {
         ]
         assert [(t.id.text.clone(), t.title.clone(), t.status) for t in all] == want
         assert all[7].settled && !all[8].settled && all[3].pulls.len() == 1
+        // Its worktree, if it has one of its own.
+        assert all[1].folder == .Some("/Users/sample/code/trailhead-offline-maps") && all[2].folder.is_none()
         assert db.threads(.Some(base.TextId<base.of.Project> { text: "project-cookbook" }))?.len() == 4
         db.close()
     }

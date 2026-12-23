@@ -1,0 +1,124 @@
+namespace engine
+
+priv const POND: str = "/work/garden.worktrees/pond"
+
+priv fn tree(path: str = TREE, branch: str = "water", why_not: Vec<str> = []) -> outside.Worktree {
+    outside.Worktree { path: path.clone(), branch: .Some(branch.clone()), head: .Some("abc"), kind: .Git, bytes: .Some(4_096), why_not: why_not.clone(), ignored: ["notes.txt"], made_again: [data.MadeAgain { path: "build", bytes: .Some(1_024) }] }
+}
+priv fn thread_in(folder: Option<str>, status: data.AgentStatus = .Running, project: str = "") -> data.Thread {
+    data.Thread { folder: folder.clone(), id: text_id("t"), project: if project == "" { .None } else { .Some(base.TextId<base.of.Project> { text: project.clone() }) }, runtime: .T3, status, title: "Dig" }
+}
+priv fn merged() -> data.PullPage { data.PullPage { pull: data.Pull { branch: .Some("water"), checks: .Passing, number: 7, review: .None, state: .Merged, title: "Water", url: "u/7" } } }
+priv fn trees(threads: Vec<data.Thread> = []) -> outside.Known { outside.Known { worktrees: [tree(), tree(POND, "pond", ["1 uncommitted change"])], pulls: [merged()], threads: threads.clone() } }
+
+/// `/link` is a link to the worktree.
+priv layer Linked: outside.Repos needs { outside.Repos } {
+    fn repo(folder: str) -> outside.Repo fails { outside.Failed } { if folder == "/link" { outside.Repo { path: TREE.clone(), default_branch: .None, layout: .Plain, in_clove: false } } else { outside.Repos.repo(folder)? } }
+    ..
+}
+
+priv fn rows_of(move known: outside.Known) -> Vec<data.WorktreeRow> fails { outside.Failed } {
+    match far(.Sources(.Worktrees { board: HOME }), Needed { from: ["/work/garden"] }, known).0 { .Ok(.Own(.Worktrees(rows))) => rows.clone(), .Err(why) => fail why.clone(), _ => [] }
+}
+
+test "a board's worktrees come with why each stays, what goes along and the card it belongs to" {
+    let (came, asked) = far(.Sources(.Worktrees { board: HOME }), Needed { from: ["/work/garden"] }, trees())
+    let rows: Vec<data.WorktreeRow> = if came is .Ok(.Own(.Worktrees(all))) { all.clone() } else { [] }
+    assert asked == ["agents.threads", "repos.worktrees /work/garden", "github.find /work/garden water pond", "repos.worktrees /work/garden"]
+    assert rows[0].why_not.is_empty() && rows[0].ignored == ["notes.txt"] && rows[0].made_again == [data.MadeAgain { path: "build", bytes: .Some(1_024) }] && rows[0].card.is_none()
+    assert rows[1].why_not == ["1 uncommitted change"] && rows[0].pull == .Some("u/7") && rows[0].head == .Some("abc") && rows[1].pull.is_none()
+    // The card's, on this board alone. An agent that works keeps it, and one that is done doesn't.
+    let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+    let own: Vec<data.WorktreeRow> = with_cards(boards, HOME, rows)
+    assert own[0].card == .Some(FIRST) && own[0].title == boards.cards[0].value.title && own[0].why_not.is_empty() && own[1].card.is_none()
+    assert with_cards(boards, YARD, rows)[0].card.is_none()
+    for status in [data.AgentStatus.Starting, .Running, .Waiting, .Unknown] {
+        if boards.cards[0].value.agent is .Some(agent) {
+            let now: data.Agent = data.Agent { status, ..agent.value.clone() }
+            boards.cards[0].value.agent = .Some(json.keep(now))
+        }
+        assert with_cards(boards, HOME, rows)[0].why_not == ["An agent works or waits in it: ${boards.cards[0].value.title}"]
+    }
+}
+
+test "a worktree stays while a thread or a pane on no card works or waits in it, and when nobody can say" {
+    let there: str = "An agent works or waits in it: Dig"
+    let cases: Vec<(data.Thread, bool)> = [
+        (thread_in(.Some(TREE)), true), (thread_in(.Some("$TREE/src"), .Waiting), true), (thread_in(.Some(TREE), .Unknown), true), (thread_in(.Some(TREE), .Queued), true)
+        (thread_in(.Some(TREE), .Completed), false), (thread_in(.Some("${TREE}s")), false), (thread_in(.Some("/work/garden")), false)
+        // Without a folder of its own it works in its project's.
+        (thread_in(.None, .Running, "p"), true)
+    ]
+    for (thread, stays) in cases {
+        let known: outside.Known = trees([thread.clone()])
+        known.names = [(.Projects, [data.Named { id: "p", name: "Garden", more: TREE.clone() }])]
+        assert rows_of(known)?[0].why_not == (if stays { [there.clone()] } else { [] })
+    }
+    // By a link, which the repository's own path tells.
+    let linked: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(trees([thread_in(.Some("/link"))]))
+    defer Shared.release_mutex<outside.Known>(move linked)
+    provide { outside.FakeAgents(linked), outside.FakeRepos(linked), outside.FakeGitHub(linked), Passed(linked) } {
+        provide { Linked } { assert worktrees(["/work/garden"])?[0].why_not == [there.clone()] }
+    }
+    let program: outside.Known = trees()
+    program.worktrees[0].used_by = .Some("vim (pid 7)")
+    assert rows_of(program)?[0].why_not == ["vim (pid 7) is using it"]
+    // A thread that is nowhere, an app that doesn't answer, and GitHub.
+    let nowhere: Vec<data.WorktreeRow> = rows_of(trees([thread_in(.None)]))?
+    assert nowhere.all({ row => row.why_not.contains("Whether an agent works in it isn't known: Where \"Dig\" works can't be told.") })
+    for (fails, says) in [("agents.threads", "Whether an agent works in it isn't known: It didn't work."), ("github.find", "Which pull requests were merged isn't known: It didn't work.")] {
+        assert rows_of(outside.Known { fails: failing(fails, .TimedOut).fails, ..trees() })?.all({ row => row.why_not.contains(says) })
+    }
+    assert (try rows_of(outside.Known { fails: failing("repos.worktrees", .NotFound).fails, ..trees() })).is_err()
+}
+
+priv fn sweeping(picks: Vec<data.SweepPick>, by_user: bool = true) -> Errand { Errand { command: .Board(.Sweep { board: HOME, picks: picks.clone() }), by_user, change: "c" } }
+/// What the user was told, and what was to be removed.
+priv fn swept(came: Seen) -> (data.Reply, Vec<str>) fails { std.json.Bad } {
+    let last: str = came.asked[came.asked.len() - 1].clone()
+    (std.json.decode<data.Reply>(last.replace("lates.over c ", ""))?, came.asked.filter({ line => line.starts_with("repos.remove") }))
+}
+priv fn did(went: data.Swept) -> data.Reply { .Did(data.Answer { made: [], notes: [], swept: .Some(went.clone()) }) }
+priv fn stayed(path: str, why: str) -> data.Stayed { data.Stayed { path: path.clone(), why: why.clone() } }
+
+test "a sweep takes what the user ticked, one after the other, and says why the rest stays" {
+    let picks: Vec<data.SweepPick> = [data.SweepPick { path: TREE.clone(), ignored: ["notes.txt"], made_again: ["build"] }, data.SweepPick { path: POND.clone() }, data.SweepPick { path: "/work/other" }]
+    let line: str = "repos.remove $TREE swept u/7 with notes.txt and build"
+    // The repository's own commands run only when they are approved.
+    for steps in [Option<bool>.Some(true), .None] {
+        let known: outside.Known = outside.Known { fails: [("repos.remove $POND", outside.Failed { fault: .Refused, why: "The worktree stays. 1 uncommitted change." })], ..trees() }
+        let came: Seen = does_on(with_agent(true, .Git, steps)?, [sweeping(picks)], known)?
+        let (reply, removed) = swept(came)?
+        assert came.failed.is_empty() && reply == did(data.Swept { gone: [TREE.clone()], stayed: [stayed(POND, "The worktree stays. 1 uncommitted change."), stayed("/work/other", "It isn't a worktree of this board's repository.")] })
+        let more: str = if steps.is_some() { " with steps" } else { "" }
+        assert removed == ["$line$more", "repos.remove $POND swept u/7 with  and $more"]
+        // Whether an agent has it is asked anew for each, right before.
+        assert came.asked.filter({ a => a == "agents.threads" }).len() == 2
+    }
+    // An agent that came since the user looked.
+    let (reply, removed) = swept(does_on(with_agent(true)?, [sweeping(picks.slice(0, 1))], trees([thread_in(.Some(TREE))]))?)?
+    assert removed.is_empty() && reply == did(data.Swept { stayed: [stayed(TREE, "An agent works or waits in it: Dig")] })
+    // Nobody but the user, and not on another board's word.
+    let others: Seen = does_on(with_agent(true)?, [sweeping(picks, false)], trees())?
+    assert others.failed.len() == 1 && others.failed[0].1.fault == .Refused && others.asked.len() == 1 && swept(others)?.0 is .Refused(_)
+}
+
+test "a sweep stops at the first answer that doesn't come in time, and in a dry run nothing goes" {
+    let picks: Vec<data.SweepPick> = [data.SweepPick { path: TREE.clone() }, data.SweepPick { path: POND.clone() }]
+    let not_reached: data.Stayed = stayed(POND, "The sweep stopped before it.")
+    for fault in [outside.Fault.TimedOut, .Unreadable] {
+        let (reply, removed) = swept(does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("repos.remove", fault).fails, ..trees() })?)?
+        assert removed.len() == 1 && reply == did(data.Swept { stayed: [not_reached.clone()], unsure: .Some(TREE.clone()) })
+    }
+    // One that only looks takes nothing, so nothing is unsure.
+    let late: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("agents.threads", .TimedOut).fails, ..trees() })?
+    assert swept(late)? == (did(data.Swept { stayed: [stayed(TREE, "Whether an agent works in it isn't known: It didn't work."), not_reached] }), [])
+    // An app that can't say holds each of them, and asks again for the next.
+    let mute: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("agents.threads", .Unreachable).fails, ..trees() })?
+    assert swept(mute)?.1.is_empty() && mute.asked.filter({ a => a == "agents.threads" }).len() == 2
+    let dry: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("repos.remove", .DryRun).fails, ..trees() })?
+    assert dry.failed.len() == 1 && dry.failed[0].1.fault == .DryRun && swept(dry)?.0 == .Did(data.Answer { made: [], notes: [] })
+    // Without its pull requests nothing is tried.
+    let blind: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("github.find", .Unreachable).fails, ..trees() })?
+    assert blind.failed.len() == 1 && swept(blind)?.1.is_empty()
+}

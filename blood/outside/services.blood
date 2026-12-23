@@ -213,6 +213,9 @@ pub enum Going {
     /// within the same start, for the path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may
     /// be running in there, so the worktree stays.
     GivenUp
+    /// The user ticked it in a sweep, by their own hand. As with `Merged`, and they gave their word for these ignored files and these folders
+    /// that are made again, as they were shown to them. Refused when it doesn't hold exactly these any more.
+    Swept { merged: Vec<data.Pull>, ignored: Vec<str>, made_again: Vec<str> }
 }
 
 @derive(Eq) pub struct Worktree {
@@ -221,9 +224,11 @@ pub enum Going {
     pub bytes: Option<u64> = .None
     /// Why it has to stay, a few words each. It may go when there are none, and nobody uses it.
     pub why_not: Vec<str> = []
-    /// Files and folders in it that git ignores and that would go with it, but for those the project has too and those a tool or a build makes again. Never removed without the
-    /// user's word for them, so [[Repos.remove]] refuses it over any.
+    /// Every file in it that git ignores and that would go with it, but for those the project has too and those a tool or a build makes
+    /// again. Never removed without the user's word for each, so [[Repos.remove]] refuses it over any other.
     pub ignored: Vec<str> = []
+    /// What a tool or a build makes again.
+    pub made_again: Vec<data.MadeAgain> = []
     /// The program that has something in it open.
     pub used_by: Option<str> = .None
 }

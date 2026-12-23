@@ -124,6 +124,10 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         }
         .Card(.Delete { .. }) => { if errand.ends is .Some(agent) { Passes.revoke(agent) }; .Ok(()) }
         .Board(.Delete { board }) => { Passes.end_on(board); .Ok(()) }
+        .Board(.Sweep { board, picks }) => match (try sweep(board, picks, errand.by_user)) {
+            .Ok(went) => { more.swept = .Some(went.clone()); .Ok(()) }
+            .Err(why) => .Err(why.clone())
+        }
         .Board(what) => match first(what)? {
             .Ok(answer) => { more = answer.clone(); .Ok(()) }
             .Err(why) => .Err(why.clone())

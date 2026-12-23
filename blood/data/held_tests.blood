@@ -102,6 +102,6 @@ test "the Bridge lists a card only when no coordinator has it" {
 test "an answer that is kept says no more than before unless there is more to say" {
     let plain: str = "{\"made\":[],\"notes\":[\"n\"]}"
     assert std.json.encode<Answer>(std.json.decode<Answer>(plain)?) == plain
-    let full: Answer = Answer { dry_run: .Some(true), drawn: .Some(Drawn { across: 2200, bytes: 9, down: 40, height: 20, path: "/p.png", width: 1100 }), made: [], notes: [] }
+    let full: Answer = Answer { dry_run: .Some(true), drawn: .Some(Drawn { across: 2200, bytes: 9, down: 40, height: 20, path: "/p.png", width: 1100 }), made: [], notes: [], swept: .Some(Swept { gone: ["/w/1"], stayed: [Stayed { path: "/w/2", why: "Busy." }], unsure: .Some("/w/3") }) }
     assert std.json.decode<Answer>(std.json.encode<Answer>(full))? == full
 }

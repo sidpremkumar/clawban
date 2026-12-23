@@ -184,7 +184,7 @@ fn thread_of(row: Row, runs: Vec<Run>) -> data.Thread {
     let thread = json.parsed(row.text(1) ?? "")
     let parent: Option<str> = if thread.get_view("lineage") is .Some(line) { json.text_in(line, "parentThreadId") } else { .None }
     data.Thread {
-        created_at: time_in(thread, "createdAt"), parent: if parent is .Some(p) { .Some(base.TextId<base.of.Thread> { text: p }) } else { .None },
+        created_at: time_in(thread, "createdAt"), folder: json.filled(thread, "worktreePath"), parent: if parent is .Some(p) { .Some(base.TextId<base.of.Thread> { text: p }) } else { .None },
         project: if row.text(2) is .Some(p) { .Some(base.TextId<base.of.Project> { text: p }) } else { .None },
         pulls: pulls_of(thread), runtime: .T3, settled: is_settled(thread), status: run_status(runs),
         title: title_today(json.filled(thread, "title") ?? "Untitled"), updated_at: time_in(thread, "updatedAt"),
