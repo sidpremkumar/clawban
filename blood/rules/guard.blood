@@ -145,17 +145,15 @@ priv fn check_start(card: Option<data.Card>, board: data.Board, how: data.Start)
     if how.replace { fail no(ONLY_THE_USER) }
     if how.worktree != .Some(false) { return }
     let (t3, rex): (Option<json.Kept<data.T3Workspace>>, Option<json.Kept<data.RexWorkspace>>) = (.None, .None)
-    let runtime: Option<data.Runtime> = how.runtime
+    let runtime: data.Runtime = how.runtime ?? (if board.rex.is_some() { .Rex } else { .T3 })
     if card is .Some(own) {
         t3 = own.t3.clone()
         rex = own.rex.clone()
-        if runtime.is_none() { if own.agent is .Some(agent) { runtime = .Some(agent.value.runs_in()) } }
-        if runtime.is_none() && own.rex.is_some() { runtime = .Some(.Rex) }
-        if runtime.is_none() && own.t3.is_some() { runtime = .Some(.T3) }
+        runtime = how.runtime ?? own.runs_in(board)
     }
     if t3.is_none() { t3 = board.t3.clone() }
     if rex.is_none() { rex = board.rex.clone() }
-    let in_rex: bool = rex.is_some() && (runtime ?? (if board.rex.is_some() { .Rex } else { .T3 })) == .Rex
+    let in_rex: bool = rex.is_some() && runtime == .Rex
     for spot in spots(if in_rex { .None } else { t3 }, if in_rex { rex } else { .None }) { if !spot.in_folder { fail only_folder() } }
 }
 

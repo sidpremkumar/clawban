@@ -26,7 +26,7 @@ pub fn card_launch(
     if card.pending_archive { fail no("That card is being deleted.") }
     let .Some(b) = boards.boards.find_index { one => one.value.id == card.board_id } else { fail no("That board no longer exists.") }
     let board: data.Board = boards.boards[b].value.clone()
-    let runtime: data.Runtime = how.runtime ?? runs_in(card, board)
+    let runtime: data.Runtime = how.runtime ?? card.runs_in(board)
     // Nobody knows here in which app that one starts.
     if seen.starting.contains(id) { fail no("This card's agent is already starting; open it once it's up.") }
     if card.agent is .Some(agent) {
@@ -60,18 +60,10 @@ pub fn card_launch(
 /// The folder of whose repository the card's agent would get a worktree. `.None` when it works in the folder itself.
 pub fn repo_folder(card: data.Card, board: data.Board, how: data.Start) -> Option<str> {
     let (rex, t3) = (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }, if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() })
-    let (folder, in_folder): (str, Option<bool>) = if (how.runtime ?? runs_in(card, board)) == .Rex && rex is .Some(at) {
+    let (folder, in_folder): (str, Option<bool>) = if (how.runtime ?? card.runs_in(board)) == .Rex && rex is .Some(at) {
         (at.value.repo_path.clone(), at.value.project_folder)
     } else if t3 is .Some(at) { (at.value.workspace_root.clone(), at.value.project_folder) } else { return .None }
     if folder.is_empty() || !(how.worktree ?? !(in_folder ?? false)) { .None } else { .Some(folder) }
-}
-
-/// The app the card itself names, else its board's. `rules` asks in the same order whether an agent may work in the folder.
-priv fn runs_in(card: data.Card, board: data.Board) -> data.Runtime {
-    if card.agent is .Some(agent) { return agent.value.runs_in() }
-    if card.rex.is_some() { return .Rex }
-    if card.t3.is_some() { return .T3 }
-    if board.rex.is_some() { .Rex } else { .T3 }
 }
 
 priv fn filled(text: Option<str>) -> Option<str> {
