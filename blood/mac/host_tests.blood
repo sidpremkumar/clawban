@@ -7,7 +7,7 @@ use IO::Socket::UNIX; my $l = IO::Socket::UNIX->new(Local => 'SOCKET', Listen =>
 while (my $s = $l->accept) {
     $s->autoflush(1); print $s q{HELLO}, "\n"; defined(<$s>) or next; print $s q{HELLO}, "\n"; my $call = <$s> // next;
     if ($call =~ /Quit/) { unlink 'SOCKET'; print $s q{DID}, "\n"; exit }
-    print $s q{NEWS}, "\n";
+    print $s ($call =~ /"Hello"/ ? q{HELLO} : q{NEWS}), "\n";
 }
 "#
 priv fn line(reply: data.Reply) -> str { std.json.encode<engine.Says>(engine.Says { v: data.WIRE, reply: reply.clone() }) }
