@@ -67,6 +67,8 @@ not by dense code or less error handling. If you will go over, say why before yo
 
 - `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
 - Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
+  `not covered: why` means never, `later: step 6: why` means then.
+- **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.

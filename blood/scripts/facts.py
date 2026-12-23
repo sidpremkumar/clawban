@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
-each step has, and which Rust tests are covered. facts.py busy [check | measurement] | deps | lines | map | lint
+each step has, and which Rust tests are covered. facts.py busy [check | measurement] | deps | lines | map [STEP] | lint
 facts.py alone COMMAND.. runs COMMAND when no other Blood check runs."""
 import fcntl
 import json
@@ -145,9 +145,19 @@ def lines():
     return bad
 
 
-def test_map():
-    """Reads the tables of docs/test-map/*.md, whose README has their form."""
-    rust, bad, rows, waived = ROOT.parent / "rust", [], 0, 0
+def rust_tests(text):
+    """The names of the tests in a Rust file, also those `webkit_tests!` makes from plain functions."""
+    made = "".join(re.findall(r"^webkit_tests! \{\n(.*?)^\}", text, re.M | re.S))
+    return set(re.findall(r"#\[test\]\s*(?:#\[[^\]]*\]\s*)*fn (\w+)", text) + re.findall(r"^    fn (\w+)\(\)", made, re.M))
+
+
+def test_map(closing=None):
+    """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it."""
+    rust, bad, rows, waived, later = ROOT.parent / "rust", [], 0, 0, 0
+    # A line for two steps has both, as in 11+12.
+    steps = set(re.findall(r"\d+", " ".join(re.findall(r"(?m)^[\d+]+", (ROOT / "scripts/budget.txt").read_text()))))
+    if closing and closing not in steps:
+        bad.append(f"scripts/budget.txt has no step {closing}")
     for page in sorted((ROOT / "docs/test-map").glob("*.md")):
         if page.name == "README.md":
             continue
@@ -162,20 +172,27 @@ def test_map():
             if re.match(r"not covered: \S", right):
                 waived += 1
                 continue
+            if waits := re.match(r"later: step (\d+): \S", right):
+                later += 1
+                if waits[1] not in steps:
+                    bad.append(f"{page.name}: {names[1]}: scripts/budget.txt has no step {waits[1]}")
+                elif waits[1] == closing:
+                    bad.append(f"{page.name}: {names[1]} still waits for step {closing}")
+                continue
             covers = re.findall(r'`([^`]+_tests\.blood)`((?:,? "[^"]+")+)', right)
             cases = re.findall(r"`(scripts/drive/cases/[^`]+)`", right)
             if not covers and not cases:
-                bad.append(f"{page.name}: {names[1]}: names no Blood test and no reason")
+                bad.append(f"{page.name}: {names[1]}: names no Blood test, no reason and no later step")
             for file, tests in covers:
                 there = (ROOT / file).read_text() if (ROOT / file).is_file() else ""
                 bad += [f"{page.name}: no test {t} in {file}" for t in re.findall('"[^"]+"', tests) if f"test {t}" not in there]
             bad += [f"{page.name}: no case {c}" for c in cases if not (ROOT / c).is_file()]
         for file, have in listed.items():
-            found = [f for f in (rust / "crates" / file, rust / "apps" / file) if f.is_file()]
-            tests = set(re.findall(r"#\[test\]\s*(?:#\[[^\]]*\]\s*)*fn (\w+)", found[0].read_text())) if found else set()
+            found = [f for f in (rust / part / file for part in ("crates", "apps", "bins")) if f.is_file()]
+            tests = rust_tests(found[0].read_text()) if found else set()
             bad += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
             bad += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
-    print(f"{rows} Rust tests mapped, {waived} of them not covered, with a reason")
+    print(f"{rows} Rust tests mapped, {later} of them for a later step, {waived} never covered")
     return bad
 
 

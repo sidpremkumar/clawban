@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The rules of facts.py for what may run beside what. The locks are in a temporary folder, the processes made up."""
+"""The rules of facts.py for what may run beside what, and for the test map. Processes, locks and files are made up."""
+import contextlib
+import io
 import os
 import pathlib
 import signal
@@ -8,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 import facts  # noqa: E402
@@ -43,6 +46,42 @@ class Beside(unittest.TestCase):
         self.assertIn("the Rust check", facts.KEEPS_OUT["window"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
         self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
+
+
+class Map(unittest.TestCase):
+    def problems(self, says, *closing):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder) / "blood"
+            for name, text in (
+                ("scripts/budget.txt", "# STEP PRODUCT TESTS\n6      10 10\n11+12  10 10\n"),
+                ("docs/test-map/made-up.md", f"| `a/src/a.rs` `it_works` | {says} |\n"),
+                ("../rust/crates/a/src/a.rs", "#[test]\nfn it_works() {}\n"),
+            ):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                return facts.test_map(*closing)
+
+    def test_the_tests_a_macro_makes_count_too(self):
+        text = "#[test]\n#[ignore]\nfn a() {}\nwebkit_tests! {\n    /// Why.\n    fn b() {\n        fn inner() {}\n    }\n}\nfn helper() {}\n"
+        self.assertEqual(facts.rust_tests(text), {"a", "b"})
+
+    def test_a_step_is_not_done_while_a_row_waits_for_it(self):
+        for says, closing, wants in (
+            ("later: step 6: why", (), None),
+            ("later: step 6: why", ("11",), None),
+            ("later: step 6: why", ("6",), "it_works still waits for step 6"),
+            ("later: step 12: why", ("12",), "it_works still waits for step 12"),
+            ("later: step 7: why", (), "no step 7"),
+            ("not covered: why", ("6",), None),
+            ("not covered: why", ("7",), "no step 7"),
+            ("later: step 6:", (), "no reason and no later step"),
+            ("later: why", (), "no reason and no later step"),
+        ):
+            with self.subTest(says=says, closing=closing):
+                found = self.problems(says, *closing)
+                self.assertEqual(len(found), 1 if wants else 0, found)
+                self.assertIn(wants or "", "".join(found))
 
 
 class Alone(unittest.TestCase):
