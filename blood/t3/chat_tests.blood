@@ -142,6 +142,8 @@ test "what waits can be answered here, unless only T3 can take the answer" {
         assert page_of("thread-maps", "")?.requests.len() == 1 && page_of("thread-maps", "")?.items.len() == 8
         let waiting = page_of("t", BUSY)?.waiting
         assert [w.id.clone() for w in waiting] == ["r2", "r3"] && waiting[0].text == "first"
+        let pasted = page_of("t", BUSY.replace("first", "first\\n\\n[Attached image, sent as a file path. Open it to view it: /a/image.png]"))?.waiting[0]
+        assert pasted.text == "first" && pasted.pictures == [data.ChatPicture { name: "image.png", path: "/a/image.png" }]
     }
 }
 
