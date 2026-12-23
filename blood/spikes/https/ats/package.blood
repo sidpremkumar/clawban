@@ -1,0 +1,14 @@
+/// What App Transport Security makes of plain http in a real app bundle. Run by `run.sh`; no part of the client.
+Package {
+    name: "ats"
+    version: "0.1.0"
+    entry: "ats.main"
+    ffi: Ffi {
+        symbols: ["ats_*"]
+        macos: Link {
+            c_sources: ["probe.m"]
+            c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["Foundation", "SystemConfiguration"]
+        }
+    }
+}

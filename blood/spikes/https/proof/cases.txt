@@ -10,6 +10,18 @@ ok     headers: ours arrive, and nothing about the user
 ok     a header with a line break or a NUL
          expected: failed: the address can't be requested twice
          actual:   failed: the address can't be requested twice
+ok     plain http to 127.0.0.1
+         expected: POST {}, token true
+         actual:   POST {}, token true
+ok     plain http to a name
+         expected: all 2 refused, 0 arrived
+         actual:   all 2 refused, 0 arrived
+ok     plain http to localhost
+         expected: all 1 refused, 0 arrived
+         actual:   all 1 refused, 0 arrived
+ok     plain http to what only looks like 127.0.0.1
+         expected: all 16 refused, 0 arrived
+         actual:   all 16 refused, 0 arrived
 ok     HTTP 401 with a body
          expected: 401 with {"error": "made-up failure"}
          actual:   401 with {"error": "made-up failure"}
@@ -19,7 +31,7 @@ ok     HTTP 500 with a body
 ok     20 requests at once
          expected: 20 answered together
          actual:   20 answered together
-         measured: in 75 ms
+         measured: in 35 ms
 ok     a request, an answer and a secret, shown
          expected: no token true
          actual:   no token true
@@ -30,19 +42,19 @@ ok     the service replaced by a fake: no network at all
 ok     a text/event-stream stream, read piece by piece
          expected: ended well, 5 pieces, apart true
          actual:   ended well, 5 pieces, apart true
-         measured: pieces at 1, 126, 251, 372, 497 ms
+         measured: pieces at 0, 125, 246, 372, 492 ms
 ok     a application/json stream, read piece by piece
          expected: ended well, 5 pieces, apart true
          actual:   ended well, 5 pieces, apart true
-         measured: pieces at 1, 124, 250, 375, 499 ms
+         measured: pieces at 3, 124, 248, 369, 494 ms
 ok     a short text/plain stream, which Apple holds back
          expected: ended well, 5 pieces, apart false
          actual:   ended well, 5 pieces, apart false
-         measured: pieces at 619 ms
+         measured: pieces at 626 ms
 ok     a slow reader holds the server up, then gets everything
          expected: 100000000 bytes, held up true
          actual:   100000000 bytes, held up true
-         measured: the server had sent 1 MB after a second without reading; at most 2912 KB waited here
+         measured: the server had sent 1 MB after a second without reading; at most 1024 KB waited here
 ok     over the size limit, length announced
          expected: failed: the answer is over the limit
          actual:   failed: the answer is over the limit
@@ -55,15 +67,15 @@ ok     exactly at the size limit
 ok     a timeout, server silent
          expected: failed: the server took too long to answer, on time true
          actual:   failed: the server took too long to answer, on time true
-         measured: after 405 ms
+         measured: after 404 ms
 ok     a timeout, server still sending
          expected: failed: the server took too long to answer, on time true
          actual:   failed: the server took too long to answer, on time true
-         measured: after 408 ms
+         measured: after 404 ms
 ok     cancelled before the first byte, by its task's scope
-         expected: stopped, at once true, server saw it go true
-         actual:   stopped, at once true, server saw it go true
-         measured: after 201 ms
+         expected: stopped, at once true, server got it 1 times and saw it go true
+         actual:   stopped, at once true, server got it 1 times and saw it go true
+         measured: after 1000 ms
 ok     cancelled half way through a stream, from outside
          expected: 4 pieces, then cancelled 20 times and nothing else 0 times, server saw it go true
          actual:   4 pieces, then cancelled 20 times and nothing else 0 times, server saw it go true
@@ -92,9 +104,9 @@ ok     a 302 redirect to the same host, followed without the token
 ok     a 307 redirect to another host, followed without the token
          expected: HTTP 200, 39 bytes, /redirect with token true, /json with token false
          actual:   HTTP 200, 39 bytes, /redirect with token true, /json with token false
-ok     a redirect away from https
-         expected: failed: the redirect leads somewhere that isn't allowed
-         actual:   failed: the redirect leads somewhere that isn't allowed
+ok     a redirect from https to http, on 127.0.0.1 and localhost, and from http to http
+         expected: failed: the redirect leads somewhere that isn't allowed; failed: the redirect leads somewhere that isn't allowed; failed: the redirect leads somewhere that isn't allowed; 0 arrived
+         actual:   failed: the redirect leads somewhere that isn't allowed; failed: the redirect leads somewhere that isn't allowed; failed: the redirect leads somewhere that isn't allowed; 0 arrived
 ok     more redirects than allowed (4)
          expected: failed: too many redirects, after 5 requests
          actual:   failed: too many redirects, after 5 requests
@@ -134,7 +146,7 @@ ok     WebSocket: the server closes, the server vanishes
 ok     WebSocket: cancelled while waiting, then connected again
          expected: opened, failed: cancelled; opened, back; server saw it go true
          actual:   opened, failed: cancelled; opened, back; server saw it go true
-         measured: cancelled after 102 ms
+         measured: cancelled after 101 ms
 ok     guarded: a name that changes to 127.0.0.1 after the check
          expected: 12 bytes, 1 lookups
          actual:   12 bytes, 1 lookups
@@ -159,10 +171,16 @@ ok     guarded: this machine in five spellings, and three bad addresses
 ok     guarded: the native side given a name, not a number
          expected: the address can't be requested
          actual:   the address can't be requested
+ok     guarded: plain http, to a name, 127.0.0.1 and localhost
+         expected: The address must start with https://., 0 lookups; The address must start with https://., 0 lookups; The address must start with https://., 0 lookups
+         actual:   The address must start with https://., 0 lookups; The address must start with https://., 0 lookups; The address must start with https://., 0 lookups
+ok     guarded: a line break in the address or in a redirect starts no header
+         expected: /aX-Other:%20smuggled/b -; /c%0D%0AX-Other:%20smuggled -; /dX-Other:%20smuggled -
+         actual:   /aX-Other:%20smuggled/b -; /c%0D%0AX-Other:%20smuggled -; /dX-Other:%20smuggled -
 ok     1,000 requests with random cancels
          expected: 1000 done, 0 wrong, 0 heard after a cancel, 0 left over
          actual:   1000 done, 0 wrong, 0 heard after a cancel, 0 left over
-         measured: 750 cancelled; memory 49360 KB before, 49488 KB after (+128); Apple called 1097 times after a cancel, all dropped natively
+         measured: 750 cancelled; memory 29264 KB before, 29392 KB after (+128); Apple called 1099 times after a cancel, all dropped natively
 ok     normal client, expired certificate
          expected: failed: the server's certificate isn't trusted
          actual:   failed: the server's certificate isn't trusted

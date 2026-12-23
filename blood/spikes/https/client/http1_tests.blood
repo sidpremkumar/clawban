@@ -61,3 +61,16 @@ test "answers over the limit and answers that make no sense" {
         }
     }
 }
+
+priv fn written(host: str, target: str, accept: str) -> str {
+    try { request(host, target, accept)? } catch { e => "$e" }
+}
+
+test "a request is one line and five headers, whatever the address" {
+    assert written("a.example", "/b?c=%0D%0A", "image/*") == "GET /b?c=%0D%0A HTTP/1.1\r\nHost: a.example\r\nUser-Agent: http-client\r\nAccept: image/*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    for bad in ["\r\nX-Smuggled: b", "\r", "\n", "\0", "\t", " ", "\u{7f}"] {
+        assert written("a.example$bad", "/", "image/*") == "the address can't be requested"
+        assert written("a.example", "/$bad", "image/*") == "the address can't be requested"
+        assert written("a.example", "/", "image/*$bad") == "the address can't be requested"
+    }
+}

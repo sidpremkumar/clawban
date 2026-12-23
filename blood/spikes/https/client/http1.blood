@@ -4,7 +4,12 @@ namespace https.http1
 
 pub const MAX_HEAD: u64 = 65_536
 
-pub fn request(host: str, target: str, accept: str) -> str {
+/// The text of a GET. A line break in one of the parts would start a header, or a request, of its own. `std.url` has
+/// already taken those out of an address; this doesn't count on it.
+pub fn request(host: str, target: str, accept: str) -> str fails { https.Error } {
+    for byte in std.bytes.of_str("$host$target$accept") {
+        if byte <= ' ' || byte == 127 { fail .InvalidRequest }
+    }
     "GET $target HTTP/1.1\r\nHost: $host\r\nUser-Agent: http-client\r\nAccept: $accept\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
 }
 

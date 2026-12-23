@@ -258,6 +258,42 @@ pub fn guarded_no_second_lookup() -> Case needs { https.Native, std.sys.Poll } {
     }
 }
 
+/// The ordinary client may use plain http to 127.0.0.1. This one may not, and stops before it looks anything up.
+pub fn guarded_https_only(ports: httpskit.Ports) -> Case needs { https.Native, std.sys.Poll } {
+    let told: Vec<str> = []
+    for host in ["pictures.example", "127.0.0.1:${ports.plain}", "localhost:${ports.plain}"] {
+        told.push(detoured(ports, ports.plain, [httpskit.PUBLIC], [], "http://$host/picture", picture()))
+    }
+    let refused = "The address must start with https://., 0 lookups"
+    Case {
+        name: "guarded: plain http, to a name, 127.0.0.1 and localhost",
+        expected: "$refused; $refused; $refused",
+        actual: std.text.join(told, "; "),
+    }
+}
+
+/// In the address itself and in a redirect's, raw and encoded: what the server read as the path and as `X-Other`.
+pub fn guarded_line_break(ports: httpskit.Ports) -> Case needs { https.Https, https.Native, std.sys.Poll } {
+    let follow = picture()
+    follow.max_redirects = 1
+    let public: Vec<str> = [httpskit.PUBLIC]
+    for url in [
+        "https://pictures.example/a\r\nX-Other: smuggled\r\n/b?key=line-break",
+        "https://pictures.example/c%0D%0AX-Other:%20smuggled?key=line-break",
+        "https://pictures.example/redirect?to=%2Fd%0DX-Other%3A%20smuggled%3Fkey%3Dline-break",
+    ] {
+        let _ = detoured(ports, ports.good, public, public, url, follow)
+    }
+    let told: Vec<str> = [
+        "${note.path} ${note.other ?? "-"}" for note in noted(ports, "line-break")
+    ]
+    Case {
+        name: "guarded: a line break in the address or in a redirect starts no header",
+        expected: "/aX-Other:%20smuggled/b -; /c%0D%0AX-Other:%20smuggled -; /dX-Other:%20smuggled -",
+        actual: std.text.join(told, "; "),
+    }
+}
+
 /// The real thing: looked up once, checked, connected to that number, with the system's own certificate check.
 pub fn guarded_example_com() -> Case needs { https.Names, https.Native, std.sys.Poll } {
     let limits = https.Limits { max_bytes: 100_000, timeout_ms: 10_000, max_redirects: 0, content_type: "text/html" }

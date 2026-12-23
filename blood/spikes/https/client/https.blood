@@ -19,7 +19,8 @@ impl std.Show for Secret {
 pub enum Redirects {
     /// Hand the 3xx answer back.
     Never
-    /// Follow up to this many, over https only. `Authorization` is never sent on.
+    /// Follow up to this many, over https only. `Authorization` is never sent on. Every other header is, so a request
+    /// with a token in one of those must not follow redirects.
     Follow(u32)
 }
 
@@ -30,6 +31,7 @@ pub struct Header {
 
 /// A request. Shown without header values, the body or the query: tokens travel in all three.
 pub struct Request {
+    /// `https://`, or `http://127.0.0.1` for a server on this machine.
     pub url: Secret
     pub headers: Vec<Header> = []
     /// Sent with POST; `None` is a GET.

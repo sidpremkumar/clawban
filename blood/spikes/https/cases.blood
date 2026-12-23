@@ -104,6 +104,53 @@ pub fn headers(ports: httpskit.Ports) -> Case needs { https.Https } {
     }
 }
 
+/// How the app reaches T3 Code and its own MCP server.
+pub fn plain_here(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let request = https.Request.post_json("http://127.0.0.1:${ports.plain}/echo", "{}")
+    request.header("Authorization", "Bearer $TOKEN")
+    let actual = try {
+        let echo = std.json.decode<Echo>(body(request))?
+        "${echo.method} ${echo.body}, token ${echo.headers.lookup("authorization") == .Some("Bearer $TOKEN")}"
+    } catch { std.json.Bad { .. } => "failed" }
+    Case { name: "plain http to 127.0.0.1", expected: "POST {}, token true", actual }
+}
+
+/// The server behind the port would answer, so only the client's refusal can stop these.
+priv fn plain_refused(ports: httpskit.Ports, name: str, addresses: Vec<str>) -> Case needs { https.Https } {
+    let told: Vec<str> = []
+    for address in addresses {
+        let request = https.Request.get("$address/json?key=plain-refused")
+        request.header("Authorization", "Bearer $TOKEN")
+        let said = outcome(request)
+        if said != "failed: the address can't be requested" { told.push("$address $said") }
+    }
+    Case {
+        name: name.clone(),
+        expected: "all ${addresses.len()} refused, 0 arrived",
+        actual: "${if told.is_empty() { "all ${addresses.len()} refused" } else { std.text.join(told, "; ") }}, ${noted(ports, "plain-refused").len()} arrived",
+    }
+}
+
+pub fn plain_name(ports: httpskit.Ports) -> Case needs { https.Https } {
+    plain_refused(ports, "plain http to a name", ["http://cards.example", "http://cards.example:${ports.plain}"])
+}
+
+/// The Rust app does send this when it is the Grafana address the user typed; see the README.
+pub fn plain_localhost(ports: httpskit.Ports) -> Case needs { https.Https } {
+    plain_refused(ports, "plain http to localhost", ["http://localhost:${ports.plain}"])
+}
+
+pub fn plain_lookalikes(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let port = ports.plain
+    plain_refused(ports, "plain http to what only looks like 127.0.0.1", [
+        "http://127.0.0.1.example:$port", "http://127.0.0.1.:$port", "http://127.0.0.1%2Eexample:$port",
+        "http://127.0.0.1%00.example:$port", "http://127.0.0.1@cards.example:$port", "http://user@127.0.0.1:$port",
+        "http://user:word@127.0.0.1:$port", "http://@127.0.0.1:$port", "http://127.0.0.1:80@cards.example:$port",
+        "http://127.0.0.10:$port", "http://127.1:$port", "http://2130706433:$port", "http://0x7f.0.0.1:$port",
+        "http://0.0.0.0:$port", "http://[::1]:$port", "http://[::ffff:127.0.0.1]:$port",
+    ])
+}
+
 pub fn bad_header() -> Case needs { https.Https } {
     let request = https.Request.get("https://localhost/")
     request.header("X-Other", "a\r\nX-Smuggled: b")
@@ -181,18 +228,19 @@ pub fn timeout(ports: httpskit.Ports, trickle: bool) -> Case needs { https.Https
     }
 }
 
-/// Blood's own way to cancel: the scope ends, and the request with it.
+/// Blood's own way to cancel: the scope ends, and the request with it. After a second, because on a busy Mac a request
+/// needs a while to reach the server, and one cancelled before that leaves the server nothing to see.
 pub fn cancel_before_first_byte(ports: httpskit.Ports) -> Case needs { https.Https, std.tasks.Tasks } {
     let request = https.Request.get(at(ports.good, "/silent?key=cancel-early"))
     let start = std.perf.now_ns()
     let told = try {
-        with_timeout(std.time.millis(200)) { outcome(request) }
+        with_timeout(std.time.millis(1_000)) { outcome(request) }
     } catch { std.tasks.Timeout {} => "stopped" }
     let ms = ms_since(start)
     Case {
         name: "cancelled before the first byte, by its task's scope",
-        expected: "stopped, at once true, server saw it go true",
-        actual: "$told, at once ${ms < 1000}, server saw it go ${noted_soon(ports, "cancel-early:gone")}",
+        expected: "stopped, at once true, server got it 1 times and saw it go true",
+        actual: "$told, at once ${ms < 1_800}, server got it ${noted(ports, "cancel-early").len()} times and saw it go ${noted_soon(ports, "cancel-early:gone")}",
         detail: "after $ms ms",
     }
 }
@@ -300,13 +348,20 @@ pub fn redirect_followed(ports: httpskit.Ports, code: u64, elsewhere: bool) -> C
     }
 }
 
+/// The https server and the plain one each send the client on to plain http.
 pub fn redirect_bad(ports: httpskit.Ports) -> Case needs { https.Https } {
-    let request = https.Request.get(at(ports.good, "/redirect?to=http%3A%2F%2F127.0.0.1%3A${ports.plain}%2Fjson"))
-    request.redirects = .Follow(3)
+    let plain = "http://127.0.0.1:${ports.plain}"
+    let told: Vec<str> = []
+    for (from, host) in [(at(ports.good, ""), "127.0.0.1"), (at(ports.good, ""), "localhost"), (plain, "127.0.0.1")] {
+        let request = https.Request.get("$from/redirect?to=http%3A%2F%2F$host%3A${ports.plain}%2Fjson%3Fkey%3Dto-plain")
+        request.redirects = .Follow(3)
+        told.push(outcome(request))
+    }
+    let refused = "failed: the redirect leads somewhere that isn't allowed"
     Case {
-        name: "a redirect away from https",
-        expected: "failed: the redirect leads somewhere that isn't allowed",
-        actual: outcome(request),
+        name: "a redirect from https to http, on 127.0.0.1 and localhost, and from http to http",
+        expected: "$refused; $refused; $refused; 0 arrived",
+        actual: "${std.text.join(told, "; ")}; ${noted(ports, "to-plain").len()} arrived",
     }
 }
 

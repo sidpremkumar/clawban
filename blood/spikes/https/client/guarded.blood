@@ -198,7 +198,7 @@ priv fn converse(mut h: Handle, url: std.url.Url, limits: Limits) -> Response ne
     let _ = h.next()?
     let target = url.path.clone()
     if url.query is .Some(query) { target.push("?$query") }
-    h.send(SEND_RAW, std.bytes.of_str(http1.request(url.host, target, "${limits.content_type}*")))?
+    h.send(SEND_RAW, std.bytes.of_str(http1.request(url.host, target, "${limits.content_type}*")?))?
     let parser = http1.Parser.new(limits.max_bytes)
     loop {
         let taken = h.next()?

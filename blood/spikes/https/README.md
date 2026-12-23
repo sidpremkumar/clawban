@@ -8,6 +8,8 @@ cancelling and errors included. It takes one Objective-C file behind a C interfa
 | HTTPS requests, streaming, limits, cancelling, errors | **Yes**, through URLSession |
 | T3 Code's WebSocket | **Yes** for the transport, through `URLSessionWebSocketTask`. T3's own messages weren't part of this trial |
 | Downloads that can't reach this machine or its network | **Yes, but not through URLSession**, which would lose the protection. It is kept with Network.framework |
+| Plain HTTP to T3 Code and the MCP server on this machine | **Yes**, to exactly `127.0.0.1` |
+| A Grafana whose address the user typed with `http://` | **Not yet.** Blood can, but it takes a decision first (see Plain HTTP) |
 | Tokens kept out of logs and errors | **Yes**, though Blood doesn't seal a secret as Rust does (see Gaps) |
 
 ## Run it
@@ -17,10 +19,11 @@ export PATH="$HOME/.blood/bin:$PATH"
 cd blood/spikes/https
 blood check && blood lint && blood test && blood test --asan && blood test --ubsan && blood test --tsan && blood build
 blood build -o https-cases && ./https-cases    # every case, one entry each; about 15 seconds
+ats/run.sh                                     # what App Transport Security allows in an app bundle; about 5 seconds
 ```
 
 Needs the Xcode Command Line Tools, which Blood needs too: the test server is `/usr/bin/python3` and
-`/usr/bin/openssl`. The tests stay on this machine. Only the program goes outside, to `https://example.com/`.
+`/usr/bin/openssl`. The tests and `ats/run.sh` stay on this machine. Only the program goes outside, to `https://example.com/`.
 
 ## How it is built
 
@@ -45,6 +48,9 @@ Needs the Xcode Command Line Tools, which Blood needs too: the test server is `/
 | 5 | GET JSON, POST JSON | works | requests |
 | 5 | headers | ours arrive; name, macOS version and languages, which URLSession adds by itself, don't | requests |
 | 5 | a header with a line break or a NUL | refused | requests |
+| 5 | plain http to 127.0.0.1 | works, token included | requests |
+| 5 | plain http to a name, to `localhost` | refused, nothing arrives | requests |
+| 5 | plain http to 16 look-alikes (`127.0.0.1.example`, `127.0.0.1@...`, `127.1`, `[::1]`, ...) | refused, nothing arrives | requests |
 | 5 | HTTP 401 and 500 with a body | the body arrives | requests |
 | 5 | 20 requests at once | all 20 at the server together | requests |
 | 5 | a stream, piece by piece | 5 pieces, 125 ms apart | streams |
@@ -52,13 +58,14 @@ Needs the Xcode Command Line Tools, which Blood needs too: the test server is `/
 | 5 | a slow reader, 100 MB | the server is held up after 1 to 3 MB, then all of it arrives | streams |
 | 5 | over the size limit, announced or not; exactly at it | refused, refused, allowed | streams |
 | 5 | a timeout, server silent or still sending | within 10 ms of the limit | streams |
-| 5 | cancelled before the first byte | at once; the server saw it go | cancelling |
+| 5 | cancelled before the first byte | at once; the server had the request and saw it go | cancelling |
 | 5 | cancelled half way through a stream | nothing but "cancelled" afterwards | cancelling |
 | 5 | the server hangs up: no answer, on a POST, half way | an error each time; the POST is sent once | servers that fail |
 | 5 | no such name; nobody listens | two different errors | servers that fail |
 | 5 | a redirect, handed back | works | redirects |
 | 5 | a redirect followed, same host or another | arrives without `Authorization` | redirects |
-| 5 | a redirect away from https; too many | refused | redirects |
+| 5 | a redirect from https to http, to 127.0.0.1 and `localhost`; from http to http | refused, nothing arrives | redirects |
+| 5 | too many redirects | refused | redirects |
 | 6 | expired, wrong name, untrusted, by the test client | refused, each for its own reason | certificates |
 | 6 | the same three, by the normal client | refused | the normal client |
 | 6 | `https://example.com/` by the normal client | HTTP 200 | program only |
@@ -69,6 +76,8 @@ Needs the Xcode Command Line Tools, which Blood needs too: the test server is `/
 | 8 | a name that changes to 127.0.0.1 after the check | looked up once, never followed | guarded downloads |
 | 8 | a private address among public ones | refused, six kinds | guarded downloads |
 | 8 | connected to a number: is the name still checked? | yes; wrong name, expired and untrusted refused | guarded downloads |
+| 8 | plain http, to a name, 127.0.0.1 and `localhost` | refused before any lookup | guarded downloads |
+| 8 | a line break in the address or a redirect's | no header of its own; also in `http1_tests.blood` | guarded downloads |
 | 8 | redirects, limits, wrong type, this machine in five spellings | as `guarded.rs` does | guarded downloads |
 | 8 | `https://example.com/`, really looked up | a page | program only |
 | 9 | 1,000 requests, 750 cancelled at random | none left over; memory grew by 128 to 384 KB in five runs; nothing after a cancel | a thousand requests |
@@ -77,7 +86,7 @@ Needs the Xcode Command Line Tools, which Blood needs too: the test server is `/
 be answered differently a moment later, so with URLSession the protection in `guarded.rs` **would be lost**. It is kept
 here: one lookup, every address checked against the same table, then a Network.framework connection to that number with
 the original name for TLS. The native side refuses anything that isn't a number. The price is our own HTTP/1.1 reader,
-`client/http1.blood`, 177 lines for one GET per connection.
+`client/http1.blood`, 182 lines for one GET per connection.
 
 **Step 9.** Apple does call after a cancel, about once per cancelled request. The native side drops those calls, and
 Blood never sees one. `leaks --atExit -- ./https-cases` found 0 leaks.
@@ -88,6 +97,51 @@ each reported, then taken out. `--tsan` never showed the false report of issue 4
 
 **Tokens.** The made-up token is in none of the program's output, nor in the 192,820 lines macOS logged for it at debug
 level. `dbg` and a failed `assert` print `[redacted]`.
+
+## Plain HTTP
+
+The Rust app sends plain HTTP, with a token, in three places: to T3 Code (`t3/server.rs`) and from the MCP bridge
+(`clawban-mcp-bridge/src/app.rs`), both always to `127.0.0.1`, and to **Grafana**, wherever the user's address leads.
+The first two work here. No name is allowed, `localhost` included, because a name is looked up. Guarded downloads stay
+https only, as in Rust.
+
+**Grafana today.** `normalized_url` in `grafana/client.rs` accepts `http://` and `https://` with any host,
+`http://localhost:3000` included, and adds `https://` when the user typed neither. The service-account token goes along
+as `Authorization` either way. Redirects aren't followed. `ureq` isn't Apple's networking, so App Transport Security
+(ATS) doesn't apply, and today's bundle has no exception for it.
+
+**What Blood must do to match it:**
+
+1. Let one request carry the permission for plain HTTP, set only by the Grafana client and only for the address the user
+   typed. `http_start` checks it. The rule for everything else stays as it is here.
+2. For Grafana behind a full name, such as `http://grafana.example.com`, put an ATS exception in the bundle.
+3. Decide about `http://user:password@host`: Rust accepts such an address, this client refuses it.
+
+**ATS, measured** by `ats/run.sh` (macOS 26.5, output in `proof/ats.txt`) with a program built by Blood, in a signed
+throwaway bundle with an id of its own:
+
+| Plain http to | No exception | `NSAllowsLocalNetworking` | `NSExceptionDomains` with the name | `NSAllowsArbitraryLoads` |
+|---|---|---|---|---|
+| `127.0.0.1`, `localhost` | yes | yes | yes | yes |
+| this Mac's number on its network, its `.local` name | yes | yes | yes | yes |
+| a full name | **refused** | **refused** | yes | yes |
+
+- T3 Code, the MCP bridge and a Grafana reached by a private number, `localhost` or a `.local` name need **no** exception.
+- For a full name, `NSExceptionDomains` is the narrowest that works, but it lists names when the app is built, and
+  Clawban can't know the user's. So matching Rust in full takes **`NSAllowsArbitraryLoads`**. It lifts ATS for the whole
+  app's URLSession, which leaves the check in `http_start` as the only guard against plain HTTP.
+- Don't add `NSAllowsLocalNetworking` beside it: that switched `NSAllowsArbitraryLoads` off again.
+- This Mac's own number stood in for others on its network. Not tried: another machine, public numbers, names of one word
+  (`http://grafana`), other macOS versions, a notarized app.
+
+The bundle run in the first version of this trial showed that https, `wss` and plain `ws` to `127.0.0.1` work under ATS. It
+made no plain request to a name, so it didn't show that ATS was refusing anything, nor what Grafana would need. All 64
+cases have now passed in a signed bundle without an exception.
+
+**For the build plan, not decided here.** Over plain HTTP beyond this machine, anyone on the way can read the Grafana
+token and use it, and can change the answers. Refusing it would break a setup that works in the Rust app today. The
+choices are to match Rust, to match it with a warning in Settings, to allow only this machine and its own network (no ATS
+exception needed), or to require https.
 
 ## Gaps
 
@@ -102,7 +156,13 @@ level. `dbg` and a failed `assert` print `[redacted]`.
 4. **The normal client can't tell a wrong name from an untrusted issuer**; Apple gives both the same code. Both are
    refused. *Way around:* ask the certificate check for its reason, some 15 more lines of Objective-C.
 5. Two headers of the same name arrive joined with a comma, so several `Set-Cookie` can't be told apart.
-6. A lookup that is cancelled finishes by itself in the background, as `getaddrinfo` can't be stopped.
+6. **A followed redirect drops only `Authorization`.** Any other header goes along, to another host too. In the build, a
+   header that carries a token must be dropped as well, or requests with one must not follow redirects. Nothing in the
+   Rust app follows redirects through this client today.
+7. **The HTTP reader for guarded downloads is our own code**, so we have to keep testing it with bad input, as
+   `http1_tests.blood` starts to. `std.url` takes raw line breaks out of an address rather than refusing it; our request
+   text refuses them by itself too.
+8. A lookup that is cancelled finishes by itself in the background, as `getaddrinfo` can't be stopped.
 
 ## Not tried
 
@@ -110,18 +170,20 @@ level. `dbg` and a failed `assert` print `[redacted]`.
 - A certificate macOS trusts but that has expired or has the wrong name, by the normal client. That needs a changed keychain.
 - Sleep and wake, changing networks, HTTP/3, IPv6 connections, Intel Macs, iPhone.
 - C calling into Blood. Nothing here needed it.
-- A signed app. The program did pass every case from inside an unsigned app bundle, where Apple's transport rules apply.
+- A notarized app with Clawban's own entitlements. The bundles here were signed ad hoc.
 
 ## Size and time
 
 | | Lines |
 |---|---|
-| Client in Blood (`client/*.blood`, without tests) | 892 |
-| Client in Objective-C (`https.m`, `https.h`) | 878 |
+| Client in Blood (`client/*.blood`, without tests) | 899 |
+| Client in Objective-C (`https.m`, `https.h`) | 883 |
 | Test kit (227 Blood, 13 Objective-C, 374 Python) | 614 |
-| Cases, their program, tests and manifests | 1,156 |
+| Cases, their program, tests and manifests | 1,262 |
+| The transport security test (`ats/`) | 140 |
 
-About half an hour of an AI agent's time, from reading the brief to the pull request, waits for another build included.
+About half an hour of an AI agent's time to the pull request, waits for another build included; the review's plain HTTP
+part came on top.
 
 ## Drafts for the Blood repository (not filed)
 

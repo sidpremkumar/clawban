@@ -309,6 +309,7 @@ static uint32_t codeOf(NSError *error) {
         return [self fail:CW_E_TOO_MANY_REDIRECTS];
     }
     NSURL *url = request.URL;
+    // Never on to plain `http`, not to this machine either: another server has no business sending us there.
     if (![url.scheme.lowercaseString isEqualToString:@"https"] || url.user || url.password || !hostAllowed(url.host)) {
         completionHandler(nil);
         return [self fail:CW_E_REDIRECT_REFUSED];
@@ -667,13 +668,20 @@ static uint64_t refuse(uint32_t why, int32_t *fd) {
     return keep(exchange, fd);
 }
 
+/// `secure` to any host. `plain` only to `127.0.0.1`, which is how T3 Code and the app's own MCP server are reached. No
+/// name will do for that, not even `localhost`: a name is looked up, and the answer can be another machine.
+static BOOL mayRequest(NSURL *address, NSString *secure, NSString *plain) {
+    if (!address.host.length || address.user || address.password) return NO;
+    return [address.scheme isEqualToString:secure] ||
+           ([address.scheme isEqualToString:plain] && [address.host isEqualToString:@"127.0.0.1"]);
+}
+
 uint64_t CW(http_start)(const uint8_t *url, size_t url_len, const uint8_t *headers, size_t headers_len,
                         const uint8_t *body, size_t body_len, uint32_t has_body, uint64_t timeout_ms,
                         uint64_t max_bytes, uint32_t follow, int32_t *fd) {
     @autoreleasepool {
         NSURL *address = [NSURL URLWithString:text(url, url_len) ?: @""];
-        if (![address.scheme isEqualToString:@"https"] || !address.host.length || address.user || address.password)
-            return refuse(CW_E_INVALID, fd);
+        if (!mayRequest(address, @"https", @"http")) return refuse(CW_E_INVALID, fd);
         if (!hostAllowed(address.host)) return refuse(CW_E_NOT_ALLOWED_HERE, fd);
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:address];
         request.timeoutInterval = NEVER;
@@ -694,10 +702,7 @@ uint64_t CW(ws_start)(const uint8_t *url, size_t url_len, const uint8_t *headers
                       uint64_t timeout_ms, uint64_t max_bytes, int32_t *fd) {
     @autoreleasepool {
         NSURL *address = [NSURL URLWithString:text(url, url_len) ?: @""];
-        // Plain `ws` only to this machine, which is how T3 Code is reached.
-        BOOL plain = [address.scheme isEqualToString:@"ws"] && [address.host isEqualToString:@"127.0.0.1"];
-        if ((!plain && ![address.scheme isEqualToString:@"wss"]) || !address.host.length || address.user || address.password)
-            return refuse(CW_E_INVALID, fd);
+        if (!mayRequest(address, @"wss", @"ws")) return refuse(CW_E_INVALID, fd);
         if (!hostAllowed(address.host)) return refuse(CW_E_NOT_ALLOWED_HERE, fd);
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:address];
         request.timeoutInterval = NEVER;

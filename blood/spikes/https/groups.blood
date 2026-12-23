@@ -4,6 +4,7 @@ namespace https_trial
 pub fn request_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, std.tasks.Tasks } {
     [
         get_json(ports), post_json(ports), headers(ports), bad_header(),
+        plain_here(ports), plain_name(ports), plain_localhost(ports), plain_lookalikes(ports),
         http_error(ports, 401), http_error(ports, 500), twenty_at_once(ports), secrets_hidden(), canned(),
     ]
 }
@@ -50,10 +51,11 @@ pub fn socket_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, htt
     ]
 }
 
-pub fn guarded_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Names, https.Native, std.sys.Poll } {
+pub fn guarded_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, https.Names, https.Native, std.sys.Poll } {
     [
         guarded_rebinding(ports), guarded_private(ports), guarded_second_address(ports), guarded_name_checked(ports),
         guarded_redirects(ports), guarded_answers(ports), guarded_this_machine(), guarded_no_second_lookup(),
+        guarded_https_only(ports), guarded_line_break(ports),
     ]
 }
 
