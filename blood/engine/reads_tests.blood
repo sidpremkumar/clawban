@@ -9,6 +9,15 @@ layer Far(asked: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
     fn read(what: data.Read, wants: Needed) { Shared.with_mutex(asked) { mut all => all.push("${std.json.encode<data.Read>(what)} ${std.text.join(wants.from, ",")} ${std.text.join(wants.named, ",")}") } }
 }
+/// For who starts the workers, which look for skills in files.
+layer NoFiles: outside.Others {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {}
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } {}
+    fn make_folder(folder: str, under: str) fails { outside.Failed } {}
+}
 bundle Lists = { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes }
 
 fn pull_at(number: u64, repo: str = "acme/garden", state: data.PrState = .Open) -> data.Pull {
@@ -53,7 +62,7 @@ test "whoever wants a page from outside waits for it, nobody else does, and who 
         b.server.has_read(mut b.hub, what, Needed {}, .Ok(page.clone()))
         assert std.json.decode<Says>(b.line(listener, first)?)?.reply == .Page(page.clone())
         // The second one's is read after it asked.
-        assert Shared.with_mutex(asked) { mut all => all.clone() } == Vec.filled(2, "{\"Pull\":\"$SEVEN\"}  ")
+        assert Shared.with_mutex(asked) { mut all => all.clone() } == Vec.filled(2, "${std.json.encode<data.Read>(what)}  ")
         b.server.has_read(mut b.hub, what, Needed {}, .Err(data.Refused { why: "Gone." }))
         assert is_refused(std.json.decode<Says>(b.line(listener, again)?)?.reply, "Gone.") && b.server.reading.is_empty()
         // One that hung up has nothing read for it again, and an answer that nobody waits for does nothing.

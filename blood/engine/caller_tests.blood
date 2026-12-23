@@ -55,63 +55,57 @@ fn wait_for(file: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoErr
 
 test "the app's own program is let in by its code, and may speak for the user" {
     provide { std.sys.Host, Codes, Titles, Quiet, NoBearers } { provide { Callers(Own.at("/usr/bin/nc", "/bin/cat")) } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = guarded(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = guarded(at.dir.path(), at.listener)?
         let talk: str = "heard() { until [ $(wc -l < heard) -ge $1 ]; do sleep .02; done; }
             (heard 1; cat hello; heard 2; cat claim; heard 3; touch done; sleep 60) | /usr/bin/nc -U engine.sock > heard"
-        let app: std.sys.IoChild = started(dir.path(), "/bin/sh", ["-c", talk])?
+        let app: std.sys.IoChild = started(at.dir.path(), "/bin/sh", ["-c", talk])?
         defer std.sys.IoChild.abort(move app)
-        b.go_on(listener, dir.join("done")?)?
-        assert titles(b.server.owner)[0] == "Taken" && std.sys.Fs.read_text(dir.join("heard")?)?.contains("\"Did\"")
+        b.go_on(at.listener, at.dir.join("done")?)?
+        assert titles(b.server.owner)[0] == "Taken" && std.sys.Fs.read_text(at.dir.join("heard")?)?.contains("\"Did\"")
     } }
 }
 
 test "a program that claims to be the user is told no" {
     provide { std.sys.Host, Codes, Titles, Quiet, NoBearers } { provide { Callers(Own.at("/bin/sleep", "/bin/cat")) } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = guarded(dir.path(), listener)?
-        let liar: std.sys.IoChild = started(dir.path(), "/usr/bin/perl", ["-e", PERL, "claims", ""])?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = guarded(at.dir.path(), at.listener)?
+        let liar: std.sys.IoChild = started(at.dir.path(), "/usr/bin/perl", ["-e", PERL, "claims", ""])?
         defer std.sys.IoChild.abort(move liar)
-        b.go_on(listener, dir.join("done")?)?
+        b.go_on(at.listener, at.dir.join("done")?)?
         assert titles(b.server.owner) == ["Water", "Weed"]
-        assert std.sys.Fs.read_text(dir.join("heard")?)?.contains("doesn't take that from this program")
+        assert std.sys.Fs.read_text(at.dir.join("heard")?)?.contains("doesn't take that from this program")
     } }
 }
 
 test "one that becomes the app's program, or leaves it the connection, gets nothing for what it said" {
     provide { std.sys.Host, Codes, Titles, Quiet, NoBearers } { provide { Callers(Own.at("/bin/sleep", "/bin/cat")) } {
         for how in ["becomes", "shares"] {
-            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-            defer std.r#test.TempDir.close_quiet(move dir)
-            let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-            defer std.sys.Net.close_quiet(move listener)
-            let b: Bench = guarded(dir.path(), listener)?
+            let at: Place = place()?
+            defer Place.close(move at)
+            let b: Bench = guarded(at.dir.path(), at.listener)?
             // First only a look: to macOS it is the app's program by now, so its name alone would let it in.
-            let first: std.sys.IoChild = started(dir.path(), "/usr/bin/perl", ["-e", PERL, how.clone(), "1"])?
+            let first: std.sys.IoChild = started(at.dir.path(), "/usr/bin/perl", ["-e", PERL, how.clone(), "1"])?
             defer std.sys.IoChild.abort(move first)
-            wait_for(dir.join("ready1")?)?
-            let fd: std.os.Fd = std.sys.Unix.accept(listener)?
+            wait_for(at.dir.join("ready1")?)?
+            let fd: std.os.Fd = std.sys.Unix.accept(at.listener)?
             let seen: Option<Peer> = Who.is_there(fd.borrow())
             std.sys.Net.close_quiet(move fd)
             assert seen is .Some(peer) && peer.program == .Some(.App)
-            let second: std.sys.IoChild = started(dir.path(), "/usr/bin/perl", ["-e", PERL, how.clone(), "2"])?
+            let second: std.sys.IoChild = started(at.dir.path(), "/usr/bin/perl", ["-e", PERL, how.clone(), "2"])?
             defer std.sys.IoChild.abort(move second)
-            wait_for(dir.join("ready2")?)?
+            wait_for(at.dir.join("ready2")?)?
             // What one that became the app's said is there already, so it is hung up on in the turn that takes its call.
-            b.server.turn(mut b.hub, listener, std.sys.Clock.now() + HANGS_NS)?
+            b.server.turn(mut b.hub, at.listener, std.sys.Clock.now() + HANGS_NS)?
             assert b.hub.last_id == 1 && b.server.guests.is_empty() == (how == "becomes")
             if how == "shares" {
-                std.sys.write_text(dir.join("go")?, "")?
-                b.go_on(listener, dir.join("done2")?)?
+                std.sys.write_text(at.dir.join("go")?, "")?
+                b.go_on(at.listener, at.dir.join("done2")?)?
             }
             assert titles(b.server.owner) == ["Water", "Weed"] && b.server.owner.last() == 0
-            if how == "shares" { assert std.sys.Fs.read_text(dir.join("heard2")?)?.contains("Another program uses this connection now.") }
+            if how == "shares" { assert std.sys.Fs.read_text(at.dir.join("heard2")?)?.contains("Another program uses this connection now.") }
         }
     } }
 }

@@ -125,8 +125,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/desk_tests.rs` `a_runtime_that_does_not_answer_is_named_over_the_board` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `the_pull_requests_say_why_github_is_silent` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `the_pull_request_screens_read_github_with_the_monitors_client` | later: step 6: agents, GitHub and triage |
-| `mac/src/screens/board/desk_tests.rs` `a_pasted_pull_request_names_its_card_once_github_answers` | later: step 6: agents, GitHub and triage |
-| `mac/src/screens/board/desk_tests.rs` `a_pull_request_pasted_in_the_menu_bar_names_its_card_too` | later: step 6: agents, GitHub and triage |
+| `mac/src/screens/board/desk_tests.rs` `a_pasted_pull_request_names_its_card_once_github_answers` | later: step 8: the window calls `names_after` and `named` after a card is added on the board. What both use is in `screens/board/page_tests.blood` "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" |
+| `mac/src/screens/board/desk_tests.rs` `a_pull_request_pasted_in_the_menu_bar_names_its_card_too` | later: step 8: the window calls `names_after` and `named` after the quick add too. What both use is in `screens/board/page_tests.blood` "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" |
 | `mac/src/screens/board/desk_tests.rs` `a_rex_that_is_not_running_can_be_started_from_the_banner` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/pull_tests.rs` `the_boards_pull_requests_are_these_in_this_order` | `board/lists_tests.blood` "pull requests are by card, the most urgent first, and one of two cards is there for each" |
 | `mac/src/screens/board/pull_tests.rs` `a_redraw_lists_no_pull_requests_again` | not covered: drawing lists nothing: the rows are made in `List.show` and when a tab is picked |
@@ -137,8 +137,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/goldens.rs` `a_column_held_past_the_next` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `an_empty_column` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_board_still_loading` | later: step 8: the states of a board that is being read |
-| `mac/src/screens/board/goldens.rs` `a_board_linear_isnt_connected_for` | later: step 8: the banner over the board |
-| `mac/src/screens/board/goldens.rs` `a_board_that_failed_to_sync` | later: step 8: the banner over the board |
+| `mac/src/screens/board/goldens.rs` `a_board_linear_isnt_connected_for` | `mac/banners_tests.blood` "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" |
+| `mac/src/screens/board/goldens.rs` `a_board_that_failed_to_sync` | `mac/banners_tests.blood` "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" |
 | `mac/src/screens/board/goldens.rs` `a_card_whose_thread_is_missing` | not covered: it is the failed state of an agent, which `scripts/drive/cases/board/drag.txt` shows |
 | `mac/src/screens/board/goldens.rs` `an_agent_being_started` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_columns_color` | not covered: the colours are entries of the column's menu, `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
@@ -163,18 +163,18 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/menu_tests.rs` `a_cards_menu_opens_on_its_row_behind_a_count` | `board/lists_tests.blood` "a row says its card and its agent, its buttons do what they say, and an empty list says why" |
 | `mac/src/screens/board/menu_tests.rs` `a_pull_requests_menu_opens_on_its_row` | later: step 8: the menus of the window, the sidebar and the popovers |
 | `mac/src/screens/board/menu_tests.rs` `every_menu_offers_to_sync_only_where_linear_is_connected` | later: step 8: the menus of the window, the sidebar and the popovers |
-| `mac/src/screens/board/next.rs` `failed_cards_come_before_questions` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/next.rs` `a_quiet_board_has_only_its_count` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/next.rs` `an_agent_being_started_counts_as_working_once` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/next.rs` `a_picked_mission_says_how_far_it_is` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/next.rs` `linear_says_its_project_then_when_it_synced_then_what_failed` | later: step 8: the bar over the board, with its counts and popovers |
+| `mac/src/screens/board/next.rs` `failed_cards_come_before_questions` | `screens/board/page_tests.blood` "failed cards come before questions, and those before what is the user's turn" |
+| `mac/src/screens/board/next.rs` `a_quiet_board_has_only_its_count` | `screens/board/page_tests.blood` "a quiet board has only its count" |
+| `mac/src/screens/board/next.rs` `an_agent_being_started_counts_as_working_once` | `screens/board/page_tests.blood` "an agent being started counts as working once" |
+| `mac/src/screens/board/next.rs` `a_picked_mission_says_how_far_it_is` | `screens/board/page_tests.blood` "a picked mission shows its cards alone and says how far it is" |
+| `mac/src/screens/board/next.rs` `linear_says_its_project_then_when_it_synced_then_what_failed` | `screens/board/page_tests.blood` "Linear says its project, then when it synced, then what failed" |
 | `mac/src/screens/board/tests.rs` `a_card_dragged_across_columns_lands_in_the_gap_and_stays_there_after_a_restart` | later: step 6: that it is stored. Where it lands is in `board/board_tests.blood` "the others make room, and the card lands exactly where the gap was" |
 | `mac/src/screens/board/tests.rs` `escape_puts_a_held_card_back` | `board/board_tests.blood` "Escape, a drop outside the board and a lost pointer put the card back"; played in `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/tests.rs` `a_card_moves_with_the_keyboard_alone` | `board/board_tests.blood` "a card moves with the keyboard alone, and says where it is" |
 | `mac/src/screens/board/tests.rs` `a_header_dragged_past_the_next_column_changes_their_order` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands"; played in `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/tests.rs` `a_click_opens_a_card_and_a_click_beside_the_columns_closes_it` | later: step 8: the click beside the columns, with the card's screen. The other is in `board/board_tests.blood` "a click opens a card and moves nothing, and a pointer that barely moves is a click" |
 | `mac/src/screens/board/tests.rs` `a_new_card_is_typed_into_the_to_do_column` | later: step 8: the New Card command. Typing one is in `board/board_tests.blood` "new cards are typed one after another" |
-| `mac/src/screens/board/tests.rs` `a_pasted_pull_request_names_the_card_after_itself` | later: step 8: the search, the new-card sheet, the counts and the demo |
+| `mac/src/screens/board/tests.rs` `a_pasted_pull_request_names_the_card_after_itself` | `screens/board/page_tests.blood` "a new card takes what was typed, and a pasted pull request names it" |
 | `mac/src/screens/board/tests.rs` `the_search_narrows_the_board_and_showing_a_card_clears_it` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it", and `board/bars_tests.blood` "the filter finds cards by title, issue and label, and Escape clears it" |
 | `mac/src/screens/board/tests.rs` `every_entry_of_a_cards_menu_does_something` | later: step 8: the entries for other boards, hands-off, moving by itself and settling. Those there are, are in `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
 | `mac/src/screens/board/tests.rs` `a_cards_menu_changes_the_card_through_the_engine` | later: step 6: the engine. What the board asks for is in `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
@@ -199,12 +199,12 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tool_tests.rs` `the_tools_fit_the_smallest_window` | `board/bars_tests.blood` "the tools fit the smallest window, in their order, and a menu opens under its button" |
 | `mac/src/screens/board/tool_tests.rs` `what_a_columns_plus_makes_goes_into_that_column` | later: step 8: what is picked from the plus's menu |
 | `mac/src/screens/board/tool_tests.rs` `a_synced_board_is_synced_by_hand_and_a_dry_run_sends_nothing` | later: step 8: the board's tools in the title bar |
-| `mac/src/screens/board/tool_tests.rs` `the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says` | later: step 8: the board's tools in the title bar |
+| `mac/src/screens/board/tool_tests.rs` `the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says` | `screens/board/page_tests.blood` "the captain needs the user while its request waits, whatever its run says" |
 | `mac/src/screens/board/tool_tests.rs` `a_linked_canvas_opens_in_the_browser_from_the_bar` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `a_popover_is_closed_with_its_board_and_with_what_it_is_about` | later: step 8: the board's tools in the title bar |
-| `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
-| `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
-| `mac/src/screens/board/words.rs` `how_long_ago_in_words` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
+| `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
+| `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
+| `mac/src/screens/board/words.rs` `how_long_ago_in_words` | `screens/board/page_tests.blood` "how long ago, in words" |
 | `mac/src/screens/board/link/tests.rs` `a_canvas_is_linked_with_return_and_unlinked_again` | `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |
 | `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_looks_like_its_pictures` | later: step 8: `screens.canvases`: its pictures |
 | `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_is_used_from_the_keyboard` | `screens/canvases/canvases_tests.blood` "without a canvas it says who draws one, and every control is reached with Tab", `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |

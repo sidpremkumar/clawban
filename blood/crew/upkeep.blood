@@ -1,6 +1,6 @@
 /// Looks after the coordinators that are at work: the title of a captain's thread, what they know of their instructions, their
 /// sessions, which have to be started anew for new tools or to get back lost ones, and how full they are. Lets the mates of
-/// finished missions go. Those in Rex are only measured and let go.
+/// finished missions go. Those in Rex are only looked at, measured and let go.
 ///
 /// One loop with one wait. While T3 has no news of a thread, nobody asks about it, but for whether those of the board that the user
 /// sees are still there. Nobody is started or replaced here.
@@ -175,6 +175,9 @@ fn Upkeep.hear_news(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { o
 /// Looks at the threads of the board that is shown, those that still have to hear something, and captains whose title may be new.
 fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>, now: base.Moment) needs { outside.Agents, Keeps } {
     u.desks.for_each_mut { _, mut desk => desk.at_work = .None }
+    // Rex is asked by itself, so that neither app hides how those in the other one are.
+    let in_rex: Vec<Worker> = [one.clone() for one in all if !one.in_t3() && shown == .Some(one.board)]
+    if !in_rex.is_empty() { u.take_in(in_rex, outside.Agents.look([one.who.thread_id.clone() for one in in_rex]) ?? []) }
     let there: Vec<Worker> = [one.clone() for one in all if one.in_t3()]
     let asked: Vec<Worker> = []
     for one in there {
@@ -187,11 +190,24 @@ fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Bo
         asked = there.clone()
         u.judged(there, there, now) ?? []
     }
+    u.take_in(asked, sights)
     for i in 0..std.num.min<u64>(asked.len(), sights.len()) {
-        let one: Worker = asked[i].clone()
-        let _ = u.desks.modify(one.key(), { mut desk =>
+        if asked[i].seat == .Captain && sights[i] is .Seen(agent) && agent.thread_title is .Some(title) { u.mark(asked[i], title, now) }
+    }
+}
+
+/// Only one in T3 counts as at work or not: nobody in Rex is told anything here.
+fn Upkeep.take_in(mut u: Upkeep, asked: Vec<Worker>, sights: Vec<outside.Sight>) {
+    for i in 0..std.num.min<u64>(asked.len(), sights.len()) {
+        let in_t3: bool = asked[i].in_t3()
+        let _ = u.desks.modify(asked[i].key(), { mut desk =>
             match sights[i] {
-                .Seen(agent) => { desk.missed = 0; desk.at_work = .Some(agent.status.is_active()); desk.status = .Some(agent.status); desk.needs_user = agent.needs_input() }
+                .Seen(agent) => {
+                    desk.missed = 0
+                    if in_t3 { desk.at_work = .Some(agent.status.is_active()) }
+                    desk.status = .Some(agent.status)
+                    desk.needs_user = agent.needs_input()
+                }
                 .Gone => {
                     desk.missed += 1
                     if desk.missed > 1 { desk.status = .Some(.Missing); desk.needs_user = false }
@@ -199,7 +215,6 @@ fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Bo
                 .Unread(_) => {}
             }
         })
-        if one.seat == .Captain && sights[i] is .Seen(agent) && agent.thread_title is .Some(title) { u.mark(one, title, now) }
     }
 }
 

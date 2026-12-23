@@ -22,7 +22,7 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
             if there.t3.is_none() && there.rex.is_none() { fail no("Link the board to a project or repo in Board Settings first.") }
             // The user may want a fresh one, and an agent of theirs a new captain. They say so, as somebody may have come since they looked.
             let may_replace: bool = how.replace && (by == .User || (by == .Agent && seat == .Captain))
-            if !may_replace && sits(boards, board, seat).is_some() { fail no_for("That board has a ${seat_name(seat)} already.", there.name) }
+            if !may_replace && sits(boards, board, seat).is_some() { fail no_for("That board has a ${seat.name()} already.", there.name) }
             // What it is told is `BoardRules.prompt`, asked for when it starts, and nobody else's words.
             let own: data.Start = how.clone()
             own.prompt = .None
@@ -48,7 +48,7 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
             let _ = board_at(boards, board)?
             // Nobody is replaced for being gone but by the user, not by Clawban either.
             if by == .Agent || on_a_board(by) || (without_handoff && by != .User) { fail no(ONLY_THE_USER) }
-            if sits(boards, board, seat).is_none() { fail no("There is no ${seat_name(seat)} whose work a new one could take over.") }
+            if sits(boards, board, seat).is_none() { fail no("There is no ${seat.name()} whose work a new one could take over.") }
             next.push(.Crew(command.clone()))
         }
         .Settle { .. } => fail no("Only Clawban itself settles a board's coordinators, when the user completes the board.")
@@ -65,8 +65,6 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
 
 /// An agent whose place on a board is known. The user's others are `.Agent`.
 priv fn on_a_board(by: data.Caller) -> bool { by is .Captain { .. } || by is .MissionMate { .. } || by is .Minion { .. } || by is .CardAgent { .. } }
-
-priv fn seat_name(seat: data.Seat) -> str { match seat { .Captain => "captain", .Minion => "minion", .MissionMate(_) => "mission mate" } }
 
 /// Who has the seat. A mission's mate that is settled has left it.
 fn sits(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<data.Coordinator> {
