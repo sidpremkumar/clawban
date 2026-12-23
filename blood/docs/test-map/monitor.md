@@ -265,7 +265,7 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/notify/tests/said.rs` `a_message_about_a_card_the_inbox_asks_nothing_about_is_only_that` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/said.rs` `the_minion_hears_of_a_hands_off_card_only_when_the_inbox_asks_about_it` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/said.rs` `a_message_sent_from_clawban_carries_the_items_too` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/said.rs` `a_message_in_t3_frees_a_paused_card_and_settles_its_item` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/said.rs` `a_message_in_t3_frees_a_paused_card_and_settles_its_item` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer to its question isn't said again", `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
 | `clawban-engine/src/notify/tests/said.rs` `an_answer_in_t3_is_told_as_an_answer_and_not_again_as_a_message` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `what_was_told_of_an_agent_goes_with_its_card` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `when_a_pull_request_changed_goes_with_its_card` | later: step 6: telling coordinators and the user |
