@@ -1,23 +1,26 @@
-/// `rex-audit.log`: which agents Clawban started, messaged and stopped in Rex. Never what was said.
+/// `rex-audit.log`: which agents Clawban started, messaged and stopped in Rex, and which tools it refused one. Never what
+/// was said.
 namespace rex
 
 const LOG: str = "rex-audit.log"
 /// The log moves to `rex-audit.log.1` before it would grow over this.
 const MOST_LOG: u64 = 5_242_880
+/// As much of somebody else's words as goes into the log.
+const MOST_SAID: u64 = 200
 
 /// One line of the log, as in the Rust app: its keys in the order of the alphabet.
 @derive(std.Json) struct Entry {
-    agent_id: str, block_id: str
+    @std.Json(omit_empty: true) agent_id: Option<str> = .None, @std.Json(omit_empty: true) block_id: Option<str> = .None
     @std.Json(omit_empty: true) board_id: Option<str> = .None, @std.Json(omit_empty: true) card_id: Option<str> = .None
-    cli: str, event: str
+    @std.Json(omit_empty: true) cli: Option<str> = .None, event: str
     @std.Json(omit_empty: true) reason: Option<str> = .None, @std.Json(omit_empty: true) role: Option<str> = .None
-    session_id: str, ts: str = ""
+    @std.Json(omit_empty: true) session_id: Option<str> = .None, @std.Json(omit_empty: true) tool: Option<str> = .None, ts: str = ""
 }
 
 fn Entry.of(event: str, pane: data.RexPane) -> Entry {
     Entry {
-        agent_id: pane.agent_id.text.clone(), block_id: pane.block_id.text.clone(), cli: tool_of(pane.cli), event: event.clone()
-        session_id: pane.session_id.text.clone(),
+        agent_id: .Some(pane.agent_id.text.clone()), block_id: .Some(pane.block_id.text.clone()), cli: .Some(tool_of(pane.cli)), event: event.clone()
+        session_id: .Some(pane.session_id.text.clone())
     }
 }
 
@@ -27,4 +30,30 @@ fn Entry.note(move entry: Entry, state: Shared<std.sync.Mutex<Known>>, secrets: 
     entry.ts = base.Moment.at(std.sys.Clock.wall()).text()
     let line = cleaned(secrets, .Some(std.json.encode<Entry>(entry))) ?? ""
     Shared.with_mutex(state) { mut _known => let _ = try { logs.unlinked()?.append(LOG, line, MOST_LOG)?; true } catch { files.Failed { .. } => false } }
+}
+
+/// Writes down that somebody was refused a tool.
+pub fn note_denied(what: data.Denial, state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder)
+    needs { std.sys.Fs, std.sys.Clock } {
+    let (role, board, card): (str, Option<base.Id<base.of.Board>>, Option<base.Id<base.of.Card>>) = match what.by {
+        .User | .Agent | .Clawban => ("interactive", .None, .None)
+        .Captain { board } | .MissionMate { board, .. } => ("mate", .Some(board), .None)
+        .Minion { board } => ("minion", .Some(board), .None)
+        .CardAgent { board, card } => ("card", .Some(board), .Some(card))
+    }
+    Entry {
+        agent_id: if what.agent is .Some(id) { short(id.text, secrets) } else { .None }, block_id: if what.block is .Some(id) { short(id.text, secrets) } else { .None }
+        board_id: board.map({ move id => id.text() }), card_id: card.map({ move id => id.text() }), event: "auth_deny", reason: short(what.reason, secrets), role: .Some(role), tool: short(what.tool, secrets)
+    }.note(state, secrets, logs)
+}
+
+/// Cleaned before it is cut, or the first half of a secret would stay.
+priv fn short(text: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Option<str> {
+    let (out, count): (str, u64) = ("", 0)
+    for c in (cleaned(secrets, .Some(text.clone())) ?? "").chars() {
+        if count == MOST_SAID { break }
+        std.text.push_char(mut out, c)
+        count += 1
+    }
+    .Some(out)
 }

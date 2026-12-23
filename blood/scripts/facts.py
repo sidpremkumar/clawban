@@ -93,9 +93,23 @@ def alone(*command, lock=LOCK, minutes=30):
 
 
 def allowed():
-    """The table under "Packages" in AGENTS.md: package -> (packages it may use, whether it may have native code)."""
-    rows = re.findall(r"^\| `([\w.]+)` \| ([^|]*) \| (yes|no) \|", (ROOT / "AGENTS.md").read_text(), re.M)
-    return {name: (set(re.findall(r"`([\w.]+)`", deps)), native == "yes") for name, deps, native in rows}
+    """The table under "Packages" in AGENTS.md: package -> (packages it may use, whether it may have native code, and those of
+    them that are "only for its tests")."""
+    rows = re.findall(r"^\| `([\w.]+)` \| ([^|]*) \| (yes|no) \|(.*)", (ROOT / "AGENTS.md").read_text(), re.M)
+    names = lambda text: set(re.findall(r"`([\w.]+)`", text))
+    only = r"((?:`[\w.]+`(?:, | and )?)+) only for its tests"
+    return {name: (names(deps), native == "yes", names(" ".join(re.findall(only, what)))) for name, deps, native, what in rows}
+
+
+def split_deps(text):
+    """The names a manifest has in `test_deps`, and those it has elsewhere."""
+    start = re.search(r"\btest_deps:\s*\[", text)
+    end, depth = (start.end(), 1) if start else (0, 0)
+    while depth and end < len(text):
+        depth += {"[": 1, "]": -1}.get(text[end], 0)
+        end += 1
+    names = lambda part: re.findall(r'\bDep\s*\{\s*name:\s*"([^"]+)"', part)
+    return (names(text[start.end():end]), names(text[:start.start()] + text[end:])) if start else ([], names(text))
 
 
 def deps():
@@ -105,14 +119,16 @@ def deps():
     for manifest in (f for f in files() if pathlib.PurePath(f).name == "package.blood"):
         text = re.sub(r"//.*", "", (ROOT / manifest).read_text())
         name = re.search(r'Package\s*\{\s*name:\s*"([^"]+)"', text)
-        used = re.findall(r'\bDep\s*\{\s*name:\s*"([^"]+)"', text)
+        tests, product = split_deps(text)
+        used = product + tests
         if not name or len(used) != len(re.findall(r"\bDep\s*\{", text)):
             bad.append(f"{manifest}: name must come first in Package and in every Dep")
         elif name[1] not in table:
             bad.append(f"{manifest}: {name[1]} is not in the table of packages in AGENTS.md")
         else:
-            may, native = table[name[1]]
+            may, native, only = table[name[1]]
             bad += [f"{manifest}: {name[1]} may not depend on {d}" for d in used if d not in may]
+            bad += [f"{manifest}: {d} is only for the tests of {name[1]}, so it belongs in test_deps" for d in product if d in only]
             if not native and "c_sources" in text:
                 bad.append(f"{manifest}: {name[1]} may not have native code")
     # Blood mixes in linear light, where a thinned colour comes out far too strong: see `kit.Srgb` in AGENTS.md.

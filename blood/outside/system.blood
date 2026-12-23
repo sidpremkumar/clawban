@@ -132,6 +132,8 @@ pub shareable service Others {
     /// Whole or not at all, and only over what `load` gave: `was`, where `.None` says there was no file. When the file has changed
     /// or appeared since, it fails and touches nothing. With `now` `.None` the file goes, as `t3.json` does without Clove.
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed };
+    /// As `save`, but through no link: not in the file's place, nor in that of any folder above it, also when one is put there meanwhile.
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed };
     /// Makes what is missing of `folder`, for this user alone; `save` makes none. Links are followed, `folder` too: one that
     /// leads to a folder already is left as it is. Refused unless `is_below(folder, under)`, when `under` is missing, and when something
     /// on the way is no folder or a link to nowhere.

@@ -120,13 +120,8 @@ priv fn request(missions: Vec<data.Mission>, seat: data.Seat, live: str, path: s
 /// What the new session is told on top of the usual: the handoff, and what the user has decided, which must not be asked again.
 priv fn handed_over(digest: data.HandoffDigest, text: str, missions: Vec<data.Mission>) -> str {
     let source: str = digest.path_or_canvas.clone()
-    let kept: str = ""
-    let letters: u64 = 0
-    for c in text.trim().chars() {
-        if letters == TOLD { kept.push("\n… (truncated; read full source at $source)"); break }
-        kept.push_char(c)
-        letters += 1
-    }
+    let kept: str = base.first_chars(text.trim(), TOLD)
+    if kept.len() < text.trim().len() { kept.push("\n… (truncated; read full source at $source)") }
     let out: str = "## Session Recycle Handoff\nRead and continue from the handoff digest/canvas (`$source`), written by session `${digest.session_id.text}` at ${digest.written_at.text()}.\n\n### Handoff Digest\n$kept"
     let known: Vec<str> = []
     for m in missions {

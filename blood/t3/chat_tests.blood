@@ -205,6 +205,7 @@ priv layer Listing(listed: Shared<std.sync.Mutex<u64>>): outside.Others {
         .Some([outside.Found { name: "p-$i.webp", is_folder: false, bytes: 1, changed_at: base.Moment { ms: 0 } } for i in 0..3])
     }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {}
+    fn save_unlinked(_path: str, _was: Option<Vec<u8>>, _now: Vec<u8>) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "Not here." } }
     fn make_folder(folder: str, under: str) fails { outside.Failed } {}
 }
 

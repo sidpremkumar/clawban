@@ -63,13 +63,13 @@ test "a new board comes last, with the columns asked for, the usual ones, or its
     }
 }
 
-test "only the user, or an agent on no board, can have a picture read, and the engine is the one to read it" {
+test "only the user, or an agent on no board, can have a file read as an icon, and the engine is the one to read it" {
     let refusal: str = "Only the user can have a file on this Mac read as an icon."
     let board: base.Id<base.of.Board> = b(GARDEN)
     let edits: Vec<data.BoardEdit> = [.Symbol("bolt"), .IconFrom { path: "/pictures/a.png" }]
     let cases: Vec<(data.Caller, str)> = [
         (.User, ""), (.Agent, ""), (.Captain { board }, refusal.clone()), (.MissionMate { board, mission: n<base.of.Mission>(1) }, refusal.clone())
-        (.Minion { board }, refusal.clone()), (.CardAgent { board, card: n<base.of.Card>(1) }, refusal.clone()), (.Clawban, refusal.clone())
+        (.Minion { board }, refusal.clone()), (.CardAgent { board, card: n<base.of.Card>(1) }, refusal), (.Clawban, "")
     ]
     for (by, why) in cases {
         let w: data.Workspace = world()
@@ -80,6 +80,42 @@ test "only the user, or an agent on no board, can have a picture read, and the e
     provide { Rules } {
         let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Board(.Edit { board, edits }), .User, now())?
         assert came.next == [.Board(.Edit { board, edits: [.IconFrom { path: "/pictures/a.png" }] })]
+    }
+}
+
+test "a board that needs something from outside is looked at first, and changes only once it is there" {
+    let board: base.Id<base.of.Board> = b(GARDEN)
+    let web: data.BoardEdit = .IconFrom { path: "https://example.com/a.png" }
+    let team: data.BoardEdit = .Linear(.Some(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+    let named: data.BoardEdit = .Linear(.Some(data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "p" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+    let beds: data.NewProject = data.NewProject { name: "Beds" }
+    let project: data.BoardCommand = .CreateForProject { project: beds.clone(), name: "New", columns: [], edits: [team.clone()] }
+    let good: Vec<data.BoardCommand> = [project.clone(), .Edit { board, edits: [.Name("Meadow"), web.clone()] }, .Create { name: "New", columns: [], edits: [web.clone()] }]
+    // Any agent of a board may name an address.
+    for by in [data.Caller.User, .Agent, .Captain { board }, .Minion { board }] {
+        for what in good {
+            let w: data.Workspace = world()
+            provide { Rules } {
+                let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Board(what.clone()), by, now())?
+                assert came.next == [.Board(what.clone())] && came.answer.made.is_empty() && w == world()
+            }
+        }
+    }
+    let needs_team: str = "A new project needs its team in Linear."
+    let cases: Vec<(data.BoardCommand, data.Caller, str)> = [
+        (.CreateForProject { project: data.NewProject { name: " " }, name: "New", columns: [], edits: [team.clone()] }, .User, "Give it a name.")
+        (.CreateForProject { project: beds.clone(), name: " ", columns: [], edits: [team.clone()] }, .User, "Give it a name.")
+        (.CreateForProject { project: beds.clone(), name: "New", columns: [], edits: [] }, .User, needs_team.clone()), (.CreateForProject { project: beds.clone(), name: "New", columns: [], edits: [named] }, .User, needs_team)
+        (.CreateForProject { project: beds, name: "New", columns: [], edits: [team, .IconFrom { path: "/a.png" }] }, .Captain { board }, "Only the user can have a file on this Mac read as an icon.")
+        (.Edit { board, edits: [web.clone(), .Name(" ")] }, .User, "Give it a name."), (.Edit { board: b(99), edits: [web.clone()] }, .User, "That board no longer exists.")
+        // The last one counts, and no other kind of address is one.
+        (.Edit { board, edits: [web.clone(), .IconFrom { path: "/a.png" }] }, .Captain { board }, "Only the user can have a file on this Mac read as an icon.")
+        (.Edit { board, edits: [.IconFrom { path: "http://example.com/a.png" }] }, .Captain { board }, "Only the user can have a file on this Mac read as an icon.")
+        (project, .Clawban, "Clawban asks for that only with what it has from outside.")
+    ]
+    for (what, by, why) in cases {
+        let w: data.Workspace = world()
+        assert run(mut w, .Board(what.clone()), by) == why && w == world()
     }
 }
 
