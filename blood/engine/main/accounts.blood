@@ -39,7 +39,9 @@ layer OwnAccounts(home: str, is_real: bool, secrets: Shared<std.sync.Mutex<keys.
         let rows: Vec<data.NeedRow> = if is_real { rex.needs(secrets) } else { [] }
         let (state, says): (data.ServiceState, str) = rex_by(rows)
         if is_real { for row in work.needs(home) { rows.push(row.clone()) } }
-        Shared.with_mutex(secrets) { mut r => outside.Needs { rex: data.ServiceRow { service: .Rex, state, says: r.clean(says) }, rows: [data.NeedRow { says: r.clean(row.says), ..row } for row in rows] } }
+        let clean: Vec<data.NeedRow> = []
+        for row in rows { clean.push(data.NeedRow { name: row.name.clone(), state: row.state, says: Shared.with_mutex(secrets) { mut r => r.clean(row.says) } }) }
+        outside.Needs { rex: data.ServiceRow { service: .Rex, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }, rows: clean }
     }
     fn is_here(app: data.Runtime) -> bool { is_found(app) }
 }
