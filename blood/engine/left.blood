@@ -20,10 +20,13 @@ fn set_underway(mut boards: json.Kept<data.Workspace>, list: Vec<Underway>) {
 /// Whether an engine ended while somebody was starting there, and the user hasn't asked for another since.
 fn is_left(boards: json.Kept<data.Workspace>, board: base.Id<base.of.Board>, seat: data.Seat) -> bool { underway(boards).any({ u => u.is_left && u.what == .Seat { board, seat } }) }
 
-/// Before the save, so that nothing begins outside that isn't noted. Whoever takes a seat by hand ends what was left there.
-fn Owner.note_starts(o: Owner, mut next: json.Kept<data.Workspace>, after: Vec<Errand>, asks: Vec<data.Ask>, at: base.Moment) {
+/// Before the save, so that nothing begins outside that isn't noted. Whoever takes a seat by hand ends what was left there, and so does the
+/// user who empties it; an agent that empties it doesn't.
+fn Owner.note_starts(o: Owner, mut next: json.Kept<data.Workspace>, after: Vec<Errand>, asks: Vec<data.Ask>, answers: Vec<Result<data.Answer, data.Refused>>, at: base.Moment) {
     let list: Vec<Underway> = underway(next)
-    for ask in asks { if ask.command is .Crew(.Seat { board, seat, .. }) { list.retain({ u => !u.is_left || u.what != .Seat { board, seat } }) } }
+    for i in 0..asks.len() {
+        if answers[i].is_ok() && asks[i].command is .Crew(.Seat { board, seat, thread }) && (thread.is_some() || asks[i].by == .User) { list.retain({ u => !u.is_left || u.what != .Seat { board, seat } }) }
+    }
     for errand in after {
         let what: Starting = if errand.command is .Agent(.Start { card, .. }) { .Card(card) } else if seat_for(errand.command) is .Some((board, seat)) { .Seat { board, seat } } else { continue }
         if (what is .Seat { board, seat } && o.holds_off(board, seat, asks, at)) || list.any({ u => u.what == what && !u.is_left }) { continue }

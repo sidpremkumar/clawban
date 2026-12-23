@@ -50,3 +50,15 @@ test "no rule starts somebody beside a coordinator who was starting when an engi
         assert last.say_left(later(303)).is_empty() && underway(last.boards).is_empty() && last.starts.view_of().all({ one => one.ended.is_none() })
     }
 }
+
+test "what an engine left in a seat ends when somebody sits down or the user empties it, and not by an agent or a refusal" {
+    for (by, thread, ends) in [(data.Caller.Agent, Option<base.TextId<base.of.Thread>>.None, false), (.User, .Some(text_id("nobody knows it")), false), (.User, .None, true)] {
+        provide { Real } {
+            let o: Owner = opened("one")?
+            in_t3(mut o)
+            set_underway(mut o.boards, [Underway { what: .Seat { board: HOME, seat: .Captain }, since: AT, is_left: true }])
+            let done = o.act_all([data.Ask { change: "seat", by, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: thread.clone() }) }], AT)
+            assert done.answers[0].is_ok() == thread.is_none() && is_left(o.boards, HOME, .Captain) != ends
+        }
+    }
+}
