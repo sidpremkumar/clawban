@@ -368,7 +368,11 @@ pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
     pub waiting: Vec<ChatItem> = []
 }
 
-@derive(std.Json, Eq) pub struct SearchPage { pub boards: Vec<BoardRow> = [], pub cards: Vec<CardRow> = [] }
+@derive(std.Json, Eq) pub struct SearchPage {
+    pub boards: Vec<BoardRow> = [], pub cards: Vec<CardRow> = []
+    /// Cards without an agent that fit, at most 12 a board; none without a query. `says` is the name of the card's column.
+    pub plain: Vec<CardRow> = []
+}
 
 /// `Outdated`: it isn't in every place, or would write to another folder; putting it in again mends it. `Untrusted`: Codex runs a
 /// hook only once the user has trusted it.
