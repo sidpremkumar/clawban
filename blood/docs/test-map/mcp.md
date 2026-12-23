@@ -35,3 +35,25 @@
 | `clawban-mcp/src/server/http.rs` `an_answer_says_how_long_it_is` | `mcp/http_tests.blood` "an answer says how long it is" |
 | `clawban-mcp/src/auth/mod.rs` `a_token_is_compared_as_a_whole` | `mcp/token_tests.blood` "the server's own token is known whole, and any other goes on as its hash" |
 | `clawban-mcp/src/auth/mod.rs` `each_token_opens_what_it_is_for` | `mcp/token_tests.blood` "the server's own token is known whole, and any other goes on as its hash", `mcp/guard_tests.blood` "a stranger gets nothing, and a tool must have a name we know" |
+
+## The server
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp/src/server/tests.rs` `only_a_well_formed_local_request_with_a_token_gets_in` | `mcp/serve_tests.blood` "only a well-formed request from this Mac with a token gets in, and no answer has the token" |
+| `clawban-mcp/src/server/tests.rs` `it_answers_its_three_endpoints` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there" |
+| `clawban-mcp/src/server/tests.rs` `a_panes_token_opens_only_its_panes_part` | `mcp/serve_tests.blood` "a pane's token opens its pane's part, and each refusal is noted" |
+| `clawban-mcp/src/server/tests.rs` `one_connection_too_many_is_told_so_at_once` | `mcp/serve_tests.blood` "one connection too many is told so at once" |
+| `clawban-mcp/src/server/tests.rs` `a_request_that_stands_still_is_dropped` | `mcp/serve_tests.blood` "a request that stands still is dropped" |
+| `clawban-mcp/src/server/tests.rs` `a_request_in_pieces_is_read` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there" |
+| `clawban-mcp/src/server/tests.rs` `stopping_takes_the_config_away_and_frees_the_port` | `mcp/serve_tests.blood` "a slow tool holds up nobody, and is still answered when the engine ends". The file stays, with a token that opens nothing: the next server writes it anew |
+| `clawban-mcp/src/server/tests.rs` `every_launch_has_a_token_of_its_own` | `mcp/token_tests.blood` "the server's own token is known whole, and any other goes on as its hash" |
+| `clawban-mcp/src/server/tests.rs` `a_dev_server_whose_port_is_taken_goes_elsewhere_and_never_to_the_shipped_apps` | not covered: macOS picks the port each time, and the file says which |
+| `clawban-mcp/src/server/tests.rs` `it_counts_the_tool_calls` | not covered: nothing shows the number |
+| `clawban-mcp/src/server/config.rs` `the_shipped_app_always_takes_the_file` | later: step 7: that there is one server for a folder comes with its program |
+| `clawban-mcp/src/server/config.rs` `another_build_leaves_the_file_to_a_running_shipped_app` | later: step 7: that there is one server for a folder comes with its program |
+| `clawban-mcp/src/server/config.rs` `another_build_takes_the_file_when_nothing_running_holds_it` | later: step 7: that there is one server for a folder comes with its program |
+| `clawban-mcp/src/server/config.rs` `the_file_and_a_new_folder_are_private` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there", `files/folder_tests.blood` "on a real disk, files are private from their first moment, and a killed save leaves the old one" |
+| `clawban-mcp/src/server/config.rs` `a_link_is_neither_read_nor_written_through` | `files/folder_tests.blood` "on a real disk, a link is replaced and never followed, and a save that fails leaves nothing" |
+| `clawban-mcp/src/server/config.rs` `a_dev_build_removes_the_file_and_the_shipped_app_leaves_its_mark` | not covered: the file stays when the server ends. The bridge asks the port, not the file, whether anybody is there |
+| `clawban-mcp/src/server/config.rs` `somebody_elses_file_is_left_alone` | later: step 7: that there is one server for a folder comes with its program |
