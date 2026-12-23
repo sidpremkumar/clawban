@@ -196,6 +196,20 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - **Nothing in a file stays raw.** Missions and review boards are typed down to their last part, and the round-trip test has
   unknown keys down to the deepest of them.
 
+### What Rex's agents say
+
+`rex-state/` holds a file for each pane, written by `rex.hook` and read by `rex`. The Rust app's hook and app use the same, so
+either program works with the other app.
+
+- An agent's command line starts `clawban-rex-hook --provider claude|codex|agy --state-dir <folder>`, with the event as JSON on its
+  input. `CLAWBAN_AGENT_ID` and `REX_BLOCK` say whose it is.
+- The name is `<agent>.<block>.json`, with `_` for whatever isn't an ASCII letter, a digit or `-`: `cb_….block_01ab-02.json`.
+- One line of JSON, its keys in the order of the alphabet: `agent_id`, `block_id`, `cwd`, `event`, `message` (at most 400
+  characters), `provider`, `state` (`running`, `waiting`, `completed`, `failed`), `tool_name` (at most 120), `transcript_path`,
+  `updated_at` (`2026-12-15T12:00:00Z`), `updated_at_epoch` (seconds, with a fraction).
+- `rex` reads at most 256 KB, only an ordinary file, and only when the ids in it are those of its name. It goes with its agent, or
+  after a week.
+
 ### Opening the folder
 
 `files.Folder.load` answers "nothing" both when a file is missing and when the whole folder is gone. So "nothing" is never

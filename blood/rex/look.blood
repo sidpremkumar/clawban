@@ -1,0 +1,127 @@
+/// How the agents in Rex are doing.
+namespace rex
+
+/// A window of a session, with its panes.
+struct Window { id: str, label: str, blocks: Vec<str> }
+
+/// The windows in what `rex session inspect` prints.
+priv fn windows(answer: str) -> Vec<Window> fails { outside.Failed } {
+    let session = object(answer) ?? fail unreadable("a session")
+    if id_in(session, "session_id", { id => is_session(id) }).is_none() { fail unreadable("a session") }
+    let out: Vec<Window> = []
+    for window in objects_in(session, "windows") ?? [] {
+        let .Some(id) = id_in(window, "window_id", { id => is_window(id) }) else { continue }
+        let blocks: Vec<str> = []
+        for block in blocks_in(window) { if id_in(block, "block_id", { id => is_block(id) }) is .Some(b) { blocks.push(b) } }
+        out.push(Window { label: text_in(window, "label") ?? id.clone(), id, blocks })
+    }
+    out
+}
+
+/// A window's panes, which are in layers.
+priv fn blocks_in(window: std.json.Value) -> Vec<std.json.Value> {
+    let .Some(layers) = objects_in(window, "layers") else { return objects_in(window, "blocks") ?? [] }
+    let out: Vec<std.json.Value> = []
+    for layer in layers { out.append_move(objects_in(layer, "blocks") ?? []) }
+    out
+}
+
+/// How the program ended, in what `rex block call process` prints; `.None` while it runs. It is a number, or an object with a
+/// `code`; of a signal nobody knows more than that it ended.
+priv fn exit_in(answer: str) -> Option<i32> fails { outside.Failed } {
+    let program = object(answer) ?? fail unreadable("a pane's program")
+    let .Some(exit) = program.get_view("last_exit") else { return .None }
+    if exit.is_null() { return .None }
+    if status_in(exit) is .Some(code) { return .Some(code) }
+    let .Some(code) = exit.get_view("code") else { return .Some(-1) }
+    .Some(status_in(code) ?? -1)
+}
+
+/// How each thread's agent is doing, `.None` for a pane that is gone without a word on how its program ended. Fails when Rex
+/// doesn't answer, since that says nothing about the agents. A program that ended is never `Running`: how it ended counts
+/// before what its hook said last, and when Rex can't tell whether it still runs, neither does this.
+pub fn look(
+    state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, threads: Vec<base.TextId<base.of.Thread>>
+) -> Vec<Option<data.Agent>> needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+    let until = std.sys.Clock.now() + LOOK_MS * MS
+    // By the session, so that panes in the same one need a single question. `.None` for one that is gone.
+    let seen: Map<str, Option<Vec<Window>>> = Map.new()
+    let out: Vec<Option<data.Agent>> = []
+    for thread in threads {
+        let .Some(pane) = pane_of(state, thread) else { fail outside.Failed { fault: .NotReady, why: "Clawban hasn't read that pane.", quoted: thread.text.clone() } }
+        let session = pane.session_id.text.clone()
+        if end_of(state, pane.block_id.text).is_none() && !seen.contains(session) {
+            seen.insert(session.clone(), inspect(secrets, session, until)?)
+        }
+        out.push(agent_in(state, states, secrets, pane, seen.lookup(session) ?? .None, until)?)
+    }
+    out
+}
+
+priv fn inspect(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, until: u64) -> Option<Vec<Window>>
+    needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    if !is_session(session) { return .None }
+    let answer = read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until) catch { e => if e.fault == .NotFound { return .None } else { fail e } }
+    .Some(windows(answer)?)
+}
+
+priv fn agent_in(
+    state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane
+    session: Option<Vec<Window>>, until: u64,
+) -> Option<data.Agent> needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+    let block = pane.block_id.text.clone()
+    // Asked after the look at the session too: Rex may have told of the end meanwhile, and closed the pane.
+    if end_of(state, block) is .Some(end) { return .Some(ended(pane, end)) }
+    let there: Option<u64> = .None
+    for window in session ?? [] { if window.blocks.contains(block) { there = .Some(window.blocks.len()) } }
+    let .Some(count) = there else { return .None }
+    let now_pane = pane.clone()
+    now_pane.pane_count = .Some(count.to_u32())
+    let sure = true
+    try {
+        if exit_in(read_rex(secrets, ["block", "call", "process", "-s", pane.session_id.text.clone(), "-b", block.clone()], until)?)? is .Some(code) {
+            return .Some(ended(now_pane, note_end(state, block, End { code, at: base.Moment.at(std.sys.Clock.wall()) })))
+        }
+    } catch { e => match e.fault {
+        // It closed since the look at its session.
+        .NotFound => { return if end_of(state, block) is .Some(end) { .Some(ended(now_pane, end)) } else { .None } }
+        .TimedOut | .NotReady | .DryRun => { fail e }
+        _ => { sure = false }
+    } }
+    .Some(going(now_pane, said(states, secrets, pane.agent_id.text, block), sure, base.Moment.at(std.sys.Clock.wall())))
+}
+
+priv fn plain(pane: data.RexPane, status: data.AgentStatus, at: base.Moment) -> data.Agent {
+    data.Agent {
+        rex: .Some(json.keep(pane.clone())), runtime: .Some(.Rex), started_at: base.Moment { ms: 0 }, status
+        thread_id: thread_of(pane.block_id), updated_at: .Some(at),
+    }
+}
+
+/// An agent whose program goes on, by what its hook said last. `sure` is whether Rex said that it does.
+priv fn going(pane: data.RexPane, last: Option<Said>, sure: bool, now: base.Moment) -> data.Agent {
+    let .Some(said) = last else { return plain(pane, if sure { .Running } else { .Unknown }, now) }
+    let status: data.AgentStatus = match said.state {
+        .Running => if sure { .Running } else { .Unknown },
+        .Waiting => .Waiting, .Completed => .Completed, .Failed => .Failed,
+    }
+    let agent = plain(pane, status, said.at)
+    agent.last_message = said.message.clone()
+    if status == .Completed { agent.last_finished_at = .Some(said.at) }
+    if status == .Failed { agent.failed_at = .Some(said.at) }
+    if status == .Waiting {
+        let message: str = said.message.clone() ?? ""
+        let tool: str = said.tool.clone() ?? ""
+        agent.waiting_request = .Some(if !message.is_empty() { message } else if !tool.is_empty() { "Approve $tool in Rex" } else { "Needs your input in Rex" })
+    }
+    agent
+}
+
+priv fn ended(pane: data.RexPane, end: End) -> data.Agent {
+    let agent = plain(pane, if end.code == 0 { .Completed } else { .Failed }, end.at)
+    if end.code == 0 { agent.last_finished_at = .Some(end.at) } else {
+        agent.failed_at = .Some(end.at)
+        agent.failure = .Some("Rex agent exited with status ${end.code}.")
+    }
+    agent
+}

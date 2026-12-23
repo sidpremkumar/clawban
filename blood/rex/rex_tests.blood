@@ -1,0 +1,59 @@
+/// Made-up panes for the tests of this package. None of them runs Rex or reads its files.
+namespace rex
+
+const AGENT: str = "cb_0123456789abcdef0123456789abcdef"
+const SESSION: str = "session:01a2726e-b61e-7e66-9b31-597c4e9d9d77"
+const WINDOW: str = "window:01a2726e-b62f-72e9-a4b5-76d02c01e3ab"
+const BLOCK: str = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0b42"
+
+fn pane(block: str = BLOCK) -> data.RexPane {
+    data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: AGENT.clone() }, block_id: base.TextId<base.of.RexBlock> { text: block.clone() }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: SESSION.clone() }, window_id: base.TextId<base.of.RexWindow> { text: WINDOW.clone() }, worktree_kind: .None
+    }
+}
+
+fn thread(block: str = BLOCK) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: "rex:$block" } }
+fn ok(output: str) -> outside.Ran { outside.Ran { status: 0, output: output.clone(), errors: "" } }
+fn no(errors: str) -> outside.Ran { outside.Ran { status: 1, output: "", errors: errors.clone() } }
+
+/// A session with these panes in one window.
+fn session(blocks: Vec<str>) -> outside.Ran {
+    let list = std.text.join(["{\"block_id\":\"$b\"}" for b in blocks], ",")
+    ok("{\"session_id\":\"$SESSION\",\"label\":\"s\",\"windows\":[{\"window_id\":\"$WINDOW\",\"label\":\"w\",\"layers\":[{\"blocks\":[]},{\"blocks\":[$list]}]}]}")
+}
+
+fn runs() -> outside.Ran { ok(r#"{"last_exit":null,"foreground":{"name":"claude","argv0":"claude"}}"#) }
+
+/// All that a test keeps: what Rex answers, what is known, and the secrets.
+linear struct World {
+    system: Shared<std.sync.Mutex<outside.System>>
+    known: Shared<std.sync.Mutex<Known>>
+    secrets: Shared<std.sync.Mutex<keys.Redactor>>
+    home: std.r#test.TempDir
+    states: files.Folder
+}
+
+fn states_in(home: str) -> files.Folder needs { std.sys.Fs } fails { files.Failed } { files.Folder.open("${std.sys.Fs.resolve(home) ?? home.clone()}/states")? }
+
+fn World.new(ran: Vec<outside.Ran>, lines: Vec<str> = []) -> World needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, files.Failed } {
+    let home = std.r#test.TempDir.with_prefix("rex-")?
+    let states = states_in(home.path()) catch { e => {
+        std.r#test.TempDir.close(move home)?
+        fail e
+    } }
+    let world = World {
+        system: Shared.new_mutex<outside.System>(outside.System { ran: ran.clone(), lines: lines.clone() }), known: Shared.new_mutex<Known>(Known {})
+        secrets: Shared.new_mutex<keys.Redactor>(keys.Redactor.new()), home: move home, states
+    }
+    know(world.known, pane())
+    world
+}
+
+fn World.close(move w: World) needs { std.sys.Fs } {
+    let World { system, known, secrets, home, states } = move w
+    Shared.release_mutex<outside.System>(move system)
+    Shared.release_mutex<Known>(move known)
+    Shared.release_mutex<keys.Redactor>(move secrets)
+    let _ = try std.r#test.TempDir.close(move home)
+}
