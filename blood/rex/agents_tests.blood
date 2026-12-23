@@ -217,7 +217,7 @@ test "what Rex can't do is refused" {
         defer World.close(move w)
         let acts: Vec<outside.AgentAct> = [
             .Unsend { message: "m" }, .Push { message: "m", deliver: .Steer }, .Answer { request: "r", picked: [], text: .None }, .Stop
-            .SetModel(data.T3Model { model: "m", provider: "p" }), .Settle(false), .Rename(.None), .Restart
+            .SetModel { model: data.T3Model { model: "m", provider: "p" } }, .Settle(false), .Rename(.None), .Restart
         ]
         provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
             for what in acts { assert if (try outside.Agents.act(thread(), what, true)) is .Err(e) { e.fault == .Refused } else { false } }

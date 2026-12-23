@@ -29,20 +29,11 @@ pub fn state_file(agent: str, block: str) -> str {
     "$out.json"
 }
 
-/// A folder of ours, unless a link stands in its place: that would have us read, and [[clear_old]] delete, somebody else's files. It is
-/// looked at each time, for the hook makes the folder anew when it is missing.
-priv fn own(folder: files.Folder) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    let path = std.path.parent(folder.path_of("x")?) ?? ""
-    let is_link = try { std.sys.Fs.lstat(path)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
-    if is_link { fail files.Failed { doing: .Open, name: last_part(path), why: .NotAFile } }
-    folder.clone()
-}
-
 /// `.None` when it said nothing, or when the file can't be the hook's: a link, in a folder that is one, too large, not JSON, or about another agent.
 pub fn said(states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, agent: str, block: str) -> Option<Said> needs { std.sys.Fs } {
     if !is_agent(agent) || !is_block(block) { return .None }
     let name = state_file(agent, block)
-    let bytes = ((own(states) ?? return .None).load(name, MOST) ?? return .None)?
+    let bytes = ((states.unlinked() ?? return .None).load(name, MOST) ?? return .None)?
     let file = json.object_of(std.text.from_utf8(bytes) ?? return .None)?
     if json.text_in(file, "agent_id")? != agent || json.text_in(file, "block_id")? != block { return .None }
     let state = std.json.decode<HookState>(std.json.encode<str>(std.text.lower(json.text_in(file, "state")?))) ?? return .None
@@ -72,8 +63,8 @@ priv fn cleaned(secrets: Shared<std.sync.Mutex<keys.Redactor>>, said: Option<str
 /// Deletes the state files and prompts of a week ago and longer. A closed pane's own go with it.
 pub fn clear_old(places: Places, now: base.Moment) needs { std.sys.Fs } fails { files.Failed } {
     let before = std.time.Timestamp { ns: now.minus(KEEP).ms * 1_000_000 }
-    let _ = own(places.states)?.remove_older(".json", before)?
-    let _ = own(places.prompts)?.remove_older(PROMPT, before)?
+    let _ = places.states.unlinked()?.remove_older(".json", before)?
+    let _ = places.prompts.unlinked()?.remove_older(PROMPT, before)?
 }
 
 /// How a pane's program ended.
@@ -138,7 +129,7 @@ pub fn forget(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, pane: 
         let _ = known.chats.remove(thread_of(pane.block_id).text)
         known.looked.retain({ thread => thread != thread_of(pane.block_id).text })
     }
-    if is_agent(pane.agent_id.text) && is_block(pane.block_id.text) { own(states)?.remove(state_file(pane.agent_id.text, pane.block_id.text))? }
+    if is_agent(pane.agent_id.text) && is_block(pane.block_id.text) { states.unlinked()?.remove(state_file(pane.agent_id.text, pane.block_id.text))? }
 }
 
 /// The first word on how a program ended counts: it is the nearest to when it did.

@@ -72,6 +72,8 @@ test "a transcript is read as it grows, without secrets, and afresh when it was 
         assert items.len() == 2 && items[1].text == "Follow up" && items[1].id == "u2-0" && items[1].by == .User
         assert w.reads()?.items == items
         assert texts(w.reads(1)?) == ["Follow up"] && w.reads(1)?.more && texts(w.reads(1, .Some("u2-0"))?) == ["Hello with [REDACTED]"]
+        let gone = w.reads(1, .Some("u0-0"))?
+        assert gone.items.is_empty() && !gone.more
         // Shorter, and longer but not the same before.
         for text in ["Cut", "${"Longer ".repeat(60)}"] {
             w.keeps(at.file, line("u3", "user", "\"$text\""))?
@@ -105,18 +107,36 @@ test "a line that is too long is left out, and of a long transcript the end is r
     }
 }
 
-test "tools and thoughts are entries too, and a long text is cut" {
+/// All that these lines say, one after another.
+fn said_in(secrets: Shared<std.sync.Mutex<keys.Redactor>>, lines: Vec<str>) -> Vec<data.ChatItem> {
+    let out: Vec<data.ChatItem> = []
+    for i in 0..lines.len() { take_line(secrets, lines[i], i, mut out) }
+    out
+}
+
+test "tools and thoughts are entries too, a call has its result, and a long text is cut" {
     let secrets = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
     defer Shared.release_mutex<keys.Redactor>(move secrets)
-    let content = r#"[{"type":"thinking","thinking":"Hm"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}},{"type":"tool_result","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]},{"type":"text","text":"  "},{"type":"image"},{"type":"tool_result","content":"c"}]"#
-    let all = items(secrets, line("x", "user", content), 1)
-    assert [(item.id.clone(), item.tool.clone() ?? "", item.text.clone()) for item in all] == [
-        ("x-0", "Thinking", "Hm"), ("x-1", "Bash {\"command\":\"ls\"}", ""), ("x-2", "Tool result", "a\nb"), ("x-5", "Tool result", "c")
+    let all = said_in(secrets, [
+        line("x", "assistant", r#"[{"type":"thinking","thinking":"Hm"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls `pwd`"}},{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"a.rs","key":"AKIAIOSFODNN7EXAMPLE"}},{"type":"tool_use","name":"mcp__x"}]"#)
+        line("y", "user", r#"[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"no"},{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]},{"type":"text","text":"  "},{"type":"image"},{"type":"tool_result","tool_use_id":"t0","content":"c"},{"type":"tool_result","tool_use_id":"t9","content":""}]"#)
+    ])
+    let wants: Vec<(str, str, data.ChatState, data.ChatBody)> = [
+        ("x-0", "Hm", .Done, .Thought), ("t1", "Ran `ls 'pwd'`", .Done, .Call { tool: .Command, input: r#"{"command":"ls `pwd`"}"#, output: "a\nb", drawn: .None })
+        ("t2", "Edited `a.rs`", .Failed, .Call { tool: .Edit, input: r#"{"file_path":"a.rs","key":"[REDACTED]"}"#, output: "no", drawn: .None })
+        ("x-3", "Used `mcp__x`", .Running, .Call { tool: .Mcp, input: "", output: "", drawn: .None }), ("y-4", "Tool result", .Done, .Call { tool: .Other, input: "", output: "c", drawn: .None })
     ]
-    assert all.all({ item => item.by == .Agent })
-    let long = items(secrets, line("y", "assistant", "\"${"é".repeat(6_010)}\""), 1)
+    assert [(item.id.clone(), item.text.clone(), item.state, item.body.clone()) for item in all] == wants && all.all({ item => item.by == .Agent })
+    for (name, input, kind, text) in [
+        ("Read", r#"{"file_path":"b"}"#, data.ChatTool.Search, "Read `b`"), ("Grep", "{}", .Search, "Searched for `Grep`"), ("WebFetch", r#"{"url":"u"}"#, .Web, "Opened `u`")
+        ("Task", r#"{"description":"Look"}"#, .Subagent, "Asked a subagent: `Look`"), ("New", r#"{"command":"x"}"#, .Other, "Used `New`")
+    ] {
+        let got = call(name, std.json.Value.parse(input)?)
+        assert got.0 == kind && got.1 == text
+    }
+    let long = said_in(secrets, [line("y", "assistant", "\"${"é".repeat(6_010)}\"")])
     assert long[0].text == "${"é".repeat(6_000)}\n… (10 more characters)"
-    for bad in ["", "[]", "{", "{\"message\":5}", "{\"message\":{\"content\":7}}"] { std.test.assert_eq(bad, items(secrets, bad, 1).len(), 0) }
+    for bad in ["", "[]", "{", "{\"message\":5}", "{\"message\":{\"content\":7}}"] { std.test.assert_eq(bad, said_in(secrets, [bad.clone()]).len(), 0) }
 }
 
 test "the text in a pane is asked for every two seconds, and is only shown" {

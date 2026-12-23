@@ -140,6 +140,20 @@ test "a deleted card is gone at once, unless Linear has to hear of it" {
     assert day.value.dismissed_issues == [base.TextId<base.of.LinearIssue> { text: "i-2" }]
 }
 
+test "a deleted card waits for the issue that a sync is having made for it" {
+    let w: data.Workspace = world()
+    let note: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
+    for number in 1..=3 {
+        let i: u64 = with_card(mut w, number, if number == 3 { GARDEN } else { ENG }, 0, "card $number")
+        w.cards[i].value.local_only = .None
+    }
+    for number in [1u64, 3] { note.insert("${data.issue_note(c(number))}5:x", json.keep(data.AgreedIssue { title: "t" })) }
+    w.linear_sync.insert(n<base.of.Board>(ENG).text(), note)
+    // One without a note goes at once, and so does one on a board of the user's own.
+    for number in 1..=3 { assert does(mut w, .Delete { card: c(number) }) == "" }
+    assert w.cards.len() == 1 && w.cards[0].value.id == c(1) && w.cards[0].value.pending_archive
+}
+
 test "a card's parent is a card on its board or an issue, never itself" {
     let w: data.Workspace = world()
     for number in 1..=3 { let _ = with_card(mut w, number, GARDEN, 0, "card $number") }

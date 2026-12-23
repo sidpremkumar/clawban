@@ -72,10 +72,13 @@ pub struct Now { pub seen: Seen, pub ids: Vec<std.Uuid> }
 /// A page is the same for any `seen.at`: what the clock alone changes is in it as a moment (`CardRow.held_until`).
 pub shareable service BoardRules {
     fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
+    /// What whoever takes that seat of the board is told when it starts. Empty for a board that is gone, and for a mission mate,
+    /// whose words are in `MissionRules`. It says whether the board has a minion, so start that one first.
+    fn prompt(boards: Workspace, settings: Settings, seen: Seen, board: base.Id<base.of.Board>, seat: Seat) -> str;
     fn page(boards: Workspace, settings: Settings, what: Read, seen: Seen) -> Option<Page>;
 }
 
-/// The same, for all that a sync with Linear says of issues: `Noticed.Issues`, `Noticed.IssuePushed` and `CardCommand.PushIssue`.
+/// The same, for what a sync with Linear says of issues: `Noticed.Issues` and `Noticed.IssuePushed`.
 /// What the user should hear is in `Answer.notes`.
 pub shareable service SyncRules {
     fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
