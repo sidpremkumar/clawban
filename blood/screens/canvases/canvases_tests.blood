@@ -81,14 +81,11 @@ fn Rig.outs(mut r: Rig) -> str {
             .Keep(id) => out.push("keep ${id.text}\n")
             .Quote { text } => out.push("quote $text\n")
             .Browse { url } => out.push("browse $url\n")
-            .Follow { url } => out.push("follow $url\n")
-            .Tell { slot, name, json } => out.push("tell $slot $name $json\n")
-            .Again(id) => out.push("again ${id.text}\n")
             .Copy { text } => out.push("copy $text\n")
-            .Ask { query, minutes } => out.push("ask ${query.expr ?? "-"} $minutes\n")
             .Menu { of, x, y } => out.push(match of { .Tab(id) => "menu ${id.text} ${x > 0.0 && y > 0.0}\n", .Options => "options ${x > 0.0 && y > 0.0}\n" })
         }
     }
+    for one in std.mem.replace(mut r.a.s.page.outs, []) { out.push(match one { .Again => "again ${if r.a.s.wants() is .Some(id) { id.text.clone() } else { "-" }}\n", .Tell { slot, name, .. } => "tell $slot $name\n", _ => "?\n" }) }
     out
 }
 
