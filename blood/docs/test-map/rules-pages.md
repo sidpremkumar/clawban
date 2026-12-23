@@ -95,8 +95,8 @@
 | `clawban-domain/src/pr/tests/action.rs` `review_action_quotes_placeholders` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it". How it is shown is the page's, in step 8 |
 | `clawban-domain/src/pr/tests/action.rs` `action_placeholders_both_styles` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it". How it is shown is the page's, in step 8 |
 | `clawban-domain/src/pr/tests/board_list.rs` `aggregates` | not covered: nothing in the app calls the function |
-| `clawban-domain/src/pr/tests/board_list.rs` `filters` | `screens/review/list_tests.blood` "the most urgent of a repository comes first, those of the boards before the others, and one with nothing to show says so" |
-| `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | `screens/review/list_tests.blood` "the most urgent of a repository comes first, those of the boards before the others, and one with nothing to show says so" |
+| `clawban-domain/src/pr/tests/board_list.rs` `filters` | `screens/pick/pulls_tests.blood` "the most urgent pull request comes first, each once, and every filter keeps its own" |
+| `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | `screens/pick/pulls_tests.blood` "the most urgent pull request comes first, each once, and every filter keeps its own" |
 | `clawban-domain/src/pr/tests/board_list.rs` `groups_follow_the_most_urgent_pr` | `screens/review/list_tests.blood` "the most urgent of a repository comes first, those of the boards before the others, and one with nothing to show says so" |
 | `clawban-domain/src/pr/tests/board_list.rs` `badges_of_open_prs` | not covered: nothing in the app calls the function |
 | `clawban-domain/src/pr/tests/card_list.rs` `mixed_open_and_merged_is_not_fully_merged` | `rules/pages_tests.blood` "a board's page has its cards by column, with their family and pull requests", `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it", `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |

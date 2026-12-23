@@ -79,7 +79,7 @@ priv fn Rig.press(mut r: Rig, at: ui.Id) {
 }
 priv fn Rig.to_rows(mut r: Rig) { let to = r.a.s.row_id(r.a.s.picked); r.input(.Focus { id: to }) }
 /// The part of the tabs that shows these.
-priv fn Rig.tab(mut r: Rig, filter: Filter) {
+priv fn Rig.tab(mut r: Rig, filter: screens.pick.Filter) {
     let ix = tab_of(filter)
     let cmds = ui.Cmds.new<ListIn>()
     r.a.s.on(.Filter { ix, focus: .None }, mut cmds)
@@ -104,7 +104,7 @@ test "the most urgent of a repository comes first, those of the boards before th
     std.test.assert_eq("rows", r.numbers(), "36 42 31 37 38 43 90")
     assert r.a.s.lines.len() == 9
     assert r.says("8 open") == false && r.says("7 open · 1 failing · 1 merged · 1 closed")
-    for (filter, numbers) in [(Filter.NeedsReview, "42 31 90"), (.Failing, "36"), (.Merged, "41"), (.Closed, "25"), (.All, "36 42 31 37 38 43 41 25 90")] {
+    for (filter, numbers) in [(screens.pick.Filter.NeedsReview, "42 31 90"), (.Failing, "36"), (.Merged, "41"), (.Closed, "25"), (.All, "36 42 31 37 38 43 41 25 90")] {
         r.tab(filter)
         std.test.assert_eq("rows", r.numbers(), numbers)
     }
