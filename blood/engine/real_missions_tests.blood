@@ -69,3 +69,22 @@ test "a plan that was changed since the user read it isn't approved, and the rig
         assert m.phase == .Build && saved.cards.len() == 3 && saved.cards[2].value.title == "Beds" && m.stages[0].value.card_id == .Some(saved.cards[2].value.id)
     }
 }
+
+test "when the user completes or reopens a board, its threads are settled as by the user, and no worktree goes" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t" } }))
+        for (done, count) in [(true, 4u64), (false, 3)] {
+            let came: Done = o.act_all([data.Ask { change: "done $done", by: .User, command: .Board(.Complete { board: HOME, done }) }], AT)
+            assert came.answers[0].is_ok() && came.after.len() == count && came.after.all({ e => e.by_user })
+            assert came.after.all({ e => e.command is .Crew(.Settle { settled, .. }) && settled == done || done && e.command == .Agent(.Settle { card: FIRST, settled: true, remove_worktree: false }) })
+        }
+    }
+    let answer: data.Answer = data.Answer { made: [], notes: [] }
+    let away: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+    let others: Vec<data.Command> = [
+        .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true }), .Agent(.Settle { card: FIRST, settled: false, remove_worktree: false }), .Agent(.Detach { card: FIRST })
+        .Crew(.Settle { board: away, seat: .Captain, settled: true }), .Crew(.Settle { board: HOME, seat: .Captain, settled: false })
+    ]
+    for command in others { assert !is_the_ask(.Board(.Complete { board: HOME, done: true }), answer, command) }
+}

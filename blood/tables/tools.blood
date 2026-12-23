@@ -22,8 +22,13 @@ pub enum Kind {
 pub struct Arg { pub name: str, pub kind: Kind, pub about: str = "", pub needed: bool = false }
 
 /// Who may use it, besides the user's own agents, which have all.
-@derive(Copy, Eq) pub struct Who { pub captain: bool = false, pub mate: bool = false, pub minion: bool = false, pub card: bool = false }
+@derive(Copy, Eq) pub struct Who {
+    pub captain: bool = false, pub mate: bool = false, pub minion: bool = false, pub card: bool = false
+    /// Refused to every agent that a board knows, also to one in a thread the user started.
+    pub interactive_only: bool = false
+}
 
+const INTERACTIVE: Who = Who { interactive_only: true }
 const COORDINATORS: Who = Who { captain: true, mate: true }
 const CREW: Who = Who { captain: true, mate: true, minion: true }
 const EVERYBODY: Who = Who { captain: true, mate: true, minion: true, card: true }
@@ -177,7 +182,7 @@ pub fn tools() -> Vec<Tool> {
             ]
         }
         Tool {
-            name: "import_rex_session", family: .Cards, who: Who {}, about: "Import an existing Rex session pane as a card that tracks it (always created with captain/minion excluded). Interactive callers only."
+            name: "import_rex_session", family: .Cards, who: INTERACTIVE, about: "Import an existing Rex session pane as a card that tracks it (always created with captain/minion excluded). Interactive callers only."
             args: [
                 Arg { name: "block_id", kind: .Text, about: "Rex block ID (block:...) to track; optional if window_id is given." }
                 Arg { name: "board", kind: .Text, about: OPEN_BOARD }
@@ -227,7 +232,7 @@ pub fn tools() -> Vec<Tool> {
             args: [Arg { name: "board", kind: .Text, about: BOARD }]
         }
         Tool {
-            name: "set_mate", family: .Coordinators, who: Who {}, about: "Set (or clear) the thread/pane that coordinates a board. Without thread_id on T3, the calling thread is used; on Rex boards, spawns a Rex captain pane (optional cli and model). Interactive callers only. The captain gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, finishes or fails (the user can turn this off in Board Settings). Follow up with clawban_send_to_agent (never to answer an agent's question to the user: ask the user, then clawban_answer_agent) and read more with clawban_read_agent."
+            name: "set_mate", family: .Coordinators, who: INTERACTIVE, about: "Set (or clear) the thread/pane that coordinates a board. Without thread_id on T3, the calling thread is used; on Rex boards, spawns a Rex captain pane (optional cli and model). Interactive callers only. The captain gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, finishes or fails (the user can turn this off in Board Settings). Follow up with clawban_send_to_agent (never to answer an agent's question to the user: ask the user, then clawban_answer_agent) and read more with clawban_read_agent."
             args: [
                 Arg { name: "board", kind: .Text, about: BOARD, needed: true }
                 Arg { name: "clear", kind: .Flag, about: "Remove the board's captain instead." }
@@ -484,7 +489,7 @@ pub fn tools() -> Vec<Tool> {
             ]
         }
         Tool {
-            name: "delete_board", family: .Boards, who: Who {}, about: "Delete a personal board and its cards from Clawban. Only for boards the user asked to delete. Linear boards can't be deleted here (the user can remove them in the app). confirm_name must repeat the board's exact name."
+            name: "delete_board", family: .Boards, who: INTERACTIVE, about: "Delete a personal board and its cards from Clawban. Only for boards the user asked to delete. Linear boards can't be deleted here (the user can remove them in the app). confirm_name must repeat the board's exact name."
             args: [
                 Arg { name: "board", kind: .Text, about: BOARD, needed: true }
                 Arg { name: "confirm_name", kind: .Text, about: "The board's exact name, as a safety check.", needed: true }

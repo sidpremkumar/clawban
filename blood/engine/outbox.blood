@@ -62,6 +62,7 @@ priv fn notes_in(l: data.Letter) -> Vec<data.Owed> { if l.lines.is_empty() { [] 
 priv fn has_note(l: data.Letter, board: base.Id<base.of.Board>, seat: data.Seat, note: data.Owed) -> bool {
     notes_in(l).any({ other => other is .Mission { .. } && other == note || l.board == board && l.seat == seat && match (other, note) {
         (.Inbox { items, mark }, .Inbox { items: more, mark: same }) => mark == same && items.any({ item => more.contains(item) })
+        (.Pull { url, seen }, .Pull { url: another, seen: now }) => seen == now && data.pull_key(url) == data.pull_key(another)
         _ => other == note
     } })
 }
@@ -119,7 +120,8 @@ priv fn the_mission(boards: data.Workspace, id: base.Id<base.of.Mission>) -> Opt
     .None
 }
 
-/// Who has the seat. `is_there` is false when the board or the mission is gone, and with it the need for the message.
+/// Who has the seat. A mission's mate that is settled has left it. `is_there` is false when the board or the mission is gone, and with
+/// it the need for the message.
 fn seated(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat) -> (Option<data.Coordinator>, bool) {
     for board in boards.boards {
         if board.value.id != id { continue }
@@ -128,7 +130,7 @@ fn seated(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat) -
             .Minion => board.value.minion.clone()
             .MissionMate(mission) => {
                 let .Some(m) = the_mission(boards, mission) else { return (.None, false) }
-                m.mate.clone()
+                if m.mate is .Some(mate) && (mate.value.settled ?? false) { .None } else { m.mate.clone() }
             }
         }
         return (if kept is .Some(who) { .Some(who.value.clone()) } else { .None }, true)

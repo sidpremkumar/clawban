@@ -88,12 +88,12 @@ budget in `scripts/budget.txt`.
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they may name, from `tables` | `tables` | 6 | 128 | 31 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,500 | 1,710 |
-| `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 922 | 957 |
+| `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,880 | 1,511 |
 | `skills` | The skills and slash commands to choose from after a `/`, the same for T3 Code and Rex: `skills.skills(places, runtime)`, which the engine asks for `Source.Skills`. `Agents.names` doesn't answer for them | `json`, `data`, `outside` | 6 | 260 | 125 |
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
-| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 900 |
+| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,126 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 505 | 240 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
@@ -206,6 +206,7 @@ budget in `scripts/budget.txt`.
   - `monitor` does the rest: looks, settling, labels, telling coordinators and the user, reminders, Linear's pace, due today and
     suggestions. It starts nobody: for the day's board it asks with `CrewCommand.Start`, and it tells with `CrewCommand.Tell`.
   - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
+  - The engine says of a card's agent that runs now `Noticed.Started`. Refused, the agent isn't its card's: the engine stops it and ends its token.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
 - The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
@@ -407,6 +408,9 @@ own files.
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
 get five minutes.
 
+**What may have happened.** `Refused.may_have_happened` says that something was begun outside and no answer came in time. The
+screen offers a look, and nobody tries again by itself.
+
 **Text from outside.** `Refused.why` is in Clawban's words and `quoted` isn't. The same goes for `outside.Failed`. Whoever
 shows both keeps them apart, and `mcp` marks the second as data.
 
@@ -491,7 +495,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   page that reads the same keeps its revision. What a screen makes of one (a sorted list) is a `data.Made`, good until the
   revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
   stays in the screen until it is sent.
-- A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count or name in the sidebar changed.
+- A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count, a name or an agent in the sidebar changed.
   `engine` works that out once, by comparing the rows, and no command lists its topics by hand.
 - **A canvas and a pull request have topics of their own**, since reading one goes out to Grafana or GitHub. What a canvas shows
   of the live board the screen takes from `Board(id)`, so a card that moves runs no query again. A pull request that changed says
