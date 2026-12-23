@@ -62,7 +62,7 @@ All tests of `clawban-store` but those of its secrets, which are in [keys.md](ke
 | `clawban-store/src/settings/panel_width.rs` `tiny_room_never_goes_below_min` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
 | `clawban-store/src/settings/panel_width.rs` `non_finite_falls_back_to_ideal` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
 | `clawban-store/src/settings/panel_width.rs` `dragging_leading_edge_left_widens` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
-| `clawban-store/src/settings/panel_width.rs` `save_and_restore` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
+| `clawban-store/src/settings/panel_width.rs` `save_and_restore` | `mac/panel_tests.blood` "each board has its panel as it was left, also the next time, and shows none before its page came" |
 | `clawban-store/src/settings/panel_width.rs` `panel_kinds_use_distinct_keys` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
 | `clawban-store/src/settings/local_repos.rs` `persistence_symlink_deduplication_and_non_git_refusal` | later: step 6: `engine`, which sees the folder, checks a repository before it is kept |
 | `clawban-store/src/takeover/tests.rs` `it_backs_up_and_imports_without_changing_a_file_of_the_swift_apps` | not covered: Blood doesn't take over the Swift app's data. `store/store_tests.blood` "only the old Swift data: the folder stays as it was, byte for byte, and Clawban says what to do" |
