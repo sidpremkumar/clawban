@@ -22,7 +22,7 @@ pub fn main() -> u8 { provide { std.sys.Host, Opened, outside.CommonCrypto } { p
 
 priv fn run() -> u8 needs { World, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     std.sys.Process.ignore_sigpipe()
-    if std.os.args().contains("--version") { return if is_written("clawban-mcp $VERSION\n") { 0 } else { 1 } }
+    if std.os.args().contains("--version") { return if is_written("clawban-mcp ${data.BUILD}\n") { 0 } else { 1 } }
     let env: Env = Env {
         home: told("HOME"), root: told("CLAWBAN_HOME"), config: told("CLAWBAN_MCP_CONFIG"), token_file: std.sys.Env.var("CLAWBAN_TOKEN_FILE")
         thread: told("T3CODE_THREAD_ID"), agent: told("CLAWBAN_AGENT_ID"), block: told("REX_BLOCK")

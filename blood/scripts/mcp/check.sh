@@ -46,7 +46,7 @@ S="$TMP/app/clawban-mcp-server"
 # What it was started with. Whoever listens has to be there still, or macOS doesn't say where the connection leads. The connection
 # is its descriptor `n`, and nobody but the program itself has the end of it that is looked at.
 started_with() {
-    CLAWBAN_HOME="$TMP/none" CLAWBAN_BUILD=rounds perl -MIO::Socket::UNIX -MPOSIX -e '
+    CLAWBAN_HOME="$TMP/none" perl -MIO::Socket::UNIX -MPOSIX -e '
         my ($n, @run) = @ARGV; my $path = "$ENV{TMP}/engine.sock"; unlink $path;
         my $l = IO::Socket::UNIX->new(Local => $path, Listen => 1) or die; my $s = IO::Socket::UNIX->new(Peer => $path) or die; my $c = $l->accept or die;
         my $pid = fork; if (!$pid) { close $c; $^F = 9; POSIX::dup2(fileno($s), $n); exec(@run) } close $s;

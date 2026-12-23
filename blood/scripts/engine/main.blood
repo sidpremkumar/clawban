@@ -6,7 +6,6 @@
 namespace engine.rounds
 
 const USAGE: str = "serve | kill ROUNDS | quit | hold | begins"
-const BUILD: str = "rounds"
 const MS: u64 = 1_000_000
 
 struct Stop { why: str }
@@ -61,11 +60,11 @@ priv fn serve(place: store.Place) needs { Needs } fails { Stop } {
             defer std.sys.Net.close_quiet(move listener)
             let hub = engine.Hub.open(listener)?
             let desk = engine.Desk.open(mut hub)?
-            let server = engine.Server.new(owner, BUILD)
+            let server = engine.Server.new(owner, data.BUILD)
             provide { engine.Inside(desk.door, desk.bell) } {
                 let with_server = std.sys.Env.var("WITH_SERVER").is_some()
                 scope {
-                    let watch = fork { if with_server { engine.keep_server(["CLAWBAN_HOME=${place.path()}", "CLAWBAN_BUILD=$BUILD"]) } else { hangs() } }
+                    let watch = fork { if with_server { engine.keep_server(["CLAWBAN_HOME=${place.path()}"]) } else { hangs() } }
                     server.run(mut hub, listener, desk)
                     std.tasks.Task.join_ok(move watch)
                 }
@@ -109,7 +108,7 @@ priv fn connected(place: store.Place) -> Line needs { Needs } fails { Stop } {
     for _ in 0..3_000u64 {
         if move (try std.sys.Unix.connect("${place.path()}/${engine.SOCKET}")) is .Ok(fd) {
             let line = Line { fd: move fd }
-            let said: Option<data.Reply> = if line.hear() is .Some(.Hello { .. }) { line.ask(.Hello { build: BUILD }) } else { .None }
+            let said: Option<data.Reply> = if line.hear() is .Some(.Hello { .. }) { line.ask(.Hello { build: data.BUILD }) } else { .None }
             if said is .Some(.Hello { .. }) { return move line }
             line.close()
             if said is .Some(.Refused(why)) { fail Stop { why: why.why } }

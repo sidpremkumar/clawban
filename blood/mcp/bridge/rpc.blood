@@ -1,7 +1,6 @@
 /// MCP over JSON-RPC 2.0, a message a line. What a client may send isn't known beforehand, so its JSON stays JSON.
 namespace mcp.bridge
 
-const VERSION: str = "0.1.0"
 const PROTOCOL: str = "2025-06-18"
 const INSTRUCTIONS: str = "Clawban is the user's kanban app. Use these tools to plan work as boards and cards, link Linear projects, start coding agents (T3 Code or Rex) on cards, and report progress. Include the clawban:// links from tool results in replies so the user can open the board. Cards are handed to agents that see only the card, so write every card's notes as a complete, explicit brief: Goal, Context, numbered Steps with exact files and commands, Done when (checklist), Verify, Out of scope."
 
@@ -51,7 +50,7 @@ priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str ne
     match method {
         "initialize" => {
             let asked: str = json.text_in(params, "protocolVersion") ?? ""
-            "{\"protocolVersion\":${quoted(if asked.is_empty() { PROTOCOL } else { asked })},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"clawban\",\"version\":\"$VERSION\"},\"instructions\":${quoted(INSTRUCTIONS)}}"
+            "{\"protocolVersion\":${quoted(if asked.is_empty() { PROTOCOL } else { asked })},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"clawban\",\"version\":\"${data.BUILD}\"},\"instructions\":${quoted(INSTRUCTIONS)}}"
         }
         "ping" => "{}"
         "tools/list" => {
