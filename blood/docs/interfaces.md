@@ -103,7 +103,7 @@ where its packages' rows add up to more.
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
+| `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
@@ -348,7 +348,8 @@ Blood doesn't take over the Swift app's data; the Rust app does. When a folder h
 
 `store` finds it out before anything else (`Opened.OldSwift`) and has the test: a folder with only `store.json` is byte for byte the same
 afterwards and gives that refusal; with both files `workspace.json` counts; with neither it is a new user, who gets the first
-board. The engine then ends, `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
+board. The engine then writes a `data.Refused` as one line of JSON to its standard output, where it writes nothing
+else, and ends. No path with the user's name and no token stands in it. The app always sets `CLAWBAN_HOME` and passes on nothing but 0, 1 and 2. `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
 boards, with a button to quit. That screen is `update`'s, in step 10.
 A `workspace.json` of an older schema than 3 is refused in the same way.
 

@@ -36,11 +36,12 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `kit`, `recover`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `mac` | `base`, `data`, `engine`, `json`, `kit`, `recover`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
-| `scenes` | `base`, `board`, `chat`, `data`, `json`, `kit`, `screens.captain`, `screens.settings`, `shell`, `sidebar`, `ui` | no | One screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
+| `scenes` | `base`, `board`, `chat`, `data`, `json`, `kit`, `screens.captain`, `screens.missions`, `screens.settings`, `shell`, `sidebar`, `ui` | no | One screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
+| `screens.missions` | `base`, `data`, `json`, `kit`, `ui` | no | The missions over a board's chat, in `screens/missions`: tabs, proposal, the plan to approve, the build with its Continue and amendments, the closing checks. What can be pressed is `MissionRow.next`. `Screen.show`, `answered`, `draw`, `draw_over`; what only the window can do is a `Wish` |
 | `screens.settings` | `base`, `data`, `json`, `kit`, `tables`, `ui` | no | Settings, in `screens/settings`: its rows come from `tables`. `Screen.show`, `answered`, `draw`, `draw_over`; what only the app can do is a `Wish` |
 | `sidebar` | `base`, `data`, `json`, `kit`, `shell`, `ui` | no | The sidebar, from the page `Boards`: messages in, commands and wishes out. `Sidebar.show`, `draw`, `draw_over`, `menu` |
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
