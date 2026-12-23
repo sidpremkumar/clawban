@@ -144,7 +144,7 @@ test "an act says whether the user did it, and none is done again by itself" {
 
 test "how a push to Linear went is told, and nothing follows one that didn't get there" {
     let issue: base.TextId<base.of.LinearIssue> = base.TextId<base.of.LinearIssue> { text: "i" }
-    let archive: data.IssuePush = data.IssuePush { archive: true, board: HOME, card: FIRST, issue: .Some(issue), sent: data.AgreedIssue { title: "Water" } }
+    let archive: data.IssuePush = data.IssuePush { archive: true, board: HOME, card: FIRST, issue: .Some(issue), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "Water" } }
     let errands: Vec<Errand> = [Errand { command: .Card(.PushIssue(archive.clone())), by_user: false }, Errand { command: .Card(.PushIssue(archive)), by_user: false }]
     let cases: Vec<(outside.Fault, data.Went, u64)> = [
         (.TimedOut, .Unknown, 1), (.Unreadable, .Unknown, 1), (.Unreachable, .NotSent, 1), (.DryRun, .NotSent, 1), (.Busy { until: .None }, .NotSent, 1)
