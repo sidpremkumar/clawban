@@ -31,7 +31,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `base` | nothing | no | Dates, ids and the marks round text from outside. Plain values |
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
-| `shell` | `base`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
+| `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `recover`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
 | `recover` | `files` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
@@ -52,6 +52,9 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
   package needs, and each function says what it uses with `needs`. `base` and `kit` have `caps: []`, so they can't.
+- A package that uses `shell` writes `caps: [.Fs, .Random]` on that line of its `package.blood` and for itself, and so does one
+  that uses `board`: pasted pictures are saved through `files`. Without it `blood check` says that it "hands 'shell' the
+  capability 'Fs' it may not reach". `needs` still shows which function uses them, and none in `board` does.
 - **Nothing reads the time by itself.** Take a `base.Moment`, or a clock, as a parameter.
 - Missing things are Objective-C in `shell`, through `ffi`. Don't use Blood's `objc` package (it fails `blood check`), nor
   its crypto or TLS.

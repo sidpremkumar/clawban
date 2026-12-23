@@ -34,8 +34,8 @@ priv enum Two { First, Second }
 @derive(Copy)
 priv enum Told { Close, Open }
 
-/// Has two windows, and when one is asked to close only those in `left` stay.
-priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, asks: Vec<Ask<Two, Told>> = [] }
+/// Has two windows, and when one is asked to close only those in `left` stay. The first has a draft, which ends with it.
+priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, draft: kit.composer.Draft, asks: Vec<Ask<Two, Told>> = [] }
 
 impl App<Two, Told> for Pair {
     fn theme(a: Self) -> view kit.Theme { a.theme }
@@ -52,6 +52,8 @@ impl App<Two, Told> for Pair {
         a.open = a.left.clone()
         a.asks.push(.Copy { text: "gone" })
         a.asks.push(.Say { text: "gone" })
+        if !a.open.contains(.First) { a.draft.close() }
+        a.hand_over()
     }
     fn hear(_a: Self, event: Event<Two>) -> Option<Told> { if event is .CloseAsked { .. } { .Some(.Close) } else { .None } }
     fn asks(mut a: Self) -> Vec<Ask<Two, Told>> { std.mem.replace(mut a.asks, []) }
@@ -61,11 +63,18 @@ impl App<Two, Told> for Pair {
     fn typed(_a: Self, _win: Two, _slot: u32, move _heard: kit.composer.Heard) -> Option<Told> { .None }
 }
 
+priv fn Pair.hand_over(mut a: Pair) { for order in move a.draft.take_orders() { a.asks.push(.Box { win: .First, slot: 1, order: move order }) } }
+
 test "a window that ends inside AppKit's own loop keeps its place, and the menu bar its lines, until the turn changes them" {
-    provide { ui.WindowHost, Native, Composers } {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
         let cases: [Vec<Two>; 3] = [[.Second], [.First], []]
         for left in cases {
-            let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone() }
+            let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone(), draft: kit.composer.Draft.new("") }
+            // One picture is still in the draft, the other was sent.
+            let dir = read_text({ mut b => Composers.folder(mut b) })
+            let (pasted, sent) = (keep_picture(dir, "png") ?? "", keep_picture(dir, "png") ?? "")
+            assert std.sys.Fs.exists(pasted)? && std.sys.Fs.exists(sent)?
+            for heard in [kit.composer.Heard.PictureComing, .PastePicture { path: pasted.clone() }] { let _ = app.draft.hear(heard.clone(), true) }
             let bar = App.menus(app)
             let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: move bar, seat: Seat { app: move app, win: .None } }
             for win in [Two.First, Two.Second] {
@@ -83,9 +92,13 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
             l.do_asks()
             l.close_gone()
             assert [p.win for p in l.panes] == left
-            // Asking when no window is left does nothing.
+            assert std.sys.Fs.exists(pasted)? == left.contains(.First)
+            // Asking when no window is left does nothing, except that a file goes.
             l.seat.app.asks.push(.Copy { text: "late" })
+            l.seat.app.draft.forget(sent)
+            l.seat.app.hand_over()
             l.do_asks()
+            assert !std.sys.Fs.exists(sent)?
         }
     }
 }
@@ -95,4 +108,22 @@ test "each bit of the system's state is one setting" {
         (0, System {}), (1, System { dark: true }), (2, System { contrast: true }), (4, System { less_motion: true }), (8, System { bars: .Always })
     ]
     for (bits, is) in cases { assert system_of(bits) == is }
+}
+
+test "what the native side says of a picture" {
+    let ready = picture_of<Two>(.Second, [77, 5, 3, 1520, 920])
+    assert ready == Event<Two>.Picture { win: .Second, id: 5, image: ui.ImageId { raw: 3 }, w: 1520, h: 920 }
+    assert picture_of<Two>(.First, [77, 5, 0, 0, 0]) == Event<Two>.NoPicture { win: .First, id: 5 }
+}
+
+test "a pasted picture is a file of its own until it is forgotten, and nothing else is removed" {
+    provide { files.Fake } {
+        let path = keep_picture("/tmp/pasted", "png") ?? ""
+        assert path.starts_with("/tmp/pasted/") && path.ends_with(".png") && std.sys.Fs.read_text(path)? == "png"
+        std.sys.write_text("/tmp/mine.png", "x")?
+        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_picture("/tmp/pasted", other) }
+        assert std.sys.Fs.exists("/tmp/mine.png")? && std.sys.Fs.exists(path)?
+        assert forget_picture("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        assert keep_picture("/tmp/pasted", "").is_none() && keep_picture("no full path", "png").is_none()
+    }
 }

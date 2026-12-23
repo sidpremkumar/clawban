@@ -48,6 +48,8 @@ priv fn TextPage.say(mut p: TextPage, move text: str) {
 }
 
 priv fn TextPage.send(mut p: TextPage) {
+    // Nobody gets them here.
+    for path in p.draft.take_pictures() { p.draft.forget(path) }
     p.say(p.draft.markdown())
     p.draft.set("")
 }

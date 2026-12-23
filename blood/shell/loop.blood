@@ -72,16 +72,19 @@ impl<A: App<Win, Msg>, Win, Msg> ui.App<Msg> for Seat<A, Win> {
 
 /// Hands the app what was done in a window: first in its boxes to write in, then the rest. A click ends what is read at once
 /// (`Native.listen`), so what was typed came before it, and Send finds all of it.
-fn Loop.answer<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, move boxes: Vec<(u32, kit.composer.Heard)>, events: [ui.engine.HostEvent]) needs { ui.WindowHost, Native } {
+fn Loop.answer<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, move boxes: Vec<(u32, kit.composer.Heard)>, events: [ui.engine.HostEvent]) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let win = l.panes[i].win
     for (slot, heard) in move boxes { l.hear_box(win, slot, move heard) }
     for ev in events { l.route(i, ev) }
 }
 
 /// The message goes to the box's own window, whose keyboard focus it may move.
-fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, slot: u32, move heard: kit.composer.Heard) {
-    // What was heard before this may have ended the window, and the app can't draw it then.
-    if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }
+fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, slot: u32, move heard: kit.composer.Heard) needs { Composers, std.sys.Fs } {
+    // What was heard before this may have ended the window, and the app can't draw it then. Nobody gets its picture any more.
+    if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) {
+        if heard is .PastePicture { path } { forget(path) }
+        return
+    }
     if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }
 }
 
@@ -143,12 +146,13 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
 }
 
 /// Closes the windows the app no longer lists. Only `turn` may, as nothing holds a place in `panes` there.
-fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost } {
+fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     let many = l.panes.len()
     for i in 0..many {
         let at = many - 1 - i
         if !l.panes[at].gone { continue }
         if l.panes.try_remove(at) is .Some(old) {
+            Native.pictures_drop(old.shell.host_handle())
             old.scene.close()
             old.shell.close()
         }
@@ -240,8 +244,13 @@ priv fn Loop.look_again<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>, no
     for p in mut l.panes { p.scene.invalidate() }
 }
 
+priv fn Loop.host_of<A, Win: std.Eq, Msg>(l: Loop<A, Win, Msg>, win: Win) -> Option<u64> {
+    let i = l.panes.view_of().find_index({ p => p.win == win && !p.gone })?
+    .Some(l.panes[i].shell.host_handle())
+}
+
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
-fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers } {
+fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let asks = App.asks(mut l.seat.app)
     for ask in move asks {
         match move ask {
@@ -251,14 +260,36 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
                     if sent_by(menu, picked) is .Some(msg) { l.send(msg) }
                 }
             }
+            // The window may be gone by now, and the draft's file has to go all the same.
+            .Box { order: .Forget { path }, .. } => forget(path)
             .Box { win, slot, order } => {
-                if l.panes.view_of().find_index({ p => p.win == win && !p.gone }) is .Some(i) { compose(l.panes[i].shell.host_handle(), slot, order) }
+                if l.host_of(win) is .Some(host) { compose(host, slot, order) }
             }
+            .Picture { win, id, path, most_w, most_h } => {
+                if l.host_of(win) is .Some(host) { Native.picture_ask(host, id, std.bytes.of_str(path), most_w.to_u64(), most_h.to_u64()) }
+            }
+            .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
         }
     }
+}
+
+/// Tells the app of the pictures that are ready, which Blood has by then.
+priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let is: [u64; 5] = [0; 5]
+    while Native.picture_next(mut is) == 1 {
+        let host = is[0]
+        let .Some(i) = l.panes.view_of().find_index({ p => p.shell.host_handle() == host }) else { continue }
+        l.hear(picture_of(l.panes[i].win, is))
+    }
+}
+
+/// Reads what `shell_picture_next` in `native/picture.m` says.
+priv fn picture_of<Win: std.Copy>(win: Win, is: [u64]) -> Event<Win> {
+    if is[2] == 0 { return .NoPicture { win, id: is[1] } }
+    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32() }
 }
 
 /// How long to wait for the next event, in milliseconds. `misses` is for a frame that is drawn but not on screen: no
@@ -324,11 +355,11 @@ priv fn slot_at(s: ui.engine.SurfacePlacement) -> SlotAt {
 }
 
 /// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
-pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers } { l.turn_keeping({ _ => }) }
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ _ => }) }
 
 /// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
 /// before any press is answered, and again when all is.
-pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |A|) -> bool needs { ui.WindowHost, Native, Composers } {
+pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
     l.refresh()
     if l.quit || l.panes.len() == 0 { return false }
     l.look_around()
@@ -367,6 +398,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         keep(l.seat.app)
         l.answer(i, [], events[0..n])
     }
+    l.hear_pictures()
     loop {
         let line = Native.bar_picked()
         if line < 0 { break }
