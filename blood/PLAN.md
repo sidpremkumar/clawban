@@ -61,9 +61,9 @@ The last two columns are filled in as each step closes.
 | [2 Window](#2-window) | 14,000 | 6,930 | | |
 | [3 Board and chat](#3-board-and-chat) | 10,000 | 4,070 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 450 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,450 | 3,720 | up to 5,750 | up to 3,850 |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 24,100 | 21,340 | | |
-| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,700 | 3,720 | up to 6,000 | up to 3,850 |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 24,100 | 21,590 | | |
+| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 7,750 | 4,750 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 4,852 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
@@ -77,16 +77,19 @@ script is written when the figures are taken. What serves only the verdict goes 
 Step 5 got 140 more from there, for a test of each thing an agent may not ask for, and then 218. The captain added 162
 to the total for it, so its tests had 3,520, and have 3,720 since the captain's last move below.
 
-The captain also agreed that step 5 may end at up to 5,750 lines of product and 3,850 of tests. The line in
-`blood/scripts/budget.txt` says what took it over 5,450; the plan's total stays. This is step 5's last raise.
+The captain also agreed that step 5 may end at up to 6,000 lines of product and 3,850 of tests. The line in
+`blood/scripts/budget.txt` says what took it over its budget; the plan's total stays.
 
 The captain moved 4,500 lines from product to tests: step 6 gave 4,950 of product, 450 of them to step 5's product. Then another 1,450
 went the same way inside step 6, so the plan's product is 1,450 lower for good and no step gets them back. The sum of both totals stays
-135,212. This is step 6's last raise: 21,340 for tests is a ceiling, and what a package needs more comes from another of its rows. Lines of
-product it doesn't use are saved, not handed to a later step.
+135,212. What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, not handed to a
+later step.
 
 The captain also turned 1,000 lines of product that step 2 doesn't use into tests: 430 for step 2, 460 for step 3 and 110 for step 8. The
 sum of both totals, 135,212, is a ceiling that doesn't go up.
+
+Then step 7 gave 250 lines of product to step 5 and 250 of tests to step 6. Step 7's 7,750 and 4,750 are firm: whoever sees that its
+packages don't fit says so before the lines are written.
 
 Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays.
 
