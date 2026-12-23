@@ -2,6 +2,10 @@
 
 The 107 tests of `rust/crates/clawban-integrations/src/github`, the 12 of `grafana`, and the 13 that say which part of a description is its proof.
 
+A merge names the commit the user saw, and GitHub refuses it when there are newer ones. An approval, and a review with comments on
+lines, is refused without the whole name of the commit that was read. A check is only run again when its address names the pull
+request's own repository, since whatever service is behind a check wrote that address.
+
 | Rust test | Blood |
 | --- | --- |
 | `clawban-integrations/src/github/tests/batches.rs` `build_groups_by_repo_with_aliases` | `github/reading_tests.blood` "many are looked at in batches, by name, and each keeps the address it was asked for with", `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
@@ -111,18 +115,18 @@ The 107 tests of `rust/crates/clawban-integrations/src/github`, the 12 of `grafa
 | `clawban-integrations/src/github/tests/review.rs` `linear_link_parses_only_reviews` | `github/reading_tests.blood` "a review link of Linear's finds its pull request by the title" |
 | `clawban-integrations/src/github/tests/review.rs` `linear_link_matches_a_title` | `github/reading_tests.blood` "a review link of Linear's finds its pull request by the title" |
 | `clawban-integrations/src/github/tests/review.rs` `linear_link_resolves_through_a_search` | `github/reading_tests.blood` "a review link of Linear's finds its pull request by the title" |
-| `clawban-integrations/src/grafana/tests.rs` `an_address_is_completed_and_a_range_is_read` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `series_share_one_time_line` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `a_page_gets_columns_rows_kind_and_series` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `a_table_keeps_its_cells_as_text_and_an_error_is_one` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `series_of_one_name_are_numbered_and_uneven_frames_are_skipped` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `the_token_is_sent_and_never_in_an_error` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `no_secret_is_ever_printed` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `a_prometheus_query_asks_for_a_range` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `a_clickhouse_query_sends_its_sql` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `a_query_that_cannot_run_says_why` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `the_check_names_the_organisation` | later: step 6: `outside.Grafana` in the package `github` |
-| `clawban-integrations/src/grafana/tests.rs` `the_status_follows_the_connection` | later: step 6: `outside.Grafana` in the package `github` |
+| `clawban-integrations/src/grafana/tests.rs` `an_address_is_completed_and_a_range_is_read` | `github/grafana_tests.blood` "an address is completed, and what isn't one is none". A range is a number of minutes here: `github/grafana_tests.blood` "a query asks for its range, once, and as something that changes nothing" has none, one and one of over 90 days. Reading `6h` is for step 7, with the MCP tool |
+| `clawban-integrations/src/grafana/tests.rs` `series_share_one_time_line` | `github/grafana_tests.blood` "series share one time line, and a table keeps its cells as text" |
+| `clawban-integrations/src/grafana/tests.rs` `a_page_gets_columns_rows_kind_and_series` | `github/grafana_tests.blood` "series share one time line, and a table keeps its cells as text". `timed` says which kind it is, and the series are the columns after the first |
+| `clawban-integrations/src/grafana/tests.rs` `a_table_keeps_its_cells_as_text_and_an_error_is_one` | `github/grafana_tests.blood` "series share one time line, and a table keeps its cells as text", and the error in `github/grafana_tests.blood` "a query that can't run says why, and one that isn't allowed isn't sent" |
+| `clawban-integrations/src/grafana/tests.rs` `series_of_one_name_are_numbered_and_uneven_frames_are_skipped` | `github/grafana_tests.blood` "series of one name are numbered, uneven frames are skipped, and a time line has an end" |
+| `clawban-integrations/src/grafana/tests.rs` `the_token_is_sent_and_never_in_an_error` | `github/grafana_tests.blood` "the sources are listed with their kinds, the check names the organisation, and the token goes along", `github/grafana_tests.blood` "without an address or a token Grafana isn't asked" and `github/grafana_tests.blood` "a failure has neither the token nor the address in it, also when the server repeats the token, and isn't long" |
+| `clawban-integrations/src/grafana/tests.rs` `no_secret_is_ever_printed` | `github/grafana_tests.blood` "a failure has neither the token nor the address in it, also when the server repeats the token, and isn't long". A `Secret` can't be printed |
+| `clawban-integrations/src/grafana/tests.rs` `a_prometheus_query_asks_for_a_range` | `github/grafana_tests.blood` "a query asks for its range, once, and as something that changes nothing" |
+| `clawban-integrations/src/grafana/tests.rs` `a_clickhouse_query_sends_its_sql` | `github/grafana_tests.blood` "a query asks for its range, once, and as something that changes nothing" |
+| `clawban-integrations/src/grafana/tests.rs` `a_query_that_cannot_run_says_why` | `github/grafana_tests.blood` "a query that can't run says why, and one that isn't allowed isn't sent" |
+| `clawban-integrations/src/grafana/tests.rs` `the_check_names_the_organisation` | `github/grafana_tests.blood` "the sources are listed with their kinds, the check names the organisation, and the token goes along", and its failures in `github/grafana_tests.blood` "a query that can't run says why, and one that isn't allowed isn't sent" |
+| `clawban-integrations/src/grafana/tests.rs` `the_status_follows_the_connection` | later: step 8: the lines of the services in Settings |
 | `clawban-domain/src/mission/tests/pr_proof.rs` `every_heading_level_counts` | `github/reading_tests.blood` "the proof is the first section that says so, up to the next heading of its level" |
 | `clawban-domain/src/mission/tests/pr_proof.rs` `heading_names_are_case_insensitive_and_bare` | `github/reading_tests.blood` "the proof is the first section that says so, up to the next heading of its level" |
 | `clawban-domain/src/mission/tests/pr_proof.rs` `no_section_or_no_body` | `github/reading_tests.blood` "the proof is the first section that says so, up to the next heading of its level" |

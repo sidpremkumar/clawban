@@ -225,10 +225,11 @@ int main(void) {
         check("another theme and zoom reach a half-written draft, and its height is told",
             [NSString stringWithFormat:@"ink %.0f, higher %d, told %d", ink(), shell_composer_height(1, 1) > low, heard], @"ink 1, higher 1, told 1");
         g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:15 backing:NSBackingStoreBuffered defer:NO];
-        shell_watch(2), shell_lights(2, 14, 15), [g_win setContentSize:NSMakeSize(700, 500)];
         NSView *red = [g_win standardWindowButton:NSWindowCloseButton], *green = [g_win standardWindowButton:NSWindowZoomButton];
-        check("the window's buttons stay where the app has them as its size changes", [NSString stringWithFormat:@"%.0f %.0f %d", NSMinX(red.frame),
-            NSHeight(g_win.frame) - NSMaxY([red convertRect:red.bounds toView:nil]), NSMinX(green.frame) > NSMaxX(red.frame) + 14], @"14 15 1");
+        NSString *(^lights)(void) = ^{ return [NSString stringWithFormat:@"%.0f %.0f %.0f", NSMinX(red.frame), NSHeight(g_win.frame) - NSMaxY([red convertRect:red.bounds toView:nil]), NSMinX(green.frame) - NSMinX(red.frame)]; };
+        NSString *own = lights(), *app = [@"14 15 " stringByAppendingString:[own componentsSeparatedByString:@" "][2]];
+        shell_watch(2), shell_lights(2, 14, 15), [g_win setContentSize:NSMakeSize(700, 500)], check("the window's buttons stay where the app has them as its size changes", lights(), app);
+        shell_lights(2, 0, 0), check("and go back to where macOS has them", lights(), own);
         [g_board releaseGlobally];
     }
     if (g_failed) printf("%d failed\n", g_failed);

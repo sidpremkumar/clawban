@@ -1,8 +1,6 @@
 /// Draws the sidebar, and what of it lies over the window: the question, and the name of what is dragged.
 namespace sidebar
 
-/// The room over the rows, as high as the bar beside it. No zoom changes it.
-pub const TOP: f32 = 44.0
 priv const SIDE: f32 = 8.0
 priv const GAP: f32 = 2.0
 /// The most room the pinned rows take before they scroll.
@@ -16,13 +14,13 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
         v.describe(0, "Sidebar")
         v.col("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Room at the left for the window's own three buttons.
-            v.row("top", ui.Box { h: kit.pt(TOP), align: .Center, justify: .End, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+            v.row("top", ui.Box { h: kit.pt(kit.TOP_BAR), align: .Center, justify: .End, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
                 kit.icon_button(mut v, "new", "New", "plus", kit.ButtonLook { tip: "New board (⇧⌘N) or sidebar section" }, t, .Menu { of: .New, at: .None })
             }
             let look = kit.ScrollLook { bars: s.bars }
             kit.scroll(mut v, "upper", "Boards", s.upper, look, t, { what => In.Upper { what } }) { mut v, i => draw_row(mut v, s, s.rows[i], i, false, t) }
             if s.pinned.len() > 0 {
-                v.rect("line", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.color(.SidebarBorder)) }) })
+                kit.rule(mut v, "line", t, .SidebarBorder)
                 v.col("pinned", ui.Box { h: kit.pt(std.num.min(s.lower.total(), PINNED)) }) { mut v =>
                     kit.scroll(mut v, "lower", "Completed and suggested", s.lower, look, t, { what => In.Lower { what } }) { mut v, i => draw_row(mut v, s, s.pinned[i], i, true, t) }
                 }

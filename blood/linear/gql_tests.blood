@@ -61,6 +61,11 @@ test "what goes wrong is told apart, and only Linear's own no is a refusal" {
             // Nothing is tried again by itself.
             assert Shared.with_mutex(state) { mut s => s.said.len() } == 1
         }
+        // Done, with a complaint beside it: a refusal would undo what the user changed.
+        for (done, wanted) in [("true", "Unreadable"), ("false", "Refused")] {
+            set(state, 200, "{\"data\":{\"done\":{\"success\":$done}},\"errors\":[{\"message\":\"x\"}]}")
+            assert told_failure((try outside.Linear.archive(issue_id("i"))).error()?).starts_with(wanted)
+        }
         // The time it names, in the two ways it does. Nonsense is no more than a day.
         let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
         set(state, 429, "")
@@ -122,10 +127,20 @@ test "one issue, a search, and what is due" {
     let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
     defer Shared.release_mutex<Server>(move state)
     provide { Made(state), std.sys.Clock.Test } { provide { Live } {
-        set(state, 200, "{\"data\":{\"issue\":${issue_json("42", r#","comments":{"nodes":[{"body":"Sow","createdAt":"2026-12-01T10:00:00Z","user":{"name":"Ana"}},{"body":"LONG","user":null}]}"#).replace("LONG", "é".repeat(20_000))}}}")
+        set(state, 200, "{\"data\":{\"issue\":${issue_json("42", r#","comments":{"nodes":[{"body":"Sow","createdAt":"2026-12-01T10:00:00Z","user":{"name":"Ana"}},{"body":"LONG","user":null}],"pageInfo":{"hasNextPage":false,"endCursor":null}}"#).replace("LONG", "é".repeat(20_000))}}}")
         let one: data.Issue = outside.Linear.issues(.One("ENG-42"))?[0].clone()
-        assert one.comments[0] == data.IssueComment { at: base.Moment.parse("2026-12-01T10:00:00Z"), by: .Some("Ana"), text: "Sow" } && one.comments[1].by.is_none() && one.comments[1].text.len() == 20_000
+        assert one.comments[0] == data.IssueComment { at: base.Moment.parse("2026-12-01T10:00:00Z"), by: .Some("Ana"), text: "Sow" } && one.comments[1].by.is_none()
+        assert one.comments[1].text == comment_text("é".repeat(20_000)) && one.comments[1].text.ends_with("é\n\n[Clawban cut this comment here. The rest is in Linear.]")
+        // Wherever the end falls in a letter of two bytes, no half of it stays; what just fits is left as it is.
+        for start in ["", "x"] {
+            let said: str = comment_text("$start${"é".repeat(10_000)}x")
+            assert said.len() <= 20_000 && said.len() >= 19_999 && said.starts_with("${start}é") && said.ends_with("é$CUT")
+        }
+        assert comment_text("é".repeat(10_000)) == "é".repeat(10_000)
+        assert !one.more_comments && Shared.with_mutex(state) { mut s => s.bodies[0].contains("pageInfo { hasNextPage") }
         assert one.link.issue_id.text == "42" && last(state) == r#"{"id":"ENG-42"}"#
+        set(state, 200, "{\"data\":{\"issue\":${issue_json("42", r#","comments":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"c"}}"#)}}}")
+        assert outside.Linear.issues(.One("ENG-42"))?[0].more_comments
         set(state, 200, r#"{"data":{"issue":null}}"#)
         assert told_failure((try outside.Linear.issues(.One("ENG-9"))).error()?) == "NotFound: Linear has no issue ENG-9."
         set(state, 200, "{\"data\":{\"searchIssues\":{\"nodes\":[${issue_json("7", "")}]}}}")

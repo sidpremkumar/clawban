@@ -1,0 +1,79 @@
+/// The page of a board's missions.
+namespace missions
+
+priv fn World.page(w: World, at: base.Moment) -> data.MissionsPage {
+    let seen: data.Seen = data.Seen { at, ..w.seen() }
+    provide { Folded, Rules } { if data.MissionRules.page(w.boards, w.settings, .Missions(board_id()), seen) is .Some(.Missions(page)) { page.clone() } else { data.MissionsPage {} } }
+}
+/// The missions on the Bridge.
+priv fn World.bridge(w: World) -> str {
+    provide { Folded, Rules } {
+        let .Some(.Bridge(rows)) = data.MissionRules.page(w.boards, w.settings, .Bridge, w.seen()) else { return "no page" }
+        let out: str = ""
+        for row in rows { if row.blocking && row.what is .Continue { title, wave, stages, .. } { out.push("${row.board_name}: $title: W$wave ${std.text.join(stages, " ")}, ") } }
+        out
+    }
+}
+priv fn World.buttons(w: World) -> str { std.text.join(w.page(LATER).missions[0].next, ", ") }
+
+test "a mission's page says where each stage stands" {
+    let w: World = World.building(diamond(), .PauseEachStage, [criterion("AC-1", "S1")])?
+    w.read_pr(0, "## Proof\nSaw it.", .Some("abc1234567890abcdef1234567890abcdef12345"))
+    w.pr(0, .Open)
+    let _ = w.looks()
+    w.read_pr(0, "## Proof\nSaw it.", .Some("def5678901234567890abcdef1234567890abcde"))
+    let one: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert one.done == 0 && one.mission == w.m() && one.stages.map({ s => s.tag.clone() }) == ["S1", "S2", "S3", "S4", "S5"]
+    assert one.stages.map({ s => s.unblocked }) == [true, false, false, false, false] && one.stages[0].stale == .Some("Proof (abc1234 → def5678)")
+    w.pr(0, .Merged)
+    w.finish(0)
+    let then: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert then.done == 1 && then.stages.map({ s => s.unblocked }) == [true, true, true, true, false] && then.stages[0].stale.is_none()
+}
+
+test "a page doesn't change because time goes by, and others' pages are not ours" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    assert w.page(LATER) == w.page(base.Moment { ms: LATER.ms + 400 * 86_400_000 })
+    provide { Folded, Rules } {
+        assert data.MissionRules.page(w.boards, w.settings, .Boards, w.seen()).is_none()
+        assert data.MissionRules.page(w.boards, w.settings, .Missions(nil<base.of.Board>()), w.seen()) == .Some(.Missions(data.MissionsPage {}))
+    }
+}
+
+test "the page names what the user can press" {
+    let w: World = World.new()?
+    assert w.buttons() == "Cancel mission…"
+    w.phase(.Proposed)
+    assert w.buttons() == "Start planning, Not now"
+    w.phase(.Planning)
+    w.boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-min" } }))
+    assert w.does(mate(), submitting(numbered(2), [])) == "" && w.buttons() == "Keep planning, Approve anyway, Cancel mission…"
+    w.boards.boards[0].value.minion = .None
+    assert w.buttons() == "Approve and make 2 cards, Keep planning, Cancel mission…"
+    let paused: World = World.building(diamond(), .PauseEachStage, [])?
+    paused.pr(0, .Open)
+    assert paused.buttons() == "Continue W2, Cancel mission…"
+    let line: World = World.building(numbered(2), .PauseEachStage, [])?
+    line.pr(0, .Open)
+    assert line.does(mate(), .Amend { mission: mission_id(), amendment: data.AmendmentDraft { affected_stages: ["S1"], reason: "r", summary: "s" } }) == ""
+    assert line.buttons() == "Continue S2, Approve Amendment, Reject, Cancel mission…"
+    for i in 0..2u64 { line.pr(i, .Merged) }
+    let _ = line.looks()
+    assert line.buttons() == "Finish anyway, Approve Amendment, Reject, Cancel mission…"
+    let _ = line.looks()
+    assert line.buttons().starts_with("Run checks again, Finish anyway")
+    line.phase(.Done)
+    assert line.buttons() == ""
+}
+
+test "no Continue is offered while a decision waits" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    assert w.buttons().starts_with("Continue W2") && w.bridge() == "Trailhead: Offline mode: W2 S2 S3 S4, "
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { blocks: .Some("S2"), question: "Raise the cap?" } }) == ""
+    assert w.bridge() == "" && w.buttons() == "Cancel mission…" && w.m().phase == .Build && w.m().questions[0].value.blocks == .Some("S2")
+    assert w.does(.User, .Answer { mission: mission_id(), question: w.m().questions[0].value.id, answer: "Raise it" }) == "" && w.buttons().starts_with("Continue W2")
+    w.boards.boards[0].value.completed_at = .Some(LATER)
+    assert w.bridge() == ""
+}

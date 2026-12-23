@@ -199,7 +199,7 @@ layer OnDisk(home: str): outside.Others needs { std.sys.Fs, std.sys.Random } {
         folder.load(name, 1_000_000) catch { e => fail outside.Failed { fault: .Unreadable, why: e.text() } }
     }
     fn part(_path: str, _under: str, _from: u64, _most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
-    fn list(_folder: str, _under: str, _most: u32) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn list(_folder: str, _under: str, _most: u32, _links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
     fn make_folder(folder: str, _under: str) fails { outside.Failed } { let _ = place(home, "$folder/x")? }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
         let (folder, name) = place(home, path)?

@@ -122,6 +122,17 @@ test "a private repository's pictures get the addresses that open without signin
     assert with_signed(two, html) == two && with_signed("a < b, ![open, <img>, é", "") == "a < b, ![open, <img>, é"
 }
 
+/// Each is a million bytes and more: a search that began anew at each opening would take minutes or hours.
+test "a text that is all openings is read in one go" {
+    for (part, end) in [("<", ""), ("<", ">"), ("![", ""), ("![", "]"), ("![", "](${"a".repeat(1_000_000)}"), ("![", "](${" ".repeat(1_000_000)})"), ("![](", ""), ("<img ", ""), ("<img ", ">"), ("<!--", ""), ("<!-- -->", ""), ("<img src=x>", "")] {
+        let text = "${part.repeat(1_000_000 / part.len())}$end"
+        let read = with_signed(text, text)
+        assert if part == "<!-- -->" { read.is_empty() } else { read == text }
+    }
+    assert proof_in("## ${"*".repeat(1_000_000)}Proof${"_ ".repeat(500_000)}${"#".repeat(1_000_000)}\nSaw it.") == .Some("Saw it.")
+    assert with_signed("![a <img src=\"1\"> ] ![b](2)", "<img src=\"3\"><img src=\"4\">") == "![a <img src=\"3\"> ] ![b](4)"
+}
+
 test "many are looked at in batches, by name, and each keeps the address it was asked for with" {
     let d = Desk.new([batch([n for n in 1..=20]), batch([21, 22, 23, 24, 25, 7])])
     defer Desk.close(move d)

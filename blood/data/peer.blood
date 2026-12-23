@@ -9,7 +9,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     let .Some(program) = from else { return false }
     match call {
         .Hello { .. } | .News { .. } => true
-        .Read(what) => !(what is .Everything)
+        .Read(what) => !(what is .Everything || what is .Pushes { .. })
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
             .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. }))
@@ -81,9 +81,10 @@ priv fn BoardEdit.has_tool(edit: BoardEdit, is_new: bool) -> bool {
     }
 }
 
+/// Which mission a card is in changes through `MissionCommand.Cards` alone.
 priv fn CardEdit.has_tool(edit: CardEdit) -> bool {
     match edit {
-        .Title(_) | .Notes(_) | .Priority(_) | .Due(_) | .Labels(_) | .Mission(_) => true
+        .Title(_) | .Notes(_) | .Priority(_) | .Due(_) | .Labels(_) => true
         .T3(to) => to.is_some()
         _ => false
     }

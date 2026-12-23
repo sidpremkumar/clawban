@@ -112,7 +112,7 @@ test "a command, its answer and an event read back as they were sent" {
 test "what a sync sends and what came of it read back, and an old issue says no less than it did" {
     let link: IssueLink = IssueLink { identifier: "GAR-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i-1" }, url: "https://example.com/GAR-1" }
     let change: IssueChange = IssueChange { due: .Some(""), id: .Some(link.issue_id.clone()), milestone: .Some(base.TextId<base.of.LinearMilestone> { text: "" }), title: .Some("Rain") }
-    let push: IssuePush = IssuePush { board: board(), card: card(), change, sent: AgreedIssue { title: "Rain" }, theirs: .Some(AgreedIssue { title: "Sun" }) }
+    let push: IssuePush = IssuePush { board: board(), card: card(), change, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: AgreedIssue { title: "Rain" }, theirs: .Some(AgreedIssue { title: "Sun" }) }
     for went in [Went.Saved(SavedIssue { link, title: .Some("Rain") }), .Archived, .Refused("no"), .NotSent, .Unknown] {
         for command in [Command.Noticed(.IssuePushed { push: push.clone(), went: went.clone() }), .Card(.PushIssue(push.clone()))] {
             assert std.json.decode<Command>(std.json.encode<Command>(command))? == command
