@@ -54,6 +54,6 @@ priv fn ticket_parts(ticket: data.Issue, mark: Option<base.Fence>) -> Vec<str> {
 
 priv fn canvases(board: data.Board) -> str {
     let lines: Vec<str> = []
-    for c in board.linked_canvases { lines.push("- ${c.value.title}: https://studio.vitalize.build/c/${c.value.id.text} (id `${c.value.id.text}`)") }
-    "## Board canvas\n\nThe board \"${board.name}\" tracks its work in:\n${std.text.join(lines, "\n")}\n\nA linked canvas is the board's living tracking page on Vitalize Studio. Read it with the Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id keeps the link and bumps the version; only the canvas's owner can change it); add PRs or issues to it with canvas__link {id, refs}."
+    for c in board.linked_canvases { lines.push("- ${c.value.title}: ${c.value.address()} (id `${c.value.id.text}`)") }
+    "## Board canvas\n\nThe board \"${board.name}\" tracks its work in:\n${std.text.join(lines, "\n")}\n\n${data.LINKED_CANVAS_USE}"
 }

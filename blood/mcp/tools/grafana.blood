@@ -78,7 +78,7 @@ fn Call.try_queries(call: Call, queries: Map<str, data.CanvasQuery>) -> Vec<str>
             if data.Engine.read(.Query { query: query.clone(), minutes: 15 })? is .Query(found) && found.rows.is_empty() { warnings.push("Query \"$name\" returned no rows.") }
             (.None, false)
         } catch {
-            data.Refused { why, quoted } => (.Some(call.in_words(data.Refused { why: why.clone(), quoted })), why.starts_with(data.GRAFANA_LATE))
+            data.Refused { why, quoted, may_have_happened } => (.Some(call.in_words(data.Refused { why, quoted })), may_have_happened)
             data.Gone { .. } => (.Some("Clawban's engine didn't answer."), true)
         }
         is_late = is_late || std.sys.Clock.now() >= until
