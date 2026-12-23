@@ -38,7 +38,7 @@ priv fn draw_done(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) {
 priv fn draw_found(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let any = false
     for (service, name) in AGENTS {
-        let state = (s.services.rows.view_of().find({ row => row.service == service }) ?? data.ServiceRow { service, state: .Unchecked }).state
+        let state = (s.services.rows.find({ row => row.service == service }) ?? data.ServiceRow { service, state: .Unchecked }).state
         if !(state is .Off | .Unchecked) {
             any = true
             draw_done(mut v, name, "$name found", t)

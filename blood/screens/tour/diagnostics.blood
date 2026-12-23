@@ -27,8 +27,8 @@ pub fn hangs(text: str) -> Vec<Hang> {
 }
 
 priv fn first_line(line: str) -> Option<Hang> {
-    let open = line.find(" [")?
-    let shut = line.find("] ")?
+    let open = line.find(" [") ?? line.len()
+    let shut = line.find("] ") ?? 0
     if shut < open { return .None }
     .Some(Hang { at: base.Moment.parse(line[..open])?, build: line[open + 2..shut].clone(), says: line[shut + 2..].clone() })
 }
@@ -56,21 +56,23 @@ pub struct Diagnostics {
     why: str = ""
     /// The report whose stack is open.
     open: Option<u64> = .None
-    list: kit.Scroll = kit.Scroll.new([240.0])
+    list: kit.Scroll
 }
 
-pub fn Diagnostics.new(at: ui.Id) -> Diagnostics { Diagnostics { at } }
+pub fn Diagnostics.new(at: ui.Id) -> Diagnostics { Diagnostics { at, list: kit.Scroll.new([240.0]) } }
 
 /// The log, or `why` it can't be read.
 pub fn Diagnostics.show(mut d: Diagnostics, log: str, why: str) {
     d.why = why.clone()
     d.found = if why == "" { .Some(hangs(log)) } else { .None }
     d.open = .None
-    d.list = kit.Scroll.new([if i == 0 { 240.0f32 } else { 64.0 } for i in 0..d.rows()])
+    let sizes: Vec<f32> = [240.0]
+    for _ in 1..rows_of(d) { sizes.push(64.0) }
+    d.list = kit.Scroll.new(sizes)
 }
 
 /// The first row is all but the reports.
-priv fn Diagnostics.rows(d: Diagnostics) -> u64 { if d.found is .Some(all) { 1 + std.num.min(all.len(), LISTED) } else { 1 } }
+fn rows_of(d: Diagnostics) -> u64 { if d.found is .Some(all) { 1 + std.num.min(all.len(), LISTED) } else { 1 } }
 
 pub fn Diagnostics.on(mut d: Diagnostics, move input: LookIn, mut cmds: ui.Cmds<LookIn>) {
     match move input {
@@ -134,6 +136,6 @@ priv fn draw_hang(mut v: ui.View<LookIn>, ix: u64, hang: Hang, open: bool, now: 
             }
             if hang.stack.len() > 0 { kit.button(mut v, "stack", if open { "Hide Stack" } else { "Show Stack" }, kit.ButtonLook {}, t, .Fold { ix }) }
         }
-        if open { v.text("places", hang.stack.join("\n"), t.words(mut v, .Mono, .TextDim)) }
+        if open { v.text("places", std.text.join(hang.stack, "\n"), t.words(mut v, .Mono, .TextDim)) }
     }
 }

@@ -134,7 +134,7 @@ test "the picture moves with the time, and holds still when nothing may move" {
 }
 
 test "a log of hangs is read back as it was written, newest first" {
-    let when = base.Moment.parse("2026-12-17T10:11:12.345Z")?
+    let when = base.Moment.parse("2026-12-17T10:11:12.345Z") ?? base.Moment { ms: 0 }
     let old = Hang { at: when, build: "com.example.lab 0.1 (7)", says: "Main thread blocked for 2.0 s", stack: ["0  clawban +0x10", "1  dyld +0x4"] }
     let new = Hang { at: when.plus(base.Span { ms: 3000 }), build: "com.example.lab 0.1 (7)", says: "Main thread answered again after a 3.1 s hang" }
     let log = "${old.text()}${new.text()}"
@@ -144,9 +144,9 @@ test "a log of hangs is read back as it was written, newest first" {
     d.show(log, "")
     let cmds = ui.Cmds.new<LookIn>()
     d.on(.Copy, mut cmds)
-    assert d.outs == [Asked.Read, .Copy { text: log }] && d.rows() == 3
+    assert d.outs == [Asked.Read, .Copy { text: log }] && rows_of(d) == 3
     d.show("", "It is a folder.")
-    assert d.found is .None && d.rows() == 1
+    assert d.found is .None && rows_of(d) == 1
 }
 
 priv fn draw_page(d: Diagnostics, mut v: ui.View<LookIn>) { draw_diagnostics(mut v, "page", d, base.Moment.parse("2026-12-17T11:11:12Z") ?? base.Moment { ms: 0 }, kit.Theme.new(.Dark)) }
