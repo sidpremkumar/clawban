@@ -8,7 +8,7 @@ fn tool_of(cli: data.RexCli) -> str { match cli { .Claude => "claude", .Codex =>
 
 /// Whether it can be passed as a model's name.
 pub fn is_model(name: str) -> bool {
-    name.len() > 0 && name.len() <= 80 && is_plain(name.byte(0)) && name.skip_bytes(0) { c => is_plain(c) || "._:/-".contains_byte(c) } == name.len()
+    name.len() > 0 && name.len() <= 80 && is_plain(name.byte(0)) && name.skip_bytes(0) { c => is_plain(c) || c == '.' || c == '_' || c == ':' || c == '/' || c == '-' } == name.len()
 }
 
 priv fn is_plain(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }

@@ -22,15 +22,17 @@ const REX_APP: str = "com.superlogical.rex"
 pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places): outside.Agents
     needs { outside.Programs, outside.Desktop, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { outside.Failed } { look(state, places.states, secrets, threads)? }
+    /// Rex has no mark for what is new.
+    fn news(since: str) -> outside.AgentNews fails { outside.Failed } { outside.AgentNews { stamp: "", threads: .None } }
     fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } { start(state, secrets, places, launch)? }
-    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct) fails { outside.Failed } {
+    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } {
         let pane = pane_of(state, thread) ?? fail unread(thread)
         match what {
-            .Send { text, typed, .. } => send(state, secrets, places, pane, text, typed)?,
+            .Send { text, .. } => send(state, secrets, places, pane, text, by_user)?,
             .Settle(true) => settle(state, secrets, places, pane)?,
             .LetGo => clean_up(state, secrets, places, pane, "detach"),
             .Show => show(secrets, pane)?,
-            .Unsend { .. } | .Answer { .. } | .Stop | .SetModel(_) | .Settle(false) | .Rename(_) | .Restart => { fail refused("Rex can't do that.") }
+            .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop | .SetModel(_) | .Settle(false) | .Rename(_) | .Restart => { fail refused("Rex can't do that.") }
         }
     }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } {
@@ -55,7 +57,10 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     let program = outside.Programs.find(tool_of(cli)) ?? fail outside.Failed { fault: .NotReady, why: "${tool_of(cli)} CLI was not found in a trusted directory." }
     let title = one_line(launch.title, 48)
     let label = if title.is_empty() { "agent-${agent[29..]}" } else { title }
-    let env = ["CLAWBAN_AGENT_ID=$agent", "CLAWBAN_BOARD_ID=${owner.board.text()}", "CLAWBAN_ROLE=${role_of(owner.seat)}", "CLAWBAN_RUNTIME=rex", "CLAWBAN_TOKEN_FILE=${owner.token_file}", "PATH=${path_for(places.home)}"]
+    let env: Vec<str> = [
+        "CLAWBAN_AGENT_ID=$agent", "CLAWBAN_BOARD_ID=${owner.board.text()}", "CLAWBAN_ROLE=${role_of(owner.seat)}"
+        "CLAWBAN_RUNTIME=rex", "CLAWBAN_TOKEN_FILE=${owner.token_file}", "PATH=${path_for(places.home)}"
+    ]
     for entry in env { if entry.ends_with("=") || entry.contains("\0") || entry.contains("\n") || entry.contains("\r") { fail refused("An agent in Rex can't be told that.") } }
     let prompt = if launch.prompt.len() <= LONGEST_PROMPT { launch.prompt.clone() } else {
         try {
@@ -66,7 +71,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     take_turn(state)?
     let place = try open(secrets, session_label(owner), label, folder, env, command(cli, program, model, args, prompt))
     Shared.with_mutex(state) { mut known => known.opening = false }
-    let (session, window, block) = place catch { e => {
+    let (session, window, block) = match place { .Ok(p) => p, .Err(e) => {
         // Where nobody knows whether the pane is there, its agent may still have to read its prompt.
         if !(e.fault is .TimedOut | .Unreadable) { let _ = try places.prompts.remove("$agent$PROMPT") }
         fail e
@@ -95,7 +100,7 @@ priv fn role_of(seat: outside.PaneRole) -> str { match seat { .Card(_) => "card"
 
 /// Where a pane finds programs. Written out in full, since nothing there would put a home folder for a `~`.
 priv fn path_for(home: str) -> str {
-    let at = home.trim_end_matches("/")
+    let at = if home.ends_with("/") { home[..home.len() - 1] } else { home }
     "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$at/.local/bin:$at/.cargo/bin:$at/.bun/bin"
 }
 
@@ -135,12 +140,12 @@ priv fn open(secrets: Shared<std.sync.Mutex<keys.Redactor>>, label: str, window:
 
 /// Submits a message to the command line in a pane: on its input, never as an argument, and only when the command line still runs
 /// there, so that nothing is ever typed into a shell. What the user didn't type waits until the agent asks nothing.
-fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, text: str, typed: bool)
+fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, text: str, by_user: bool)
     needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
     let message = printable(text).trim().clone()
     if message.is_empty() { fail refused("There is nothing to send.") }
     let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
-    if !typed {
+    if !by_user {
         let says = said(places.states, secrets, pane.agent_id.text, block).map({ move s => s.state })
         let why = match says {
             .None => "hasn't said how it is doing",
@@ -156,7 +161,7 @@ fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<key
     if !program.is(pane.cli) { fail outside.Failed { fault: .Refused, why: "${tool_of(pane.cli)} doesn't run in that pane now, so Clawban typed nothing into it.", quoted: program.name.clone() } }
     let _ = change_rex(secrets, ["--autostart=false", "send", "--submit", "-s", session, "-b", block], "$message\n", "passed the message on")?
     let entry = Entry.of("send", pane)
-    entry.reason = .Some(if typed { "interactive" } else { "automated" })
+    entry.reason = .Some(if by_user { "interactive" } else { "automated" })
     entry.note(state, secrets, places.logs)
 }
 
@@ -172,7 +177,9 @@ fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<k
             e => if e.fault is .NotFound | .Unreachable { "" } else { fail e }
         }
         let looks: u32 = 0
-        while (beside(secrets, pane) catch { e => if e.fault == .Unreachable { 0 } else { fail e } }) > 0 {
+        loop {
+            let left: u64 = beside(secrets, pane) catch { e => if e.fault == .Unreachable { 0 } else { fail e } }
+            if left == 0 { break }
             looks += 1
             if looks == LOOKS { fail outside.Failed { fault: .TimedOut, why: "Rex closes the pane, but it isn't gone yet. Try again in a moment." } }
             std.sys.Clock.sleep(AGAIN)
@@ -221,7 +228,7 @@ fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
 /// Rex.app in what `rex client ls` prints, if it is there and connected.
 priv fn client(answer: str) -> Option<str> {
     for one in objects_in(object(answer)?, "clients")? {
-        let kind = if part(one, "info") is .Some(info) { text_in(info, "kind") } else { .None }
+        let kind: Option<str> = if part(one, "info") is .Some(info) { text_in(info, "kind") } else { .None }
         if kind == .Some("app") && text_in(one, "connection_state") == .Some("connected") {
             if id_in(one, "client_id", { id => has_form(id, "client:") }) is .Some(id) { return .Some(id) }
         }
