@@ -396,8 +396,8 @@ pub struct CardDraft {
     NoteTold { mission: base.Id<base.of.Mission>, note: MissionNote }
     /// Something about the board's cards or pull requests is new: `missions` answers with all that is still owed.
     LookAtMissions { board: base.Id<base.of.Board> }
-    /// `.None` when it went well.
-    Synced { board: base.Id<base.of.Board>, trouble: Option<str> }
+    /// How a sync of that team and project ended; `trouble` is `.None` when it went well. A board with another link by now stays as it is.
+    Synced { board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>, trouble: Option<str> }
     /// Whether this thread was settled for its card's stay in Done. Off when the card left, so that its next stay counts anew.
     /// On a hands-off card nothing was done, and the log says that.
     SettledInDone { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, on: bool }
