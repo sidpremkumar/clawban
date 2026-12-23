@@ -10,7 +10,8 @@
 // One command a line; points from the content's top left:
 //   win TITLE (waits for it; the rest goes to this window) · size W H · wait MS · say WORDS
 //   move X Y · down X Y · drag X Y MS · up · click X Y [COUNT] · right X Y · wheel X Y DY [TIMES]
-//   keys (from here on the window believes that it has the keyboard; the user's app keeps it) ·
+//   keys (from here on the window believes that it has the keyboard; the user's app keeps it. Plain keys then bypass AppKit's
+//   key path and macOS's text input, see believe_in_keys: this shows what a view does with a key, not that one gets there) ·
 //   key CODE [cmd,shift,opt,ctrl] · type TEXT · shot NAME · ax NAME · press LABEL (through accessibility)
 //   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
 //   a few tenths of a second behind that tree: use it before a shot)
@@ -165,8 +166,9 @@ static void replace(Class class, SEL name, id block) {
     method_setImplementation(m, imp_implementationWithBlock(block));
 }
 
-// Only this process is told so, so the user's app keeps the keyboard and its window stays in front. macOS's own part of typing
-// (dead keys, input methods) goes with the real keyboard, so letters skip it here.
+// Only this process is told so, so the user's app keeps the keyboard and its window stays in front. This bypasses
+// AppKit's key path (keys without command go straight to the window) and macOS's text input (letters go in by insertText:, so
+// no dead keys, input methods, key repeat or autocorrection). Neither works in an app that isn't really active.
 static void believe_in_keys(void) {
     if (g_focus) return;
     replace(NSWindow.class, @selector(isKeyWindow), ^BOOL(NSWindow *w) { return w == g_win; });

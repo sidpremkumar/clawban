@@ -118,6 +118,10 @@ early replay in a window once selected nothing) and `kit/text/sizes_tests.blood`
 Blood has two tests that Rust needs none of, because the text is AppKit's and the draft Blood's: "what the box said before an
 edit reached it is old", and "a new line in place of what is selected, and undo has nothing after a send".
 
+The case `scripts/drive/cases/mac/write.txt` plays the box in a window that only believes it has the keyboard. It shows what
+the box does once a key has reached it. It doesn't prove real focus, plain keys on their way through AppKit, or macOS's text
+input (dead keys, input methods). `scripts/drive/cases/mac/accent.txt` is for real focus and a dead key, and hasn't been played.
+
 | Rust test | Blood |
 | --- | --- |
 | `clawban-kit/src/composer/tests.rs` `a_fence_opens_a_block_with_its_closing_fence` | `kit/composer/draft_tests.blood` "what a new line does" |
