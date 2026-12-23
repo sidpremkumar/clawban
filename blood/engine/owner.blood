@@ -14,11 +14,14 @@ pub struct Owner {
     /// Which engine this is, for `data.News`.
     pub name: str
     pub boards: json.Kept<data.Workspace>
-    pub settings: data.Settings
+    /// As the file has them, also what only a newer build knows.
+    pub settings: json.Kept<data.Settings>
     /// What was seen outside. It is of the moment of the last command; no page says anything else at another one.
     pub seen: data.Seen
     /// Since when the boards can't be saved, and why.
     pub trouble: Option<data.Trouble> = .None
+    /// The same of the settings.
+    settings_trouble: Option<data.Trouble> = .None
     /// The data folder, by its path.
     home: str
     /// The same as it is held: everything with it fails once it was moved or replaced.
@@ -39,15 +42,25 @@ pub struct Owner {
     starts: Vec<Begun> = []
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
+    /// How the services stood when somebody asked them last, and which secrets there are. In memory only.
+    stood: Vec<data.ServiceRow> = [], ready: Map<str, bool> = Map.new(), only_rex: bool = false, grafana_for: str = "", hooks: Vec<data.HookRow> = [], tools: Vec<data.ToolsRow> = []
+    /// The path of the MCP bridge in this app, from whoever starts the engine.
+    pub bridge: str = ""
     /// What came back of it. In memory only.
     heard: Vec<Heard> = []
     /// The user's projects in Linear, as its loop said them last. In memory only.
     projects: Vec<data.Named> = []
+    /// The lists of pull requests that were read last. In memory only.
+    lists: Vec<Listed> = []
+    /// What the agents that wait ask, by their threads. In memory only.
+    requests: Map<str, Vec<data.Request>> = Map.new()
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
     /// Threads that something is done with, and the messages of others that wait for one of those.
     holds: Vec<Hold> = []
     waiting: Vec<Errand> = []
+    /// The number of the last message that got its thread.
+    turns: u64 = 0
     /// What `crew` saw last of the coordinators' threads.
     found: Vec<crew.Found> = []
     /// What couldn't be done outside, the newest last. In memory only.
@@ -71,7 +84,7 @@ fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move 
     // What the engine before this one didn't come to.
     remove_noted(mut boards, home)
     let sidebar: Option<data.Page> = data.BoardRules.page(boards.value, settings, .Boards, seen)
-    Owner { name: name.clone(), boards, settings, seen, home: home.clone(), folder, sidebar }
+    Owner { name: name.clone(), boards, settings: json.keep(settings), seen, home: home.clone(), folder, sidebar }
 }
 
 /// What a batch came to. `answers` are in the order of the asks. `after` is for outside, and may happen now that all is saved.
@@ -86,6 +99,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     let before: u64 = o.last()
     let topics: Vec<data.Topic> = o.see(asks)
     let done: Done = o.act_on(asks, at)
+    for topic in o.hear_requests(asks) { topics.push(topic.clone()) }
     // What was seen counts whatever became of the asks, and is said once.
     let told: Vec<data.Event> = o.news(o.name, before, true).events
     o.tell(topics.filter({ topic => !told.contains(.Changed(topic.clone())) }))
@@ -93,23 +107,51 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     done
 }
 
+/// One whose rules need what was just read outside for it. That counts for this one alone.
+fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment) -> Done needs { Rules, Saves } {
+    let was: data.Seen = o.seen.clone()
+    o.seen = data.Seen { issues: found.issues.clone(), due: found.due.clone(), states: found.states.clone(), threads: found.threads.clone(), projects: found.projects.clone(), files: found.files.clone(), ..was.clone() }
+    let done: Done = o.act_all([ask.clone()], at)
+    o.seen = data.Seen { at: o.seen.at, pulls: o.seen.pulls.clone(), starting: o.seen.starting.clone(), ..was }
+    done
+}
+
+/// Why the rules refuse it whatever is read outside for it: whoever may not do it hears nothing from there, and nothing is asked.
+/// It works on a copy, and nothing of it stays.
+fn Owner.refuses(o: Owner, ask: data.Ask, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    let (next, seen): (json.Kept<data.Workspace>, data.Seen) = (o.boards.clone(), data.Seen { at, ..o.seen.clone() })
+    let (made, after, moves): (bool, Vec<Errand>, Moves) = (false, [], Moves.new(next.value, o.on_way, o.redactor))
+    let came = try { make(mut next, o.settings.value, ask, seen, o.is_dry_run, mut made, mut after, mut moves)? }
+    let .Err(why) = came else { return .None }
+    // What `data.Seen` says of something that nobody read yet.
+    let none: data.Seen = data.Seen { at, zone_minutes: 0 }
+    let unread: Vec<Option<data.Refused>> = [(try none.issue("")).err(), (try none.all_due()).err(), (try none.thread(base.TextId<base.of.Thread> { text: "" })).err(), (try none.repo_files()).err()]
+    if unread.any({ one => one is .Some(said) && said.why == why.why }) { .None } else { .Some(why.clone()) }
+}
+
 priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
     // A refusal by its place. One by a rule spoils the copy, for it may have changed a part before: then the rest is done anew
     // without it, so this goes round at most once for each ask.
     let refused: Map<u64, data.Refused> = Map.new()
     o.seen.at = at
+    // These are in a file of their own, whatever becomes of the boards.
+    let chosen: Map<u64, Result<data.Answer, data.Refused>> = o.choose(asks, at)
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
         let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
         let seen: data.Seen = o.seen.clone()
         let is_spoilt: bool = for i in 0..asks.len() {
+            if chosen.lookup(i) is .Some(came) {
+                answers.push(came)
+                continue
+            }
             if refused.lookup(i) is .Some(why) {
                 answers.push(.Err(why))
                 continue
             }
             let made: bool = false
-            let came = try { make(mut next, o.settings, asks[i], seen, o.is_dry_run, mut made, mut after, mut moves)? }
+            let came = try { make(mut next, o.settings.value, asks[i], seen, o.is_dry_run, mut made, mut after, mut moves)? }
             if came is .Err(why) {
                 refused.insert(i, why.clone())
                 if made { break true }
@@ -125,17 +167,29 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             let _ = moves.write(o.home)
             return Done { after: o.begin(move after, asks, mut answers, at), answers }
         }
+        for errand in without_card(o.boards.value, next.value) { after.push(errand.clone()) }
         let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
         if failed is .Some(why) {
             let _ = moves.drop_pictures(o.home)
             let none: Vec<Result<data.Answer, data.Refused>> = []
-            for i in 0..asks.len() { none.push(.Err(refused.lookup(i) ?? why.clone())) }
+            for i in 0..asks.len() { none.push(chosen.lookup(i) ?? .Err(refused.lookup(i) ?? why.clone())) }
             o.follow_pushes(asks, none, [])
             return Done { answers: none, after: [] }
         }
         let _ = moves.write(o.home)
         return Done { after: o.begin(move after, asks, mut answers, at), answers }
     }
+}
+
+/// The tokens of agents in Rex whose card was deleted, by whatever command, or is being deleted. With a board go those of all on it anyway.
+priv fn without_card(old: data.Workspace, new: data.Workspace) -> Vec<Errand> {
+    let out: Vec<Errand> = []
+    for c in old.cards {
+        if c.value.agent is .Some(agent) && agent.value.rex is .Some(pane) && has_card(old, c.value.id) && !has_card(new, c.value.id) && new.boards.any({ b => b.value.id == c.value.board_id }) {
+            out.push(Errand { command: .Card(.Delete { card: c.value.id }), by_user: false, ends: .Some(pane.value.agent_id.clone()) })
+        }
+    }
+    out
 }
 
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
@@ -150,7 +204,8 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     o.boards = next
     if o.sidebar_changed() { topics.push(.Boards) }
-    if o.trouble.take().is_some() || before != now { topics.push(.Health) }
+    let is_forgotten: bool = o.forget_gone()
+    if o.trouble.take().is_some() || before != now || is_forgotten { topics.push(.Health) }
     o.tell(topics)
     remove_noted(mut o.boards, o.home)
     .None
@@ -187,6 +242,13 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? } else { todo[i].clone() }
         // It would be remembered with the change, and nobody but the app knows it anyway.
         if command is .App(.Look { .. }) { fail data.Refused { why: "Only the app says what the user looks at." } }
+        if i == 0 && command is .App(what) {
+            if ask.by != .User { fail data.Refused { why: ONLY_THE_USER } }
+            if !is_built(what) { fail data.Refused { why: NOT_YET } }
+            // The rules have no say in it, and the boards don't change.
+            after.push(Errand { command, by_user: true })
+            break
+        }
         if command is .Mission(what) && is_the_users(what, i > 0) {
             // What follows comes from the rules, and here nobody would be left to ask about.
             if i > 0 { fail data.Refused { why: "What only the user says about a mission can't follow from another change." } }
@@ -197,9 +259,9 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
-        if command is .Noticed(.Suggested { .. }) {
-            if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what reads Linear for Clawban says that." } }
-            // `Owner.suggest` has them already.
+        if command is .Noticed(.Fleeting(_)) {
+            if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what looks outside for Clawban says that." } }
+            // `act_all` takes them.
             return answer
         }
         if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
@@ -217,6 +279,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
             // Its pane would stay, with a token that still speaks for the seat.
             if had is .Some(who) && who.rex.is_some() { after.push(Errand { command: command.clone(), by_user: ask.by == .User, leaver: had }) }
+            if command is .Board(.Delete { .. }) { after.push(Errand { command: command.clone(), by_user: ask.by == .User }) }
             moves.look(mut kept.value, at)
             for line in came.log { moves.log(at, line) }
             if i == 0 { answer = came.answer }
@@ -236,7 +299,10 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         }
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
-        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { move command }, by_user: ask.by == .User && is_theirs, asked_by })
+        let change: str = if is_kept && ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
+        let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { Errand { command: move command, by_user: false } }
+        errand.command = without_secrets(errand.command, moves.redactor)
+        after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, ..errand })
     }
     drop_completed(mut kept.value, at)
     // Before it is kept: the same change again hears what was so the first time.
@@ -247,6 +313,24 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         if count > data.CHANGES_KEPT { kept.value.changes = kept.value.changes.slice(count - data.CHANGES_KEPT, count) }
     }
     answer
+}
+
+/// A notification stays on the screen and in macOS's list, so no secret is in it. Every one comes by here, whatever made it. A rule
+/// may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
+priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.Command {
+    let .Crew(.NotifyUser { board, card, mission, title, text, action, kind }) = command else { return command.clone() }
+    let safe: Vec<str> = []
+    for words in [title.clone(), text.clone()] {
+        let parts: Vec<str> = redactor.clean(words).split("…")
+        for i in 1..parts.len() {
+            let b: [u8] = parts[i - 1]
+            let from: u64 = b.len()
+            while from > 0 && b[from - 1] > 32 && b[from - 1] < 127 { from -= 1 }
+            if b.len() - from >= 12 { parts[i - 1] = parts[i - 1][..from].clone() }
+        }
+        safe.push(std.text.join(parts, "…"))
+    }
+    .Crew(.NotifyUser { board, card, mission, title: safe[0].clone(), text: safe[1].clone(), action: action.clone(), kind })
 }
 
 /// Whether what follows is the very thing that was asked for. The rules put a start in another form, of the card they made for it or
@@ -305,18 +389,26 @@ priv fn seat_as(by: data.Caller) -> Option<(base.Id<base.of.Board>, data.Seat)> 
     }
 }
 
-/// The user's words to a coordinator, with what waits for the user, so that an answer in the chat settles that too.
-priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> data.Command needs { data.BoardRules, data.MissionRules, std.sys.Random } fails { data.Refused } {
-    if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) {
-        let inbox: str = data.BoardRules.reminders(boards, board, seat, base.Fence.new(new_ids(1)?[0]))
-        return .Agent(.Send { thread: thread.clone(), text: "$text$inbox${data.MissionRules.reminders(boards, settings, seen, board, seat)}", deliver, reset_loop, pictures: pictures.clone() })
+/// The rules may put a message in other words. It is still the one whose end somebody waits for.
+priv fn is_their_message(asked: data.Command, command: data.Command) -> bool {
+    asked is .Agent(.Send { thread, .. }) && command is .Agent(.Send { thread: there, .. }) && data.same_thread(thread, there)
+}
+
+/// The user's words to a coordinator, with what is new and what waits for the user, so that an answer in the chat settles that too.
+/// A mate that is settled, or whose mission is over, has nothing to settle there any more.
+priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> Errand needs { Rules, std.sys.Random } fails { data.Refused } {
+    if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) && boards.seats_on(board).any({ one => one.0 == seat }) {
+        let aside: data.Aside = data.BoardRules.reminders(boards, board, seat, base.Fence.new(new_ids(1)?[0]))
+        let words: str = "$text${aside.text}${data.MissionRules.reminders(boards, settings, seen, board, seat)}"
+        let heard: Option<data.Noticed> = if aside.notes.is_empty() { .None } else { .Some(.Heard { board, seat, thread: thread.clone(), notes: aside.notes }) }
+        return Errand { command: .Agent(.Send { thread: thread.clone(), text: words, deliver, reset_loop, pictures: pictures.clone() }), by_user: false, heard }
     }
-    command.clone()
+    Errand { command: command.clone(), by_user: false }
 }
 
 /// What a mission's mate is told that carries on, after a `Replace` or at a new try. Whoever starts it asks then, not before:
 /// a handoff takes minutes.
-pub fn Owner.prompt(o: Owner, mission: base.Id<base.of.Mission>) -> str needs { data.MissionRules } { data.MissionRules.prompt(o.boards.value, o.settings, o.seen, mission) }
+pub fn Owner.prompt(o: Owner, mission: base.Id<base.of.Mission>) -> str needs { data.MissionRules } { data.MissionRules.prompt(o.boards.value, o.settings.value, o.seen, mission) }
 
 /// What the same change was answered before.
 priv fn first_answer(boards: data.Workspace, change: str, hash: u64) -> Option<data.Answer> fails { data.Refused } {
@@ -350,9 +442,10 @@ pub fn is_outside(command: data.Command) -> bool {
             .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .Delete { .. } | .SetParent { .. } | .SetAutoMove { .. } => false
             .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_) => false
         }
-        .Board(what) => what is .Sync { .. } || what.asks_first()
+        .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }
-        .Mission(_) | .Inbox(_) | .Noticed(_) => false
+        .Noticed(what) => what is .PullsLabelled { .. }
+        .Mission(_) | .Inbox(_) => false
     }
 }
 
@@ -423,9 +516,12 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Everything => return .Everything(o.boards.value.clone())
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
+        .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
+        .Settings => return .Settings(o.settings_page())
+        .Connections => return .Connections(o.connections())
         .Health => {
             let troubles: Vec<data.Trouble> = []
-            if o.trouble is .Some(trouble) { troubles.push(trouble.clone()) }
+            for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
             if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
             if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
             for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
@@ -436,8 +532,8 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         }
         _ => ()
     }
-    let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings, what, o.seen)
-    if data.BoardRules.page(o.boards.value, o.settings, what, o.seen) is .Some(page) {
+    let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings.value, what, o.seen)
+    if data.BoardRules.page(o.boards.value, o.settings.value, what, o.seen) is .Some(page) {
         if page is .Bridge(rows) && missions is .Some(.Bridge(paused)) { return .Bridge(with_paused(rows, paused)) }
         if page is .Board(it) {
             let own: data.BoardPage = it.clone()

@@ -23,9 +23,9 @@ namespace data
 /// `Waiting`: for the user.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ChatState { Done, Running, Waiting, Failed, Stopped }
 
-/// A picture in a message. `path` comes from what somebody else wrote, so it may be anything. A web address there is never fetched. Only
-/// a plain file is read, only through `outside.Others`, up to a limit, and shown only when its first bytes are a picture's. For
-/// anything else there is the name alone. The same goes for a Markdown picture in an entry's `text`, which the screen loads itself.
+/// A picture in a message. `path` comes from what somebody else wrote, so it may be anything. A web address there is never fetched.
+/// `shell/native/picture.m` reads it, only a plain file on this Mac up to a limit, and shows only a picture by its first bytes, or an
+/// SVG. For anything else there is the name alone. The same goes for a Markdown picture in an entry's `text`, which the screen loads itself.
 @derive(std.Json, Eq) pub struct ChatPicture { pub name: str, pub path: str }
 
 /// A page that an agent drew in the chat. `path` is another program's file: it is read only through `outside.Others`, only below the
@@ -245,7 +245,7 @@ pub fn Issue.to_link(issue: Issue) -> json.Kept<IssueLink> {
 
 /// Something with a name: a team, a project, a state or a milestone of Linear's, a model or a skill.
 @derive(std.Json, Eq) pub struct Named {
-    /// Of a model: all that can be set on it, one option after the other.
+    /// Of a model: all that can be set on it, one option after the other. With `Source.StartsWith` only what is set.
     pub choices: Vec<ModelChoice> = []
     /// Of a state: its colour in Linear, as `#rrggbb`.
     pub color: Option<str> = .None
@@ -254,7 +254,7 @@ pub fn Issue.to_link(issue: Issue) -> json.Kept<IssueLink> {
     pub more: str = "", pub name: str
     /// Of what can follow a slash; `more` is then what it does, in the words of whoever wrote it.
     pub skill: Option<SkillOf> = .None
-    /// Of one of the user's projects: the ids of its teams; `more` then has their keys, as people know them.
+    /// Of a project: the ids of its teams, the first is the one a new board takes. `more` then has that one's key.
     pub teams: Vec<str> = []
     /// Its page in Linear.
     pub url: Option<str> = .None
@@ -272,6 +272,9 @@ pub fn Named.column_role(state: Named) -> ColumnRole {
         _ => .Todo
     }
 }
+
+/// How it is said that no query can be asked. Who tries several stops there, and knows it by this.
+pub const GRAFANA_UNSET: str = "Grafana isn't set up."
 
 /// Whether a canvas may read this source of Grafana's: logs and SQL databases can hold what isn't for one.
 pub fn Named.canvas_may_read(source: Named) -> bool {

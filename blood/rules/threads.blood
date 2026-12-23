@@ -9,9 +9,14 @@ const LEAVING: str = "That card is being deleted."
 priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, now: data.Now) -> data.Outcome fails { data.Refused } {
     match command {
         .QuickTask { board, column, ticket, hands_off, how } => quick_task(mut boards, board, column, ticket, hands_off, how, now)?
-        .Import { board, thread, card: .None, column, ticket, hands_off, title, cli } => import_thread(mut boards, board, called(now.seen.thread(thread)?, title, cli), column, ticket, hands_off, title.is_some(), now)?
+        .Import { board, thread, card: .None, column, ticket, hands_off, title, cli } => {
+            let b: u64 = board_at(boards, board)?
+            check_free(boards, thread, .None, .None)?
+            let _ = column_among(boards.boards[b].value, column, [])?
+            import_thread(mut boards, board, called(now.seen.thread(thread)?, title, cli), column, ticket, hands_off, title.is_some(), now)?
+        }
         .Import { board, thread, card: .Some(card), .. } => {
-            switch_thread(mut boards, board, card, now.seen.thread(thread)?, now.seen.at)?
+            switch_thread(mut boards, board, card, thread, now)?
             data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
         }
         .Start { card, .. } => {
@@ -26,7 +31,7 @@ priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, no
             reset_loop(mut boards, card_at(boards, card)?, "Reset from Card Detail", now.seen.at)?
             data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
         }
-        .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } => outside(.Agent(command.clone()))
+        .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } => outside(.Agent(command.clone()))
     }
 }
 
@@ -139,7 +144,6 @@ priv fn import_thread(
 ) -> data.Outcome fails { data.Refused } {
     if thread.runtime == .Rex { return import_pane(mut boards, id, thread, asked, ticket, now)? }
     let b: u64 = board_at(boards, id)?
-    check_free(boards, thread.id, .None, .None)?
     let agent: data.Agent = agent_of(thread, .None, now.seen.at)
     let column: base.Id<base.of.Column> = column_among(boards.boards[b].value, asked, roles_of(agent))?
     let title: str = data.without_mark(thread.title)
@@ -222,7 +226,7 @@ priv fn agent_of(thread: data.Thread, old: Option<data.Agent>, at: base.Moment) 
     let ours: bool = false
     if old is .Some(last) {
         if last.title_prefixed.is_some() { prefixed = .Some(true) }
-        ours = last.runs_in() == .T3 && (last.launched_by_clawban ?? last.title_prefixed.is_some())
+        ours = last.is_ours_in_t3()
     }
     data.Agent {
         launched_by_clawban: .Some(ours), link: thread.link.clone(), pull_requests: [json.keep(pull.clone()) for pull in thread.pulls]
@@ -240,14 +244,15 @@ priv fn roles_of(agent: data.Agent) -> Vec<data.ColumnRole> {
 }
 
 /// Puts another thread on a card, which stays where it is and remembers the one it had.
-priv fn switch_thread(mut boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Card>, thread: data.Thread, at: base.Moment) fails { data.Refused } {
+priv fn switch_thread(mut boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Card>, asked: base.TextId<base.of.Thread>, now: data.Now) fails { data.Refused } {
     let i: u64 = card_at(boards, id)?
     if boards.cards[i].value.board_id != board { fail gone("card") }
     if boards.cards[i].value.pending_archive { fail no(LEAVING) }
+    check_free(boards, asked, .None, .Some(id))?
+    let thread: data.Thread = now.seen.thread(asked)?
     check_t3(thread)?
-    check_free(boards, thread.id, .None, .Some(id))?
     let old: Option<data.Agent> = if boards.cards[i].value.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }
-    take_agent(mut boards.cards[i].value, agent_of(thread, old, at))
+    take_agent(mut boards.cards[i].value, agent_of(thread, old, now.seen.at))
 }
 
 /// Gives the card another agent. It remembers the thread it had.

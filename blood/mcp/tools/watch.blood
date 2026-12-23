@@ -1,0 +1,114 @@
+/// The tool that has Clawban tell a board's coordinator how a pull request goes on.
+namespace mcp.tools
+
+@derive(std.Json) struct WatchedInfo {
+    url: str, number: u64, since: str
+    @std.Json(omit_empty: true) why: Option<str>
+    @std.Json(omit_empty: true) state: Option<str>
+}
+@derive(std.Json) struct WatchesInfo { board: str, watching: Vec<WatchedInfo> }
+@derive(std.Json) struct WatchingInfo {
+    url: str, number: u64, watching: bool
+    @std.Json(omit_empty: true) state: Option<str>
+    @std.Json(omit_empty: true) title: Option<str>
+}
+@derive(std.Json) struct WatchOverInfo {
+    url: str
+    @std.Json(omit_empty: true) state: Option<data.PrState> = .None
+}
+
+/// Whose watches the call is about: the caller's own, by its seat on that board. Without a seat it is the thread that calls, if that
+/// coordinates there, else the captain.
+priv fn Call.watcher(call: Call, board: data.Board) -> base.TextId<base.of.Thread> needs { data.Engine } fails { data.Refused, data.Gone } {
+    let mates: Vec<data.Mission> = missions_on(board.id)?
+    let own: Option<base.TextId<base.of.Thread>> = match call.by {
+        .Captain { .. } => thread_of(board.captain)
+        .Minion { .. } => thread_of(board.minion)
+        .MissionMate { mission, .. } => if mates.find({ m => m.id == mission }) is .Some(m) { mate_of(m) } else { .None }
+        .CardAgent { .. } => .None
+        _ => {
+            if call.thread.is_none() && board.captain.is_none() { fail refused("\"${board.name}\" has no captain to tell about the PR.") }
+            let all: Vec<Option<base.TextId<base.of.Thread>>> = [thread_of(board.captain), thread_of(board.minion)]
+            for m in mates { all.push(mate_of(m)) }
+            if call.thread is .Some(calling) { all.find({ one => if one is .Some(id) { data.same_thread(id, calling) } else { false } }) ?? .None } else { all[0].clone() }
+        }
+    }
+    // A coordinator of another board has no watches here.
+    if own is .Some(id) && (call.own_board() ?? board.id) == board.id { return id }
+    fail refused("Only \"${board.name}\"'s captain or minion can watch PRs (Clawban messages the thread that asked).")
+}
+
+/// One that was settled has no seat any more, and a mission that is over has none.
+priv fn mate_of(m: data.Mission) -> Option<base.TextId<base.of.Thread>> { if m.has_mate() && m.phase.is_open() { thread_of(m.mate) } else { .None } }
+priv fn thread_of(who: Option<json.Kept<data.Coordinator>>) -> Option<base.TextId<base.of.Thread>> { if who is .Some(one) { .Some(one.value.thread_id.clone()) } else { .None } }
+
+/// The address of the pull request in `pr`: a link, `owner/repo#12`, or a number in `repo`, else of the one with it on the board.
+priv fn Call.pull(call: Call, text: str, page: data.BoardPage) -> str fails { data.Refused } {
+    if data.pull_parts(text) is .Some(known) { return "https://github.com/${known.0}/pull/${known.1}" }
+    let bare: str = if text.starts_with("#") { text[1..].clone() } else { text.clone() }
+    let number: Option<u64> = try std.text.parse_u64(bare)
+    let short: str = if number is .Some(n) && call.words("repo")? is .Some(repo) { "$repo#$n" } else { text.clone() }
+    if on_github(short) is .Some(.Pull { repo, number: n }) && n > 0 && repo.contains("/") { return "https://github.com/$repo/pull/$n" }
+    let found: Vec<str> = []
+    if number.is_some() && call.words("repo")?.is_none() {
+        for card in page.cards { for pull in card.pulls {
+            if number != .Some(pull.number) { continue }
+            let .Some((repo, n)) = data.pull_parts(pull.url) else { continue }
+            let url: str = "https://github.com/$repo/pull/$n"
+            if !found.any({ one => data.pull_key(one) == data.pull_key(url) }) { found.push(url) }
+        } }
+    }
+    if found.len() == 1 { return found[0].clone() }
+    fail refused("Couldn't tell which PR \"$text\" is. Pass its GitHub URL (https://github.com/owner/repo/pull/123), owner/repo#123, or the number with `repo`.")
+}
+
+/// What GitHub says of it now, `.None` when it can't be asked. It is watched all the same.
+priv fn pull_now(url: str) -> Option<data.Pull> needs { data.Engine } fails { data.Gone } {
+    let page: data.Page = data.Engine.read(.Pull(url.clone())) catch { data.Refused { .. } => return .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    if page is .Pull(it) { .Some(it.pull) } else { .None }
+}
+
+priv fn watch_pr(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    let board: data.Board = page.board.clone()
+    let watcher: base.TextId<base.of.Thread> = call.watcher(board)?
+    let own: Vec<data.PrWatch> = [w.value.clone() for w in board.watched_prs if data.same_thread(w.value.thread_id, watcher)]
+    let asked: Option<str> = if call.number_as_text("pr") is .Some(number) { .Some(number) } else { call.words("pr")? }
+    let .Some(text) = asked else {
+        let watching: Vec<WatchedInfo> = [WatchedInfo {
+            url: w.url.clone(), number: w.number, since: iso(w.since), why: w.why.clone(), state: if w.last_reported is .Some(seen) { .Some(seen.value.summary()) } else { .None }
+        } for w in own]
+        let words: str = if own.is_empty() { "You aren't watching any PRs on \"${board.name}\"." } else { "You're watching ${own.len()} PR(s) on \"${board.name}\"." }
+        return said(words, WatchesInfo { board: board.name.clone(), watching })?
+    }
+    let url: str = call.pull(text, page)?
+    let number: u64 = if data.pull_parts(url) is .Some(known) { known.1 } else { 0 }
+    let was_there: bool = own.any({ w => data.pull_key(w.url) == data.pull_key(url) })
+    // A coordinator has its own. Only who has no seat has to say whose it is.
+    let thread: Option<base.TextId<base.of.Thread>> = if call.own_board().is_none() { call.thread.clone() } else { .None }
+    let stop: data.Command = .Pull(.Unwatch { board: board.id, pull: url.clone(), thread: thread.clone() })
+    if call.flag("stop")? ?? false {
+        if was_there { let _ = call.act("stop", stop)? }
+        return said(if was_there { "Stopped watching PR #$number." } else { "You weren't watching PR #$number." }, WatchOverInfo { url })?
+    }
+    let now: Option<data.Pull> = pull_now(url)?
+    if now.clone() is .Some(pull) && pull.state != .Open {
+        if was_there { let _ = call.act("stop", stop)? }
+        return said("PR #$number is already ${pull.stands().summary()}: nothing to watch.", WatchOverInfo { url, state: .Some(pull.state) })?
+    }
+    let _ = call.act("watch", .Pull(.Watch { board: board.id, pull: url.clone(), thread, why: call.words("why")? }))?
+    let seen: Option<data.PrSeen> = if now.clone() is .Some(pull) { .Some(pull.stands()) } else { .None }
+    let state: Option<str> = if seen is .Some(it) { .Some(it.summary()) } else { .None }
+    let news: str = if seen is .Some(it) { "It's ${it.summary()} now${if it.can_merge() { ": already ready to merge" } else { "" }}." } else {
+        "Clawban hasn't read it from GitHub yet (gh may be missing or signed out); you'll hear what it finds."
+    }
+    let out: Said = said(
+        "Watching PR #$number${if was_there { " (already was)" } else { "" }}. $news Clawban will message this thread when it changes in a way that matters, until it merges or closes."
+        WatchingInfo { url, number, watching: true, state, title: if now is .Some(pull) { .Some(pull.title) } else { .None } }
+    )?
+    out.under = "pull"
+    out
+}
+
+/// Some agents write a number where a text is meant.
+priv fn Call.number_as_text(call: Call, name: str) -> Option<str> { if call.given(name)?.as_i64() is .Some(n) { .Some("$n") } else { .None } }

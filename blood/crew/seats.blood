@@ -15,7 +15,7 @@ priv fn board_of(boards: data.Workspace, id: base.Id<base.of.Board>) -> data.Boa
 priv fn missions_for(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> Vec<data.Mission> {
     let out: Vec<data.Mission> = []
     for kept in boards.missions.lookup(board.text()) ?? [] {
-        let is_open: bool = !(kept.value.phase is .Done | .Cancelled)
+        let is_open: bool = kept.value.phase.is_open()
         if (if seat is .MissionMate(id) { kept.value.id == id } else { is_open }) { out.push(kept.value.clone()) }
     }
     out
@@ -30,8 +30,6 @@ priv fn sitting(board: data.Board, missions: Vec<data.Mission>, seat: data.Seat)
     if one.value.settled ?? false { .None } else { .Some(one.value.clone()) }
 }
 
-priv fn seat_name(seat: data.Seat) -> str { match seat { .Captain => "captain", .Minion => "minion", .MissionMate(_) => "mission mate" } }
-
 /// The start of a coordinator, or why there can be none. `prompt` is all it is told: what `BoardRules` or `MissionRules` say, and
 /// after a handover what [[handover]] adds. In Rex the owner's id and token file are left empty for the engine.
 pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<base.of.Board>, seat: data.Seat, how: data.Start, prompt: str) -> outside.Launch fails { data.Refused } {
@@ -39,7 +37,7 @@ pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
     let missions: Vec<data.Mission> = missions_for(boards, id, seat)
     let mission: str = ""
     if seat is .MissionMate(_) {
-        if missions.is_empty() || missions[0].phase is .Done | .Cancelled { fail no("That mission is over or no longer exists.") }
+        if missions.is_empty() || !missions[0].phase.is_open() { fail no("That mission is over or no longer exists.") }
         mission = missions[0].title.clone()
     }
     if board.rex.is_none() && board.t3.is_none() { fail no("Link the board to a project or repo in Board Settings first.") }
@@ -56,7 +54,7 @@ pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
             session: at.value.session_name.clone(), seat: .Seat(seat)
         }
         let works_in: outside.Works = .Rex { folder: at.value.repo_path.clone(), cli: choice.cli, args: rex_args(settings, choice.cli), owner }
-        let title: str = if seat is .MissionMate(_) { "mission: $mission" } else { seat_name(seat) }
+        let title: str = if seat is .MissionMate(_) { "mission: $mission" } else { seat.name() }
         return outside.Launch { title, prompt: prompt.clone(), works_in, model: filled(choice.model), base_branch: "", branch: .None, worktree: .None }
     }
     let .Some(at) = board.t3 else { fail no("Link the board to a project or repo in Board Settings first.") }

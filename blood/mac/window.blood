@@ -1,0 +1,332 @@
+/// The app's own window: the sidebar, the board it is on, and a line while no engine is there. It is plain values. What it wants of the
+/// engine waits in `orders`, which `main` hands to the `Link` after each turn.
+namespace mac
+
+/// How the engine is doing.
+enum Stand {
+    Starting
+    There
+    /// With `gave_up` nobody starts it before the user says so.
+    Apart { why: data.Refused, gave_up: bool }
+}
+
+/// For the `Link`.
+@derive(Eq)
+enum ToLink {
+    Show(Vec<data.Read>)
+    /// `hides`: there is a secret in it.
+    Act { n: u64, command: data.Command, hides: bool = false }
+    Again
+}
+
+pub struct Window {
+    side: sidebar.Sidebar
+    chats: Chats
+    /// The board on show, and its page once it came. Until then the panel isn't there: it would still have the last board's captain.
+    on: Option<base.Id<base.of.Board>> = .None
+    page: Option<(data.BoardPage, u64)> = .None
+    panel: screens.captain.Panel
+    /// By the number of a command here, the panel's own number for it.
+    panel_asked: Vec<(u64, u64)> = []
+    /// The threads that the panel wants to pick a captain from. They are read once.
+    picking: Option<data.Read> = .None
+    /// How the services stand.
+    services: data.Connections = data.Connections {}
+    /// The pages on screen, as they were asked for last.
+    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections]
+    stand: Stand = .Starting
+    orders: Vec<ToLink> = []
+    /// How many frames gave orders.
+    asked: u64 = 0
+    /// Counts what the user did, so that an answer finds its question.
+    count: u64 = 0
+    /// A board just made. It shows once the sidebar's page has it.
+    made: Option<base.Id<base.of.Board>> = .None
+    /// Where a link leads, until the page is there that says so.
+    goal: Option<Goal> = .None
+    /// What of the panel a link to a board opens.
+    part: Option<Part> = .None
+    been: sidebar.History<sidebar.On> = sidebar.History.new<sidebar.On>()
+    /// Whether what is typed goes to the app.
+    is_front: bool = false
+    /// What this engine was last told that the user looks at, and which orders told it so.
+    looked: Option<data.AppCommand> = .None
+    looks: Vec<u64> = []
+    boards: data.BoardsPage = data.BoardsPage {}
+    revision: u64 = 0
+    /// How the window was left. `rests` counts its changes: once they stop for a moment, or the app quits, it is saved.
+    left: json.Kept<Left> = json.keep(Left {})
+    rests: u64 = 0
+    saved: u64 = 0
+    is_due: bool = false
+    quick: Quick = Quick {}
+}
+
+fn Window.new() -> Window {
+    let at = ui.key("mac").child("screens")
+    let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
+    Window { side: sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(panel.room_id().child("talk")), panel, orders: [.Show([.Boards, .Bridge, .Connections])] }
+}
+
+fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
+    w.count += 1
+    w.orders.push(.Act { n: w.count, command: move command, hides })
+}
+
+/// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
+fn Window.look(mut w: Window, is_open: bool) {
+    let at: Option<data.Place> = if !w.is_front || !is_open { .None } else if w.side.on is .Board(id) { .Some(.Board(id)) } else { .None }
+    let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at }
+    if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
+    w.looked = .Some(look.clone())
+    w.act(.App(move look))
+    w.looks.push(w.count)
+}
+
+fn Window.board(w: Window) -> Option<data.BoardRow> {
+    let .Board(at) = w.side.on else { return .None }
+    for b in w.boards.boards { if b.id == at { return .Some(b.clone()) } }
+    .None
+}
+
+/// Takes what the engine's threads brought. It gives what the user has to be told.
+fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
+    // The user did nothing there, and the next engine is told anew.
+    if what is .Ended { n, .. } && w.looks.contains(n) {
+        w.looks.retain { one => one != n }
+        return .None
+    }
+    if what is .Ended { n, how } {
+        let _ = w.chats.ended(n, how)
+        // The panel says it where the user pressed.
+        if w.panel_went(n, how) { return .None }
+    }
+    if w.quick.came(what) { return .None }
+    match what {
+        .Joined => {
+            w.stand = .There
+            w.looked = .None
+        }
+        .Apart { why, gave_up } => w.stand = .Apart { why: why.clone(), gave_up }
+        .Page { it } => match it.page {
+            .Card(page) => if w.goal == .Some(.Card(page.card.id)) { w.goal = .Some(.Board(page.card.board_id)) }
+            .Boards(page) => {
+                w.boards = page.clone()
+                w.revision = it.revision
+                w.go_to_made()
+                if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
+                w.show_boards()
+            }
+            .Connections(known) => {
+                w.services = known.clone()
+                w.side.services = known.rows.clone()
+                w.side.offers_rex = known.offers_rex
+            }
+            .Board(page) => if w.side.on == .Board(page.board.id) { w.page = .Some((page.clone(), it.revision)) }
+            .Inbox(rows) => if w.on is .Some(board) && it.read == .Inbox(.Some(board)) { w.panel.inbox = [row.needs_user for row in rows if row.needs_user].len() }
+            .Threads(threads) => w.found(it.read, .Ok(threads.clone()))
+            .Chat(page) => {
+                w.chats.page(it.read, page)
+                w.panel.filled.retain { one => one.0 != page.thread.id }
+                if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
+            }
+            .Bridge(rows) => w.side.waiting = rows.len()
+            _ => ()
+        }
+        .Unread { it } => {
+            if w.picking == .Some(it.read.clone()) {
+                w.found(it.read, .Err(it.why.why.clone()))
+                return .None
+            }
+            if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
+            return .Some(refusal(it.why))
+        }
+        .Ended { how: .Did(answer), .. } => {
+            for at in answer.made { if at is .Board(id) { w.made = .Some(id) } }
+            w.go_to_made()
+            if !answer.notes.is_empty() { return .Some(kit.Toast { mood: .Info, title: std.text.join(answer.notes, " ") }) }
+        }
+        .Ended { how: .Refused(why), .. } => return .Some(refusal(why))
+        // The user looks and decides: a second try could do it twice.
+        .Ended { how: .Gone(gone), .. } => return .Some(no_answer(gone))
+    }
+    .None
+}
+
+/// After each message and each frame: the engine's pages for what is on screen now.
+fn Window.read(mut w: Window) {
+    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections]
+    let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
+    w.panel_comes(on)
+    w.show_panel()
+    if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
+    if w.picking is .Some(threads) { reads.push(threads.clone()) }
+    if w.goal is .Some(.Card(id)) { reads.push(.Card(id)) }
+    reads.append_move(w.chats.reads())
+    for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
+    if reads == w.reads { return }
+    w.reads = reads.clone()
+    w.orders.push(.Show(move reads))
+}
+
+/// The boards, without the suggestions that the user waved away.
+priv fn Window.show_boards(mut w: Window) {
+    let page = w.boards.clone()
+    let away = w.left.value.dismissed.value.suggested_captains
+    page.suggested.retain { p => !away.contains(p.id) }
+    // Each wave makes it another page, and each of the engine's too.
+    w.side.show(page, w.revision * 1_000 + away.len())
+}
+
+/// Before the first page: the window as `ui-state.json` has it.
+fn Window.restore(mut w: Window, left: json.Kept<Left>) {
+    w.left = left.clone()
+    let (panels, folded) = (left.value.panels.value, left.value.collapsed.value)
+    w.side.width = sidebar.within((panels.sidebar ?? sidebar.WIDTH.to_f64()).to_f32())
+    w.panel.width = (panels.captain ?? screens.captain.WIDTH.to_f64()).to_f32()
+    w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains, agents: folded.active_agents }
+}
+
+/// Takes over what the sidebar keeps.
+priv fn Window.keep(mut w: Window) {
+    w.left.value.panels.value.sidebar = .Some(std.f64.round(w.side.width.to_f64()))
+    w.left.value.collapsed.value.completed_boards = w.side.folded.completed
+    w.left.value.collapsed.value.active_agents = w.side.folded.agents
+    w.left.value.collapsed.value.suggested_captains = w.side.folded.suggested
+    w.rests += 1
+}
+
+/// What to save now, if anything.
+fn Window.to_save(mut w: Window) -> Option<json.Kept<Left>> {
+    if w.saved == w.rests || !w.is_due { return .None }
+    w.saved = w.rests
+    w.is_due = false
+    .Some(w.left.clone())
+}
+
+/// Saves it if it is time, and gives why it couldn't. Then the next change or the quit saves it, and nothing tries before.
+fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str needs { std.sys.Fs, std.sys.Random } {
+    let .Some(left) = w.to_save() else { return "" }
+    let now = prefs.clone()
+    now.file = left.clone()
+    try { held.save_prefs<Left>(now)?; "" } catch { why => {
+        w.saved = std.u64.MAX
+        why.text()
+    } }
+}
+
+/// The page with it may come before the answer that names it, or after.
+priv fn Window.go_to_made(mut w: Window) {
+    let .Some(id) = w.made else { return }
+    if !w.boards.boards.view_of().any({ b => b.id == id }) { return }
+    w.side.on = .Board(id)
+    w.made = .None
+}
+
+/// Clawban's own words first; what somebody outside said stands below them.
+fn refusal(why: data.Refused) -> kit.Toast { kit.Toast { mood: .Warning, title: why.why.clone(), detail: why.quoted.clone(), stays: true } }
+
+fn no_answer(gone: data.Gone) -> kit.Toast {
+    kit.Toast {
+        mood: .Warning, title: "Clawban's engine didn't answer.", stays: true
+        detail: if gone.may_have_acted { "What you did last may be done already. Look before you do it again." } else { "What you did last wasn't done." }
+    }
+}
+
+fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
+    for one in std.mem.replace(mut w.orders, []) {
+        match one {
+            .Show(reads) => link.show(reads)
+            .Act { n, command, hides } => link.act(n, command, hides)
+            .Again => link.again()
+        }
+    }
+}
+
+/// Hands on what the sidebar gave out, but for a menu, which waits for its place. Whatever no screen takes yet is named.
+fn Window.heed(mut w: Window) -> str {
+    let later = ""
+    for one in std.mem.replace(mut w.side.outs, []) {
+        match one {
+            .Do(command) => w.act(.Board(command.clone()))
+            .Menu { .. } => w.side.outs.push(one.clone())
+            // Whoever goes somewhere by hand isn't taken elsewhere by a link from before.
+            .Show(_) => w.goal = .None
+            .Keep => w.keep()
+            .Unsuggest { project } => {
+                w.left.value.dismissed.value.suggested_captains.push(project.clone())
+                w.rests += 1
+                w.show_boards()
+            }
+            .Read { card } => w.act(.Card(.MarkRead { card }))
+            .Agent { .. } => later = "Opening an agent"
+            .Back => w.step(true)
+            .Forward => w.step(false)
+            .AppSettings | .Fix(_) | .OfferRex => later = "Clawban's settings"
+            .Settings(_) => later = "Board settings"
+            .NewBoard | .NewBoardFor { .. } => later = "Making a board"
+            .Browse { url } => w.press_link(url)
+        }
+    }
+    later
+}
+
+fn Window.menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
+    for one in std.mem.replace(mut w.side.outs, []) {
+        if one is .Menu { of, x, y } { out.push(.Menu { win: .Main, x, y, menu: w.side.menu(of, { what => Msg.Side { what: what.clone() } }) }) }
+    }
+}
+
+fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.row("screens", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.scope("left", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", w.side, t) }
+        v.col("rest", ui.Box.fill()) { mut v =>
+            draw_bar(w, t, mut v)
+            draw_line(w, t, mut v)
+            v.row("middle", ui.Box.fill()) { mut v =>
+                v.col("board", ui.Box.fill()) { mut v =>
+                    draw_banners(w, t, mut v)
+                    draw_middle(w, t, mut v)
+                }
+                if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { what => Msg.Panel { what } }) { mut v => draw_inside(w, t, mut v) } }
+            }
+        }
+    }
+    if w.page is .Some(_) { v.scope("beside", { move what: screens.captain.In => Msg.Panel { what } }) { mut v => screens.captain.draw_over(mut v, w.panel, t) } }
+    v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
+}
+
+priv fn draw_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    // Without the sidebar the window's buttons are over it.
+    let pad = ui.Insets { left: if w.side.hidden { kit.LIGHTS_ROOM } else { kit.SPACE_LG }, right: kit.SPACE_LG }
+    v.row("bar", ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), gap: 7.0, align: .Center, pad, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+        let .Some(row) = w.board() else { return }
+        kit.board_icon(mut v, "icon", w.side.icon_of(row), t.scaled(16.0), t.color(.TextDim))
+        v.text("name", row.name, t.words(mut v, .Title, .Text))
+        v.space()
+        if w.page is .Some(_) { kit.button(mut v, "captain", "Captain", kit.ButtonLook { icon: "sailboat", on: .Some(w.panel.left.open) }, t, .Captain) }
+    }
+}
+
+/// What is on screen stays, as it last was.
+priv fn draw_line(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let .Apart { why, gave_up } = w.stand else { return }
+    let style = v.style(ui.Style { bg: .Some(t.color(.Card)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_MD) })
+    v.row("apart", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center, style }) { mut v =>
+        kit.symbol(mut v, "icon", "exclamationmark.triangle", t.icon(.Body), t.color(.AmberText))
+        v.col("words", ui.Box { w: .Fill }) { mut v =>
+            v.text("why", why.why, t.words(mut v, .Body, .Text))
+            if why.quoted != "" { v.text("quoted", why.quoted, t.words(mut v, .Meta, .TextDim)) }
+        }
+        if gave_up { kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Again) }
+    }
+}
+
+priv fn draw_middle(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.board() is .Some(row) { return kit.empty_state(mut v, "board", .Empty, "tray", row.name, kit.counted(row.open.to_u64(), "open card"), t) { _ => } }
+    // Without the first page nobody knows which boards there are, so nothing may look as if there were none.
+    if w.revision == 0 && w.stand is .Apart { .. } { return kit.empty_state(mut v, "unread", .Empty, "hourglass", "Your boards aren't open yet", "", t) { _ => } }
+    if w.revision == 0 && w.stand is .There { return kit.empty_state(mut v, "opening", .Loading, "", "Opening your boards", "", t) { _ => } }
+    if w.stand is .Starting { return kit.empty_state(mut v, "starting", .Loading, "", "Starting Clawban's engine", "", t) { _ => } }
+    kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => }
+}

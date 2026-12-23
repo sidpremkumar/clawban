@@ -1,6 +1,7 @@
 /// `clawban-engine` for trials: the same order from `engine.main`, and everything outside is made up. Nobody answers there, so no T3 Code,
 /// Rex, GitHub or Linear is ever asked. The folder in `CLAWBAN_HOME` is a throwaway one. What an agent would be told is written to standard error instead.
-/// Linear is asked at once and never answers, as an app in trouble does.
+/// With `WITH_SERVER` it keeps the MCP server running beside it, for `scripts/mcp/check.sh`.
+/// Linear is asked at once and never answers, as an app in trouble does. A message to `trap` is a mistake of ours that ends the engine.
 namespace engine.trial
 
 priv fn nothing() -> outside.Failed { outside.Failed { fault: .NotReady, why: "This is a trial, with nothing outside." } }
@@ -11,6 +12,10 @@ layer NoAgents: outside.Agents needs { std.sys.Stdio } {
     fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } { fail nothing() }
     fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } {
         if what is .Answer { request, .. } { std.sys.Stdio.eprintln("answer by ${if by_user { "the user" } else { "somebody else" }}: $request") }
+        if thread.text == "trap" {
+            let nothing_there: Vec<str> = []
+            std.sys.Stdio.eprintln(nothing_there[0])
+        }
         fail nothing()
     }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } { fail nothing() }
@@ -29,6 +34,20 @@ layer NoGitHub: outside.GitHub {
     fn run(pull: str, command: str) -> str fails { outside.Failed } { fail nothing() }
     fn picture(pull: str, picture: outside.Picture, in_text: bool) -> str fails { outside.Failed } { fail nothing() }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn repo(folder: str) -> str fails { outside.Failed } { fail nothing() }
+}
+layer NoGrafana: outside.Grafana {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { outside.Failed } { fail nothing() }
+}
+/// No file of another app is there, wherever it is looked for, and none is made.
+layer NoFiles: outside.Others {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } { fail nothing() }
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } { fail nothing() }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } { fail nothing() }
 }
 layer NoLinear: outside.Linear needs { std.sys.Stdio, std.sys.Clock } {
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
@@ -43,7 +62,9 @@ layer NoLinear: outside.Linear needs { std.sys.Stdio, std.sys.Clock } {
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } { fail nothing() }
     fn who() -> str fails { outside.Failed } { fail nothing() }
 }
-layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes {
+layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes, engine.SettingUp, engine.Drawer {
+    fn draw(errand: engine.Errand) -> data.Drawn fails { outside.Failed } { fail nothing() }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
     fn repo(folder: str) -> outside.Repo fails { outside.Failed } { fail nothing() }
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made fails { outside.Failed } { fail nothing() }
@@ -58,8 +79,16 @@ layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes 
     fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } { fail data.Refused { why: nothing().why } }
     fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } {}
     fn revoke(agent: base.TextId<base.of.Agent>) {}
+    fn end_on(board: base.Id<base.of.Board>) {}
     fn clean(text: str) -> str { text.clone() }
 }
+/// It holds no key, and keeps none.
+layer NoKeys: outside.Secrets {
+    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } { .None }
+    fn may_set() fails { outside.Failed } { fail nothing() }
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { fail nothing() }
+}
+layer NoWeb: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() } }
 layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
 
 pub fn main() -> u8 {
@@ -76,8 +105,10 @@ priv fn begin() -> u8 needs { Needs } {
             let _ = (try std.sys.Stdio.write_out(engine.main.said(why))).is_ok()
             return 1
         } }
-        provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoLinear, NoRepos } {
-            provide { engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } { engine.main.run(mut b) }
+        provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear, NoRepos, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
+            provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
+                engine.main.run(mut b, engine.main.open_up(""), engine.Homes { home: std.sys.Env.var("HOME") ?? "" }, std.sys.Env.var("WITH_SERVER").is_some())
+            }
         }
         b.release()
     }

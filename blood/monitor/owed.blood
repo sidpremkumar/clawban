@@ -1,0 +1,41 @@
+/// When the missions are looked at again: at the start, once something about their board is new, and now and then for a message that
+/// was given up. What a mission owes then is for the rules to say, and the engine sends nothing twice.
+namespace monitor
+
+const MISSIONS_EVERY: base.Span = base.Span { ms: 300_000 }
+
+/// When each board's missions were looked at, and the boards of which something is new since. `missed`: that may be any.
+struct Owed { looked: Map<str, base.Moment> = Map.new(), news: std.Set<str> = std.Set.new(), missed: bool = false }
+
+/// Whether a look can find anything: a stage to go on with, or a review or the closing checks to ask for.
+fn is_under_way(m: data.Mission) -> bool {
+    m.phase == .Build || (m.phase == .Checks && m.check_requested_at.is_none()) || (m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none())
+}
+
+fn Owed.hear(mut o: Owed, news: data.News) {
+    o.missed = o.missed || news.missed
+    for event in news.events { if event is .Changed(.Board(id) | .Missions(id)) { let _ = o.news.insert(id.text()) } }
+}
+
+/// Looks at the boards whose time has come, and says when the next one's has.
+fn Owed.round(mut o: Owed, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine } fails { data.Gone } {
+    let (looked, next): (Map<str, base.Moment>, Option<base.Moment>) = (Map.new(), .None)
+    let news: std.Set<str> = std.Set.new()
+    for board in boards.boards {
+        let key: str = board.value.id.text()
+        if board.value.completed_at.is_some() || !(boards.missions.lookup(key) ?? []).any({ m => is_under_way(m.value) }) { continue }
+        let is_new: bool = o.missed || o.news.contains(key)
+        let last: Option<base.Moment> = not_after(o.looked.lookup(key), now)
+        // An agent at work changes its card all the time.
+        let due: base.Moment = if last is .Some(at) { at.plus(if is_new { LIVE } else { MISSIONS_EVERY }) } else { now }
+        if due.ms <= now.ms {
+            let _ = tell_engine("", .LookAtMissions { board: board.value.id })?
+            last = .Some(now)
+            due = now.plus(MISSIONS_EVERY)
+        } else if is_new { let _ = news.insert(key.clone()) }
+        if last is .Some(at) { let _ = looked.put(key, at) }
+        next = sooner(next, .Some(due))
+    }
+    o = Owed { looked, news }
+    next
+}

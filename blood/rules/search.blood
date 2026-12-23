@@ -29,7 +29,7 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
                     // All cards of a board share its name, so it counts for less than a good title.
                     if named_so is .Some(points) { best = points * 6 / 10 }
                     best = max(best, score(wanted, base.bare(card.title)) ?? 0)
-                    if issue_of(card) is .Some(link) { best = max(best, score(wanted, base.bare(link.value.identifier)) ?? 0) }
+                    if data.issue_of(card) is .Some(link) { best = max(best, score(wanted, base.bare(link.value.identifier)) ?? 0) }
                 }
                 if best == 0 { continue }
             }
@@ -54,14 +54,12 @@ priv fn is_address(query: str) -> bool {
 /// `#123` and `123` are a pull request's number or an issue's; a link has to be to the same repo.
 priv fn is_named(card: data.Card, agent: data.Agent, query: str) -> bool {
     let lower: str = std.text.lower(query)
-    let identifier: str = if issue_of(card) is .Some(link) { std.text.lower(link.value.identifier) } else { "" }
+    let identifier: str = if data.issue_of(card) is .Some(link) { std.text.lower(link.value.identifier) } else { "" }
+    if data.issue_named(query) is .Some(name) && std.text.lower(name) == identifier { return true }
     if is_address(query) {
-        let parts: Vec<str> = lower.split("/issue/")
-        if !identifier.is_empty() && lower.contains("linear.app/") && parts.len() == 2 { return parts[1].split("/")[0] == identifier }
         let link: str = data.pull_key(lower)
         return agent.pull_requests.any({ pull => data.pull_key(pull.value.url) == link })
     }
-    if identifier == lower { return true }
     let digits: str = if lower.starts_with("#") { lower[1..].clone() } else { lower }
     if digits.len() > 9 { return false }
     let number: Option<u64> = try std.text.parse_u64(digits)
@@ -157,6 +155,8 @@ priv fn review_rows(config: data.ReviewConfig, pulls: Vec<data.Pull>) -> Vec<dat
     for pull in pulls {
         if pull.state != .Open { continue }
         let (repo, _) = data.pull_parts(pull.url) ?? { continue }
+        // The user's own only when they want them, or pinned one.
+        if pull.mine && config.shows_own != .Some(true) && !config.pinned.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
         if config.hidden_repos.contains(repo) || config.hidden.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
         let rank: u8 = if pull.draft { 3 } else { match pull.review { .ChangesRequested => 1, .Approved => 2, _ => 0 } }
         rows.push((config.repo_order.find_index({ one => one == repo }) ?? config.repo_order.len(), std.text.lower(repo), rank, data.PullRow { group: repo, pull: pull.clone() }))

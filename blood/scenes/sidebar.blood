@@ -1,14 +1,41 @@
 /// The sidebar on made-up boards, with as much of an engine as its commands need to show.
 namespace scenes
 
-pub struct SidebarScene { pub s: sidebar.Sidebar, page: data.BoardsPage, revision: u64 = 1, made: u64 = 100 }
+pub struct SidebarScene { pub s: sidebar.Sidebar, page: data.BoardsPage, revision: u64 = 1, made: u64 = 100
+    /// Back, true, and Forward, for the scene that has several boards.
+    steps: Vec<bool> = []
+}
 
 priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
 priv fn made_up(n: u64, name: str, symbol: str) -> data.BoardRow { data.BoardRow { id: id(n), name: name.clone(), symbol: symbol.clone() } }
 priv fn section(n: u64, name: str) -> data.Section { data.Section { id: id(n), name: name.clone(), sort_order: json.Order { value: n.to_f64() } } }
 
+/// When the scene is.
+priv const NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
+
+priv fn agent(n: u64, title: str, status: data.AgentStatus) -> data.CardRow {
+    let since: base.Moment = base.Moment { ms: NOW.ms - 725_000 }
+    data.CardRow { id: id(n), title: title.clone(), agent: .Some(status), agent_since: .Some(since), thread: .Some(base.TextId { text: "thread-$n" }), can_chat: true, runtime: .Some(.T3), board: id(1), column: id(50), order: json.Order { value: n.to_f64() } }
+}
+
+priv fn few_agents() -> Vec<data.CardRow> {
+    [
+        data.CardRow { needs: .Some(.Failed), says: .Some("The build broke"), ..agent(31, "Save crossings to a wish list", .Failed) }
+        data.CardRow { needs: .Some(.Answer), ..agent(32, "Ask before a berth is deleted", .Waiting) }, agent(33, "Tide forecast for the crossing dates", .Running)
+        data.CardRow { finished_at: .Some(NOW), ..agent(34, "Close the chart on Escape", .Completed) }
+    ]
+}
+
+priv fn few_services() -> Vec<data.ServiceRow> {
+    [
+        data.ServiceRow { service: .T3, state: .Works, says: "Connected." }, data.ServiceRow { service: .Rex, state: .Off, says: "Not set up." }
+        data.ServiceRow { service: .Linear, state: .Refused, says: "Linear didn't answer." }, data.ServiceRow { service: .Grafana, state: .Off }
+    ]
+}
+
 priv fn few_boards() -> data.BoardsPage {
     data.BoardsPage {
+        agents: few_agents()
         boards: [
             data.BoardRow { needs_user: 2, open: 9, icon: .Some(data.BoardIcon { emoji: .Some("⚓") }), ..made_up(1, "Harbour", "tray") }
             data.BoardRow { open: 4, ..made_up(2, "Chores", "checklist") }, made_up(3, "A name too long for the width that the sidebar has at first", "tray")
@@ -36,6 +63,8 @@ pub fn SidebarScene.new(at: ui.Id, over: ui.Id) -> SidebarScene {
     let a = SidebarScene { s: sidebar.Sidebar.new(at, over), page: few_boards() }
     a.s.waiting = 3
     a.s.can_sync = true
+    a.s.now = NOW
+    a.s.services = few_services()
     a.s.on = .Board(id(1))
     a.s.show(a.page, a.revision)
     a
@@ -70,6 +99,9 @@ pub fn SidebarScene.on(mut a: SidebarScene, move what: sidebar.In, mut cmds: ui.
             .Menu { .. } => a.s.outs.push(one.clone())
             .Do(command) => { a.obey(command); did = true }
             .Unsuggest { project } => { a.page.suggested.retain { p => p.id != project }; did = true }
+            .Back => a.steps.push(true)
+            .Forward => a.steps.push(false)
+            .Read { card } => { for c in mut a.page.agents { if card is .None || card == .Some(c.id) { c.finished_at = .None } }; did = true }
             _ => ()
         }
     }

@@ -13,6 +13,8 @@ BUILT="$PWD/build"
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
 export TMP; TMP="$(mktemp -d /tmp/clawban-engine.XXXXXX)" && [ -n "$TMP" ] || exit 1
 trap 'rm -rf "$TMP"' EXIT
+# A development build starts with no HOME but one made for it.
+mkdir "$TMP/home" && export HOME="$TMP/home" || exit 1
 failed=0
 check() { local what="$1"; shift; if "$@" >"$TMP/last" 2>"$TMP/err"; then echo "ok    $what: $(tail -1 "$TMP/last")"; else echo "FAIL  $what: $(grep -v "waiting for Linear" "$TMP/err" | tail -1)"; failed=1; fi; }
 # A program and an engine beside it, as in the app's bundle, signed as told.

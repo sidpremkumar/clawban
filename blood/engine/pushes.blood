@@ -70,7 +70,7 @@ fn with_suggested(page: data.Page, boards: data.Workspace, projects: Vec<data.Na
 /// What the sidebar shows now, and whether it showed something else before.
 fn Owner.sidebar_changed(mut o: Owner) -> bool needs { data.BoardRules } {
     let now: Option<data.Page> = .None
-    if data.BoardRules.page(o.boards.value, o.settings, .Boards, o.seen) is .Some(page) { now = .Some(with_suggested(page, o.boards.value, o.projects)) }
+    if data.BoardRules.page(o.boards.value, o.settings.value, .Boards, o.seen) is .Some(page) { now = .Some(with_suggested(page, o.boards.value, o.projects)) }
     let is_new: bool = now != o.sidebar
     o.sidebar = now
     is_new
@@ -79,12 +79,13 @@ fn Owner.sidebar_changed(mut o: Owner) -> bool needs { data.BoardRules } {
 /// Keeps what the loops saw outside, the user's projects and pull requests. In memory only, so a batch that can't be saved keeps it all
 /// the same. Gives the pages that show other pull requests now, without the sidebar.
 fn Owner.see(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
-    let news: Set<str> = Set.new()
+    let (news, listed): (Set<str>, Vec<data.Topic>) = (Set.new(), [])
     for ask in asks {
         if ask.by != .Clawban { continue }
-        if ask.command is .Noticed(.Suggested { projects }) { o.projects = projects.clone() }
+        if ask.command is .Noticed(.Fleeting(.Suggested { projects })) { o.projects = projects.clone() }
         let .Noticed(.Pulls { pulls, .. }) = ask.command else { continue }
         for pull in pulls {
+            for topic in o.relist(pull) { if !listed.contains(topic) { listed.push(topic.clone()) } }
             let key: str = data.pull_key(pull.url)
             let i: Option<u64> = o.seen.pulls.find_index({ p => data.pull_key(p.url) == key })
             if i is .Some(n) {
@@ -94,9 +95,10 @@ fn Owner.see(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
             let _ = news.insert(key)
         }
     }
-    if news.is_empty() { return [] }
+    if news.is_empty() { return listed }
     let (topics, keys): (Vec<data.Topic>, Set<str>) = shown_with(o.boards.value, news)
     // What nobody has any more was only in the way.
     o.seen.pulls = o.seen.pulls.filter({ p => keys.contains_str(data.pull_key(p.url)) || news.contains_str(data.pull_key(p.url)) })
+    for topic in listed { if !topics.contains(topic) { topics.push(topic.clone()) } }
     topics
 }

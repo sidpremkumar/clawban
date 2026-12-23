@@ -71,19 +71,19 @@ test "a push that wasn't saved with its change isn't on its way, and an answer t
 }
 
 test "what is for the loops in the engine's process nobody else reads, says or hears" {
-    let suggested: data.Command = .Noticed(.Suggested { projects: [] })
+    let only_kept: Vec<data.Command> = [.Noticed(.Fleeting(.Suggested { projects: [] })), asked_with("t", ["a-1"]).command]
     let clawban: data.Caller = .Clawban
     let callers: Vec<data.Caller> = [.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, clawban]
     for program in [data.Program.App, .Server] {
         assert !data.Call.Read(.Pushes { board: HOME }).may_come_from(.Some(program))
         assert data.Call.Read(.Looking).may_come_from(.Some(program)) == (program == .Server)
-        for by in callers { assert !data.Call.Act(data.Ask { change: "a", by, command: suggested.clone() }).may_come_from(.Some(program)) }
+        for by in callers { for command in only_kept { assert !data.Call.Act(data.Ask { change: "a", by, command: command.clone() }).may_come_from(.Some(program)) } }
     }
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
-        for by in callers { assert o.act_all([data.Ask { change: "a", by, command: suggested.clone() }], AT).answers[0].is_ok() == (by == clawban) }
+        for by in callers { for command in only_kept { assert o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT).answers[0].is_ok() == (by == clawban) } }
         for (event, is_inside) in [
-            (data.Event.SyncNow { board: HOME }, true), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
+            (data.Event.SyncNow { board: HOME }, true), (.LabelNow { board: HOME }, true), (.PullsLabelled { board: HOME, went: data.LabelsWent {} }, false), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
             (.Changed(.Boards), false), (.Changed(.Board(HOME)), false), (.Changed(.Pull("p")), false), (.Changed(.Chat(text_id("t"))), false), (.Changed(.Health), false)
         ] {
             let before: u64 = o.last()
@@ -108,6 +108,10 @@ test "whoever syncs hears once of each wish for it, and nothing is done outside"
             assert done.answers[0].is_ok() && done.after.is_empty()
             assert o.news("one", 0, true).events.filter({ e => e == .SyncNow { board: HOME } }).len() == count
         }
+        let label: Done = o.act_all([data.Ask { change: "label", by: .User, command: .Board(.LabelPulls { board: HOME }) }], AT)
+        assert label.answers[0].is_ok() && label.after.is_empty() && o.news("one", o.last() - 1, true).events == [data.Event.LabelNow { board: HOME }]
+        let went: data.LabelsWent = data.LabelsWent { labelled: 2, failed: 1, why: .Some("GitHub isn't there.") }
+        assert o.act_all([noticing(.PullsLabelled { board: HOME, went: went.clone() })], AT).after.is_empty() && o.news("one", o.last() - 1, false).events == [data.Event.PullsLabelled { board: HOME, went }]
     }
 }
 
@@ -120,7 +124,7 @@ test "the user's projects without a board are suggested, and the sidebar is told
         ]
         for (projects, shown, is_news) in steps {
             let before: u64 = o.last()
-            assert o.act_all([noticing(.Suggested { projects: [data.Named { id: p.0.clone(), name: "Beds", teams: p.1.clone() } for p in projects] })], AT).after.is_empty()
+            assert o.act_all([noticing(.Fleeting(.Suggested { projects: [data.Named { id: p.0.clone(), name: "Beds", teams: p.1.clone() } for p in projects] }))], AT).after.is_empty()
             assert suggested(o)? == shown && o.news("one", before).events == (if is_news { [data.Event.Changed(.Boards)] } else { [] })
         }
         // It has a board now.
@@ -139,6 +143,7 @@ test "new checks renew the sidebar and whatever shows the pull request once, and
         let url: str = "https://github.com/acme/garden/pull/7"
         let agent: data.Agent = data.Agent { pull_requests: [json.keep(data.PullRequest { number: 7, url: url.clone() })], started_at: AT, status: .Running, thread_id: text_id("t") }
         o.boards.value.cards[0].value.agent = .Some(json.keep(agent))
+        o.boards.value.cards[0].value.parent_card_id = .Some(SECOND)
         // The sidebar shows only agents of cards in a column.
         o.boards.value.boards[0].value.columns = [json.keep(data.Column { id: o.boards.value.cards[0].value.column_id, name: "Doing", role: .InProgress })]
         let _ = o.sidebar_changed()
@@ -148,7 +153,7 @@ test "new checks renew the sidebar and whatever shows the pull request once, and
             let (before, seen): (u64, data.Pull) = (o.last(), data.Pull { checks, number: 7, review: .None, state: .Open, title: "Tap", url: "$url$more" })
             let _ = o.act_all([noticing(.Pulls { pulls: [seen], happened: [] })], AT)
             let told: Vec<data.Event> = o.news("one", before).events
-            for topic in [data.Topic.Boards, .Board(HOME), .Card(FIRST), .Pulls(HOME), .Pull(url.clone())] {
+            for topic in [data.Topic.Boards, .Board(HOME), .Card(FIRST), .Card(SECOND), .Pulls(HOME), .Pull(url.clone())] {
                 std.test.assert_eq("$more ${std.json.encode<data.Topic>(topic)}", told.filter({ e => e == .Changed(topic.clone()) }).len(), if is_news { 1 } else { 0 })
             }
             assert o.read(.Boards)? is .Boards(page) && page.agents[0].pulls[0].checks == checks && o.seen.pulls.len() == 1

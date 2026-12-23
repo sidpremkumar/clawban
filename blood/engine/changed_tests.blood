@@ -18,6 +18,20 @@ test "a card tells of itself, its board and the card above it, wherever it was o
     assert changed(old, fewer) == [.Card(FIRST), .Board(HOME)] && changed(fewer, old) == changed(old, fewer)
 }
 
+test "a part that knows the card above it only by its issue tells of that card, too, also with news of its pull request" {
+    let old: data.Workspace = boards()?
+    old.cards[0].value.linear = .Some(json.keep(link("5")))
+    old.cards[1].value.parent_identifier = .Some("eng-5")
+    let pull: data.PullRequest = data.PullRequest { number: 7, url: "https://example.com/pull/7" }
+    old.cards[1].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: thread_id("t"), pull_requests: [json.keep(pull.clone())] }))
+    let new: data.Workspace = old.clone()
+    new.cards[1].value.title = "Weed twice"
+    assert changed(old, new).contains(.Card(FIRST)) && changed(new, old).contains(.Card(FIRST))
+    let news: Set<str> = Set.new()
+    let _ = news.insert(data.pull_key(pull.url))
+    assert shown_with(old, news).0.contains(.Card(FIRST))
+}
+
 test "a board tells of itself, and with it comes and goes what is on it" {
     let (old, new): (data.Workspace, data.Workspace) = (boards()?, boards()?)
     new.boards[0].value.name = "Orchard"
@@ -31,6 +45,28 @@ test "a board tells of itself, and with it comes and goes what is on it" {
     assert changed(old, empty) == [.Board(HOME), .Inbox(HOME), .Missions(HOME), .Pulls(HOME)] && changed(empty, old) == changed(old, empty)
     // So the inbox of all boards is read again when one with an open item is deleted.
     assert changed(old, empty).any({ t => data.Read.Inbox(.None).shows(t) })
+}
+
+test "the list of all pull requests is old when a board's repository, its end or a card that is put away changes what is asked for" {
+    let old: data.Workspace = boards()?
+    let t3: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Garden", workspace_root: "/garden" }
+    old.boards[0].value.t3 = .Some(json.keep(t3.clone()))
+    let pull: data.PullRequest = data.PullRequest { number: 7, url: "https://example.com/pull/7" }
+    old.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "t" }, pull_requests: [json.keep(pull)] }))
+    let (moved, beside, ended, gone, away): (data.Workspace, data.Workspace, data.Workspace, data.Workspace, data.Workspace) = (old.clone(), old.clone(), old.clone(), old.clone(), old.clone())
+    moved.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { workspace_root: "/shed", ..t3.clone() }))
+    beside.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/shed", repo_title: "Shed" }))
+    ended.boards[0].value.completed_at = .Some(AT)
+    gone.boards.clear()
+    away.cards[0].value.pending_archive = true
+    let all: data.Read = .AllPulls
+    for new in [moved, beside, ended, gone, away] { assert changed(old, new).any({ t => all.shows(t) }) && changed(new, old).any({ t => all.shows(t) }) }
+    // What doesn't change what is asked for.
+    let named: data.Workspace = old.clone()
+    named.boards[0].value.name = "Orchard"
+    named.cards[1].value.pending_archive = true
+    named.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, ..t3 }))
+    assert !changed(old, named).any({ t => all.shows(t) })
 }
 
 test "a canvas and a pull request tell only of what changed in them, never of a card that moves" {

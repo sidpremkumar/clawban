@@ -108,7 +108,7 @@ priv fn board_row(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Tu
     row
 }
 
-/// By the column's place, then by the card's: only cards that aren't on their way out.
+/// By the column's place, then by the card's: only cards that aren't on their way out. The engine adds the seats.
 priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -> data.BoardPage {
     let bare: data.Board = board.clone()
     bare.inbox = []
@@ -119,14 +119,7 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, known)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting, stuck: stuck_on(boards, board) }
-}
-
-/// Who has a seat. How their thread is and who is on the way only the engine sees, and it adds that.
-priv fn seat_rows(boards: data.Workspace, board: data.Board) -> Vec<data.SeatRow> {
-    let seats: Vec<data.Seat> = [.Captain, .Minion]
-    for mission in boards.missions.lookup(board.id.text()) ?? [] { seats.push(.MissionMate(mission.value.id)) }
-    [data.SeatRow { seat } for seat in seats if sits(boards, board.id, seat).is_some()]
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), starting, stuck: stuck_on(boards, board) }
 }
 
 /// In the order of the board's page. Of a card the user handles nobody hears what its agent does.
@@ -162,7 +155,7 @@ priv fn family_of(boards: data.Workspace, board: data.Board) -> Family {
     for i in 0..boards.cards.len() {
         let card: view data.Card = boards.cards[i].value
         if card.board_id != board.id || card.pending_archive { continue }
-        let Some(parent) = parent_of(boards, card) else { continue }
+        let Some(parent) = data.parent_of(boards, card) else { continue }
         family.parents.insert(i, parent)
         let role: Option<data.ColumnRole> = if column_at(board, card.column_id) is .Some(c) { .Some(board.columns[c].value.role) } else { .None }
         // What was given up is no part any more.
@@ -184,8 +177,9 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         labels: card.labels.clone(), mission: card.mission_id, needs: turn.needs, order: card.sort_order, priority: card.priority
         title: card.title.clone(), waiting_since: turn.since
     }
-    if issue_of(card) is .Some(link) {
+    if data.issue_of(card) is .Some(link) {
         row.issue = .Some(link.value.identifier.clone())
+        if !link.value.url.is_empty() { row.issue_url = .Some(link.value.url.clone()) }
         if link.value.assignee.clone() is .Some(who) { row.assignee = .Some(who.value.clone()) }
     }
     if family.parents.lookup(i) is .Some(parent) { row.parent = .Some(boards.cards[parent].value.id) }
@@ -194,7 +188,10 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         let agent: data.Agent = kept.value
         row.agent = .Some(agent.status)
         row.agent_since = .Some(agent.started_at)
+        row.branch = agent.branch.clone()
+        row.failure = agent.failure.clone()
         row.thread = .Some(agent.thread_id.clone())
+        row.can_chat = agent.can_chat()
         row.runtime = .Some(agent.runs_in())
         row.background = agent.is_working() && !agent.status.is_active()
         row.to_review = agent.has_open_pull() && !agent.is_working() && !agent.needs_input()
@@ -202,6 +199,11 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         row.finished_at = unread_finish(agent)
         for pull in agent.pull_requests { if pull_row(pull.value, known) is .Some(one) { row.pulls.push(one) } }
         row.says = .Some(says(board, card, agent, turn))
+        row.settled = agent.settled ?? false
+        if agent.needs_input() { row.asks_for = agent.waiting_kind }
+        if agent.loop_guard is .Some(guard) && (guard.value.paused_at.is_some() || is_of_the_mac(guard.value.kind)) {
+            row.stuck = .Some(data.LoopGuard { seen_attempt_keys: [], last_failure_signature: .None, ..guard.value.clone() })
+        }
     }
     row
 }
@@ -245,7 +247,7 @@ priv fn pull_row(pull: data.PullRequest, known: Map<str, data.Pull>) -> Option<d
 priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) -> str {
     if turn.needs == .Some(.Failed) { return if is_paused(agent) { paused_words(agent) } else { failure_words(agent.failure) ?? "Agent failed" } }
     if turn.needs == .Some(.Answer) { return one_line(agent.waiting_request.clone() ?? "Needs input") }
-    if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(without_tag(item.summary)), 70) } }
+    if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(data.without_tag(item.summary)), 70) } }
     agent.state()
 }
 

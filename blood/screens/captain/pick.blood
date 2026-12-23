@@ -1,0 +1,138 @@
+/// The sheet in which one of T3 Code's threads is picked to be the board's captain.
+namespace screens.captain
+
+priv const TALL: f32 = 48.0
+
+enum Found { Looking, Failed { why: str }, Threads }
+
+/// While it is open.
+struct Picker {
+    board: base.Id<base.of.Board>, project: base.TextId<base.of.Project>, place: str
+    /// Who was the captain when it opened. With another one by now, nobody is put in their place.
+    was: Option<base.TextId<base.of.Thread>>
+    found: Found = .Looking
+    threads: Vec<data.Thread> = [], picked: u64 = 0, rows: kit.Scroll
+}
+
+@derive(Copy)
+pub enum PickIn { Close, Look, Row { ix: u64 }, Go { key: ui.KeyIn }, Use, Rows { what: kit.ScrollIn } }
+
+fn Panel.picks(mut s: Panel, k: Known, mut cmds: ui.Cmds<In>) {
+    let .T3 { project, id } = k.works else { return }
+    if s.is_changing(k, .Captain) { return }
+    s.under = .None
+    s.picker = .Some(Picker { board: k.id, project: id.clone(), place: project.clone(), was: k.holder(.Captain), rows: kit.Scroll.new([]) })
+    s.outs.push(.Threads { board: k.id, project: id.clone() })
+    cmds.focus(s.sheet_id().child("foot").child("cancel").child("press"))
+}
+
+/// What came of `Out.Threads`, or why T3 Code couldn't list them.
+pub fn Panel.found(mut s: Panel, board: base.Id<base.of.Board>, came: Result<Vec<data.Thread>, str>) {
+    let .Some(k) = s.known else { return }
+    let .Some(p) = std.mem.replace(mut s.picker, .None) else { return }
+    if p.board == board {
+        match came {
+            .Err(why) => p.found = .Failed { why: why.clone() }
+            .Ok(threads) => {
+                let old: Option<base.TextId<base.of.Thread>> = if p.picked < p.threads.len() { .Some(p.threads[p.picked].id.clone()) } else { .None }
+                // Whoever has a seat already can't have the captain's too.
+                p.threads = [one.clone() for one in threads if !one.settled && !(one.status is .Missing) && !k.has_seat(one.id)]
+                std.slice.sort_by(mut p.threads, { a, b => std.Ord.cmp(moment_of(b), moment_of(a)) })
+                p.picked = p.threads.view_of().find_index({ one => old == .Some(one.id.clone()) }) ?? 0
+                let sizes: Vec<f32> = [TALL for _ in p.threads]
+                p.rows.refill(sizes, p.picked)
+                p.found = .Threads
+            }
+        }
+    }
+    s.picker = .Some(move p)
+}
+
+priv fn moment_of(one: data.Thread) -> i64 { if one.updated_at is .Some(at) { at.ms } else { 0 } }
+
+priv fn Known.has_seat(k: Known, thread: base.TextId<base.of.Thread>) -> bool {
+    let seats: Vec<data.Seat> = [.Captain, .Minion]
+    for (mission, _) in k.mates { seats.push(.MissionMate(mission)) }
+    seats.view_of().any({ seat => k.holder(seat) is .Some(them) && data.same_thread(them, thread) })
+}
+
+fn Panel.pick_on(mut s: Panel, k: Known, what: PickIn, mut cmds: ui.Cmds<In>) {
+    let list = s.sheet_id().child("body").child("threads")
+    let .Some(p) = std.mem.replace(mut s.picker, .None) else { return }
+    match what {
+        .Close => {
+            cmds.focus(if k.captain.is_some() { s.options_id().child("press") } else { s.own_id().child("nobody").child("actions").child("buttons").child("existing").child("press") })
+            return
+        }
+        .Look => {
+            p.found = .Looking
+            s.outs.push(.Threads { board: p.board, project: p.project.clone() })
+        }
+        .Row { ix } => p.picked = ix
+        .Go { key } => if p.threads.len() > 0 {
+            let last = p.threads.len() - 1
+            p.picked = match key { .Up => std.num.max(p.picked, 1) - 1, .Down => std.num.min(p.picked + 1, last), .Home => 0, _ => last }
+            p.rows.reveal(p.picked)
+            cmds.focus(row_id(list, p.threads[p.picked]))
+        }
+        .Rows { what: how } => p.rows.on(how, mut cmds, { what => In.Pick { what: .Rows { what } } })
+        .Use => if p.picked < p.threads.len() {
+            if k.holder(.Captain) != p.was || s.is_changing(k, .Captain) {
+                p.found = .Failed { why: "The board got another captain meanwhile. Close this and look who it is first." }
+            } else {
+                s.asks(k, .Take, .Captain, .Seat { board: k.id, seat: .Captain, thread: .Some(p.threads[p.picked].id.clone()) })
+                return
+            }
+        }
+    }
+    s.picker = .Some(move p)
+}
+
+priv fn row_id(list: ui.Id, one: data.Thread) -> ui.Id { list.child("rows").child("strip").child(one.id.text).child("row").child("press") }
+
+fn Panel.sheet_id(s: Panel) -> ui.Id { s.over.child("pick").child("place").child("raised").child("panel") }
+
+fn draw_picker(mut v: ui.View<In>, p: Picker, now: base.Moment, t: kit.Theme) {
+    let look = kit.SheetLook { title: "Choose a Captain Thread", icon: "sailboat", subtitle: "One of your T3 Code threads in ${p.place} becomes this board's captain. Newest first.", w: t.scaled(460.0), h: t.scaled(420.0) }
+    kit.sheet(mut v, "pick", look, t, In.Pick { what: .Close }, { _ => }, { mut v => draw_found(mut v, p, now, t) }) { mut v =>
+        v.space()
+        kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Pick { what: .Close })
+        kit.button(mut v, "use", "Use Thread", kit.ButtonLook { kind: .Primary, disabled: !(p.found is .Threads && p.threads.len() > 0) }, t, .Pick { what: .Use })
+    }
+}
+
+priv fn draw_found(mut v: ui.View<In>, p: Picker, now: base.Moment, t: kit.Theme) {
+    match p.found {
+        .Looking => kit.empty_state(mut v, "looking", .Loading, "", "Loading threads…", "", t) { _ => }
+        .Failed { why } => kit.empty_state(mut v, "failed", .Failed, "", "No thread to pick", why, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Pick { what: .Look }) }
+        .Threads => {
+            if p.threads.len() == 0 { return kit.empty_state(mut v, "none", .Empty, "bubble.left", "No other threads in this project", "Start one in T3 Code first.", t) { _ => } }
+            for key in [ui.KeyIn.Up, .Down, .Home, .End] { v.key(key, ui.Mods {}, .Pick { what: .Go { key } }) }
+            kit.scroll(mut v, "threads", "Threads", p.rows, kit.ScrollLook {}, t, { what => In.Pick { what: .Rows { what } } }) { mut v, i => draw_thread(mut v, p.threads[i], i, i == p.picked, now, t) }
+        }
+    }
+}
+
+priv fn draw_thread(mut v: ui.View<In>, one: data.Thread, ix: u64, on: bool, now: base.Moment, t: kit.Theme) {
+    let is = standing(.Some(one.status), false, false)
+    let ago: str = if one.updated_at is .Some(at) { now.since(at).ago() } else { "" }
+    v.col(one.id.text, ui.Box { w: .Fill, pad: ui.Insets.xy(kit.SPACE_LG, 2.0) }) { mut v =>
+        v.stack("row", ui.Box { w: .Fill }) { mut v =>
+            let (fill, line) = (t.color(if on { .SelectionFill } else { .Card }), t.color(if on { .SelectionBorder } else { .Hairline }))
+            let style = ui.Style {
+                font: ui.Font.sized(0.0, 0), color: .Some(ui.Color.clear()), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(line), bg: .Some(fill), hover_bg: .Some(if on { fill } else { t.wash(0.05) })
+                focus_for: v.scope_id().child("press")
+            }
+            v.button_box("press", "${one.title}, ${is.words()}", .Fill, .Fill, v.style(style), .Pick { what: .Row { ix } })
+            v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), ago)
+            v.row("face", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
+                v.decorative()
+                v.col("words", ui.Box { w: .Fill, gap: 1.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    v.text("title", base.first_chars(one.title, 200), t.strong(mut v, .Body, .Text))
+                    if ago != "" { v.text("ago", ago, t.words(mut v, .Meta, .TextFaint)) }
+                }
+                kit.badge(mut v, "is", is.words(), kit.BadgeLook { tint: if is is .Working { .Some(t.shade(.Blue)) } else { .None } }, t)
+            }
+        }
+    }
+}

@@ -16,6 +16,8 @@ pub linear struct Begun {
     pub server: engine.Server, pub hub: engine.Hub, pub listener: std.os.Fd, pub desk: engine.Desk
     /// What the engine gives out, for `engine.InWorks` and `engine.InJobs`.
     pub works: engine.Works
+    /// Pictures from the web on their way to a board, for `engine.InPocket`.
+    pub pocket: Shared<std.sync.Mutex<engine.Kept>>
 }
 
 /// Whether one of the three descriptors this program was started with leads to an engine. Then it has to end at once and without a word, since
@@ -31,19 +33,30 @@ pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
     if user.is_empty() { fail data.Refused { why: "Clawban's engine wasn't told the user's home folder." } }
     // Only macOS says which program this is. The installed app's folder is for that app's own engine, whatever `home` says.
     let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(home), user) catch { e => fail data.Refused { why: e.text() } }
+    if !is_real(engine.own_program() ?? "")? && !is_made_for_it(user, engine.user_home() ?? "") {
+        fail data.Refused { why: "A development build needs a HOME of its own. Start it with HOME set to a folder made for it." }
+    }
     let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(taken(place, LEAVING_MS)?)
     errdefer let_go(move held)
     provide { engine.InStore(place, held) } {
         let seen: data.Seen = data.Seen { at: today(), zone_minutes: engine.Zone.minutes() }
-        let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, data.Settings {}, seen)?
-        // After the boards: of settings that can't be read a copy is made, and nothing is written beside boards that were refused.
-        let read: Result<store.Prefs<data.Settings>, store.NoPrefs> = Shared.with_mutex(held) { mut h => try h.prefs<data.Settings>("settings", today()) }
-        owner.settings = match move read { .Ok(prefs) => prefs.file.value, .Err(e) => fail data.Refused { why: e.text() } }
+        let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, seen)?
+        engine.clear_renders(place.path(), today())
         let listener: std.os.Fd = engine.listen(place, owner.folder)?
         errdefer std.sys.Net.close_quiet(move listener)
         let hub: engine.Hub = engine.Hub.open(listener) catch { _ => fail no_room() }
         let desk: engine.Desk = engine.Desk.open(mut hub) catch { _ => fail no_room() }
-        Begun { place, held: move held, server: engine.Server.new(owner, build), hub, listener: move listener, desk: move desk, works: engine.Works.open() }
+        Begun { place, held: move held, server: engine.Server.new(owner, build), hub, listener: move listener, desk: move desk, works: engine.Works.open(), pocket: Shared.new_mutex<engine.Kept>(engine.Kept.new()) }
+    }
+}
+
+/// Whether `home` is another folder than `real`, the user's own as macOS says it: a development build reads what other apps have there. By what
+/// macOS has on the disk, so no link and no other spelling hides it. When that can't be told, it isn't.
+fn is_made_for_it(home: str, real: str) -> bool needs { std.sys.Fs } {
+    let theirs: Option<std.sys.FileId> = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(real))) is .Ok(there) { there.file_id() } else { .None }
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(home))) {
+        .Ok(there) => theirs.is_some() && there.file_id().is_some() && there.file_id() != theirs
+        .Err(why) => theirs.is_some() && why.kind is .NotFound
     }
 }
 
@@ -64,20 +77,37 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
 }
 
 /// What `run` does beside serving.
-pub bundle Runs = { engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.Jobs }
+pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others }
 
 /// For the watchers, on their own thread.
 pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
     fn carry(command: data.Command) fails { data.Refused, outside.Failed } { engine.carry(command)? }
 }
 
+/// Only `open_up` makes one, so nothing is served before its steps are done.
+@derive(Copy)
+pub struct Opened { priv is_done: bool }
+
+/// The first steps of the program. `grafana` is the address in the settings. In a dry run nothing is kept, and it starts all the same: then
+/// Grafana's token goes nowhere until it is entered again.
+pub fn open_up(grafana: str) -> Opened needs { outside.Secrets } {
+    // The redactor has each once it was read.
+    for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN] { let _ = (try outside.Secrets.get(name)).is_ok() }
+    let _ = (try engine.note_grafana(grafana)).is_ok()
+    Opened { is_done: true }
+}
+
 /// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
-pub fn run(mut b: Begun) needs { Runs, std.tasks.Tasks, std.os.Libc } {
+/// `homes` is where the workers look for the user's skills. With `with_server` it keeps the MCP server running beside it. So far only a trial does.
+pub fn run(mut b: Begun, _first: Opened, homes: engine.Homes, with_server: bool = false) needs { Runs, std.tasks.Tasks, std.os.Libc } {
+    let place: store.Place = b.place.clone()
     scope {
-        let watchers = fork { monitor.watch(true) }
-        let workers = fork { engine.work_off() }
+        let server = fork { if with_server { engine.keep_server(place, homes.home) } }
+        let watchers = fork { monitor.watch() }
+        let workers = fork { engine.work_off(homes) }
         let crew = fork { tend() }
         b.server.run(mut b.hub, b.listener, b.desk)
+        std.tasks.Task.join_ok(move server)
         std.tasks.Task.join_ok(move watchers)
         std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move crew)
@@ -91,7 +121,8 @@ priv fn tend() needs { crew.Tends, std.sys.Clock } {
 }
 
 pub fn Begun.release(move b: Begun) needs { std.sys.Net, std.sys.Fs } {
-    let Begun { held, listener, desk, works, .. } = move b
+    let Begun { held, listener, desk, works, pocket, .. } = move b
+    Shared.release_mutex<engine.Kept>(move pocket)
     works.release()
     desk.release()
     std.sys.Net.close_quiet(move listener)

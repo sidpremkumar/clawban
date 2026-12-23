@@ -145,6 +145,11 @@ pub struct InboxOption { @std.Json(omit_empty: true) pub detail: Option<str> = .
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct LinkedCanvas { pub added_at: base.Moment, pub id: base.TextId<base.of.Canvas>, pub title: str }
 
+pub fn LinkedCanvas.address(canvas: LinkedCanvas) -> str { "https://studio.vitalize.build/c/${canvas.id.text}" }
+
+/// What agents are told about the pages a board is linked to.
+pub const LINKED_CANVAS_USE: str = "A linked canvas is the board's living tracking page on Vitalize Studio. Read it with the Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id keeps the link and bumps the version; only the canvas's owner can change it); add PRs or issues to it with canvas__link {id, refs}."
+
 /// A pull request a coordinator promised to report on.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct PrWatch {
     @std.Json(omit_empty: true, rename: "cardID") pub card_id: Option<base.Id<base.of.Card>> = .None
@@ -180,6 +185,8 @@ pub struct LinkedCanvas { pub added_at: base.Moment, pub id: base.TextId<base.of
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct ReviewAction { pub command: str, pub id: str, @std.Json(omit_empty: true) pub symbol: Option<str> = .None, pub title: str }
+/// What its command can mention of the pull request: `{url}`, or `$PR_URL`, and so on.
+pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_NUMBER"), ("repo", "REPO"), ("owner", "OWNER"), ("name", "REPO_NAME"), ("head", "HEAD_BRANCH"), ("base", "BASE_BRANCH"), ("title", "PR_TITLE")]
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct ReviewBuddy {
     pub created_at: base.Moment
@@ -274,4 +281,15 @@ pub fn Board.hand_watches(mut board: Board, old: base.TextId<base.of.Thread>, ne
         kept.push(own)
     }
     board.watched_prs = kept
+}
+
+/// Without a leading "[decision]", "[action]" or "[fyi]", which agents write although the item has a kind.
+pub fn without_tag(text: str) -> str {
+    let start: str = text.trim_start()
+    for tag in ["[decision]", "[action]", "[fyi]"] {
+        if !std.text.ascii_lower_str(start).starts_with(tag) { continue }
+        let rest: str = start[tag.len()..]
+        return (if rest.starts_with(":") { rest[1..] } else { rest }).trim_start()
+    }
+    text.clone()
 }

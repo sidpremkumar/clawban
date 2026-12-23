@@ -33,6 +33,7 @@ struct program {
     uint8_t *typed; // What its input still gets.
     size_t length, at;
     int is_leaving, exited, told;
+    int errors_next; // Whose turn it is to be read first.
 };
 
 static pthread_mutex_t list_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -64,6 +65,16 @@ static struct program *use(uint64_t id) {
     return p;
 }
 
+// Ends all that is left of a program's group. A child that is just being made can miss the signal, so it goes again until nobody
+// is there, for two seconds at most. The group's number is ours only until the program is reaped, so its caller reaps it later.
+// A group in which all have exited counts as empty: `kill` fails with EPERM then. That is so a moment before the program's exit can
+// be seen, which on a busy Mac is long enough for a reader to miss it, so this waits for that too.
+static void end_group(pid_t pid) {
+    int32_t status;
+    uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 2000000000;
+    while ((!kill(-pid, SIGKILL) || !has_exited(pid, 0, &status)) && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) nanosleep(&(struct timespec){0, 1000000}, NULL);
+}
+
 // The last one to leave reaps it, and ends it first when it still runs.
 static void leave(struct program *p) {
     pthread_mutex_lock(&list_lock);
@@ -71,7 +82,7 @@ static void leave(struct program *p) {
     pthread_mutex_unlock(&list_lock);
     if (left) return;
     int32_t status;
-    if (!has_exited(p->pid, 0, &status)) kill(-p->pid, SIGKILL);
+    if (!has_exited(p->pid, 0, &status)) end_group(p->pid);
     while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR) {}
     shut(&p->out); shut(&p->errors); shut(&p->input); shut(&p->queue);
     pthread_mutex_destroy(&p->lock);
@@ -221,9 +232,15 @@ int32_t work_take(uint64_t id, uint8_t *buffer, size_t size, uint64_t *length, i
     int found = NOTHING;
     if (!p->exited) p->exited = has_exited(p->pid, p->is_leaving, number);
     if (p->exited && !p->told) p->told = 1, found = EXITED;
-    else if ((*length = (uint64_t)some(&p->out, buffer, size))) found = OUTPUT;
-    else if ((*length = (uint64_t)some(&p->errors, buffer, size))) found = ERRORS;
-    else if (p->out < 0 && p->errors < 0) found = CLOSED;
+    else {
+        // In turn: somebody who never stops talking on one stream would keep the other from being read.
+        int first = p->errors_next;
+        for (int i = 0; i < 2 && !found; i++) {
+            int is_errors = first ^ i;
+            if ((*length = (uint64_t)some(is_errors ? &p->errors : &p->out, buffer, size))) found = is_errors ? ERRORS : OUTPUT, p->errors_next = !is_errors;
+        }
+    }
+    if (!found && p->out < 0 && p->errors < 0) found = CLOSED;
     pthread_mutex_unlock(&p->lock);
     leave(p);
     return found;
@@ -237,7 +254,7 @@ void work_end(uint64_t id, uint64_t grace_ms) {
     kill(-p->pid, SIGTERM);
     // Fails once nothing in the group runs. One that has exited and isn't reaped doesn't count on macOS.
     for (uint64_t waited = 0; waited < grace_ms && !kill(-p->pid, 0); waited += 10) nanosleep(&(struct timespec){0, 10000000}, NULL);
-    kill(-p->pid, SIGKILL);
+    end_group(p->pid);
     leave(p);
 }
 

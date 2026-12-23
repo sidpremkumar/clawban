@@ -1,0 +1,52 @@
+/// A new card: what is typed, where it goes and the command that makes it. The board and the quick add in the menu bar share them.
+namespace screens.board
+
+@derive(std.Json, Eq)
+pub struct NewCard { pub board: Option<base.Id<base.of.Board>> = .None, pub column: Option<base.Id<base.of.Column>> = .None, pub title: str = "" }
+
+/// For whoever isn't on a board: the one picked last if it is still there, else the first that isn't Linear's, else the first.
+pub fn board_for(boards: Vec<data.BoardRow>, last: Option<base.Id<base.of.Board>>) -> Option<base.Id<base.of.Board>> {
+    if last is .Some(id) && boards.any({ b => b.id == id }) { return last }
+    for b in boards { if !b.linear { return .Some(b.id) } }
+    if boards.is_empty() { .None } else { .Some(boards[0].id) }
+}
+
+/// The column that takes new work. The engine takes the same one for a command without a column.
+pub fn column_for(on: data.Board) -> Option<data.Column> {
+    for role in [data.ColumnRole.Todo, data.ColumnRole.Backlog] {
+        for c in on.columns { if c.value.role == role { return .Some(c.value.clone()) } }
+    }
+    for c in on.columns { if !c.value.hidden { return .Some(c.value.clone()) } }
+    .None
+}
+
+/// `.None` as long as there is no board or no title. The link of a pull request names the card after it, and goes into its notes.
+pub fn NewCard.command(new: NewCard) -> Option<data.Command> {
+    let .Some(board) = new.board else { return .None }
+    let title = new.title.trim()
+    if title.is_empty() { return .None }
+    let edits: Vec<data.CardEdit> = []
+    if pasted(title) is .Some(short) {
+        edits.push(.Notes(title.clone()))
+        title = short
+    }
+    .Some(.Card(.Add { board, cards: [data.CardDraft { title, column: new.column, local_only: false, edits }] }))
+}
+
+/// What a card is called after the pull request whose link was pasted, before GitHub has said more.
+priv fn pasted(title: str) -> Option<str> {
+    if !std.text.lower(title).starts_with("https://github.com/") { return .None }
+    let pull = data.pull_parts(title)?
+    .Some("#${pull.1} ${pull.0}")
+}
+
+/// What to read once that card was made, for `named`. `.None` when its title was typed.
+pub fn NewCard.names_after(new: NewCard) -> Option<data.Read> { if pasted(new.title.trim()).is_some() { .Some(.Pull(new.title.trim().clone())) } else { .None } }
+
+/// Adds the pull request's own title to the card's. `now` is the card's title as it is by then: one that the user changed stays.
+pub fn NewCard.named(new: NewCard, card: base.Id<base.of.Card>, now: str, page: data.PullPage) -> Option<data.Command> {
+    let short = pasted(new.title.trim())?
+    let title = page.pull.title.trim()
+    if now != short || title.is_empty() { return .None }
+    .Some(.Card(.Edit { card, edits: [.Title("$short $title")] }))
+}

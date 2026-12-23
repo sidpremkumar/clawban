@@ -7,7 +7,7 @@ The 29 tests of `rust/crates/clawban-integrations/src/process`, the 5 of `git`, 
 | `clawban-integrations/src/process/tests.rs` `accepts_root_owned_git_and_a_trusted_link` | `work/programs_tests.blood` "a program is trusted only where nobody else could have put or changed it" |
 | `clawban-integrations/src/process/tests.rs` `rejects_a_relative_path_and_a_writable_file_or_folder` | `work/programs_tests.blood` "a program is trusted only where nobody else could have put or changed it" |
 | `clawban-integrations/src/process/tests.rs` `rejects_a_file_someone_else_owns` | `work/programs_tests.blood` "a program is trusted only where nobody else could have put or changed it" |
-| `clawban-integrations/src/process/tests.rs` `reads_versions_and_enforces_the_minimum` | later: step 8: Rex's version is read by the package `rex` in step 6, Clove's by the readiness list in Settings, the only place Rust asks for it, over `outside.Programs` |
+| `clawban-integrations/src/process/tests.rs` `reads_versions_and_enforces_the_minimum` | `rex/lacks_tests.blood` "the first thing that keeps Clawban from Rex is said, with what mends it"; Clove's version later: step 8: the readiness list in Settings, the only place Rust asks for it, over `outside.Programs` |
 | `clawban-integrations/src/process/tests.rs` `rex_is_found_in_its_app_when_it_is_not_linked` | `work/programs_tests.blood` "a tool is found in its own folders, and one that is nowhere isn't installed" |
 | `clawban-integrations/src/process/tests.rs` `runs_with_its_arguments_folder_stdin_and_status` | `work/programs_tests.blood` "a program gets its words, folder and input, and no shell reads them" |
 | `clawban-integrations/src/process/tests.rs` `the_environment_is_the_allow_list_and_what_the_call_adds` | `work/programs_tests.blood` "a program finds only the variables it may, with ours over them, and no token of ours" |
@@ -81,4 +81,8 @@ Different from the Rust app, and meant to be:
 - Which program may be started is one table of names; any other is refused.
 - macOS tells of an exit a moment before it can be seen. The Rust app waits in a thread and so never meets that; here
   "the end of a program is noticed at once, however short it is" does.
+- What would be lost with a worktree keeps it: `work/repos_tests.blood` "what git ignores keeps a worktree, unless a tool or a build makes it again", "a folder is made again
+  only when git ignores all of it, and tracks nothing in it", "a worktree stays when more is ignored in it than there are files or time to look at", "a clone stays for a stash,
+  a branch or a commit that neither the remote nor the project has", "what the project still has may go with a clone, and is asked for again right before the removal". By the
+  user's own command: `engine/main/settling_tests.blood` "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost".
 - Each reason why a worktree stays is given; that a dry run holds everything back: "in a dry run no worktree is made or removed, and no t3.json is changed".

@@ -92,7 +92,7 @@ pub shareable service Agents {
     /// `by_user` only for what the user did in the app: false for an agent's tool, a mate, a rule and the monitor, and for whatever is
     /// sent again later, when the agent may ask something else. The engine knows it from who called, never from what a caller
     /// says. In T3 Code an act without it fails as `NotReady` when Clawban isn't connected, and asks for no token.
-    /// Without it only a plain question can be answered: an approval, a secret and a sign-in are the user's alone.
+    /// Only the user answers approvals.
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
@@ -115,11 +115,34 @@ pub shareable service Restarts {
     fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { Failed };
 }
 
+/// What the user signs in to, for the settings. No failure has a key in it, not even a part of one.
+pub shareable service Accounts {
+    /// Tries a key that isn't kept yet, `name` as in `data.LINEAR_KEY`: whose it is, a user's or an organisation's name. `address` is
+    /// the one that is saved for Grafana, and empty for the others. A token goes only there, and follows no redirect.
+    fn whose(name: str, address: str, key: Secret) -> str fails { Failed };
+    /// Shows Linear's page in the browser and waits for minutes. It keeps nothing itself: the user may have given it up meanwhile.
+    fn sign_in() -> SignedIn fails { Failed };
+    /// Gets a token from the T3 Code on this Mac, and keeps it.
+    fn connect_t3() fails { Failed };
+    /// Asks the service itself, with what is kept. What goes wrong is in the row.
+    fn stands(service: data.Service) -> data.ServiceRow;
+    /// Whether that app is on this Mac at all, used or not.
+    fn is_here(app: data.Runtime) -> bool;
+}
+pub struct SignedIn { pub keep: Secret, pub name: str }
+
 /// Clawban's hook in the settings of the agents' command lines.
 pub shareable service RexHooks {
     fn hook(cli: data.RexCli) -> data.HookState fails { Failed };
     /// Changes nothing else in the file. Taking it out leaves each byte as it was before.
     fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
+}
+
+/// Clawban's MCP server in the settings of the agents' command lines.
+pub shareable service AgentTools {
+    /// Starts no program.
+    fn tools(cli: data.RexCli) -> data.ToolsState fails { Failed };
+    fn set_tools(cli: data.RexCli, on: bool) fails { Failed };
 }
 
 /// `One` goes by an identifier or an id. `Due` is of the user's own open issues, `day` such as `2026-03-14` as the Mac has it.
@@ -147,9 +170,11 @@ pub shareable service GitHub {
     /// One that can't be read isn't among them. Fails only when none was read, and at once while GitHub's limit is used up.
     /// At most 30 seconds for each question to GitHub here, and 90 in `search`.
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed };
-    /// Those of these branches of the repository in `folder`. At most 15 seconds.
+    /// Those of these branches of the repository in `folder`, but none of a fork's or of the default branch. At most 15 seconds.
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
     fn search(query: str) -> Vec<data.Pull> fails { Failed };
+    /// The name of the repository in `folder`, such as `acme/garden`, by its remote. GitHub isn't asked.
+    fn repo(folder: str) -> str fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };
     /// `Run` isn't for here: the engine looks that command up and calls `run`.
     /// `Labels` that the repository doesn't have fail as `NotFound`, with their names in `quoted`, one on each line.
@@ -196,6 +221,9 @@ pub enum Going {
     pub bytes: Option<u64> = .None
     /// Why it has to stay, a few words each. It may go when there are none, and nobody uses it.
     pub why_not: Vec<str> = []
+    /// Files and folders in it that git ignores and that would go with it, but for those the project has too and those a tool or a build makes again. Never removed without the
+    /// user's word for them, so [[Repos.remove]] refuses it over any.
+    pub ignored: Vec<str> = []
     /// The program that has something in it open.
     pub used_by: Option<str> = .None
 }
@@ -204,7 +232,7 @@ pub enum Going {
 pub shareable service Repos {
     /// The repositories Clove knows; a repository's branches, the newest first; the files it tracks.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
-    /// The repository a folder is in.
+    /// The repository a folder is in. `NotFound` says that the folder is there and has no git, and nothing else says so.
     fn repo(folder: str) -> Repo fails { Failed };
     /// A new worktree on a new branch. `steps` lets Clove run the commands that stand in the repository's own files. True only when
     /// the user has approved them for this repository, never by default, and never for an agent or for Clawban itself.

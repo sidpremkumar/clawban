@@ -28,6 +28,20 @@ void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
 typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
 void shell_slots_place(uint64_t host, const SlotAt *at, size_t count);
 
+// Has every page outline and take what the user points at with ⌘ held: a script for our own world (pick.m).
+extern NSString *const SHELL_PICK;
+
+// Keeps the folder that the user picked over that window until the loop takes it (opening.m).
+void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n);
+
+// Keeps which lines of a menu were picked. With `bar` it also ends the loop's wait (menu.m).
+@interface ShellMenus : NSObject
+@property NSMutableArray<NSNumber *> *picks;
+@property bool bar;
+- (void)pick:(NSMenuItem *)item;
+@end
+NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target);
+
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);
 

@@ -154,7 +154,7 @@ test "a thread unsettled in T3 puts its card back to work, and then only the use
             let _ = sees(mut w, seen)?
             assert column_in(w) == then && (agent_in(w).settled ?? false) == (now_is ?? was)
             if at == then { assert why_in(w) == "" && w.cards[0].value.auto_move_off_by_move.is_none(); continue }
-            assert why_in(w) == "auto-move: its thread was unsettled in T3"
+            assert why_in(w) == "auto-move: its thread was unsettled"
             assert w.cards[0].value.auto_move == .Some(false) && w.cards[0].value.auto_move_off_by_move == .Some(true)
         }
     }
@@ -791,7 +791,7 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
     let cases: Vec<(data.Command, bool)> = [
         (settle.clone(), false), (labels, true), (.Pull(.Act { pull: pull.clone(), act: .Labels { add: ["agent"], remove: ["bug"] } }), false)
         (.Pull(.Act { pull: pull.clone(), act: .Comment { text: "Hm" } }), false), (.Pull(.Act { pull: pull.clone(), act: .RerunFailed { check: "c" } }), false)
-        (.Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .Steer }), false), (.Agent(.Stop { thread }), false), (.Agent(.Detach { card: c(1) }), false)
+        (.Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .Steer }), false), (.Agent(.Stop { thread: thread.clone() }), false), (.Agent(.Rename { thread, title: .None }), false), (.Agent(.Detach { card: c(1) }), false)
     ]
     for (command, is_let) in cases {
         for hands_off in [true, false] {
@@ -809,8 +809,9 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
 
 test "a thread that became a coordinator's isn't settled for its card, and a finished mission's mate may be" {
     let settle: data.Command = .Agent(.Settle { card: c(1), settled: true, remove_worktree: false })
-    // Who has the card's thread by now, how far their mission is, and whether it may be settled.
+    // Who has the card's thread by now, how far their mission is, and whether it may be settled. A mate that was settled has left.
     let cases: Vec<(data.Seat, data.Phase, bool)> = [
+        (.MissionMate(n<base.of.Mission>(1)), .Build, true)
         (.Captain, .Build, false), (.Minion, .Build, false), (.MissionMate(n<base.of.Mission>(1)), .Build, false)
         (.MissionMate(n<base.of.Mission>(1)), .Done, true), (.MissionMate(n<base.of.Mission>(1)), .Cancelled, true)
     ]
@@ -819,6 +820,7 @@ test "a thread that became a coordinator's isn't settled for its card, and a fin
         assert run(mut w, settle, .Clawban).is_empty()
         // T3 has two names for one thread.
         let one: Option<json.Kept<data.Coordinator>> = a_seat("mcp:T-1")
+        if one is .Some(mate) && is_let && phase == .Build { one = .Some(json.keep(data.Coordinator { settled: .Some(true), ..mate.value.clone() })) }
         match seat {
             .Captain => { w.boards[0].value.captain = one }
             .Minion => { w.boards[0].value.minion = one }

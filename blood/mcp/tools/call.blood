@@ -1,0 +1,130 @@
+/// One call of a tool: its arguments, in the ways agents write them, and what the tool says.
+namespace mcp.tools
+
+pub struct Call {
+    /// Without `clawban_`.
+    pub tool: str
+    /// An object.
+    pub args: std.json.Value
+    pub by: data.Caller
+    /// Whether the caller is held to its own board. A captain in T3 Code isn't, one in Rex is.
+    pub is_confined: bool
+    /// The T3 thread the call says it is from.
+    pub thread: Option<base.TextId<base.of.Thread>>
+    /// A name for this one call. A call that is tried again has the same.
+    pub change: str
+    /// For what others wrote that goes into a sentence. What is in `Said.data` the server marks.
+    pub fence: base.Fence
+    pub home: str
+    pub now: base.Moment
+    pub zone_minutes: i64
+}
+
+/// What a tool says. The server puts `data` below the words, and marks in it what others wrote.
+pub struct Said {
+    pub words: str
+    pub data: Option<std.json.Value> = .None
+    /// The key that `data` would stand under, where that decides what in it others wrote.
+    pub under: str = ""
+    /// A whole page of HTML. The server saves it, and puts its `path` first in `data`.
+    pub page: Option<str> = .None
+}
+
+/// Words with data below them. What is `.None` in it is left out.
+priv fn said<T: std.Json>(words: str, shown: T) -> Said fails { data.Refused } {
+    Said { words: words.clone(), data: .Some(std.json.Value.parse(std.json.encode<T>(shown)) catch { _ => fail data.Refused { why: "The answer can't be written down." } }) }
+}
+
+/// What is there for that argument. A `null` is nothing.
+fn Call.given(call: Call, name: str) -> Option<std.json.Value> {
+    let found = call.args.get_view(name)?
+    if found is .Null { .None } else { .Some(found.to_owned()) }
+}
+
+fn Call.wrong(call: Call, name: str, wanted: str) -> data.Refused {
+    data.Refused { why: "clawban_${call.tool}: `$name` must be $wanted. See the tool's schema for what it takes." }
+}
+
+/// As it was written, also when there is nothing in it: some tools clear a field with that. `.None` when it isn't there.
+pub fn Call.text(call: Call, name: str) -> Option<str> fails { data.Refused } {
+    let .Some(found) = call.given(name) else { return .None }
+    .Some(found.as_str() ?? { fail call.wrong(name, "text") })
+}
+
+/// Without the space round it, and `.None` when there is nothing in it.
+pub fn Call.words(call: Call, name: str) -> Option<str> fails { data.Refused } {
+    let .Some(text) = call.text(name)? else { return .None }
+    let inside: str = text.trim()
+    if inside.is_empty() { .None } else { .Some(inside) }
+}
+
+/// The same for one that has to be there.
+pub fn Call.needed(call: Call, name: str) -> str fails { data.Refused } {
+    call.words(name)? ?? { fail data.Refused { why: "Missing `$name`." } }
+}
+
+/// Some agents write it as text.
+pub fn Call.flag(call: Call, name: str) -> Option<bool> fails { data.Refused } {
+    let .Some(found) = call.given(name) else { return .None }
+    if found.as_bool() is .Some(is) { return .Some(is) }
+    match std.text.lower((found.as_str() ?? "").trim()) {
+        "true" => .Some(true)
+        "false" => .Some(false)
+        _ => fail call.wrong(name, "true or false")
+    }
+}
+
+pub fn Call.number(call: Call, name: str) -> Option<i64> fails { data.Refused } {
+    let .Some(found) = call.given(name) else { return .None }
+    .Some(whole(found) ?? { fail call.wrong(name, "a whole number") })
+}
+
+/// Some agents write 2.0 for 2.
+fn whole(found: std.json.Value) -> Option<i64> {
+    if found.as_i64() is .Some(number) { return .Some(number) }
+    let number: f64 = found.as_f64()?
+    if number.floor() == number && number.abs() < 1e15 { .Some(number.to_i64()) } else { .None }
+}
+
+/// A list, or one text for a list of one. An empty list isn't the same as none.
+pub fn Call.texts(call: Call, name: str) -> Option<Vec<str>> fails { data.Refused } {
+    let .Some(found) = call.given(name) else { return .None }
+    if found.as_str() is .Some(one) { return .Some([one]) }
+    if !found.is_array() { fail call.wrong(name, "a list of texts") }
+    let out: Vec<str> = []
+    for i in 0..found.len() {
+        let one: Option<str> = if found.at_view(i) is .Some(item) { item.as_str() } else { .None }
+        out.push(one ?? { fail call.wrong(name, "a list of texts") })
+    }
+    .Some(out)
+}
+
+/// Each as a call of its own, so that what is in it is read in the same way.
+pub fn Call.records(call: Call, name: str) -> Option<Vec<Call>> fails { data.Refused } {
+    let .Some(found) = call.given(name) else { return .None }
+    let items: Vec<std.json.Value> = json.objects_of(found) ?? { fail call.wrong(name, "a list of objects") }
+    if items.len() != found.len() { fail call.wrong(name, "a list of objects") }
+    .Some([call.with(item) for item in items])
+}
+
+pub fn Call.record(call: Call, name: str) -> Option<Call> fails { data.Refused } {
+    let .Some(found) = call.given(name) else { return .None }
+    if !found.is_object() { fail call.wrong(name, "an object") }
+    .Some(call.with(found))
+}
+
+fn Call.with(call: Call, args: std.json.Value) -> Call { Call { args: args.clone(), ..call.clone() } }
+
+/// Asks the engine for a change, once. `word` tells it from the other changes of the same call: tried again, the same word gets the
+/// first answer and changes nothing. When it isn't known whether it happened, that goes on to whoever called.
+pub fn Call.act(call: Call, word: str, command: data.Command) -> data.Answer needs { data.Engine } fails { data.Refused, data.Gone } {
+    data.Engine.act(data.Ask { change: "${call.change}/$word", by: call.by, command: command.clone() })?
+}
+
+/// An id for something this call makes, the same when the call is tried again.
+pub fn Call.made_id(call: Call, word: str) -> std.Uuid {
+    let name: str = "${call.change}/$word"
+    // The bits that say which kind of UUID it is: one of its own making.
+    let hi: u64 = (data.plain_hash("$name/1") & 0xFFFF_FFFF_FFFF_0FFF) | 0x8000
+    std.Uuid { hi, lo: (data.plain_hash("$name/2") & 0x3FFF_FFFF_FFFF_FFFF) | 0x8000_0000_0000_0000 }
+}

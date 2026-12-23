@@ -14,7 +14,7 @@ const MOST_HANDOFF: u64 = 262_144
 /// A seat somebody is being started for. With `ended` nobody is any more, and that is why.
 struct Begun {
     board: base.Id<base.of.Board>, seat: data.Seat
-    /// Whoever wants the start asked for it, and may have the place of somebody who sits there.
+    /// Somebody asked for it: it is no rule's own start.
     is_asked: bool
     ended: Option<data.Trouble> = .None
 }
@@ -47,7 +47,15 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
         answers[i] = .Ok(answer)
     }
     for errand in errands {
-        // The loop that syncs does it, and says itself how it went.
+        // The loop that syncs or labels does it, and says itself how it went.
+        if errand.command is .Board(.LabelPulls { board }) {
+            o.say(.LabelNow { board })
+            continue
+        }
+        if errand.command is .Noticed(.PullsLabelled { board, went }) {
+            o.say(.PullsLabelled { board, went: went.clone() })
+            continue
+        }
         if errand.command is .Board(.Sync { board }) {
             o.say(.SyncNow { board })
             continue
@@ -62,25 +70,34 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
         }
         if errand.command is .Agent(.Start { card, .. }) && !o.begin_card(card) { continue }
         // The minion first, so that a captain who starts along with it hears of it.
-        if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) { out.push(errand.clone()) }
+        if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) is .Some(own) { out.push(own) }
     }
-    for ask in asks {
-        if ask.command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.send_ended(now.thread_id) }
-        // Whoever sits down by hand ends the trouble with the start.
-        if ask.command is .Crew(.Seat { board, seat, .. }) { o.starts.retain({ s => s.board != board || s.seat != seat || s.ended.is_none() }) }
+    for i in 0..asks.len() {
+        if asks[i].command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.let_loose(now.thread_id) }
+        // Whoever sits down by hand ends the trouble with the start. Nobody does when it was refused.
+        if answers[i].is_ok() && asks[i].command is .Crew(.Seat { board, seat, .. }) { o.starts.retain({ s => s.board != board || s.seat != seat || s.ended.is_none() }) }
     }
     o.follow_pushes(asks, answers, out)
     for one in out { minions.push(one.clone()) }
     minions
 }
 
-/// Whoever carries out a `Crew.Start` or a `Crew.Replace` calls this once it is over, also after a time limit or a trap: until then
+/// Whoever carries out a `Crew.Start` or a `Crew.Replace` calls this once it is over, also after a time limit: until then
 /// nobody else is started for that seat. First the engine has to hear of it as `Noticed.Crew` or `Noticed.MateFailed`, or a
 /// rule would see the seat empty and ask again. `trouble` is why nobody new sits there.
 pub fn Owner.start_ended(mut o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>, at: base.Moment) {
     o.starts.retain({ s => s.board != board || s.seat != seat })
-    if trouble is .Some(text) { o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: text.clone() }) }) }
+    if trouble is .Some(text) && seated(o.boards.value, board, seat).1 { o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: text.clone() }) }) }
     o.tell([.Board(board), .Health])
+}
+
+/// After a save: how a start went, and what a dry run held back, goes with its board or mission. One under way still ends by itself.
+/// True when a trouble went.
+fn Owner.forget_gone(mut o: Owner) -> bool {
+    let had: u64 = o.starts.len()
+    o.starts = o.starts.filter({ s => s.ended.is_none() || seated(o.boards.value, s.board, s.seat).1 })
+    o.held = o.held.filter({ l => seated(o.boards.value, l.board, l.seat).1 })
+    o.starts.len() < had
 }
 
 /// Why captains and minions couldn't start. That of a mission's mate is in the inbox.
@@ -115,7 +132,7 @@ fn Owner.seats(o: Owner, board: base.Id<base.of.Board>) -> Vec<data.SeatRow> {
 pub enum Chair {
     /// Somebody sits there by now, or the mission is over. A rule wanted the start, and nobody waits for it.
     NotNeeded
-    /// The one that sits there was asked for a handoff first. That is why, for the user.
+    /// Not now: somebody came first, or the one that sits there was asked for a handoff. That is why, for the user.
     Asked(str)
     Free { launch: outside.Launch, was: Option<data.Coordinator>, handoff: Option<data.HandoffDigest>, has_minion: bool }
 }
@@ -127,12 +144,14 @@ pub shareable service Chairs {
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>);
     /// For an `Agent.Start` that is under way.
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed };
-    /// It is over, also after a time limit or a trap: until then no other agent starts on the card.
+    /// It is over, also after a time limit: until then no other agent starts on the card.
     fn card_ended(card: base.Id<base.of.Card>);
     /// Clawban did something there, so whoever watches it looks now: `Topic.LookAtPull` or `.LookAtThread`.
     fn acted(on: data.Topic);
-    /// An `Agent.Send` is over, however it went, so the next message can go to its thread.
-    fn sent(thread: base.TextId<base.of.Thread>);
+    /// The `Agent.Send` with that `Errand.turn` is over, however it went, so the next message can go to its thread.
+    fn sent(turn: u64);
+    /// What the user has to know of a start and neither the seat, the mission nor the card says. It goes to Health.
+    fn left(why: str);
 }
 
 pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
@@ -145,7 +164,8 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
     }
     fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
     fn acted(on: data.Topic) { let _ = (try wished(desk, bell, .Acted(on.clone()))).is_ok() }
-    fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try wished(desk, bell, .SendEnded(thread.clone()))).is_ok() }
+    fn sent(turn: u64) { let _ = (try wished(desk, bell, .SendEnded(turn))).is_ok() }
+    fn left(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
 }
 
 fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {
@@ -153,18 +173,22 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     let .Some((board, seat)) = seat_for(command) else { fail data.Refused { why: "That starts nobody." } }
     let was: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
     let has_minion: bool = seated(o.boards.value, board, .Minion).0.is_some()
-    let prompt: str = if seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings, o.seen, board, seat).clone() }
-    let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    let prompt: str = if seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, board, seat).clone() }
+    let how: data.Start = data.Start {}
     let handoff: Option<data.HandoffDigest> = .None
     if command is .Crew(.Start { how: wanted, .. }) {
-        if !o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked }) {
-            if was.is_some() { return .NotNeeded }
-            if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && !(m.phase is .Done | .Cancelled)) { return .NotNeeded }
+        // Somebody may have come since the rules looked.
+        let is_asked: bool = o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked })
+        if was.is_some() && !wanted.replace { return if is_asked { .Asked("Somebody has that seat by now. Nothing was started.") } else { .NotNeeded } }
+        if !is_asked {
+            if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && m.phase.is_open()) { return .NotNeeded }
         }
         how = wanted.clone()
         // What a mission's first mate is told the rules say with the start.
         if seat is .MissionMate(_) && wanted.prompt is .Some(told) { prompt = told.clone() }
     }
+    // Before the one who sits there is asked for a handoff.
+    if o.boards.value.boards.any({ b => b.value.id == board && b.value.rex.is_some() }) { o.needs_rex()? }
     if command is .Crew(.Replace { without_handoff: false, .. }) {
         match crew.handover(o.boards.value, board, seat, o.left_file(board)?, o.left_page(board, seat)?, at)? {
             .Ask { text, why } => {
@@ -180,8 +204,11 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
             }
         }
     } else if command is .Crew(.Replace { .. }) && was.is_none() { fail data.Refused { why: "Nobody sits there any more whose work a new one could take over." } }
-    .Free { launch: crew.seat_launch(o.boards.value, o.settings, board, seat, how, prompt)?, was, handoff, has_minion }
+    .Free { launch: crew.seat_launch(o.boards.value, o.settings.value, board, seat, how, prompt)?, was, handoff, has_minion }
 }
+
+/// Asked before every start in Rex: on a card in `ready`, for a seat in `chair`. Whoever runs there already stays.
+fn Owner.needs_rex(o: Owner) fails { data.Refused } { if !o.settings.value.rex.value.enabled { fail data.Refused { why: "Rex is turned off in Settings, so nobody can be started there. Nothing was started." } } }
 
 /// The handoff in `digests/`, whoever wrote it there.
 priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFile needs { std.sys.Fs, Keeper } fails { data.Refused } {

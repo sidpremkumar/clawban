@@ -106,16 +106,11 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
 /// `new:`, the card, when Linear was asked, and the id made up for the issue.
 pub fn issue_note(card: base.Id<base.of.Card>) -> str { "new:${card.text()}:" }
 
-/// The threads of captains, minions and the mates of open missions, on any board. They outlive any card, so nothing settles them for one.
+/// The threads of everybody with a seat, on any board. They outlive any card, so nothing settles them for one.
 pub fn Workspace.live_coordinators(w: Workspace) -> Vec<base.TextId<base.of.Thread>> {
     let out: Vec<base.TextId<base.of.Thread>> = []
     for board in w.boards {
-        if board.value.captain is .Some(one) { out.push(one.value.thread_id.clone()) }
-        if board.value.minion is .Some(one) { out.push(one.value.thread_id.clone()) }
-        for mission in w.missions.lookup(board.value.id.text()) ?? [] {
-            let is_open: bool = !(mission.value.phase is .Done | .Cancelled)
-            if is_open && mission.value.mate is .Some(mate) { out.push(mate.value.thread_id.clone()) }
-        }
+        for (_, who) in w.seats_on(board.value.id) { out.push(who.thread_id.clone()) }
     }
     out
 }
@@ -154,7 +149,7 @@ pub fn Workspace.seats_on(w: Workspace, id: base.Id<base.of.Board>) -> Vec<(Seat
         if board.value.minion is .Some(one) { out.push((.Minion, one.value.clone())) }
     }
     for mission in w.missions.lookup(id.text()) ?? [] {
-        if mission.value.phase is .Done | .Cancelled { continue }
+        if !mission.value.phase.is_open() { continue }
         if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) { out.push((.MissionMate(mission.value.id), mate.value.clone())) }
     }
     out

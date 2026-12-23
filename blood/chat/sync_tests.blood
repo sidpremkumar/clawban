@@ -1,0 +1,124 @@
+/// A chat beside the pages the engine reads, with what the user sends and answers meanwhile.
+namespace chat
+
+const TALK: str = "captain"
+
+/// What the chat says from top to bottom.
+priv fn Stage.reads(a: Stage) -> str { std.text.join([i.source() for i in a.s.talks[0].items], "|") }
+priv fn Stage.show(mut a: Stage, mut w: ui.Scene<In>, page: [Item], more: bool = false) {
+    a.s.talks[0].show(page, more)
+    a.frame(mut w)
+}
+/// Sends it, and gives the id it went under.
+priv fn Stage.sends(mut a: Stage, mut w: ui.Scene<In>, text: str, move by: kit.composer.Heard = .Return) -> str {
+    typed(mut a, mut w, text)
+    a.outs.clear()
+    heard(mut a, mut w, .Typed { slot: 1, heard: move by })
+    for o in a.outs { if o is .Send { id, .. } { return id.clone() } }
+    ""
+}
+priv fn said(from: u64, to: u64) -> Vec<Item> { [words("m$i", if i % 2 == 0 { .You } else { .Agent }, "Line $i") for i in from..to] }
+
+test "a message that was sent shows once, whether the page has it before the answer or after" {
+    for answer_first in [true, false] {
+        let (a, w) = staged([talk([])])
+        a.show(mut w, said(0, 2))
+        let id = a.sends(mut w, "Yes")
+        // Pages from before it still come, and another of the user's messages with the same words is far above.
+        a.show(mut w, [words("m0", .You, "Yes"), words("m1", .Agent, "Line 1 goes on")])
+        same(a.reads(), "Yes|Line 1 goes on|Yes")
+        if answer_first { a.s.taken(TALK, id) }
+        let page: Vec<Item> = [words("m0", .You, "Yes"), words("m1", .Agent, "Line 1 goes on"), words("m2", .You, "Yes\n\nWith what the app adds")]
+        a.show(mut w, page)
+        if !answer_first { a.s.taken(TALK, id) }
+        same(a.reads(), "Yes|Line 1 goes on|Yes\n\nWith what the app adds")
+        // The same again is another message, and the one above isn't taken for it.
+        let _ = a.sends(mut w, "Yes")
+        a.show(mut w, page)
+        same(a.reads(), "Yes|Line 1 goes on|Yes\n\nWith what the app adds|Yes")
+        page.push(words("m3", .You, "Yes"))
+        a.show(mut w, page)
+        assert a.s.talks[0].len() == 4 && a.s.talks[0].sent.is_empty()
+    }
+}
+
+test "two messages sent at once with the same words are two, also when the page has only the first" {
+    let (a, w) = staged([talk([])])
+    let _ = a.sends(mut w, "Go on")
+    let _ = a.sends(mut w, "Go on")
+    a.show(mut w, [words("m0", .You, "Go on")])
+    a.show(mut w, [words("m0", .You, "Go on")])
+    same(a.reads(), "Go on|Go on")
+    a.show(mut w, [words("m0", .You, "Go on"), words("m1", .You, "Go on")])
+    assert a.s.talks[0].len() == 2 && a.s.talks[0].sent.is_empty()
+}
+
+test "a message that wasn't sent is in the box again, before what was typed since and with its pictures" {
+    let (a, w) = staged([talk(said(0, 2))])
+    paste(mut a, mut w, 1, "/tmp/plan.png")
+    let id = a.sends(mut w, "The *long* one")
+    typed(mut a, mut w, "And more")
+    a.s.not_sent(TALK, id)
+    a.frame(mut w)
+    same(a.reads(), "Line 0|Line 1")
+    same(a.s.talks[0].draft.markdown(), "The *long* one\n\nAnd more")
+    assert a.s.talks[0].draft.pictures == ["/tmp/plan.png"] && !a.forgot("/tmp/plan.png")
+}
+
+test "a message that may have arrived stays and says so, and nothing sends it again" {
+    let (a, w) = staged([talk(said(0, 2))])
+    let id = a.sends(mut w, "Light the lamp")
+    a.outs.clear()
+    a.s.unsure(TALK, id)
+    a.show(mut w, said(0, 2))
+    assert read_out(w).contains("may not have arrived") && a.sent() == 0 && a.s.talks[0].draft.is_empty()
+    a.show(mut w, [words("m0", .You, "Line 0"), words("m1", .Agent, "Line 1"), words("m2", .You, "Light the lamp")])
+    assert !read_out(w).contains("may not have arrived") && a.s.talks[0].len() == 3
+}
+
+test "Command and Return steer the running turn, and Return waits for its end" {
+    for (key, wanted) in [(kit.composer.Heard.Return, false), (.Steer, true)] {
+        let (a, w) = staged([talk(said(0, 2))])
+        let _ = a.sends(mut w, "Stop there", key.clone())
+        assert a.outs.any({ o => o is .Send { steer, .. } && steer == wanted })
+    }
+}
+
+test "a page that begins later keeps what was loaded above it, and one with a gap before it doesn't" {
+    let (a, w) = staged([talk([])])
+    a.show(mut w, said(10, 20), true)
+    a.s.talks[0].older(said(0, 11), false)
+    a.show(mut w, said(12, 24), true)
+    assert a.s.talks[0].len() == 24 && !a.s.talks[0].has_older
+    for i in 0..24 { same(a.s.talks[0].items[i].id, "m$i") }
+    a.show(mut w, said(40, 50), true)
+    assert a.s.talks[0].len() == 10 && a.s.talks[0].has_older && a.s.place().1
+    a.show(mut w, [])
+    assert a.s.talks[0].is_empty()
+}
+
+test "an answer stays while the engine takes it, and comes back with its words when it didn't get through" {
+    let (a, w) = staged([talk([asks("q1", ["Red"])])])
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } })
+    heard(mut a, mut w, .Reply)
+    a.show(mut w, [asks("q1", ["Red"])])
+    assert a.s.talks[0].waiting() is .None && a.outs.any({ o => o is .Answer { text, picked, secret: false, .. } && text == "Green" && picked.is_empty() })
+    a.s.answer_went(TALK, "q1", false)
+    a.frame(mut w)
+    assert a.s.talks[0].waiting() is .Some(_)
+    same(a.s.answer(), "Green")
+}
+
+test "the answer to a secret is never shown, said or put back" {
+    let secret = Item { id: "k", state: .Waiting, body: .Question { text: "The key?", answer: "", choices: [], secret: true } }
+    let (a, w) = staged([talk([move secret])])
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+    assert !read_out(w).contains("made-up-key")
+    heard(mut a, mut w, .Reply)
+    assert a.outs.any({ o => o is .Answer { text, secret: true, .. } && text == "made-up-key" })
+    assert !read_out(w).contains("made-up-key") && !a.reads().contains("made-up-key")
+    a.s.answer_went(TALK, "k", false)
+    a.frame(mut w)
+    same(a.s.answer(), "")
+    assert a.s.talks[0].waiting() is .Some(_) && !read_out(w).contains("made-up-key")
+}

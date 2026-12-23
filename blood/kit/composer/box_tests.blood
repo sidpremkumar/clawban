@@ -272,3 +272,13 @@ test "another theme colours the letters that are there again" {
     let orders = d.take_orders()
     assert orders.len() == 2 && orders[0] is .Dress { .. } && orders[1] is .Looks { .. }
 }
+
+test "a plain box has only text: Return is a line, and nothing becomes a pill or a picture" {
+    let d = Draft.plain("Instructions", "See [PLA-1 Sails](clawban://card/x).")
+    assert d.text == "See [PLA-1 Sails](clawban://card/x)." && d.links.is_empty()
+    let _ = d.take_orders()
+    assert d.hear(.Return, true) == .Some(.Look) && d.text.ends_with(".\n")
+    let _ = d.take_orders()
+    assert d.hear(.PictureComing, true) is .None && d.hear(.PastePicture { path: "/tmp/a.png" }, true) is .None
+    assert d.pictures.is_empty() && d.take_orders() == [Order.Forget { path: "/tmp/a.png" }]
+}

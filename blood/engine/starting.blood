@@ -9,6 +9,8 @@ pub shareable service Passes {
     fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused };
     fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused };
     fn revoke(agent: base.TextId<base.of.Agent>);
+    /// For everybody on a board that is gone.
+    fn end_on(board: base.Id<base.of.Board>);
     /// `text` without any secret there is now: `keys.Redactor.clean`.
     fn clean(text: str) -> str;
 }
@@ -19,6 +21,7 @@ pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.
     }
     fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } { Shared.with_mutex(tokens) { mut t => t.activate(agent, block)? } }
     fn revoke(agent: base.TextId<base.of.Agent>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.revoke([agent.clone()], mut r) } } }
+    fn end_on(board: base.Id<base.of.Board>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.end_on(board, mut r) } } }
     fn clean(text: str) -> str { Shared.with_mutex(redactor) { mut r => r.clean(text) } }
 }
 
@@ -45,6 +48,12 @@ pub fn start(launch: outside.Launch, steps: bool) -> data.Agent needs { Starts }
     match (try in_pane(own, agent)) {
         .Ok(started) => {
             let out: data.Agent = started.clone()
+            // By this its token ends later, so it is the one that was issued, whatever the answer says.
+            if out.rex is .Some(pane) {
+                let own: json.Kept<data.RexPane> = pane.clone()
+                own.value.agent_id = agent
+                out.rex = .Some(own)
+            }
             if made is .Some(tree) {
                 out.branch = .Some(tree.branch.clone())
                 out.worktree_path = .Some(tree.path.clone())
@@ -107,9 +116,12 @@ pub fn sit_down(board: base.Id<base.of.Board>, seat: data.Seat, was: Option<base
 fn seat_one(command: data.Command, board: base.Id<base.of.Board>, seat: data.Seat) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let came: Result<Option<data.Coordinator>, outside.Failed> = fill(command, board, seat)?
     let trouble: Option<str> = if came is .Err(why) { .Some(safely(why)) } else { .None }
-    if trouble is .Some(why) && seat is .MissionMate(mission) && boards_now()? is .Some(boards) && seated(boards, board, seat).0.is_none() { tell(.MateFailed { mission, why: why.clone() })? }
+    if came is .Err(fault) && trouble is .Some(why) && seat is .MissionMate(mission) && boards_now()? is .Some(boards) {
+        // While the one before still sits there, the mission needs nobody.
+        if seated(boards, board, seat).0.is_none() { tell(.MateFailed { mission, why: why.clone() })? } else if fault.fault != .DryRun { Chairs.left(why) }
+    }
     Chairs.ended(board, seat, trouble)
-    match came { .Ok(.Some(old)) => leave(old.thread_id, old.rex), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
+    match came { .Ok(.Some(old)) => leave_after(old.thread_id, old.rex), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
 }
 
 /// Who has to go now that somebody else has the seat, if any.
@@ -138,4 +150,11 @@ fn leave(old: base.TextId<base.of.Thread>, rex: Option<json.Kept<data.RexPane>>)
     let came: Result<(), outside.Failed> = try outside.Agents.act(old, if rex.is_some() { .LetGo } else { .Settle(true) }, false)
     if rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
     if came is .Err(why) && why.fault != .NotFound { .Err(outside.Failed { fault: why.fault, why: "The new one is there, but Clawban couldn't let go of the one before: ${why.why}", quoted: why.quoted.clone() }) } else { .Ok(()) }
+}
+
+/// The same after a start, which went well for all who look at the seat or the card.
+fn leave_after(old: base.TextId<base.of.Thread>, rex: Option<json.Kept<data.RexPane>>) -> Result<(), outside.Failed> needs { Reach } {
+    let came: Result<(), outside.Failed> = leave(old, rex)
+    if came is .Err(why) { Chairs.left(safely(why)) }
+    came
 }

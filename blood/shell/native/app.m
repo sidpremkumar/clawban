@@ -147,7 +147,9 @@ void shell_watch(uint64_t host) {
     g_windows[free].host = host;
     g_windows[free].window = window;
     g_windows[free].lights = NSZeroPoint;
-    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:nil
+    // Once for all windows, as some open again and again.
+    static id seen;
+    if (!seen) seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
         usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
 }
 
@@ -204,4 +206,8 @@ uint64_t shell_seen(uint64_t host) {
     NSWindow *window = shell_window(host);
     if (!window.isVisible || window.isMiniaturized) return 0;
     return window.isKeyWindow || (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+}
+
+void shell_show_other(uint64_t pid) {
+    @autoreleasepool { [[NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid] activateWithOptions:NSApplicationActivateAllWindows]; }
 }

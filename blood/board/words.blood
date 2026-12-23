@@ -20,17 +20,20 @@ pub fn Person.initials(p: Person) -> str {
 
 pub fn Agent.works(a: Agent) -> bool { a is .Starting | .Working { .. } }
 
+/// It has a chat, and an app it runs in. One that is only starting has none yet.
+fn Agent.is_there(a: Agent) -> bool { !(a is .None { .. } | .Starting) }
+
 /// Someone could look at it now.
 pub fn Pull.open(p: Pull) -> bool { p.state is .Open | .Draft }
 
-priv fn Pull.signal_words(p: Pull) -> str {
-    if p.failing { return " · failing" }
+fn Pull.signal_words(p: Pull) -> str {
+    if p.failing { return "failing" }
     match p.signal {
         .None => ""
-        .Changes => " · changes"
-        .Queued { place } => if place == 0 { " · queued" } else { " · queue #$place" }
-        .Approved => " · approved"
-        .AutoMerge => " · auto-merge"
+        .Changes => "changes"
+        .Queued { place } => if place == 0 { "queued" } else { "queue #$place" }
+        .Approved => "approved"
+        .AutoMerge => "auto-merge"
     }
 }
 
@@ -45,7 +48,7 @@ pub fn pull_words(pulls: [Pull], short: bool) -> str {
             .Merged => "Merged · #${first.number}"
             .Closed => "Closed · #${first.number}"
             .Draft => "Draft #${first.number}"
-            .Open => "Review #${first.number}${first.signal_words()}"
+            .Open => if first.signal_words() == "" { "Review #${first.number}" } else { "Review #${first.number} · ${first.signal_words()}" }
         }
     }
     let (open, merged, failing) = (0u64, 0u64, 0u64)

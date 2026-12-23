@@ -26,7 +26,7 @@ pub fn card_launch(
     if card.pending_archive { fail no("That card is being deleted.") }
     let .Some(b) = boards.boards.find_index { one => one.value.id == card.board_id } else { fail no("That board no longer exists.") }
     let board: data.Board = boards.boards[b].value.clone()
-    let runtime: data.Runtime = how.runtime ?? runs_in(card, board)
+    let runtime: data.Runtime = how.runtime ?? card.runs_in(board)
     // Nobody knows here in which app that one starts.
     if seen.starting.contains(id) { fail no("This card's agent is already starting; open it once it's up.") }
     if card.agent is .Some(agent) {
@@ -57,13 +57,17 @@ pub fn card_launch(
     }
 }
 
-/// The app the card itself names, else its board's. `rules` asks in the same order whether an agent may work in the folder.
-priv fn runs_in(card: data.Card, board: data.Board) -> data.Runtime {
-    if card.agent is .Some(agent) { return agent.value.runs_in() }
-    if card.rex.is_some() { return .Rex }
-    if card.t3.is_some() { return .T3 }
-    if board.rex.is_some() { .Rex } else { .T3 }
+/// The folder of whose repository the card's agent would get a worktree. `.None` when it works in the folder itself.
+pub fn repo_folder(card: data.Card, board: data.Board, how: data.Start) -> Option<str> {
+    let (folder, in_folder): (str, Option<bool>) = if (how.runtime ?? card.runs_in(board)) == .Rex && rex_of(card, board) is .Some(at) {
+        (at.value.repo_path.clone(), at.value.project_folder)
+    } else if how.runtime != .Some(.Rex) && t3_of(card, board) is .Some(at) { (at.value.workspace_root.clone(), at.value.project_folder) } else { return .None }
+    if folder.is_empty() || !(how.worktree ?? !(in_folder ?? false)) { .None } else { .Some(folder) }
 }
+
+/// Where its agents work in each of the two apps: as the card itself says, else as its board.
+pub fn rex_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.RexWorkspace>> { if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() } }
+priv fn t3_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.T3Workspace>> { if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() } }
 
 priv fn filled(text: Option<str>) -> Option<str> {
     let .Some(some) = text else { return .None }
@@ -78,8 +82,8 @@ priv fn mission_branch(boards: data.Workspace, card: data.Card) -> Option<str> {
 }
 
 priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, how: data.Start, runtime: data.Runtime) -> Place fails { data.Refused } {
-    let rex: Option<json.Kept<data.RexWorkspace>> = if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }
-    let t3: Option<json.Kept<data.T3Workspace>> = if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() }
+    let rex: Option<json.Kept<data.RexWorkspace>> = rex_of(card, board)
+    let t3: Option<json.Kept<data.T3Workspace>> = t3_of(card, board)
     if runtime == .Rex && rex is .Some(at) {
         let usual: Option<data.RexChoice> = if at.value.models is .Some(by) { if by.value.agent is .Some(own) { .Some(own.value.clone()) } else { .None } } else { .None }
         let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: settings.rex.value.default_cli.value.card }
@@ -133,21 +137,14 @@ priv fn title_of(card: data.Card, board: data.Board, in_t3: bool, can_ask: bool)
     if !in_t3 { return card.title.clone() }
     let follows: bool = card.title_follows_thread ?? false
     if follows && can_ask { return "" }
-    if issue_of(card) is .Some(issue) { if !follows { return marked("${issue.identifier} ${card.title}", board.name) } }
-    marked(card.title, board.name)
+    if issue_of(card) is .Some(issue) { if !follows { return data.with_mark("${issue.identifier} ${card.title}", board.name) } }
+    data.with_mark(card.title, board.name)
 }
 
 /// The issue the card is about: the one it syncs with, else the one it was copied from.
 pub fn issue_of(card: data.Card) -> Option<data.IssueLink> {
     if card.linear is .Some(link) { return .Some(link.value.clone()) }
     if card.imported_from is .Some(link) { .Some(link.value.clone()) } else { .None }
-}
-
-/// The title with the board's name before it, in the place of any such mark it has. The name can't end the mark itself.
-fn marked(title: str, board: str) -> str {
-    let words: Vec<str> = []
-    for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") { if !word.trim().is_empty() { words.push(word.trim().clone()) } }
-    "${data.CARD_MARK} ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] ${data.without_mark(title)}"
 }
 
 /// The card's own branch. Linear links a branch to its issue when the name has the issue's id in it.

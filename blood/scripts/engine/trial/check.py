@@ -140,21 +140,6 @@ def led_to_another_engine(t):
     assert not t.home.exists()
 
 
-def a_folder_in_use(t):
-    first = t.start()
-    assert t.hello(first)["build"] == "dev"
-    begun = time.monotonic()
-    t.refusal("Another Clawban", within=12)
-    assert time.monotonic() - begun >= 4.5
-    # One that leaves makes room for the next, which waits for it.
-    second = t.start()
-    time.sleep(1)
-    assert second.poll() is None
-    first.kill()
-    assert first.communicate(timeout=5)[0] == b""
-    assert t.hello(second)["engine"]
-
-
 def quits_at_once(t):
     """While somebody outside doesn't answer, and with all that was confirmed."""
     p = t.start()
@@ -180,23 +165,30 @@ def only_the_app_is_the_user(t):
     assert sorted(t.heard(p, "answer by ", 2)) == sorted([f"answer by the user: {APP} User", f"answer by somebody else: {SERVER} Agent"])
 
 
-def ends_alone(t):
+def a_trap_leaves_nobody_waiting(t):
+    """It ends the whole engine while somebody waits for what comes of a message. The next one doesn't know, and sends it no second time."""
     p = t.start()
-    begun = time.monotonic()
     t.hello(p)
-    out, _ = p.communicate(timeout=45)
-    assert p.returncode == 0 and out == b"" and 29 < time.monotonic() - begun < 40, (p.returncode, out)
-    assert not (t.home / "engine.sock").exists() and (t.home / "workspace.json").exists()
+    send = "message", {"Agent": {"0": {"Send": {"thread": "trap", "text": "Hi", "deliver": "Steer"}}}}
+    try:
+        raise RuntimeError(t.act(*send))
+    except AssertionError as gone:
+        assert "didn't answer" in str(gone), gone
+    p.communicate(timeout=5)
+    assert p.returncode != 0
+    next_one = t.start()
+    t.hello(next_one)
+    assert t.act(*send)["Refused"]["0"]["may_have_happened"] is True
+    assert next_one.poll() is None
 
 
 CASES = {
     "without a folder it can use it says so, and leaves it as it is": refused_folders,
     "settings of a newer Clawban stay as they are": settings_of_a_newer_one,
     "one that is led to another engine ends without a word": led_to_another_engine,
-    "a folder in use is waited for, then refused": a_folder_in_use,
     "it quits at once, whoever doesn't answer it": quits_at_once,
     "only what the app itself asked for is the user's": only_the_app_is_the_user,
-    "without an app it ends by itself": ends_alone,
+    "after a trap nobody waits, and nothing is done twice": a_trap_leaves_nobody_waiting,
 }
 
 

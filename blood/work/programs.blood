@@ -130,10 +130,12 @@ priv fn unwatched(why: std.sys.IoKind) -> outside.Failed { outside.Failed { faul
 @derive(Copy) enum End { Exited { status: i32 }, TimedOut, TooMuch, Stopped }
 
 /// Reads both streams as they fill, until the program is over, too loud or at its limit. Once it has exited, what it started
-/// may hold its streams for `drain_ms` more.
-fn read(id: u64, mut output: std.bytes.Bytes, mut errors: std.bytes.Bytes, limit_ms: u64, drain_ms: u64, most: u64) -> End needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
+/// may hold its streams for a while more, and only for a moment when it `was_ended`. What it said before that is read even when
+/// the time is up, as a busy Mac may take long between two looks; but a child that goes on talking holds up nobody.
+fn read(id: u64, mut output: std.bytes.Bytes, mut errors: std.bytes.Bytes, limit_ms: u64, most: u64, was_ended: bool) -> End needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
     let buffer: [u8; 65536] = [0u8; 65536]
     let until = std.sys.Clock.now() + limit_ms * MS
+    let drain_ms = if was_ended { LAST_WORDS_MS } else { DRAIN_MS }
     let exited: Option<i32> = .None
     loop {
         let length: u64 = 0
@@ -147,7 +149,8 @@ fn read(id: u64, mut output: std.bytes.Bytes, mut errors: std.bytes.Bytes, limit
         if kind == OUTPUT { output.push_bytes(buffer[0..length]) }
         if kind == ERRORS { errors.push_bytes(buffer[0..length]) }
         if output.len() > most || errors.len() > most { return .TooMuch }
-        let is_late = std.sys.Clock.now() >= until
+        let more_ms = if (was_ended || exited.is_some()) && kind != NOTHING { DRAIN_MS } else { 0 }
+        let is_late = std.sys.Clock.now() >= until + more_ms * MS
         if exited is .Some(status) { if is_late || kind == CLOSED { return .Exited { status } } } else if is_late { return .TimedOut }
         if (kind == NOTHING || kind == CLOSED) && !wait(id, until)? { return .Stopped }
     }
@@ -156,13 +159,13 @@ fn read(id: u64, mut output: std.bytes.Bytes, mut errors: std.bytes.Bytes, limit
 fn see_to_end(id: u64, what: outside.Run, mac: Mac) -> outside.Ran needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
     let output = std.bytes.Bytes.new()
     let errors = std.bytes.Bytes.new()
-    let end = try read(id, mut output, mut errors, what.timeout_ms, DRAIN_MS, mac.most_bytes)
+    let end = try read(id, mut output, mut errors, what.timeout_ms, mac.most_bytes, false)
     if end is .Ok(.Exited { status }) {
         return outside.Ran { status, output: std.bytes.Bytes.into_str_lossy(move output), errors: std.bytes.Bytes.into_str_lossy(move errors) }
     }
     Sys.end(id, mac.grace_ms)
     // What it said last tells why better than we can.
-    if !(end is .Ok(.TooMuch)) { let _ = read(id, mut output, mut errors, LAST_WORDS_MS, LAST_WORDS_MS, mac.most_bytes)? }
+    if !(end is .Ok(.TooMuch)) { let _ = read(id, mut output, mut errors, LAST_WORDS_MS, mac.most_bytes, true)? }
     // Of a command of the user's own they see as much as when it comes to its end.
     let last = if what.tool == "zsh" { "${last_lines(output, 12)}\n${last_lines(errors, 12)}" } else { last_lines(errors, 1) }
     let quoted = if last.trim().is_empty() { last_lines(output, 1) } else { last.trim().clone() }
