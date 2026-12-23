@@ -57,8 +57,12 @@ _Noreturn static void stop(int code, const char *why, const char *what) {
     _exit(code);
 }
 
-// Seconds since the keyboard, mouse or trackpad was last touched. Events posted in here don't count.
-static double untouched(void) { return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType); }
+// Seconds since the keyboard, mouse or trackpad was last touched. Asked for any event at once, macOS also counts posted ones.
+static double untouched(void) {
+    double least = INFINITY;
+    for (CGEventType kind = 1; kind < 32; kind++) least = MIN(least, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kind));
+    return least;
+}
 
 // MARK: The keyboard
 
