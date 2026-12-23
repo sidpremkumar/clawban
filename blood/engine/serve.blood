@@ -25,6 +25,8 @@ pub shareable service Who {
     has_said_hello: bool = false
     /// The last event it knows, while it waits for the next.
     waits_after: Option<u64> = .None
+    /// It waits for what comes of a command: `late.blood`.
+    waits_late: bool = false
 }
 
 /// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. How a message went it says
@@ -41,7 +43,9 @@ pub shareable service Outside {
 pub struct Server {
     pub owner: Owner
     priv build: str
-    priv guests: Map<u64, Guest>
+    guests: Map<u64, Guest>
+    /// The commands that are answered later, the oldest first.
+    late: Vec<Late> = []
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
     priv has_quit: bool
@@ -146,7 +150,11 @@ priv fn Server.gone(mut s: Server, id: u64) needs { std.sys.Clock } {
 priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
     let guest: Guest = s.guests.lookup(id) ?? return
     // One call after another: whoever waits for news has nothing else to say.
-    if guest.waits_after.is_some() { return refuse(mut hub, id, "One call at a time.") }
+    if guest.waits_after.is_some() || guest.waits_late {
+        guest.waits_late = false
+        s.guests.insert(id, guest)
+        return refuse(mut hub, id, "One call at a time.")
+    }
     if hub.input(id).len() > MOST_BYTES { return refuse(mut hub, id, "That is too much at once.") }
     let .Some(line) = hub.take_line(id) else { return }
     if !hub.is_still(id, guest.peer) { return refuse(mut hub, id, "Another program uses this connection now.") }
@@ -232,8 +240,8 @@ priv fn Server.tell_news(mut s: Server, mut hub: Hub, id: u64) needs { Serves } 
     say(mut hub, id, .News(s.owner.news(s.owner.name, after)), false)
 }
 
-priv fn refuse(mut hub: Hub, id: u64, why: str) needs { Serves } { say(mut hub, id, .Refused(data.Refused { why: why.clone() }), true) }
+fn refuse(mut hub: Hub, id: u64, why: str) needs { Serves } { say(mut hub, id, .Refused(data.Refused { why: why.clone() }), true) }
 
-priv fn say(mut hub: Hub, id: u64, move reply: data.Reply, is_last: bool) needs { Serves } {
+fn say(mut hub: Hub, id: u64, move reply: data.Reply, is_last: bool) needs { Serves } {
     hub.say(id, "${std.json.encode<Says>(Says { v: data.WIRE, reply })}\n", is_last)
 }

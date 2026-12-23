@@ -5,8 +5,8 @@ namespace engine
 /// What one of them asks, and where the answer goes. Closed without one, the engine is gone.
 pub linear struct Question { what: Within, back: std.sync.Sink<Told> }
 
-/// `Wish` is only for `InKeeps`.
-pub enum Within { Call(data.Call), Wish(Wish) }
+/// `Wish` is only for `InKeeps`, and `Late` for `InLates`.
+pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply } }
 pub enum Told { Reply(data.Reply), Granted(Granted) }
 
 /// Where they ask. The engine looks at it whenever `bell` wakes it.
@@ -89,6 +89,11 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             .Call(call) => call
             .Wish(wish) => {
                 give(move back, .Granted(s.owner.grant(wish, s.now())))
+                continue
+            }
+            .Late { change, reply } => {
+                s.over(mut hub, change, reply)
+                give(move back, .Granted(.Done))
                 continue
             }
         }
