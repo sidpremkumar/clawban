@@ -17,10 +17,10 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/monitor/real_eyes.rs` `a_folders_repo_is_known_for_a_while_and_then_goes` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_branch_is_named_after_the_issue_and_the_title` | `crew/launch_tests.blood` "a branch is named after the issue and the title" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_title_without_a_letter_still_names_a_branch` | `crew/launch_tests.blood` "a branch is named after the issue and the title" |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_has_its_latest_comments` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `a_comment_by_nobody_known_has_no_line_above_it` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issue_for_rex_has_what_others_wrote_marked` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_is_marked_as_the_cards_is` | later: step 6: starting an agent |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_has_its_latest_comments` | `crew/words_tests.blood` "from its ticket an agent hears the issue as it is in Linear, with the latest comments" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `a_comment_by_nobody_known_has_no_line_above_it` | `crew/words_tests.blood` "from its ticket an agent hears the issue as it is in Linear, with the latest comments" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issue_for_rex_has_what_others_wrote_marked` | `crew/words_tests.blood` "a start from the ticket marks what others wrote, and without the ticket nothing starts" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_is_marked_as_the_cards_is` | `crew/words_tests.blood` "a start from the ticket marks what others wrote, and without the ticket nothing starts" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `an_imported_issues_id_is_in_the_prompt_and_the_branch` | `crew/words_tests.blood` "an agent hears its card, what was added, its stage's proof, the board's canvases, and how to hand over", `crew/launch_tests.blood` "a branch is named after the issue and the title" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_slash_command_goes_as_typed_until_somebody_else_edits_it` | `crew/words_tests.blood` "a slash command goes as typed, as long as it is the user's" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_card_that_begins_with_a_slash_still_gets_its_heading` | `crew/words_tests.blood` "an agent hears its card, what was added, its stage's proof, the board's canvases, and how to hand over" |
@@ -405,9 +405,9 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_of_another_project_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_behind_a_link_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_pane_without_a_transcript_is_estimated_from_its_lines` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `sections_go_by_many_names` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
-| `clawban-engine/src/recycle/tests.rs` `the_session_is_named_near_the_top` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
-| `clawban-engine/src/recycle/tests.rs` `a_canvas_is_read_as_lines` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `sections_go_by_many_names` | `prompts/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `the_session_is_named_near_the_top` | `crew/handoff_tests.blood` "the session that wrote a handoff is named near its top" |
+| `clawban-engine/src/recycle/tests.rs` `a_canvas_is_read_as_lines` | `prompts/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
 | `clawban-engine/src/recycle/tests.rs` `only_a_whole_new_digest_by_the_live_session_will_do` | `crew/handoff_tests.blood` "only a whole new handoff by the session that sits there will do, and else it is asked for one" |
 | `clawban-engine/src/recycle/tests.rs` `a_noted_path_outside_the_folder_is_not_read` | `crew/handoff_tests.blood` "a noted handoff counts by where it is: a canvas, the notes of a mission or the board's file, and nowhere else" |
 | `clawban-engine/src/recycle/tests.rs` `a_new_session_takes_over_everything_at_once` | later: step 6: handing a full chat over |
