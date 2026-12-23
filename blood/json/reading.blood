@@ -1,0 +1,26 @@
+/// Reading what other programs write, a field at a time: versions differ, so a field that is missing or of another type is `.None` and
+/// never loses the rest.
+namespace json
+
+/// The object in `text`, or `.None` when it is anything else.
+pub fn object_of(text: str) -> Option<std.json.Value> {
+    let value = std.json.Value.parse(text) ?? return .None
+    if value.is_object() { .Some(value) } else { .None }
+}
+
+pub fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
+pub fn number_in(from: std.json.Value, key: str) -> Option<u64> { from.get_view(key)?.as_u64() }
+
+pub fn object_in(from: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found = from.get_view(key)?
+    if found.is_object() { .Some(found.to_owned()) } else { .None }
+}
+
+/// The objects in the list `key`; anything else in it is left out. `.None` without a list.
+pub fn objects_in(from: std.json.Value, key: str) -> Option<Vec<std.json.Value>> {
+    let list = from.get_view(key)?
+    if !list.is_array() { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.is_object() { out.push(item.to_owned()) } } }
+    .Some(out)
+}

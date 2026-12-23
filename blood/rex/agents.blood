@@ -238,9 +238,9 @@ fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
 
 /// Rex.app in what `rex client ls` prints, if it is there and connected.
 priv fn client(answer: str) -> Option<str> {
-    for one in objects_in(object(answer)?, "clients")? {
-        let kind: Option<str> = if part(one, "info") is .Some(info) { text_in(info, "kind") } else { .None }
-        if kind == .Some("app") && text_in(one, "connection_state") == .Some("connected") {
+    for one in json.objects_in(json.object_of(answer)?, "clients")? {
+        let kind: Option<str> = if json.object_in(one, "info") is .Some(info) { json.text_in(info, "kind") } else { .None }
+        if kind == .Some("app") && json.text_in(one, "connection_state") == .Some("connected") {
             if id_in(one, "client_id", { id => has_form(id, "client:") }) is .Some(id) { return .Some(id) }
         }
     }

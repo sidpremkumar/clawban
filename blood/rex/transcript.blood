@@ -82,40 +82,40 @@ priv fn Tail.take(mut tail: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>
 /// What one line of a transcript says. The tools' answers come as if the user had said them.
 fn items(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: u64) -> Vec<data.ChatItem> {
     let out: Vec<data.ChatItem> = []
-    let .Some(all) = object(line) else { return out }
-    let .Some(message) = part(all, "message") else { return out }
-    let id = text_in(all, "uuid") ?? "line-$number"
-    let at = base.Moment.parse(text_in(all, "timestamp") ?? "")
-    let by: data.Speaker = if (text_in(message, "role") ?? text_in(all, "type") ?? "") == "user" { .User } else { .Agent }
-    if text_in(message, "content") is .Some(said) {
+    let .Some(all) = json.object_of(line) else { return out }
+    let .Some(message) = json.object_in(all, "message") else { return out }
+    let id = json.text_in(all, "uuid") ?? "line-$number"
+    let at = base.Moment.parse(json.text_in(all, "timestamp") ?? "")
+    let by: data.Speaker = if (json.text_in(message, "role") ?? json.text_in(all, "type") ?? "") == "user" { .User } else { .Agent }
+    if json.text_in(message, "content") is .Some(said) {
         let text = shown(secrets, said)
         if !text.is_empty() { out.push(data.ChatItem { at, by, id: "$id-0", text }) }
         return out
     }
-    let blocks = objects_in(message, "content") ?? []
+    let blocks = json.objects_in(message, "content") ?? []
     for i in 0..blocks.len() {
         let block = blocks[i].clone()
         let item = data.ChatItem { at, by: .Agent, id: "$id-$i", text: "" }
-        match text_in(block, "type") ?? "" {
+        match json.text_in(block, "type") ?? "" {
             "text" => {
                 item.by = by
-                item.text = shown(secrets, text_in(block, "text") ?? "")
+                item.text = shown(secrets, json.text_in(block, "text") ?? "")
             }
             "thinking" => {
                 item.tool = .Some("Thinking")
-                item.text = shown(secrets, text_in(block, "thinking") ?? "")
+                item.text = shown(secrets, json.text_in(block, "thinking") ?? "")
             }
             "tool_use" => {
                 let input = if block.get_view("input") is .Some(input) { if input.is_object() || input.is_array() { std.json.encode<std.json.Value>(input.to_owned()) } else { "" } } else { "" }
-                item.tool = .Some(shown(secrets, "${text_in(block, "name") ?? "tool"} $input"))
+                item.tool = .Some(shown(secrets, "${json.text_in(block, "name") ?? "tool"} $input"))
             }
             "tool_result" => {
                 item.tool = .Some("Tool result")
-                item.text = shown(secrets, text_in(block, "content") ?? std.text.join([text_in(one, "text") ?? "" for one in objects_in(block, "content") ?? []], "\n"))
+                item.text = shown(secrets, json.text_in(block, "content") ?? std.text.join([json.text_in(one, "text") ?? "" for one in json.objects_in(block, "content") ?? []], "\n"))
             }
             _ => { continue }
         }
-        if !item.text.is_empty() || text_in(block, "type") == .Some("tool_use") { out.push(item) }
+        if !item.text.is_empty() || json.text_in(block, "type") == .Some("tool_use") { out.push(item) }
     }
     out
 }
