@@ -1,4 +1,5 @@
-/// The user's answers to what a thread waits for.
+/// The answers to what a thread waits for. An approval, a secret and a sign-in are the user's alone; an agent passes on answers to
+/// plain questions.
 namespace t3
 
 const ITEM: str = "SELECT type, payload_json FROM orchestration_v2_projection_turn_items
@@ -16,7 +17,7 @@ fn choices(kind: data.RequestKind, request: std.json.Value) -> Vec<Choice> {
             for option in json.objects_in(request, "options") ?? [] {
                 let says = json.text_in(option, "decision") ?? ""
                 if says == "" || declines(says) != declining { continue }
-                out.push(Choice { label: filled(option, "label") ?? says, detail: filled(option, "warning"), says })
+                out.push(Choice { label: json.filled(option, "label") ?? says, detail: json.filled(option, "warning"), says })
             }
         }
         if out.is_empty() { out = [Choice { label: "Approve", says: "accept" }, Choice { label: "Decline", says: "decline" }] }
@@ -27,7 +28,7 @@ fn choices(kind: data.RequestKind, request: std.json.Value) -> Vec<Choice> {
             for option in json.objects_in(questions[i], "options") ?? [] {
                 let .Some(says) = json.text_in(option, "label") else { continue }
                 // T3 writes the label again where there is no description.
-                let detail = filled(option, "description")
+                let detail = json.filled(option, "description")
                 if detail == .Some(says.clone()) { detail = .None }
                 let label: str = if questions.len() > 1 { "${i + 1}. $says" } else { says.clone() }
                 out.push(Choice { label, detail, says, question: i })
@@ -46,8 +47,11 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
     let rows = e.db.rows(ITEM, [e.thread.clone(), request.clone()])?
     let gone = failed(.NotFound, "That question isn't open any more.")
     if rows.is_empty() { fail gone }
-    let asked = parsed(rows[0].text(1) ?? "")
-    let .Some(kind) = request_kind(rows[0].text(0) ?? "") else { fail gone }
+    let known = request_kind(rows[0].text(0) ?? "")
+    // Before anything is connected, sent or written. A kind this build doesn't know could be any of them.
+    if !e.by_user && known != .Some(.Question) { fail failed(.Refused, "Only the user answers that, in Clawban or T3.") }
+    let .Some(kind) = known else { fail gone }
+    let asked = json.parsed(rows[0].text(1) ?? "")
     if !still_waits(asked) { fail gone }
     let offered = choices(kind, asked)
     let taken: Vec<Choice> = []
@@ -59,7 +63,7 @@ fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str
         e.connected()?
         return e.answer_secret(request, words)?
     }
-    let .Some(id) = filled(asked, "requestId") else { fail only_in_t3() }
+    let .Some(id) = json.filled(asked, "requestId") else { fail only_in_t3() }
     if kind == .Approval {
         if taken.len() != 1 { fail failed(.Refused, "Pick one of the choices.") }
         let fields: Vec<(str, str)> = [("requestId", quoted(id)), ("decision", quoted(taken[0].says))]

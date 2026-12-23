@@ -2,7 +2,7 @@
 /// opens it as a database: its table and log files are read as plain files, and `LOCK` is never touched.
 namespace themes
 
-/// The most bytes read of one file.
+/// The most bytes of one file. A database with a larger one counts as one that can't be read.
 const MOST_BYTES: u64 = 67_108_864
 /// How often to begin again when the app rearranges its files meanwhile.
 const TRIES: u32 = 3
@@ -31,8 +31,7 @@ priv fn files_of(folder: str) -> Option<Vec<(bool, Vec<u8>)>> needs { outside.Ot
         let names = data_files(folder)
         let out: Vec<(bool, Vec<u8>)> = []
         for name in names {
-            let part = outside.Others.part("$folder/$name", folder, 0, MOST_BYTES) catch { outside.Failed { .. } => return .None }
-            if part is .Some(known) { out.push((name.ends_with(".log"), known.bytes)) }
+            if whole("$folder/$name", folder, MOST_BYTES) is .Some(bytes) { out.push((name.ends_with(".log"), bytes)) }
         }
         if out.len() == names.len() && data_files(folder) == names { return .Some(out) }
     }

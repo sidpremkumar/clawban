@@ -86,9 +86,9 @@ test "without a model it is the project's, then the last used, then a fixed one"
 test "a model with what is set on it, as T3 writes it now and wrote it before" {
     let options: Vec<(str, str)> = [("effort", "xhigh"), ("fastMode", "false")]
     let want: Option<Selection> = .Some(Selection { provider: "cursor", model: "m", options })
-    assert selection_in(parsed("{\"instanceId\":\"cursor\",\"model\":\"m\",\"options\":[{\"id\":\"effort\",\"value\":\"xhigh\"},{\"id\":\" \",\"value\":\"x\"},{\"id\":\"n\",\"value\":3},{\"id\":\"fastMode\",\"value\":false}]}")) == want
-    assert selection_in(parsed("{\"provider\":\"cursor\",\"model\":\"m\",\"options\":{\"effort\":\"xhigh\",\"fastMode\":false}}")) == want
-    for part in ["", "null", "{\"instanceId\":\"cursor\"}", "{\"model\":\"m\"}"] { assert selection_in(parsed(part)).is_none() }
+    assert selection_in(json.parsed("{\"instanceId\":\"cursor\",\"model\":\"m\",\"options\":[{\"id\":\"effort\",\"value\":\"xhigh\"},{\"id\":\" \",\"value\":\"x\"},{\"id\":\"n\",\"value\":3},{\"id\":\"fastMode\",\"value\":false}]}")) == want
+    assert selection_in(json.parsed("{\"provider\":\"cursor\",\"model\":\"m\",\"options\":{\"effort\":\"xhigh\",\"fastMode\":false}}")) == want
+    for part in ["", "null", "{\"instanceId\":\"cursor\"}", "{\"model\":\"m\"}"] { assert selection_in(json.parsed(part)).is_none() }
 }
 
 /// T3's answer when a branch is there already.
