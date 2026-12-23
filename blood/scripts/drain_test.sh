@@ -24,7 +24,6 @@ static NSWindow *g_open;
 // As Blood's own does.
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (void *)CFAutorelease(CFBridgingRetain(g_open)); }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
-uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { (void)host, (void)token; return 0; }
 
 static NSHashTable *g_made;
 // The text views themselves: AppKit's checking of what was typed holds a closed one for some seconds more.
