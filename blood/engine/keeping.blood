@@ -33,7 +33,7 @@ fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { f
 /// Who sits there, if it is still that thread.
 priv fn sitter(boards: data.Workspace, who: crew.Sitter) -> Option<data.Coordinator> {
     let .Some(there) = seated(boards, who.board, who.seat).0 else { return .None }
-    if has_thread(there, who.thread) { .Some(there) } else { .None }
+    if data.same_thread(there.thread_id, who.thread) { .Some(there) } else { .None }
 }
 
 /// Whether something is being done with the thread.

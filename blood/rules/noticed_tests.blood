@@ -807,8 +807,9 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
 
 test "a thread that became a coordinator's isn't settled for its card, and a finished mission's mate may be" {
     let settle: data.Command = .Agent(.Settle { card: c(1), settled: true, remove_worktree: false })
-    // Who has the card's thread by now, how far their mission is, and whether it may be settled.
+    // Who has the card's thread by now, how far their mission is, and whether it may be settled. A mate that was settled has left.
     let cases: Vec<(data.Seat, data.Phase, bool)> = [
+        (.MissionMate(n<base.of.Mission>(1)), .Build, true)
         (.Captain, .Build, false), (.Minion, .Build, false), (.MissionMate(n<base.of.Mission>(1)), .Build, false)
         (.MissionMate(n<base.of.Mission>(1)), .Done, true), (.MissionMate(n<base.of.Mission>(1)), .Cancelled, true)
     ]
@@ -817,6 +818,7 @@ test "a thread that became a coordinator's isn't settled for its card, and a fin
         assert run(mut w, settle, .Clawban).is_empty()
         // T3 has two names for one thread.
         let one: Option<json.Kept<data.Coordinator>> = a_seat("mcp:T-1")
+        if one is .Some(mate) && is_let && phase == .Build { one = .Some(json.keep(data.Coordinator { settled: .Some(true), ..mate.value.clone() })) }
         match seat {
             .Captain => { w.boards[0].value.captain = one }
             .Minion => { w.boards[0].value.minion = one }
