@@ -1,0 +1,43 @@
+namespace proof.server
+
+priv fn status(text: str) -> u64 {
+    try {
+        if Request.parse(std.bytes.of_str(text))?.is_some() { 200 } else { 0 }
+    } catch { Malformed { status, .. } => status }
+}
+
+test "a request is read once it is whole" {
+    let text: str = "POST /call HTTP/1.1\r\nHost: LOCALHOST:5\r\nauthorization: Bearer abc\r\nContent-Length: 4\r\n\r\n{é}"
+    let .Some(r) = Request.parse(std.bytes.of_str(text))? else { assert false; return }
+    assert r.asks == "POST /call" && r.headers.get("host")? == "LOCALHOST:5" && r.headers.get("authorization")? == "Bearer abc" && r.body == "{é}"
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    for n in 0..bytes.len() { assert Request.parse(bytes.view_of()[0..n])?.is_none() }
+}
+
+test "a request that isn't clear is refused" {
+    assert status("GET /health HTTP/1.1\r\nHost: a\r\n\r\n") == 200
+    assert status("GET\r\n\r\n") == 400
+    assert status("GET / HTTP/1.1\r\nno colon\r\n\r\n") == 400
+    assert status("GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n") == 400
+    assert status("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == 400
+    for length in ["-1", "+1", "1, 1", "0x1", ""] { assert status("POST / HTTP/1.1\r\nContent-Length: $length\r\n\r\n") == 400 }
+    for length in ["8388609", "99999999999999999999999"] {
+        assert status("POST / HTTP/1.1\r\nContent-Length: $length\r\n\r\n") == 413
+    }
+    assert status("GET /${"a".repeat(20_000)}") == 400
+}
+
+test "only the whole token is the token" {
+    assert is_same("abc", "abc")
+    assert !is_same("abd", "abc") && !is_same("ab", "abc") && !is_same("", "abc") && !is_same("abcd", "abc")
+}
+
+test "each change gets an id, and the agent's own is kept" {
+    provide { std.sys.Host } {
+        let own: Ask = Ask.parse(r#"{"name":"clawban_add_note","arguments":{"card":"C","note":"n","change_id":"mine"}}"#)?
+        assert own.change == Option<str>.Some("mine") && own.line.contains(r#""id":"mine""#)
+        let given: Ask = Ask.parse(r#"{"name":"clawban_add_note","arguments":{"card":"C","note":"n"}}"#)?
+        assert (given.change ?? "").len() == 32 && given.unanswered(true).contains(given.change ?? "none")
+        assert (try Ask.parse(r#"{"name":"clawban_other"}"#)).is_err() && (try Ask.parse("nonsense")).is_err()
+    }
+}

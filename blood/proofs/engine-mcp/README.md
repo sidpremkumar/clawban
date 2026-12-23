@@ -1,0 +1,84 @@
+# Proof: the engine and the MCP server as two processes
+
+RESULT
+
+## The design, written before the code and corrected after it
+
+**Who owns the boards?** The engine, only it. It holds the folder's lock and is the only one that reads or writes
+`workspace.json`. The server has no board in memory and never opens the file. It checks what an agent asks, puts the
+answer into words, and asks the engine for a few small things: the boards, one change, a wait. So the code that agents'
+input goes through is in the process that may end.
+
+**How do they talk?** Over a Unix socket, `engine.sock` in the data folder, with one connection for each call: a line of
+JSON there, a line back. Closing it takes the call back. One more connection stays open for as long as the server lives,
+so each side learns at once when the other is gone.
+
+| | Unix socket | Pipes |
+| --- | --- | --- |
+| The engine ends | The server keeps its callers, connects to the next engine and asks again | A pipe can't be joined again: the server and every waiting call end too |
+| Many calls at once | A connection each; the system keeps them apart, and closing one cancels one | One stream: needs numbers for calls, a cancel message, and a rule against one large answer holding up the rest |
+| Who may connect | Anyone who can reach the file, so it needs a check | Only the child: nothing to check |
+
+The socket, because of its first two rows. The check: the folder is 0700, and the engine asks the system for the account
+at the other end (`getpeereid`) and hangs up on any but its own. Agents never get there: they use HTTP on 127.0.0.1 with
+the run's token.
+
+**What does a caller get when an end is gone?**
+
+- *The server ends:* the connection breaks, and the bridge says that the answer is lost. The engine starts another server,
+  with a new port and token in `mcp.json`, and the bridge finds it at the next call.
+- *The engine ends:* the server keeps the caller for 5 seconds and asks the next engine again. Without one, or when a
+  second engine ends on the same call, the caller gets an error that says so. Whoever started the engine starts the next.
+- *A change is made once.* Each has an id, `change_id`, from the caller or else from the server. The engine saves the id in
+  `workspace.json` in the same write as the change, and answers after that write. An id it knows isn't acted on again.
+
+Neither process has a way to end in good order. A quit is a kill, so there is one way back from both, and it is the one tested
+below. A server without an engine ends after 10 seconds; one that is younger is taken over by the next engine.
+
+## Run it
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"   # blood --version: 0.0.19
+blood check && blood test && blood test --asan && blood test --ubsan
+./proof.sh             # every case, about a minute after the builds
+python3 proof.py kills # one case, once the programs are built
+```
+
+Each case has its own temporary folder with made-up boards, and the system picks the port. `proof.sh` also builds the MCP
+trial's bridge, from a copy. With `CLAWBAN_FAULTS` set, a file called `trap-…` in the folder makes a process read past the end
+of a list at that place, once.
+
+## What was seen
+
+EVIDENCE
+
+## What the build should take from this
+
+- **The bridge should make the `change_id`.** The server makes one when it is missing, which is enough when the engine ends.
+  When the server ends, only an id that the agent or the bridge knows helps. With one, the bridge could also ask again by
+  itself instead of saying "Lost Clawban".
+- **One bridge does one thing at a time**, as the Rust one does: while it waits for a slow call it reads nothing, so the
+  same agent's other calls wait, and MCP's `notifications/cancelled` isn't read. Here a call is cancelled when its HTTP
+  connection closes, which the bridge does only by ending. Two agents have two bridges and don't notice each other.
+- **A save holds up the engine.** It is on the engine's one thread and waits for the disk, so quick calls wait behind it. The
+  real engine should save on another thread, and still answer only after the save.
+- **A call that ends the engine is tried on one more engine, then given up**, so that one bad call can't end engine after engine.
+- **An engine that hangs isn't noticed**, only one that ends. The same goes for the server.
+- **An app update can meet the old server** for up to 10 seconds. The first line between the two should carry a version.
+- **A socket's path has at most 103 bytes** on macOS. The usual folder is far below that; a deep `CLAWBAN_HOME` isn't, and
+  the engine then says "File name too long" and ends.
+- **The last 200 changes are remembered.** An older one that is asked for again would be made again.
+- **`std.sys.AtomicFile.commit_durable_staged`** says whether a save failed before or after the rename, which decides whether
+  the change was made. Its leftovers have `.blood-tmp-` in their names, which the Rust app doesn't clear.
+
+## Not tried
+
+- A second account on the Mac. The check is tested with a real socket and another owner's number; that the system reports a
+  stranger's number is taken from its manual. A program of the same account gets in, as it can read the boards anyway.
+- Pulling the plug, a full disk, sleep, another Mac or macOS version, a day's running.
+- More than 64 calls that wait at once: the 65th should be refused. Nobody tried.
+- The other 52 tools, the rules on which agent may do what, and the marks around outside text.
+
+## Size
+
+SIZE
