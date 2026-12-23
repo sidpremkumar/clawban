@@ -44,7 +44,8 @@ test "a queued or waiting run goes on, and a thread that can't be judged hides n
         assert if stands[3] is .Some(.Over { at, cleanly }) { !cleanly && at.is_some() } else { false }
         assert stands[4] == .Some(data.Run.Over { at: .None, cleanly: false }) && stands[5].is_none() && stands[6].is_none()
         // What was measured is kept only for the chats asked about last.
-        for asked in [["thread-maps", "thread-import"], ["thread-import"], ["gone"]] {
+        let looks: Vec<Vec<str>> = [["thread-maps", "thread-import"], ["thread-import"], ["gone"]]
+        for asked in looks {
             let _ = db.filled([thread(id) for id in asked])?
             assert [id.clone() for id in db.measured.keys_view()] == [id.clone() for id in asked if id != "gone"]
         }

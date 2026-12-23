@@ -74,7 +74,7 @@ priv fn text_of(path: str) -> str needs { outside.Others } { std.text.from_utf8_
 /// the command lines. `.None` when there is no such folder.
 priv fn entries(folder: str) -> Option<Vec<(str, str)>> needs { outside.Others } {
     let found = outside.Others.list(folder, folder, MOST_SKILLS, true) catch { outside.Failed { .. } => .None }
-    .Some([(f.name.clone(), f.leads_to ?? "$folder/${f.name}") for f in found? if !f.name.starts_with(".")])
+    .Some([(f.name.clone(), f.leads_to.clone() ?? "$folder/${f.name}") for f in found? if !f.name.starts_with(".")])
 }
 
 /// The skills in `folder`, one in each folder there. A plugin's are called `plugin:folder`, and `folder` may be one itself.
