@@ -448,8 +448,10 @@ test "only Clawban itself runs a sync, and only what is a sync's" {
                 assert (try data.SyncRules.apply(mut s.w, data.Settings {}, command, by, now)).is_err()
             }
         }
-        assert (try data.SyncRules.apply(mut s.w, data.Settings {}, .Card(.Delete { card: push.card }), .Clawban, now)).is_err()
-        assert data.SyncRules.apply(mut s.w, data.Settings {}, .Card(.PushIssue(push.clone())), .Clawban, now)?.next == [.Card(.PushIssue(push))]
+        // The engine sends a `PushIssue` itself; it is nothing to ask the rules.
+        for command in [data.Command.Card(.Delete { card: push.card }), .Card(.PushIssue(push.clone()))] {
+            assert (try data.SyncRules.apply(mut s.w, data.Settings {}, command, .Clawban, now)).is_err()
+        }
     }
     assert s.w == before
 }
