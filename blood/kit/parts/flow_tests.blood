@@ -65,3 +65,17 @@ test "choices share a line, each as wide as the longest, until their words would
         if under { assert two.x == one.x && two.y == one.y + one.h } else { assert two.y == one.y && two.x == one.x + one.w }
     }
 }
+
+test "a menu is never wider than the window, and else as wide as it was asked to be" {
+    for (wide, is) in [(170.0f32, 170.0f32), (527.0f32, 400.0f32 - EDGE * 2.0)] {
+        let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(wide, mut ui.FakeShell {}, ui.OutlineText {}, draw_menu)
+        let at = w.rect_of(ui.key("window").child("menu").child("place").child("raised").child("panel")) ?? ui.Rect.zero()
+        assert at.w == is && at.x >= EDGE && at.x + at.w <= 400.0 - EDGE
+    }
+}
+
+priv fn draw_menu(wide: f32, mut v: ui.View<bool>) {
+    v.stack("window", ui.Box.fill()) { mut v => menu(mut v, "menu", "Mission actions", Layer { from: ui.key("window"), at: ui.Rect.new(300.0, 20.0, 24.0, 24.0) }, [MenuItem { label: "Cancel mission…" }], wide, Theme.new(.Dark), { _ => true }) }
+}

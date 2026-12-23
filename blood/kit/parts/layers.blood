@@ -178,6 +178,7 @@ fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, dim: Option<ui.Color>, o
 pub fn popover<Msg: std.Clone>(
     mut v: ui.View<Msg>, key: str, label: str, layer: Layer, wide: f32, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> (),
 ) {
+    let wide = std.num.min(wide, v.vp().w - EDGE * 2.0)
     let p = place(layer.at, wide, 280.0, v.vp())
     let outside = v.scope_id().child(key).child("outside")
     cover(mut v, key, .None, true, move close) { mut v =>
