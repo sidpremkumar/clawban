@@ -17,7 +17,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 layer TitleRules: data.BoardRules {
     fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { if seat is .Captain { " [I1]" } else { "" } }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        if command is .Agent(.Answer { .. } | .Send { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
+        if command is .Agent(.Answer { .. } | .Send { .. }) || command is .Crew(.Tell { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
         if command is .Board(.Edit { board, edits }) {
             // As `rules` does it, which refuses before it changes anything.
             if edits.any({ e => e is .IconFrom { .. } }) && !(by is .User | .Agent) { fail data.Refused { why: "Only the user can have a file read." } }
