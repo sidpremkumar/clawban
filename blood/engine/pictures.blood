@@ -60,7 +60,7 @@ fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper
     let now: Map<str, str> = needed(next)
     for (name, bytes) in m.pictures {
         if !now.contains_str("icons/${name.lower()}") { continue }
-        let folder: files.Folder = Keeper.icons(home)?
+        let folder: files.Folder = Keeper.folder(home, .Icons)?
         folder.save(name, bytes) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
 }
@@ -69,7 +69,7 @@ fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper
 fn Moves.drop_pictures(m: Moves, home: str) -> bool needs { Keeper, std.sys.Fs } {
     if m.pictures.is_empty() { return true }
     try {
-        let folder: files.Folder = Keeper.icons(home)?
+        let folder: files.Folder = Keeper.folder(home, .Icons)?
         for (name, _) in m.pictures { folder.remove(name)? }
         true
     } catch { files.Failed { .. } | data.Refused { .. } => false }

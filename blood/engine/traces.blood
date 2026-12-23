@@ -87,8 +87,10 @@ priv fn start_of(text: str, most: u64) -> str {
 }
 
 /// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about.
-fn Moves.write(m: Moves, home: str) -> bool needs { std.sys.Fs } {
+fn Moves.write(m: Moves, folder: files.Folder, home: str) -> bool needs { std.sys.Fs } {
     if m.lines.is_empty() { return true }
+    // Else a folder would be made where the data folder was.
+    if !folder.is_same() { return false }
     try {
         files.Folder.open(std.path.join(home, "logs"))?.append("moves.log", std.text.join(m.lines, ""), MOST_LOG)?
         true
@@ -132,23 +134,24 @@ fn note_removals(old: data.Workspace, mut new: json.Kept<data.Workspace>) {
 }
 
 /// Takes away what is noted. What went leaves the list, which the next save writes; the rest is tried again then.
-fn remove_noted(mut boards: json.Kept<data.Workspace>, home: str) needs { std.sys.Fs } {
+fn remove_noted(mut boards: json.Kept<data.Workspace>, home: str) needs { std.sys.Fs, Keeper } {
     let .Some(list) = noted(boards) else { return }
     if list.is_empty() { return }
     let now: Map<str, str> = needed(boards.value)
     set_noted(mut boards, list.filter({ f => !now.contains_str(f.lower()) && !is_removed(home, f) }))
 }
 
-priv fn is_removed(home: str, file: str) -> bool needs { std.sys.Fs } {
+priv fn is_removed(home: str, file: str) -> bool needs { std.sys.Fs, Keeper } {
     let parts: Vec<str> = file.split("/")
     // Whatever else stands in the list is no file of ours.
     if parts.len() != 2 || (parts[0] != "canvases" && parts[0] != "icons") || !is_plain(parts[1]) { return true }
-    let folder: str = std.path.join(home, parts[0])
     try {
-        if !std.sys.Fs.exists(folder)? { return true }
+        // Not for a data folder that is gone: there it stays noted, for an engine that has it.
+        if !Keeper.folder(home, .Data)?.is_same() { return false }
         // A link in its place would lead out of the data folder.
-        if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { return true }
-        files.Folder.open(folder)?.remove(parts[1])?
+        let path: str = std.path.join(home, parts[0])
+        if !std.sys.Fs.exists(path)? || !(std.sys.Fs.lstat(path)?.kind is .Dir) { return true }
+        Keeper.folder(home, if parts[0] == "icons" { Which.Icons } else { Which.Canvases })?.remove(parts[1])?
         true
-    } catch { files.Failed { .. } | std.sys.IoError { .. } => false }
+    } catch { files.Failed { .. } | std.sys.IoError { .. } | data.Refused { .. } => false }
 }

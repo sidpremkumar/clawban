@@ -11,7 +11,7 @@ layer Quiet: Outside {
 /// A server and its socket in a folder of its own. It is in /tmp, for macOS takes no longer path to a socket than 103 letters. Everything is on the test's thread, so each step is done when it returns.
 struct Bench { server: Server, hub: Hub, path: str }
 
-fn bench(dir: str, listener: std.os.Fd) -> Bench needs { Serves } fails { std.sys.IoError, files.Failed, std.json.Bad } {
+fn bench(dir: str, listener: std.os.Fd) -> Bench needs { Serves } fails { std.sys.IoError, std.json.Bad, data.Refused } {
     let boards: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(START)?
     let owner: Owner = Owner.new("one", dir, boards, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
     Bench { server: Server.new(owner, "7"), hub: Hub.open(listener)?, path: std.path.join(dir, SOCKET) }
