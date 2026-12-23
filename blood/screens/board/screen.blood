@@ -65,10 +65,14 @@ pub struct Screen {
     awaits: Option<u64> = .None
     /// Those that are being synced, one command each.
     syncing: Vec<(u64, base.Id<base.of.Board>)> = []
+    /// Cards whose agent is being started. Each stays until its command failed, or a page came after it was done: that one says how it is.
+    starts: Vec<Starting> = []
     adds: Vec<Adding> = []
     /// Titles of cards that weren't made. Each waits until its field is free.
     drafts: Vec<NewCard> = []
 }
+
+struct Starting { n: u64, card: base.Id<base.of.Card>, is_over: bool = false }
 
 /// A card that the engine makes just now.
 struct Adding { n: u64, new: NewCard }
@@ -91,6 +95,7 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64, mut cmds:
     if !same { s.leave() }
     s.seen = revision
     s.page = .Some(page.clone())
+    s.starts.retain({ one => !one.is_over })
     if s.ahead.is_empty() && s.awaits.is_none() { s.again(mut cmds) }
 }
 
@@ -99,6 +104,7 @@ pub fn Screen.fresh(mut s: Screen, n: u64, page: data.BoardPage, revision: u64, 
     if s.on_show() != .Some(page.board.id) { return }
     s.seen = revision
     s.page = .Some(page.clone())
+    s.starts.retain({ one => !one.is_over })
     // Else the user did something since, and another one is asked for after that.
     if s.awaits != .Some(n) { return }
     s.awaits = .None
@@ -224,6 +230,8 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
     } else if s.syncing.view_of().find_index({ one => one.0 == n }) is .Some(i) {
         let _ = s.syncing.try_remove(i)
         shows = true
+    } else if s.starts.view_of().find_index({ one => one.n == n }) is .Some(i) {
+        if failed { let _ = s.starts.try_remove(i) } else { s.starts[i].is_over = true }
     } else if s.adds.view_of().find_index({ one => one.n == n }) is .Some(i) {
         if s.adds.try_remove(i) is .Some(one) && failed { s.drafts.push(one.new.clone()) }
     } else if s.ahead.contains(n) {
@@ -337,7 +345,7 @@ priv fn Screen.opens(mut s: Screen, pull: str, on: board.Site) { if is_web(pull)
 priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press) {
     let .Some(id) = base.Id.parse<base.of.Card>(card) else { return }
     match what {
-        .Start => { let _ = s.asks(.Agent(.Start { card: id, how: FREELY })) }
+        .Start => if !s.starts.view_of().any({ one => one.card == id }) { s.starts.push(Starting { n: s.asks(.Agent(.Start { card: id, how: FREELY })), card: id }) }
         .Answer | .Chat => s.outs.push(.Go(.Chat(id)))
         .OpenApp => s.outs.push(.Go(.App(id)))
         .Pulls => if s.row(card) is .Some(row) {
