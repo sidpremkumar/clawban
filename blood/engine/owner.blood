@@ -50,6 +50,8 @@ pub struct Owner {
     heard: Vec<Heard> = []
     /// The user's projects in Linear, as its loop said them last. In memory only.
     projects: Vec<data.Named> = []
+    /// The lists of pull requests that were read last. In memory only.
+    lists: Vec<Listed> = []
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
     /// Threads that something is done with, and the messages of others that wait for one of those.
@@ -512,6 +514,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Everything => return .Everything(o.boards.value.clone())
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
+        .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
         .Settings => return .Settings(o.settings_page())
         .Connections => return .Connections(o.connections())
         .Health => {

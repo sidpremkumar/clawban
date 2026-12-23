@@ -67,10 +67,12 @@ static struct program *use(uint64_t id) {
 
 // Ends all that is left of a program's group. A child that is just being made can miss the signal, so it goes again until nobody
 // is there, for two seconds at most. The group's number is ours only until the program is reaped, so its caller reaps it later.
-// A group in which all have exited counts as empty: `kill` fails with EPERM then.
+// A group in which all have exited counts as empty: `kill` fails with EPERM then. That is so a moment before the program's exit can
+// be seen, which on a busy Mac is long enough for a reader to miss it, so this waits for that too.
 static void end_group(pid_t pid) {
+    int32_t status;
     uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 2000000000;
-    while (!kill(-pid, SIGKILL) && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) nanosleep(&(struct timespec){0, 1000000}, NULL);
+    while ((!kill(-pid, SIGKILL) || !has_exited(pid, 0, &status)) && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) nanosleep(&(struct timespec){0, 1000000}, NULL);
 }
 
 // The last one to leave reaps it, and ends it first when it still runs.

@@ -1,7 +1,11 @@
 namespace mac
 
 @derive(Copy, Eq)
-pub enum Win { Main }
+pub enum Win {
+    Main
+    /// The small one under the item in the menu bar, for a new card.
+    Quick
+}
 
 pub enum Msg {
     Do { it: Command }
@@ -10,6 +14,9 @@ pub enum Msg {
     Side { what: sidebar.In }
     /// A line of the item in the menu bar.
     Tray { what: TrayIn }
+    Quick { it: QuickIn }
+    /// A button over the board.
+    Banner { does: BannerDo }
     Chat { it: chat.In }
     Panel { what: screens.captain.In }
     /// The button that shows the captain's panel or hides it.
@@ -136,19 +143,23 @@ impl shell.App<Win, Msg> for Mac {
     fn theme(a: Self) -> view kit.Theme { a.theme }
 
     fn windows(a: Self) -> Vec<shell.Spec<Win>> {
-        [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights: .Some((14.0, 15.0)) }]
+        let all: Vec<shell.Spec<Win>> = [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open, lights: .Some((14.0, 15.0)) }]
+        if a.window.quick.on { all.push(quick_window(a.theme)) }
+        all
     }
 
     fn menus(a: Self) -> shell.Menu<Msg> { menu_bar(a.menu) }
 
     fn tray(a: Self) -> Option<shell.Tray<Msg>> { if a.has_tray { .Some(tray_of(a.window.boards, a.window.side.now)) } else { .None } }
 
-    fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+    fn prepare(mut a: Self, win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+        if win is .Quick { return }
         a.window.panel.room = size.w - a.window.side.wide()
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
     }
 
-    fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
+    fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
+        if win is .Quick { return draw_quick(a.window, a.theme, mut v) }
         v.stack("mac", ui.Box.fill()) { mut v =>
             draw_window(a.window, a.theme, mut v)
             kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
@@ -183,6 +194,11 @@ impl shell.App<Win, Msg> for Mac {
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
             .Tray { what } => a.on_tray(what, mut cmds)
+            .Quick { it } => a.on_quick(it, mut cmds)
+            .Banner { does } => {
+                let later = a.window.heed_banner(does)
+                if later != "" { a.not_yet(later, mut cmds) }
+            }
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
                 a.window.stand = .Starting
@@ -224,11 +240,12 @@ impl shell.App<Win, Msg> for Mac {
     fn hear(a: Self, event: shell.Event<Win>) -> Option<Msg> {
         match event {
             .QuitAsked => .Some(.Quit)
-            .CloseAsked { .. } => .Some(.Closed)
+            .CloseAsked { win } => .Some(if win is .Quick { .Quick { it: .Close } } else { .Closed })
             .Reopened => .Some(.Reopened)
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
             .Page { .. } | .Folder { .. } => .None
+            .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
             .NoPicture { id, .. } => a.window.chats.pictured(id, .None, 0, 0)
@@ -243,7 +260,11 @@ impl shell.App<Win, Msg> for Mac {
         std.mem.replace(mut a.asks, [])
     }
 
-    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
+    fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
+        if win is .Quick {
+            a.window.quick.laid_out(scene)
+            return false
+        }
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }

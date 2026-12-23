@@ -103,6 +103,7 @@ where its packages' rows add up to more.
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
+| `screens.board` | The board's page as columns, counts and tools of `board`, and what is done there as commands; the new card that the menu bar shares | `data`, `kit`, `shell`, `board` | 8 | 1,200 | 700 |
 | `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
 | `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
@@ -261,7 +262,7 @@ where its packages' rows add up to more.
   `monitor` asks the first two, about what the user typed to an agent and whether a captain's chat is quiet; `crew` the last.
 - **What `monitor` wants done outside goes through `monitor.Carries`**, which the engine fills in: `carry(command)` is applied
   `by: .Clawban` like any command, and comes back once what it does outside has ended, with `Refused` or `outside.Failed` when it
-  failed. The rules refuse it for a hands-off card, but for the labels of its pull requests and the mark on its thread. `monitor` counts the tries, and says how
+  failed. The rules refuse it for a hands-off card, but for the labels of its pull requests. `monitor` counts the tries, and says how
   it ended as `Noticed.SettledInDone` or `Labelled`; the engine says neither.
 - A T3 that knows none of the threads it is asked for may only have a new database. Whoever acts on `Gone` keeps an `outside.Doubt` and
   asks it first: `monitor` from two threads on, `crew` from one.
@@ -280,7 +281,8 @@ where its packages' rows add up to more.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
 - The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
-  `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
+  `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last. `engine` also asks
+  `skills`, which has no service of its own.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
 - The board screen and the sidebar come from step 3 and read the same pages. `mac` puts all screens together, and holds
   `ui-state.json` with `store`.
@@ -429,6 +431,12 @@ same `change`, and an engine that isn't there is waited for up to 10 seconds. Af
 that it may have happened. What takes long isn't asked again: it is
 answered only once something outside is done, and the next engine wouldn't know it. The same
 `change` from another connection meanwhile waits for the same answer, which comes through `engine.Lates` (`engine/late.blood`). Tests of screens, tools and watchers take `data.FakeEngine`.
+
+**Pages from outside.** `Pull`, `Sources`, `AllPulls` and a review board's `Pulls` are read by one of the engine's workers
+(`engine/reads.blood`), at most four at once: whoever asked waits, for up to five and a half minutes, and nobody else does. Of each only one is
+under way, and who asks meanwhile gets the next one, so that nobody hears of a time before they asked. `AllPulls` is kept for two minutes and a
+review board's for 45 seconds, both in memory: a screen may ask as often as it likes. What GitHub can't say now stays as it was, and `trouble`
+says why.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
@@ -599,7 +607,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Missions | `Missions(board)` | `Missions(board)` |
 | Inbox and tray | `Inbox` | `Inbox(board)` |
 | Bridge | `Bridge` | `Boards`, any `Card`, `Inbox` or `Missions` |
-| Pull requests, review board | `Pulls(board)`, `Pull(url)` | `Pulls(board)`, `Pull(url)` |
+| Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
 | Search, quick task, import | `Search`, `Sources` | each time it opens |
 | Settings, tour, themes | `Settings` | `Settings` |

@@ -5,8 +5,9 @@ namespace mac
 /// How many entries a page has.
 priv const MOST: u32 = 100
 
-/// What waits for the engine's answer: message or question `id` of the chat `key`.
-priv struct Asked { n: u64, key: str, id: str, is_message: bool }
+/// What waits for the engine's answer: what was done with `id` of the chat `key`.
+priv struct Asked { n: u64, key: str, id: str, what: Did }
+@derive(Copy, Eq) priv enum Did { Sent, Answered, Queued }
 
 pub struct Chats {
     screen: chat.Screen
@@ -146,13 +147,13 @@ priv fn tool_of(tool: data.ChatTool) -> chat.Tool {
 /// How a command of the chat's ended. False when it wasn't one.
 fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
     let .Some(at) = c.asked.view_of().find_index({ a => a.n == n }) else { return false }
-    let .Some(Asked { key, id, is_message, .. }) = c.asked.try_remove(at) else { return false }
-    if !is_message { c.screen.answer_went(key, id, how is .Did(_)) } else {
-        match how {
-            .Did(_) => c.screen.taken(key, id)
-            .Gone(gone) if gone.may_have_acted => c.screen.unsure(key, id)
-            _ => c.screen.not_sent(key, id)
-        }
+    let .Some(Asked { key, id, what, .. }) = c.asked.try_remove(at) else { return false }
+    // Nobody but the user does anything a second time that may be done already.
+    let went: chat.Went = match how { .Did(_) => .Did, .Gone(gone) => if gone.may_have_acted { .Unsure } else { .Not }, .Refused(why) => if why.may_have_happened { .Unsure } else { .Not } }
+    match what {
+        .Answered => c.screen.answer_went(key, id, went is .Did)
+        .Queued => c.screen.queue_went(key, id, went)
+        .Sent => match went { .Did => c.screen.taken(key, id), .Unsure => c.screen.unsure(key, id), .Not => c.screen.not_sent(key, id) }
     }
     true
 }
@@ -184,19 +185,24 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) -> str {
                     continue
                 }
                 w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn } }))
-                w.chats.asked.push(Asked { n: w.count, key, id, is_message: true })
+                w.chats.asked.push(Asked { n: w.count, key, id, what: .Sent })
             }
             .Answer { chat: key, item, text, picked, secret } => {
                 let words: Option<str> = if picked.is_empty() { .Some(text) } else { .None }
                 w.act(.Agent(.Answer { thread: thread_of(key), request: item.clone(), picked, text: words }), secret)
-                w.chats.asked.push(Asked { n: w.count, key, id: item, is_message: false })
+                w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Answered })
+            }
+            .Queue { chat: key, item, what } => {
+                let (thread, message) = (thread_of(key), item.clone())
+                w.act(.Agent(match what { .TakeBack => .Unsend { thread, message }, .Steer => .Push { thread, message, deliver: .Steer }, .Now => .Push { thread, message, deliver: .Interrupt } }))
+                w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Queued })
             }
             .Stop { chat: key } => w.act(.Agent(.Stop { thread: thread_of(key) }))
             .Older { chat: key } => {
                 let .Some(at) = w.chats.screen.talk_of(key) else { continue }
                 if w.chats.thread == .Some(thread_of(key)) { w.chats.before = w.chats.screen.talks[at].oldest() }
             }
-            .Open { url } => if !w.follow(url) { later = "Opening a link" }
+            .Open { url } => w.press_link(url)
             .File { path } => w.chats.asks.push(.OpenMedia { path })
             .Copy { text } => w.chats.asks.push(.Copy { text })
             .Say { text, urgent } => w.chats.asks.push(.Say { text, urgent })

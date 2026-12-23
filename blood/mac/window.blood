@@ -30,8 +30,10 @@ pub struct Window {
     panel_asked: Vec<(u64, u64)> = []
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
+    /// How the services stand.
+    services: data.Connections = data.Connections {}
     /// The pages on screen, as they were asked for last.
-    reads: Vec<data.Read> = [.Boards, .Bridge]
+    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections]
     stand: Stand = .Starting
     orders: Vec<ToLink> = []
     /// How many frames gave orders.
@@ -43,7 +45,7 @@ pub struct Window {
     /// Where a link leads, until the page is there that says so.
     goal: Option<Goal> = .None
     /// What of the panel a link to a board opens.
-    tab: Option<screens.captain.Tab> = .None
+    part: Option<Part> = .None
     been: sidebar.History<sidebar.On> = sidebar.History.new<sidebar.On>()
     /// Whether what is typed goes to the app.
     is_front: bool = false
@@ -57,12 +59,13 @@ pub struct Window {
     rests: u64 = 0
     saved: u64 = 0
     is_due: bool = false
+    quick: Quick = Quick {}
 }
 
 fn Window.new() -> Window {
     let at = ui.key("mac").child("screens")
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
-    Window { side: sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(panel.room_id().child("talk")), panel, orders: [.Show([.Boards, .Bridge])] }
+    Window { side: sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(panel.room_id().child("talk")), panel, orders: [.Show([.Boards, .Bridge, .Connections])] }
 }
 
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
@@ -98,6 +101,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // The panel says it where the user pressed.
         if w.panel_went(n, how) { return .None }
     }
+    if w.quick.came(what) { return .None }
     match what {
         .Joined => {
             w.stand = .There
@@ -112,6 +116,11 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.go_to_made()
                 if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
+            }
+            .Connections(known) => {
+                w.services = known.clone()
+                w.side.services = known.rows.clone()
+                w.side.offers_rex = known.offers_rex
             }
             .Board(page) => if w.side.on == .Board(page.board.id) { w.page = .Some((page.clone(), it.revision)) }
             .Inbox(rows) => if w.on is .Some(board) && it.read == .Inbox(.Some(board)) { w.panel.inbox = [row.needs_user for row in rows if row.needs_user].len() }
@@ -139,17 +148,14 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         }
         .Ended { how: .Refused(why), .. } => return .Some(refusal(why))
         // The user looks and decides: a second try could do it twice.
-        .Ended { how: .Gone(gone), .. } => return .Some(kit.Toast {
-            mood: .Warning, title: "Clawban's engine didn't answer.", stays: true
-            detail: if gone.may_have_acted { "What you did last may be done already. Look before you do it again." } else { "What you did last wasn't done." }
-        })
+        .Ended { how: .Gone(gone), .. } => return .Some(no_answer(gone))
     }
     .None
 }
 
 /// After each message and each frame: the engine's pages for what is on screen now.
 fn Window.read(mut w: Window) {
-    let reads: Vec<data.Read> = [.Boards, .Bridge]
+    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections]
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     w.panel_comes(on)
     w.show_panel()
@@ -157,6 +163,7 @@ fn Window.read(mut w: Window) {
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) { reads.push(.Card(id)) }
     reads.append_move(w.chats.reads())
+    for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
     if reads == w.reads { return }
     w.reads = reads.clone()
     w.orders.push(.Show(move reads))
@@ -219,6 +226,13 @@ priv fn Window.go_to_made(mut w: Window) {
 /// Clawban's own words first; what somebody outside said stands below them.
 fn refusal(why: data.Refused) -> kit.Toast { kit.Toast { mood: .Warning, title: why.why.clone(), detail: why.quoted.clone(), stays: true } }
 
+fn no_answer(gone: data.Gone) -> kit.Toast {
+    kit.Toast {
+        mood: .Warning, title: "Clawban's engine didn't answer.", stays: true
+        detail: if gone.may_have_acted { "What you did last may be done already. Look before you do it again." } else { "What you did last wasn't done." }
+    }
+}
+
 fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
     for one in std.mem.replace(mut w.orders, []) {
         match one {
@@ -251,7 +265,7 @@ fn Window.heed(mut w: Window) -> str {
             .AppSettings | .Fix(_) | .OfferRex => later = "Clawban's settings"
             .Settings(_) => later = "Board settings"
             .NewBoard | .NewBoardFor { .. } => later = "Making a board"
-            .Browse { .. } => later = "Opening a page"
+            .Browse { url } => w.press_link(url)
         }
     }
     later
@@ -270,7 +284,10 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_bar(w, t, mut v)
             draw_line(w, t, mut v)
             v.row("middle", ui.Box.fill()) { mut v =>
-                v.col("board", ui.Box.fill()) { mut v => draw_middle(w, t, mut v) }
+                v.col("board", ui.Box.fill()) { mut v =>
+                    draw_banners(w, t, mut v)
+                    draw_middle(w, t, mut v)
+                }
                 if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { what => Msg.Panel { what } }) { mut v => draw_inside(w, t, mut v) } }
             }
         }

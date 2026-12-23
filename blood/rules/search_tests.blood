@@ -84,7 +84,7 @@ test "a board lists its cards' pull requests once, and a review board what was f
     assert pulls_of(w, GARDEN, read) == "#8,#7P7" && pulls_of(w, HOUSE, read) == "" && pulls_of(w, 9, read) == "NO PAGE"
 
     let config: data.ReviewConfig = data.ReviewConfig { repo_order: ["zeta/first"], hidden_repos: ["acme/gone"], hidden: [json.keep(data.ReviewPr { number: 5, repo: "acme/api" })] }
-    w.boards[1].value.review = .Some(json.keep(config))
+    w.boards[1].value.review = .Some(json.keep(config.clone()))
     let draft: data.Pull = found_pull("acme/api", 1, .None)
     draft.draft = true
     let merged: data.Pull = found_pull("acme/api", 9, .None)
@@ -94,4 +94,12 @@ test "a board lists its cards' pull requests once, and a review board what was f
         found_pull("acme/gone", 6, .None), found_pull("Acme/Aaa", 7, .None), found_pull("zeta/first", 8, .None)
     ]
     assert pulls_of(w, HOUSE, found) == "zeta/first#8P8,Acme/Aaa#7P7,acme/api#4P4,acme/api#3P3,acme/api#2P2,acme/api#1P1"
+    // The user's own only if they want them, and always one they pinned.
+    let own: Vec<data.Pull> = [data.Pull { mine: true, ..found_pull("acme/api", number, .None) } for number in [1u64, 2]]
+    config.pinned = [json.keep(data.ReviewPr { number: 2, repo: "acme/api" })]
+    for (shows, rows) in [(Option<bool>.None, "acme/api#2P2"), (.Some(false), "acme/api#2P2"), (.Some(true), "acme/api#1P1,acme/api#2P2")] {
+        config.shows_own = shows
+        w.boards[1].value.review = .Some(json.keep(config.clone()))
+        assert pulls_of(w, HOUSE, own) == rows
+    }
 }
