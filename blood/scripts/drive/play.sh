@@ -15,9 +15,7 @@ package="${args[0]}" case="${args[1]}"
 here="$(cd "$(dirname "$0")" && pwd)" root="$(cd "$(dirname "$0")/../.." && pwd)"
 script="$here/cases/$package/$case.txt"
 [ -f "$script" ] || { echo "play: no case $script" >&2; exit 2; }
-if pgrep -f 'blood/scripts/measure|rust/scripts/check.sh' >/dev/null; then
-    echo "play: a measurement or the Rust check is running on this Mac; try again when it is done" >&2; exit 1
-fi
+if ! why="$("$root/scripts/facts.py" busy)"; then echo "play: $why" >&2; exit 1; fi
 mkdir -p "${args[2]}"
 out="$(cd "${args[2]}" && pwd)" tools="$root/build/drive"
 mkdir -p "$tools"

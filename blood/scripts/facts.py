@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""What check.sh can tell without Blood: who depends on whom, and how many lines each step has. facts.py deps | lines | lint"""
+"""What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, and how many
+lines each step has. facts.py busy | deps | lines | lint"""
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -14,6 +16,35 @@ def files():
     """Our own files as git sees them, also new ones; the trials are not part of the app."""
     listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, check=True, capture_output=True, text=True)
     return sorted(f for f in set(listed.stdout.splitlines()) if not f.startswith("spikes/") and (ROOT / f).is_file())
+
+
+def busy():
+    """A measurement, or the Rust check, whose results a build or a window would spoil.
+
+    Only the script a shell runs counts, not one that is mentioned further on, and never the caller or its parents."""
+    listed = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], check=True, capture_output=True, text=True).stdout
+    running = {int(pid): (int(parent), command) for pid, parent, command in re.findall(r"^ *(\d+) +(\d+) (.*)$", listed, re.M)}
+    ours, pid = set(), os.getpid()
+    while pid in running and pid not in ours:
+        ours.add(pid)
+        pid = running[pid][0]
+    found = set()
+    for pid, (_, command) in running.items():
+        script = re.match(r"(?:\S*/)?(?:ba|z)?sh (?:-(?!\S*c)\S+ )*(\S+\.sh)(?: |$)", command)
+        if pid in ours or not script and not re.match(r"\S*/usage run ", command):
+            continue
+        path = pathlib.PurePath(script[1]) if script else None
+        if not path or path.name == "measure.sh":
+            found.add("a measurement is running on this Mac; try again when it is done")
+        elif path.name == "check.sh":
+            # Ours has the same name, so a path that doesn't tell needs the folder the script works in: rust or blood.
+            folder = path.parts[-3] if len(path.parts) > 2 else ""
+            if not folder:
+                cwd = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True).stdout
+                folder = pathlib.PurePath(cwd.strip().splitlines()[-1]).name if cwd.strip() else ""
+            if folder == "rust":
+                found.add("the Rust check is running on this Mac; try again when it is done")
+    return sorted(found)
 
 
 def allowed():
@@ -81,7 +112,7 @@ def lint():
 
 
 if __name__ == "__main__":
-    problems = {"deps": deps, "lines": lines, "lint": lint}[sys.argv[1]]()
+    problems = {"busy": busy, "deps": deps, "lines": lines, "lint": lint}[sys.argv[1]]()
     for problem in problems:
         print(problem)
     sys.exit(bool(problems))

@@ -70,7 +70,8 @@ its own. Events go straight into its own queue, and pictures are taken of the wi
 - Don't open the app any other way for a check, and don't write a second harness. Add commands to `scripts/drive/drive.m`.
 - The bundle id is `dev.clawban.blood`. Never use `com.sidpremkumar.clawban`, its preferences, `~/Library/Application
   Support/Clawban` or port 47821. `play.sh` sets `CLAWBAN_HOME` to a folder of its own.
-- No builds while a measurement (`pgrep -f blood/scripts/measure`) or `rust/scripts/check.sh` runs: `check.sh` refuses.
+- No builds or windows while a measurement or the Rust check runs. `blood/scripts/facts.py busy` tells: it prints why and
+  exits 1. `check.sh` and `play.sh` ask it; other scripts should too.
 - The repo is public: made-up data only, and no user names, home paths or thread ids in files, pictures or PRs.
 
 ## Limits of Blood 0.0.19 that cost the trials time

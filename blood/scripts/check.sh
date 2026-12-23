@@ -8,9 +8,7 @@ WANTED="blood 0.0.19 "
 
 have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
-if pgrep -f 'blood/scripts/measure|rust/scripts/check.sh' >/dev/null; then
-    echo "FAIL  a measurement or the Rust check is running on this Mac; try again when it is done"; exit 1
-fi
+if ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
 echo "ok    version: $have"
 
 logs=build/check
