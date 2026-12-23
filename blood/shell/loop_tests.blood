@@ -98,13 +98,12 @@ test "what the native side says of a picture" {
 
 test "a pasted picture is a file of its own until it is forgotten, and nothing else is removed" {
     provide { files.Fake } {
-        let path = keep_picture("/tmp/pasted", "png")
+        let path = keep_picture("/tmp/pasted", "png") ?? ""
         assert path.starts_with("/tmp/pasted/") && path.ends_with(".png") && std.sys.Fs.read_text(path)? == "png"
         std.sys.write_text("/tmp/mine.png", "x")?
-        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { forget_picture("/tmp/pasted", other) }
+        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_picture("/tmp/pasted", other) }
         assert std.sys.Fs.exists("/tmp/mine.png")? && std.sys.Fs.exists(path)?
-        forget_picture("/tmp/pasted", path)
-        assert !std.sys.Fs.exists(path)?
-        assert keep_picture("/tmp/pasted", "") == "" && keep_picture("no full path", "png") == ""
+        assert forget_picture("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        assert keep_picture("/tmp/pasted", "").is_none() && keep_picture("no full path", "png").is_none()
     }
 }

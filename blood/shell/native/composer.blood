@@ -42,7 +42,11 @@ priv fn read_bytes(read: |mut [u8]| -> u64) -> Vec<u8> {
 /// Does one order to the box in `slot`, which it makes when there is none.
 pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composers, std.sys.Fs } {
     // This is for the draft's files, and needs no box.
-    if order is .Forget { path } { return forget_picture(read_text({ mut b => Composers.folder(mut b) }), path) }
+    if order is .Forget { path } {
+        // One that can't be removed stays private, and macOS clears its temporary folder by itself.
+        let _ = forget_picture(read_text({ mut b => Composers.folder(mut b) }), path)
+        return
+    }
     Composers.open(host, slot)
     match order {
         .Dress { label, hint, points, colors } => {
@@ -87,7 +91,7 @@ pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers, 
                 10 => .Focus
                 11 => .Blur
                 _ => .PastePicture {
-                    path: keep_picture(read_text({ mut b => Composers.folder(mut b) }), read_bytes({ mut b => Composers.picture(host, slot, mut b) }))
+                    path: keep_picture(read_text({ mut b => Composers.folder(mut b) }), read_bytes({ mut b => Composers.picture(host, slot, mut b) })) ?? ""
                 }
             }
             out.push((slot, move heard))
@@ -96,24 +100,23 @@ pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers, 
     out
 }
 
-/// Saves a pasted picture for whoever sends it, and answers where. Nothing else saves in this folder, so what a killed save left
+/// Saves a pasted picture for whoever sends it, and answers where, if it could. Nothing else saves in this folder, so what a killed save left
 /// goes first.
-fn keep_picture(dir: str, png: [u8]) -> str needs { std.sys.Fs, std.sys.Random } {
-    if png.len() == 0 { return "" }
+fn keep_picture(dir: str, png: [u8]) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
+    if png.len() == 0 { return .None }
     try {
         let folder = files.Folder.open(dir)?
         folder.clear_leftovers()?
         let name = "${std.text.to_hex(std.sys.Random.bytes(16)?)}.png"
         folder.save(name, png, .Ordered)?
-        std.path.join(dir, name)
-    } catch { files.Failed { .. } | std.os.Errno { .. } => "" }
+        .Some(std.path.join(dir, name))
+    } catch { files.Failed { .. } | std.os.Errno { .. } => .None }
 }
 
 /// Removes a pasted picture. A path that leads out of `dir` is no name for `files`, so any other file stays.
-fn forget_picture(dir: str, path: str) needs { std.sys.Fs } {
-    let name = path.strip_prefix("$dir/") catch { std.NotFound { .. } => return }
-    // One that can't be removed stays private, and macOS clears its temporary folder by itself.
-    try { files.Folder.open(dir)?.remove(name)? } catch { files.Failed { .. } => {} }
+fn forget_picture(dir: str, path: str) -> bool needs { std.sys.Fs } {
+    let name = path.strip_prefix("$dir/") catch { std.NotFound { .. } => return false }
+    try { files.Folder.open(dir)?.remove(name)?; true } catch { files.Failed { .. } => false }
 }
 
 priv fn text_of(host: u64, slot: u32) -> kit.composer.Heard needs { Composers } {
