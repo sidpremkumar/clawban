@@ -8,12 +8,12 @@ namespace rex
 const NOTE: str = "[hooks.state."
 
 /// The names our hooks have in the notes: `<hooks.json>:<event>:<group>:<hook>`.
-fn Setup.trust_keys(s: Setup, root: Node) -> Vec<str> needs { std.sys.Fs } {
+fn Setup.trust_keys(s: Setup, root: json.Node) -> Vec<str> needs { std.sys.Fs } {
     let file = std.sys.Fs.resolve(s.file(.Codex)) ?? s.file(.Codex)
     let out: Vec<str> = []
     let .Some(all) = root.get("hooks") else { return out }
     for (event, name) in [("UserPromptSubmit", "user_prompt_submit"), ("PermissionRequest", "permission_request"), ("Stop", "stop")] {
-        let groups: Vec<Node> = if all.get(event) is .Some(entries) { entries.items() ?? [] } else { [] }
+        let groups: Vec<json.Node> = if all.get(event) is .Some(entries) { entries.items() ?? [] } else { [] }
         for g in 0..groups.len() {
             let hooks = hooks_of(groups[g])
             for h in 0..hooks.len() { if s.runs(hooks[h]) { out.push("$file:$name:$g:$h") } }

@@ -1,4 +1,13 @@
-namespace rex
+namespace json
+
+const T3_FILE: str = r#"{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": "assets/icon.png",
+  "scripts": [
+    { "name": "Setup, }]", "command": "echo \"}\"" }
+  ]
+}
+"#
 
 const FILE: str = "{\n    \"b\": 1.0e3,\n    \"a\": {\"x\": [1,2 , 3], \"\\u0062\": \"é\\/\"},\n    \"list\": [\n        true\n    ],\n    \"none\": {}\n}\n"
 
@@ -49,4 +58,22 @@ test "a file with anything doubtful in it isn't touched" {
     for bad in ["", "{", "{\"a\":1,}", "{\"a\":1} x", "// c\n{}", "{'a':1}", "{\"a\": {\"b\": 1, \"\\u0062\": 2}}", "${"[".repeat(5_000)}"] {
         std.test.assert_eq(bad[..std.num.min<u64>(bad.len(), 9)], (try located(bad)).is_err(), true)
     }
+}
+
+test "a member goes on and off again whatever is in the texts beside it, by the members of the file" {
+    let layout = r#"{"create":"clove new \"$T3_WORKTREE_BRANCH\" --json"}"#
+    for text in [T3_FILE.clone(), "{\n\t\"iconPath\": \"a.png\"\n}", r#"{"iconPath":"a.png","scripts":[{"name":"x,}]","command":"echo \"}\""}]}"#] {
+        let with = add(text, located(text)?, .Some("worktreeLayout"), layout)
+        let (same, all) = members_of(with) ?? fail std.json.Bad { at: 0, expected: "an object", found: .Str }
+        let last = all.len() - 1
+        assert same == with && all[last].key == "worktreeLayout" && (all[last].value.get("create") ?? located("0")?).text().starts_with("clove new \"$$T3") && all[last].end == all[last].value.end
+        assert with[..all[last - 1].end] == text[..all[last - 1].end] && take_out(with, located(with)?, last) == text
+    }
+    assert add(T3_FILE, located(T3_FILE)?, .Some("worktreeLayout"), layout).contains(",\n  \"worktreeLayout\": {\n    \"create\": \"clove new")
+    let first = "{\n  \"worktreeLayout\": { \"create\": \"clove new x\" },\n  \"iconPath\": \"a.png\"\n}"
+    assert take_out(first, located(first)?, 0) == "{\n  \"iconPath\": \"a.png\"\n}"
+    let (_, none) = members_of(b"{}") ?? fail std.json.Bad { at: 0, expected: "an object", found: .Str }
+    assert none.is_empty()
+    for bad in ["not json", "[1]", "{\"a\": 1, \"a\": 2}", "{\"a\": "] { std.test.assert_eq(bad, members_of(bad).is_none(), true) }
+    assert members_of([0x7B, 0xFF, 0xFE, 0x7D]).is_none()
 }

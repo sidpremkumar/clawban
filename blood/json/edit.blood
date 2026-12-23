@@ -1,39 +1,46 @@
 /// Changing one part of a JSON text and no other byte: the order of the keys, the indentation, and how numbers and strings are written
 /// stay. Settings files are the user's, so they are never written back from what was read.
-namespace rex
+namespace json
 
 /// A value, and where it is in the text.
-struct Node { start: u64, end: u64, kind: Kind }
+pub struct Node { pub start: u64, pub end: u64, pub kind: Kind }
 /// `Other`: a number, `true`, `false` or `null`.
-enum Kind { Object(Vec<Member>), List(Vec<Node>), Text(str), Other }
-/// `start` is that of the key; it ends with its value.
-struct Member { key: str, start: u64, value: Node }
+pub enum Kind { Object(Vec<Member>), List(Vec<Node>), Text(str), Other }
+/// From the start of its key to the end of its value.
+pub struct Member { pub key: str, pub start: u64, pub end: u64, pub value: Node }
 
 /// The value under `key`, when this is an object that has it.
-fn Node.get(n: Node, key: str) -> Option<Node> {
+pub fn Node.get(n: Node, key: str) -> Option<Node> {
     for member in n.members() { if member.key == key { return .Some(member.value.clone()) } }
     .None
 }
 
-fn Node.members(n: Node) -> Vec<Member> { if n.kind is .Object(all) { all.clone() } else { [] } }
-fn Node.items(n: Node) -> Option<Vec<Node>> { if n.kind is .List(all) { .Some(all.clone()) } else { .None } }
-fn Node.text(n: Node) -> str { if n.kind is .Text(text) { text.clone() } else { "" } }
+pub fn Node.members(n: Node) -> Vec<Member> { if n.kind is .Object(all) { all.clone() } else { [] } }
+pub fn Node.items(n: Node) -> Option<Vec<Node>> { if n.kind is .List(all) { .Some(all.clone()) } else { .None } }
+pub fn Node.text(n: Node) -> str { if n.kind is .Text(text) { text.clone() } else { "" } }
 
 /// Where its members or items start and end.
-fn Node.parts(n: Node) -> Vec<(u64, u64)> {
+pub fn Node.parts(n: Node) -> Vec<(u64, u64)> {
     match n.kind {
-        .Object(all) => [(one.start, one.value.end) for one in all],
+        .Object(all) => [(one.start, one.end) for one in all],
         .List(all) => [(one.start, one.end) for one in all],
         _ => [],
     }
 }
 
 /// Reads a whole JSON text. A key that is there twice is refused: programs disagree on which of the two counts.
-fn located(text: str) -> Node fails { std.json.Bad } {
+pub fn located(text: str) -> Node fails { std.json.Bad } {
     let pull = std.json.Pull.with_surrogates(text, .Reject)
     let root = node(mut pull, text)?
     if !text[pull.offset()..].trim().is_empty() { fail std.json.Bad { at: pull.offset(), expected: "the end", found: .Str } }
     root
+}
+
+/// The text of a file and its members, when it is an object with no key in it twice.
+pub fn members_of(file: [u8]) -> Option<(str, Vec<Member>)> {
+    let text = std.text.from_utf8_slice(file) ?? return .None
+    let root = located(text) ?? return .None
+    if root.kind is .Object(all) { .Some((text, all.clone())) } else { .None }
 }
 
 priv fn node(mut pull: std.json.Pull, text: str) -> Node fails { std.json.Bad } {
@@ -50,7 +57,9 @@ priv fn node(mut pull: std.json.Pull, text: str) -> Node fails { std.json.Bad } 
                 let key = std.json.key_str(raw)?
                 if all.any({ one => one.key == key }) { fail std.json.Bad { at: before, field: .Some(key), expected: "one", found: .Str } }
                 // Only spaces and a comma lie between the last value and the key.
-                all.push(Member { key, start: before + (text[before..].find("\"") ?? 0), value: node(mut pull, text)? })
+                let from = before + (text[before..].find("\"") ?? 0)
+                let value = node(mut pull, text)?
+                all.push(Member { key, start: from, end: value.end, value })
             }
             .Object(all)
         }
@@ -65,10 +74,10 @@ priv fn node(mut pull: std.json.Pull, text: str) -> Node fails { std.json.Bad } 
     Node { start, end: pull.offset(), kind: found }
 }
 
-fn put(text: str, start: u64, end: u64, with: str) -> str { "${text[..start]}$with${text[end..]}" }
+pub fn put(text: str, start: u64, end: u64, with: str) -> str { "${text[..start]}$with${text[end..]}" }
 
 /// `text` with the JSON `value` added at the end of the object or list `to`, under `key` in an object, laid out as the rest is.
-fn add(text: str, to: Node, key: Option<str>, value: str) -> str {
+pub fn add(text: str, to: Node, key: Option<str>, value: str) -> str {
     let first: Option<u64> = try { .Some(text.find("\"")?) } catch { std.NotFound { .. } => .None }
     let unit: Option<str> = if first is .Some(at) { alone(text, at) } else { .None }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" }
@@ -86,7 +95,7 @@ fn add(text: str, to: Node, key: Option<str>, value: str) -> str {
 }
 
 /// `text` without the part at `index` of the object or list `from`, and without one comma beside it.
-fn take_out(text: str, from: Node, index: u64) -> str {
+pub fn take_out(text: str, from: Node, index: u64) -> str {
     let parts = from.parts()
     if index > 0 { put(text, parts[index - 1].1, parts[index].1, "") }
     else if parts.len() > 1 { put(text, parts[0].0, parts[1].0, "") }

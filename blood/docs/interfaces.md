@@ -76,7 +76,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
-| `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
+| `json` | `Kept` and what else `std.json` lacks. `edit.blood` changes one part of somebody else's JSON file and no other byte, for the hooks and `t3.json`; it counts in step 6, with 130 lines and 80 of tests | | 5 | 110 | 40 |
 | `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,610 | 490 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
@@ -90,7 +90,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
-| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
+| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,300 |
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,000 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |

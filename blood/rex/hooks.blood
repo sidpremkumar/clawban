@@ -47,8 +47,8 @@ priv fn load_text(path: str) -> Option<str> needs { outside.Others } fails { out
 priv fn unfit(path: str, why: str) -> outside.Failed { outside.Failed { fault: .Unreadable, why: "$path can't be read: $why. Fix the file, then try again." } }
 
 /// The object a settings file holds.
-priv fn opened_file(path: str, text: str) -> Node fails { outside.Failed } {
-    let root = located(text) catch { e => fail unfit(path, "line ${e.location(text).line} isn't what belongs there") }
+priv fn opened_file(path: str, text: str) -> json.Node fails { outside.Failed } {
+    let root = json.located(text) catch { e => fail unfit(path, "line ${e.location(text).line} isn't what belongs there") }
     if !(root.kind is .Object(_)) { fail unfit(path, "it isn't a JSON object") }
     root
 }
@@ -56,17 +56,17 @@ priv fn opened_file(path: str, text: str) -> Node fails { outside.Failed } {
 priv fn unexpected(path: str, key: str, wanted: str) -> outside.Failed { outside.Failed { fault: .Refused, why: "\"$key\" in $path isn't $wanted, so Clawban left the file alone." } }
 
 /// The hooks of a group. A hook can also stand where a group does.
-fn hooks_of(group: Node) -> Vec<Node> { if group.get("hooks") is .Some(hooks) { hooks.items() ?? [group.clone()] } else { [group.clone()] } }
+fn hooks_of(group: json.Node) -> Vec<json.Node> { if group.get("hooks") is .Some(hooks) { hooks.items() ?? [group.clone()] } else { [group.clone()] } }
 
 /// The command of each of our hooks among an event's `entries`.
-priv fn Setup.ours_in(s: Setup, entries: Node) -> Vec<Node> {
-    let out: Vec<Node> = []
+priv fn Setup.ours_in(s: Setup, entries: json.Node) -> Vec<json.Node> {
+    let out: Vec<json.Node> = []
     for group in entries.items() ?? [] { for hook in hooks_of(group) { if hook.get("command") is .Some(command) { if s.is_ours(command.text()) { out.push(command) } } } }
     out
 }
 
 /// The members of the file whose events have our hook: `hooks`, or groups of Antigravity's.
-priv fn Setup.homes(s: Setup, cli: data.RexCli, root: Node) -> Vec<str> {
+priv fn Setup.homes(s: Setup, cli: data.RexCli, root: json.Node) -> Vec<str> {
     let out: Vec<str> = []
     for one in root.members() {
         if (cli == .Agy || one.key == "hooks") && one.value.members().any({ event => !s.ours_in(event.value).is_empty() }) { out.push(one.key.clone()) }
@@ -91,7 +91,7 @@ fn Setup.with_hook(s: Setup, cli: data.RexCli, path: str, text: str) -> str fail
     now
 }
 
-priv fn free_name(root: Node) -> str {
+priv fn free_name(root: json.Node) -> str {
     let name = AGY_GROUP.clone()
     let number: u32 = 2
     while root.get(name).is_some() {
@@ -109,15 +109,15 @@ priv fn Setup.with_event(s: Setup, cli: data.RexCli, path: str, text: str, at: P
     let hook = "{\"type\":\"command\",\"command\":$command}"
     let entry = if cli == .Agy { hook } else { "{\"matcher\":\"\",\"hooks\":[$hook]}" }
     let root = opened_file(path, text)?
-    let .Some(all) = root.get(at.home) else { return add(text, root, .Some(at.home.clone()), "{${std.json.encode<str>(at.event)}:[$entry]}") }
+    let .Some(all) = root.get(at.home) else { return json.add(text, root, .Some(at.home.clone()), "{${std.json.encode<str>(at.event)}:[$entry]}") }
     if !(all.kind is .Object(_)) { fail unexpected(path, at.home, "an object") }
-    let .Some(entries) = all.get(at.event) else { return add(text, all, .Some(at.event.clone()), "[$entry]") }
+    let .Some(entries) = all.get(at.event) else { return json.add(text, all, .Some(at.event.clone()), "[$entry]") }
     if entries.items().is_none() { fail unexpected(path, at.event, "a list") }
     let ours = s.ours_in(entries)
-    if ours.is_empty() { return add(text, entries, .None, entry) }
+    if ours.is_empty() { return json.add(text, entries, .None, entry) }
     if ours.len() > 1 { return s.with_event(cli, path, s.without_event(path, text, at)?, at)? }
     // An update changes what the program is told, and nothing else.
-    if ours[0].text() == s.command(cli) { text.clone() } else { put(text, ours[0].start, ours[0].end, command) }
+    if ours[0].text() == s.command(cli) { text.clone() } else { json.put(text, ours[0].start, ours[0].end, command) }
 }
 
 /// `text` without our hooks, and without the lists and objects that leaves empty.
@@ -142,11 +142,11 @@ priv fn Setup.without_event(s: Setup, path: str, text: str, at: Place) -> str fa
         let .Some(i) = found else { return without_empty(now, all, at.event) }
         let hooks = hooks_of(groups[i])
         // With somebody else's hook beside it, only ours goes from the group.
-        if hooks.all({ hook => s.runs(hook) }) { now = take_out(now, entries, i) } else {
+        if hooks.all({ hook => s.runs(hook) }) { now = json.take_out(now, entries, i) } else {
             let list = groups[i].get("hooks") ?? { return now }
             for j in 0..hooks.len() {
                 if s.runs(hooks[j]) {
-                    now = take_out(now, list, j)
+                    now = json.take_out(now, list, j)
                     break
                 }
             }
@@ -154,12 +154,12 @@ priv fn Setup.without_event(s: Setup, path: str, text: str, at: Place) -> str fa
     }
 }
 
-fn Setup.runs(s: Setup, hook: Node) -> bool { if hook.get("command") is .Some(command) { s.is_ours(command.text()) } else { false } }
+fn Setup.runs(s: Setup, hook: json.Node) -> bool { if hook.get("command") is .Some(command) { s.is_ours(command.text()) } else { false } }
 
 /// Without the member `key` of `from`, if it is an empty object or list.
-priv fn without_empty(text: str, from: Node, key: str) -> str {
+priv fn without_empty(text: str, from: json.Node, key: str) -> str {
     let all = from.members()
-    for i in 0..all.len() { if all[i].key == key && all[i].value.parts().is_empty() { return take_out(text, from, i) } }
+    for i in 0..all.len() { if all[i].key == key && all[i].value.parts().is_empty() { return json.take_out(text, from, i) } }
     text.clone()
 }
 
