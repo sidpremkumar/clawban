@@ -167,7 +167,21 @@ priv fn Setup.install(s: Setup, cli: data.RexCli) needs { outside.Others } fails
     let path = s.file(cli)
     let was = load_text(path)?
     let text: str = was.clone() ?? ""
-    write_back(path, was, s.with_hook(cli, path, if text.trim().is_empty() { "{}\n" } else { text })?)?
+    write_back(path, was, s.with_hook(cli, path, filled(text))?)?
+}
+
+/// A file with nothing in it counts as an empty object.
+priv fn filled(text: str) -> str { if text.trim().is_empty() { "{}\n" } else { text.clone() } }
+
+/// `text` without our hooks. When it is still what putting them in made of the copy, that is the copy: only it knows of an empty list
+/// or object that was there before them.
+priv fn Setup.before(s: Setup, cli: data.RexCli, path: str, text: str) -> str needs { outside.Others } fails { outside.Failed } {
+    let without = s.without_hook(cli, path, text)?
+    if without == text { return without }
+    try {
+        if load_text("$path$BACKUP")? is .Some(old) { if s.with_hook(cli, path, filled(old))? == text { return old } }
+        without
+    } catch { outside.Failed { .. } => without }
 }
 
 priv fn Setup.uninstall(s: Setup, cli: data.RexCli) needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
@@ -177,7 +191,7 @@ priv fn Setup.uninstall(s: Setup, cli: data.RexCli) needs { outside.Others, std.
     // Codex notes its trust by position, so the positions are read while the hook is still there.
     let keys: Vec<str> = if cli == .Codex { s.trust_keys(opened_file(path, text)?) } else { [] }
     let config: Option<str> = if keys.is_empty() { .None } else { load_text(s.trust())? }
-    write_back(path, .Some(text.clone()), s.without_hook(cli, path, text)?)?
+    write_back(path, .Some(text.clone()), s.before(cli, path, text)?)?
     if config is .Some(notes) { write_back(s.trust(), config, without_trust(notes, keys))? }
 }
 

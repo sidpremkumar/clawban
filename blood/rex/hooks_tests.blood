@@ -54,7 +54,7 @@ test "putting the hook in adds lines, and taking it out restores every byte" {
             assert at == old.len() && count(after, std.json.encode<str>(ours().command(cli))) == events(cli).len() && count(after, OTHERS) == events(cli).len()
             assert status(system, ours(), cli)? == (if cli == .Codex { data.HookState.Untrusted } else { .Installed }) && read(system, "$path$BACKUP") == before
             set(system, ours(), cli, true)?
-            assert read(system, path) == after
+            assert read(system, path) == after && ours().without_hook(cli, path, after)? == before
             set(system, ours(), cli, false)?
             assert read(system, path) == before && read(system, "$path$BACKUP") == before && status(system, ours(), cli)? == .Missing
         }
@@ -171,5 +171,68 @@ test "a missing file is made, and a broken or a changed one is left alone" {
         // One that changed between reading and writing.
         provide { outside.FakeSystem(system) } { assert (try write_back(claude, .Some("{ }"), "{\"a\":1}")).is_err() }
         assert read(system, claude) == "{}"
+    }
+}
+
+/// Real files, but only below `home`, a temporary folder.
+layer OnDisk(home: str): outside.Others needs { std.sys.Fs, std.sys.Random } {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } {
+        let (folder, name) = place(home, path)?
+        folder.load(name, 1_000_000) catch { e => fail outside.Failed { fault: .Unreadable, why: e.text() } }
+    }
+    fn part(_path: str, _under: str, _from: u64, _most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(_folder: str, _under: str, _most: u32) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
+        let (folder, name) = place(home, path)?
+        try {
+            if folder.load(name, 1_000_000)? != was { fail files.Failed { doing: .Save, name: name.clone(), why: .NotAFile } }
+            if now is .Some(bytes) { folder.save(name, bytes)? } else { folder.remove(name)? }
+        } catch { e => fail outside.Failed { fault: .Refused, why: e.text() } }
+    }
+}
+
+fn place(home: str, path: str) -> (files.Folder, str) needs { std.sys.Fs } fails { outside.Failed } {
+    if !outside.is_below(path, home) { fail outside.Failed { fault: .Refused, why: "$path isn't the test's" } }
+    let at = path.split("/")
+    let folder = files.Folder.open(std.text.join(at[..at.len() - 1].to_vec(), "/")) catch { e => fail outside.Failed { fault: .Unreadable, why: e.text() } }
+    (folder, at[at.len() - 1].clone())
+}
+
+test "on a real disk, off gives the settings back byte for byte, and what can't be read is never written over" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("rex-hooks-")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = std.sys.Fs.resolve(dir.path())?
+        let setup = Setup { home: home.clone(), ..ours() }
+        provide { OnDisk(home) } { provide { Hooks(setup) } {
+            let config = "$home/.codex/config.toml"
+            std.sys.Fs.make_dir_all("$home/.codex")?
+            for (cli, text) in samples()? {
+                let path = setup.file(cli)
+                std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+                for before in [text.clone(), text.replace("\n", "\r\n"), text.trim().clone(), "{\"hooks\": {}}", "{ \"hooks\" : {\"Stop\":[ ]} , \"é\":1.0e3}\n\n", "{}", "\n", ""] {
+                    std.sys.write_text(path, before)?
+                    if std.sys.Fs.exists("$path$BACKUP")? { std.sys.Fs.remove("$path$BACKUP")? }
+                    let notes = sample("codex-config.toml")?
+                    std.sys.write_text(config, "$notes${trust(1).replace("/Users/sam", home)}")?
+                    outside.RexHooks.set_hook(cli, true)?
+                    assert std.sys.Fs.read_text(path)?.contains(HOOK) && outside.RexHooks.hook(cli)? != .Missing
+                    outside.RexHooks.set_hook(cli, false)?
+                    std.test.assert_eq("${tool_of(cli)}: $before", std.sys.Fs.read(path)?, raw(before))
+                }
+                // Not JSON, not an object, and not UTF-8.
+                for bad in [raw("{\"hooks\": {\"Stop\": ["), raw("[1]"), raw("// mine\n{}"), [123, 255, 125]] {
+                    std.sys.Fs.write(path, bad)?
+                    for on in [true, false] { assert if (try outside.RexHooks.set_hook(cli, on)) is .Err(e) { e.fault == .Unreadable } else { false } }
+                    assert std.sys.Fs.read(path)? == bad
+                }
+                // A link to a good one.
+                std.sys.Fs.remove(path)?
+                std.sys.write_text("$home/good.json", text)?
+                std.sys.Fs.symlink("$home/good.json", path)?
+                for on in [true, false] { assert (try outside.RexHooks.set_hook(cli, on)).is_err() }
+                assert std.sys.Fs.read_text("$home/good.json")? == text && std.sys.Fs.lstat(path)?.kind is .Symlink
+            }
+        } }
     }
 }
