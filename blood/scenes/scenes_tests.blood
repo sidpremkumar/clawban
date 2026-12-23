@@ -182,6 +182,12 @@ test "the scene of the canvases does what its commands say, and its menus come a
     assert a.s.canvases.page.canvases.len() == 3 && a.s.canvases.page.canvases[0].canvas.favorite == .Some(true)
     let linked = a.s.canvases.board.board.linked_canvases
     assert linked.len() == 1 && linked[0].value.title == "Chart"
+    // Its page, which isn't there without a window.
+    let pages = shell.App.pages(a.s, Win.Main)
+    assert pages.len() == 1 && shell.App.page_html(a.s, Win.Main, pages[0].slot).contains("Mending the nets")
+    assert shell.App.hear(a.s, .Page { win: Win.Main, slot: pages[0].slot, it: .Loaded { height: 10.0 } }) is .Some(.Page { .. })
+    shell.App.update(mut a.s, Msg.Page { slot: pages[0].slot, it: .Loaded { height: 10.0 } }, mut cmds)
+    assert shell.App.asks(mut a.s).any { ask => ask is .Tell { json, .. } && json.contains("Harbour") }
 }
 
 test "the scene of the missions takes what is pressed, and a plan that goes back comes again reviewed" {
