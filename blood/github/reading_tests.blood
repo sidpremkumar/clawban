@@ -55,11 +55,11 @@ const NOWHERE: str = r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND
 test "links and remotes are read, and none that could break a question" {
     for (text, name, number) in [("https://github.com/acme/web/pull/42", "acme/web", Option<u64>.Some(42)), ("https://www.github.com/acme/web/pull/42/files?x=1#y", "acme/web", .Some(42)), ("acme/web#7", "acme/web", .Some(7))] {
         let id = PullId.parse(text) ?? PullId { repo: Repo { owner: "", name: "" }, number: 0 }
-        assert id.repo.text() == name && .Some(id.number) == number && id.url() == "https://github.com/$name/pull/${id.number}"
+        assert id.repo.text() == name && number == Option<u64>.Some(id.number) && id.url() == "https://github.com/$name/pull/${id.number}"
     }
     for bad in ["web#7", "https://github.com/acme/web/tree/main", "https://github.com/acme/web", "https://example.com/a/b/pull/1", "o/\"; evil#2", "https://github.com/evil/x\"){}/pull/4", "a/b#", "a/b#-1", "a/b#1x", ""] { assert PullId.parse(bad).is_none() }
     for (address, name) in [("https://github.com/demo/trailhead.git", "demo/trailhead"), ("git@github.com:acme/web-app.git", "acme/web-app"), ("ssh://git@github.com:22/acme/web-app.git", "acme/web-app"), ("https://github.com/demo/trailhead\n", "demo/trailhead")] {
-        assert Repo.of_remote(address).map({ move r => r.text() }) == .Some(name)
+        assert Repo.of_remote(address).map({ move r => r.text() }) == .Some(name.clone())
     }
     for bad in ["https://github.com/evil/repo\"){mutation}.git", "ssh://evil.com/github.com:owner/repo.git", "git@github.com:bad owner/repo.git", "https://gitlab.com/owner/repo.git", "https://github.com/owner/repo/extra", "https://github.com/owner/..", ""] { assert Repo.of_remote(bad).is_none() }
 }
@@ -126,7 +126,7 @@ test "many are looked at in batches, by name, and each keeps the address it was 
         let asked = links(1, 25)
         for more in [link(1), "https://example.com/nope", "https://github.com/evil/x\"){}/pull/4", "https://github.com/acme/web/pull/7"] { asked.push(more.clone()) }
         let found = outside.GitHub.look(asked)?
-        assert numbers(found) == [n for n in 1..=25].concat([7]) && found[25].url == "https://github.com/acme/web/pull/7"
+        assert numbers(found)[..25].to_vec() == [n for n in 1..=25] && found.len() == 26 && found[25].url == "https://github.com/acme/web/pull/7"
         assert outside.GitHub.look([])?.is_empty()
     }
     let runs = d.runs()
@@ -155,20 +155,20 @@ test "each way gh fails means one thing, and polling waits after those that aski
     // What `gh` says, what that is, and whether polling waits.
     for (ran, fault, waits) in [
         (bad("To get started with GitHub CLI, please run:  gh auth login\n", "", 4), outside.Fault.NotReady, true)
-        (bad("gh: Bad credentials (HTTP 401)\n", r#"{"message":"Bad credentials","status":"401"}"#), .NotReady, true)
+        (bad("", "", 4), .NotReady, true), (bad("gh: Bad credentials (HTTP 401)\n", r#"{"message":"Bad credentials","status":"401"}"#), .NotReady, true)
         (bad("gh: API rate limit exceeded for user ID 1."), wait, true), (bad("gh: You have exceeded a secondary rate limit. (HTTP 403)"), wait, true), (bad("HTTP 429: Too Many Requests"), wait, true)
         (ok(r#"{"data":null,"errors":[{"type":"RATE_LIMITED"}]}"#), wait, true)
         (bad("gh: Could not resolve to a PullRequest with the number of 9."), .NotFound, false), (bad("gh: Not Found (HTTP 404)\n"), .NotFound, false)
         (bad("HTTP 502"), .Refused, false), (ok("<html>"), .Unreadable, false), (ok("{}"), .Unreadable, false)
     ] {
-        let d = Desk.new([ran])
+        let d = Desk.new([ran.clone()])
         defer Desk.close(move d)
         provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
             assert failure(try outside.GitHub.look(links(1, 45))).fault == fault
             assert (try check(d.held)).is_err() == waits && d.runs().len() == (if waits { 1 } else { 3 })
             if waits {
                 assert failure(try outside.GitHub.look([link(1)])).fault == fault && failure(try outside.GitHub.find("/app", ["a"])).fault == fault && d.runs().len() == 1
-                std.sys.Clock.sleep(std.time.Duration.secs(600))
+                std.sys.Clock.sleep(std.time.seconds(600))
                 d.says([batch([1])])
                 assert outside.GitHub.look([link(1)])?.len() == 1
             }
@@ -208,7 +208,7 @@ test "all that polls waits while little of the hour's limit is left, and the use
         assert limited.fault == .Busy { until: base.Moment.parse("1970-01-01T00:30:00Z") } && d.runs().len() == 1
         d.says([ok("{\"data\":{\"search\":{\"nodes\":[${node(1)}]}}}")])
         assert outside.GitHub.search("x")?.len() == 1 && (try check(d.held)).is_err()
-        std.sys.Clock.sleep(std.time.Duration.secs(1860))
+        std.sys.Clock.sleep(std.time.seconds(1860))
         // A reset that has passed still waits a minute.
         d.says([batch([1], 0)])
         assert outside.GitHub.look([link(1)])?.len() == 1 && failure(try check(d.held)).fault == .Busy { until: .Some(base.Moment { ms: 32 * 60_000 }) }
@@ -220,7 +220,7 @@ test "all that polls waits while little of the hour's limit is left, and the use
 test "the pull requests of branches are found, whose names are variables only" {
     let found = "{\"data\":{\"rateLimit\":{\"remaining\":50,\"resetAt\":\"1970-01-01T01:00:00Z\"},\"repository\":{\"p0\":{\"nodes\":[${node(101, "\"state\":\"OPEN\"")},${node(100, "\"state\":\"CLOSED\"")}]},\"p1\":{\"nodes\":[${node(102, "\"state\":\"MERGED\"")}]}}}}"
     let origin = ok("git@github.com:demo/trailhead.git\n")
-    let d = Desk.new([origin, ok(found)])
+    let d = Desk.new([origin.clone(), ok(found)])
     defer Desk.close(move d)
     provide { std.sys.Clock.Test, Hub(d.wire), Gh(d.held) } {
         assert [(p.number, p.state) for p in outside.GitHub.find("/app", ["feat/one", "feat/two", "../ignored", "feat/one"])?] == [(101, data.PrState.Open), (100, .Closed), (102, .Merged)]
@@ -228,11 +228,11 @@ test "the pull requests of branches are found, whose names are variables only" {
         assert !d.query(1).contains("feat/") && d.query(1).starts_with("query($$owner:String!,$$name:String!,$$b0:String!,$$b1:String!){") && d.query(1).contains("p1:pullRequests(headRefName:$$b1,first:5")
         assert d.value(1, "b0") == "\"feat/one\"" && d.value(1, "b1") == "\"feat/two\"" && d.value(1, "b2") == "" && d.value(1, "owner") == "\"demo\""
         assert failure(try outside.GitHub.find("/app", ["feat/a"])).fault is .Busy && d.runs().len() == 2
-        std.sys.Clock.sleep(std.time.Duration.secs(3600))
+        std.sys.Clock.sleep(std.time.seconds(3600))
         assert outside.GitHub.find("/app", [])?.is_empty() && outside.GitHub.find("/app", ["-x"])?.is_empty() && d.runs().len() == 2
-        d.says([origin, ok(r#"{"data":{"repository":{"p0":{"nodes":[]}}}}"#)])
+        d.says([origin.clone(), ok(r#"{"data":{"repository":{"p0":{"nodes":[]}}}}"#)])
         assert outside.GitHub.find("/app", ["feat/$n" for n in 0..45])?.is_empty() && d.runs().len() == 6
-        d.says([origin, ok(NOWHERE)])
+        d.says([origin.clone(), ok(NOWHERE)])
         assert failure(try outside.GitHub.find("/app", ["a"])).fault is .NotFound
         d.says([ok("https://gitlab.com/o/r.git\n")])
         assert failure(try outside.GitHub.find("/app", ["a"])).why == "This repository isn't on GitHub."
@@ -325,7 +325,7 @@ test "labels and reviewers to choose from, also in a dry run" {
         assert [n.name.clone() for n in found] == ["ai", "Bug", "enhancement"] && found[1] == data.Named { id: "Bug", name: "Bug", color: .Some("#d73a4a"), more: "Broken" }
         assert d.runs()[0].args == ["label", "list", "--json", "name,color,description", "--limit", "500"] && d.runs()[0].folder == .Some("/app") && d.runs()[0].timeout_ms == 20_000
         for (ran, fault, quoted) in [(ok("oops"), outside.Fault.Unreadable, ""), (ok(r#"{"name":"x"}"#), .Unreadable, ""), (bad("no git remotes found"), .Refused, "no git remotes found"), (bad("  ", "", 2), .Refused, "gh ended with status 2.")] {
-            d.says([ran])
+            d.says([ran.clone()])
             let why = failure(try outside.GitHub.names(labels))
             assert why.fault == fault && why.quoted == quoted
         }

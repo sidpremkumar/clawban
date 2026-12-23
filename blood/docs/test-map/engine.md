@@ -113,12 +113,12 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/ports/this_mac/tests.rs` `tokens_for_t3_and_for_a_pane_are_still_good_after_a_restart` | later: step 6: `engine`: the tokens of Rex's panes; T3's is `t3`'s |
 | `clawban-engine/src/ports/this_mac/tests.rs` `deleting_a_board_ends_the_tokens_of_everybody_on_it` | later: step 6: `engine`: the tokens of Rex's panes |
 | `clawban-engine/src/ports/this_mac/tests.rs` `rex_writes_to_the_log_that_others_are_given` | later: step 6: `rex`: its audit log |
-| `clawban-engine/src/ports/this_mac/tests.rs` `whoever_reads_github_waits_for_the_same_rate_limit` | later: step 6: `github`: one rate limit for all who ask |
+| `clawban-engine/src/ports/this_mac/tests.rs` `whoever_reads_github_waits_for_the_same_rate_limit` | `github/reading_tests.blood` "each way gh fails means one thing, and polling waits after those that asking again won't help" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `the_hook_writes_into_the_data_folder_where_the_telemetry_reads` | later: step 6: `rex`: the hook and the telemetry agree on the folder |
 | `clawban-engine/src/ports/this_mac/tests.rs` `rex_goes_by_the_engines_settings_as_they_are_now` | later: step 6: `engine`: which of `t3` and `rex` is asked |
 | `clawban-engine/src/ports/this_mac/tests.rs` `linear_is_asked_with_the_sign_in_before_the_key_and_with_a_new_secret_at_once` | later: step 6: `linear`: which secret it asks with |
 | `clawban-engine/src/ports/this_mac/tests.rs` `linear_can_be_read_once_there_is_a_key_live_or_not` | later: step 6: `linear`: reading needs a key and no leave |
-| `clawban-engine/src/ports/this_mac/tests.rs` `labels_of_a_folder_that_is_gone_are_an_error` | later: step 6: `github`: names of labels |
+| `clawban-engine/src/ports/this_mac/tests.rs` `labels_of_a_folder_that_is_gone_are_an_error` | `work/programs_tests.blood` "a tool is found in its own folders, and one that is nowhere isn't installed" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `a_picture_is_only_asked_for_by_a_live_app_and_never_on_this_machine_or_its_network` | later: step 6: `engine`: the gate; which addresses are refused is `web`'s |
 | `clawban-engine/src/ports/this_mac/tests.rs` `what_was_said_in_a_thread_comes_without_the_users_secrets` | later: step 6: `t3`: a chat without the user's keys, through `keys` |
 | `clawban-engine/src/ports/this_mac/tests.rs` `what_is_on_a_panes_screen_comes_without_the_users_secrets` | later: step 6: `rex`: a pane without the user's keys, through `keys` |

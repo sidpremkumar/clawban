@@ -122,8 +122,8 @@ priv fn hold_for_limit(held: Shared<std.sync.Mutex<Held>>) -> outside.Failed nee
 
 /// GitHub's limit for an hour, and the one for too much at once.
 fn says_used_up(said: str) -> bool {
-    let said = std.text.ascii_lower_str(said)
-    said.contains("rate limit") || said.contains("rate_limited") || said.contains("http 429")
+    let small = std.text.ascii_lower_str(said)
+    small.contains("rate limit") || small.contains("rate_limited") || small.contains("http 429")
 }
 
 priv fn used_up(until: base.Moment) -> outside.Failed { outside.Failed { fault: .Busy { until: .Some(until) }, why: "GitHub's rate limit is used up." } }

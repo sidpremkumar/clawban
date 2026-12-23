@@ -79,7 +79,7 @@
 | `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | later: step 6: `t3` and `rex` |
 | `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | later: step 6: `t3` and `rex` |
 | `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests/action.rs` `every_spelling_becomes_a_quoted_reference` | later: step 6: `github`, which reads pull requests |
@@ -112,9 +112,9 @@
 | `clawban-domain/src/pr/tests/card_list.rs` `closed_pr_card_line_fallback` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests/card_list.rs` `filtering_and_sorting_five_hundred_prs` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests/card_list.rs` `the_review_line_is_about_the_most_urgent_pr` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/ids.rs` `key_from_link_and_shorthand` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/ids.rs` `a_pull_request_link_names_its_repo` | later: step 6: `github`, which reads pull requests |
-| `clawban-domain/src/pr/tests/ids.rs` `remote_parsing_rejects_crafted_urls` | later: step 6: `github`, which reads pull requests |
+| `clawban-domain/src/pr/tests/ids.rs` `key_from_link_and_shorthand` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
+| `clawban-domain/src/pr/tests/ids.rs` `a_pull_request_link_names_its_repo` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
+| `clawban-domain/src/pr/tests/ids.rs` `remote_parsing_rejects_crafted_urls` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests/labels.rs` `card_repos_are_one_per_folder_most_recent_first` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests/labels.rs` `a_rex_card_uses_its_rex_repo` | later: step 6: `github`, which reads pull requests |
 | `clawban-domain/src/pr/tests/labels.rs` `card_repos_put_the_boards_last_task_project_first` | later: step 6: `github`, which reads pull requests |

@@ -25,8 +25,8 @@ fn Repo.parse(text: str) -> Option<Repo> {
 /// Reads the address of a git remote: `https://github.com/o/r.git`, `ssh://git@github.com/o/r.git` or `git@github.com:o/r.git`.
 /// `.None` for any other host.
 fn Repo.of_remote(address: str) -> Option<Repo> {
-    let address = address.trim()
-    let path: str = if address.starts_with("git@github.com:") { address["git@github.com:".len()..].clone() } else { std.text.join(path_on(address, ["github.com"])?, "/") }
+    let bare = address.trim()
+    let path: str = if bare.starts_with("git@github.com:") { bare["git@github.com:".len()..].clone() } else { std.text.join(path_on(bare, ["github.com"])?, "/") }
     Repo.parse(path.strip_suffix(".git") ?? path)
 }
 
@@ -34,14 +34,13 @@ fn Repo.text(r: Repo) -> str { "${r.owner}/${r.name}" }
 
 /// Reads the address of a pull request, whatever follows its number, or `owner/name#12`.
 fn PullId.parse(text: str) -> Option<PullId> {
-    let text = text.trim()
     let (repo, digits): (Option<Repo>, str) = (.None, "")
-    if path_on(text, ["github.com", "www.github.com"]) is .Some(parts) {
+    if path_on(text.trim(), ["github.com", "www.github.com"]) is .Some(parts) {
         if parts.len() < 4 || parts[2] != "pull" { return .None }
         repo = Repo.of(parts[0], parts[1])
         digits = parts[3].clone()
     } else {
-        let parts = text.split("#")
+        let parts = text.trim().split("#")
         if parts.len() != 2 { return .None }
         repo = Repo.parse(parts[0])
         digits = parts[1].clone()

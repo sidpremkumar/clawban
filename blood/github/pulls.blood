@@ -92,8 +92,8 @@ fn read_search(held: Shared<std.sync.Mutex<Held>>, query: str) -> Vec<data.Pull>
     if words.all({ word => PullId.parse(word).is_some() }) { return read_named(held, words, "S", false)? }
     if title_in(query) is .Some(slug) { return read_titled(held, slug)? }
     // Without that it would find issues as well.
-    let query = if query.contains("is:pr") || query.contains("type:pr") { query.trim().clone() } else { "is:pr ${query.trim()}" }
-    let found = search(held, query, PAGES)?
+    let asked = if query.contains("is:pr") || query.contains("type:pr") { query.trim().clone() } else { "is:pr ${query.trim()}" }
+    let found = search(held, asked, PAGES)?
     (move found).result()?
 }
 
@@ -135,7 +135,7 @@ fn title_in(link: str) -> Option<str> {
 fn is_titled(slug: str, title: str) -> bool {
     let made = ""
     for b in std.bytes.of_str(std.text.lower(title)) {
-        if std.text.is_ascii_alnum(b) { made.push_byte(b) } else if !made.is_empty() && !made.ends_with("-") { made.push("-") }
+        if b < 128 && std.text.is_ascii_alnum(b) { made.push_byte(b) } else if !made.is_empty() && !made.ends_with("-") { made.push("-") }
     }
     let made = made.strip_suffix("-") ?? made
     made == slug || (std.num.min(made.len(), slug.len()) >= 24 && (made.starts_with(slug) || slug.starts_with(made)))
