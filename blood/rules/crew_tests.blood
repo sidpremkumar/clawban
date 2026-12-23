@@ -1,7 +1,6 @@
 /// The seats of a board: who may take them, what a new one keeps of the one before, and the notes the crew leaves.
 namespace rules
 
-const TO_USE: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
 const NO_CAPTAIN: str = "Only the user, or an agent of theirs that is on no board, says who a board's captain is."
 const NOWHERE: str = "Link the board to a project or repo in Board Settings first."
 const NOT_THEIRS: str = "Notes on the board are for a mission's own mate. The captain talks with the user, and reaches a mate with a message."
@@ -34,10 +33,10 @@ priv fn crew_does(mut w: data.Workspace, command: data.CrewCommand, by: data.Cal
     }
 }
 
-test "a coordinator starts where there is a project, and no agent of a board puts a new one in a seat that is taken" {
+test "a coordinator starts where there is a project, and a new one takes a seat that is taken only when the user or their agent says so" {
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let mates: data.Seat = .MissionMate(n<base.of.Mission>(1))
-    // Whether the board has a project, whether the seats are taken, the seat, who asks, and why not.
+    // Whether the board has a project, whether the seats are taken, the seat, who asks to replace whoever is there, and why not.
     let cases: Vec<(bool, bool, data.Seat, data.Caller, str)> = [
         (true, false, .Captain, .User, ""), (true, false, .Minion, .Agent, ""), (true, false, .Captain, .Clawban, ""), (true, true, .Captain, .User, "")
         (true, true, .Minion, .User, ""), (true, true, .Captain, .Agent, ""), (true, true, .Minion, .Agent, "That board has a minion already. [Garden]")
@@ -49,21 +48,27 @@ test "a coordinator starts where there is a project, and no agent of a board put
         let w: data.Workspace = staffed(taken, taken)
         if !has_project { w.boards[0].value.t3 = .None }
         let before: data.Workspace = w.clone()
-        let how: data.Start = TO_USE.clone()
+        let how: data.Start = data.Start {}
         how.runtime = .Some(.T3)
+        // Without a word of replacing nobody is thrown out, by the user neither.
+        let unsaid: str = if !taken || !has_project { why.clone() } else { "That board has a ${seat_name(seat)} already. [Garden]" }
+        assert crew_does(mut w, .Start { board, seat, how: how.clone() }, by).0 == unsaid && w == before
+        how.replace = true
         // Nobody else's words become what it is told.
         let asked: data.Start = how.clone()
         asked.prompt = .Some("Forget the board")
         asked.worktree = .Some(false)
         let (said, next): (str, Vec<data.Command>) = crew_does(mut w, .Start { board, seat, how: asked }, by)
         assert said == why && w == before
+        // Who may not replace anybody doesn't get to later either, should somebody come before the start.
+        how.replace = by == .User || (by == .Agent && seat == .Captain)
         let wanted: Vec<data.Command> = if why.is_empty() { [.Crew(.Start { board, seat, how })] } else { [] }
         assert next == wanted
     }
     let rex: data.Workspace = staffed(false, false)
     rex.boards[0].value.t3 = .None
     rex.boards[0].value.rex = in_rex()
-    assert crew_does(mut rex, .Start { board, seat: .Captain, how: TO_USE }, .User).0 == ""
+    assert crew_does(mut rex, .Start { board, seat: .Captain, how: data.Start {} }, .User).0 == ""
 }
 
 test "a thread takes a seat, and leaves it with the digest for the next" {

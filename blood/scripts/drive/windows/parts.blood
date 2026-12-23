@@ -1,12 +1,12 @@
-/// `mac parts`: the scene viewer of the kit in a window of its own.
-namespace mac
+/// `windows parts [light|dark]`: the scene viewer of the kit in a window of its own.
+namespace windows
 
 priv struct Parts { s: kit.Scenes }
 
 impl shell.App<Win, kit.SceneIn> for Parts {
     fn theme(a: Self) -> view kit.Theme { a.s.t }
 
-    fn windows(_a: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win: Win.Main, title: "Clawban parts", w: 1090.0, h: 760.0, min_w: 640.0, min_h: 400.0 }] }
+    fn windows(_a: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win: Win.First, title: "Clawban parts", w: 1090.0, h: 760.0, min_w: 640.0, min_h: 400.0 }] }
 
     fn menus(_a: Self) -> shell.Menu<kit.SceneIn> { shell.Menu.new<kit.SceneIn>() }
 
@@ -33,7 +33,7 @@ impl shell.App<Win, kit.SceneIn> for Parts {
     fn typed(_a: Self, _win: Win, _slot: u32, move _heard: kit.composer.Heard) -> Option<kit.SceneIn> { .None }
 }
 
-@c_fn("clawban_live_parts")
+@c_fn("windows_live_parts")
 fn live_parts(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.WindowHost, shell.Native } {
     shell.live_frame<Parts, Win, kit.SceneIn>(host, ev, place)
 }

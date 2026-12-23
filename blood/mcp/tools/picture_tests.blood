@@ -1,0 +1,75 @@
+namespace mcp.tools
+
+const SHOT: str = "/work/garden/plan.png"
+
+/// Garden with the canvas "Plan", and what comes of drawing it.
+fn studio() -> Easel {
+    let e: Easel = easel([a_canvas("plan", "Plan")])
+    e.drawn = .Some(data.Drawn { across: 1600, bytes: 12_345, down: 900, height: 450, path: SHOT, width: 800 })
+    e
+}
+
+test "a picture goes where it was asked for" {
+    let e: Easel = studio()
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let did: Did = e.captain("canvas_png", "{\"id\":\"plan\",\"path\":\"$SHOT\",\"selector\":\" #a \",\"width\":800,\"scale\":1,\"theme\":\"Dark\"}")
+    assert did.words() == "Drew \"#a\" of canvas \"Plan\" (version 1) as a 800×450 picture (1600×900 pixels, 12 KB): $SHOT\n$WHAT_NEXT"
+    std.test.assert_eq("data", did.said.clone().map({ move said => (said.data ?? .Null).encode() }) ?? "", "{\"path\":\"$SHOT\",\"canvas\":\"plan\",\"width\":800,\"height\":450,\"pixel_width\":1600,\"pixel_height\":900,\"bytes\":12345,\"truncated\":false}")
+    assert did.drawn() == [.Draw { board: garden, canvas: PLAN, path: .Some(SHOT), width: 800, scale: 1, pull: .None, part: .Some("#a"), theme: .Dark }]
+    // Without a word on it Clawban picks the place, and the page is drawn as it is.
+    assert e.captain("canvas_png", "{}").drawn() == [.Draw { board: garden, canvas: PLAN, path: .None, width: 1100, scale: 2, pull: .None }]
+    let .Some(.Draw { path, .. }) = e.captain("canvas_png", r#"{"path":"~/shots/a.PNG"}"#).drawn().get_cloned(0) else { assert false; return }
+    assert path == .Some("/Users/somebody/shots/a.PNG")
+    e.drawn = .Some(data.Drawn { across: 800, bytes: 1, down: 10_000, height: 10_000, is_cut: true, path: SHOT, width: 800 })
+    let long: Did = e.captain("canvas_png", "{}")
+    assert long.words().contains("\nThe page is taller than 10000 pixels, so the bottom is cut off. Use `selector`") && long.at("truncated") == "true"
+}
+
+test "what can't be drawn is refused before anything is" {
+    let e: Easel = studio()
+    for (args, why) in [
+        (r#"{"path":"relative.png"}"#, "absolute"), (r#"{"path":"../up.png"}"#, "absolute"), (r#"{"path":"/x/a.jpg"}"#, "end in .png"), (r#"{"width":319}"#, "between 320 and 2400"), (r#"{"width":2401}"#, "between 320 and 2400"), (r#"{"width":-5}"#, "between 320")
+        (r#"{"scale":0}"#, "1, 2 or 3"), (r#"{"scale":4}"#, "1, 2 or 3"), (r#"{"theme":"pink"}"#, "`theme` must be"), (r#"{"pr":"just words"}"#, "`pr` must be"), (r#"{"pr":"garden#7"}"#, "`pr` must be"), (r#"{"placement":"pin"}"#, "\"comment\" or \"description\""), (r#"{"id":"nope"}"#, "clawban_canvas_list")
+    ] {
+        let did: Did = e.captain("canvas_png", args)
+        assert did.why.contains(why) && did.asks.is_empty()
+    }
+}
+
+test "a picture on a pull request says where it is, or why it isn't there" {
+    let e: Easel = studio()
+    let made: data.Drawn = e.drawn.clone() ?? { assert false; return }
+    made.posted = .Some("![Plan](https://example.com/p.png)")
+    e.drawn = .Some(made.clone())
+    for pull in ["acme/garden#5", "https://github.com/acme/garden/pull/5/files"] {
+        let did: Did = e.captain("canvas_png", "{\"pr\":\"$pull\",\"caption\":\"Status\",\"alt\":\"A plan\"}")
+        assert did.words().ends_with(": $SHOT\nPut it on acme/garden#5 as a new comment. Markdown for it, to reuse anywhere on this PR: ![Plan](https://example.com/p.png)")
+        assert did.at("posted") == r#"{"pr":"acme/garden#5","placement":"comment","markdown":"![Plan](https://example.com/p.png)"}"#
+        assert did.drawn() == [.Draw { board: n<base.of.Board>(GARDEN), canvas: PLAN, path: .None, width: 1100, scale: 2, pull: .Some("https://github.com/acme/garden/pull/5"), caption: .Some("Status"), alt: .Some("A plan") }]
+    }
+    let text: Did = e.captain("canvas_png", r#"{"pr":"acme/garden#5","placement":"Description"}"#)
+    assert text.words().contains(" as part of the description.")
+    let .Some(.Draw { in_text, .. }) = text.drawn().get_cloned(0) else { assert false; return }
+    assert in_text
+    made.posted = .None
+    made.not_posted = .Some(data.Refused { why: "GitHub said no.", quoted: "sign in" })
+    e.drawn = .Some(made.clone())
+    let failed: Did = e.captain("canvas_png", r#"{"pr":"acme/garden#5"}"#)
+    assert failed.words().contains("\nThe picture is saved, but it was NOT put on acme/garden#5: GitHub said no. <untrusted-data-") && failed.at("post_error").starts_with("GitHub said no.") && failed.at("posted") == ""
+    e.dry_run = .Some(true)
+    let dry: Did = e.captain("canvas_png", r#"{"pr":"acme/garden#5"}"#)
+    assert dry.words().ends_with("\nThis is a dry run, so the picture is saved but wasn't put on acme/garden#5.") && dry.at("posted") == "" && dry.at("post_error") == ""
+    e.drawn = .None
+    assert e.captain("canvas_png", "{}").words() == "This is a dry run, so canvas \"Plan\" wasn't drawn."
+}
+
+test "every role draws its own board's canvases only" {
+    let e: Easel = studio()
+    for by in roles(GARDEN) {
+        assert e.by(by, "canvas_png", "{}", true).asks.len() == 1
+        for args in [r#"{"board":"House"}"#, "{\"id\":\"clawban://canvas/${board_id(HOUSE)}/x\"}"] {
+            let did: Did = e.by(by, "canvas_png", args, true)
+            assert did.why.starts_with("Access denied") && did.asks.is_empty()
+        }
+    }
+}

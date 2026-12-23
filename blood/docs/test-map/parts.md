@@ -2,15 +2,15 @@
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-kit/src/ui/tests.rs` `buttons_are_reached_with_tab_and_pressed_with_space_or_return` | `kit/parts/parts_tests.blood` "Return and Space press a button once, and a disabled or busy one not at all", `kit/parts/parts_tests.blood` "Tab reaches every control of every part, and each has a role, a name and a state"; played in `scripts/drive/cases/mac/parts.txt` |
+| `clawban-kit/src/ui/tests.rs` `buttons_are_reached_with_tab_and_pressed_with_space_or_return` | `kit/parts/parts_tests.blood` "Return and Space press a button once, and a disabled or busy one not at all", `kit/parts/parts_tests.blood` "Tab reaches every control of every part, and each has a role, a name and a state"; played in `scripts/drive/cases/windows/parts.txt` |
 | `clawban-kit/src/ui/tests.rs` `a_disabled_button_does_nothing_when_clicked` | `kit/parts/parts_tests.blood` "Return and Space press a button once, and a disabled or busy one not at all" |
 | `clawban-kit/src/ui/tests.rs` `a_screen_reader_hears_every_buttons_name` | `kit/parts/parts_tests.blood` "what a screen reader hears of each part: its name, its role, and its value and state where it has them" |
 | `clawban-kit/src/ui/tests.rs` `zoom_makes_text_larger_and_leaves_the_window_its_size` | `kit/parts/parts_tests.blood` "larger text makes controls taller and leaves the window its size" |
-| `clawban-kit/src/ui/tests.rs` `arrows_move_a_segmented_control` | `kit/parts/parts_tests.blood` "the arrow keys move a segmented choice, and stop at its ends"; played in `scripts/drive/cases/mac/parts.txt` |
+| `clawban-kit/src/ui/tests.rs` `arrows_move_a_segmented_control` | `kit/parts/parts_tests.blood` "the arrow keys move a segmented choice, and stop at its ends"; played in `scripts/drive/cases/windows/parts.txt` |
 | `clawban-kit/src/ui/tests.rs` `a_field_is_typed_into_and_submitted` | `kit/parts/parts_tests.blood` "a field is typed into and sent with Return" |
 | `clawban-kit/src/ui/tests.rs` `an_inline_name_saves_on_return_and_when_focus_leaves` | `kit/parts/parts_tests.blood` "a name edited in place" |
 | `clawban-kit/src/ui/tests.rs` `escape_or_no_change_leaves_a_name_alone` | `kit/parts/parts_tests.blood` "a name edited in place" |
-| `clawban-kit/src/ui/tests.rs` `the_color_popover_opens_and_escape_closes_it` | `kit/parts/parts_tests.blood` "the colour popover by keyboard", `kit/parts/parts_tests.blood` "what a screen reader hears of each part: its name, its role, and its value and state where it has them"; played in `scripts/drive/cases/mac/parts.txt` |
+| `clawban-kit/src/ui/tests.rs` `the_color_popover_opens_and_escape_closes_it` | `kit/parts/parts_tests.blood` "the colour popover by keyboard", `kit/parts/parts_tests.blood` "what a screen reader hears of each part: its name, its role, and its value and state where it has them"; played in `scripts/drive/cases/windows/parts.txt` |
 | `clawban-kit/src/ui/tests.rs` `only_a_whole_hex_value_is_a_color` | `kit/parts/parts_tests.blood` "only a whole hex value is a colour, and colours survive the way there and back" |
 | `clawban-kit/src/ui/tests.rs` `a_toasts_buttons_work_and_a_second_press_is_ignored` | `kit/parts/parts_tests.blood` "a toast's buttons work, a second press is ignored, and Escape on it dismisses it" |
 | `clawban-kit/src/ui/tests.rs` `a_dry_run_says_what_would_have_happened_in_both_forms` | `kit/parts/toast_tests.blood` "a dry run says what would have happened, once". Its other form, a badge, is used by no screen and isn't ported |
@@ -27,7 +27,7 @@
 | `clawban-kit/src/ui/icons.rs` `every_board_symbol_is_drawn_and_names_are_unique` | not covered: Rust draws its own copies of SF Symbols from a table. Blood draws the system's by the name a board saves, so there is no table |
 | `clawban-kit/src/ui/icons.rs` `a_missing_form_falls_back_to_the_other_one` | not covered: the same; the system has every form |
 
-Most of `kit/parts/parts_tests.blood` works the scene viewer, `mac parts`, as a person with a keyboard would.
+Most of `kit/parts/parts_tests.blood` works the scene viewer, `windows parts`, as a person with a keyboard would.
 
 New here, without a Rust test:
 
@@ -36,7 +36,7 @@ New here, without a Rust test:
 - Secrets, menus, a card moved without a mouse, where popovers and the focus go, tooltips, Increase Contrast.
 - `kit/parts/toast_tests.blood` "a new toast stays though every other one has an action running" and "a new message under the
   same key starts afresh, and the old one's action can't end it": here Rust loses the new toast, or keeps the old action's
-  spinner on it. "each toast is handed over once to be said, and only an error interrupts" and `mac/parts_tests.blood` stand
+  spinner on it. "each toast is handed over once to be said, and only an error interrupts" and `scripts/drive/windows/parts_tests.blood` stand
   for Rust's live regions.
 - `kit/parts/parts_tests.blood`: a cancelled drag in the colour picker, a secret's caret with letters of several bytes, and
   the focus after a drag of the bar.

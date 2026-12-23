@@ -550,6 +550,10 @@ test "a card's menu and a column's do what they say, and only what they can" {
     r.a.b.cols[0].cards[1].pulls = [Pull { number: 3 }]
     let lines = r.a.b.card_menu<In>(Slot { col: 0, ix: 1 }, { what => what.clone() }).lines()
     for words in ["Answer", "Open Chat", "Open in T3", "Open Pull Request"] { assert lines.contains(words) }
+    // One that is only starting has no chat and no thread yet.
+    r.a.b.cols[0].cards[1].agent = .Starting
+    let lines = r.a.b.card_menu<In>(Slot { col: 0, ix: 1 }, { what => what.clone() }).lines()
+    assert lines.contains("Open Pull Request") && !lines.contains("Open Chat") && !lines.contains("Open in T3") && !lines.contains("Start Agent")
     r.tell(.Picked { id: "a0", what: .MoveTo { column: "b" } })
     assert r.ids(1) == "b0 b1 a0 " && r.outs() == [Out.Moved { card: "a0", column: "b", at: 2 }]
     r.tell(.Landed { attempt: 1 })
@@ -924,6 +928,16 @@ test "a menu's entry is about the card or column it was opened on, wherever that
 }
 
 // What a card has on it.
+
+test "a card whose agent is only starting shows its pull requests, and neither its chat nor its app" {
+    let r = rig([Column { id: "a", title: "A", color: kit.white(0.5), cards: [
+        Card { id: "bare", title: "Bare", agent: .Starting }, Card { id: "again", title: "Again", agent: .Starting, pulls: [Pull { number: 31 }] }
+    ] }])
+    for (ix, part, name, there) in [(0u64, "body", "chat", false), (0, "body", "app", false), (1, "band", "pulls", true), (1, "band", "chat", false), (1, "band", "app", false)] {
+        let button = r.a.b.card_id(Slot { col: 0, ix }).child("face").child(part).child("actions").child(name).child("press")
+        assert (r.rect(button).w > 0.0) == there
+    }
+}
 
 test "a card's buttons are pressed by pointer and by keyboard" {
     let some: Vec<Column> = [Column { id: "a", title: "A", color: kit.white(0.5), cards: [
