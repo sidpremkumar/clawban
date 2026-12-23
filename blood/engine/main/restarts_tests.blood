@@ -7,7 +7,7 @@ priv fn nothing_noted() -> Shared<std.sync.Mutex<Map<str, data.Restarted>>> { Sh
 test "a restart is known after the engine began again, and no other key in the file is lost" {
     provide { files.Fake } {
         let folder = files.Folder.open("/data")?
-        for text in ["", r#"{"version":1,"later":7,"threads":{"mate-1":{"build":"0.1.0","why":"tools"},"t-2":{"build":"0.1.0"}}}"#] {
+        for text in ["", r#"{"version":1,"later":7,"threads":{"mate-1":{"build":"0.1.0","why":"tools"},"t-2":{"build":"0.1.0","last":"2026-12-15T12:00:00Z","recovered":["2026-12-15T12:00:00Z"]}}}"#] {
             if !text.is_empty() { folder.save(FILE, text)? }
             let noted = nothing_noted()
             defer Shared.release_mutex<Map<str, data.Restarted>>(move noted)
@@ -20,10 +20,12 @@ test "a restart is known after the engine began again, and no other key in the f
             defer Shared.release_mutex<Map<str, data.Restarted>>(move again)
             provide { KeptRestarts(folder, again) } {
                 assert outside.Restarts.of(session("mate-1"))? == restarted("0.2.0")
-                assert outside.Restarts.of(session("t-2"))?.build == (if text.is_empty() { .None } else { .Some("0.1.0") })
+                let old: data.Restarted = data.Restarted { recovered: [base.Moment { ms: 1_797_336_000_000 }], ..restarted("0.1.0") }
+                assert outside.Restarts.of(session("t-2"))? == (if text.is_empty() { data.Restarted {} } else { old })
             }
             let saved = std.sys.Fs.read_text("/data/$FILE")?
-            assert saved.contains("\"version\": 1") && saved.contains("\"later\": 7") != text.is_empty() && saved.contains("\"why\": \"tools\"") != text.is_empty()
+            // What isn't known is left out, never written as `null`.
+            assert !saved.contains("null") && saved.contains("\"version\": 1") && saved.contains("\"later\": 7") != text.is_empty() && saved.contains("\"why\": \"tools\"") != text.is_empty()
         }
     }
 }

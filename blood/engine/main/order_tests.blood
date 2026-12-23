@@ -1,0 +1,114 @@
+namespace engine.main
+
+/// A clock that only sleeping moves, or waiting with `Skips`. At `at` whoever had the folder lets go of it.
+@derive(Copy) struct Night { now: u64 = 0, at: u64 = 0 }
+
+layer Naps(night: Shared<std.sync.Mutex<Night>>, other: Shared<std.sync.Mutex<Option<store.Held>>>): std.sys.Clock needs { std.sys.Fs } {
+    fn now() -> u64 { Shared.with_mutex(night) { mut n => n.now } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 4_000_000_000_000_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) {
+        let leaves: bool = Shared.with_mutex(night) { mut n => n.now += d.ns.to_u64(); n.at > 0 && n.now >= n.at }
+        if leaves { let_it_go(other) }
+    }
+}
+priv fn let_it_go(other: Shared<std.sync.Mutex<Option<store.Held>>>) needs { std.sys.Fs } {
+    if move (Shared.with_mutex(other) { mut o => o.take() }) is .Some(held) { held.release() }
+}
+
+test "a folder that another engine is leaving is waited for five seconds, and then refused without its path" {
+    provide { std.sys.Host } {
+        for (at, gets_it) in [(3_000 * MS, true), (0, false)] {
+            let dir = std.r#test.TempDir.with_prefix("order")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("data")?
+            let place: store.Place = store.Place.new(home) catch { why => { std.test.fail_msg(why.text()); return } }
+            let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { at })
+            defer Shared.release_mutex<Night>(move night)
+            let first: store.Held = store.Held.take(place, .Engine) catch { why => { std.test.fail_msg(why.refusal(place).why); return } }
+            let other: Shared<std.sync.Mutex<Option<store.Held>>> = Shared.new_mutex<Option<store.Held>>(.Some(move first))
+            defer Shared.release_mutex_with<Option<store.Held>>(move other) { move o => if move o is .Some(held) { held.release() } }
+            provide { Naps(night, other) } {
+                match move (try taken(place, LEAVING_MS)) {
+                    .Ok(held) => { held.release(); assert gets_it }
+                    .Err(why) => { assert !gets_it && why.why == "Another Clawban is using this data folder." && !said(why).contains("order") }
+                }
+            }
+            assert Shared.with_mutex(night) { mut n => n.now } == if gets_it { at } else { LEAVING_MS * MS }
+        }
+    }
+}
+
+layer Told(home: str, user: str): std.sys.Env needs { std.sys.Env } {
+    fn var(name: str) -> Option<str> { if name == "CLAWBAN_HOME" { .Some(home.clone()) } else if name == "HOME" { .Some(user.clone()) } else { .None } }
+    ..
+}
+
+test "a development build gets no home that is the user's own, however it is written" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("home")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (top, real): (str, str) = (dir.path(), "${dir.path()}/Someone")
+        for name in ["Someone", "Other"] { std.sys.Fs.make_dir_all("$top/$name")? }
+        std.sys.Fs.symlink(real, "$top/link")?
+        std.sys.Fs.symlink("$top/link", "$top/again")?
+        for home in [real.clone(), "$real/", "$top//./Other/../Someone", "$top/SOMEONE", "$top/link", "$top/again"] { assert !is_made_for_it(home, real) }
+        assert is_made_for_it("$top/Other", real) && is_made_for_it("$top/none", real)
+        // macOS names none, or one that isn't there.
+        for unknown in ["", "$top/gone"] { assert !is_made_for_it("$top/Other", unknown) && !is_made_for_it("$top/none", unknown) }
+    }
+}
+
+/// Nobody comes, so the time is up at once.
+layer Skips(night: Shared<std.sync.Mutex<Night>>): std.sys.Poll needs { std.sys.Poll } {
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout: Option<u64>) -> u64 fails { std.sys.IoError } {
+        Shared.with_mutex(night) { mut n => n.now += timeout ?? 0 }
+        std.sys.Poll.wait(mut p, mut out, .Some(0))?
+    }
+    ..
+}
+layer Nobody: engine.Who {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<engine.Peer> { .None }
+    fn is_still(fd: std.os.BorrowedFd, peer: engine.Peer) -> bool { false }
+}
+layer Nothing: engine.Outside, engine.Zone {
+    fn after(errands: Vec<engine.Errand>) {}
+    fn send(messages: Vec<engine.Message>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn minutes() -> i64 { 0 }
+}
+
+test "an engine whose app is gone ends half a minute later by itself, with its boards on the disk" {
+    provide { std.sys.Host, engine.Limits, engine.Codes, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "order")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("data")?
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night {})
+        defer Shared.release_mutex<Night>(move night)
+        let nobody: Shared<std.sync.Mutex<Option<store.Held>>> = Shared.new_mutex<Option<store.Held>>(.None)
+        defer Shared.release_mutex_with<Option<store.Held>>(move nobody) { move o => if move o is .Some(held) { held.release() } }
+        provide { Naps(night, nobody), Told(home, ""), engine.OnThisMac, Nothing } {
+            match move (try begun("7")) { .Ok(b) => { b.release(); assert false }, .Err(why) => { assert why.why.contains("the user's home folder") && !std.sys.Fs.exists(home)? } }
+        }
+        provide { Naps(night, nobody), Told(home, "/made/up"), Skips(night), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
+            std.sys.Fs.make_dir_all("$home/renders")?
+            std.sys.write_text("$home/renders/canvas-old.png", "x")?
+            let b: Begun = begun("7") catch { why => { std.test.fail_msg(why.why); return } }
+            let begins: u64 = Shared.with_mutex(night) { mut n => n.now }
+            let is_good: bool = provide { engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
+            let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / MS
+            b.release()
+            assert is_good && took == data.ALONE_MS.to_u64() && std.sys.Fs.exists("$home/workspace.json")? && !std.sys.Fs.exists("$home/renders/canvas-old.png")?
+        }
+    }
+}
+
+test "Grafana's address is noted before anybody is served, and without room for it the engine serves all the same" {
+    for is_dry_run in [false, true] {
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        // Without what this gives, `run` serves nobody.
+        let first: Opened = provide { outside.FakeSystem(system) } { if is_dry_run { provide { outside.DryRun } { open_up("https://grafana.example") } } else { open_up("https://grafana.example") } }
+        assert first.is_done && outside.asked(system) == (if is_dry_run { [] } else { ["keep ${data.GRAFANA_ADDRESS}"] })
+    }
+}
