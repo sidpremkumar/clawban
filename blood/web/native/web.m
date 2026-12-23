@@ -176,7 +176,8 @@ static uint32_t reason(NSError *error) {
     BOOL tooMany = ++followed > redirects;
     pthread_mutex_unlock(&lock);
     NSURL *to = request.URL;
-    BOOL allowed = [to.scheme.lowercaseString isEqualToString:@"https"] && to.host.length && !to.user && !to.password;
+    BOOL allowed = [response.URL.scheme.lowercaseString isEqualToString:@"https"] &&
+                   [to.scheme.lowercaseString isEqualToString:@"https"] && to.host.length && !to.user && !to.password;
 #ifdef WEB_TEST_BUILD
     allowed = allowed && testReaches(to.host);
 #endif

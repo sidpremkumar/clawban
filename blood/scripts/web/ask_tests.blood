@@ -64,7 +64,7 @@ priv fn cases(ports: Ports) -> Vec<Case> {
     let nul = get("$good/json")
     nul.headers.push(outside.Header { name: "X-Other\0a\0X-Smuggled", value: outside.Secret.new("b") })
     let guarded = get("$good/json")
-    guarded.guarded = true
+    guarded.guarded = .Some("application/json")
     let card = "200 {\"title\": \"A made-up card\", \"count\": 3}"
     let methods = "Only GET and POST can be sent, and a GET has no body."
     [
@@ -168,6 +168,7 @@ test "redirects are answers, or are followed over https without anything the cal
                     assert "$to $said" == "$to The server redirects to somewhere that isn't allowed."
                 }
             }
+            assert redirected(plain, 302, "from", "$good/json?key=bad", 3) == "The server redirects to somewhere that isn't allowed."
             assert arrived(ports, "bad") == ""
             let loop_of_them = get("$good/loop?key=loop")
             loop_of_them.redirects = 2

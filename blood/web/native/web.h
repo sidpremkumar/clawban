@@ -40,7 +40,8 @@ enum {
 };
 
 /// Starts a GET, or a POST of `body`. `typed` says that the user typed the address, which may then be plain http anywhere.
-/// `timeout_ms` is for everything, up to the last byte. With `redirects` at 0 a redirect is an answer like any other.
+/// `timeout_ms` is for everything, up to the last byte. With `redirects` at 0 a redirect is an answer like any other,
+/// else they are followed from https to https.
 /// 0 when there are no more file descriptors.
 uint64_t WEB(ask)(const uint8_t *url, size_t url_len, const uint8_t *headers, size_t headers_len, const uint8_t *body,
                   size_t body_len, uint32_t post, uint32_t typed, uint64_t timeout_ms, uint64_t max_bytes, uint32_t redirects);
