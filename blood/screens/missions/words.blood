@@ -1,0 +1,44 @@
+/// What the screen calls the things of a mission, and the sentences it makes of them.
+namespace screens.missions
+
+const AUTONOMIES: [str; 2] = ["Pause after each stage", "Run to the end"]
+
+/// The phase as the user sees it: a build whose mate asks something is planned again.
+fn phase_name(m: data.Mission) -> str {
+    match m.phase {
+        .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => if m.questions.len() > 0 { "Plan" } else { "Build" }
+        .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled"
+    }
+}
+
+fn details_words(m: data.Mission) -> str {
+    let out = "Details"
+    if m.decisions.len() > 0 { out.push(" · ${kit.counted(m.decisions.len(), "decision")}") }
+    if m.agent_defaults.len() > 0 { out.push(" · ${m.agent_defaults.len()} assumed") }
+    out
+}
+
+fn autonomy_name(autonomy: data.Autonomy) -> str { if autonomy == .RunToEnd { AUTONOMIES[1].clone() } else { AUTONOMIES[0].clone() } }
+
+/// "Pause after each stage · Beta 2 · merging stays your call".
+fn how_it_runs(m: data.Mission) -> str {
+    let named = if m.milestone is .Some(milestone) { " · $milestone" } else { "" }
+    "${autonomy_name(m.autonomy)}$named · merging stays your call"
+}
+
+/// "2 agents are running and 1 PR is open on its cards. …" Empty when nothing goes on.
+fn left_alone(preview: data.CancelPreview) -> str {
+    let (agents, prs) = (preview.running.len(), preview.open_prs.to_u64())
+    let parts: Vec<str> = []
+    if agents > 0 { parts.push(if agents == 1 { "1 agent is running" } else { "$agents agents are running" }) }
+    if prs > 0 { parts.push(if prs == 1 { "1 PR is open" } else { "$prs PRs are open" }) }
+    if parts.len() == 0 { return "" }
+    let them = if agents + prs == 1 { "it" } else { "them" }
+    let how = if agents == 0 { "close" } else if prs == 0 { "stop" } else { "stop or close" }
+    "${std.text.join(parts, " and ")} on its cards. Cancelling leaves $them alone; $how $them yourself."
+}
+
+/// What the mission's coordinator is asked for. The title is somebody else's text, so the mission is named by its id alone.
+fn canvas_request(id: base.Id<base.of.Mission>) -> str {
+    "[Clawban] The user asked for a canvas for the mission with the id ${id.text()}. Publish it with `clawban_canvas_publish` {mission: \"${id.text()}\", title, description, html}: the goal in one line, a diagram of the stages and how they connect, the decisions so far, what's assumed, and where each stage stands. Keep it current from now on, and reply in one line."
+}

@@ -1,0 +1,70 @@
+# The missions over a chat
+
+The tabs, the header, the proposal and cancelling are `screens.missions`. What a press does to a mission is done by the rules of `missions`.
+
+| Rust test | Blood |
+| --- | --- |
+| `mac/src/screens/missions/asks.rs` `what_goes_on_is_named_and_left_to_the_user` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
+| `mac/src/screens/missions/tabs.rs` `a_tab_says_that_it_asks_before_how_far_it_is` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
+| `mac/src/screens/missions/header.rs` `it_says_how_many_decisions_wait` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
+| `mac/src/screens/missions/header.rs` `a_folded_mission_goes_on_to_its_wave_or_its_stage` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
+| `mac/src/screens/missions/tray.rs` `the_board_asks_the_first_decision_of_each_mission_under_way` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/tray.rs` `the_tray_leaves_the_chat_most_of_the_panel` | `screens/missions/missions_tests.blood` "it takes no more of the panel than it needs, and half of it at most" |
+| `mac/src/screens/missions/build.rs` `a_wave_says_what_starts_and_what_waits` | later: step 8: `screens.missions`: the build |
+| `mac/src/screens/missions/plan_facts.rs` `replaced_criteria_dont_count_and_those_met_on_an_older_commit_count_apart` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/state.rs` `a_new_review_opens_on_its_own_worst_lens` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/overview.rs` `the_details_say_how_much_they_hold` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
+| `mac/src/screens/missions/stages.rs` `a_long_scope_keeps_its_ends` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/crew.rs` `a_long_board_shows_its_newest_messages_and_earlier_ones_on_request` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/crew_tests.rs` `a_message_stays_on_the_board_and_goes_to_the_captain` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/crew_tests.rs` `a_message_to_a_missions_mate_is_tagged_with_the_mission` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/crew_tests.rs` `a_blank_message_is_neither_kept_nor_sent` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/crew_tests.rs` `a_message_that_couldnt_be_sent_comes_back_to_the_box` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/crew_tests.rs` `the_tab_opens_the_message_board_and_another_tab_closes_it` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/tests.rs` `a_mission_goes_from_its_proposal_to_an_approved_plan` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/tests.rs` `a_proposal_runs_as_picked_or_is_declined` | `screens/missions/missions_tests.blood` "a proposal runs as picked or is declined, and nothing begins by itself" |
+| `mac/src/screens/missions/tests.rs` `a_plan_goes_back_with_what_is_missing` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/tests.rs` `a_plan_is_only_approved_without_its_review_after_asking` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/tests.rs` `an_amendment_is_approved_or_rejected_by_the_user` | later: step 8: `screens.missions`: the amendments |
+| `mac/src/screens/missions/tests.rs` `a_paused_build_goes_on_when_the_user_says_so` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
+| `mac/src/screens/missions/tests.rs` `a_mate_is_asked_for_the_plans_canvas_once` | `screens/missions/missions_tests.blood` "a mission's coordinator is asked for its canvas once, and one that is there opens" |
+| `mac/src/screens/missions/tests.rs` `the_closing_checks_run_again_or_are_waived` | later: step 8: `screens.missions`: the closing checks |
+| `mac/src/screens/missions/tests.rs` `a_mission_is_cancelled_from_any_open_phase` | `screens/missions/missions_tests.blood` "a mission is cancelled from its menu, after it said what that touches" |
+| `mac/src/screens/missions/tests.rs` `a_tab_shows_its_mission_and_the_filter_goes_with_it` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
+| `mac/src/screens/missions/tests.rs` `a_question_says_whose_it_is_except_on_its_missions_own_tab` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/tests.rs` `a_command_click_on_a_tab_mentions_the_mission` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
+| `mac/src/screens/missions/tests.rs` `a_link_and_the_yard_make_a_mission_the_live_one` | later: step 8: the Shipping Yard |
+| `mac/src/screens/missions/tests.rs` `a_link_to_a_proposal_does_not_make_it_the_live_one` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
+| `mac/src/screens/missions/tests.rs` `the_yard_shows_the_boards_chat_once_a_mission_is_over` | later: step 8: the Shipping Yard |
+| `mac/src/screens/missions/tests.rs` `the_bridge_moves_a_mission_on_as_its_own_tab_does` | later: step 8: `screens.bridge`: a mission's rows |
+| `mac/src/screens/missions/tests.rs` `a_folded_mission_keeps_what_it_waits_for` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
+| `mac/src/screens/missions/tests.rs` `each_question_of_a_mission_keeps_its_own_answer` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_the_boards_own_tab` | later: step 8: `screens.missions`: Tab on the board's own tab |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_what_a_mission_asks` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_a_folded_mission` | later: step 8: `screens.missions`: Tab on a folded mission |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_a_plan_to_approve` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_an_amendment` | later: step 8: `screens.missions`: the amendments |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_the_closing_checks` | later: step 8: `screens.missions`: the closing checks |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_the_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_what_is_asked_first` | later: step 8: `screens.missions`: Tab in a question |
+| `mac/src/screens/missions/tests.rs` `a_popover_opens_and_closes_with_the_keyboard` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
+| `mac/src/screens/missions/workbench/bay.rs` `the_bay_says_what_the_mate_does_before_what_it_waits_for` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/blueprint.rs` `criteria_met_on_an_older_commit_are_counted_apart` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/claw.rs` `a_crate_says_the_answer_in_a_few_words` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/claw.rs` `it_leans_the_same_both_ways_and_never_far` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/claw.rs` `with_less_motion_or_nowhere_to_go_the_answer_is_there_at_once` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/claw.rs` `a_crate_is_carried_to_the_bay_and_the_note_goes_away` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/claw.rs` `a_second_answer_takes_the_claw_over` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/rail.rs` `the_open_chat_leaves_room_for_what_is_asked` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `tab_reaches_every_control` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `an_agent_that_is_gone_leaves_the_workbench_as_it_was` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `it_lays_out_with_its_blueprint_and_what_it_asks` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `a_number_key_answers_and_the_next_question_is_asked` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `a_question_further_back_can_go_first` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `numbers_typed_in_the_chat_answer_nothing` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `the_chat_is_folded_while_something_is_asked` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `the_claw_takes_an_answer_to_the_mate` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `an_approved_plan_is_carried_too` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `another_mission_starts_afresh` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `both_ways_back_to_the_board` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/workbench/tests.rs` `the_right_side_stays_between_its_widths` | later: step 8: the workbench with the canvas beside the decisions |

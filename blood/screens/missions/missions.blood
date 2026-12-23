@@ -1,0 +1,306 @@
+/// The state of the missions over a board's chat, and the one place that changes it. It never draws, reads a clock or asks the
+/// engine: what the user did waits in `outs`. The engine's pages come in through `show`, and `answered` says how it took a command.
+/// Whether something can be pressed is the page's to say, in `MissionRow.next`: it is looked at again at each press.
+namespace screens.missions
+
+@derive(Eq) pub enum Out { Do(data.Command), Wish(Wish) }
+
+/// What only the window can do.
+@derive(Eq) pub enum Wish {
+    /// Shows only this mission's cards on the board, or all of them again.
+    Filter(Option<base.Id<base.of.Mission>>)
+    /// The mission's canvas beside its decisions.
+    Workbench(base.Id<base.of.Mission>)
+    /// Names the mission in the message the user writes.
+    Mention(base.Id<base.of.Mission>)
+    Web(str)
+}
+
+/// What a press does to a mission. Each is one command of the user's.
+@derive(Copy, Eq, Show) pub enum Act { Plan, Decline, Cancel, Continue, Canvas, Sync }
+
+pub enum In {
+    /// To a mission's tab, or the board's own.
+    Tab { mission: Option<base.Id<base.of.Mission>> }
+    Act { mission: base.Id<base.of.Mission>, act: Act }
+    /// Asks before `Cancel`; `from` gets the focus back. `Yes` goes ahead, `Layer(.Close)` doesn't.
+    Ask { mission: base.Id<base.of.Mission>, act: Act, from: ui.Id }
+    Delete
+    Yes
+    Menu { mission: base.Id<base.of.Mission>, from: ui.Id }
+    Pick { what: kit.MenuIn }
+    Layer { what: kit.LayerIn }
+    Autonomy { mission: base.Id<base.of.Mission>, pick: kit.Pick }
+    Details { mission: base.Id<base.of.Mission> }
+    Fold
+    Wish(Wish)
+    Tabs { what: kit.ScrollIn }
+    Scroll { what: kit.ScrollIn }
+}
+
+/// What the user did with one mission, for as long as it is open.
+struct Own {
+    id: base.Id<base.of.Mission>
+    autonomy: Option<data.Autonomy> = .None
+    details: bool = false
+    /// What the engine hasn't answered yet, and why it didn't take the last one.
+    waits: Option<Act> = .None
+    refused: str = ""
+}
+
+/// What lies over the window.
+@derive(Copy, Eq) enum Over { Menu(base.Id<base.of.Mission>), Ask { mission: base.Id<base.of.Mission>, act: Act } }
+
+/// A row of what is under the header.
+@derive(Copy, Eq) enum Part { Overview, Proposal(base.Id<base.of.Mission>) }
+
+/// The least a row can be high; the layout finds out how high it is.
+priv const GUESS: f32 = 60.0
+
+pub struct Screen {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    /// And that of what lies over the window.
+    pub above: ui.Id
+    /// How high the panel is that it stands in. It takes about half of it at most.
+    pub room: f32 = 0.0
+    pub bars: kit.Bars = .WhenScrolling
+    pub outs: Vec<Out> = []
+    /// The mission whose tab is open, and the one whose cards alone the board shows.
+    pub on: Option<base.Id<base.of.Mission>> = .None
+    pub filter: Option<base.Id<base.of.Mission>> = .None
+    folded: bool = false
+    revision: Option<u64> = .None
+    /// The one the boards have as live, to follow when it changes.
+    live: Option<base.Id<base.of.Mission>> = .None
+    board: Option<data.BoardPage> = .None
+    rows: Vec<data.MissionRow> = []
+    own: Vec<Own> = []
+    parts: Vec<Part> = []
+    list: kit.Scroll
+    tabs: kit.Scroll
+    layers: kit.Layers = kit.Layers.new()
+    over: Option<Over> = .None
+    /// Whether cancelling deletes the cards nobody has started.
+    deletes: bool = true
+}
+
+pub fn Screen.new(at: ui.Id, above: ui.Id) -> Screen { Screen { at, above, list: kit.Scroll.new([]), tabs: kit.Scroll.new([], .Across) } }
+
+fn is_started(m: data.Mission) -> bool { !(m.phase is .Proposed | .Done | .Cancelled) }
+
+fn Screen.row(s: Screen, id: base.Id<base.of.Mission>) -> Option<u64> { s.rows.view_of().find_index({ r => r.mission.id == id }) }
+fn Screen.own_at(s: Screen, id: base.Id<base.of.Mission>) -> Option<u64> { s.own.view_of().find_index({ o => o.id == id }) }
+
+/// Takes the pages of its board, which costs nothing while their revision is the one it has. What the user typed, picked and opened
+/// stays; what was asked about something that can't be done any more closes.
+pub fn Screen.show(mut s: Screen, board: data.BoardPage, page: data.MissionsPage, revision: u64) {
+    if s.revision == .Some(revision) { return }
+    s.revision = .Some(revision)
+    let other = s.board is .Some(was) && was.board.id != board.board.id
+    if other { s.forget() }
+    s.board = .Some(board.clone())
+    s.rows = page.missions.filter({ r => !(r.mission.phase is .Done | .Cancelled) }).map({ r => r.clone() })
+    let there: Vec<base.Id<base.of.Mission>> = [row.mission.id for row in s.rows]
+    s.own.retain({ o => there.contains(o.id) })
+    for i in 0..s.rows.len() {
+        let id = s.rows[i].mission.id
+        if s.own_at(id).is_none() { s.own.push(Own { id }) }
+    }
+    if board.board.live_mission_id != s.live {
+        s.live = board.board.live_mission_id
+        if s.live is .Some(id) && s.has_tab(id) { s.on = s.live }
+    }
+    if s.on is .Some(id) && !s.has_tab(id) { s.on = .None }
+    if s.filter is .Some(id) && s.row(id).is_none() { s.set_filter(.None) }
+    let gone = match s.over { .Some(.Menu(id)) => !s.may(id, .Cancel), .Some(.Ask { mission, act }) => !s.may(mission, act), .None => false }
+    if gone { s.close() }
+    s.arrange()
+}
+
+/// Another board: nothing of the last one's stays.
+priv fn Screen.forget(mut s: Screen) {
+    s.own = []
+    s.on = .None
+    s.live = .None
+    s.filter = .None
+    s.close()
+}
+
+/// Closes what lies over the window, without giving the focus back: what had it may be gone.
+priv fn Screen.close(mut s: Screen) {
+    s.over = .None
+    s.layers = kit.Layers.new()
+}
+
+fn Screen.has_tab(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.row(id) is .Some(i) && is_started(s.rows[i].mission) }
+
+/// The rows under the header. Where the user is in them stays while they are the same.
+priv fn Screen.arrange(mut s: Screen) {
+    let parts: Vec<Part> = []
+    match s.on {
+        .Some(_) => if !s.folded { parts.push(.Overview) }
+        .None => for r in s.rows { if r.mission.phase == .Proposed { parts.push(.Proposal(r.mission.id)) } }
+    }
+    let count: u64 = s.rows.filter({ r => is_started(r.mission) }).len() + 1
+    if s.tabs.len() != count {
+        let sizes: Vec<f32> = [GUESS for _ in 0..count]
+        s.tabs = kit.Scroll.new(sizes, .Across)
+    }
+    if parts == s.parts { return }
+    let sizes: Vec<f32> = [GUESS for _ in parts]
+    s.list = kit.Scroll.new(sizes)
+    s.parts = move parts
+}
+
+/// Who has the mission: its own mate, else the captain. None on a board without one.
+fn Screen.seat_of(s: Screen, m: data.Mission) -> Option<data.Seat> {
+    if m.has_mate() { return .Some(.MissionMate(m.id)) }
+    if s.board is .Some(page) && page.board.captain.is_some() { .Some(.Captain) } else { .None }
+}
+
+/// Whether the user can do that now: the page says so, and no command of theirs for that mission is on its way.
+fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
+    let (Some(r), Some(o)) = (s.row(id), s.own_at(id)) else { return false }
+    let m: view data.Mission = s.rows[r].mission
+    if s.own[o].waits is .Some(_) { return false }
+    match act {
+        .Canvas => return is_started(m) && s.canvas_of(m).is_none() && s.seat_of(m).is_some()
+        .Sync => return s.has_project()
+        _ => ()
+    }
+    s.rows[r].next.any({ press => match press {
+        .Plan => act == .Plan, .Decline => act == .Decline, .Cancel(_) => act == .Cancel, .Continue { .. } => act == .Continue, _ => false
+    } })
+}
+
+fn Screen.has_project(s: Screen) -> bool { s.board is .Some(page) && page.board.linear is .Some(link) && link.value.project_id.is_some() }
+
+/// The title of the mission's canvas, while the board has it.
+fn Screen.canvas_of(s: Screen, m: data.Mission) -> Option<str> {
+    let .Some(page) = s.board else { return .None }
+    let .Some(i) = page.board.canvases.view_of().find_index({ c => m.canvas_id is .Some(id) && id == c.value.id }) else { return .None }
+    .Some(page.board.canvases[i].value.title.clone())
+}
+
+fn Screen.autonomy(s: Screen, m: data.Mission) -> data.Autonomy {
+    if s.own_at(m.id) is .Some(i) && s.own[i].autonomy is .Some(picked) { picked } else { m.autonomy }
+}
+
+priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act) {
+    if !s.may(id, act) { return }
+    let (Some(r), Some(o)) = (s.row(id), s.own_at(id)) else { return }
+    let m = s.rows[r].mission.clone()
+    let command: data.Command = match act {
+        .Plan => .Mission(.Plan { mission: id, autonomy: s.autonomy(m) })
+        .Decline => .Mission(.Cancel { mission: id, delete_unstarted: false })
+        .Cancel => .Mission(.Cancel { mission: id, delete_unstarted: s.deletes && s.unstarted(id) > 0 })
+        .Continue => .Mission(.Continue { mission: id, stage: .None })
+        .Sync => .Mission(.SyncToLinear { mission: id, on: !m.sync_to_linear })
+        .Canvas => {
+            let .Some(seat) = s.seat_of(m) else { return }
+            let .Some(page) = s.board else { return }
+            .Crew(.Tell { board: page.board.id, seat, card: .None, text: canvas_request(id), notes: [] })
+        }
+    }
+    s.own[o].waits = .Some(act)
+    s.own[o].refused = ""
+    s.outs.push(.Do(command))
+}
+
+/// How the engine took the last command for that mission: `why` is empty when it did.
+pub fn Screen.answered(mut s: Screen, mission: base.Id<base.of.Mission>, why: str) {
+    let .Some(i) = s.own_at(mission) else { return }
+    s.own[i].waits = .None
+    s.own[i].refused = why.clone()
+}
+
+/// What cancelling would touch, as the page has it now.
+fn Screen.preview(s: Screen, id: base.Id<base.of.Mission>) -> Option<data.CancelPreview> {
+    let .Some(r) = s.row(id) else { return .None }
+    for press in s.rows[r].next { if press is .Cancel(preview) { return .Some(preview.clone()) } }
+    .None
+}
+fn Screen.unstarted(s: Screen, id: base.Id<base.of.Mission>) -> u64 { if s.preview(id) is .Some(preview) { preview.unstarted.len() } else { 0 } }
+
+priv fn Screen.set_filter(mut s: Screen, to: Option<base.Id<base.of.Mission>>) {
+    if s.filter == to { return }
+    s.filter = to
+    s.outs.push(.Wish(.Filter(to)))
+}
+
+/// Opens a tab, which makes its mission the live one. The filter goes with the mission it was for.
+pub fn Screen.open(mut s: Screen, mission: Option<base.Id<base.of.Mission>>) {
+    let .Some(page) = s.board else { return }
+    if mission is .Some(id) && !s.has_tab(id) { return }
+    let board = page.board.id
+    if s.on != mission { s.parts = [] }
+    s.on = mission
+    if s.filter != mission { s.set_filter(.None) }
+    s.outs.push(.Do(.Mission(.ShowLive { board, mission })))
+    s.arrange()
+}
+
+priv fn Screen.ask(mut s: Screen, mission: base.Id<base.of.Mission>, act: Act, from: ui.Id, mut cmds: ui.Cmds<In>) {
+    if act != .Cancel || !s.may(mission, act) { return }
+    s.close()
+    s.over = .Some(.Ask { mission, act })
+    s.deletes = true
+    s.layers.on(.Open { from }, mut cmds)
+    cmds.focus(s.sheet_id().child("foot").child("no").child("press"))
+}
+
+fn Screen.sheet_id(s: Screen) -> ui.Id { s.above.child("place").child("raised").child("panel") }
+fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("body").child("mission") }
+fn Screen.tabs_id(s: Screen) -> ui.Id { s.at.child("tabs").child("missions") }
+
+/// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = s.list.measured(w, s.list_id())
+    if s.tabs.measured(w, s.tabs_id()) { again = true }
+    if s.layers.measured(w, now_ns) { again = true }
+    again
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
+
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
+        .Tab { mission } => s.open(mission)
+        .Act { mission, act } => if act != .Cancel { s.act(mission, act) }
+        .Ask { mission, act, from } => s.ask(mission, act, from, mut cmds)
+        .Delete => s.deletes = !s.deletes
+        .Yes => if s.over is .Some(.Ask { mission, act }) {
+            s.layers.on(.Close, mut cmds)
+            s.over = .None
+            s.act(mission, act)
+        }
+        .Menu { mission, from } => if s.may(mission, .Cancel) {
+            s.close()
+            s.over = .Some(.Menu(mission))
+            s.layers.on(.Open { from }, mut cmds)
+        }
+        .Pick { what: .Layer { what } } => s.layer(what, mut cmds)
+        .Pick { what: .Pick { .. } } => if s.over is .Some(.Menu(mission)) && s.layers.open.len() > 0 { s.ask(mission, .Cancel, s.layers.open[0].from, mut cmds) }
+        .Layer { what } => s.layer(what, mut cmds)
+        .Autonomy { mission, pick } => {
+            if s.own_at(mission) is .Some(i) { s.own[i].autonomy = .Some(if pick.ix == 1 { .RunToEnd } else { .PauseEachStage }) }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Details { mission } => if s.own_at(mission) is .Some(i) { s.own[i].details = !s.own[i].details }
+        .Fold => {
+            s.folded = !s.folded
+            s.arrange()
+        }
+        .Wish(.Filter(to)) => s.set_filter(to)
+        .Wish(wish) => s.outs.push(.Wish(wish.clone()))
+        .Tabs { what } => s.tabs.on(what, mut cmds, { what => .Tabs { what } })
+        .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+    }
+}
+
+priv fn Screen.layer(mut s: Screen, what: kit.LayerIn, mut cmds: ui.Cmds<In>) {
+    s.layers.on(what, mut cmds)
+    if s.layers.open.len() == 0 { s.over = .None }
+}

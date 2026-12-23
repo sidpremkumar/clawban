@@ -1,0 +1,59 @@
+/// A made-up board whose missions wait on the user, for the scene and the tests.
+namespace screens.missions
+
+pub fn made_up_id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+
+priv fn stage(n: u64, title: str, brief: str, size: data.StageSize, after: Vec<u64>, wave: u32, scopes: Vec<str>) -> data.StageRow {
+    let deps: Vec<base.Id<base.of.Stage>> = [made_up_id(50 + on) for on in after]
+    let tags: Vec<str> = ["S$on" for on in after]
+    data.StageRow {
+        tag: "S$n", after: tags, wave, unblocked: after.len() == 0
+        stage: data.Stage { id: made_up_id(50 + n), title: title.clone(), brief: brief.clone(), size: .Some(size), deps: .Some(deps), write_scopes: .Some(scopes.clone()) }
+    }
+}
+
+/// A plan of four stages that waits for the user, on a board with a minion that hasn't reviewed it.
+pub fn made_up_plan() -> data.MissionRow {
+    let criterion = data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Every berth shows a lamp after dark", proof_signal: "a picture of the pier at night" }
+    data.MissionRow {
+        done: 0, next: [.SendBack, .ApproveAnyway, .Cancel(data.CancelPreview {})]
+        stages: [
+            stage(1, "Wire the pier", "Lay the cable along the pier and test each berth.", .M, [], 1, ["pier/cable", "pier/berths"])
+            stage(2, "Hang the lamps", "One lamp for each berth, at the same height.", .S, [1], 2, ["lamps/a", "lamps/b", "lamps/c"])
+            stage(3, "Teach the harbour master's desk", "The desk shows which lamps are lit.", .S, [1], 2, ["desk"])
+            stage(4, "Light them at dusk", "By themselves, and off again at dawn.", .L, [2, 3], 3, [])
+        ]
+        mission: data.Mission {
+            id: made_up_id(1), title: "Light the pier", goal: "Boats that come in after dark find their berth without calling the harbour master.", phase: .Approve, milestone: .Some("Harbour 2")
+            plan: .Some("First the cable, as everything else hangs on it. Then the lamps and the desk side by side, since neither needs the other. Last the lamps learn when it is dusk. Each stage can be shown on one pier before it goes to the rest, and nothing changes for the boats until the last one.")
+            plan_revision: .Some(2), review_requested_at: .Some(base.Moment { ms: 1 }), agent_defaults: ["Lamps are white"]
+            decisions: [json.keep(data.Decision { number: 1, question: "Which pier first?", answer: "The north pier" })]
+            scoping: [
+                json.keep(data.Scoping { lens: .Code, status: .Covered, citations: ["pier/cable: the old line", "desk/lamps: one lamp today"] })
+                json.keep(data.Scoping { lens: .ProductSurfaces, status: .NothingFound })
+                json.keep(data.Scoping { lens: .History, status: .NotSearched, limit_reason: .Some("The log before spring is lost.") })
+            ]
+            acceptance: [json.keep(criterion)]
+        }
+    }
+}
+
+pub fn made_up_missions() -> data.MissionsPage {
+    let ropes = data.Mission { id: made_up_id(2), title: "Sort the ropes", goal: "Every rope hangs where its boat lies.", phase: .Build, sync_to_linear: true }
+    let preview = data.CancelPreview { unstarted: [made_up_id(31), made_up_id(32)], in_linear: 1, running: ["Splice the long ones"], open_prs: 1 }
+    let asked = data.Mission { id: made_up_id(3), title: "Paint the crane", goal: "The crane can be seen from the harbour's mouth." }
+    data.MissionsPage { missions: [
+        made_up_plan()
+        data.MissionRow { done: 2, cards: 5, next: [.Continue { wave: 2, stages: ["S2", "S3"], shared: true }, .Cancel(preview)], mission: ropes, stages: [
+            stage(1, "Count the ropes", "", .Xs, [], 1, []), stage(2, "Splice the long ones", "", .M, [1], 2, []), stage(3, "Label the hooks", "", .S, [1], 2, [])
+        ] }
+        data.MissionRow { done: 0, next: [.Plan, .Decline], mission: asked }
+    ] }
+}
+
+/// The board they are on, with a captain and linked to Linear.
+pub fn made_up_board() -> data.BoardPage {
+    let link = data.LinearLink { project_id: .Some(base.TextId { text: "harbour" }), team_id: base.TextId { text: "team" }, team_key: "HRB", team_name: "Harbour" }
+    let captain = data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "made-up" } }
+    data.BoardPage { board: data.Board { id: made_up_id(9), name: "Harbour", created_at: base.Moment { ms: 1 }, sort_order: json.Order { value: 1.0 }, linear: .Some(json.keep(link)), captain: .Some(json.keep(captain)) } }
+}
