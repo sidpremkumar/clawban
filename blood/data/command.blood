@@ -148,8 +148,14 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
     NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, title: str, text: str, action: Option<str> }
 }
 
+/// What whoever adds an item says of it. The rest of `InboxItem` is what happened to it since, and only the rules write that.
+@derive(std.Json, Eq) pub struct InboxDraft {
+    pub card: Option<base.Id<base.of.Card>> = .None, pub detail: str, pub html: Option<str> = .None, pub id: base.TextId<base.of.InboxItem>
+    pub kind: InboxKind, pub options: Vec<InboxOption> = [], pub pick: Option<u32> = .None, pub summary: str
+}
+
 @derive(std.Json, Eq) pub enum InboxCommand {
-    Add { board: base.Id<base.of.Board>, item: InboxItem }
+    Add { board: base.Id<base.of.Board>, item: InboxDraft }
     /// `on_own` is what an agent says of itself: that it decided, and doesn't pass on what the user told it. From the user it
     /// means nothing. Who sent it is `Ask.by` alone.
     Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str, on_own: bool }
