@@ -272,6 +272,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.vanish()
             elif data == b"bye":
                 self.send_frame(8, struct.pack("!H", 1001))
+            elif data == b"last words":
+                self.send_frame(1, b"one")
+                self.send_frame(1, b"two")
+                self.send_frame(8, struct.pack("!H", 1001))
             elif data.startswith(b"send "):
                 self.send_frame(1, b"y" * int(data[5:]))
             elif data == b"binary":
