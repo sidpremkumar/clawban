@@ -12,112 +12,41 @@ const CREATE: str = r#"clove new "$T3_WORKTREE_BRANCH" --base "$T3_WORKTREE_BASE
 /// kept when the thread has none.
 const REMOVE: str = r#"clove rm --force $([ -z "$T3_WORKTREE_BRANCH" ] && echo --keep-branch) "$T3_WORKTREE_PROJECT_PATH""#
 
-/// A member of the outermost object of a JSON text, and where it is: from its key to the end of its value.
-priv struct Member { key: str, start: u64, end: u64 }
-
-/// The text and its members, when it is an object with no key there twice.
-priv fn members_of(file: [u8]) -> Option<(str, Vec<Member>)> {
-    let text = std.text.from_utf8_slice(file) ?? return .None
-    let doc = std.json.Doc.parse(text) ?? return .None
-    if !doc.root().is_object() { return .None }
-    let members = spans(file)
-    let at: u64 = 0
-    let fields = doc.root().fields()
-    while fields.next(doc.root()) is .Some(field) {
-        let key = field.key_str()
-        if members.any({ m => m.key == key }) { return .None }
-        members[at].key = key
-        at += 1
-    }
-    .Some((text, members))
-}
-
-/// Where the members of an object are, in a text that is known to be JSON.
-priv fn spans(text: [u8]) -> Vec<Member> {
-    let out: Vec<Member> = []
-    let (start, end, depth): (Option<u64>, u64, u64) = (.None, 0, 0)
-    let (in_text, escaped) = (false, false)
-    for i in 0..text.len() {
-        let b = text[i]
-        if in_text {
-            if escaped { escaped = false } else if b == '\\' { escaped = true } else if b == '"' { in_text = false }
-            end = i + 1
-            continue
-        }
-        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { continue }
-        if depth == 1 && (b == ',' || b == '}') {
-            if start is .Some(from) { out.push(Member { key: "", start: from, end }) }
-            start = .None
-            if b == '}' { depth = 0 }
-            continue
-        }
-        if depth >= 1 && start.is_none() { start = .Some(i) }
-        if b == '"' { in_text = true }
-        if b == '{' || b == '[' { depth += 1 }
-        if b == '}' || b == ']' { depth -= 1 }
-        end = i + 1
-    }
-    out
-}
-
 /// `.None` for no file.
 fn layout_of(file: Option<Vec<u8>>) -> outside.Layout {
-    let .Some(bytes) = file else { return .Plain }
-    let .Some((text, _)) = members_of(bytes) else { return .Broken }
-    let doc = std.json.Doc.parse(text) ?? return .Broken
-    let .Some(layout) = doc.root().get(LAYOUT) else { return .Plain }
-    let create: Option<str> = if layout.get("create") is .Some(c) { c.as_str() } else { .None }
-    let first = (create ?? "").trim().split(" ")
-    if first[0] == "clove" { .Clove } else { .Other }
+    let .Some((_, root)) = json.root_of(file.clone() ?? return .Plain) else { return .Broken }
+    let .Some(layout) = root.get(LAYOUT) else { return .Plain }
+    let create = if layout.get("create") is .Some(c) { c.text() } else { "" }
+    if create.trim().split(" ")[0] == "clove" { .Clove } else { .Other }
 }
 
 /// The file with Clove's commands in it, and every other byte as it was.
 fn with_clove(file: Option<Vec<u8>>) -> Vec<u8> fails { outside.Failed } {
-    let .Some(bytes) = file else { return std.bytes.of_str("{\n  $SCHEMA,\n  ${block("  ")}\n}\n") }
+    let bytes = file.clone() ?? std.bytes.of_str("{\n  $SCHEMA\n}\n")
     match layout_of(file) {
-        .Clove => return bytes.clone()
+        .Clove => return bytes
         .Other => fail refused("This repository's t3.json already lays out worktrees with a command of its own.")
-        .Broken => fail refused("This repository's t3.json isn't a valid JSON object, so Clawban can't change it.")
-        .Plain => {}
+        _ => {}
     }
-    let (text, members) = members_of(bytes) ?? fail refused("This repository's t3.json can't be read.")
-    if members.is_empty() {
-        let (open, close) = (text.find("{") ?? 0, last(bytes, '}'))
-        return std.bytes.of_str("${text[..open + 1]}\n  ${block("  ")}\n${text[close..]}")
-    }
-    let indent = indent_before(text, members[0].start)
-    let end = members[members.len() - 1].end
-    std.bytes.of_str("${text[..end]},\n$indent${block(indent)}${text[end..]}")
+    let (text, root) = json.root_of(bytes) ?? fail refused(why_not(bytes))
+    let layout = "{\"create\":${std.json.encode<str>(CREATE)},\"remove\":${std.json.encode<str>(REMOVE)}}"
+    std.bytes.of_str(json.add(text, root, .Some(LAYOUT), layout))
+}
+
+/// Why a `t3.json` can't be changed, so that the user can mend it.
+priv fn why_not(file: Vec<u8>) -> str {
+    if (try json.located(std.text.from_utf8_lossy(file))) is .Err(bad) { if bad.expected == "one" && bad.field is .Some(key) { return "This repository's t3.json has the key \"$key\" twice, so Clawban can't change it." } }
+    "This repository's t3.json isn't a valid JSON object, so Clawban can't change it."
 }
 
 /// The file without them, and every other byte as it was. `.None` when nothing but the schema would be left, so the file goes.
 /// Another command than Clove's stays.
 fn without_clove(file: Vec<u8>) -> Option<Vec<u8>> {
     if !(layout_of(.Some(file.clone())) is .Clove) { return .Some(file.clone()) }
-    let .Some((text, members)) = members_of(file) else { return .Some(file.clone()) }
+    let (text, root) = json.root_of(file) ?? return .Some(file.clone())
+    let members = root.members()
     if members.all({ m => m.key == LAYOUT || m.key == "$$schema" }) { return .None }
-    let at: u64 = 0
-    for i in 0..members.len() { if members[i].key == LAYOUT { at = i } }
-    // With one comma beside it.
-    let (from, to) = if at > 0 { (members[at - 1].end, members[at].end) } else { (members[0].start, members[1].start) }
-    .Some(std.bytes.of_str("${text[..from]}${text[to..]}"))
-}
-
-priv fn block(indent: str) -> str {
-    "\"$LAYOUT\": {\n$indent$indent\"create\": ${std.json.encode<str>(CREATE)},\n$indent$indent\"remove\": ${std.json.encode<str>(REMOVE)}\n$indent}"
-}
-
-/// The blanks before the first member when nothing else is on its line, else two spaces.
-priv fn indent_before(text: str, at: u64) -> str {
-    let from = at
-    while from > 0 && (text.byte(from - 1) == ' ' || text.byte(from - 1) == '\t') { from -= 1 }
-    if from == at || from == 0 || text.byte(from - 1) != '\n' { "  " } else { "${text[from..at]}" }
-}
-
-priv fn last(bytes: [u8], what: u8) -> u64 {
-    let at = bytes.len() - 1
-    while bytes[at] != what { at -= 1 }
-    at
+    .Some(std.bytes.of_str(json.take_out(text, root, members.find_index({ m => m.key == LAYOUT }) ?? 0)))
 }
 
 /// The repositories in which `clove init` has been run, by their real paths.

@@ -115,3 +115,65 @@ test "a canvas's page has its record, whichever board it is on" {
     w.boards[1].value.canvases = []
     assert page_for(w, .Canvas { canvas: id, minutes: 60 }, now().seen).is_none()
 }
+
+/// The handoffs that are noted: the captain's, the minion's and the mission mate's.
+priv fn handoffs(w: data.Workspace) -> [Option<data.HandoffDigest>; 3] {
+    let board: data.Board = w.boards[0].value.clone()
+    let out: [Option<data.HandoffDigest>; 3] = [.None, .None, .None]
+    if board.handoff_digest is .Some(one) { out[0] = .Some(one.value.clone()) }
+    if board.minion_handoff_digest is .Some(one) { out[1] = .Some(one.value.clone()) }
+    if mission_of(w, board.id, n<base.of.Mission>(1)) is .Some(mission) { if mission.handoff_digest is .Some(one) { out[2] = .Some(one.value.clone()) } }
+    out
+}
+
+test "a page by a board's own coordinator is noted as its handoff, in the name of who sits there" {
+    let (board, other, mission): (base.Id<base.of.Board>, base.Id<base.of.Board>, base.Id<base.of.Mission>) = (n<base.of.Board>(GARDEN), n<base.of.Board>(HOUSE), n<base.of.Mission>(1))
+    let page: data.CanvasCommand = .Publish { board, canvas: a_canvas("plan", "Plan"), html: "<p>Session: somebody-else</p>" }
+    // Who publishes, and whose handoff it is.
+    let cases: Vec<(data.Caller, Option<u64>, str)> = [
+        (.Captain { board }, .Some(0), "captain"), (.Minion { board }, .Some(1), "minion"), (.MissionMate { board, mission }, .Some(2), "mate"), (.User, .None, "")
+        (.Agent, .None, ""), (.Captain { board: other }, .None, ""), (.MissionMate { board, mission: n<base.of.Mission>(9) }, .None, "")
+    ]
+    for (by, whose, writer) in cases {
+        let w: data.Workspace = staffed(true, true)
+        let _ = run(mut w, .Canvas(page.clone()), by)
+        let got: [Option<data.HandoffDigest>; 3] = handoffs(w)
+        for i in 0..3u64 {
+            assert got[i] == (if whose == .Some(i) { .Some(data.HandoffDigest { path_or_canvas: "canvas:plan", session_id: text_of(writer), written_at: now().seen.at }) } else { .None })
+        }
+    }
+    // Nobody sits there, or the mate has left.
+    let w: data.Workspace = staffed(false, false)
+    assert run(mut w, .Canvas(page.clone()), .Captain { board }) == "" && handoffs(w)[0].is_none()
+    let list: Vec<json.Kept<data.Mission>> = w.missions.lookup(board.text()) ?? []
+    list[0].value.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: text_of("mate") }))
+    w.missions.insert(board.text(), list)
+    let _ = run(mut w, .Canvas(page), .MissionMate { board, mission })
+    assert handoffs(w)[2].is_none()
+}
+
+test "a sketch doesn't take the place of a handoff the same session left a moment ago, but a whole one does" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let whole: str = "<h3>Goal</h3><p>Ship</p><h3>Current state</h3><p>Stage 2</p><h3>Open items</h3><p>PR</p><h3>Next action</h3><p>Merge</p><h3>Blockers</h3><p>None</p>"
+    // Whose the last one is, how many milliseconds ago it was left, what is published, and whether that is noted.
+    let cases: Vec<(str, i64, str, bool)> = [
+        ("SEAT", 7_200_000, "<p>Sketch</p>", false), ("SEAT", 7_200_001, "<p>Sketch</p>", true), ("SEAT", 0, whole, true), ("older", 0, "<p>Sketch</p>", true)
+    ]
+    let seats: Vec<(data.Caller, str)> = [(.Captain { board }, "captain"), (.Minion { board }, "minion"), (.MissionMate { board, mission: n<base.of.Mission>(1) }, "mate")]
+    for i in 0..seats.len() {
+        for (writer, ago, html, is_noted) in cases {
+            let w: data.Workspace = staffed(true, true)
+            let last: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "/f.md", session_id: text_of(if writer == "SEAT" { seats[i].1 } else { writer }), written_at: base.Moment { ms: now().seen.at.ms - ago } }
+            let kept: json.Kept<data.HandoffDigest> = json.keep(last)
+            kept.extras.push(json.Extra { key: "later", raw: "1" })
+            w.boards[0].value.handoff_digest = .Some(kept.clone())
+            w.boards[0].value.minion_handoff_digest = .Some(kept.clone())
+            let list: Vec<json.Kept<data.Mission>> = w.missions.lookup(board.text()) ?? []
+            list[0].value.handoff_digest = .Some(kept)
+            w.missions.insert(board.text(), list)
+            assert run(mut w, .Canvas(.Publish { board, canvas: a_canvas("plan", "Plan"), html: html.clone() }), seats[i].0) == ""
+            let got: [Option<data.HandoffDigest>; 3] = handoffs(w)
+            for k in 0..3u64 { if got[k] is .Some(one) { assert (one.path_or_canvas == "canvas:plan") == (is_noted && k == i) } else { assert false } }
+        }
+    }
+}

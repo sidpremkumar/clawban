@@ -37,7 +37,7 @@ fn run_command(held: Shared<std.sync.Mutex<Held>>, pull: str, command: str) -> s
 priv fn facts(held: Shared<std.sync.Mutex<Held>>, id: PullId) -> (str, str, str) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let answer = ask(held, FACTS, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name)), ("number", "${id.number}")], true, READING_MS)?
     let pull = pull_in(answer.data, "repository") ?? fail answer.missing()
-    (text_in(pull, "headRefName") ?? "", text_in(pull, "baseRefName") ?? "", text_in(pull, "title") ?? "")
+    (json.text_in(pull, "headRefName") ?? "", json.text_in(pull, "baseRefName") ?? "", json.text_in(pull, "title") ?? "")
 }
 
 /// All of them, in the order of `PLACES`, each on one line. No variable can hold a NUL.

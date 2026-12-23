@@ -22,23 +22,11 @@ priv fn lacks(w: data.Workspace, seat: data.Seat, left: LeftFile, page: Option<s
     match hand(w, seat, left, page)? { .Ask { why, .. } => why.clone(), .Ready { .. } => "" }
 }
 
-test "a handoff's sections go by many names, and one with nothing under it is missing" {
-    let cases: Vec<(str, Vec<str>)> = [
-        (DIGEST, []), ("**Objective**: ship\n- Status — fine\n### Remaining\nTwo cards\n**Next step:** merge\nBlocked: no", [])
-        // Said in passing, "in progress" is no heading.
-        ("## Goal\n## Current state\nIn progress\n## Next action\n\n# Notes\nmore", ["Goal", "Open items", "Next action", "Blockers"])
-        // The Kelvin sign is longer than the "k" it is lowered to, so cutting at a heading's length would land inside it.
-        ("Bloc\u{212A}ers: none\nRis\u{212A}s: none", ["Goal", "Current state", "Open items", "Next action", "Blockers"])
-        ("", ["Goal", "Current state", "Open items", "Next action", "Blockers"])
-    ]
-    for (text, missing) in cases { assert missing_sections(text) == missing }
+test "the session that wrote a handoff is named near its top" {
     let far: str = ""
     for _ in 0..20 { far.push("\n") }
     let named: Vec<(str, Option<str>)> = [("# Digest\n**Session:** `t-9`\n", .Some("t-9")), ("SESSION ID: t-9", .Some("t-9")), ("Session:\n", .None), ("${far}Session: t-9", .None)]
     for (text, session) in named { assert session_of(text) == session }
-    let lines: Vec<str> = []
-    for line in text_of("<h3>Goal</h3><p class=\"a\">Ship &amp; <b>rest</b></p><br/>a < b").split("\n") { if !line.trim().is_empty() { lines.push(line.trim().clone()) } }
-    assert lines == ["Goal", "Ship &  rest", "a < b"]
 }
 
 test "only a whole new handoff by the session that sits there will do, and else it is asked for one" {

@@ -133,8 +133,7 @@ test "after a lost connection the thread is looked at anew" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        write_once(home.join("s.db")?, sample(true)?)?
-        let db = Db.at(home.join("s.db")?)
+        let db = Db.at(made(home.path(), sample(true)?)?)
         let _ = look(mut db, ["thread-maps"])?
         let before = db.asked
         let _ = look(mut db, ["thread-maps"])?

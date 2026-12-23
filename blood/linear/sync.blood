@@ -634,8 +634,7 @@ priv fn is_working(card: data.Card) -> bool {
 
 /// Whether the board still syncs with that team and project.
 priv fn is_linked(boards: data.Workspace, board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>) -> bool {
-    let .Some(b) = board_at(boards, board) else { return false }
-    if boards.boards[b].value.linear is .Some(link) { link.value.team_id == team && link.value.project_id == project } else { false }
+    if board_at(boards, board) is .Some(b) { boards.boards[b].value.syncs_with(team, project) } else { false }
 }
 
 priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> Option<u64> {

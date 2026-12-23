@@ -5,12 +5,17 @@ namespace rules
 priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
     let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     match what {
-        .Agent { card, agent } => agent_seen(mut boards, card_at(boards, card)?, agent, now.seen.at, mut out)?
-        .Pulls(pulls) => pulls_read(mut boards, pulls, now, mut out)?
+        .Agent { card, agent, happened } => agent_seen(mut boards, card_at(boards, card)?, agent, happened, now, mut out)?
+        .Pulls { pulls, happened } => {
+            let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(boards, happened)
+            pulls_read(mut boards, pulls, now, mut out)?
+            for (i, told) in news { tell_of(mut boards, i, told, now, mut out)? }
+        }
         .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
         .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
-        .Synced { board, trouble } => {
+        .Synced { board, team, project, trouble } => {
             let b: u64 = board_at(boards, board)?
+            if !boards.boards[b].value.syncs_with(team, project) { return out }
             let Some(link) = boards.boards[b].value.linear.clone() else { return out }
             if trouble.is_none() { link.value.last_synced_at = .Some(now.seen.at) }
             link.value.last_sync_error = trouble.clone()
@@ -139,7 +144,8 @@ priv fn reminded(mut boards: data.Workspace, i: u64, at: base.Moment) {
     boards.cards[i].value.agent = .Some(agent)
 }
 
-priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>, at: base.Moment, mut out: data.Outcome) fails { data.Refused } {
+priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>, happened: Vec<data.Happening>, now: data.Now, mut out: data.Outcome) fails { data.Refused } {
+    let at: base.Moment = now.seen.at
     let .Some(kept) = boards.cards[i].value.agent.clone() else { return }
     let old: data.Agent = kept.value.clone()
     // The card has another agent by now.
@@ -158,6 +164,8 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
     boards.cards[i].value.agent = .Some(kept)
     if seen is .Some(there) { follow_title(mut boards.cards[i].value, boards.boards[b].value, old.thread_title, there.thread_title, at) }
     move_after(mut boards, i, old, new, at, mut out)?
+    let news: Vec<data.Happening> = still_new(old, new, happened)
+    if !news.is_empty() { tell_of(mut boards, i, news, now, mut out)? }
 }
 
 priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now, mut out: data.Outcome) fails { data.Refused } {

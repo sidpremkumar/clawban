@@ -5,7 +5,10 @@ namespace work
 /// More than any Mac takes, since how fast it goes isn't what is tested.
 const PATIENT_MS: u64 = 3_600_000
 
-priv bundle Tests = { std.sys.Host, std.os.Libc, Sys }
+priv bundle Tests = { std.sys.Host, std.os.Libc, Sys, Walk }
+
+/// The look at the folders further up, asked by itself: only root could make one that belongs to somebody else.
+priv shareable extern service Walk { fn is_kept(folder: i32, user: u32) -> i32 = "work_is_kept" }
 
 /// An empty home folder, and what [[ThisMac]] keeps.
 linear struct Home { path: str, dir: std.r#test.TempDir, state: Shared<std.sync.Mutex<Map<u64, Followed>>> }
@@ -100,17 +103,14 @@ test "a program is trusted only where nobody else could have put or changed it" 
         // The same file, for somebody it doesn't belong to.
         assert trusted(real, me + 1).is_none() && trusted("$home/bin/tool", me + 1).is_none()
         assert trusted("bin/tool", me).is_none() && trusted("$home/real", me).is_none() && trusted("$home/nothing", me).is_none()
-        for mode in [511u32, 509, 495, 420] {
-            allow(real, mode)?
-            assert trusted(real, me).is_none()
+        for path in [real.clone(), "$home/real"] {
+            for mode in [511u32, 509, 504, 495, 420] {
+                allow(path, mode)?
+                assert trusted(real, me).is_none()
+            }
+            allow(path, 448)?
+            assert trusted(real, me).is_some()
         }
-        allow(real, 448)?
-        for mode in [511u32, 504] {
-            allow("$home/real", mode)?
-            assert trusted(real, me).is_none()
-        }
-        allow("$home/real", 448)?
-        assert trusted(real, me).is_some()
         // Whoever may write a folder further up can change the one below for another, but not in one like /tmp.
         script("$home/up/on/bin", "tool", 493, "exit 0")?
         for (mode, is_fine) in [(511u32, false), (503, false), (1023, true), (509, true), (493, true)] { for folder in ["up", "up/on"] {
@@ -118,6 +118,10 @@ test "a program is trusted only where nobody else could have put or changed it" 
             assert trusted("$home/up/on/bin/tool", me).is_some() == is_fine
             allow("$home/$folder", 493)?
         } }
+        // Nor may one belong to somebody else, whatever its mode.
+        let bin = std.sys.Fs.open("$home/up/on/bin", .Read)?
+        defer std.sys.Fs.close_quiet(move bin)
+        assert Walk.is_kept(bin.borrow().raw_fd(), me) == 1 && Walk.is_kept(bin.borrow().raw_fd(), me + 1) == 0
     }
 }
 
@@ -181,7 +185,7 @@ test "a tool is found in its own folders, and one that is nowhere isn't installe
         assert mac.find("rex", folders("rex") ?? "") == .Some("$home/.local/bin/rex")
         provide { ThisMac(mac, h.state) } {
             let rex = "$home/.local/bin/rex"
-            assert outside.Programs.find("rex") == .Some(rex.clone()) && outside.Programs.find("t3").is_none() && outside.Programs.find("sh").is_none()
+            assert outside.Programs.find("rex") == .Some(rex.clone()) && outside.Programs.find("t3").is_none() && outside.Programs.find("sh").is_none() && outside.Programs.find("sqlite3") == .Some("/usr/bin/sqlite3")
             // One that somebody else could write is passed over.
             allow(rex, 511)?
             assert outside.Programs.find("rex") != .Some(rex.clone())
