@@ -176,7 +176,7 @@ fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost,
 }
 
 /// Tells AppKit what the app's state says now: windows and the colours of what moves. The menu bar waits for `sync_bar`.
-priv fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     if !l.seat.changed { return }
     l.seat.changed = false
     l.sync_windows()
@@ -212,7 +212,7 @@ priv fn Loop.sync_bar<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>) need
 }
 
 /// Opens, reloads and closes web pages as the app lists them now, before the frame that has their slots.
-priv fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     if !l.pages_old { return }
     l.pages_old = false
     for p in mut l.panes {
