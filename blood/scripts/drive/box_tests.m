@@ -5,13 +5,15 @@
 #import "../../shell/native/shell.h"
 #import <objc/runtime.h>
 
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, PICTURE };
+#include <sys/stat.h>
 void shell_start(void), shell_watch(uint64_t), shell_listen(void);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
 void shell_composer_look(uint64_t, uint32_t, float, const float *, size_t), shell_composer_looks(uint64_t, uint32_t, const uint32_t *, size_t);
 uint64_t shell_composer_heard(uint64_t, uint32_t), shell_composer_selected(uint64_t, uint32_t);
-uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_pasted(uint64_t, uint32_t, uint8_t *, size_t);
+uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_pasted(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_picture(uint64_t, uint32_t, uint8_t *, size_t);
+void shell_picture_forget(const uint8_t *, size_t);
 float shell_composer_height(uint64_t, uint32_t);
 
 static NSWindow *g_win;
@@ -22,6 +24,8 @@ static int g_failed;
 // What Blood and slots.m do for these two files.
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
+uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, size_t len, uint64_t w, uint64_t h) { (void)host, (void)image, (void)rgba, (void)len, (void)w, (void)h; return 0; }
+uint64_t blood_ui_image_release(uint64_t host, uint64_t image) { (void)host, (void)image; return 0; }
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (view) [g_win.contentView addSubview:view]; }
 
 static NSString *told(uint64_t (*ask)(uint64_t, uint32_t, uint8_t *, size_t)) {
@@ -75,6 +79,7 @@ static uint64_t g_edits;
 // What was sent, and what a turn left to do to the box.
 static NSMutableString *g_sent;
 static NSMutableArray<dispatch_block_t> *g_orders;
+static NSString *g_picture;
 
 static void order(NSString *text, uint64_t from, uint64_t to) {
     uint64_t edit = ++g_edits;
@@ -99,6 +104,7 @@ static void turn(bool sendable) {
         if (what == STEER) [g_sent appendFormat:@"<%@>", text], order(@"", 0, end);
         if (what == LINE) order(@"\n", from, to);
         if (what == PASTE) order(told(shell_composer_pasted), from, to);
+        if (what == PICTURE) g_picture = told(shell_composer_picture), [g_sent appendString:@"picture "];
         // The list's card in the place of "@p".
         if (what == TAB) order(@"card ", to - 2, to);
     }
@@ -170,6 +176,26 @@ int main(void) {
         }
         turn(false), turn(false);
         check("a letter whose window closed goes nowhere, and the next one isn't stuck", g_box.string, @"y");
+
+        // Only a picture on the pasteboard, as PNG and as the TIFF that some apps put there, which takes longer to turn into a file.
+        NSBitmapImageRep *dots = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:900 pixelsHigh:700 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+            isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        for (NSPasteboardType type in @[NSPasteboardTypePNG, NSPasteboardTypeTIFF]) {
+            [g_board clearContents], [g_board setData:type == NSPasteboardTypePNG ? [dots representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : dots.TIFFRepresentation forType:type];
+            g_box.string = @"", [g_box didChangeText], [g_sent setString:@""], g_picture = nil;
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+            press(@"a"), press(@"V"), press(@"⏎");
+            for (int n = 0; n < 500 && ![g_sent hasSuffix:@"]"]; n++) turn(true), usleep(4000);
+            struct stat file = {}, folder = {};
+            stat(g_picture.UTF8String, &file), stat(g_picture.stringByDeletingLastPathComponent.UTF8String, &folder);
+            NSData *path = [g_picture dataUsingEncoding:NSUTF8StringEncoding];
+            bool png = [NSBitmapImageRep imageRepWithContentsOfFile:g_picture].pixelsWide == 900 && [g_picture hasSuffix:@".png"];
+            shell_picture_forget(path.bytes, path.length);
+            check(type.UTF8String, [NSString stringWithFormat:@"%@ paste %d png %d %o %o left %d", g_sent, [g_box validateUserInterfaceItem:item], png, file.st_mode & 0777, folder.st_mode & 0777, !access(g_picture.UTF8String, F_OK)],
+                @"picture [a] paste 1 png 1 600 700 left 0");
+        }
+        shell_picture_forget((const uint8_t *)__FILE__, sizeof __FILE__ - 1);
+        check("only pasted pictures are removed", access(__FILE__, F_OK) ? @"gone" : @"there", @"there");
 
         [g_board clearContents], [g_board setString:@"one\x1etwo\x1fthree\ufffc" forType:NSPasteboardTypeString];
         g_box.string = @"";

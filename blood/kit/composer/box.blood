@@ -14,6 +14,8 @@ pub enum Heard {
     Steer
     NewLine
     Paste { text: str }
+    /// A picture was pasted, and is now a PNG file only this user can read. Without a path it couldn't be written.
+    PastePicture { path: str }
     Up
     Down
     Tab
@@ -36,6 +38,8 @@ pub enum Order {
     Focus
     /// The box is gone from the screen for good.
     Close
+    /// Removes a pasted picture's file.
+    Forget { path: str }
 }
 
 /// Keys that a list over the box takes before the box does.
@@ -51,12 +55,18 @@ pub enum Want {
     List { key: ListKey }
     /// The text or the caret moved: the list after "@" may have to open or close.
     Look
+    /// A picture was pasted: the last of `pictures`.
+    Picture
+    /// One was pasted and couldn't be kept.
+    NoPicture
 }
 
 pub struct Draft {
     /// The box's own text, with `PILL` for each of `links`.
     pub text: str = ""
     pub links: Vec<str> = []
+    /// The files of the pictures that were pasted. They go with `drop_picture` and `close`.
+    pub pictures: Vec<str> = []
     pub from: u64 = 0
     pub to: u64 = 0
     pub focused: bool = false
@@ -160,7 +170,18 @@ pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme) {
     d.look()
 }
 
-pub fn Draft.close(mut d: Draft) { d.orders.push(.Close) }
+pub fn Draft.close(mut d: Draft) {
+    for path in d.take_pictures() { d.forget(path) }
+    d.orders.push(.Close)
+}
+
+/// Takes one of `pictures` off the draft.
+pub fn Draft.drop_picture(mut d: Draft, at: u64) { if d.pictures.try_remove(at) is .Some(path) { d.forget(path) } }
+
+/// Hands over `pictures` to be sent. Their files stay until `forget`, or a day after a crash.
+pub fn Draft.take_pictures(mut d: Draft) -> Vec<str> { std.mem.replace(mut d.pictures, []) }
+
+pub fn Draft.forget(mut d: Draft, path: str) { d.orders.push(.Forget { path: path.clone() }) }
 
 pub fn Draft.open_list(mut d: Draft, open: bool) {
     if d.list_open == open { return }
@@ -238,6 +259,11 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
         .Paste { text } => {
             d.insert(text)
             .Some(.Look)
+        }
+        .PastePicture { path } => {
+            if path.is_empty() { return .Some(.NoPicture) }
+            d.pictures.push(move path)
+            .Some(.Picture)
         }
         .Up => .Some(.List { key: .Up })
         .Down => .Some(.List { key: .Down })

@@ -193,6 +193,24 @@ test "signs that mean something to the box don't come in with what is pasted" {
     assert b.d.markdown() == "ab"
 }
 
+test "pasted pictures keep their files until they are taken off, forgotten or the box closes" {
+    let d = Draft.new("look")
+    let _ = d.take_orders()
+    for path in ["/p/1.png", "/p/2.png", "/p/3.png"] { assert d.hear(.PastePicture { path: path.clone() }, true) is .Some(.Picture) }
+    assert d.hear(.PastePicture { path: "" }, true) is .Some(.NoPicture)
+    d.drop_picture(1)
+    d.drop_picture(9)
+    assert d.pictures == ["/p/1.png", "/p/3.png"] && d.take_orders() == [.Forget { path: "/p/2.png" }]
+    // What is sent stays until the app says so.
+    let sent = d.take_pictures()
+    d.set("")
+    let _ = d.take_orders()
+    d.forget(sent[0])
+    let _ = d.hear(.PastePicture { path: "/p/4.png" }, true)
+    d.close()
+    assert d.take_orders() == [.Forget { path: "/p/1.png" }, .Forget { path: "/p/4.png" }, .Close]
+}
+
 test "another theme colours the letters that are there again" {
     let d = Draft.new("- `a`")
     let _ = d.take_orders()

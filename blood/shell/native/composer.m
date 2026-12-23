@@ -4,7 +4,7 @@
 #import "shell.h"
 
 // What happened in a box, numbered as composer.blood reads it, and the looks of kit/composer.
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, PICTURE };
 enum { MARKER, CODE, BLOCK, FENCE, BOX };
 // Room round a code block's own box, which the view has more than the text on both sides: `BLOCK_ROOM` in kit/composer.
 static CGFloat const ROOM = 6;
@@ -44,6 +44,9 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 @interface Composer : NSTextView
 @property NSMutableArray<NSNumber *> *events;
 @property NSString *pasted;
+// Pasted ones that weren't told yet, and the last that was.
+@property NSMutableArray<ShellPasted *> *pictures;
+@property NSString *picture;
 @property bool listOpen;
 // The last edit it was given.
 @property uint64_t edit;
@@ -61,6 +64,7 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
     if (item.action == @selector(undo:)) return self.undoes.canUndo;
     if (item.action == @selector(redo:)) return self.undoes.canRedo;
+    if (item.action == @selector(paste:)) return [NSPasteboard.generalPasteboard availableTypeFromArray:@[NSPasteboardTypeString, NSPasteboardTypePNG, NSPasteboardTypeTIFF]] != nil;
     return [super validateUserInterfaceItem:item];
 }
 // Blood answers a key that isn't text with an edit, or sends what is there. What was typed behind it has to come after that.
@@ -125,10 +129,18 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 
 - (void)paste:(id)sender {
     (void)sender;
-    NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-    if (!text.length) return;
-    self.pasted = text;
-    [self tell:PASTE];
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    NSString *text = [board stringForType:NSPasteboardTypeString];
+    // A cell of a table or a part of a web page brings a picture of itself along with its text.
+    if (text.length) {
+        self.pasted = text;
+        [self tell:PASTE];
+        return;
+    }
+    NSData *png = [board dataForType:NSPasteboardTypePNG], *tiff = png ? nil : [board dataForType:NSPasteboardTypeTIFF];
+    if (!png && !tiff) return;
+    [self.pictures addObject:shell_picture_keep(png, tiff)];
+    [self tell:PICTURE];
 }
 // What is dropped, dictated or typed. Signs that mean something to Blood (`cleaned` in kit/composer) aren't for a message.
 - (void)insertText:(id)text replacementRange:(NSRange)r {
@@ -262,6 +274,7 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     Composer *c = [Composer textViewUsingTextLayoutManager:NO];
     c.frame = scroll.bounds;
     c.events = [NSMutableArray new];
+    c.pictures = [NSMutableArray new];
     c.undoes = [NSUndoManager new];
     c.verticallyResizable = YES;
     c.autoresizingMask = NSViewWidthSizable;
@@ -388,6 +401,7 @@ void shell_composer_looks(uint64_t host, uint32_t slot, const uint32_t *looks, s
 
 // Each of these copies text to `out` if it fits, and answers how long it is.
 uint64_t shell_composer_text(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).string ?: @"", out, cap); }
+uint64_t shell_composer_picture(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).picture ?: @"", out, cap); }
 uint64_t shell_composer_pasted(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).pasted ?: @"", out, cap); }
 
 // The pills' links in their order, each with U+001E behind it.
@@ -433,6 +447,12 @@ uint64_t shell_composer_heard(uint64_t host, uint32_t slot) {
     Composer *c = box(host, slot);
     if (!c.events.count) return 0;
     uint64_t what = c.events.firstObject.unsignedLongLongValue;
+    if (what == PICTURE) {
+        // What came after it waits too, so Return behind a paste sends the picture.
+        if (!c.pictures.firstObject.done) return 0;
+        c.picture = c.pictures.firstObject.path;
+        [c.pictures removeObjectAtIndex:0];
+    }
     [c.events removeObjectAtIndex:0];
     // Many changes in a row are one: the text is read as it is now.
     if (what == TEXT && c.events.firstObject.intValue == TEXT) return shell_composer_heard(host, slot);

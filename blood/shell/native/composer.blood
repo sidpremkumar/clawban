@@ -16,6 +16,8 @@ pub extern service Composers {
     fn text(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_text";
     fn links(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_links";
     fn pasted(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_pasted";
+    fn picture(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_picture";
+    fn forget(path: [u8]) = "shell_picture_forget";
     fn selected(host: u64, slot: u32) -> u64 = "shell_composer_selected";
     fn edited(host: u64, slot: u32) -> u64 = "shell_composer_edited";
     fn height(host: u64, slot: u32) -> f32 = "shell_composer_height";
@@ -34,6 +36,8 @@ priv fn read_text(read: |mut [u8]| -> u64) -> str {
 
 /// Does one order to the box in `slot`, which it makes when there is none.
 pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composers } {
+    // This is for the draft's files, and needs no box.
+    if order is .Forget { path } { return Composers.forget(std.bytes.of_str(path)) }
     Composers.open(host, slot)
     match order {
         .Dress { label, hint, points, colors } => {
@@ -51,6 +55,7 @@ pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composer
         .List { open } => Composers.list(host, slot, if open { 1 } else { 0 })
         .Focus => Composers.focus(host, slot)
         .Close => Composers.close(host, slot)
+        .Forget { .. } => {}
     }
 }
 
@@ -75,7 +80,8 @@ pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers }
                 8 => .Tab
                 9 => .Escape
                 10 => .Focus
-                _ => .Blur
+                11 => .Blur
+                _ => .PastePicture { path: read_text({ mut b => Composers.picture(host, slot, mut b) }) }
             }
             out.push((slot, move heard))
         }
