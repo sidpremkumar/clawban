@@ -188,6 +188,13 @@ test "a pane is closed only when it is alone, and is gone when that comes back" 
                 outside.Agents.act(thread(), .Settle(true), true)?
                 assert outside.asked(w.system).len() == gone.len() && !outside.asked(w.system).contains(CLOSE)
             }
+            // Its worktree would go next, so an answer that can't be read whole says nothing.
+            know(w.known, pane())
+            for answer in torn() {
+                w.answers([answer.clone()])
+                assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .Unreadable } else { false }
+                assert !outside.asked(w.system).contains(CLOSE) && pane_of(w.known, thread()).is_some()
+            }
             // A Rex that runs and says something else hasn't said that the pane is gone, nor has one that wouldn't close it.
             know(w.known, pane())
             w.answers([no("internal error"), sessions_with("x")])

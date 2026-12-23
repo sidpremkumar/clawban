@@ -17,21 +17,36 @@ priv fn sessions(answer: str) -> Vec<(str, str)> fails { outside.Failed } {
     out
 }
 
-/// The windows in what `rex session inspect` prints.
-priv fn windows(answer: str) -> Vec<Window> fails { outside.Failed } {
+/// The windows in what `rex session inspect` prints. `whole` is for whoever takes a pane that isn't in it for gone: then a list that is
+/// missing, or a window or pane that can't be read, makes all of it unreadable. Else they are left out.
+priv fn windows(answer: str, whole: bool) -> Vec<Window> fails { outside.Failed } {
     let session = object(answer) ?? fail unreadable("a session")
     if id_in(session, "session_id", { id => is_session(id) }).is_none() { fail unreadable("a session") }
+    if whole && !is_whole(session, "windows") { fail unreadable("a session's windows") }
     let out: Vec<Window> = []
     for window in objects_in(session, "windows") ?? [] {
-        let .Some(id) = id_in(window, "window_id", { id => is_window(id) }) else { continue }
+        let .Some(id) = id_in(window, "window_id", { id => is_window(id) }) else { if whole { fail unreadable("a window") } else { continue } }
+        if whole && !has_all_blocks(window) { fail unreadable("a window's panes") }
         let blocks: Vec<Block> = []
         for block in blocks_in(window) {
-            let .Some(b) = id_in(block, "block_id", { id => is_block(id) }) else { continue }
+            let .Some(b) = id_in(block, "block_id", { id => is_block(id) }) else { if whole { fail unreadable("a pane") } else { continue } }
             blocks.push(Block { id: b, label: text_in(block, "label") ?? "", creator: text_in(block, "creator_name") ?? "" })
         }
         out.push(Window { label: text_in(window, "label") ?? id.clone(), id, blocks })
     }
     out
+}
+
+/// Whether `key` is a list of objects and of nothing else.
+priv fn is_whole(from: std.json.Value, key: str) -> bool {
+    let list = from.get_view(key) ?? return false
+    let .Some(all) = objects_in(from, key) else { return false }
+    all.len() == list.len()
+}
+
+priv fn has_all_blocks(window: std.json.Value) -> bool {
+    let .Some(layers) = objects_in(window, "layers") else { return is_whole(window, "blocks") }
+    is_whole(window, "layers") && layers.all({ layer => is_whole(layer, "blocks") })
 }
 
 /// A window's panes, which are in layers.
@@ -46,7 +61,9 @@ priv fn blocks_in(window: std.json.Value) -> Vec<std.json.Value> {
 struct Program {
     /// Set once it has ended.
     exit: Option<i32> = .None
-    name: str = "", argv0: str = "", path: str = "", folder: str = "", child: str = ""
+    name: str = "", argv0: str = "", path: str = "", folder: str = ""
+    /// The path of what the pane was opened with, only when Rex names no program in the foreground: that may be another by now.
+    child: str = ""
 }
 
 /// In what `rex block call process` prints. The exit is a number, or an object with a `code`; of a signal nobody knows more than
@@ -65,8 +82,7 @@ priv fn program_in(answer: str) -> Program fails { outside.Failed } {
         program.argv0 = text_in(at, "argv0") ?? ""
         program.path = text_in(at, "path") ?? ""
         program.folder = text_in(at, "cwd") ?? ""
-    }
-    if part(all, "child") is .Some(at) { program.child = text_in(at, "path") ?? "" }
+    } else if part(all, "child") is .Some(at) { program.child = text_in(at, "path") ?? "" }
     program
 }
 

@@ -34,7 +34,7 @@ priv fn sight(
     if end_of(state, pane.block_id.text) is .Some(end) { return .Seen(ended(pane, end)) }
     if std.sys.Clock.now() >= until { return .Unread(outside.Failed { fault: .TimedOut, why: "Rex took too long to answer about others." }) }
     note_look(state, thread)
-    if !seen.contains(session) { seen.insert(session.clone(), try inspect(secrets, session, until)) }
+    if !seen.contains(session) { seen.insert(session.clone(), try inspect(secrets, session, true, until)) }
     let got = try agent_in(state, states, secrets, pane, seen.lookup(session) ?? .Ok([]), until)
     match got {
         .Ok(found) => found,
@@ -47,10 +47,11 @@ priv fn sight(
     }
 }
 
-/// The windows of a session; one that is gone has none.
-fn inspect(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, until: u64) -> Vec<Window> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    if !is_session(session) { return [] }
-    windows(read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until) catch { e => if e.fault == .NotFound { return [] } else { fail e } })?
+/// The windows of a session; one that is gone has none. `whole` as in [[windows]].
+fn inspect(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, whole: bool, until: u64) -> Vec<Window> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    // Rex can't be asked about it, so nobody knows that it is gone.
+    if !is_session(session) { fail unreadable("the id of a session") }
+    windows(read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until) catch { e => if e.fault == .NotFound { return [] } else { fail e } }, whole)?
 }
 
 priv fn agent_in(
