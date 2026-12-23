@@ -1,0 +1,33 @@
+/// Parts beside and under each other, laid out without a window.
+namespace kit
+
+priv struct Flowing { room: f32, widths: Vec<f32> }
+
+priv fn draw_flowing(a: Flowing, mut v: ui.View<bool>) {
+    v.col("page", ui.Box.fill()) { mut v => flow(mut v, "flow", a.room, 8.0, a.widths) { mut v, i => v.rect("part-$i", ui.Box { w: pt(a.widths[i]), h: pt(20.0) }) } }
+}
+
+test "parts stand beside each other while there is room, and else under each other, none left out" {
+    let three: Vec<f32> = [100.0, 60.0, 40.0]
+    // The room, the widths, and the row each part is in.
+    let cases: Vec<(f32, Vec<f32>, Vec<u64>)> = [
+        (0.0, three.clone(), [0, 0, 0]), (216.0, three.clone(), [0, 0, 0]), (215.0, three.clone(), [0, 0, 1]), (110.0, three.clone(), [0, 1, 1])
+        (50.0, three, [0, 1, 2]), (300.0, [], [])
+    ]
+    for (room, widths, rows) in cases {
+        let a = Flowing { room, widths: widths.clone() }
+        let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, draw_flowing)
+        let (all, last, first) = (ui.key("page").child("flow"), 0u64, 0u64)
+        let one = rows.view_of().all({ row => row == 0 })
+        for i in 0..widths.len() {
+            if i > 0 && rows[i] != rows[i - 1] { first = i }
+            let id = if one { all.child("part-$i") } else { all.child("line").index(first).child("part-$i") }
+            let at = w.rect_of(id) ?? ui.Rect.zero()
+            assert at.w == widths[i] && at.y == rows[i].to_f32() * (20.0 + SPACE_XS)
+            last = i + 1
+        }
+        assert last == widths.len()
+    }
+}

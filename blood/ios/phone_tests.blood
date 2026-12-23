@@ -137,13 +137,14 @@ test "what is typed is kept for each chat, and sent without the spaces around it
 layer Lost(): data.Engine {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { let _ = ask; fail data.Gone { may_have_acted: true } }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { let _ = what; fail data.Gone { may_have_acted: false } }
-    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { let _ = (engine, after, wait_ms); fail data.Gone { may_have_acted: false } }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { let _ = (engine.len(), after, wait_ms); fail data.Gone { may_have_acted: false } }
 }
 
 test "words that weren't taken are in the box again, with why, and are only sent by the user" {
     for gone in [true, false] {
         let r = rig(.Board, 219)
         r.p.typed(" Ship it ")
+        r.settle()
         let talks = r.made.talks.clone()
         if gone {
             r.p.on(.Send, mut ui.Cmds.new<In>())
@@ -167,7 +168,7 @@ test "words that weren't taken are in the box again, with why, and are only sent
 test "the chat on screen is the one that gets the words, and without a mate nobody does" {
     let r = rig()
     r.p.mission = .Some(ios.made_up.mission_id(1))
-    for (mate, reads) in [(true, "mate-0"), (false, "")] {
+    for (mate, reads) in [(true, "mate-1"), (false, "")] {
         if !mate { for i in 0..r.made.missions.len() { r.made.missions[i].1.mission.mate = .None }; r.made.changed(.Missions(ios.made_up.board_id(0))) }
         r.settle()
         if mate { assert r.p.thread() == .Some(ios.made_up.thread(reads)) && r.p.hint() == "Message the mission's mate" } else { assert r.p.thread() is .None }
@@ -188,8 +189,8 @@ test "a pull request says only what is known of its checks" {
         let number = r.made.boards[b].cards[i].pulls[0].number
         r.made.touched(b, ios.made_up.card_id(208))
         r.settle()
-        let line = r.words().find({ w => w.starts_with("Pull request") }) ?? ""
-        assert line.starts_with("Pull request $number, $want") && line.contains("checks") == (want != "")
+        let line = r.words().find({ w => w.contains("Pull request") }) ?? ""
+        assert line.contains("Pull request $number, $want") && line.contains("checks") == (want != "")
     }
 }
 

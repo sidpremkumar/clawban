@@ -33,18 +33,25 @@ priv fn draw_header(mut v: ui.View<In>, s: Bridge, t: kit.Theme) {
     let blocking = s.rows.count { row => row.blocking && row.waits(s.now) }
     let review = s.keys.len() - blocking
     kit.head(mut v, "header", kit.HeadLook {}, t) { mut v =>
-        if s.keys.is_empty() { v.text("none", "Nothing needs you", t.words(mut v, .Meta, .TextFaint)) }
-        if blocking > 0 { v.text("blocking", "$blocking blocking", t.strong(mut v, .Mono, .AmberText)) }
-        if blocking > 0 && review > 0 {
-            v.text("dot", "·", t.words(mut v, .Meta, .TextFaint))
-            v.decorative()
-        }
-        if review > 0 { v.text("review", "$review review", t.words(mut v, .Mono, .TextDim)) }
-        v.space()
-        v.stack("order", ui.Box.hug()) { mut v =>
-            kit.segmented(mut v, "by", "Order", ["Priority", "Board"], if s.by_board { 1 } else { 0 }, t, { pick => In.Order { by_board: pick.ix == 1, focus: pick.focus } })
-            kit.tip(mut v, "Priority: what blocks work first, then the longest wait. Board: the same, one board at a time.")
-        }
+        let (blocks, looks) = (if blocking > 0 { "$blocking blocking" } else { "" }, if review > 0 { "$review review" } else { "" })
+        let room = s.width - 2.0 * kit.SPACE_LG
+        let order = ["Priority", "Board"]
+        let widths = [v.measure_text("$blocks · $looks", t.font_in(.Mono, ui.FACE_SEMIBOLD)) + 2.0 * SIDE, kit.segmented_width(mut v, order, t)]
+        kit.flow(mut v, "parts", room, SIDE, widths) { mut v, i => match i {
+            0 => v.row("waits", ui.Box { w: .Fill, align: .Center, gap: SIDE }) { mut v =>
+                if s.keys.is_empty() { v.text("none", "Nothing needs you", t.words(mut v, .Meta, .TextFaint)) }
+                if blocks != "" { v.text("blocking", blocks, t.strong(mut v, .Mono, .AmberText)) }
+                if blocks != "" && looks != "" {
+                    v.text("dot", "·", t.words(mut v, .Meta, .TextFaint))
+                    v.decorative()
+                }
+                if looks != "" { v.text("review", looks, t.words(mut v, .Mono, .TextDim)) }
+            }
+            _ => v.stack("order", ui.Box.hug()) { mut v =>
+                kit.segmented(mut v, "by", "Order", order, if s.by_board { 1 } else { 0 }, t, { pick => In.Order { by_board: pick.ix == 1, focus: pick.focus } }, room)
+                kit.tip(mut v, "Priority: what blocks work first, then the longest wait. Board: the same, one board at a time.")
+            }
+        } }
     }
 }
 
@@ -152,15 +159,18 @@ fn Bridge.waited(s: Bridge, row: data.BridgeRow) -> str { if row.since is .Some(
 /// Where it comes from, how long it has waited, and what answers it.
 priv fn draw_whole(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, names_board: bool, t: kit.Theme) {
     v.col("whole", ui.Box { max_w: WHOLE, gap: 12.0, pad: if s.is_wide() { ui.Insets.zero() } else { ui.Insets.xy(10.0, 8.0) } }) { mut v =>
-        v.row("origin", ui.Box { align: .Center, gap: SIDE }) { mut v =>
-            if names_board {
+        let (tier, wait) = (if row.blocking { "Blocking" } else { "Review" }, s.waited(row))
+        let board = if names_board { kit.button_width(mut v, row.board_name, t) + t.scaled(14.0) + SIDE } else { 0.0 }
+        // Beside the list there is room for all of it.
+        let widths = [board, if s.is_wide() { kit.badge_width(mut v, tier, t) } else { 0.0 }, v.measure_text("waiting $wait", t.font(.Mono))]
+        kit.flow(mut v, "origin", if s.is_wide() { 0.0 } else { s.width - 40.0 }, SIDE, widths) { mut v, i => match i {
+            0 => if names_board {
                 if s.icons.view_of().find_index({ one => one.0 == row.board }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
                 kit.button(mut v, "board", row.board_name, kit.ButtonLook { kind: .Bare, tip: "Show the board" }, t, .Show(.Board(row.board)))
             }
-            if s.is_wide() { kit.badge(mut v, "tier", if row.blocking { "Blocking" } else { "Review" }, kit.BadgeLook { as_: .Pill, tint: if row.blocking { .Some(t.shade(.Amber)) } else { .None } }, t) }
-            let wait = s.waited(row)
-            if wait != "" { v.text("waited", "waiting $wait", t.words(mut v, .Mono, .TextFaint)) }
-        }
+            1 => if s.is_wide() { kit.badge(mut v, "tier", tier, kit.BadgeLook { as_: .Pill, tint: if row.blocking { .Some(t.shade(.Amber)) } else { .None } }, t) }
+            _ => if wait != "" { v.text("waited", "waiting $wait", t.words(mut v, .Mono, .TextFaint)) }
+        } }
         if row.what is .Card { row: card, .. } && card.needs != .Some(.Answer) { draw_card(mut v, s, key_of(row), card, t) } else { draw_other(mut v, s, row, t) }
     }
 }
