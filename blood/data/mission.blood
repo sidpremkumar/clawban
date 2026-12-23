@@ -183,6 +183,29 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     pub updated_at: base.Moment = LONG_AGO
 }
 
+/// What the user calls it.
+pub fn Phase.label(phase: Phase) -> str {
+    match phase {
+        .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => "Build"
+        .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled"
+    }
+}
+
+pub fn CheckKind.label(kind: CheckKind) -> str { if kind == .Performance { "Performance sweep" } else { "Bug sweep" } }
+
+/// What it looks for, as whoever runs it is told.
+pub fn CheckKind.means(kind: CheckKind) -> str {
+    match kind {
+        .Performance => "Performance sweep (`performance`): look at the mission's merged PRs for regressions (main-thread work, extra redraws, repeated network or disk work, unbounded lists, memory), and measure in the running app where you can; report numbers when you have them."
+        .Bugs => "Bug sweep (`bugs`): read every merged PR's diff together for bugs, edge cases and error paths, and for how the stages fit together; run the tests."
+    }
+}
+
+/// What a whole review of a plan covers, in this order.
+pub const LENSES: [Lens; 5] = [.Product, .Architecture, .Design, .Devex, .Security]
+
+pub fn Verdict.label(verdict: Verdict) -> str { match verdict { .Pass => "PASS", .NeedsWork => "NEEDS WORK", .Blocked => "BLOCKED" } }
+
 /// Whether the user is reading its plan, or the new one of an amendment. Nothing may change under their eyes then.
 pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amendments.any { a => a.value.status == .Pending } }
 
@@ -191,3 +214,10 @@ pub fn Mission.is_synced(m: Mission) -> bool { m.sync_to_linear && m.phase != .C
 
 /// Whether a mate of its own has it. One that was settled has left it, and then the captain does.
 pub fn Mission.has_mate(m: Mission) -> bool { m.mate is .Some(mate) && !(mate.value.settled ?? false) }
+
+/// The number that the user's next decision gets: the "3" of "D3".
+pub fn Mission.next_decision_number(m: Mission) -> u32 {
+    let last: u32 = 0
+    for one in m.decisions { last = std.num.max(last, one.value.number) }
+    last + 1
+}
