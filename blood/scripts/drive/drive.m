@@ -16,6 +16,7 @@
 //   clip TEXT (puts it on the app's own pasteboard) · shot NAME · ax NAME · press LABEL (through accessibility)
 //   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
 //   a few tenths of a second behind that tree: use it before a shot)
+//   gone WORDS (waits until they aren't in that tree)
 //   drop N (the display takes none of the next N frames) · turns MS LEAST MOST (fails unless the app looks for events that many
 //   times meanwhile)
 //   pixel X Y RRGGBB (waits until the window's picture has about that colour there)
@@ -354,7 +355,7 @@ static void eyes(NSString *what, NSString *name) {
     if ([what isEqual:@"shot"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", [NSString stringWithFormat:@"%@/%@.png", out, name]]];
     if ([what isEqual:@"pixel"]) args = [[args arrayByAddingObject:g_win.title ?: @""] arrayByAddingObjectsFromArray:[name componentsSeparatedByString:@" "]];
     if ([what isEqual:@"see"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", name]];
-    if ([what isEqual:@"press"] || [what isEqual:@"expect"]) args = [args arrayByAddingObject:name];
+    if ([what isEqual:@"press"] || [what isEqual:@"expect"] || [what isEqual:@"gone"]) args = [args arrayByAddingObject:name];
     char *argv[8] = { 0 };
     for (NSUInteger i = 0; i < args.count; i++) argv[i] = strdup(args[i].UTF8String);
     posix_spawn_file_actions_t files;
@@ -408,7 +409,7 @@ static void run_line(NSString *line) {
     else if (is(@"wait")) usleep((useconds_t)(a * 1000));
     else if (is(@"say")) fprintf(stderr, "drive: %s\n", words.UTF8String);
     else if (!g_win) stop(1, "name a window with win before ", name.UTF8String);
-    else if (is(@"shot") || is(@"ax") || is(@"press") || is(@"pixel") || is(@"expect") || is(@"see")) eyes(name, words);
+    else if (is(@"shot") || is(@"ax") || is(@"press") || is(@"pixel") || is(@"expect") || is(@"gone") || is(@"see")) eyes(name, words);
     else if (is(@"size")) on_main(^{ [g_win setContentSize:NSMakeSize(a, b)]; });
     else if (is(@"trap")) {
         on_main(^{ plant_trap(), key(0, 0, @"!"); });

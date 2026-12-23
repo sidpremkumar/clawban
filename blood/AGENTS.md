@@ -15,10 +15,11 @@ blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itsel
 
 Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
 
-**At every Blood update**, also play `drive/play.sh windows dialog`, `mac menus`, `mac write` and `mac recover`. `shell/native/` knows three things about Blood's
-views that Blood doesn't promise: the one for dialogs is of the class `UiOverlayMetalView` (`slots.m`), the
-one that takes keys is of the class `UiMetalView` (`composer.m`, for Tab out of the box to write in), and all their classes start
-with `Ui` (`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell.
+**At every Blood update**, also play `drive/play.sh windows dialog`, `windows boxes`, `mac menus`, `mac write` and `mac recover`.
+`shell/native/` knows three things about Blood's views that Blood doesn't promise: it hands clicks, the wheel and keys to any view beside its own,
+and keeps them only where a dialog covers all of that view (`slots.m`, for native views in dialogs); the one that takes keys is of
+the class `UiMetalView` (`composer.m`, for a box to write in that gives up the keyboard); and all their classes start with `Ui`
+(`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell.
 
 **GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
 branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
@@ -185,6 +186,8 @@ answer is exit 0, or exit 1 with the reason:
 - `ui.app.Runner` draws before the app can place a native view, so it trails by a frame: hence our loop in `shell`.
 - The loop has one autorelease pool, emptied each turn before it waits (`shell_drain`). Native code that it calls needs none
   of its own; what may run on another thread, such as `shell_wake`, does.
+- In our Objective-C, `fileSystemRepresentation` throws for a path with a NUL or one too long, and that ends the app: use
+  `getFileSystemRepresentation:maxLength:`.
 - Blood sees no right clicks, no system dark mode, no Increase Contrast, and can't type into its own editor of several lines.
 - A moving thing redraws the whole window at the display's rate, also when hidden: a spinner took 23% of a core. Use a Core
   Animation layer.
