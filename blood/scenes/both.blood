@@ -1,0 +1,121 @@
+/// Both screens in one window, as in the Rust app: the sidebar, the board it picks, and its captain's chat at the edge.
+namespace scenes
+
+/// As wide as the Rust app's `Panel::Captain` is at first, with its line.
+priv const PANEL: f32 = 380.0
+priv const RULE: f32 = 1.0
+/// The room the window's own three buttons take in a bar.
+priv const BUTTONS: f32 = 84.0
+
+/// What the scene keeps of the boards that aren't on show. Only `home` has a captain.
+pub struct Both { home: base.Id<base.of.Board>, shown: Option<base.Id<base.of.Board>> = .None, kept: Vec<(base.Id<base.of.Board>, Vec<board.Column>)> = [] }
+
+pub fn Both.new() -> Both { Both { home: id(1) } }
+
+priv fn all_id() -> ui.Id { ui.key("window").child("both") }
+priv fn screens_id() -> ui.Id { all_id().child("screens") }
+
+/// Before the scene: the sidebar, the board and the chat go to their places in it. The board that shows is `home`'s.
+fn Scenes.join(mut s: Scenes) {
+    s.sidebar = SidebarScene.new(screens_id().child("left").child("sidebar"), all_id().child("over").child("above"))
+    s.both = Both { shown: .Some(id(1)), ..Both.new() }
+    s.put_board(s.board.cols.clone())
+    if s.picks { s.put_captain([chat.harbour(), chat.asking()]) }
+}
+
+/// After it, each is a scene of its own again, and the board that of `home`.
+fn Scenes.part(mut s: Scenes) {
+    s.look_at(.Some(s.both.home))
+    s.both = Both.new()
+    s.board = as_set(board_of(s.board.cols.clone()), s.board)
+    s.sidebar = SidebarScene.alone()
+}
+
+/// A board with what the Mac is set to, as another one had it.
+priv fn as_set(move b: board.Board, was: board.Board) -> board.Board {
+    b.less_motion = was.less_motion
+    b
+}
+
+fn Scenes.put_captain(mut s: Scenes, move talks: Vec<chat.Talk>) {
+    let c = chat.Screen.new(move talks, screens_id().child("right").child("talk"))
+    c.names = chat.harbour_names()
+    s.put_chat(move c)
+}
+
+/// The 2,000 cards beside the 2,000 messages.
+fn measured_both(move cols: Vec<board.Column>, move lines: chat.Lines) -> Scenes {
+    let s = Scenes.new(.Some(.Both), move cols, false)
+    let c = chat.Talk.new("captain", "Captain", "The captain", lines.items())
+    c.note = kit.counted(c.len(), "message")
+    s.put_captain([move c])
+    s
+}
+
+priv fn Scenes.put_board(mut s: Scenes, move cols: Vec<board.Column>) {
+    s.board = as_set(board.Board.new(screens_id().child("middle").child("place").child("board"), move cols), s.board)
+}
+
+/// After the sidebar heard something: the board it is on now.
+fn Scenes.follow(mut s: Scenes) {
+    if s.scene is .Some(.Both) { s.look_at(if s.sidebar.s.on is .Board(at) { .Some(at) } else { .None }) }
+}
+
+/// Shows another board, and keeps the one that showed as it is now.
+priv fn Scenes.look_at(mut s: Scenes, at: Option<base.Id<base.of.Board>>) {
+    if at == s.both.shown { return }
+    if s.both.shown is .Some(was) { s.both.kept.push((was, s.board.cols.clone())) }
+    s.both.shown = at
+    let .Some(now) = at else { return s.put_board([]) }
+    if s.both.kept.view_of().find_index({ one => one.0 == now }) is .Some(ix) {
+        if s.both.kept.try_remove(ix) is .Some((_, cols)) { return s.put_board(move cols) }
+    }
+    s.put_board(if s.sidebar.row(now) is .Some(row) { plain_columns(row.open) } else { [] })
+}
+
+/// What a board has that nobody opened yet: as many cards as the sidebar counts.
+priv fn plain_columns(open: u32) -> Vec<board.Column> {
+    let titles: [str; 4] = ["Sweep the pier", "Oil the winch", "Count the ropes", "Write to the harbour master"]
+    let cards: Vec<board.Card> = [board.Card { id: "HRB-${40 + i}", title: titles[i % 4].clone(), issue: "HRB-${40 + i}", agent: .None { can_start: true } } for i in 0..open.to_u64()]
+    [
+        board.Column { id: "todo", title: "To do", color: kit.white(0.6), cards: move cards }
+        board.Column { id: "doing", title: "In progress", color: kit.parse_hex("#B27AFA") ?? kit.white(0.6) }
+        board.Column { id: "done", title: "Done", color: kit.parse_hex("#4DCC85") ?? kit.white(0.6), done: true }
+    ]
+}
+
+/// The room the chat has for its text.
+fn Scenes.chat_room(s: Scenes, window: f32) -> f32 { if s.scene is .Some(.Both) { PANEL - RULE } else { window } }
+
+pub fn draw_both(s: Scenes, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.stack("both", ui.Box.fill()) { mut v =>
+        v.row("screens", ui.Box.fill()) { mut v =>
+            v.scope("left", { move what: sidebar.In => Msg.Sidebar { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", s.sidebar.s, t) }
+            v.col("middle", ui.Box.fill()) { mut v => draw_middle(s, mut v) }
+            v.row("right", ui.Box { w: kit.pt(PANEL), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => draw_right(s, mut v) }
+        }
+        v.scope("over", { move what: sidebar.In => Msg.Sidebar { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", s.sidebar.s, t) }
+    }
+}
+
+priv fn draw_middle(s: Scenes, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let shown: Option<data.BoardRow> = if s.both.shown is .Some(at) { s.sidebar.row(at) } else { .None }
+    // Without the sidebar the window's buttons are over this bar.
+    v.row("bar", ui.Box { w: .Fill, h: kit.pt(t.bar(.Header)), align: .Center, pad: ui.Insets { left: if s.sidebar.s.hidden { BUTTONS } else { kit.SPACE_LG } } }) { mut v =>
+        if shown is .Some(row) { v.text("name", row.name, t.strong(mut v, .Body, .Text)) }
+    }
+    kit.rule(mut v, "under", t)
+    if shown is .None { return kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => } }
+    v.scope("place", { move what: board.In => Msg.Board { what: move what } }) { mut v => board.draw(mut v, "board", s.board, t) }
+}
+
+priv fn draw_right(s: Scenes, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.rect("line", ui.Box { w: kit.pt(RULE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) })
+    // The chat goes on while another board shows, and its box is out of sight until it is drawn again.
+    if s.both.shown == .Some(s.both.home) && s.chat.len() > 0 {
+        v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(t, mut v) })
+    } else { kit.empty_state(mut v, "nobody", .Empty, "sailboat", "No captain", "This board has none.", t) { _ => } }
+}

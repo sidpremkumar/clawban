@@ -21,9 +21,19 @@ priv fn few_boards() -> data.BoardsPage {
     }
 }
 
-pub fn SidebarScene.new() -> SidebarScene {
+/// Where the scene of the sidebar alone has it.
+pub fn SidebarScene.alone() -> SidebarScene {
     let all = ui.key("window").child("scene").child("all")
-    let a = SidebarScene { s: sidebar.Sidebar.new(all.child("sidebar"), all.child("above")), page: few_boards() }
+    SidebarScene.new(all.child("sidebar"), all.child("above"))
+}
+
+pub fn SidebarScene.row(a: SidebarScene, at: base.Id<base.of.Board>) -> Option<data.BoardRow> {
+    for b in a.page.boards { if b.id == at { return .Some(b.clone()) } }
+    .None
+}
+
+pub fn SidebarScene.new(at: ui.Id, over: ui.Id) -> SidebarScene {
+    let a = SidebarScene { s: sidebar.Sidebar.new(at, over), page: few_boards() }
     a.s.waiting = 3
     a.s.can_sync = true
     a.s.on = .Board(id(1))
