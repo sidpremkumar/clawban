@@ -47,6 +47,8 @@ pub struct Scenes {
     chat: Vec<chat.Screen> = []
     answer: Option<chat.Answer> = .None
     turns: u64 = 0
+    /// The pictures it was sent, until it is done with them.
+    sent: Vec<str> = []
     /// An answer was begun, and its first word needs a timer.
     starts: bool = false
     /// How many times older messages were loaded.
@@ -66,6 +68,7 @@ pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: boo
 
 priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     s.scene = scene
+    s.done_with_pictures()
     if s.chat.len() > 0 { for out in s.chat[0].close() { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
     for (id, _) in std.mem.replace(mut s.pictures, []) { s.asks.push(.DropPicture { win: .Main, id }) }
     s.chat = []
@@ -149,7 +152,7 @@ impl shell.App<Win, Msg> for Scenes {
                 if a.next(mut s.chat[0]) {
                     s.answer = .Some(move a)
                     cmds.after(std.time.millis(40), .Tell)
-                }
+                } else { s.done_with_pictures() }
             }
             .Bars { bars } => {
                 s.bars = bars

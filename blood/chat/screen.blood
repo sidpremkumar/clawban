@@ -3,7 +3,7 @@ namespace chat
 
 /// What only the app can do. `Screen.take` hands these over.
 pub enum Out {
-    /// The user wrote this. `pictures` are paths.
+    /// The user wrote this. `pictures` are paths. Their files stay, for the agent and for the message's bubble, until `received`.
     Send { chat: str, text: str, pictures: Vec<str> }
     Stop { chat: str }
     Answer { chat: str, item: str, text: str }
@@ -123,6 +123,12 @@ pub fn Screen.leave(mut s: Screen) -> Vec<Out> {
         c.draft.leave()
     }
     s.take()
+}
+
+/// Whoever got an `Out.Send` has its pictures now, so the files that were pasted go. The shell removes no others.
+pub fn Screen.received(mut s: Screen, pictures: [str]) {
+    // It needs no box, so any slot will do.
+    for path in pictures { s.outs.push(.Box { slot: slot_of(0), order: .Forget { path: path.clone() } }) }
 }
 
 /// The screen goes, and with it the drafts and the files of the pictures pasted into them.

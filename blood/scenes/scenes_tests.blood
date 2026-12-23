@@ -131,3 +131,24 @@ test "a picture of the chat's is asked of the shell, drawn once it is there, and
     // What comes too late is for nobody.
     assert shell.App.hear(a.s, .NoPicture { win: Win.Main, id }) is .None
 }
+
+/// Whether the shell is asked to remove a pasted picture's file.
+priv fn removes(mut s: Scenes, path: str) -> bool { shell.App.asks(mut s).any({ ask => ask is .Box { order: .Forget { path: gone }, .. } && gone == path }) }
+
+test "a picture that was sent is removed once the agent is done, stopped or left" {
+    for end in 0u64..3 {
+        let sh = ui.Window.headless(.Dark)
+        let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+        let a = Seat { s: Scenes.new(.Some(.Chat), few_columns(), true) }
+        assert settle(mut a, mut scene, mut sh)
+        let evs: Vec<kit.composer.Heard> = [.PictureComing, .PastePicture { path: "/tmp/one.png" }, .Return]
+        for it in move evs { ui.dispatch(mut scene, mut a, .Chat { it: .Typed { slot: 1, heard: move it } }) }
+        assert a.s.answer is .Some(_) && !removes(mut a.s, "/tmp/one.png")
+        match end {
+            0 => while a.s.answer is .Some(_) { ui.dispatch(mut scene, mut a, .Tell) }
+            1 => ui.dispatch(mut scene, mut a, .Chat { it: .Press { on: .Stop } })
+            _ => ui.dispatch(mut scene, mut a, .Show { scene: .None })
+        }
+        assert removes(mut a.s, "/tmp/one.png") && !removes(mut a.s, "/tmp/one.png")
+    }
+}
