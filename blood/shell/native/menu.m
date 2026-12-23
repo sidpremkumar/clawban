@@ -1,11 +1,6 @@
 // The menu bar and right-click menus, from the lines of text that menu.blood writes: depth, flags, keys, title.
 #import "shell.h"
 
-@interface ShellMenus : NSObject
-@property NSMutableArray<NSNumber *> *picks;
-@property bool bar;
-- (void)pick:(NSMenuItem *)item;
-@end
 @implementation ShellMenus
 - (void)pick:(NSMenuItem *)item {
     [self.picks addObject:@(item.tag)];
@@ -46,7 +41,7 @@ static NSMenu *empty_menu(NSString *title) {
     return menu;
 }
 
-static NSMenu *make_menu(const uint8_t *text, size_t len, ShellMenus *target) {
+NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target) {
     // The menu being filled, and those around it.
     NSMutableArray<NSMenu *> *open = [NSMutableArray arrayWithObject:empty_menu(@"")];
     NSInteger tag = 0;
@@ -78,7 +73,7 @@ int64_t shell_popup(uint64_t host, float x, float y, const uint8_t *text, size_t
     if (!view) return -1;
     ShellMenus *target = [ShellMenus new];
     target.picks = [NSMutableArray new];
-    NSMenu *menu = make_menu(text, len, target);
+    NSMenu *menu = shell_make_menu(text, len, target);
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, view.isFlipped ? y : NSHeight(view.bounds) - y) inView:view];
     return target.picks.count ? target.picks[0].longLongValue : -1;
 }
@@ -104,7 +99,7 @@ void shell_bar(const uint8_t *text, size_t len) {
     ours = [NSMutableArray new];
     NSMenu *main = NSApp.mainMenu;
     bool first = true;
-    for (NSMenuItem *made in make_menu(text, len, bar()).itemArray.copy) {
+    for (NSMenuItem *made in shell_make_menu(text, len, bar()).itemArray.copy) {
         NSMenuItem *into = nil;
         for (NSMenuItem *item in main.itemArray) if ([item.submenu.title isEqual:made.title]) into = item;
         if (first) into = main.itemArray.firstObject;

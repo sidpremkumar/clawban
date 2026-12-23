@@ -106,9 +106,7 @@ test "whoever is gone is replaced without notes, at the user's press and only wh
 
 test "what never arrived is listed and sent again, once until the page shows it" {
     let r = rig(two())
-    let kept = data.InboxItem { created_at: base.Moment { ms: 0 }, detail: "", id: base.TextId { text: "i1" }, kind: .Decision, summary: "Which paint?" }
-    r.p.board.inbox = [json.keep(kept)]
-    r.p.stuck = [.Letter { id: "l", seat: .Minion, parts: 2, tries: 5, why: "No answer.", since: base.Moment { ms: 0 } }, .Item { item: base.TextId { text: "i1" }, was_sent: true, since: base.Moment { ms: 0 } }]
+    r.p.stuck = [.Letter { id: "l", seat: .Minion, parts: 2, tries: 5, why: "No answer.", since: base.Moment { ms: 0 } }, .Item { item: base.TextId { text: "i1" }, summary: "Which paint?", was_sent: true, since: base.Moment { ms: 0 } }]
     r.news()
     // The item has ten minutes.
     r.click(r.own(["crew", "stuck", "press"]))

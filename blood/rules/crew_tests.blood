@@ -26,8 +26,10 @@ priv fn crew_does(mut w: data.Workspace, command: data.CrewCommand, by: data.Cal
     let linked: data.Thread = a_thread("captain", .Idle, [])
     linked.link = .Some("https://example.com/threads/captain")
     around.seen.threads = [a_thread("free", .Idle, []), linked, pane]
+    let settings: data.Settings = data.Settings {}
+    settings.rex.value.enabled = true
     provide { Rules } {
-        try { ("", data.BoardRules.apply(mut w, data.Settings {}, .Crew(command.clone()), by, around)?.next) } catch { data.Refused { why, quoted } => {
+        try { ("", data.BoardRules.apply(mut w, settings, .Crew(command.clone()), by, around)?.next) } catch { data.Refused { why, quoted } => {
             (if w != before { "IT CHANGED SOMETHING. $why" } else if quoted.is_empty() { why } else { "$why [$quoted]" }, [])
         } }
     }
@@ -51,7 +53,7 @@ test "a coordinator starts where there is a project, and a new one takes a seat 
         let how: data.Start = data.Start {}
         how.runtime = .Some(.T3)
         // Without a word of replacing nobody is thrown out, by the user neither.
-        let unsaid: str = if !taken || !has_project { why.clone() } else { "That board has a ${seat_name(seat)} already. [Garden]" }
+        let unsaid: str = if !taken || !has_project { why.clone() } else { "That board has a ${seat.name()} already. [Garden]" }
         assert crew_does(mut w, .Start { board, seat, how: how.clone() }, by).0 == unsaid && w == before
         how.replace = true
         // Nobody else's words become what it is told.

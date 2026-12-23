@@ -51,6 +51,20 @@ fn Db.model_for(mut db: Db, project: str) -> Selection needs { Sqlite } fails { 
     Selection { provider: "claudeAgent", model: "claude-opus-5-5" }
 }
 
+/// [[Db.model_for]] as the screens show it. Without T3's list of models the ids are the names.
+fn Db.starts_with(mut db: Db, folder: str, project: str) -> data.Named needs { Sqlite, outside.Others } fails { outside.Failed } {
+    let set = db.model_for(project)?
+    let known = ((try models(folder)).ok() ?? []).find { m => m.provider == set.provider && m.slug == set.model }
+    let choices: Vec<data.ModelChoice> = []
+    for (id, value) in set.options {
+        let sets = data.ModelOption { id: id.clone(), value: value.clone() }
+        let listed: Option<data.ModelChoice> = if known is .Some(m) { m.choices.find { c => c.sets == sets } } else { .None }
+        choices.push(listed ?? data.ModelChoice { label: value.clone(), of: id.clone(), sets })
+    }
+    let (name, more) = if known is .Some(m) { (m.name.clone(), m.from.clone()) } else { (set.model.clone(), set.provider.clone()) }
+    data.Named { id: "${set.provider}/${set.model}", name, more, choices }
+}
+
 /// Projects as T3 lists them, the one last used first. `more` is the folder.
 pub fn Db.projects(mut db: Db) -> Vec<data.Named> needs { Sqlite } fails { outside.Failed } {
     db.begin()
