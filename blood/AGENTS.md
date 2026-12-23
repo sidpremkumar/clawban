@@ -93,7 +93,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
 | `t.icon(.Body)`, `t.icon_button()`, `t.bar(.Header)` | Sizes that follow the zoom |
-| `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows |
+| `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows. What floats over the window gets `kit.draw_shadow` |
 | `t.scaled(32.0)` | A height that has to grow with the text |
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
 | `base.Fence` | Marks round text from outside for an agent: `Fence.new(uuid)` for each message, `.instruction()`, `.block(text)`, `.inline(text)`; `Fence.found_in(text)` |
