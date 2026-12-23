@@ -23,7 +23,7 @@ fn kept_planning(m: data.Mission, note: Option<str>) -> str {
 
 /// The user turned to this mission. Its coordinator puts the one before away and reads this one.
 fn focus(m: data.Mission, before: Option<str>) -> str {
-    let s: str = "[Clawban] The user switched to mission \"${m.title}\" (phase: ${phase_name(m.phase)})."
+    let s: str = "[Clawban] The user switched to mission \"${m.title}\" (phase: ${m.phase.label()})."
     if before is .Some(title) { s.push(" First save where \"$title\" stands in its notes with `clawban_update_mission`.") }
     s.push(" Goal: ${m.goal}.")
     if !m.decisions.is_empty() { s.push(" Decisions so far: ${decisions(m)}.") }

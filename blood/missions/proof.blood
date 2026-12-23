@@ -123,7 +123,7 @@ priv fn proved_stage(m: data.Mission, stage: Option<str>, card: Option<base.Id<b
 /// Records the coordinator's own proof for a stage and the criteria it meets, and returns the answer. When none are named,
 /// they come from the proof's own `- [x] AC-1: …` lines.
 fn prove(mut m: data.Mission, site: Site, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<data.PassingDraft>, now: base.Moment) -> str fails { data.Refused } {
-    if m.phase != .Build { fail no("This mission is in the ${phase_name(m.phase)} phase; proof is recorded for a stage while it's in Build.", m.title) }
+    if m.phase != .Build { fail no("This mission is in the ${m.phase.label()} phase; proof is recorded for a stage while it's in Build.", m.title) }
     let .Some(words) = filled(.Some(proof.clone())) else { fail no("Missing `proof`: the steps run in the running app, what was seen, and a screenshot path.", "") }
     let at: u64 = proved_stage(m, stage, card)?
     let pull: Option<data.PullRequest> = shown_pull(site.card(m.stages[at].value.card_id))

@@ -14,14 +14,22 @@ enum Stand {
 @derive(Eq)
 enum ToLink {
     Show(Vec<data.Read>)
-    Act { n: u64, command: data.Command }
+    /// `hides`: there is a secret in it.
+    Act { n: u64, command: data.Command, hides: bool = false }
     Again
 }
 
 pub struct Window {
     side: sidebar.Sidebar
+    chats: Chats
+    /// The board whose captain's chat is open.
+    on: Option<base.Id<base.of.Board>> = .None
+    /// The pages on screen, as they were asked for last.
+    reads: Vec<data.Read> = [.Boards, .Bridge]
     stand: Stand = .Starting
     orders: Vec<ToLink> = []
+    /// How many frames gave orders.
+    asked: u64 = 0
     /// Counts what the user did, so that an answer finds its question.
     count: u64 = 0
     /// A board just made. It shows once the sidebar's page has it.
@@ -29,7 +37,7 @@ pub struct Window {
     /// Whether what is typed goes to the app.
     is_front: bool = false
     /// What this engine was last told that the user looks at, and which orders told it so.
-    looked: Option<Option<data.Place>> = .None
+    looked: Option<data.AppCommand> = .None
     looks: Vec<u64> = []
     boards: data.BoardsPage = data.BoardsPage {}
     revision: u64 = 0
@@ -42,20 +50,21 @@ pub struct Window {
 
 fn Window.new() -> Window {
     let screens = ui.key("mac").child("screens")
-    Window { side: sidebar.Sidebar.new(screens.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), orders: [.Show([.Boards, .Bridge])] }
+    Window { side: sidebar.Sidebar.new(screens.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(screens.child("rest").child("middle").child("talk")), orders: [.Show([.Boards, .Bridge])] }
 }
 
-fn Window.act(mut w: Window, move command: data.Command) {
+fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
     w.count += 1
-    w.orders.push(.Act { n: w.count, command: move command })
+    w.orders.push(.Act { n: w.count, command: move command, hides })
 }
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
     let at: Option<data.Place> = if !w.is_front || !is_open { .None } else if w.side.on is .Board(id) { .Some(.Board(id)) } else { .None }
-    if !(w.stand is .There) || w.looked == .Some(at.clone()) { return }
-    w.looked = .Some(at.clone())
-    w.act(.App(.Look { at }))
+    let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at }
+    if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
+    w.looked = .Some(look.clone())
+    w.act(.App(move look))
     w.looks.push(w.count)
 }
 
@@ -72,6 +81,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.looks.retain { one => one != n }
         return .None
     }
+    if what is .Ended { n, how } { let _ = w.chats.ended(n, how) }
     match what {
         .Joined => {
             w.stand = .There
@@ -86,6 +96,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
             }
+            .Board(page) => if w.side.on == .Board(page.board.id) { w.chats.go(captain_of(page.board), "Captain", "The captain") }
+            .Chat(page) => w.chats.page(it.read, page)
             .Bridge(rows) => w.side.waiting = rows.len()
             _ => ()
         }
@@ -103,6 +115,24 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         })
     }
     .None
+}
+
+priv fn captain_of(board: data.Board) -> Option<base.TextId<base.of.Thread>> { if board.captain is .Some(who) { .Some(who.value.thread_id.clone()) } else { .None } }
+
+/// After each message and each frame: the engine's pages for what is on screen now.
+fn Window.read(mut w: Window) {
+    let reads: Vec<data.Read> = [.Boards, .Bridge]
+    let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
+    // Nobody writes to the last board's captain under the name of the next.
+    if on != w.on {
+        w.on = on
+        w.chats.go(.None, "", "")
+    }
+    if on is .Some(board) { reads.push(.Board(board)) }
+    reads.append_move(w.chats.reads())
+    if reads == w.reads { return }
+    w.reads = reads.clone()
+    w.orders.push(.Show(move reads))
 }
 
 /// The boards, without the suggestions that the user waved away.
@@ -165,7 +195,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
     for one in std.mem.replace(mut w.orders, []) {
         match one {
             .Show(reads) => link.show(reads)
-            .Act { n, command } => link.act(n, command)
+            .Act { n, command, hides } => link.act(n, command, hides)
             .Again => link.again()
         }
     }
@@ -240,6 +270,10 @@ priv fn draw_line(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_middle(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.board() is .Some(_) && w.chats.thread is .Some(_) {
+        // Until 3c's panel, with the board beside it.
+        return v.col("middle", ui.Box.fill()) { mut v => v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw(t, mut v) } }
+    }
     if w.board() is .Some(row) { return kit.empty_state(mut v, "board", .Empty, "tray", row.name, kit.counted(row.open.to_u64(), "open card"), t) { _ => } }
     // Without the first page nobody knows which boards there are, so nothing may look as if there were none.
     if w.revision == 0 && w.stand is .Apart { .. } { return kit.empty_state(mut v, "unread", .Empty, "hourglass", "Your boards aren't open yet", "", t) { _ => } }
