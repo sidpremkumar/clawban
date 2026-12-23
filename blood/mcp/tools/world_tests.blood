@@ -16,6 +16,14 @@ struct World {
     missions: Vec<(u64, data.Mission)> = []
     /// The number of the board that is open in the app.
     open: Option<u64> = .None
+    /// Said of a card in place of its plain row.
+    rows: Vec<data.CardRow> = []
+    /// On the first board.
+    crew: Vec<data.CrewMessage> = []
+    names: Vec<(data.Source, Vec<data.Named>)> = []
+    settings: data.Settings = data.Settings {}
+    /// What else the engine shows.
+    more: Vec<(data.Read, data.Page)> = []
 }
 
 /// The columns have the numbers 0 To Do, 1 Doing, 2 In Review, 3 Done, 4 Dropped, and 5 Old, which is hidden.
@@ -59,40 +67,61 @@ fn World.pages(w: World) -> Vec<(data.Read, data.Page)> {
     let pages: Vec<(data.Read, data.Page)> = [(.Boards, .Boards(data.BoardsPage { boards: rows })), (.Looking, .Looking { at: .None, board: open, chat: .None, since: .None }), (.Inbox(.None), .Inbox(w.inbox.clone()))]
     for board in w.boards {
         let here: Vec<data.Card> = w.cards.filter({ card => card.board_id == board.id && !card.pending_archive })
-        pages.push((.Board(board.id), .Board(data.BoardPage { board: board.clone(), cards: [row_of(card) for card in here] })))
+        pages.push((.Board(board.id), .Board(data.BoardPage { board: board.clone(), cards: [w.rows.find({ row => row.id == card.id }) ?? row_of(card) for card in here] })))
         let whole: Vec<data.Card> = here.clone()
         for i in 0..whole.len() { if whole[i].hands_off ?? false { whole[i].agent = .None } }
         pages.push((.Cards { board: board.id }, .Cards(whole)))
         pages.push((.Inbox(.Some(board.id)), .Inbox(w.inbox.filter({ row => row.board == board.id }))))
         let missions: Vec<data.MissionRow> = [data.MissionRow { done: 0, mission: one.1.clone() } for one in w.missions if n<base.of.Board>(one.0) == board.id]
-        pages.push((.Missions(board.id), .Missions(data.MissionsPage { missions })))
+        pages.push((.Missions(board.id), .Missions(data.MissionsPage { crew: if board.id == n<base.of.Board>(GARDEN) { w.crew.clone() } else { [] }, missions })))
     }
     for card in w.cards { pages.push((.Card(card.id), .Card(data.CardPage { card: card.clone(), row: row_of(card) }))) }
+    pages.push((.Settings, .Settings(data.SettingsPage { settings: w.settings.clone() })))
+    for (what, named) in w.names { pages.push((.Sources(what.clone()), .Named(named.clone()))) }
+    for one in w.more { pages.push(one.clone()) }
     pages
 }
 
 fn row_of(card: data.Card) -> data.CardRow { data.CardRow { board: card.board_id, column: card.column_id, id: card.id, order: card.sort_order, title: card.title.clone() } }
 
 /// What a tool did: what it said, or the words of its refusal, and what the engine was asked.
-struct Did { said: Option<Said> = .None, why: str = "", gone: Option<data.Gone> = .None, asks: Vec<data.Ask> = [], reads: Vec<data.Read> = [] }
+struct Did { said: Option<Said> = .None, why: str = "", gone: Option<data.Gone> = .None, asks: Vec<data.Ask> = [], reads: Vec<data.Read> = [], waited_ms: i64 = 0 }
+
+/// A clock on which only a wait takes time. After each wait the engine shows the next of `pages` in place of the old one.
+struct Waits { ms: i64 = 0, pages: Vec<(data.Read, data.Page)> = [] }
+layer Waiting(waits: Shared<std.sync.Mutex<Waits>>, engine: Shared<std.sync.Mutex<data.Pretend>>): std.sys.Clock {
+    fn now() -> u64 { Shared.with_mutex(waits) { mut w => (w.ms * 1_000_000).to_u64() } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) {
+        let next: Option<(data.Read, data.Page)> = Shared.with_mutex(waits) { mut w =>
+            w.ms += d.ns / 1_000_000
+            (try w.pages.remove(0)).ok()
+        }
+        if next is .Some(page) { Shared.with_mutex(engine) { mut e => for i in 0..e.pages.len() { if e.pages[i].0 == page.0 { e.pages[i] = page.clone() } } } }
+    }
+}
 
 fn a_call(tool: str, args: str, by: data.Caller, is_confined: bool) -> Call {
     let fence: base.Fence = base.Fence.new(std.Uuid { hi: 0, lo: 0x0123_4567_89AB_CDEF })
     Call { tool: tool.clone(), args: json.object_of(args) ?? .Null, by, is_confined, thread: .None, change: "call-1", fence, home: "/Users/somebody", now: NOW, zone_minutes: 60 }
 }
 
-fn with_engine(w: World, call: Call, move engine: data.Pretend = data.Pretend {}) -> Did {
+fn with_engine(w: World, call: Call, move engine: data.Pretend = data.Pretend {}, later: Vec<(data.Read, data.Page)> = []) -> Did {
     engine.pages = w.pages()
     let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(move engine)
     defer Shared.release_mutex<data.Pretend>(move state)
+    let waits: Shared<std.sync.Mutex<Waits>> = Shared.new_mutex<Waits>(Waits { pages: later.clone() })
+    defer Shared.release_mutex<Waits>(move waits)
     let did: Did = Did {}
-    provide { data.FakeEngine(state), std.sys.Clock.Test } {
+    provide { data.FakeEngine(state), Waiting(waits, state) } {
         did.said = try { .Some(run(call)?) } catch { data.Refused { why, .. } => { did.why = why; .None }, data.Gone { may_have_acted } => { did.gone = .Some(data.Gone { may_have_acted }); .None } }
     }
     Shared.with_mutex(state) { mut s =>
         did.asks = s.asks.clone()
         did.reads = s.reads.clone()
     }
+    did.waited_ms = Shared.with_mutex(waits) { mut w => w.ms }
     did
 }
 
@@ -119,4 +148,6 @@ fn Did.at(did: Did, way: str) -> str {
     }
     value.as_str() ?? value.encode()
 }
+/// Refused with words that begin so, before the engine was asked for anything.
+fn Did.is_no(did: Did, why: str = "") -> bool { did.said.is_none() && did.asks.is_empty() && did.why.starts_with(why) }
 fn Did.words(did: Did) -> str { if did.said is .Some(said) { said.words.clone() } else { "refused: ${did.why}" } }

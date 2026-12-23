@@ -11,6 +11,13 @@ pub struct Night {
     pub reads: u64 = 0
     pub asks: Vec<data.Ask> = []
     pub refuses: bool = false
+    pub settings: data.SettingsPage = data.SettingsPage { settings: data.Settings {} }
+    /// What is on its way to Linear, from which second on, in order.
+    pub pushes: Vec<(i64, Vec<base.Id<base.of.Card>>)> = []
+    pub refused: Vec<str> = []
+    pub unsure: bool = false
+    /// What the user looks at, the same way.
+    pub shown: Vec<(i64, data.Page)> = []
     /// What was carried out, by the second, and how it ends, from the front; with none left it goes well.
     pub carried: Vec<(i64, data.Command)> = []
     pub ends: Vec<Option<outside.Failed>> = []
@@ -37,9 +44,23 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
         data.Answer { made: [], notes: [] }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        let now: i64 = moment().ms / 1000
         Shared.with_mutex(night) { mut n =>
             n.reads += 1
-            data.Page.Everything(n.boards.clone())
+            match what {
+                .Settings => data.Page.Settings(n.settings.clone())
+                .Pushes { .. } => {
+                    let there: Vec<base.Id<base.of.Card>> = []
+                    for (from, cards) in n.pushes { if from <= now { there = cards.clone() } }
+                    data.Page.Pushes(data.Pushing { cards: there, refused: n.refused.clone(), unsure: n.unsure })
+                }
+                .Looking => {
+                    let there: data.Page = data.Page.Looking { at: .None, board: .None, chat: .None, since: .None }
+                    for (from, page) in n.shown { if from <= now { there = page.clone() } }
+                    there
+                }
+                _ => data.Page.Everything(n.boards.clone())
+            }
         }
     }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
@@ -106,14 +127,38 @@ pub struct Morning { pub wakes: u64, pub reads: u64, pub asks: Vec<data.Ask>, pu
 /// How often something was asked, by how its line begins.
 pub fn Morning.count(m: Morning, start: str) -> u64 { m.asked.count { line => line.starts_with(start) } }
 
+/// A night whose rounds the test makes itself.
+struct ByHand { w: Watcher, night: Night, known: outside.Known }
+
+fn by_hand(w: Watcher, there: data.Workspace, known: outside.Known) -> ByHand { ByHand { w: w.clone(), night: Night { boards: there.clone(), ends_s: 60 }, known: known.clone() } }
+
+/// A round with these boards, at a second. Or only the look after what Clawban did.
+fn ByHand.round(mut h: ByHand, on: data.Workspace, second: i64, only_acts: bool = false) -> Option<base.Moment> needs { std.sys.Clock } fails { data.Gone } {
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(h.night.clone())
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(h.known.clone())
+    defer Shared.release_mutex<outside.Known>(move known)
+    let next: Option<base.Moment> = .None
+    provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        if only_acts { h.w.look_after_acts(on, at(second))? } else { next = h.w.round(on, at(second))? }
+    }
+    h.night = Shared.with_mutex(night) { mut n => n.clone() }
+    h.known = Shared.with_mutex(known) { mut k => k.clone() }
+    next
+}
+
+/// Without a place the app isn't in front.
+fn looking_at(at: Option<data.Place>) -> data.Page { .Looking { at: at.clone(), board: .None, chat: .None, since: .None } }
+
 /// Runs the watcher through the night on a clock that jumps.
 pub fn sleep_through(move night: Night, move known: outside.Known, in_front: bool) -> Morning needs { std.sys.Clock } {
+    if in_front { night.shown.push((0, looking_at(.Some(.Board(n<base.of.Board>(1)))))) }
     let there: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(move night)
     defer Shared.release_mutex<Night>(move there)
     let outer: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move outer)
     provide { Sleeps(there), FakeCarries(there), outside.FakeAgents(outer), outside.FakeGitHub(outer) } {
-        let w: Watcher = Watcher { in_front }
+        let w: Watcher = Watcher {}
         // It ends with the night, when the engine is gone.
         let _ = (try w.run()).is_err()
     }

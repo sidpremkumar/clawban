@@ -1,0 +1,208 @@
+/// What stands between the window and the engine: threads that keep the engine there, read pages and pass commands on. The window never
+/// waits for any of them. It finds what they bring with `Link.take`, once `shell.Waker` ended its wait.
+namespace mac
+
+/// What came for the window.
+pub enum Came {
+    /// An engine of this build is there. It knows nothing of what the user looks at.
+    Joined
+    /// None is, and why. With `gave_up` only `Link.again` starts one.
+    Apart { why: data.Refused, gave_up: bool }
+    Page { it: data.Held }
+    /// The engine refused it. What was there of it before stays right until something else comes.
+    Unread { it: data.Unread }
+    /// How the command `n` ended. Nothing asks for it a second time after this.
+    Ended { n: u64, how: Ended }
+}
+
+pub enum Ended { Did(data.Answer), Refused(data.Refused), Gone(data.Gone) }
+
+priv enum Need { News(data.News), Shown(Vec<data.Read>) }
+
+/// `hides`: the command has a secret in it, so nothing from outside about it is shown.
+priv struct Order { n: u64, ask: data.Ask, hides: bool }
+
+pub linear struct Link {
+    priv wants: std.sync.Channel<Need>
+    /// One after another, as the user gave them.
+    priv orders: std.sync.Channel<Order>
+    /// Messages to agents: also one after another, and none of them waits for anything else.
+    priv said: std.sync.Channel<Order>
+    /// Keys: whoever corrects one at once has the second arrive last. Trying one with its service takes a while.
+    priv keys: std.sync.Channel<Order>
+    /// Those that are answered only when something outside is done. They hold up nobody.
+    priv long: std.sync.Channel<Order>
+    priv came: std.sync.Channel<Came>
+    /// One for each "Try Again".
+    priv tries: std.sync.Channel<bool>
+}
+
+/// How many long commands go on at once.
+priv const LONG: u64 = 4
+/// How long the engine may hold a question for news back.
+priv const NEWS_MS: u64 = 60_000
+
+/// How long to wait before looking again whether another engine is done with the boards, in nanoseconds.
+priv const HELD_NS: u64 = 1_000_000_000
+
+/// What only the app has to do with the engine.
+pub shareable service ForApp {
+    /// How something went that only the app can do for it.
+    fn answer(number: u64, granted: bool, why: str);
+    /// The app quits: from now on no engine is started, and nobody waits to start one.
+    fn quit();
+    /// `data.Engine.news`, but it says at once that nobody is there: whoever listens starts the next engine.
+    fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
+}
+
+pub bundle Threads = { data.Engine, data.EngineHost, ForApp, shell.Waker }
+
+pub fn Link.new() -> Link {
+    Link {
+        wants: std.sync.Channel.unbounded<Need>(), orders: std.sync.Channel.unbounded<Order>(), said: std.sync.Channel.unbounded<Order>(), keys: std.sync.Channel.unbounded<Order>(), long: std.sync.Channel.unbounded<Order>()
+        came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>()
+    }
+}
+
+// For the window.
+
+/// The pages on screen from now on.
+pub fn Link.show(l: Link, reads: Vec<data.Read>) { let _ = l.wants.send(.Shown(reads.clone())) }
+
+/// Passes on what the user did. `n`, which the window counts, comes back in `Came.Ended`. `hides` is for a secret that the command
+/// itself doesn't show, such as an answer to somebody who asked for one. A key is hidden whatever it says.
+pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) needs { std.sys.Random } {
+    let change: str = try { std.Uuid.v4()?.text() } catch { std.os.Errno { .. } => {
+        let _ = l.came.send(.Ended { n, how: .Refused(data.Refused { why: "macOS gave no random number, so nothing was sent." }) })
+        return
+    } }
+    let ask = data.Ask { change, by: .User, command: command.clone() }
+    let order = Order { n, ask, hides: hides || command is .App(.SetSecret { .. }) }
+    let _ = if command is .Agent(.Send { .. }) { l.said.send(move order) } else if command is .App(.SetSecret { .. }) { l.keys.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
+}
+
+pub fn Link.again(l: Link) { let _ = l.tries.send(true) }
+
+pub fn Link.take(l: Link) -> Vec<Came> {
+    let all: Vec<Came> = []
+    let _ = l.came.drain(mut all)
+    all
+}
+
+/// The app quits: every thread ends as soon as it stops waiting for the engine. With `ForApp.quit` none starts another.
+pub fn Link.close(l: Link) {
+    l.wants.close()
+    l.orders.close()
+    l.said.close()
+    l.keys.close()
+    l.long.close()
+    l.tries.close()
+}
+
+/// Once the threads are over.
+pub fn Link.release(move l: Link) {
+    let Link { wants, orders, said, keys, long, came, tries } = move l
+    wants.release()
+    orders.release()
+    said.release()
+    keys.release()
+    long.release()
+    came.release()
+    tries.release()
+}
+
+// The threads.
+
+priv fn tell(came: std.sync.Channel<Came>, move what: Came) needs { shell.Waker } {
+    let _ = came.send(move what)
+    shell.Waker.wake()
+}
+
+/// All of them, each with the channels of a `Link` that it needs, until `Link.close`. Blood lets a thread borrow a channel, but nothing
+/// that has one in it. The window forks this and goes on beside it.
+fn run_link(
+    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+) needs { Threads, std.tasks.Tasks } {
+    scope {
+        let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        all.push(fork { keep_engine(build, wants, came, tries) })
+        all.push(fork { read_pages(wants, came) })
+        all.push(fork { pass_on(orders, came) })
+        all.push(fork { pass_on(said, came) })
+        all.push(fork { pass_on(keys, came) })
+        for _ in 0..LONG { all.push(fork { pass_on(long, came) }) }
+        for one in move all { std.tasks.Task.join_ok(move one) }
+    }
+}
+
+/// Sees to it that an engine is there, and listens to it.
+fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>) needs { Threads } {
+    let (engine, last): (str, u64) = ("", 0)
+    // Whether the window knows that another engine has the boards.
+    let is_told = false
+    while !tries.is_closed() {
+        // It can take half a minute to end, and until then the window says what it waits for.
+        let waits = data.EngineHost.hello(build) is .Some(other) && other != build
+        if waits && !is_told { tell(came, .Apart { why: data.Refused { why: HELD }, gave_up: false }) }
+        is_told = is_told || waits
+        if (try data.connect(build)) is .Err(why) {
+            if is_held(why) {
+                if !is_told { tell(came, .Apart { why: data.Refused { why: HELD }, gave_up: false }) }
+                is_told = true
+                let _ = tries.recv_timeout(HELD_NS)
+                continue
+            }
+            is_told = false
+            tell(came, .Apart { why: why.clone(), gave_up: true })
+            let _ = tries.recv() catch { std.sync.ChannelClosed { .. } => return }
+            continue
+        }
+        is_told = false
+        tell(came, .Joined)
+        loop {
+            let news: data.News = ForApp.listen(engine, last, NEWS_MS) catch { data.Gone { .. } => break }
+            engine = news.engine.clone()
+            last = news.last
+            for event in news.events { if event is .Wished { number, .. } { ForApp.answer(number, false, "This Clawban can't do that yet.") } }
+            if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
+        }
+        if !tries.is_closed() { tell(came, .Apart { why: data.Refused { why: "Clawban's engine stopped. It starts again by itself." }, gave_up: false }) }
+    }
+}
+
+/// Reads what is on screen when it is new there or says something else, and tells of what changed.
+fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker } {
+    let (pages, shown, told): (data.Pages, Vec<data.Read>, u64) = (data.Pages.new(), [], 0)
+    let refused: Vec<data.Unread> = []
+    loop {
+        let need: Need = wants.recv() catch { std.sync.ChannelClosed { .. } => return }
+        // All that waits, so that ten events read a page once.
+        loop {
+            match need { .News(news) => pages.heard(news), .Shown(reads) => shown = reads.clone() }
+            let .Ok(next) = wants.try_recv() else { break }
+            need = move next
+        }
+        // Without an engine it stays old, and the next one's first news has all of it read again.
+        let _ = (try pages.refresh(shown)).is_ok()
+        let last = told
+        for h in pages.held {
+            if h.revision <= told { continue }
+            last = std.num.max(last, h.revision)
+            tell(came, .Page { it: h.clone() })
+        }
+        told = last
+        for u in pages.unread { if !refused.contains(u) { tell(came, .Unread { it: u.clone() }) } }
+        refused = pages.unread.clone()
+    }
+}
+
+fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker } {
+    loop {
+        let Order { n, ask, hides } = from.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let how: Ended = try { .Did(data.Engine.act(ask)?) } catch {
+            data.Refused { why, quoted, .. } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted } })
+            data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
+        }
+        tell(came, .Ended { n, how })
+    }
+}

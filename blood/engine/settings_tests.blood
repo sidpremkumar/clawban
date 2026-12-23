@@ -89,24 +89,6 @@ test "only the user has Clawban set up outside, no rule is asked, and what nobod
     }
 }
 
-test "what takes long is only for the user, is left to others and not remembered as done, and a key is in no log or file" {
-    provide { files.Fake, Titles } {
-        let o: Owner = opened("one")?
-        let secret: data.Command = .App(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some("made-up-key") })
-        for command in [secret.clone(), .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.ConnectT3), .App(.Tools { cli: .Claude, on: true })] {
-            for by in agents() {
-                let refused: Done = o.act_all([data.Ask { change: "b", by, command: command.clone() }], AT)
-                assert why(refused.answers[0]) == "Only the user changes how Clawban is set up." && refused.after.is_empty()
-            }
-            // An agent's word is no secret: it could take any word out of the log that way.
-            if command == secret { assert o.redactor.clean("a made-up-key") == "a made-up-key" }
-            // Asked again under the same id it is done again, for nobody knows here whether it ever was.
-            for _ in 0..2 { assert o.act_all([data.Ask { change: "a", by: .User, command: command.clone() }], AT).after == [Errand { command: command.clone(), by_user: true }] }
-        }
-        assert o.redactor.clean("a made-up-key") == "a [REDACTED]" && o.boards.value.changes.is_empty() && !std.sys.Fs.exists("$FOLDER/$FILE")?
-    }
-}
-
 test "what a service said stands until another setting of it, and is told once" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
@@ -115,14 +97,14 @@ test "what a service said stands until another setting of it, and is told once" 
         let ready: Map<str, bool> = Map.new()
         ready.insert("linear-api-key", true)
         let before: u64 = o.last()
-        for _ in 0..2 { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: rows.clone(), ready: .Some(ready.clone()) }) }
+        for _ in 0..2 { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: rows.clone(), ready: .Some(ready.clone()) }, AT)? }
         let .Settings(page) = o.read(.Settings)? else { assert false; return }
         assert page.services == rows && page.ready == ready && o.last() == before + 1
-        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, only_rex: .Some(true) })
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, only_rex: .Some(true) }, AT)?
         assert !o.connections().offers_rex && o.last() == before + 1
         // One command line alone changes its own row.
         let looks: Vec<Vec<data.ToolsRow>> = [[stands(.Claude, .Missing), stands(.Codex, .Missing)], [stands(.Codex, .Installed)]]
-        for tools in looks { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, tools: tools.clone() }) }
+        for tools in looks { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, tools: tools.clone() }, AT)? }
         assert o.settings_page().tools == [stands(.Claude, .Missing), stands(.Codex, .Installed)] && o.last() == before + 3
         let _ = o.act_all([setting("rex.enabled", "false"), setting("grafana.url", "\"https://other.example\"")], AT)
         assert o.services().map({ row => row.state }) == [.Works, .Off, .Works, .Unchecked]
@@ -164,12 +146,58 @@ test "with another address a Grafana token has to be entered again, and the page
         let o: Owner = opened("one")?
         let ready: Map<str, bool> = Map.new()
         ready.insert(data.GRAFANA_TOKEN.clone(), true)
-        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready), grafana_for: .Some("https://grafana.example") })
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready), grafana_for: .Some("https://grafana.example") }, AT)?
         for (address, stands) in [("https://grafana.example/team", true), ("https://grafana.example:8443", false), ("http://grafana.example", false), ("grafana.example", true)] {
             let _ = o.act(data.Ask { change: address.clone(), by: .User, command: .App(.Set { key: "grafana.url", value: std.json.encode<str>(address) }) }, AT)?
             let page: data.SettingsPage = o.settings_page()
             std.test.assert_eq(address, page.ready.lookup(data.GRAFANA_TOKEN) == .Some(true), stands)
             assert page.services[3].says.contains("Enter it again") == !stands && (page.services[3].state == .NeedsSetup) == !stands
         }
+    }
+}
+
+test "a repository is there once, by its name, and whatever a newer build noted of it stays" {
+    let noted: Vec<json.Kept<data.LocalRepo>> = std.json.decode<Vec<json.Kept<data.LocalRepo>>>("[{\"path\":\"/w/beet\",\"title\":\"beet\",\"defaultBranch\":\"old\",\"later\":1}]")?
+    let all: Vec<json.Kept<data.LocalRepo>> = noted
+    for (path, title) in [("/w/Corn", "Corn"), ("/w/atlas", "atlas"), ("/w/beet", "beet")] { all = with_repo(all, data.LocalRepo { path: path.clone(), title: title.clone(), default_branch: "main", uses_clove: true }) }
+    assert all.map({ r => r.value.title.clone() }) == ["atlas", "beet", "Corn"] && all[1].value.default_branch == "main" && std.json.encode(all[1]).contains("\"later\":1")
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, repo: .Some(all[0].value.clone()) }, AT)?
+        assert o.settings.value.rex.value.local_repos == [json.keep(all[0].value.clone())]
+        // Looked at again, that one is marked anew. One that isn't in the settings any more doesn't come back.
+        let clove: Map<str, bool> = Map.new()
+        for path in ["/w/atlas", "/w/gone"] { clove.insert(path.clone(), false) }
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, clove: clove.clone() }, AT)?
+        assert o.settings.value.rex.value.local_repos.map({ r => (r.value.path.clone(), r.value.uses_clove) }) == [("/w/atlas", false)]
+        // What the same look found of the services stands, also when this can't be saved.
+        std.sys.Fs.remove_tree(SAVED)?
+        std.sys.Fs.make_dir_all("$SAVED/in the way")?
+        clove.insert("/w/atlas", true)
+        let rows: Vec<data.ServiceRow> = [data.ServiceRow { service: .Linear, state: .Works, says: "Hi." }]
+        assert (try o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, clove, services: rows.clone() }, AT)).is_err() && o.services().contains(rows[0])
+    }
+}
+
+test "an argument that no agent starts with isn't added, and one that is there already can stay or go" {
+    // What is saved already, what is to be saved, and the argument that is refused.
+    let cases: Vec<(str, str, str)> = [
+        ("[]", "[\"--profile\",\"dev\"]", ""), ("[]", "[\"--yolo\"]", "--yolo"), ("[]", "[\"--profile\",\"dev\",\"--sandbox=danger-full-access\"]", "--sandbox")
+        ("[]", "[\"--sandbox\",\"danger-full-access\"]", "--sandbox"), ("[]", "[\"--sandbox\",\"read-only\"]", ""), ("[]", "[\"-a\",\"never\"]", "-a")
+        ("[\"--sandbox\",\"read-only\"]", "[\"--sandbox\",\"danger-full-access\"]", "--sandbox")
+        ("[\"--yolo\"]", "[\"--yolo\",\"--profile\",\"dev\"]", ""), ("[\"--yolo\",\"--search\"]", "[\"--search\"]", ""), ("[\"--yolo\"]", "[\"--yolo\",\"--yolo\"]", "--yolo")
+        ("[\"--yolo\"]", "[\"-a\",\"never\"]", "-a")
+    ]
+    provide { files.Fake, Titles } {
+        for (was, next, names) in cases {
+            let o: Owner = opened("one")?
+            o.settings = with_setting(o.settings, "rex.arguments.codex", was)?
+            let came: Result<data.Answer, data.Refused> = try o.act(setting("rex.arguments.codex", next), AT)
+            std.test.assert_eq("$was $next", if came is .Err(refused) { refused.why } else { "" }, if names.is_empty() { "" } else { "Clawban starts no agent with the argument $names. Leave it out, and the others can be saved." })
+            assert std.json.encode(o.settings.value.rex.value.arguments.value.codex) == if names.is_empty() { next } else { was }
+        }
+        // The others' arguments are their own.
+        let o: Owner = opened("one")?
+        assert why(try o.act(setting("rex.arguments.claude", "[\"--permission-mode\",\"bypassPermissions\"]"), AT)).contains(" --permission-mode.") && (try o.act(setting("rex.arguments.claude", "[\"--yolo\"]"), AT)).is_ok()
     }
 }

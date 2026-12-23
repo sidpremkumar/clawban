@@ -47,7 +47,7 @@ fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused
     if !made.is_empty() && !is_dry && hears != .Caller { words.push(" Passed on to $who.") }
     if goes_on is .Some(asked) {
         let label: str = asked.clone()
-        for press in row.next { if press.starts_with("Continue ") { label = press["Continue ".len()..].clone() } }
+        for press in row.next { if press is .Continue { wave, stages, .. } { label = if stages.len() > 1 { "Wave $wave (${listed(stages)})" } else { listed(stages) } } }
         words.push(" Pressed Continue to $label")
         words.push(if hears == .Caller { ". ${answer.notes.get_cloned(0) ?? ""}" } else if is_dry { "." } else { "; $who has been told to start it." })
     }
@@ -105,7 +105,7 @@ fn Call.escapes(call: Call) -> Vec<data.EscapeDraft> fails { data.Refused } {
 fn Call.decided(call: Call, m: data.Mission) -> Vec<(base.Id<base.of.Question>, str)> fails { data.Refused } {
     let out: Vec<(base.Id<base.of.Question>, str)> = []
     for one in call.records("decided")? ?? [] {
-        let number: Option<i64> = if one.given("question") is .Some(value) { value.as_i64() } else { .None }
+        let number: Option<i64> = if one.given("question") is .Some(value) { whole(value) } else { .None }
         let name: str = if number is .Some(n) { "Q$n" } else { one.or_blank("question")?.trim() }
         let .Some(id) = question_named(name, m) else {
             if m.questions.is_empty() { fail refused("No question cards wait on the user for \"${m.title}\".") }

@@ -100,7 +100,7 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
 priv fn reference(name: str) -> str { "\"$${CLAWBAN_$name}\"" }
 
 test "each placeholder becomes a reference that suits the quotes around it" {
-    let all = std.text.join([reference(p.1) for p in PLACES], " ")
+    let all = std.text.join([reference(p.1) for p in data.COMMAND_PLACES], " ")
     for template in ["{url} {number} {repo} {owner} {name} {head} {base} {title}", "$$PR_URL $$PR_NUMBER $$REPO $$OWNER $$REPO_NAME $$HEAD_BRANCH $$BASE_BRANCH $$PR_TITLE", "$${PR_URL} $${PR_NUMBER} $${REPO} $${OWNER} $${REPO_NAME} $${HEAD_BRANCH} $${BASE_BRANCH} $${PR_TITLE}"] { assert expand(template) == all }
     for (template, want) in [
         (r#"echo "$PR_TITLE""#, r#"echo "${CLAWBAN_PR_TITLE}""#), (r#"echo "title: {title}!""#, r#"echo "title: ${CLAWBAN_PR_TITLE}!""#), ("echo '{title}'", r#"echo ''"${CLAWBAN_PR_TITLE}"''"#)

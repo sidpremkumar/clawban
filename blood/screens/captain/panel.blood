@@ -1,0 +1,305 @@
+/// The panel's state, and the one place that changes it. It never draws or calls the system: what the user did waits in `outs`. The
+/// board's page comes in through `show`, and what a command changed comes back with the next one.
+namespace screens.captain
+
+pub const LEAST: f32 = 300.0
+pub const WIDTH: f32 = 380.0
+/// How much of the room it may take, so that the board keeps some.
+priv const MOST: f32 = 0.75
+/// The line at its left side.
+priv const RULE: f32 = 1.0
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Tab { Chat, Minion, Inbox, Canvas }
+
+/// How the panel of one board was left. The names are those of the file.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Left {
+    /// The card whose agent's chat is there in place of the captain's.
+    @std.Json(omit_empty: true) pub agent_card: Option<base.Id<base.of.Card>> = .None
+    /// What the Canvas tab shows. `.None` is the board's own.
+    @std.Json(omit_empty: true) pub canvas: Option<base.TextId<base.of.Canvas>> = .None
+    /// The board shows only the cards of this mission.
+    @std.Json(omit_empty: true) pub filter_mission: Option<base.Id<base.of.Mission>> = .None
+    /// Whose chat the first tab shows. `.None` is the captain's.
+    @std.Json(omit_empty: true) pub mission: Option<base.Id<base.of.Mission>> = .None
+    pub mission_collapsed: bool = false, pub open: bool = false, pub shipping_yard: bool = false, pub tab: Tab = .Chat
+}
+
+pub enum Out {
+    /// For the engine. `went` hears how it went, by the same number.
+    Do { n: u64, command: data.Command }
+    /// `left` or `width` is another: the window keeps it.
+    Keep
+    /// The board's settings, to link it to a project.
+    Settings(base.Id<base.of.Board>)
+    /// The user picks one of T3 Code's threads, which then takes the captain's seat.
+    PickThread(base.Id<base.of.Board>)
+    ShowCard(base.Id<base.of.Card>)
+    /// The user looks there for what may have been started.
+    OpenApp(data.Runtime)
+    /// For a screen reader: it stands in the panel already.
+    Say { text: str }
+}
+
+/// The window sends `Close` too, for Escape in the chat's box.
+@derive(Copy)
+pub enum In { Pick { tab: Tab, focus: Option<ui.Id> }, Edge { what: kit.EdgeIn }, Close, Back, ShowCard, Start, PickThread, Settings, OpenApp }
+
+/// How a coordinator or an agent is doing.
+@derive(Copy, Eq) pub enum Standing { Unseen, Ready, Starting, Working, NeedsUser, Failed, Interrupted, Gone }
+
+/// What is under the bar.
+@derive(Eq) pub enum Inside {
+    Talk(base.TextId<base.of.Thread>)
+    Inbox
+    /// `.None` for a board without canvases.
+    Canvas(Option<base.TextId<base.of.Canvas>>)
+    /// No captain: the panel says itself what one is.
+    Nobody
+}
+
+/// A thread that can show, and how its agent is.
+@derive(Eq) struct Sitter { thread: base.TextId<base.of.Thread>, is: Standing }
+
+/// Where the board's agents work, by its name.
+@derive(Eq) enum Works { Nowhere, T3 { project: str }, Rex { repo: str } }
+
+/// What the panel takes from the page of a board.
+struct Known {
+    id: base.Id<base.of.Board>, captain: Option<Sitter> = .None, minion: Option<Sitter> = .None, works: Works = .Nowhere
+    /// The engine starts a captain already.
+    starting: bool = false
+    /// The card of `Left.agent_card`, if its agent can be talked with.
+    agent: Option<(str, Sitter)> = .None
+    canvas: Option<base.TextId<base.of.Canvas>> = .None
+    /// Agents that wait for an answer.
+    waiting: u64 = 0
+}
+
+/// Why no captain started, where the button is. `look` is the app where one may have started all the same.
+struct Trouble { board: base.Id<base.of.Board>, why: str, quoted: str = "", look: Option<data.Runtime> = .None }
+
+/// A start of a captain that no page shows yet. The engine says that it is over before the page with the captain is here, and until
+/// then another start would throw that captain out.
+struct Asked { n: u64, board: base.Id<base.of.Board>, is_over: bool = false }
+
+pub struct Panel {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    /// How the panel of the board on show was left. The window puts it here before it calls `show` for another board.
+    pub left: Left = Left {}
+    /// As the user dragged it, the same for all boards.
+    pub width: f32 = WIDTH
+    /// What the panel and the board share: the window without the sidebar. The window sets it before each layout.
+    pub room: f32 = 0.0
+    /// How much of the board's inbox waits for the user.
+    pub inbox: u64 = 0
+    /// Rex is in use, so a board can be linked to a repo too.
+    pub has_rex: bool = false
+    /// The threads of the board's missions, for `Left.mission`.
+    pub mates: Vec<(base.Id<base.of.Mission>, base.TextId<base.of.Thread>)> = []
+    pub outs: Vec<Out> = []
+    known: Option<Known> = .None
+    /// The page `known` is from, and for which card.
+    seen: Option<(u64, Option<base.Id<base.of.Card>>)> = .None
+    edge: kit.Edge = kit.Edge { side: .Left }
+    asked: Vec<Asked> = []
+    count: u64 = 0
+    trouble: Option<Trouble> = .None
+}
+
+pub fn Panel.new(at: ui.Id) -> Panel { Panel { at } }
+
+/// How wide it is now: as the user wants it, as far as there is room.
+pub fn Panel.wide(s: Panel) -> f32 { if s.left.open && s.known.is_some() { s.within(s.width) } else { 0.0 } }
+
+fn Panel.within(s: Panel, width: f32) -> f32 {
+    let most = if s.room > 0.0 { std.num.max(std.f32.floor(s.room * MOST), LEAST) } else { std.f32.MAX }
+    std.num.clamp(if width.is_finite() { width } else { WIDTH }, LEAST, most)
+}
+
+/// The view that `draw` gives to the other screens, and how wide it is. Both are good before it is drawn.
+pub fn Panel.room_id(s: Panel) -> ui.Id { s.at.child("inside").child("room") }
+pub fn Panel.room_width(s: Panel) -> f32 { std.num.max(s.wide() - RULE, 0.0) }
+
+/// Takes the page of the board on show. With the revision and the card it has, that costs nothing.
+pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
+    let same = s.known is .Some(k) && k.id == page.board.id
+    if same && s.seen == .Some((revision, s.left.agent_card)) { return }
+    s.seen = .Some((revision, s.left.agent_card))
+    if !same { let _ = s.edge.on(.Cancel, mut s.width, { w => w }) }
+    let k = Known { id: page.board.id, canvas: page.main_canvas.clone() }
+    if page.board.rex is .Some(rex) { k.works = .Rex { repo: rex.value.repo_title.clone() } } else if page.board.t3 is .Some(t3) { k.works = .T3 { project: t3.value.project_title.clone() } }
+    for row in page.seats { if row.seat is .Captain && row.starting { k.starting = true } }
+    k.captain = sitter(page, page.board.captain, .Captain)
+    k.minion = sitter(page, page.board.minion, .Minion)
+    for c in page.cards {
+        // Also one that a coordinator has: the tab leads to all that wait.
+        if c.needs is .Some(.Answer) { k.waiting += 1 }
+        if s.left.agent_card == .Some(c.id) && c.thread is .Some(thread) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), false) })) }
+    }
+    if k.captain.is_some() && s.trouble is .Some(t) && t.board == k.id { s.trouble = .None }
+    // Whoever comes back to a board sees it as it is by then.
+    if !same || k.is_taken() { s.asked.retain({ one => one.board != k.id || !one.is_over }) }
+    s.known = .Some(k)
+}
+
+/// Somebody has the captain's seat, or is about to.
+priv fn Known.is_taken(k: Known) -> bool { k.starting || k.captain.is_some() }
+
+priv fn sitter(page: data.BoardPage, who: Option<json.Kept<data.Coordinator>>, seat: data.Seat) -> Option<Sitter> {
+    let .Some(them) = who else { return .None }
+    let is: Standing = .Unseen
+    for row in page.seats { if row.seat == seat { is = standing(row.status, row.needs_user, row.starting) } }
+    .Some(Sitter { thread: them.value.thread_id.clone(), is })
+}
+
+/// `needs_user` says nothing without a status.
+fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
+    if starting { return .Starting }
+    let .Some(is) = status else { return .Unseen }
+    match is {
+        .Missing => .Gone
+        .Failed => .Failed
+        _ => if needs_user || is is .Waiting { .NeedsUser } else {
+            match is { .Interrupted | .Cancelled | .RolledBack => .Interrupted, .Idle | .Completed => .Ready, .Unknown => .Unseen, _ => .Working }
+        }
+    }
+}
+
+/// The tab on show. A board that lost its minion shows the captain's chat.
+pub fn Panel.tab(s: Panel) -> Tab { if s.left.tab is .Minion && !(s.known is .Some(k) && k.minion.is_some()) { .Chat } else { s.left.tab } }
+
+pub fn Panel.inside(s: Panel) -> Inside {
+    let .Some(k) = s.known else { return .Nobody }
+    if k.agent is .Some((_, who)) { return .Talk(who.thread.clone()) }
+    let .Some(captain) = k.captain else { return .Nobody }
+    match s.tab() {
+        .Inbox => .Inbox
+        .Canvas => .Canvas(if s.left.canvas.is_some() { s.left.canvas.clone() } else { k.canvas.clone() })
+        .Minion => if k.minion is .Some(who) { .Talk(who.thread.clone()) } else { .Nobody }
+        .Chat => {
+            for (mission, thread) in s.mates { if s.left.mission == .Some(mission) { return .Talk(thread.clone()) } }
+            .Talk(captain.thread.clone())
+        }
+    }
+}
+
+/// The thread whose chat is on show, if one is.
+pub fn Panel.talk(s: Panel) -> Option<base.TextId<base.of.Thread>> { if s.left.open && s.inside() is .Talk(thread) { .Some(thread.clone()) } else { .None } }
+
+/// The Captain button: shows the panel as it was left, or hides it.
+pub fn Panel.toggle(mut s: Panel) {
+    let tab = s.left.tab
+    if s.left.open { s.close() } else { s.open(tab) }
+}
+
+pub fn Panel.open(mut s: Panel, tab: Tab) {
+    s.left.open = true
+    s.left.tab = tab
+    s.left.agent_card = .None
+    s.keeps()
+}
+
+/// Shows the chat of a card's agent, once `show` was called again.
+pub fn Panel.open_agent(mut s: Panel, card: base.Id<base.of.Card>) {
+    s.left.open = true
+    s.left.agent_card = .Some(card)
+    s.outs.push(.Keep)
+}
+
+/// The first tab shows the chat of a mission's mate, or for `.None` the captain's. A filter on the board goes along.
+pub fn Panel.pick(mut s: Panel, mission: Option<base.Id<base.of.Mission>>) {
+    s.left.mission = mission
+    if s.left.filter_mission.is_some() { s.left.filter_mission = mission }
+    s.left.agent_card = .None
+    s.keeps()
+}
+
+/// Without the card, the panel shows the captain at once.
+priv fn Panel.keeps(mut s: Panel) {
+    if std.mem.replace(mut s.known, .None) is .Some(k) {
+        k.agent = .None
+        s.known = .Some(move k)
+    }
+    s.outs.push(.Keep)
+}
+
+priv fn Panel.close(mut s: Panel) {
+    let _ = s.edge.on(.Cancel, mut s.width, { w => w })
+    // From the Shipping Yard back to the board first.
+    if s.left.shipping_yard { s.left.shipping_yard = false } else { s.left.open = false }
+    s.outs.push(.Keep)
+}
+
+/// Whether a captain is on the way, asked for here or by somebody else.
+fn Panel.is_starting(s: Panel, k: Known) -> bool { k.starting || s.asked.view_of().any({ one => one.board == k.id }) }
+
+const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+
+/// A captain, and its minion unless there is one.
+priv fn Panel.start(mut s: Panel, board: base.Id<base.of.Board>, has_minion: bool) {
+    s.trouble = .None
+    s.asks(board, .Captain)
+    s.asked.push(Asked { n: s.count, board })
+    if !has_minion { s.asks(board, .Minion) }
+}
+
+priv fn Panel.asks(mut s: Panel, board: base.Id<base.of.Board>, seat: data.Seat) {
+    s.count += 1
+    s.outs.push(.Do { n: s.count, command: .Crew(.Start { board, seat, how: FREELY }) })
+}
+
+/// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
+pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
+    let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
+    let board = s.asked[i].board
+    if how is .Done && !(s.known is .Some(k) && k.id == board && k.is_taken()) {
+        s.asked[i].is_over = true
+        return false
+    }
+    let _ = s.asked.try_remove(i)
+    let on_show = s.left.open && s.known is .Some(k) && k.id == board
+    let app: data.Runtime = if s.known is .Some(k) && k.works is .Rex { .. } { .Rex } else { .T3 }
+    let (why, quoted, unsure) = match how {
+        .Done => return false
+        .Refused(it) => (it.why.clone(), it.quoted.clone(), it.may_have_happened)
+        .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted)
+    }
+    // Another board has nothing to say of it, and its own panel is somewhere else.
+    if !on_show { return false }
+    s.trouble = .Some(Trouble { board, why: why.clone(), quoted, look: if unsure { .Some(app) } else { .None } })
+    s.outs.push(.Say { text: if unsure { "$why ${unsure_words(app)}" } else { why } })
+    true
+}
+
+fn app_name(app: data.Runtime) -> str { match app { .T3 => "T3 Code", .Rex => "Rex" } }
+fn unsure_words(app: data.Runtime) -> str { "The captain may have started all the same: look in ${app_name(app)} before you start another." }
+
+pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
+    let .Some(k) = s.known else { return }
+    match what {
+        .Pick { tab, focus } => {
+            s.left.tab = tab
+            s.outs.push(.Keep)
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Edge { what } => {
+            // It starts from what shows, which may be less than the user once wanted.
+            let now = s.within(s.width)
+            let (to, bounds) = (now, Panel { room: s.room, ..Panel.new(s.at) })
+            if s.edge.on(what, mut to, { w => bounds.within(w) }) { s.outs.push(.Keep) }
+            if to != now { s.width = to }
+        }
+        .Close => s.close()
+        .Back => {
+            s.left.agent_card = .None
+            s.keeps()
+        }
+        .ShowCard => if s.left.agent_card is .Some(card) { s.outs.push(.ShowCard(card)) }
+        // A press may come late, and would throw out the captain that is there by now.
+        .Start => if k.captain.is_none() && !s.is_starting(k) { s.start(k.id, k.minion.is_some()) }
+        .PickThread => s.outs.push(.PickThread(k.id))
+        .Settings => s.outs.push(.Settings(k.id))
+        .OpenApp => if s.trouble is .Some(t) && t.look is .Some(app) { s.outs.push(.OpenApp(app)) }
+    }
+}

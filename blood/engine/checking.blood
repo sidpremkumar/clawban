@@ -10,10 +10,12 @@ namespace engine
 /// `grafana_for` is the address that Grafana's token was entered for.
 pub struct SetUp {
     pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None, pub grafana_for: Option<str> = .None, pub only_rex: Option<bool> = .None
-    pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = []
+    pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = [], pub repo: Option<data.LocalRepo> = .None
+    /// By the path of a repository in the settings, whether it is set up for Clove. One that can't be read now isn't here.
+    pub clove: Map<str, bool> = Map.new()
 }
 
-pub bundle SetsUp = { outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools }
+pub bundle SetsUp = { outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos }
 
 const SECRETS: [str; 4] = [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]
 /// Longer than any key, and short enough for a header.
@@ -21,13 +23,23 @@ const LONGEST_KEY: u64 = 4_096
 /// In the place of an address: no server is the same as this one.
 const NOWHERE: str = "?"
 
-/// Whether it is for `set_up` and not for `carry_out`.
-pub fn takes_long(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 || what is .Tools { .. } }
+/// Whether it is for `set_up`. Such a command never comes to the owner, so neither it nor its answer is in a file.
+fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 || what is .Tools { .. } || what is .AddRepo { .. } }
 
-/// Does one of the commands that `takes_long` names, which only the user may ask for: `Owner` saw to that. `EndSignIn` must not wait
-/// behind a `SignIn`. What it gives goes to `Owner.has_set_up`. `grafana` is the
-/// address in the settings.
-pub fn set_up(what: data.AppCommand, grafana: str, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
+/// For the worker who does it. `signing_in` is the one that the live `outside.Accounts` looks at too.
+pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>); }
+
+pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, signing_in: Shared<std.sync.Mutex<SignIns>>): SettingUp needs { SetsUp, Passes } {
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {
+        let came: Result<SetUp, data.Refused> = match (try set_up(what, grafana, repos, signing_in)) { .Ok(done) => .Ok(done), .Err(why) => .Err(refusal(why)) }
+        // An engine that is gone needs no word of it.
+        let _ = (try asked_of(desk, bell, .SetUp { change: change.clone(), came })).is_ok()
+    }
+}
+
+/// `Server.came` saw to it that the user asks. What it gives goes to `Owner.has_set_up`. `grafana` is the address
+/// in the settings, and `repos` the paths there.
+fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
     match what {
         .SetSecret { name, value } => {
             if !SECRETS[..].any({ known => known == name }) { fail not_that("Clawban keeps no secret of that name.") }
@@ -46,16 +58,29 @@ pub fn set_up(what: data.AppCommand, grafana: str, signing_in: Shared<std.sync.M
         .Recheck => SetUp {
             answer: told_of([]), services: [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]], ready: ready(), grafana_for: grafana_for(), only_rex: .Some(outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3))
             hooks: [hook_row(cli) for cli in CLIS], tools: [tools_row(cli) for cli in CLIS]
+            clove: in_clove(repos)
         }
         .Tools { cli, on } => {
             outside.AgentTools.set_tools(cli, on)?
             SetUp { answer: told_of([]), tools: [tools_row(cli)] }
+        }
+        .AddRepo { folder } => {
+            let r: outside.Repo = outside.Repos.repo(folder)?
+            let parts: Vec<str> = r.path.split("/")
+            let title: str = parts[parts.len() - 1].clone()
+            SetUp { answer: told_of([]), repo: .Some(data.LocalRepo { title, default_branch: r.default_branch ?? "main", uses_clove: r.in_clove, path: r.path.clone() }) }
         }
         _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }
 
 const CLIS: [data.RexCli; 3] = [.Claude, .Codex, .Agy]
+
+priv fn in_clove(repos: Vec<str>) -> Map<str, bool> needs { outside.Repos } {
+    let out: Map<str, bool> = Map.new()
+    for path in repos { if (try outside.Repos.repo(path)) is .Ok(found) { out.insert(path.clone(), found.in_clove) } }
+    out
+}
 
 priv fn tools_row(cli: data.RexCli) -> data.ToolsRow needs { outside.AgentTools } {
     match (try outside.AgentTools.tools(cli)) { .Ok(state) => data.ToolsRow { cli, state: .Some(state) }, .Err(why) => data.ToolsRow { cli, trouble: .Some(why.why.clone()) } }
@@ -77,11 +102,11 @@ priv fn ready() -> Option<Map<str, bool>> needs { outside.Secrets } {
 priv fn grafana_for() -> Option<str> needs { outside.Secrets } { (try outside.Secrets.get(data.GRAFANA_ADDRESS)).ok()?.map({ move kept => kept.expose() }) }
 priv fn note_address(address: str) needs { outside.Secrets } fails { outside.Failed } { outside.Secrets.set(data.GRAFANA_ADDRESS, .Some(outside.Secret.new(address)))? }
 
-/// At the engine's start: a token of the Rust app's has no address yet, and belongs to the saved one. It is noted once and never
+/// At the engine's start: a token from before addresses were noted has none yet, and belongs to the saved one. It is noted once and never
 /// again, so a token without an address is sent nowhere from then on.
 pub fn note_grafana(address: str) needs { outside.Secrets } fails { outside.Failed } {
     if outside.Secrets.get(data.GRAFANA_ADDRESS)?.is_some() { return }
-    note_address(if outside.Secrets.get(data.GRAFANA_TOKEN)?.is_some() && data.web_address(address).is_some() { address.trim() } else { NOWHERE })?
+    note_address(if outside.Secrets.get(data.GRAFANA_TOKEN)?.is_some() && base.web_address(address).is_some() { address.trim() } else { NOWHERE })?
 }
 
 priv fn service_of(name: str) -> data.Service { if name == data.GRAFANA_TOKEN { .Grafana } else if name == data.T3_TOKEN { .T3 } else { .Linear } }
@@ -91,7 +116,7 @@ priv fn try_and_keep(name: str, address: str, key: str) -> SetUp needs { SetsUp 
     if key.is_empty() { fail not_that("That key is empty.") }
     // It goes into a header, where a line's end would begin another one.
     if key.len() > LONGEST_KEY || std.bytes.of_str(key).any({ c => c <= ' ' || c > '~' }) { fail not_that("That is no key: it is too long, or has spaces or special characters in it.") }
-    if name == data.GRAFANA_TOKEN && data.web_address(address).is_none() { fail not_that("Save Grafana's address first.") }
+    if name == data.GRAFANA_TOKEN && base.web_address(address).is_none() { fail not_that("Save Grafana's address first.") }
     outside.Secrets.may_set()?
     let service: data.Service = service_of(name)
     let whose: Result<str, outside.Failed> = try outside.Accounts.whose(name, address, outside.Secret.new(key))

@@ -45,8 +45,8 @@ impl<K> std.Json for TextId<K> {
     fn absent() -> TextId<K> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "an id", found: .Missing } }
 }
 
-/// `ib-1a2b3c`, from three random bytes.
-pub fn inbox_item_id(random: [u8; 3]) -> TextId<of.InboxItem> { TextId<of.InboxItem> { text: "ib-${std.enc.hex_str(random)}" } }
+/// `ib-1a2b3c`, from a new `std.Uuid.v4()`.
+pub fn inbox_item_id(random: std.Uuid) -> TextId<of.InboxItem> { TextId<of.InboxItem> { text: "ib-${last_digits(random, 6)}" } }
 
 /// Ten hex digits, from a new `std.Uuid.v4()`.
 pub fn canvas_id(random: std.Uuid) -> TextId<of.Canvas> { TextId<of.Canvas> { text: last_digits(random, 10) } }
@@ -78,6 +78,11 @@ pub fn is_branch_name(name: str) -> bool {
     for b in std.bytes.of_str(name) { if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '_' || b == '/' || b == '-') { return false } }
     for part in name.split("/") { if part.is_empty() || part.starts_with(".") || part.ends_with(".lock") { return false } }
     true
+}
+
+/// Whether Clawban passes it on as the name of a model. It can't be read as an option or as two words.
+pub fn is_model(name: str) -> bool {
+    !name.is_empty() && name.len() <= 80 && std.text.is_ascii_alnum(name.byte(0)) && std.bytes.of_str(name).all({ b => std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == ':' || b == '/' || b == '-' })
 }
 
 /// What an id can be of. Nothing is ever made of these.
