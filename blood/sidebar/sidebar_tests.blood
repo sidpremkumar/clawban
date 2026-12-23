@@ -256,8 +256,8 @@ test "a completed board has a check in its row, under a title that folds" {
     assert !r.has(r.board(5)) && r.says().contains("Completed, 1, button, Boards you completed.")
     r.click(r.a.s.press_id("fold-completed"))
     assert r.outs() == [Out.Keep] && !r.a.s.folded.completed && r.has(r.board(5))
-    assert icon_of(r.a.s, r.p.boards[4]) is .Emoji { text } && text == "✅"
-    assert icon_of(r.a.s, r.p.boards[0]) is .Symbol { .. }
+    assert r.a.s.icon_of(r.p.boards[4]) is .Emoji { text } && text == "✅"
+    assert r.a.s.icon_of(r.p.boards[0]) is .Symbol { .. }
     // Completed boards come first, and fold by themselves.
     let (title, row, next) = (r.middle(r.a.s.press_id("fold-completed")).y, r.middle(r.board(5)).y, r.middle(r.a.s.press_id("fold-suggested")).y)
     assert title < row && row < next

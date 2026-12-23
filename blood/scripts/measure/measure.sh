@@ -6,7 +6,8 @@
 #
 #   --app APP       the .app, or the program in it. Its id has to begin with dev.clawban.blood
 #   --as KIND       whole for Clawban as a whole, screens for an app of the two screens. Told from the id when left out
-#   --scene LIST    from: start idle hidden spinner scroll drag chat chat-scroll (all of them when left out), and long
+#   --scene LIST    from: start idle hidden spinner scroll drag chat chat-scroll (all of them when left out), long, and both:
+#                   the sidebar, the board and the captain's chat at rest, which "Rust two screens" doesn't have
 #   --rounds N      5 when left out
 #   --seconds N     how long each scene is measured, instead of its own time
 #   --memory        only memory and frames at rest: idle, hidden and chat, on a Mac that is busy. README.md says what spoils these
@@ -58,6 +59,7 @@ id="$(key CFBundleIdentifier)" || die "no app at $app"
 app="$(cd "$app" && pwd)" program="$app/Contents/MacOS/$(key CFBundleExecutable)" source="$(key MeasuredSource || echo unknown)"
 [ -n "$kind" ] || { [[ "$id" == *whole ]] && kind=whole || kind=screens; }
 [[ "$kind" == whole || "$kind" == screens ]] || die "--as is whole or screens"
+[[ "$id" != *rust-two-screens || ",$scenes," != *,both,* ]] || die "Rust two screens shows one screen at a time; measure both with Rust whole"
 
 # seconds, the screen, and what happens to it
 scene() {
@@ -66,7 +68,7 @@ scene() {
     case "$1" in
         start) echo 0 board none ;; idle) echo 20 board none ;; hidden) echo 20 board hide ;; spinner) echo 15 spinner none ;;
         scroll) echo 12 board "$wheel_board" ;; drag) echo 12 board "$hand" ;; chat) echo 15 chat none ;;
-        chat-scroll) echo 12 chat "$wheel_chat" ;; long) echo 1800 board none ;;
+        chat-scroll) echo 12 chat "$wheel_chat" ;; long) echo 1800 board none ;; both) echo 20 both none ;;
         *) die "no scene $1; see --help" ;;
     esac
 }
@@ -104,7 +106,7 @@ if [ "$(cat "$out/bin/stamp" 2>/dev/null)" != "$stamp" ]; then
     clang -O2 -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore "$here/probe.m" -o "$out/bin/probe.dylib"
     echo "$stamp" > "$out/bin/stamp"
 fi
-[ -f "$out/data/chat.json" ] || python3 "$here/data.py" "$out/data"
+[ -d "$out/data/whole/both" ] || python3 "$here/data.py" "$out/data"
 others="$("$usage" check | paste -sd' ' -)"
 # Whatever else keeps the Mac busy, but for the window server: a leftover screen recorder, a search.
 others+="$(ps -Aceo pcpu=,comm= | awk '$1 > 100 && $2 != "WindowServer" || $1 > 20 && /replayd|(shot|eyes)$/ { load = $1; $1 = ""; printf "%s (%d%% of a core) ", $0, load }')"

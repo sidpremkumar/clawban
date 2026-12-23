@@ -41,6 +41,15 @@ pub fn SidebarScene.new(at: ui.Id, over: ui.Id) -> SidebarScene {
     a
 }
 
+/// Only the first board, with `open` cards.
+fn SidebarScene.only(mut a: SidebarScene, open: u32) {
+    a.page = data.BoardsPage { boards: [data.BoardRow { open, ..made_up(1, "Harbour", "square.grid.3x1.below.line.grid.1x2") }] }
+    a.s.waiting = 0
+    a.s.can_sync = false
+    a.revision += 1
+    a.s.show(a.page, a.revision)
+}
+
 pub fn draw_sidebar(t: kit.Theme, a: SidebarScene, mut v: ui.View<Msg>) {
     v.scope("scene", { move what: sidebar.In => Msg.Sidebar { what: move what } }) { mut v =>
         v.stack("all", ui.Box.fill()) { mut v =>

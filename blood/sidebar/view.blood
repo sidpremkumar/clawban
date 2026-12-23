@@ -1,6 +1,8 @@
 /// Draws the sidebar, and what of it lies over the window: the question, and the name of what is dragged.
 namespace sidebar
 
+/// The room over the rows, as high as the bar beside it. No zoom changes it.
+pub const TOP: f32 = 44.0
 priv const SIDE: f32 = 8.0
 priv const GAP: f32 = 2.0
 /// The most room the pinned rows take before they scroll.
@@ -14,7 +16,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
         v.describe(0, "Sidebar")
         v.col("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Room at the left for the window's own three buttons.
-            v.row("top", ui.Box { h: kit.pt(t.bar(.Header)), align: .Center, justify: .End, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+            v.row("top", ui.Box { h: kit.pt(TOP), align: .Center, justify: .End, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
                 kit.icon_button(mut v, "new", "New", "plus", kit.ButtonLook { tip: "New board (⇧⌘N) or sidebar section" }, t, .Menu { of: .New, at: .None })
             }
             let look = kit.ScrollLook { bars: s.bars }
@@ -170,7 +172,7 @@ priv fn draw_board(mut v: ui.View<In>, s: Sidebar, b: data.BoardRow, aimed: bool
         pressable(mut v, board_words(b, s.now), chosen, "", t, .Go(.Board(b.id)))
         v.on_input { move e => heard(s, .Board(b.id), e) }
         face(mut v, SIDE, 7.0) { mut v =>
-            kit.board_icon(mut v, "icon", icon_of(s, b), t.scaled(16.0), t.color(if chosen { .SidebarText } else { .SidebarMuted }))
+            kit.board_icon(mut v, "icon", s.icon_of(b), t.scaled(16.0), t.color(if chosen { .SidebarText } else { .SidebarMuted }))
             name(mut v, b.name, if b.completed { 0.6 } else { 1.0 }, if chosen { t.strong(mut v, .Body, .SidebarText) } else { t.words(mut v, .Body, .SidebarText) })
             v.spacer("room", kit.pt(t.icon_button()), .Fill)
         }
@@ -199,7 +201,7 @@ priv fn draw_board(mut v: ui.View<In>, s: Sidebar, b: data.BoardRow, aimed: bool
 /// Next to nothing: Tab passes by what can't be seen at all. A hundredth still shows on a dark sidebar, as opacity counts light.
 priv const UNSEEN: f32 = 0.0003
 
-priv fn icon_of(s: Sidebar, b: data.BoardRow) -> kit.BoardIcon {
+pub fn Sidebar.icon_of(s: Sidebar, b: data.BoardRow) -> kit.BoardIcon {
     if b.completed { return .Emoji { text: "✅" } }
     if b.icon is .Some(icon) {
         if icon.emoji is .Some(text) { return .Emoji { text: text.clone() } }
