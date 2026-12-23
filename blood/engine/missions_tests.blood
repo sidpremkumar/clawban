@@ -208,3 +208,64 @@ test "a mission that waits for the user's Continue is on the Bridge, after the q
         }
     }
 }
+
+/// Approving puts the board, which stands for its mission, into Build, and the cards of the plan's stages follow. With `skip_review` the
+/// second one is refused.
+layer Approves: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let .Mission(.Approve { skip_review, .. }) = command else { fail data.Refused { why: "Only an approval." } }
+        boards.boards[0].value.name = "Build"
+        let next: Vec<data.Command> = []
+        let titles: Vec<str> = ["Dig", if skip_review { "" } else { "Plant" }]
+        for title in titles {
+            next.push(.Card(.Add { board: HOME, cards: [data.CardDraft { title: title.clone(), column: .None, local_only: true, edits: [] }] }))
+        }
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+    }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+/// Adds a card, and refuses one without a title.
+layer Adds: data.BoardRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let .Card(.Add { cards, .. }) = command else { fail data.Refused { why: "Only new cards." } }
+        if cards[0].title.is_empty() { fail data.Refused { why: "A card needs a title." } }
+        let card: json.Kept<data.Card> = boards.cards[0].clone()
+        card.value.id = base.Id<base.of.Card> { uuid: now.ids[0] }
+        card.value.title = cards[0].title.clone()
+        boards.cards.push(card)
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+/// Every state of the file that an engine which ends at any moment could leave. With `is_over` it ended before it saved.
+layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bool): Keeper needs { std.sys.Fs, std.sys.Random } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
+        if is_over { fail data.Refused { why: "Nothing was changed. The engine ended." } }
+        Shared.with_mutex(states) { mut all => all.push(boards.value.clone()) }
+    }
+    fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "logs")) catch { e => fail data.Refused { why: e.text() } } }
+}
+
+test "a mission goes into Build together with its cards: neither an end in between nor a refused card leaves it without them" {
+    // Whether a card is refused, whether the engine ends before it saved, and what the user hears.
+    for (is_refused, is_over, said) in [(false, false, ""), (true, false, "A card needs a title."), (false, true, "Nothing was changed. The engine ended.")] {
+        let states: Shared<std.sync.Mutex<Vec<data.Workspace>>> = Shared.new_mutex<Vec<data.Workspace>>([])
+        defer Shared.release_mutex<Vec<data.Workspace>>(move states)
+        provide { files.Fake, Adds, Approves, Syncs, Remembers(states, is_over), OnThisMac } {
+            let o: Owner = opened("one")?
+            let before: json.Kept<data.Workspace> = o.boards.clone()
+            let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: .Mission(.Approve { mission: MISSION, skip_review: is_refused }) }], AT)
+            let all: Vec<data.Workspace> = Shared.with_mutex(states) { mut s => s.clone() }
+            if said.is_empty() {
+                assert done.answers[0].is_ok() && all.len() == 1 && all[0].boards[0].value.name == "Build"
+                assert [c.value.title.clone() for c in all[0].cards] == ["Water", "Weed", "Dig", "Plant"]
+            } else { assert why(done.answers[0]) == said && all.is_empty() && o.boards == before && done.after.is_empty() }
+        }
+    }
+}
