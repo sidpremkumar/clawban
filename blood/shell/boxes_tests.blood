@@ -1,0 +1,68 @@
+namespace shell
+
+@derive(Copy, Eq)
+priv enum Side { Left, Right }
+
+@derive(Copy)
+priv enum Wrote { In { win: Side, ends: bool } }
+
+/// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
+priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], prepared: u64 = 0 }
+
+impl App<Side, Wrote> for Desk {
+    fn theme(a: Self) -> view kit.Theme { a.theme }
+    fn menus(_a: Self) -> Menu<Wrote> { Menu.new<Wrote>() }
+    fn windows(a: Self) -> Vec<Spec<Side>> { [Spec { win, title: "", w: 300.0, h: 200.0 } for win in a.open] }
+    fn draw(_a: Self, win: Side, mut v: ui.View<Wrote>) { v.button("write", "Write", .In { win, ends: false }) }
+    fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
+        let .In { win, ends } = msg
+        a.heard.push(win)
+        if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(ui.key("write")) }
+    }
+    fn hear(_a: Self, _event: Event<Side>) -> Option<Wrote> { .None }
+    fn asks(mut _a: Self) -> Vec<Ask<Side, Wrote>> { [] }
+    fn laid_out(mut _a: Self, _win: Side, _scene: ui.Scene<Wrote>, _now_ns: u64) -> bool { false }
+    fn due(_a: Self) -> Option<u64> { .None }
+    fn prepare(mut a: Self, _win: Side, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) { a.prepared += 1 }
+    fn typed(_a: Self, win: Side, _slot: u32, move heard: kit.composer.Heard) -> Option<Wrote> { .Some(.In { win, ends: heard is .Escape }) }
+}
+
+priv fn Loop.outline(mut l: Loop<Desk, Side, Wrote>, i: u64) {
+    l.seat.win = .Some(l.panes[i].win)
+    let _ = l.panes[i].scene.step_outline(l.seat, mut l.panes[i].shell, ui.OutlineText {})
+}
+
+priv fn desk() -> Loop<Desk, Side, Wrote> {
+    let l = Loop<Desk, Side, Wrote> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Wrote>(), seat: Seat { app: Desk { theme: kit.Theme.new(.Dark) }, win: .None } }
+    for win in [Side.Left, Side.Right] {
+        l.panes.push(Pane { win, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Wrote>(32, 300.0, 200.0) })
+        l.outline(l.panes.len() - 1)
+    }
+    l
+}
+
+test "what is done in a box goes to the window it is in, and to none once that has ended" {
+    let l = desk()
+    l.hear_box(.Right, 1, .Focus)
+    for i in 0..2 { l.outline(i) }
+    assert l.panes[0].scene.focused() == ui.Id.none() && l.panes[1].scene.focused() == ui.key("write")
+    l.hear_box(.Right, 1, .Escape)
+    // The window is only marked at the next `refresh`, but the app doesn't list it any more.
+    l.hear_box(.Right, 1, .Return)
+    l.hear_box(.Left, 1, .Return)
+    assert l.seat.app.heard == [.Right, .Right, .Left]
+}
+
+test "text is laid out when the app or the window's size changed, and not for a frame in which neither did" {
+    provide { ui.WindowHost } {
+        let l = desk()
+        l.seat.changed = false
+        let cases: [(f32, bool, u64); 5] = [(300.0, false, 1), (300.0, false, 1), (420.0, false, 2), (420.0, true, 3), (420.0, false, 3)]
+        for (w, changed, times) in cases {
+            l.panes[0].scene.input(mut l.seat, .Resize { width: w, height: 200.0 })
+            l.seat.changed = changed
+            Pane.lay_text(mut l.panes[0], mut l.seat)
+            assert l.seat.app.prepared == times
+        }
+    }
+}
