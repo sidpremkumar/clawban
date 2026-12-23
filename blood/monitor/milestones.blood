@@ -82,7 +82,7 @@ pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> M
         if milestone_of(m, project) is .Some(to) {
             let .Some(there) = listed.find({ l => l.id == to.milestone_id.text }) else {
                 if !is_whole || waits(m) { continue }
-                done.said.push(.MilestoneGone { mission: m.id })
+                done.said.push(.MilestoneGone { mission: m.id, milestone: to.milestone_id.clone() })
                 trouble.push("Mission “${m.title}”: its Linear milestone was deleted, so sync was turned off.")
                 continue
             }

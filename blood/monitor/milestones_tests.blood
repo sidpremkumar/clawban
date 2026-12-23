@@ -74,11 +74,11 @@ test "a mission gets one milestone, also when an answer got lost, and one that L
         (new.clone(), [], [], "saved m-new", 2, false, 1), (elsewhere, [], [], "saved m-new", 2, false, 1), (new.clone(), lost, [], "saved ms", 1, false, 1), (new.clone(), other, [], "saved m-new", 2, false, 2)
         (new.clone(), [], [("linear.names", none.clone())], "saved m-new", 2, false, 1), (new.clone(), [], [("linear.save_milestone", down.clone())], "", 2, true, 0), (new.clone(), [], [("linear.save_milestone", dry)], "", 2, false, 0)
         (new, [], [("linear.names", down)], "", 1, true, 0), (planned, [], [], "", 0, false, 0)
-        (known.clone(), [], [], "gone", 1, true, 0), (known.clone(), [], [("linear.names", none)], "", 1, false, 0), (known.clone(), many, [], "gone", 1, true, 100), (data.Mission { sync_to_linear: false, ..known }, [], [], "", 0, false, 0)
+        (known.clone(), [], [], "gone ms", 1, true, 0), (known.clone(), [], [("linear.names", none)], "", 1, false, 0), (known.clone(), many, [], "gone ms", 1, true, 100), (data.Mission { sync_to_linear: false, ..known }, [], [], "", 0, false, 0)
     ]
     for (m, there, fails, said, asks, is_trouble, knows) in cases {
         let (done, asked): (Missions, Vec<str>) = synced([m.clone()], there, fails)
-        let told: Vec<str> = [match what { .MilestoneSaved { linear, .. } => "saved ${linear.milestone_id.text}", .MilestoneGone { .. } => "gone", _ => "?" } for what in done.said]
+        let told: Vec<str> = [match what { .MilestoneSaved { linear, .. } => "saved ${linear.milestone_id.text}", .MilestoneGone { milestone, .. } => "gone ${milestone.text}", _ => "?" } for what in done.said]
         assert std.text.join(told, " ") == said && asked.len() == asks && done.trouble.is_some() == is_trouble && (done.milestones ?? []).len() == knows
     }
     // Without a project, or without Linear, nothing is asked.

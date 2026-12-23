@@ -149,7 +149,7 @@ priv fn may_leave(boards: data.Workspace, card: base.Id<base.of.Card>, to: Optio
 /// The mission that something is about.
 priv fn about(what: data.Noticed) -> Option<base.Id<base.of.Mission>> {
     match what {
-        .NoteTold { mission, .. } | .MateFailed { mission, .. } | .MilestoneSaved { mission, .. } | .MilestoneGone { mission } => .Some(mission)
+        .NoteTold { mission, .. } | .MateFailed { mission, .. } | .MilestoneSaved { mission, .. } | .MilestoneGone { mission, .. } => .Some(mission)
         .Crew { seat: .MissionMate(mission), .. } => .Some(mission)
         _ => .None
     }
@@ -178,7 +178,7 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                     .Crew { now: mate, was, .. } => step.seat(mut kept.value, mate, was)?
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
                     .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, linear, step.board.name.clone()) { out.log.push(line.clone()) } }
-                    .MilestoneGone { .. } => milestone_gone(mut kept.value)
+                    .MilestoneGone { milestone, .. } => milestone_gone(mut kept.value, milestone)
                     _ => step.poll(mut kept.value)
                 }
             }
