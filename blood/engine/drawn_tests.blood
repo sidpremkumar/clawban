@@ -38,29 +38,27 @@ test "whoever asks for a picture is answered once it is there, and nobody else w
     let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
     defer Shared.release_mutex<Vec<Errand>>(move state)
     provide { std.sys.Host, Titles, Stranger, Collects(state), NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         has_plan(mut b.server.owner)
-        let one: std.os.Fd = b.joined(listener, .Some(.App))?
+        let one: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move one)
-        let two: std.os.Fd = b.joined(listener, .Some(.App))?
+        let two: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move two)
-        let _ = b.ask(listener, one, .Hello { build: "7" })?
-        let _ = b.ask(listener, two, .Hello { build: "7" })?
-        assert b.at_once(listener, one, drawing_of("a"))? == ""
+        let _ = b.ask(at.listener, one, .Hello { build: "7" })?
+        let _ = b.ask(at.listener, two, .Hello { build: "7" })?
+        assert b.at_once(at.listener, one, drawing_of("a"))? == ""
         assert collected(state).map({ e => e.change.clone() }) == ["a"] && collected(state)[0].by_user
         // Others go on meanwhile, and the same ask from another connection waits along without a second drawing.
-        assert b.ask(listener, two, .Read(.Boards))? is .Page(_)
-        assert b.at_once(listener, two, drawing_of("a"))? == "" && collected(state).len() == 1
+        assert b.ask(at.listener, two, .Read(.Boards))? is .Page(_)
+        assert b.at_once(at.listener, two, drawing_of("a"))? == "" && collected(state).len() == 1
         b.server.over(mut b.hub, "a", .Did(data.Answer { made: [], notes: [], drawn: .Some(a_picture()) }))
         for line in [heard_now(one), heard_now(two)] { assert reply_in(line) is .Some(.Did(answer)) && answer.drawn == .Some(a_picture()) }
         // Whoever asks again hears where it is. An engine that never knew, or forgot, says so. Nothing is drawn again.
-        assert b.ask(listener, one, drawing_of("a"))? is .Did(answer) && answer.drawn == .Some(a_picture())
+        assert b.ask(at.listener, one, drawing_of("a"))? is .Did(answer) && answer.drawn == .Some(a_picture())
         b.server.late = []
-        for _ in 0..2u64 { assert b.ask(listener, one, drawing_of("a"))? is .Refused(why) && why.why == NOT_KNOWN && why.may_have_happened }
+        for _ in 0..2u64 { assert b.ask(at.listener, one, drawing_of("a"))? is .Refused(why) && why.why == NOT_KNOWN && why.may_have_happened }
         assert collected(state).len() == 1
     }
 }
@@ -105,20 +103,18 @@ test "the page is read when it is its turn, and what is gone by then is said" {
         let known = Shared.new_mutex<outside.Known>(outside.Known {})
         defer Shared.release_mutex<outside.Known>(move known)
         provide { std.sys.Host, Titles, From(.Some(.App)), Collects(state), NoBearers, std.tasks.PoolTasks, outside.FakeSystem(system), outside.FakeGitHub(known), Passed(known) } {
-            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-            defer std.r#test.TempDir.close_quiet(move dir)
-            let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-            defer std.sys.Net.close_quiet(move listener)
-            let b: Bench = bench(dir.path(), listener)?
+            let at: Place = place()?
+            defer Place.close(move at)
+            let b: Bench = bench(at.dir.path(), at.listener)?
             if has_canvas { has_plan(mut b.server.owner) }
-            if has_page { files.Folder.open(dir.join("canvases")?)?.save("plan.html", std.bytes.of_str("<p>Plan</p>"))? }
+            if has_page { files.Folder.open(at.dir.join("canvases")?)?.save("plan.html", std.bytes.of_str("<p>Plan</p>"))? }
             let path: str = b.path.clone()
             let desk: Desk = Desk.open(mut b.hub)?
             defer desk.release()
             provide { DrawsIt(DRAWN[..].to_vec(), false, wishes, system, "") } { provide { InLates(desk.door, desk.bell) } { provide { InDrawer(desk.door, desk.bell, "/Users/tester") } {
                 scope {
                     let app = fork { asks_for_one(path, says, state) }
-                    let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                    let is_good: bool = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
                     desk.close()
                     assert std.tasks.Task.join_ok(move app) && is_good
                 }
