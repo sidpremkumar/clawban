@@ -77,7 +77,7 @@ on a busy Mac, the pictures an app holds and the verdict on memory. That is step
 script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
 
 The captain has set every row anew since. **The total, 135,212, is a ceiling that doesn't go up, and it counts what is left after step 12:**
-81,232 lines of product and 53,980 of tests. Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
+81,232 lines of product and 54,140 of tests. Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
 950 lines of product went to tests: 800 to steps 6 and 7, of which steps 2 and 3 gave 300 each and steps 11 and 12 gave 200, and 150 to
