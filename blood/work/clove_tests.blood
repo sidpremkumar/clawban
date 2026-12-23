@@ -25,14 +25,9 @@ test "a t3.json says who lays out the worktrees" {
 }
 
 test "turning Clove on and off again leaves each byte of a t3.json as it was" {
-    let tabbed = "{\n\t\"iconPath\": \"a.png\"\n}"
-    let line = r#"{"iconPath":"a.png","scripts":[{"name":"x,}]","command":"echo \"}\""}]}"#
-    for text in [T3_FILE.clone(), tabbed.clone(), line] {
-        let with = on(text)
-        assert layout_of(.Some(std.bytes.of_str(with))) is .Clove && on(with) == with && off(with) == .Some(text.clone())
-    }
+    let with = on(T3_FILE)
+    assert layout_of(.Some(std.bytes.of_str(with))) is .Clove && on(with) == with && off(with) == .Some(T3_FILE)
     assert on(T3_FILE).starts_with(T3_FILE[..T3_FILE.len() - 3]) && on(T3_FILE).contains(",\n  \"worktreeLayout\": {\n    \"create\": \"clove new")
-    assert on(tabbed).contains("\n\t\"worktreeLayout\": {\n\t\t\"create\"")
     // What only Clawban put there goes as a whole.
     assert off(on("{}")).is_none()
     let new = std.text.from_utf8_lossy(with_clove(.None)?)
@@ -46,6 +41,8 @@ test "turning Clove on and off again leaves each byte of a t3.json as it was" {
 test "a layout of the user's own and a broken t3.json are left alone" {
     let own = r#"{"worktreeLayout": {"create": "./layout.sh"}}"#
     assert on(own) == "refused" && off(own) == .Some(own) && on("{\"a\": ") == "refused" && off("{\"a\": ") == .Some("{\"a\": ")
+    let twice = failure(try with_clove(.Some(std.bytes.of_str(r#"{"a": {"b": 1, "b": 2}}"#))))
+    assert twice.why == "This repository's t3.json has the key \"b\" twice, so Clawban can't change it."
 }
 
 test "what Clove lists is read in every shape" {

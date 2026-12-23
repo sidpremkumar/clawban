@@ -1,19 +1,12 @@
 /// Who a message is from, and the pictures in it.
 namespace t3
 
-/// How a message that Clawban or an agent sent begins. Anybody can type these too, so they only decide how it looks.
-const OPENINGS: [(str, data.Speaker); 5] = [("[Captain]", .Captain), ("[Mate]", .MissionMate), ("[Minion]", .Minion), ("[Clawban]", .Clawban), ("[Inbox]", .Inbox)]
-const STARTS: [str; 3] = ["You are the **captain**", "You are the **mate**", "You are the **minion**"]
-/// What is added for the thread that gets it, and not for who reads the chat.
-const HINTS: [str; 3] = [
-    " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)",
-    " (Do it; report back with clawban_tell_mate only what the user needs to know.)", " (Do it; put only what the user needs in their inbox with clawban_tell_mate.)",
+const OPENINGS: [(str, data.Speaker); 5] = [
+    (data.FROM_CAPTAIN, .Captain), (data.FROM_MATE, .MissionMate), (data.FROM_MINION, .Minion), (data.FROM_CLAWBAN, .Clawban), (data.FROM_INBOX, .Inbox),
 ]
-const BROUGHT: str = "\n\n(The user brought this from their inbox"
-/// How the notes start that Clawban adds to what the user writes to a coordinator.
-const NOTES: [str; 5] = [
-    "[Clawban] Also new in the Inbox", "[Clawban] Still open in the Inbox", "[Clawban] Question cards still waiting", "[Clawban] Mission decisions waiting", "[Clawban] Missions waiting on Continue",
-]
+const STARTS: [str; 3] = [data.YOU_CAPTAIN, data.YOU_MATE, data.YOU_MINION]
+const HINTS: [str; 3] = [data.HINT_FROM_MINION, data.HINT_REPORT, data.HINT_INBOX]
+const NOTES: [str; 5] = [data.NOTE_NEW, data.NOTE_OPEN, data.NOTE_QUESTIONS, data.NOTE_DECISIONS, data.NOTE_CONTINUE]
 
 /// Who `text` is from, and it without its opening and the hint. What didn't come through Clawban or an agent is the user's, however
 /// it begins, and so is what the user typed in Clawban.
@@ -24,7 +17,7 @@ fn spoken(text: str, by_agent: bool) -> (data.Speaker, str) {
         if after(body, opening) is .Some(rest) {
             let said = rest.trim().clone()
             for hint in HINTS { if said.ends_with(hint) { said = said[..said.len() - hint.len()].clone() } }
-            if by == .Inbox { said = said[..said.find(BROUGHT) ?? said.len()].clone() }
+            if by == .Inbox { said = said[..said.find(data.INBOX_BROUGHT) ?? said.len()].clone() }
             return (by, said)
         }
     }
@@ -38,45 +31,50 @@ const IMAGE_PATH: str = "[Attached image, sent as a file path. Open it to view i
 /// T3 names an image in the text as `![name](t3-context://v1/image/<id>)`.
 const IMAGE_LINK: str = "](t3-context://v1/image/"
 
-/// The user's own words, and the pictures of the message: attached ones, those T3 names in the text, then those sent as paths.
-fn pictures_of(folder: str, text: str, payload: std.json.Value) -> (str, Vec<data.ChatPicture>) needs { outside.Others } {
+/// T3's folder, and what lies in the one of its attachments, which is listed at most once for a page.
+struct Shelf {
+    folder: str
+    listed: bool = false
+    /// The name of a file by the id it begins with.
+    names: Map<str, str> = Map.new()
+}
+
+/// The user's own words, and the pictures of the message: attached ones, those T3 names in the text, then those sent as paths. The
+/// text is somebody else's and can be long and full of links, so each part of it is looked at once.
+fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Vec<data.ChatPicture>) needs { outside.Others } {
     let (words, sent) = without_paths(without_notes(text))
-    let attached: Vec<str> = []
+    let attached: std.Set<str> = std.Set.new()
     let out: Vec<data.ChatPicture> = []
-    for record in objects_in(payload, "attachments") {
-        let id = text_in(record, "id") ?? ""
-        if text_in(record, "type") != .Some("image") || !is_plain(id) { continue }
-        out.push(stored(folder, id, record))
-        attached.push(id)
+    for record in json.objects_in(payload, "attachments") ?? [] {
+        let id = json.text_in(record, "id") ?? ""
+        if json.text_in(record, "type") != .Some("image") || !is_plain(id) { continue }
+        out.push(shelf.stored(id, record))
+        let _ = attached.insert(id)
     }
-    let known: Vec<(str, str, std.json.Value)> = []
-    if payload.get_view("context") is .Some(context) {
-        for record in objects_in(context, "records") {
-            let id = text_in(record, "attachmentId") ?? ""
-            if text_in(record, "kind") == .Some("image") && is_plain(id) { known.push((text_in(record, "contextId") ?? "", id, record.clone())) }
-        }
+    // The place of each image's record by the id the text names it by. The first of an id counts.
+    let known: Map<str, u64> = Map.new()
+    let records: Vec<std.json.Value> = if payload.get_view("context") is .Some(context) { json.objects_in(context, "records") ?? [] } else { [] }
+    for i in 0..records.len() {
+        let id = json.text_in(records[i], "contextId") ?? ""
+        if json.text_in(records[i], "kind") == .Some("image") && is_plain(json.text_in(records[i], "attachmentId") ?? "") && !known.contains(id) { known.insert(id, i) }
     }
     let had_some = !attached.is_empty()
-    let rest = words.clone()
     let kept = ""
+    let done: u64 = 0
     let named = false
-    while next_link(rest) is .Some((start, id, end)) {
-        kept.push(rest[..start])
+    while next_link(words, done) is .Some((start, id, end)) {
+        kept.push(words[done..start])
         named = true
-        let found = false
-        for (context, attachment, record) in known {
-            if context != id { continue }
-            found = true
-            if !attached.contains(attachment) {
-                out.push(stored(folder, attachment, record))
-                attached.push(attachment.clone())
-            }
+        if known.lookup(id) is .Some(i) {
+            let attachment = json.text_in(records[i], "attachmentId") ?? ""
+            if attached.insert(attachment.clone()) { out.push(shelf.stored(attachment, records[i])) }
+        } else if !had_some {
+            // Probably one of those attached. Without any, the user should see that something is missing.
+            kept.push(words[start..end])
         }
-        // Probably one of those attached. Without any, the user should see that something is missing.
-        if !found && !had_some { kept.push(rest[start..end]) }
-        rest = rest[end..].clone()
+        done = end
     }
-    kept.push(rest)
+    kept.push(words[done..])
     for picture in sent { out.push(picture.clone()) }
     (if named { tidied(kept) } else { kept }, out)
 }
@@ -105,25 +103,21 @@ priv fn without_paths(text: str) -> (str, Vec<data.ChatPicture>) {
     if out.is_empty() { (text.clone(), out) } else { (std.text.join(kept, "\n").trim().clone(), out) }
 }
 
-/// The next image T3 names: where it starts, its id, and where it ends.
-priv fn next_link(text: str) -> Option<(u64, str, u64)> {
-    let from: u64 = 0
+/// The next image T3 names from `begin` on: where it starts, its id, and where it ends. Neither its name nor its id has a `]`, and
+/// with one the look at that link ends, so no part of the text is looked at again for the next.
+priv fn next_link(text: str, begin: u64) -> Option<(u64, str, u64)> {
+    let b: [u8] = text
+    let from = begin
     loop {
         let at = from + (text[from..].find(IMAGE_LINK) catch { std.NotFound { .. } => return .None })
         let id_at = at + IMAGE_LINK.len()
+        let start = at
+        while start > from && b[start - 1] != ']' && !(b[start] == '[' && b[start - 1] == '!') { start -= 1 }
+        let end = id_at
+        while end < b.len() && b[end] != ')' && b[end] != ']' && b[end] != ' ' && b[end] != '\n' { end += 1 }
+        let is_named = start > from && start < at && b[start] == '[' && b[start - 1] == '!'
+        if is_named && end > id_at && end < b.len() && b[end] == ')' { return .Some((start - 1, text[id_at..end].clone(), end + 1)) }
         from = id_at
-        let length = text[id_at..].find(")") catch { std.NotFound { .. } => return .None }
-        let id = text[id_at..id_at + length].clone()
-        let start: Option<u64> = .None
-        let looked: u64 = 0
-        loop {
-            let next = text[looked..at].find("![") catch { std.NotFound { .. } => break }
-            start = .Some(looked + next)
-            looked += next + 2
-        }
-        let .Some(start) = start else { continue }
-        if id == "" || id.contains(" ") || id.contains("\n") || text[start + 2..at].contains("]") { continue }
-        return .Some((start, id, id_at + length + 1))
     }
 }
 
@@ -145,24 +139,29 @@ fn is_plain(id: str) -> bool {
     b.len() > 0
 }
 
+const MOST_FILES: u32 = 20_000
+
 /// T3 names a file `<id>.<ext>`. The ending comes from the name or the type, or else from what is in the folder.
-priv fn stored(folder: str, id: str, record: std.json.Value) -> data.ChatPicture needs { outside.Others } {
-    let name = text_in(record, "name") ?? text_in(record, "label") ?? "image"
-    let ending: str = if name.contains(".") { last_of(name, ".") } else { last_of(text_in(record, "mimeType") ?? "", "/") }
+priv fn Shelf.stored(mut shelf: Shelf, id: str, record: std.json.Value) -> data.ChatPicture needs { outside.Others } {
+    let name = json.text_in(record, "name") ?? json.text_in(record, "label") ?? "image"
+    let ending: str = if name.contains(".") { last_of(name, ".") } else { last_of(json.text_in(record, "mimeType") ?? "", "/") }
     ending = std.text.ascii_lower_str(ending)
     if !is_plain(ending) { ending = "png" }
     if ending == "jpeg" { ending = "jpg" }
-    let all = "$folder/$ATTACHMENTS"
+    let all = "${shelf.folder}/$ATTACHMENTS"
     let path = "$all/$id.$ending"
     let there = try outside.Others.part(path, all, 0, 0)
     if there is .Ok(.None) {
-        for file in (outside.Others.list(all, all, MOST_FILES, false) catch { outside.Failed { .. } => .None }) ?? [] {
-            if file.name.starts_with("$id.") { path = "$all/${file.name}" }
+        if !shelf.listed {
+            shelf.listed = true
+            for file in (outside.Others.list(all, all, MOST_FILES, false) catch { outside.Failed { .. } => .None }) ?? [] {
+                shelf.names.insert(file.name[..file.name.find(".") ?? file.name.len()].clone(), file.name.clone())
+            }
         }
+        if shelf.names.lookup(id) is .Some(found) { path = "$all/$found" }
     }
     data.ChatPicture { name, path }
 }
-const MOST_FILES: u32 = 20_000
 
 priv fn last_of(text: str, sign: str) -> str {
     let parts = text.split(sign)

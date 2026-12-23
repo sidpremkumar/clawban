@@ -101,7 +101,7 @@ priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -
             let active = row.text(2)
             for provider in providers {
                 if provider.text(0) != .Some(id.clone()) || active.is_some() && provider.text(1) != active { continue }
-                tasks.append_move(objects_in(parsed(provider.text(2) ?? ""), "pendingBackgroundTasks"))
+                tasks.append_move(json.objects_in(parsed(provider.text(2) ?? ""), "pendingBackgroundTasks") ?? [])
             }
             if background_work(thread, subagents.lookup(id) ?? [], tasks) is .Some(work) {
                 agent.background_work = .Some(base.first_chars(mask(work), LONGEST))
@@ -150,22 +150,22 @@ priv fn later(a: Option<base.Moment>, b: Option<base.Moment>) -> Option<base.Mom
 priv fn agent_of(id: str, thread: std.json.Value, status: data.AgentStatus) -> data.Agent {
     let updated = time_in(thread, "updatedAt")
     data.Agent {
-        branch: text_in(thread, "branch"), last_visited_at: time_in(thread, "lastVisitedAt"), pull_requests: [json.keep(p.clone()) for p in pulls_of(thread)],
+        branch: json.text_in(thread, "branch"), last_visited_at: time_in(thread, "lastVisitedAt"), pull_requests: [json.keep(p.clone()) for p in pulls_of(thread)],
         runtime: .Some(.T3), settled: .Some(is_settled(thread)), started_at: time_in(thread, "createdAt") ?? updated ?? base.Moment { ms: 0 },
         status, thread_id: base.TextId<base.of.Thread> { text: id.clone() },
-        thread_title: if text_in(thread, "title") is .Some(title) { .Some(title_today(title)) } else { .None },
-        updated_at: updated, worktree_path: text_in(thread, "worktreePath"),
+        thread_title: if json.text_in(thread, "title") is .Some(title) { .Some(title_today(title)) } else { .None },
+        updated_at: updated, worktree_path: json.text_in(thread, "worktreePath"),
     }
 }
 
-priv fn is_settled(thread: std.json.Value) -> bool { text_in(thread, "settledOverride") == .Some("settled") }
+priv fn is_settled(thread: std.json.Value) -> bool { json.text_in(thread, "settledOverride") == .Some("settled") }
 
 /// The thread's pull requests, without those the user dismissed.
 priv fn pulls_of(thread: std.json.Value) -> Vec<data.PullRequest> {
     let pulls: Vec<data.PullRequest> = []
-    for pull in objects_in(thread, "pullRequests") {
-        if text_in(pull, "source") == .Some("stack-dismissed") { continue }
-        let state: Option<str> = if pull.get_view("snapshot") is .Some(snapshot) { text_in(snapshot, "state") } else { .None }
+    for pull in json.objects_in(thread, "pullRequests") ?? [] {
+        if json.text_in(pull, "source") == .Some("stack-dismissed") { continue }
+        let state: Option<str> = if pull.get_view("snapshot") is .Some(snapshot) { json.text_in(snapshot, "state") } else { .None }
         if pull_of(pull, state) is .Some(known) { pulls.push(known) }
     }
     pulls
@@ -182,7 +182,7 @@ pub fn Db.threads(mut db: Db, project: Option<base.TextId<base.of.Project>>) -> 
 /// From a row with its id, its record and its project.
 fn thread_of(row: Row, runs: Vec<Run>) -> data.Thread {
     let thread = parsed(row.text(1) ?? "")
-    let parent: Option<str> = if thread.get_view("lineage") is .Some(line) { text_in(line, "parentThreadId") } else { .None }
+    let parent: Option<str> = if thread.get_view("lineage") is .Some(line) { json.text_in(line, "parentThreadId") } else { .None }
     data.Thread {
         created_at: time_in(thread, "createdAt"), parent: if parent is .Some(p) { .Some(base.TextId<base.of.Thread> { text: p }) } else { .None },
         project: if row.text(2) is .Some(p) { .Some(base.TextId<base.of.Project> { text: p }) } else { .None },

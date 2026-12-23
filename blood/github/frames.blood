@@ -8,20 +8,19 @@ const MOST_SERIES: u64 = 200
 
 /// The answer to the one query, which is called `A`.
 priv fn outcome(answer: std.json.Value) -> Option<std.json.Value> {
-    let a = answer.get_view("results")?.get_view("A")?
-    if a.is_object() { .Some(a.to_owned()) } else { .None }
+    json.object_in(answer.get_view("results")?, "A")
 }
 
 /// Why the query failed, if it says.
-fn error_in(answer: std.json.Value) -> Option<str> { text_in(outcome(answer)?, "error") }
+fn error_in(answer: std.json.Value) -> Option<str> { json.text_in(outcome(answer)?, "error") }
 
 /// All series on one time line, where a series without a point at a moment has an empty cell; or a table, for a frame without a
 /// time. `legend` names the series: a template over their labels, such as `{{namespace}}`.
 fn series_in(answer: std.json.Value, legend: str) -> Option<data.Series> fails { outside.Failed } {
-    let frames = objects_in(outcome(answer) ?? return .None, "frames")
+    let frames = json.objects_in(outcome(answer) ?? return .None, "frames") ?? []
     let count: u64 = 0
     for frame in frames {
-        let types: Vec<Option<str>> = [text_in(f, "type") for f in fields_of(frame)]
+        let types: Vec<Option<str>> = [json.text_in(f, "type") for f in fields_of(frame)]
         if types.contains(.Some("time")) { for t in types { if t == .Some("number") { count += 1 } } }
     }
     if count > MOST_SERIES { fail refused("That query gives $count series; a canvas can show $MOST_SERIES. Group them, or ask for the top ones.") }
@@ -31,9 +30,9 @@ fn series_in(answer: std.json.Value, legend: str) -> Option<data.Series> fails {
         let fields: Vec<std.json.Value> = fields_of(frame)
         let values: Vec<Vec<std.json.Value>> = columns_of(frame)
         if fields.is_empty() || fields.len() != values.len() { continue }
-        let .Some(time) = fields.find_index({ f => text_in(f, "type") == .Some("time") }) else { return .Some(table(fields, values)) }
+        let .Some(time) = fields.find_index({ f => json.text_in(f, "type") == .Some("time") }) else { return .Some(table(fields, values)) }
         for c in 0..fields.len() {
-            if text_in(fields[c], "type") != .Some("number") { continue }
+            if json.text_in(fields[c], "type") != .Some("number") { continue }
             names.push(series_name(fields[c], legend, names[1..]))
             for row in 0..std.num.min(values[time].len(), values[c].len()) {
                 if values[c][row].is_number() { points.push((millis(values[time][row]), names.len() - 1, cell(values[c][row]))) }
@@ -58,7 +57,7 @@ fn series_in(answer: std.json.Value, legend: str) -> Option<data.Series> fails {
     .Some(data.Series { columns: names, rows, timed: true, cut })
 }
 
-priv fn fields_of(frame: std.json.Value) -> Vec<std.json.Value> { if frame.get_view("schema") is .Some(schema) { objects_in(schema, "fields") } else { [] } }
+priv fn fields_of(frame: std.json.Value) -> Vec<std.json.Value> { if frame.get_view("schema") is .Some(schema) { json.objects_in(schema, "fields") ?? [] } else { [] } }
 
 /// One list for each field.
 priv fn columns_of(frame: std.json.Value) -> Vec<Vec<std.json.Value>> {
@@ -74,7 +73,7 @@ priv fn table(fields: Vec<std.json.Value>, values: Vec<Vec<std.json.Value>>) -> 
     let longest: u64 = 0
     for column in values { longest = std.num.max(longest, column.len()) }
     let rows: Vec<Vec<str>> = [[if row < column.len() { cell(column[row]) } else { "" } for column in values] for row in 0..std.num.min(longest, ROWS)]
-    data.Series { columns: [text_in(f, "name") ?? "" for f in fields], rows, cut: longest > ROWS }
+    data.Series { columns: [json.text_in(f, "name") ?? "" for f in fields], rows, cut: longest > ROWS }
 }
 
 priv fn millis(time: std.json.Value) -> i64 { time.as_i64() ?? if time.as_f64() is .Some(ms) { ms.to_i64() } else { 0 } }
@@ -97,7 +96,7 @@ priv fn series_name(field: std.json.Value, legend: str, taken: [str]) -> str {
     labels.sort_by { a, b => a.0.cmp(b.0) }
     let name = legend.clone()
     if legend.is_empty() { name = std.text.join([l.1.clone() for l in labels], " ") } else { for (label, said) in labels { name = name.replace("{{$label}}", said) } }
-    if name.is_empty() { name = text_in(field, "name") ?? "value" }
+    if name.is_empty() { name = json.text_in(field, "name") ?? "value" }
     if !taken.any({ t => t == name }) { return name }
     let same: u64 = 1
     for t in taken { if t.starts_with(name) { same += 1 } }

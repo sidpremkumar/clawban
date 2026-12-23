@@ -47,8 +47,7 @@ fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, p
 }
 
 fn pull_in(data: std.json.Value, repo: str) -> Option<std.json.Value> {
-    let pull = data.get_view(repo)?.get_view("pullRequest")?
-    if pull.is_object() { .Some(pull.to_owned()) } else { .None }
+    json.object_in(data.get_view(repo)?, "pullRequest")
 }
 
 /// The five latest pull requests of each branch of the repository in `folder`, whatever became of them.
@@ -112,7 +111,7 @@ priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> Fo
         if answer.refused is .Some(why) { found.why = .Some(why) }
         let .Some(all) = answer.data.get_view("search") else { break }
         let .Some(page) = all.get_view("pageInfo") else { break }
-        let .Some(cursor) = text_in(page, "endCursor") else { break }
+        let .Some(cursor) = json.text_in(page, "endCursor") else { break }
         if !is_true(page, "hasNextPage") { break }
         after = quoted(cursor)
     }
@@ -167,18 +166,18 @@ fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
         }
     }
     let place: Option<u32> = if node.get_view("mergeQueueEntry") is .Some(entry) { small_in(entry, "position") } else { .None }
-    let review: Option<str> = if node.get_view("viewerLatestReview") is .Some(last) { text_in(last, "state") } else { .None }
-    let head = (text_in(node, "headRefOid") ?? "").trim().clone()
+    let review: Option<str> = if node.get_view("viewerLatestReview") is .Some(last) { json.text_in(last, "state") } else { .None }
+    let head = (json.text_in(node, "headRefOid") ?? "").trim().clone()
     .Some(data.Pull {
-        added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: text_in(node, "headRefName"), checks: checks_of(node)
-        conflicts: match text_in(node, "mergeable") ?? "" { "CONFLICTING" => .Some(true), "MERGEABLE" => .Some(false), _ => .None }
+        added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: json.text_in(node, "headRefName"), checks: checks_of(node)
+        conflicts: match json.text_in(node, "mergeable") ?? "" { "CONFLICTING" => .Some(true), "MERGEABLE" => .Some(false), _ => .None }
         draft: is_true(node, "isDraft"), head: if head.is_empty() { .None } else { .Some(head) }, labels: labels_of(nodes(node, "labels"))
-        merged_at: time_in(node, "mergedAt"), number: number_in(node, "number")?
+        merged_at: time_in(node, "mergedAt"), number: json.number_in(node, "number")?
         // An entry means that it waits there, whatever the flag says.
         place, queued: is_true(node, "isInMergeQueue") || has(node, "mergeQueueEntry"), removed: small_in(node, "deletions")
-        review: match text_in(node, "reviewDecision") ?? "" { "APPROVED" => .Approved, "CHANGES_REQUESTED" => .ChangesRequested, "REVIEW_REQUIRED" => .ReviewRequired, _ => .None }
-        state: match text_in(node, "state") ?? "" { "MERGED" => .Merged, "CLOSED" => .Closed, _ => .Open }
-        text: proof_in(text_in(node, "body") ?? ""), title: text_in(node, "title") ?? "", url: asked.clone() ?? text_in(node, "url")?
+        review: match json.text_in(node, "reviewDecision") ?? "" { "APPROVED" => .Approved, "CHANGES_REQUESTED" => .ChangesRequested, "REVIEW_REQUIRED" => .ReviewRequired, _ => .None }
+        state: match json.text_in(node, "state") ?? "" { "MERGED" => .Merged, "CLOSED" => .Closed, _ => .Open }
+        text: proof_in(json.text_in(node, "body") ?? ""), title: json.text_in(node, "title") ?? "", url: asked.clone() ?? json.text_in(node, "url")?
         by: if login(node).is_empty() { .None } else { .Some(login(node)) }
         comments: if node.get_view("comments") is .Some(all) { small_in(all, "totalCount") ?? 0 } else { 0 }
         mine: is_true(node, "viewerDidAuthor"), reviewed: review.is_some() && review != .Some("PENDING") && !has(node, "viewerLatestReviewRequest")
@@ -189,32 +188,28 @@ fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
 /// The checks of its last commit, folded into one.
 priv fn checks_of(node: std.json.Value) -> data.PrChecks {
     let .Some(rollup) = rollup(node) else { return .None }
-    match text_in(rollup, "state") ?? "" { "SUCCESS" => .Passing, "FAILURE" | "ERROR" => .Failing, "PENDING" | "EXPECTED" => .Pending, _ => .None }
+    match json.text_in(rollup, "state") ?? "" { "SUCCESS" => .Passing, "FAILURE" | "ERROR" => .Failing, "PENDING" | "EXPECTED" => .Pending, _ => .None }
 }
 
 fn rollup(node: std.json.Value) -> Option<std.json.Value> {
     let commits = nodes(node, "commits")
     if commits.is_empty() { return .None }
-    let found = commits[commits.len() - 1].get_view("commit")?.get_view("statusCheckRollup")?
-    if found.is_object() { .Some(found.to_owned()) } else { .None }
+    json.object_in(commits[commits.len() - 1].get_view("commit")?, "statusCheckRollup")
 }
 
 fn labels_of(list: Vec<std.json.Value>) -> Vec<data.Label> {
     let out: Vec<data.Label> = []
-    for label in list { if text_in(label, "name") is .Some(name) { if !name.is_empty() { out.push(data.Label { name, color: color_of(label) }) } } }
+    for label in list { if json.text_in(label, "name") is .Some(name) { if !name.is_empty() { out.push(data.Label { name, color: color_of(label) }) } } }
     out
 }
 
-/// GitHub writes a colour without its `#`.
-fn color_of(label: std.json.Value) -> Option<str> {
-    let digits = text_in(label, "color")?
-    if digits.len() == 6 && std.bytes.of_str(digits).all({ b => std.text.is_ascii_hexdigit(b) }) { .Some("#${std.text.ascii_lower_str(digits)}") } else { .None }
-}
+/// In small letters, as GitHub writes them.
+fn color_of(label: std.json.Value) -> Option<str> { .Some(std.text.ascii_lower_str(base.hex_color(json.text_in(label, "color")?)?)) }
 
 /// Who wrote it; empty when the account is gone.
-fn login(of: std.json.Value) -> str { if of.get_view("author") is .Some(author) { text_in(author, "login") ?? "" } else { "" } }
+fn login(of: std.json.Value) -> str { if of.get_view("author") is .Some(author) { json.text_in(author, "login") ?? "" } else { "" } }
 fn has(from: std.json.Value, key: str) -> bool { if from.get_view(key) is .Some(v) { !v.is_null() } else { false } }
 fn small_in(from: std.json.Value, key: str) -> Option<u32> {
-    let n = number_in(from, key)?
+    let n = json.number_in(from, key)?
     if n <= std.u32.MAX.to_u64() { .Some(n.to_u32()) } else { .None }
 }

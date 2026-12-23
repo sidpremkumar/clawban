@@ -201,14 +201,9 @@ priv fn Setup.uninstall(s: Setup, cli: data.RexCli) needs { outside.Others, std.
 /// Saves `now` unless it is what was read, after a copy of the file as it was before Clawban first changed it.
 priv fn write_back(path: str, was: Option<str>, now: str) needs { outside.Others } fails { outside.Failed } {
     if was == .Some(now.clone()) { return }
-    let before: Option<Vec<u8>> = if was is .Some(text) { .Some(raw(text)) } else { .None }
+    let before: Option<Vec<u8>> = if was is .Some(text) { .Some(std.bytes.of_str(text)) } else { .None }
     if before is .Some(bytes) { if outside.Others.load("$path$BACKUP")?.is_none() { outside.Others.save("$path$BACKUP", .None, .Some(bytes.clone()))? } }
-    outside.Others.save(path, before, .Some(raw(now)))?
-}
-
-priv fn raw(text: str) -> Vec<u8> {
-    let bytes: [u8] = text
-    bytes.to_vec()
+    outside.Others.save(path, before, .Some(std.bytes.of_str(now)))?
 }
 
 priv fn Setup.state(s: Setup, cli: data.RexCli) -> data.HookState needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
