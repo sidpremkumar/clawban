@@ -144,15 +144,15 @@ pub fn Passes.sends(mut p: Passes, board: base.Id<base.of.Board>, cards: Vec<bas
     p.boards.insert(board.text(), pass)
 }
 
-/// Linear couldn't be read, so this pass is over. Gives what to say to the engine: why, for the board to show.
-pub fn Passes.failed(mut p: Passes, board: base.Id<base.of.Board>, why: outside.Failed, now: base.Moment) -> data.Noticed {
+/// Linear couldn't be read, so this pass is over. `link` is the one it was for. Gives what to say to the engine: why, for the board to show.
+pub fn Passes.failed(mut p: Passes, board: base.Id<base.of.Board>, link: data.LinearLink, why: outside.Failed, now: base.Moment) -> data.Noticed {
     p.at(now)
     let pass: Pass = p.of(board)
     pass.stage = .Over(now)
     p.boards.insert(board.text(), pass)
     if why.fault is .NotReady { p.is_off = true }
     if why.fault is .Busy { until } { p.held = later(p.held, until ?? now.plus(BETWEEN)) }
-    .Synced { board, trouble: .Some(words(why)) }
+    .Synced { board, team: link.team_id.clone(), project: link.project_id.clone(), trouble: .Some(words(why)) }
 }
 
 /// Forgets the boards that aren't linked any more, once their pass is over.

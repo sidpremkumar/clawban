@@ -9,8 +9,9 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
         .Pulls(pulls) => pulls_read(mut boards, pulls, now, mut out)?
         .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
         .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
-        .Synced { board, trouble } => {
+        .Synced { board, team, project, trouble } => {
             let b: u64 = board_at(boards, board)?
+            if !boards.boards[b].value.syncs_with(team, project) { return out }
             let Some(link) = boards.boards[b].value.linear.clone() else { return out }
             if trouble.is_none() { link.value.last_synced_at = .Some(now.seen.at) }
             link.value.last_sync_error = trouble.clone()

@@ -100,7 +100,7 @@
 | `clawban-engine/src/command/tests/linear.rs` `a_pass_brings_cards_up_to_date_and_asks_for_no_push` | `linear/sync_tests.blood` "a pull adds, changes and removes cards, and sends nothing back" |
 | `clawban-engine/src/command/tests/linear.rs` `a_local_card_is_left_alone_until_it_becomes_a_ticket` | `linear/sync_tests.blood` "a local card is left alone until it isn't local, and then becomes one issue" |
 | `clawban-engine/src/command/tests/linear.rs` `columns_follow_the_workflow` | `linear/columns_tests.blood` "columns mirror the states: names and colours follow, and the user's order and own colour stay", `linear/columns_tests.blood` "a new state goes after the one before it in Linear, and cards of a removed one to the first column" |
-| `clawban-engine/src/command/tests/linear.rs` `a_passs_end_is_noted_on_the_board` | later: step 6: `rules`: what `Noticed.Synced` leaves on the board |
+| `clawban-engine/src/command/tests/linear.rs` `a_passs_end_is_noted_on_the_board` | `rules/noticed_tests.blood` "a sync that went well clears the trouble of the last one, and one that didn't keeps its time; for another link it says nothing" |
 | `clawban-engine/src/command/tests/linear.rs` `a_milestone_is_created_merged_and_forgotten` | later: step 6: `linear` |
 | `clawban-engine/src/command/tests/linear.rs` `a_cancelled_mission_never_pulls_issues_back_from_its_milestone` | `linear/sync_tests.blood` "a refused milestone is told without undoing the card, and a cancelled mission takes no card back" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_is_proposed_once` | later: step 6: `missions` |

@@ -12,6 +12,7 @@ priv fn passed(end: i64) -> Passes {
     p.sends(ONE, [], ms(end))
     p
 }
+priv fn link() -> data.LinearLink { data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "p" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" } }
 priv fn busy(until: Option<base.Moment>) -> outside.Failed { outside.Failed { fault: .Busy { until }, why: "Linear is busy." } }
 
 test "a board syncs at once, then a minute after each pass, and soon after an edit" {
@@ -79,7 +80,7 @@ test "a pass that fails is over, says why, and the next one runs when Linear let
     ] {
         let p: Passes = Passes {}
         let _ = p.begin(ONE, ms(0))
-        assert p.failed(ONE, why, ms(10)) == .Synced { board: ONE, trouble: .Some(told.clone()) } && next_ms(p) == next
+        assert p.failed(ONE, link(), why, ms(10)) == .Synced { board: ONE, team: link().team_id, project: link().project_id, trouble: .Some(told.clone()) } && next_ms(p) == next
         // Linear means all boards by it, and edits too; only the user goes before it.
         if next > 60_010 { p.edited(ONE, ms(15)); assert next_ms(p) == next && p.next(TWO) == .Some(ms(next)) }
         p.at_once(ms(20))
@@ -136,7 +137,7 @@ test "a clock that is set back by a day moves everything back with it" {
             let (p, start): (Passes, base.Moment) = (Passes {}, ms(100_000_000))
             assert p.begin(ONE, start)
             match what {
-                "a pause" => { let _ = p.failed(ONE, busy(.Some(start.plus(base.Span { ms: 300_000 }))), start) }
+                "a pause" => { let _ = p.failed(ONE, link(), busy(.Some(start.plus(base.Span { ms: 300_000 }))), start) }
                 "an open change" => p.sends(ONE, [card(1)], start)
                 _ => p.sends(ONE, [], start)
             }
@@ -153,7 +154,7 @@ test "a pause or a missing sign-in stops the boards that are left, and only the 
         let p: Passes = Passes {}
         let (all, _): (Vec<base.Id<base.of.Board>>, Option<base.Moment>) = p.due(two_boards(0), ms(0))
         assert all == [ONE, TWO] && p.begin(ONE, ms(0))
-        let _ = p.failed(ONE, why, ms(10))
+        let _ = p.failed(ONE, link(), why, ms(10))
         assert !p.begin(TWO, ms(10)) && round(mut p, two_boards(5), 20) == (0, then)
         if then < 0 { assert round(mut p, two_boards(100_000), 100_000) == (0, -1) }
         p.at_once(ms(100_000))
@@ -164,8 +165,7 @@ test "a pause or a missing sign-in stops the boards that are left, and only the 
 /// The board, linked to the team `t` and to `project`, with a mission in Build that knows the milestone `ms` of `p`.
 priv fn linked(project: str, syncs: bool) -> data.Workspace {
     let w: data.Workspace = boards([])
-    let id: Option<base.TextId<base.of.LinearProject>> = if project.is_empty() { .None } else { .Some(base.TextId<base.of.LinearProject> { text: project.clone() }) }
-    w.boards[0].value.linear = .Some(json.keep(data.LinearLink { project_id: id, team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+    w.boards[0].value.linear = .Some(json.keep(if project.is_empty() { data.LinearLink { project_id: .None, ..link() } } else { link() }))
     let to: data.MissionLinear = data.MissionLinear {
         milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms" }, project_id: base.TextId<base.of.LinearProject> { text: "p" }, pushed_goal: "Old goal", pushed_name: "Rain"
     }

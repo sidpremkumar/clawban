@@ -494,20 +494,31 @@ test "what a failure is about is read from its words, and another time or commit
     assert guard.value.kind == .MissingExe && guard.value.summary == .Some("ci failed") && guard.value.bounce_count == 2
 }
 
-test "a sync that went well clears the trouble of the last one, and one that didn't keeps its time" {
+test "a sync that went well clears the trouble of the last one, and one that didn't keeps its time; for another link it says nothing" {
     let w: data.Workspace = world()
     let board: base.Id<base.of.Board> = n<base.of.Board>(ENG)
+    let .Some(link) = w.boards[2].value.linear.clone() else { assert false; return }
+    let (team, project): (base.TextId<base.of.LinearTeam>, Option<base.TextId<base.of.LinearProject>>) = (link.value.team_id.clone(), link.value.project_id.clone())
     // The minute, the trouble, and when the last good one was.
     let rounds: Vec<(i64, Option<str>, i64)> = [(1, .None, 1), (2, .Some("Linear is down"), 1), (3, .None, 3)]
     for (minute, trouble, good) in rounds {
-        let _ = says_at(mut w, minute, .Synced { board, trouble: trouble.clone() })?
+        let _ = says_at(mut w, minute, .Synced { board, team: team.clone(), project: project.clone(), trouble: trouble.clone() })?
         let Some(link) = w.boards[2].value.linear.clone() else { assert false; return }
         assert link.value.last_sync_error == trouble && link.value.last_synced_at == .Some(at_minute(good))
     }
-    // The user took Linear off the board meanwhile.
-    let before: data.Workspace = w.clone()
-    let _ = says_at(mut w, 4, .Synced { board: n<base.of.Board>(GARDEN), trouble: .None })?
-    assert w == before
+    // Linked to another team or project while the pass ran, or to nothing: neither a success nor a failure is noted.
+    let links: Vec<Option<data.LinearLink>> = [
+        .Some(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "another" }, ..link.value.clone() }), .None
+        .Some(data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "another" }), ..link.value.clone() })
+    ]
+    for new in links {
+        w.boards[2].value.linear = if new is .Some(to) { .Some(json.keep(to.clone())) } else { .None }
+        let before: data.Workspace = w.clone()
+        for trouble in [Option<str>.None, .Some("Linear is down")] {
+            let _ = says_at(mut w, 4, .Synced { board, team: team.clone(), project: project.clone(), trouble: trouble.clone() })?
+            assert w == before
+        }
+    }
 }
 
 test "what the user was told of is noted once, and a reminder is counted from when the wait began" {
