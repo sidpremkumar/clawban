@@ -3,18 +3,37 @@
 namespace work
 
 const MOST_FILE: u64 = 16_777_216
-/// Readable by all, as an editor makes a file. One that is there keeps its own.
-const NEW_FILE_MODE: u32 = 420 // 0644
+/// For the user alone: a new file can be the copy of one with keys in it. One that is there keeps its own.
+const NEW_FILE_MODE: u32 = 384 // 0600
+const NEW_FOLDER_MODE: u32 = 448 // 0700
 
 pub layer OtherFiles: outside.Others needs { Sys, std.os.Libc, std.sys.Fs, std.sys.Random } {
     fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { whole(path)? }
     fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { some(path, under, from, most)? }
-    fn list(folder: str, under: str, most: u32) -> Option<Vec<outside.Found>> fails { outside.Failed } { listed_in(folder, under, most)? }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { listed_in(folder, under, most, if links { 1 } else { 0 })? }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
         try { change(path, was, now)? } catch {
             std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "The file can't be changed.", quoted: kind.message() },
             _ => ?
         }
+    }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } {
+        try { make(folder, under)? } catch {
+            std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "The folder can't be made.", quoted: kind.message() },
+            _ => ?
+        }
+    }
+}
+
+priv fn make(folder: str, under: str) needs { std.sys.Fs } fails { outside.Failed, std.sys.IoError } {
+    if !outside.is_below(folder, under) { fail refused("That isn't a folder below $under.") }
+    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(under))?.kind is .Dir) { fail refused("$under isn't a folder.") }
+    let at = under.clone()
+    for name in folder[under.len() + 1..].clone().split("/") {
+        at = "$at/$name"
+        std.sys.Fs.create_dir_mode(at, NEW_FOLDER_MODE) catch { e => if !(e.kind is .Exists) { fail e } }
+        // What is there already may be something else. A link will do when it leads to a folder.
+        if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))?.kind is .Dir) { fail refused("$at isn't a folder.") }
     }
 }
 
@@ -59,24 +78,26 @@ priv fn is_there(error: i32, under: str) -> bool fails { outside.Failed } {
     true
 }
 
-priv fn listed_in(folder: str, under: str, most: u32) -> Option<Vec<outside.Found>> needs { Sys } fails { outside.Failed } {
+priv fn listed_in(folder: str, under: str, most: u32, links: u32) -> Option<Vec<outside.Found>> needs { Sys } fails { outside.Failed } {
     if folder != under && !outside.is_below(folder, under) || !outside.is_below("$under/a", under) { fail refused("That isn't a folder below $under.") }
     let above = std.path.parent(under) ?? "/"
     let buffer = Vec.zeroed_u8(65_536)
     let length: u64 = 0
-    let error = Sys.list(ended([above.clone()]), ended(["${folder[above.len()..]}"]), Sys.user(), most, mut buffer, mut length)
+    let error = Sys.list(ended([above.clone()]), ended(["${folder[above.len()..]}"]), Sys.user(), most, links, mut buffer, mut length)
     while error == std.os.ERANGE {
         buffer = Vec.zeroed_u8(buffer.len() * 4)
-        error = Sys.list(ended([above.clone()]), ended(["${folder[above.len()..]}"]), Sys.user(), most, mut buffer, mut length)
+        error = Sys.list(ended([above.clone()]), ended(["${folder[above.len()..]}"]), Sys.user(), most, links, mut buffer, mut length)
     }
     if error == std.os.EFBIG { fail refused("That folder holds more than $most files and folders.") }
     if !is_there(error, under)? { return .None }
     let out: Vec<outside.Found> = []
-    for entry in std.text.from_utf8_lossy(buffer[0..length]).split("\0") {
-        if entry.is_empty() { continue }
+    let entries = std.text.from_utf8_lossy(buffer[0..length]).split("\0")
+    // Two texts for each, and nothing after the last NUL.
+    for i in 0..entries.len() / 2 {
+        let (entry, leads_to) = (entries[i * 2].clone(), entries[i * 2 + 1].clone())
         let words = entry.split(" ")
         let (bytes, ms) = (std.num.parse_u64(words[0][1..]) ?? 0, std.num.parse_i64(words[1]) ?? 0)
-        out.push(outside.Found { name: "${entry[words[0].len() + words[1].len() + 2..]}", is_folder: entry.starts_with("d"), bytes, changed_at: base.Moment { ms } })
+        out.push(outside.Found { name: "${entry[words[0].len() + words[1].len() + 2..]}", is_folder: entry.starts_with("d"), bytes, changed_at: base.Moment { ms }, leads_to: if leads_to.is_empty() { .None } else { .Some(leads_to) } })
     }
     out.sort_by { a, b => std.bytes.of_str(a.name).cmp(std.bytes.of_str(b.name)) }
     .Some(out)

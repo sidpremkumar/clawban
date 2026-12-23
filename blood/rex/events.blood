@@ -13,12 +13,12 @@ const LONGEST_LINE: u64 = 65_536
 /// `.None` for any other event, and for a line that isn't one.
 pub fn Event.parse(line: str) -> Option<Event> {
     if line.len() > LONGEST_LINE { return .None }
-    let all = object(line)?
-    let kind = std.text.lower(text_in(all, "type") ?? text_in(all, "event") ?? text_in(all, "kind") ?? return .None).replace("-", "_")
+    let all = json.object_of(line)?
+    let kind = std.text.lower(json.text_in(all, "type") ?? json.text_in(all, "event") ?? json.text_in(all, "kind") ?? return .None).replace("-", "_")
     if kind == "session_event" && inner(all) is .Some(event) { return nested(event) }
-    let data = part(all, "data") ?? part(all, "payload") ?? all.clone()
-    let block = text_in(all, "block_id")
-    if block.is_none() { block = text_in(data, "block_id") }
+    let data = json.object_in(all, "data") ?? json.object_in(all, "payload") ?? all.clone()
+    let block = json.text_in(all, "block_id")
+    if block.is_none() { block = json.text_in(data, "block_id") }
     event_of(kind, block, first_code(all, data))
 }
 
@@ -32,28 +32,23 @@ priv fn event_of(kind: str, pane: Option<str>, code: i32) -> Option<Event> {
     }
 }
 
-priv fn part(of: std.json.Value, key: str) -> Option<std.json.Value> {
-    let found = of.get_view(key)?
-    if found.is_object() { .Some(found.to_owned()) } else { .None }
-}
-
 /// Rex 1.0.2 and later wrap a pane's event in its session's: `{"type":"session_event","payload":{"event":{"type":…,"payload":…}}}`.
 priv fn inner(line: std.json.Value) -> Option<std.json.Value> {
-    let event = part(part(line, "payload")?, "event")?
-    if text_in(event, "type").is_some() && part(event, "payload").is_some() { .Some(event) } else { .None }
+    let event = json.object_in(json.object_in(line, "payload")?, "event")?
+    if json.text_in(event, "type").is_some() && json.object_in(event, "payload").is_some() { .Some(event) } else { .None }
 }
 
 /// A pane that closed, or in a `block_event` what its program did, by `name`.
 priv fn nested(event: std.json.Value) -> Option<Event> {
-    let kind = std.text.lower(text_in(event, "type")?).replace("-", "_")
-    let pane = part(event, "payload")?
-    let block = text_in(pane, "block_id")
+    let kind = std.text.lower(json.text_in(event, "type")?).replace("-", "_")
+    let pane = json.object_in(event, "payload")?
+    let block = json.text_in(pane, "block_id")
     if kind is "block_close" | "block_closed" { return event_of(kind, block, -1) }
     if kind != "block_event" { return .None }
-    let name = std.text.lower(text_in(pane, "name") ?? "").replace("-", "_")
+    let name = std.text.lower(json.text_in(pane, "name") ?? "").replace("-", "_")
     // What a program says of itself can't close its pane.
     if name.contains("close") { return .None }
-    let data = part(pane, "payload") ?? pane.clone()
+    let data = json.object_in(pane, "payload") ?? pane.clone()
     event_of(name, block, first_code(pane, data))
 }
 

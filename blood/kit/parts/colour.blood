@@ -36,15 +36,9 @@ fn hex_digit(b: u8) -> Option<u64> {
 
 /// A whole colour of 3 or 6 digits, with or without its `#`.
 pub fn parse_hex(text: str) -> Option<Srgb> {
-    let t: view str = text.trim()
-    let digits: view str = if t.starts_with("#") { t[1..t.len()] } else { t }
-    let n = digits.len()
-    if n != 3 && n != 6 { return .None }
+    let hex: str = base.hex_color(text)?
     let parts: [f64; 3] = [0.0; 3]
-    for i in 0..3 {
-        let (a, b) = if n == 3 { (i, i) } else { (i * 2, i * 2 + 1) }
-        parts[i] = (hex_digit(digits.byte(a))? * 16 + hex_digit(digits.byte(b))?).to_f64() / 255.0
-    }
+    for i in 0..3 { parts[i] = (hex_digit(hex.byte(i * 2 + 1))? * 16 + hex_digit(hex.byte(i * 2 + 2))?).to_f64() / 255.0 }
     .Some(rgb(parts[0], parts[1], parts[2]))
 }
 

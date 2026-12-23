@@ -1,0 +1,46 @@
+/// A board's missions as the screens and the reading tools get them. Only the boards and what was seen decide, never the
+/// moment.
+namespace missions
+
+/// What the user can press now, in the words of the buttons, the next step first.
+fn presses(m: data.Mission, board: data.Board, next: Option<Next>) -> Vec<str> {
+    let out: Vec<str> = []
+    match m.phase {
+        .Proposed => { return ["Start planning", "Not now"] }
+        .Approve => {
+            let may: bool = (try check_approval(m, board, false)).is_ok()
+            if may { out.push("Approve and make ${m.stages.len()} card${plural(m.stages.len())}") }
+            out.push("Keep planning")
+            if !may && (try check_approval(m, board, true)).is_ok() { out.push("Approve anyway") }
+        }
+        .Build => if next is .Some(wave) { out.push("Continue ${if wave.size == 1 { tags(wave.stages) } else { "W${wave.number}" }}") }
+        .Checks => {
+            if m.check_requested_at.is_some() { out.push("Run checks again") }
+            if can_finish(m) { out.push("Finish anyway") }
+        }
+        _ => {}
+    }
+    if !is_open(m.phase) { return out }
+    if m.amendments.any({ a => a.value.status == .Pending }) { out.push("Approve Amendment"); out.push("Reject") }
+    out.push("Cancel mission…")
+    out
+}
+
+/// The cards themselves are of `rules`, so the engine puts each stage's in.
+fn row(m: data.Mission, site: Site) -> data.MissionRow {
+    let stands: Vec<Stand> = site.stands(m)
+    let stages: Vec<data.StageRow> = []
+    for i in 0..m.stages.len() {
+        let unblocked: bool = prerequisites(m.stages, i).all { p => stands[p] == .Merged }
+        stages.push(data.StageRow { stage: m.stages[i].value.clone(), stale: site.stale(m, i), tag: tag(i), unblocked })
+    }
+    let done: u32 = 0
+    for kept in site.cards[..] {
+        if kept.value.mission_id == .Some(m.id) && !kept.value.pending_archive && site.is_done(kept.value) { done += 1 }
+    }
+    data.MissionRow { done, mission: m.clone(), next: presses(m, site.board, waiting_wave(m, stands)), stages }
+}
+
+fn page_of(missions: Vec<json.Kept<data.Mission>>, site: Site) -> data.MissionsPage {
+    data.MissionsPage { crew: site.board.crew_messages.map { c => c.value.clone() }, missions: missions.map { m => row(m.value, site) } }
+}
