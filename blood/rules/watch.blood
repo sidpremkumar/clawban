@@ -12,12 +12,12 @@ priv fn watch_pull(
     let b: u64 = board_at(boards, id)?
     let thread: base.TextId<base.of.Thread> = watcher(boards, id, named, by)?
     let key: str = pull_key(pull)
-    let parts: Vec<str> = pull_name(if std.text.lower(pull.trim()).starts_with("http") { pull.trim() } else { "https://${pull.trim()}" }).split("/")
-    let digits: str = if parts.len() == 5 && parts[0] == "github.com" { parts[4].clone() } else { "" }
-    let parsed: Option<u64> = try std.text.parse_u64(digits)
-    let number: u64 = parsed ?? { fail no_for("That is no pull request's address. Write it like https://github.com/owner/repo/pull/123.", pull) }
+    let not_one: data.Refused = no_for("That is no pull request's address. Write it like https://github.com/owner/repo/pull/123.", pull)
+    let address: str = pull_name(if std.text.lower(pull.trim()).starts_with("http") { pull.trim() } else { "https://${pull.trim()}" }) ?? { fail not_one }
+    let parsed: Option<u64> = try std.text.parse_u64(address.split("/")[4])
+    let number: u64 = parsed ?? { fail not_one }
     let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
-    let new: json.Kept<data.PrWatch> = json.keep(data.PrWatch { number, since: now.seen.at, thread_id: thread.clone(), url: "https://${std.text.join(parts, "/")}" })
+    let new: json.Kept<data.PrWatch> = json.keep(data.PrWatch { number, since: now.seen.at, thread_id: thread.clone(), url: "https://$address" })
     if watched.find_index({ old => is_watch(old.value, key, thread) }) is .Some(i) { new = watched.try_remove(i) ?? new } else if watched.len() >= WATCHES {
         fail no_for("That board watches $WATCHES pull requests already. Stop watching some first.", boards.boards[b].value.name)
     }

@@ -83,9 +83,10 @@ test "in Rex an id is compared as it is" {
     let w: data.Workspace = shared_garden()
     if w.cards[0].value.agent.clone() is .Some(agent) {
         agent.value.runtime = .Some(.Rex)
+        agent.value.thread_id = base.TextId<base.of.Thread> { text: "rex:block:1" }
         w.cards[0].value.agent = .Some(agent)
     }
-    for (text, is_its) in [("t-1", true), ("mcp:t-1", false), ("T-1", false)] {
+    for (text, is_its) in [("rex:block:1", true), ("mcp:rex:block:1", false), ("REX:block:1", false), ("rex:other:1", false), ("1", false)] {
         assert is_about(w.cards[0].value, .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: text.clone() } })) == is_its
     }
 }
