@@ -181,10 +181,10 @@ priv fn mcp_names(session: Shared<std.sync.Mutex<SignedIn>>, what: data.Source) 
             let teams: Vec<data.Named> = mcp_teams(session)?
             let pages: Vec<std.json.Value> = all_pages(session, "list_projects", "\"member\":\"me\",\"limit\":50,\"fields\":[\"uuid\",\"name\",\"url\",\"status\",\"teams\"]", ["projects"], 20)?
             each_row<data.Named>(pages, "projects") { row =>
-                let of: str = teams_of(row, teams)
+                let of: Vec<data.Named> = teams_of(row, teams)
                 let at: u64 = place_of(text_or(row, "status", ["type"]) ?? "")
                 let is_over: bool = at == 4 || at == 5
-                if is_over || of.is_empty() || uuid_of(row).is_none() { .None } else { mcp_named(row, of) }
+                if is_over || of.is_empty() || uuid_of(row).is_none() { .None } else { .Some(in_teams(mcp_named(row, "")?, of)) }
             }
         }
         .LinearMilestones { project } => mcp_milestones(session, project)?
@@ -192,10 +192,10 @@ priv fn mcp_names(session: Shared<std.sync.Mutex<SignedIn>>, what: data.Source) 
     }
 }
 
-/// The ids of a project's teams, which are there by id, key or name, bare or in an object.
-priv fn teams_of(project: std.json.Value, teams: Vec<data.Named>) -> str {
-    let out: Vec<str> = []
-    let .Some(rows) = project.get_view("teams") else { return "" }
+/// A project's teams, which are there by id, key or name, bare or in an object.
+priv fn teams_of(project: std.json.Value, teams: Vec<data.Named>) -> Vec<data.Named> {
+    let out: Vec<data.Named> = []
+    let .Some(rows) = project.get_view("teams") else { return out }
     for i in 0..rows.len() {
         let .Some(row) = rows.at_view(i) else { break }
         let names: Vec<str> = if row.as_str() is .Some(name) { [name.clone()] } else { [] }
@@ -203,9 +203,9 @@ priv fn teams_of(project: std.json.Value, teams: Vec<data.Named>) -> str {
         let found: Option<data.Named> = teams.find({ t => names.contains(t.id) })
         if found.is_none() { found = teams.find({ t => names.contains(t.more) }) }
         if found.is_none() { found = teams.find({ t => names.contains(t.name) }) }
-        if found is .Some(team) { out.push(team.id.clone()) }
+        if found is .Some(team) { out.push(team) }
     }
-    std.text.join(out, ",")
+    out
 }
 
 /// None at all may be a reply that wasn't understood, so that is a failure of its own: it never means that they are all gone.
