@@ -2,7 +2,7 @@
 namespace mac
 
 fn number<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
-priv fn boards(count: u64) -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n + 1), name: "Board ${n + 1}", symbol: "tray", open: 2 } for n in 0..count] }) }
+fn boards(count: u64) -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n + 1), name: "Board ${n + 1}", symbol: "tray", open: 2 } for n in 0..count] }) }
 
 struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0, looks: Vec<data.Command> = [] }
 
@@ -19,22 +19,23 @@ fn Rig.hear(mut r: Rig, move msg: Msg) {
     let (cmds, host) = (ui.Cmds.new<Msg>(), ui.FakeShell {})
     shell.App.update(mut r.a, msg, mut cmds)
     for _ in 0..4 {
+        shell.App.prepare(mut r.a, Win.Main, ui.Size { w: 1280.0, h: 800.0 }, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
         r.w.invalidate()
         let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown)
         if !shell.App.laid_out(mut r.a, Win.Main, r.w, 0) { return }
     }
 }
-priv fn Rig.came(mut r: Rig, move it: Came) { r.hear(.Came { it: move it }) }
-priv fn Rig.page(mut r: Rig, move page: data.Page) {
+fn Rig.came(mut r: Rig, move it: Came) { r.hear(.Came { it: move it }) }
+fn Rig.page(mut r: Rig, move page: data.Page) {
     r.revision += 1
     r.came(.Page { it: data.Held { read: .Boards, revision: r.revision, page: move page } })
 }
 /// Whether VoiceOver finds it.
 fn Rig.says(r: Rig, text: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(text) }) }
 /// The commands that wait for the engine, which gets them now.
-priv fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
+fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
     let out: Vec<(u64, data.Command)> = []
-    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command } { if !(command is .App(.Look { .. })) { out.push((n, command.clone())) } else { r.looks.push(command.clone()) } } }
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command, .. } { if !(command is .App(.Look { .. })) { out.push((n, command.clone())) } else { r.looks.push(command.clone()) } } }
     out
 }
 
@@ -103,9 +104,15 @@ test "each engine hears what the user looks at, and that it is nothing once the 
     assert !r.says("didn't answer")
     r.came(.Joined)
     r.hear(.Front { is: true })
+    r.board(2)
+    // The chat goes with its board: the next one never has it.
+    r.hear(.Side { what: .Go(.Board(number(1))) })
     let _ = r.commands()
-    let want: Vec<Option<data.Place>> = [.Some(.Board(number(1))), .Some(.Board(number(2))), .None, .None, .Some(.Board(number(2)))]
-    assert r.looks == [data.Command.App(.Look { at: at.clone() }) for at in want]
+    let want: Vec<(Option<data.Place>, Option<base.TextId<base.of.Thread>>)> = [
+        (.Some(.Board(number(1))), .None), (.Some(.Board(number(2))), .None), (.None, .None), (.None, .None)
+        (.Some(.Board(number(2))), .None), (.Some(.Board(number(2))), .Some(chat_of("captain-2"))), (.Some(.Board(number(1))), .None)
+    ]
+    assert r.looks == [data.Command.App(.Look { at: w.0.clone(), chat: w.1.clone() }) for w in want]
 }
 
 test "the sidebar's agents stay folded the next time, and one is marked as read by the engine" {
