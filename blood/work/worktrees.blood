@@ -324,7 +324,7 @@ priv fn says(ran: outside.Ran, any: Vec<str>) -> bool {
 }
 
 /// When the name is taken it tries once more with a suffix. Without Clove, git makes it.
-fn make_worktree(folder: str, home: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
+fn make_worktree(folder: str, home: str, kind: data.WorktreeKind, branch: str, base_branch: str, steps: bool) -> outside.Made needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
     for name in [branch.clone(), base_branch.clone()] { if !base.is_branch_name(name) { fail refused("\"$name\" can't be the name of a branch.") } }
     let repo = real(folder) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     let by_clove = kind is .Clove && outside.Programs.find("clove").is_some()
