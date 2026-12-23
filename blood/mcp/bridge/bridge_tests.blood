@@ -149,6 +149,7 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
         ("a stranger in the server's place", ["t", "t"], [.Says(200, FINE), .Says(200, SAID), .Stranger(.OtherQuestion), .Stranger(.OtherPort), .Stranger(.HangsUp), .Says(200, FINE), .Says(200, SAID)], "a", .Some("p"), false, HI, "/health p, /call p, /health p, /call p", 0)
         ("a stranger between two requests", ["t"], [.Says(200, FINE), .Stranger(.Nothing)], "a", .None, false, "Nothing was done", "/health a", 0)
         ("a pane without one", ["t"], [], "a", .Some(" "), true, "Scoped token file is empty", "", 0)
+        ("a pane whose token has a line break in it", ["t"], [], "a", .Some("p\r\nX-Other: q"), true, "Scoped token file holds more than a token", "", 0)
     ]
     provide { std.sys.Host, std.tasks.PoolTasks, outside.CommonCrypto } { provide { outside.AppleHashes } {
         for (name, whats, script, token, own, is_installed, want, sent, opened) in cases {
@@ -277,6 +278,13 @@ test "a pane's token file is an ordinary one, and nothing else is read in its pl
             heard.push(try { if f.find()? is .Some(address) { address.shown.clone() } else { "none" } } catch { Trouble { why } => why[..std.num.min<u64>(why.len(), 24)].clone() })
         }
         std.test.assert_eq("$heard", heard, ["own", "Scoped token file missin", "Scoped token file missin", "Scoped token file missin", "CLAWBAN_TOKEN_FILE is se"])
+        // What would begin another line in a request, or is no text at all, is refused without a word of it.
+        for (text, is_good) in [("s3cret\r\nX: y", false), ("s3cret\ny", false), ("s3cret\ry", false), ("s3cret\ty", false), ("s3cret\0y", false), ("s3cret\u{7f}y", false), ("s3cret\u{85}y", false), (" s3cret\r\n", true)] {
+            folder.save("pane", std.bytes.of_str(text))?
+            let f: Finder = Finder { folder: dir.path().clone(), name: "mcp.json", token_file: .Some("${dir.path()}/pane") }
+            let got: str = try { if f.find()? is .Some(address) { address.shown.clone() } else { "none" } } catch { Trouble { why } => why.clone() }
+            if is_good { assert got == "s3cret" } else { assert got.starts_with("Scoped token file holds more than a token") && !got.contains("s3cret") }
+        }
         assert !std.sys.Fs.exists("${dir.path()}/no")?
     }
 }
