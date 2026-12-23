@@ -32,7 +32,8 @@ pub enum Body {
     Call { tool: Tool, summary: str, input: str, output: str }
     Thought { text: str }
     /// `answer` is what was picked or typed, once it was.
-    Question { text: str, choices: Vec<Choice>, answer: str }
+    /// What answers a `secret` one is never shown.
+    Question { text: str, choices: Vec<Choice>, many: bool = false, url: str = "", answer: str, secret: bool = false }
     Notice { text: str, error: bool }
 }
 
@@ -43,6 +44,10 @@ pub struct Item {
     pub state: State = .Done
     /// The time of day as the user reads it, or nothing. Whoever has the clock and the time zone writes it.
     pub at: str = ""
+    /// Who says it, when that is neither the user nor the agent, such as "Captain".
+    pub by: str = ""
+    /// A message that the agent gets once its turn is over. It is below the others, and may have another id when it is among them.
+    pub waits: bool = false
 }
 
 pub fn words(id: str, who: Who, text: str, at: str = "") -> Item {
