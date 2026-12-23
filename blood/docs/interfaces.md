@@ -53,8 +53,10 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
    trap takes about 0.1 s. Nobody has to call at intervals, so both sleep while nothing happens.
 3. **When the engine dies, the app starts it again** and reads all it shows anew (`News.missed`). An `Answer` comes only
    after the save, so nothing confirmed is lost; what wasn't confirmed is asked again with the same `change`.
-4. **Both say their build first**, with `Hello`. The app ends an engine of any other build, older or newer, and starts its
-   own. The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
+4. **Both say their build first**, with `Hello`. The app asks nothing of an engine of any other build, older or
+   newer, but to `Quit`. An engine takes that only from the app it lies beside, whose code it read at its start. So one that an
+   update left behind refuses it, and ends by itself 30 seconds after its own app is gone. The app waits for that, and then starts
+   its own. The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
    isn't running.
 5. **One engine for a data folder**, whichever copy of the app starts it. It takes the folder's lock (`store`) before it reads
    anything, and ends at once when another has it. The app then talks to that one, if it is of its build.
@@ -76,9 +78,9 @@ where its packages' rows add up to more.
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks. `edit.blood` changes one part of somebody else's JSON file and no other byte, for the hooks and `t3.json`; `reading.blood` reads odd JSON a field at a time. Both count in step 6 | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,200 | 590 |
-| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 480 | 555 |
-| `tables` | The settings and the tools, a row each. `tools.blood` counts in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 30 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,817 | 655 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 501 | 555 |
+| `tables` | The settings and the tools, a row each. `tools.blood` and `tools_tests.blood` count in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f), a folder that takes no link in its place at any step (`unlinked`), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 285 | 215 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 500 | 805 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,370 | 1,265 |
@@ -87,12 +89,13 @@ where its packages' rows add up to more.
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,050 | 2,190 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they may name, from `tables` | `tables` | 6 | 131 | 52 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
+| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, and `outside.Restarts` in its file. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,526 | 1,710 |
 | `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,880 | 1,511 |
 | `skills` | The skills and slash commands to choose from after a `/`, the same for T3 Code and Rex: `skills.skills(places, runtime)`, which the engine asks for `Source.Skills`. `Agents.names` doesn't answer for them | `json`, `data`, `outside` | 6 | 260 | 125 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync; `linear` and `milestones` in `monitor`, with their tests, count here | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,173 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 508 | 240 |
@@ -168,6 +171,9 @@ where its packages' rows add up to more.
   - Completing a board forgets all its messages, and opening it again brings none back.
 - **`BoardRules.reminders` and then `MissionRules.reminders` go behind the user's own words** when they send to a coordinator's
   thread, never behind an agent's. The Inbox items in the first are an agent's words, so they come in the message's own fence.
+  A captain gets at most six items it hasn't heard of, and none that is in a digest on its way; the rest stays for the digest.
+  What counts as heard is in `Aside.notes`. The engine says it as `Noticed.Heard` once the message got through, and after any
+  failure not at all: after `TimedOut` nobody knows, and hearing an item twice is better than never.
 - **Who waits for an agent's answer** is `Workspace.asked`. The engine says `Noticed.Asked` once a coordinator's message to a card's
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
@@ -189,7 +195,15 @@ where its packages' rows add up to more.
     a merge can be told a second time when the hearer's own message ended the watch.
   - `Noticed.Clock` says only that time went by: every 15 seconds while a board with a captain and a minion has something in its Inbox
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
-    count reminders and notices themselves, so one that changes nothing is neither saved nor told.
+    count reminders and notices themselves, so one that changes nothing is neither saved nor told. What the captain left open is
+    brought up in its chat only while the user has that chat and the item's card before them, so the clock wakes at `Topic.Looking` too.
+  - `Noticed.LookAtMissions` goes to a board whose missions have something to go on with, or a review or checks to ask for: at the start,
+    once the board or its missions have news (at most every five seconds), and every five minutes for a message that was given up.
+  - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
+    isn't in front.
+  - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
+    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
+    nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
 - **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
   coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
   only while its chat is open, and nobody is notified of what they see. Only the app says it. The watchers within the engine's process
@@ -323,6 +337,8 @@ either program works with the other app.
   `updated_at` (`2026-12-15T12:00:00Z`), `updated_at_epoch` (seconds, with a fraction).
 - `rex` reads at most 256 KB, only an ordinary file, and only when the ids in it are those of its name. It goes with its agent, or
   after a week.
+- A notification of Claude Code's whose kind nobody here knows counts as `waiting`, like an approval.
+- Only the user answers approvals: for a message the user didn't type, `rex` looks at the file, and once more right before it types.
 
 ### Opening the folder
 
@@ -373,7 +389,7 @@ A `workspace.json` of an older schema than 3 is refused in the same way.
 
 What a command starts outside, such as an agent or an issue in Linear, comes after the save. How that ended is a command of
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
-What has to tell the caller how it went answers only when it is done or surely isn't: `engine.answers_late` names those commands, such as a
+What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands, such as a
 start, a message and a board that needs something from outside. A message says in `notes` what became of the turn that ran, and isn't taken
 from a tool while the agent asks the user something. `CreateTicket` is done with its save: the sync with Linear makes the ticket, and the
 card shows it.
@@ -397,10 +413,10 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
 other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`. Every call through it comes back: after 30 seconds,
-or five and a half minutes for what `engine.answers_late` names. A connection that breaks is tried once more, a command with the
+or five and a half minutes for what `Command.takes_long` names. A connection that breaks is tried once more, a command with the
 same `change`, and an engine that isn't there is waited for up to 10 seconds. After a time limit nothing is asked again: `Gone` says
-that it may have happened. Those that may take longer aren't asked again either: they are
-answered only once something outside is done, and the next engine wouldn't know them. The same
+that it may have happened. What takes long isn't asked again: it is
+answered only once something outside is done, and the next engine wouldn't know it. The same
 `change` from another connection meanwhile waits for the same answer, which comes through `engine.Lates` (`engine/late.blood`). Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
@@ -634,7 +650,8 @@ agent can start that program too; the engine decides what they may do. Neither t
 
 ## The settings
 
-A row in `tables/settings.blood` has a setting's key, kind, first value, title and words. `blood run tables.make.main` writes
+A row in `tables/settings.blood` has a setting's key, kind, first value, title and words, the section of the Settings window it
+is in (none when it is set elsewhere) and what its menu offers. The sections stand there too. `blood run tables.make.main` writes
 `data/generated/settings.blood` from it, and the docs. Of the 57 keys in `rust/docs/settings-keys.md`
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;

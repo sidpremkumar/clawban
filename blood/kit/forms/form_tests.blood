@@ -1,0 +1,35 @@
+/// The form worked with a pointer and a keyboard, without a window.
+namespace kit
+
+priv struct Asked { words: ui.TextField = ui.TextField {}, look: FormLook, sent: Vec<str> = [] }
+
+priv fn draw_asked(a: Asked, mut v: ui.View<FormIn>) { form(mut v, "form", "Your answer", a.words, a.look, Theme.new(.Dark), { move what => move what }) }
+
+test "an option goes out as it was written and own words trimmed, each once, and nothing while it can't" {
+    let form = ui.key("form")
+    // What has the focus, what is typed in the field, and what Return sends from there. A fifth option has no key, and is pressed all the same.
+    for (at, words, want) in [(form.child("option-0").child("press"), "", "Hemp (Recommended)"), (form.child("option-4").child("press"), "", "Wool"), (form_field(form), "  Wire rope ", "Wire rope"), (form_field(form), "  ", ""), (form.child("own").child("send").child("press"), "Wire", "Wire")] {
+        for (disabled, busy, click) in [(false, false, false), (false, false, true), (true, false, true), (false, true, false), (false, true, true)] {
+            if click && at == form_field(form) { continue }
+            let a = Asked { words: ui.TextField { value: words.clone() }, look: FormLook { choices: [choice_of(raw) for raw in ["Hemp (Recommended)", "Steel", "Silk", "Wire", "Wool"]], disabled, busy, trouble: "Not now." } }
+            let (w, shell) = (ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
+            for i in 0..4u64 {
+                w.invalidate()
+                let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)
+                let q = w.rect_of(at) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+                let ev: ui.Input = if click { match i { 1 => .Down { x: q.x + 9.0, y: q.y + 9.0 }, 2 => .Up { x: q.x + 9.0, y: q.y + 9.0 }, _ => .Move { x: q.x + 9.0, y: q.y + 9.0 } } } else if i == 1 { .Key { key: .Enter } } else { .Focus { id: at } }
+                w.input_with(mut a, ev, draw_asked, { a, move m, move cmds => { if a.look.answer(m, a.words.value) is .Some(text) { a.sent.push(text) }; cmds } })
+            }
+            assert std.text.join(a.sent, "|") == (if disabled || busy { "" } else { want }) && w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).contains("Hemp, recommended") })
+        }
+    }
+}
+
+test "an option is taken apart, and only a bare number is for one" {
+    for (raw, title, detail, recommended) in [
+        ("Ask on conflict (Recommended)", "Ask on conflict", "", true), (" Last wins — short ", "Last wins — short", "", false)
+        ("Ask on conflict: save both copies and prompt the user on next open [recommended].", "Ask on conflict", "save both copies and prompt the user on next open", true)
+    ] { assert choice_of(raw) == Choice { text: raw.clone(), title: title.clone(), detail: detail.clone(), recommended } }
+    let keys: Vec<(u32, ui.Mods, Option<u64>)> = [('1', ui.Mods {}, .Some(0)), ('4', ui.Mods {}, .Some(3)), ('0', ui.Mods {}, .None), ('5', ui.Mods {}, .None), ('1', ui.Mods { cmd: true }, .None), ('1', ui.Mods { shift: true }, .None)]
+    for (ch, mods, want) in keys { assert digit(.Char { ch }, mods) == want }
+}

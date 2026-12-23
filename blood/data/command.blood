@@ -33,6 +33,33 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
+/// Whether it is answered only once something outside is done, or surely isn't, which can take minutes. The engine keeps no word of how that
+/// went, so one that ended meanwhile can't say, and nobody asks a second time. By name, so that a new one is decided on.
+pub fn Command.takes_long(command: Command) -> bool {
+    match command {
+        .Agent(what) => match what {
+            .Start { .. } | .QuickTask { .. } | .Send { .. } => true
+            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
+        }
+        .Crew(what) => match what {
+            .Start { .. } | .Replace { .. } => true
+            .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
+        }
+        .Canvas(what) => match what {
+            .Draw { .. } => true
+            .Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } => false
+        }
+        // The user signs in, in the browser. A key is put away outside the boards.
+        .App(what) => match what {
+            .SetSecret { .. } | .SignIn | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .Set { .. } | .Look { .. } | .Open { .. } => false
+        }
+        // A project in Linear, or an icon from the web.
+        .Board(what) => what.asks_first()
+        // The sync makes a ticket later, and the card shows it.
+        .Card(_) | .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
+    }
+}
 
 @derive(std.Json, Eq) pub enum BoardCommand {
     Create { name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
@@ -214,8 +241,8 @@ pub struct CardDraft {
 }
 
 /// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
-/// user has the chat open and can be asked now.
-@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented }
+/// user has the chat open and can be asked now. `UserSpoke`: the user wrote to the mate of the mission that it is about.
+@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented, UserSpoke }
 
 /// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
 /// earlier one, or none, is sent the whole once.
@@ -239,8 +266,16 @@ pub const INSTRUCTIONS: u32 = 28
     SendInbox { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
-    NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
+    /// Without a board, a card or a mission a click on it opens nothing. The rules make the title when it is blank.
+    NotifyUser {
+        board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str>
+        kind: Telling = .Notice
+    }
 }
+
+/// `Question` and `ReplyToAgent`, the user's word before an agent is answered, open the chat, else the card. `Update` and `Notice`,
+/// which is Clawban's own, open the card, else the chat. Only `Update` is silent.
+@derive(std.Json, Copy, Eq) pub enum Telling { Notice, Question, ReplyToAgent, Update }
 
 /// What whoever adds an item says of it. The rest of `InboxItem` is what happened to it since, and only the rules write that.
 @derive(std.Json, Eq) pub struct InboxDraft {
