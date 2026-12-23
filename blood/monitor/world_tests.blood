@@ -11,6 +11,13 @@ pub struct Night {
     pub reads: u64 = 0
     pub asks: Vec<data.Ask> = []
     pub refuses: bool = false
+    pub settings: data.SettingsPage = data.SettingsPage { settings: data.Settings {} }
+    /// What is on its way to Linear, from which second on, in order.
+    pub pushes: Vec<(i64, Vec<base.Id<base.of.Card>>)> = []
+    pub refused: Vec<str> = []
+    pub unsure: bool = false
+    /// What the user looks at, the same way.
+    pub shown: Vec<(i64, data.Page)> = []
     /// What was carried out, by the second, and how it ends, from the front; with none left it goes well.
     pub carried: Vec<(i64, data.Command)> = []
     pub ends: Vec<Option<outside.Failed>> = []
@@ -37,9 +44,23 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
         data.Answer { made: [], notes: [] }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        let now: i64 = moment().ms / 1000
         Shared.with_mutex(night) { mut n =>
             n.reads += 1
-            data.Page.Everything(n.boards.clone())
+            match what {
+                .Settings => data.Page.Settings(n.settings.clone())
+                .Pushes { .. } => {
+                    let there: Vec<base.Id<base.of.Card>> = []
+                    for (from, cards) in n.pushes { if from <= now { there = cards.clone() } }
+                    data.Page.Pushes(data.Pushing { cards: there, refused: n.refused.clone(), unsure: n.unsure })
+                }
+                .Looking => {
+                    let there: data.Page = data.Page.Looking { at: .None, board: .None, chat: .None, since: .None }
+                    for (from, page) in n.shown { if from <= now { there = page.clone() } }
+                    there
+                }
+                _ => data.Page.Everything(n.boards.clone())
+            }
         }
     }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {

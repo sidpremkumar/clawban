@@ -14,10 +14,10 @@
 | `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 6: `missions`: what a mission's page says |
 | `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 6: `missions`: what a mission's page says |
 | `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 6: `missions`: what a mission's page says |
-| `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | later: step 6: `monitor`: reminders to the user |
-| `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | later: step 6: `monitor`: reminders to the user |
-| `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | later: step 6: `monitor`: reminders to the user |
-| `clawban-domain/src/bridge/tests.rs` `reminder_waits_while_the_mate_has_it` | later: step 6: `monitor`: reminders to the user |
+| `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs", `rules/noticed_tests.blood` "what the user was told of is noted once, and a reminder is counted from when the wait began" |
+| `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" for one being talked through and an old one, `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user" for a running and a hands-off one |
+| `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" |
+| `clawban-domain/src/bridge/tests.rs` `reminder_waits_while_the_mate_has_it` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs", `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
 | `clawban-domain/src/bridge/tests.rs` `the_mate_lets_go_when_its_nudges_are_spent_or_the_wait_is_old` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
 | `clawban-domain/src/bridge/tests.rs` `nobody_has_it_without_a_mate_or_when_hands_off_or_busy` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
 | `clawban-domain/src/bridge/tests.rs` `only_an_agent_with_a_request_on_a_card_still_open_waits` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
@@ -121,11 +121,11 @@
 | `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | later: step 8: the pickers of labels, where nothing but commas is typed. The rest is in `rules/cards_tests.blood` "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" |
 | `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | later: step 6: `monitor`: labelling pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't", `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" |
+| `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" with drafts |
 | `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | `rules/noticed_tests.blood` "a labelled pull request is noted once, and the board says which labels GitHub doesn't have" |
 | `clawban-domain/src/pr/tests/watches.rs` `changes` | `rules/watched_tests.blood` "what a watcher hears is what changed since it was last told, and at first what needs somebody" |
 | `clawban-domain/src/pr/tests/watches.rs` `message` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
 | `clawban-domain/src/pr/tests/watches.rs` `first_sighting_tells_only_what_needs_acting` | `rules/watched_tests.blood` "what a watcher hears is what changed since it was last told, and at first what needs somebody" |

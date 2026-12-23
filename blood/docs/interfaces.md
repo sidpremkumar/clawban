@@ -90,9 +90,9 @@ where its packages' rows add up to more.
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,526 | 1,710 |
 | `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
-| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,880 | 1,511 |
+| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,820 | 1,511 |
 | `skills` | The skills and slash commands to choose from after a `/`, the same for T3 Code and Rex: `skills.skills(places, runtime)`, which the engine asks for `Source.Skills`. `Agents.names` doesn't answer for them | `json`, `data`, `outside` | 6 | 260 | 125 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync; `linear` and `milestones` in `monitor`, with their tests, count here | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,173 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 508 | 240 |
@@ -186,7 +186,15 @@ where its packages' rows add up to more.
     a merge can be told a second time when the hearer's own message ended the watch.
   - `Noticed.Clock` says only that time went by: every 15 seconds while a board with a captain and a minion has something in its Inbox
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
-    count reminders and notices themselves, so one that changes nothing is neither saved nor told.
+    count reminders and notices themselves, so one that changes nothing is neither saved nor told. What the captain left open is
+    brought up in its chat only while the user has that chat and the item's card before them, so the clock wakes at `Topic.Looking` too.
+  - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
+    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
+    nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
+  - `Event.SyncNow` starts a pass of that board, also when Linear asked for a pause or nobody was signed in. What Linear refused is said in
+    `Synced.trouble`, before what is wrong with a mission; when only `unsure` is set, nothing is said and the next pass finds out.
+  - After `Topic.LookAtPull` and `Topic.LookAtThread` it looks within a second at just those, once for acts close together. The usual turns
+    stay as they are, and make up for a look that fails.
 - **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
   coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
   only while its chat is open, and nobody is notified of what they see. Only the app says it. The watchers within the engine's process

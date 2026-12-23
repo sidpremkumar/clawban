@@ -238,7 +238,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/mate_routing.rs` `checks_still_go_to_the_minion_when_there_is_one` | `missions/checks_tests.blood` "what a mission has to say goes to its own mate while it has one" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `checks_of_a_mission_without_a_mate_go_to_the_captain` | `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_rex_mission_mate_gets_its_notes_too` | not covered: a mate's seat is told the same way in Rex; which program that is only `engine` knows |
-| `clawban-domain/src/mission/tests/mate_routing.rs` `an_event_on_a_stages_card_reaches_the_missions_mate` | later: step 6: `monitor`, who hears of a card's agent |
+| `clawban-domain/src/mission/tests/mate_routing.rs` `an_event_on_a_stages_card_reaches_the_missions_mate` | `rules/report_tests.blood` "an agent's news goes to its mission's mate, else to the minion, else to the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_a_mate_asks_for_one_and_a_second_is_ignored` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate", `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_failed_start_keeps_the_captain_and_tells_the_user` | `missions/seats_tests.blood` "without a mate the captain keeps the mission, and the Inbox says so once" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_closed_mission_gets_no_mate` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |

@@ -115,12 +115,12 @@ test "the user's projects without a board are suggested, and the sidebar is told
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         // The project's id and its teams, what is suggested then, and whether that is news.
-        let steps: Vec<(Vec<(str, str)>, Vec<str>, bool)> = [
-            ([], [], false), ([("a", "t"), ("b", "t,u"), ("d", "")], ["a", "b"], true), ([("a", "t"), ("b", "t,u")], ["a", "b"], false), ([("b", "t")], ["b"], true)
+        let steps: Vec<(Vec<(str, Vec<str>)>, Vec<str>, bool)> = [
+            ([], [], false), ([("a", ["t"]), ("b", ["t", "u"]), ("d", [])], ["a", "b"], true), ([("a", ["t"]), ("b", ["t", "u"])], ["a", "b"], false), ([("b", ["t"])], ["b"], true)
         ]
         for (projects, shown, is_news) in steps {
             let before: u64 = o.last()
-            assert o.act_all([noticing(.Suggested { projects: [data.Named { id: p.0.clone(), more: p.1.clone(), name: "Beds" } for p in projects] })], AT).after.is_empty()
+            assert o.act_all([noticing(.Suggested { projects: [data.Named { id: p.0.clone(), name: "Beds", teams: p.1.clone() } for p in projects] })], AT).after.is_empty()
             assert suggested(o)? == shown && o.news("one", before).events == (if is_news { [data.Event.Changed(.Boards)] } else { [] })
         }
         // It has a board now.
