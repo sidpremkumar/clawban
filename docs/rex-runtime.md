@@ -28,6 +28,7 @@ When Claude Code or Codex opens a brand-new worktree folder for the first time, 
 ### Clove Worktrees & Cleanup
 - By default, Clawban passes `--no-setup` on `clove new` and `--no-teardown` on `clove rm` so untrusted repo hooks never execute automatically. You can opt in per board in **Board Settings → Run repo Clove setup/teardown hooks**.
 - **Auto-remove clean worktrees when cards move to Done** is opt-in and off by default. Clawban always skips dirty worktrees and windows with more than one pane unless you explicitly confirm recovery actions (`Delete with --keep-forks`, `Retry worktree removal`, or `Detach anyway`).
+- A worktree also stays when it has files git ignores that the project folder doesn't have the same (an `.env`, a local database; build and dependency folders don't count), and a Clove clone with its own repository when it has a stash or commits on any branch that no remote has.
 - Clawban never reads or modifies `<repo>/t3.json` for Rex boards.
 
 ### Security & Scoped MCP Auth
