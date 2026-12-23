@@ -221,12 +221,13 @@ def test_map(closing=None):
 
 
 def lint():
-    """Reads `blood --json lint` from standard input. It also reports on Blood's own packages, which aren't ours to mend."""
+    """Reads `blood --json lint` from standard input. It also reports on Blood's own packages, which aren't ours to mend: ours
+    are all in the table, wherever they lie."""
     found = json.load(sys.stdin).get("findings")
     if found is None:
         return ["blood lint gave no findings; see check"]
-    own = {name for name in allowed() if (ROOT / name / "package.blood").is_file()}
-    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in found if f["def_name"].split(".")[0] in own]
+    ours = allowed()
+    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in found if f["def_name"].split(".")[0] in ours]
 
 
 if __name__ == "__main__":
