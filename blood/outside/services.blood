@@ -8,7 +8,8 @@ namespace outside
     Answer { request: str, picked: Vec<str>, text: Option<str> }
     Stop
     SetModel(data.T3Model)
-    Settle(bool)
+    /// `by_itself` when no user asked for it. Then it never signs Clawban in to T3, and fails as `NotReady` without a connection.
+    Settle { settled: bool, by_itself: bool }
     /// `.None` lets the agent's app make one up.
     Rename(Option<str>)
     /// So that a new version of Clawban's tools reaches it.
@@ -79,6 +80,7 @@ pub shareable service GitHub {
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
     fn search(query: str) -> Vec<data.Pull> fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };
+    /// `Labels` that the repository doesn't have fail as `NotFound`, with their names in `quoted`, one on each line.
     fn act(pull: str, what: data.PullAct) fails { Failed };
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
 }

@@ -317,6 +317,10 @@ pub struct CardDraft {
     LookAtMissions { board: base.Id<base.of.Board> }
     /// `.None` when it went well.
     Synced { board: base.Id<base.of.Board>, trouble: Option<str> }
+    /// Whether this thread was settled for its card's stay in Done. Off when the card left, so that its next stay counts anew.
+    SettledInDone { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, on: bool }
+    /// A pull request of the card's agent got its labels, or GitHub has none of the `missing` names and so none were added.
+    Labelled { card: base.Id<base.of.Card>, pull: str, missing: Vec<str> }
     /// The user was told of these inbox items, or reminded of this card.
     Told { board: base.Id<base.of.Board>, items: Vec<base.TextId<base.of.InboxItem>>, card: Option<base.Id<base.of.Card>> }
 }

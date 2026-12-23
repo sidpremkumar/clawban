@@ -16,6 +16,8 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
             link.value.last_sync_error = trouble.clone()
             boards.boards[b].value.linear = .Some(link)
         }
+        .SettledInDone { card, thread, on } => settled_in_done(mut boards, card_at(boards, card)?, thread, on)
+        .Labelled { card, pull, missing } => labelled(mut boards, card_at(boards, card)?, pull, missing)?
         .Told { board, items, card } => {
             let b: u64 = board_at(boards, board)?
             for n in 0..boards.boards[b].value.inbox.len() {
@@ -62,6 +64,34 @@ priv fn start_failed(mut boards: data.Workspace, i: u64, why: str, at: base.Mome
         kind: .Action, reviewed_at: .Some(at), summary: cap(one_line("$NOT_STARTED${boards.cards[i].value.title}"), SUMMARY_LIMIT)
     }))
 }
+
+priv fn settled_in_done(mut boards: data.Workspace, i: u64, thread: base.TextId<base.of.Thread>, on: bool) {
+    let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    // The card has another agent by now.
+    if agent.value.thread_id != thread { return }
+    agent.value.done_settle_handled = flag(on)
+    // Leaving Done unsettles nothing.
+    if on { agent.value.settled = .Some(true) }
+    boards.cards[i].value.agent = .Some(agent)
+}
+
+priv fn labelled(mut boards: data.Workspace, i: u64, pull: str, missing: Vec<str>) fails { data.Refused } {
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    if missing.is_empty() {
+        if !boards.cards[i].value.labelled_prs.contains(pull) { boards.cards[i].value.labelled_prs.push(pull.clone()) }
+        boards.boards[b].value.pr_label_error = .None
+        return
+    }
+    let of_board: Vec<str> = [std.text.lower(name) for name in tidy_labels(boards.boards[b].value.pr_labels)]
+    let own: Vec<str> = [name.clone() for name in missing if !of_board.contains(std.text.lower(name))]
+    let parts: Vec<str> = [part.clone() for part in pull_name(pull).split("/")]
+    let place: str = if parts.len() == 5 { " in ${parts[1]}/${parts[2]}" } else { "" }
+    let why: str = "GitHub has no label ${in_quotes(missing)}$place. Create it on GitHub (Clawban doesn't create labels), then use Label existing PRs."
+    if !own.is_empty() { why = "$why ${in_quotes(own)} comes from a card's own PR labels, not the board's." }
+    boards.boards[b].value.pr_label_error = .Some(why)
+}
+
+priv fn in_quotes(names: Vec<str>) -> str { std.text.join(names.map { name => "\"$name\"" }, ", ") }
 
 /// Counts a reminder. When the card waits for something new, the count starts over.
 priv fn reminded(mut boards: data.Workspace, i: u64, at: base.Moment) {
