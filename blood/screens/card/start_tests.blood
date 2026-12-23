@@ -25,6 +25,8 @@ priv fn homeless(rex: bool) -> Rig {
     r
 }
 
+/// The extra instructions are `text` now.
+fn Rig.instructs(mut r: Rig, text: str) { r.tell(.Typed { at: 1, heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
 fn Rig.hears(mut r: Rig, what: data.Source, came: Result<Vec<data.Named>, str>) {
     r.a.s.heard(what, came)
     r.settle()
@@ -38,15 +40,20 @@ priv fn tap() -> data.LocalRepo { data.LocalRepo { path: "/made-up/tap", title: 
 
 test "what is typed and picked under the start options starts the agent" {
     let r = ticketed()
-    assert !r.says().contains("Extra instructions")
     r.press("Start options")
-    r.press("Extra instructions")
-    r.types("Keep it small")
+    r.tell(.Typed { at: 1, heard: .Focus })
+    assert r.w.focused() == kit.composer.stop_id(r.a.s.part("agent").child("choices"), "extra")
+    r.instructs("Keep it small.\n\nAnd tidy.")
+    r.tell(.Typed { at: 1, heard: .Paste { text: "\n- one\n- two" } })
+    r.tell(.Typed { at: 1, heard: .Escape })
+    assert r.focus_says().contains("Start options")
     r.press("New worktree off main")
     r.press("Linear ticket as the prompt")
     assert r.a.s.has_draft()
     r.press("Start agent")
-    assert r.outs() == started(data.Start { prompt: .Some("Keep it small"), worktree: .Some(false) })
+    assert r.outs() == started(data.Start { prompt: .Some("Keep it small.\n\nAnd tidy.\n- one\n- two"), worktree: .Some(false) })
+    // While it starts nothing more can be typed, and after a refusal the words are there again.
+    assert !r.says().contains("New worktree") && r.went(.Refused(data.Refused { why: "No." })) && r.a.s.has_draft()
 }
 
 test "an agent starts with the model and the thinking that are picked" {
@@ -215,22 +222,28 @@ test "every choice for a start is reached with Tab and has a name" {
         assert says != ""
         seen.push("$says\n")
     }
-    for name in ["Start agent", "Start options", "T3 model", "Reasoning", "Extra instructions", "New worktree off main", "Linear ticket as the prompt"] { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
+    for name in ["Start agent", "Start options", "T3 model", "Reasoning", "New worktree off main", "Linear ticket as the prompt"] { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
 }
 
 test "words for an agent are a draft until it starts" {
     let r = ticketed()
     r.press("Start options")
     assert !r.a.s.has_draft()
-    r.press("Extra instructions")
-    r.types("Half a thought")
-    assert r.a.s.has_draft()
-    r.key(.Enter)
+    r.instructs("Half a thought")
+    // The notes are another box.
+    assert r.a.s.has_draft() && r.a.s.notes.text == "Read-only links."
+    r.press("Start agent")
     assert r.outs() == started(data.Start { prompt: .Some("Half a thought"), from_ticket: true })
     r.page.card.agent = .Some(json.keep(agent(.Running)))
     r.news()
     // Its agent has them, and the keyboard is at the main button again.
     assert !r.a.s.has_draft()
     r.key(.Enter)
-    assert r.outs() == "chat"
+    assert r.outs() == "chat" && r.a.s.extra.text == ""
+    // Another card has none of them.
+    r = ticketed()
+    r.instructs("For this one")
+    r.page = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..r.page.card.clone() }, row: r.board.cards[2].clone() }
+    r.news()
+    assert !r.a.s.has_draft()
 }

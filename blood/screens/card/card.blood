@@ -49,9 +49,9 @@ pub enum Out {
 pub enum In {
     Close, OpenIssue, ShowParent, EditTitle, Fold, ClearDue
     Title { what: kit.FieldIn }
-    /// What was done in the native box of the notes, and that Tab came to it.
-    Typed { heard: kit.composer.Heard }
-    Focus
+    /// What was done in a native box, and that Tab came to it: `at` is 0 for the notes and 1 for an agent's extra instructions.
+    Typed { at: u64 = 0, heard: kit.composer.Heard }
+    Focus { at: u64 }
     Save { n: u64 }
     /// What was typed and couldn't be saved goes out again.
     Again
@@ -109,7 +109,7 @@ pub struct Screen {
     /// The id of its view, which `draw` gets the last part of as its key, and the same of `draw_over`.
     pub at: ui.Id
     pub over: ui.Id
-    /// The notes' native box.
+    /// The native box of the notes. The next slot is for an agent's extra instructions, so the page takes two.
     pub slot: u32
     /// The time, and how far the user's clock is ahead of UTC. The window sets both before each message and each layout.
     pub now: base.Moment = base.Moment { ms: 0 }
@@ -146,20 +146,26 @@ pub struct Screen {
     start: Start = Start {}
     around: Around = Around {}
     placing: Option<Placing> = .None
+    /// The extra instructions for the agent that is to start.
+    extra: kit.composer.Draft
 }
 
-pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", "") } }
+pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", ""), extra: no_extra() } }
 
 /// The card on show.
 pub fn Screen.card(s: Screen) -> Option<base.Id<base.of.Card>> { if s.known is .Some(k) { .Some(k.card.id) } else { .None } }
 
-/// The box again in the theme's colours and size.
+/// The boxes again in the theme's colours and size.
 pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
     s.notes.dress("Add notes…", t)
+    s.extra.dress("Extra instructions (optional)", t)
     s.order()
 }
 
-priv fn Screen.order(mut s: Screen) { for order in s.notes.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) } }
+priv fn Screen.order(mut s: Screen) {
+    for order in s.notes.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
+    for order in s.extra.take_orders() { s.outs.push(.Box { slot: s.slot + 1, order: order.clone() }) }
+}
 
 /// Takes the card's page and its board's. `revision` goes up with each new one of either; with the one it has, that costs nothing.
 /// Another card saves what was typed for the last one, and the keyboard goes to its menu.
@@ -184,6 +190,7 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
     if !same {
         s.notes = kit.composer.Draft.plain("Card notes", page.card.notes)
         s.notes_was = page.card.notes.clone()
+        s.extra = no_extra()
         s.dress(t)
         s.list = kit.Scroll.new([GUESS; 5])
         cmds.focus(s.first(k))
@@ -195,7 +202,11 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
         }
     }
     if same && was is .Some(old) && old.card.agent.is_none() && k.card.agent.is_some() {
+        // Its agent has the words.
         s.start = Start {}
+        s.extra.set("")
+        s.extra.leave()
+        s.order()
         if asks { cmds.focus(s.first(k)) }
     }
     if s.start.is_placed && k.has_place {
@@ -239,6 +250,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
         s.save()
     }
     s.notes.close()
+    s.extra.close()
     s.order()
     s.known = .None
     s.title = .None
@@ -400,7 +412,13 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.save()
             s.notes_open = !s.notes_open
         }
-        .Typed { heard } => {
+        .Typed { at: 1, heard } => {
+            if heard is .Focus { cmds.focus(kit.composer.stop_id(s.part("agent").child("choices"), "extra")) }
+            if heard is .Escape { cmds.focus(s.part("agent").child("go").child("options").child("press")) }
+            let _ = s.extra.hear(move heard, false)
+            s.order()
+        }
+        .Typed { heard, .. } => {
             let was = s.notes.text.clone()
             // Tab goes on from there when it leaves the box.
             if heard is .Focus { cmds.focus(kit.composer.stop_id(s.part("notes"), "box")) }
@@ -414,8 +432,8 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             }
             s.order()
         }
-        .Focus => {
-            s.notes.focus()
+        .Focus { at } => {
+            if at == 1 { s.extra.focus() } else { s.notes.focus() }
             s.order()
         }
         .Save { n } => if n == s.keys { s.save() }

@@ -182,5 +182,5 @@ priv fn draw_runtime(mut v: ui.View<In>, s: Screen, agent: data.Agent, t: kit.Th
 priv fn draw_notes(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     let folded = if s.notes.text == "" { "none" } else { base.first_chars(s.notes.text, FOLDED).replace("\n", " ") }
     kit.fold(mut v, "fold", "Notes", s.notes_open, t, .Fold) { mut v => if !s.notes_open { kit.one_line(mut v, "says", folded, t.words(mut v, .Meta, .TextFaint)) } }
-    if s.notes_open { s.notes.draw_plain("box", s.slot, 4, t, mut v, .Focus) }
+    if s.notes_open { s.notes.draw_plain("box", s.slot, 4, t, mut v, .Focus { at: 0 }) }
 }
