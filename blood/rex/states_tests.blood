@@ -9,8 +9,8 @@ test "the state file the Rust app's hook writes is read" {
     provide { std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
-        assert state_file("cb_1", "block:01-a") == "cb_1.block_01-a.json" && state_file("cb_1", "block:01") != state_file("cb_1", "block:02")
-        w.states.save(state_file(AGENT, "block:01ab-02"), OF_RUST)?
+        assert base.state_file("cb_1", "block:01-a") == "cb_1.block_01-a.json" && base.state_file("cb_1", "block:01") != base.state_file("cb_1", "block:02")
+        w.states.save(base.state_file(AGENT, "block:01ab-02"), OF_RUST)?
         let read = said(w.states, w.secrets, AGENT, "block:01ab-02")
         assert read == .Some(Said {
             state: .Waiting, at: base.Moment { ms: 1_797_336_000_250 }, message: .Some("a/b \u{1}\u{1f}\n\"q\" \u{2028}"), tool: .Some("Bash"), transcript: .Some("/t")
@@ -28,11 +28,11 @@ test "odd fields cost no more than themselves, and a secret in a message is mask
             (state("Waiting", r#","message":5,"updated_at_epoch":"x","updated_at":"2026-12-15T12:00:00Z""#), Said { state: .Waiting, at: base.Moment { ms: 1_797_336_000_000 } })
             (state("failed", ",\"message\":\"Use $told or AKIAIOSFODNN7EXAMPLE\",\"updated_at_epoch\":1.5"), Said { state: .Failed, at: base.Moment { ms: 1_500 }, message: .Some("Use [REDACTED] or [REDACTED]") })
         ] {
-            w.states.save(state_file(AGENT, BLOCK), text)?
+            w.states.save(base.state_file(AGENT, BLOCK), text)?
             std.test.assert_eq(text, said(w.states, w.secrets, AGENT, BLOCK) == .Some(wanted.clone()), true)
         }
         // Without a time in it, that of the file.
-        w.states.save(state_file(AGENT, BLOCK), state("running"))?
+        w.states.save(base.state_file(AGENT, BLOCK), state("running"))?
         let .Some(plain) = said(w.states, w.secrets, AGENT, BLOCK) else { std.test.fail_msg("no state"); return }
         assert plain.at.ms > 1_700_000_000_000
     }
@@ -44,18 +44,18 @@ test "a file that could be somebody else's says nothing" {
         defer World.close(move w)
         let there = "${w.home.path()}/states"
         std.sys.write_text("${w.home.path()}/outside.json", state("completed"))?
-        std.sys.Fs.symlink("${w.home.path()}/outside.json", "$there/${state_file(AGENT, BLOCK)}")?
+        std.sys.Fs.symlink("${w.home.path()}/outside.json", "$there/${base.state_file(AGENT, BLOCK)}")?
         assert said(w.states, w.secrets, AGENT, BLOCK) == .None
-        w.states.remove(state_file(AGENT, BLOCK))?
+        w.states.remove(base.state_file(AGENT, BLOCK))?
         for text in [
             state("completed", "", "block:02"), state("completed", ",\"message\":\"${"x".repeat(262_144)}\""), state("asleep"), "[]", "{"
             "{\"block_id\":\"$BLOCK\",\"state\":\"completed\"}"
         ] {
-            w.states.save(state_file(AGENT, BLOCK), text)?
+            w.states.save(base.state_file(AGENT, BLOCK), text)?
             std.test.assert_eq(text[..1], said(w.states, w.secrets, AGENT, BLOCK) == .None, true)
         }
-        w.states.remove(state_file(AGENT, BLOCK))?
-        std.sys.Fs.create_dir("$there/${state_file(AGENT, BLOCK)}")?
+        w.states.remove(base.state_file(AGENT, BLOCK))?
+        std.sys.Fs.create_dir("$there/${base.state_file(AGENT, BLOCK)}")?
         assert said(w.states, w.secrets, AGENT, BLOCK) == .None
         assert said(w.states, w.secrets, "../../x", BLOCK) == .None && said(w.states, w.secrets, AGENT, "../x") == .None
     }
@@ -67,7 +67,7 @@ test "a link in place of the folder is neither read nor cleared" {
     provide { std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
-        w.states.save(state_file(AGENT, BLOCK), state("completed"))?
+        w.states.save(base.state_file(AGENT, BLOCK), state("completed"))?
         assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
         let home = std.sys.Fs.resolve(w.home.path())?
         std.sys.Fs.symlink("$home/states", "$home/linked")?
@@ -85,7 +85,7 @@ test "a link in place of the folder is neither read nor cleared" {
                 std.sys.Fs.rename("$home/later", "$home/moved")?
                 std.sys.Fs.symlink("$home/states", "$home/later")?
             }
-            let name = state_file(AGENT, BLOCK)
+            let name = base.state_file(AGENT, BLOCK)
             for why in [
                 why_of(try own.save("new.json", "x")), why_of(try own.append("a.log", "x", 99)), why_of(try own.load(name, MOST)), why_of(try own.clear_leftovers())
                 why_of(try own.remove_older(".json", std.time.Timestamp { ns: std.i64.MAX })), why_of(try own.remove(name))
@@ -100,19 +100,19 @@ test "a state file goes with its agent, or after a week, and so does a prompt" {
         let w = World.new([])?
         defer World.close(move w)
         let other = "cb_22222222222222222222222222222222"
-        for agent in [AGENT, other.clone()] { w.states.save(state_file(agent, BLOCK), "{}")? }
+        for agent in [AGENT, other.clone()] { w.states.save(base.state_file(agent, BLOCK), "{}")? }
         let _ = note_end(w.known, BLOCK, End { code: 0, at: base.Moment { ms: 5 } })
         forget(w.known, w.states, pane())?
         assert end_of(w.known, BLOCK).is_none() && pane_of(w.known, thread()).is_none()
-        assert w.states.load(state_file(AGENT, BLOCK), 9)?.is_none() && w.states.load(state_file(other, BLOCK), 9)?.is_some()
+        assert w.states.load(base.state_file(AGENT, BLOCK), 9)?.is_none() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
         for name in ["$other.md", "notes.txt"] { w.places.prompts.save(name, "x")? }
         let now = base.Moment.at(std.sys.Clock.wall())
         clear_old(w.places, now.plus(base.Span.days(6)))?
         assert w.places.prompts.load("$other.md", 9)?.is_some()
-        assert w.states.load(state_file(other, BLOCK), 9)?.is_some()
+        assert w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
         clear_old(w.places, now.plus(base.Span.days(8)))?
         assert w.places.prompts.load("$other.md", 9)?.is_none() && w.places.prompts.load("notes.txt", 9)?.is_some()
-        assert w.states.load(state_file(other, BLOCK), 9)?.is_none()
+        assert w.states.load(base.state_file(other, BLOCK), 9)?.is_none()
     }
 }
 

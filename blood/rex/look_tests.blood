@@ -20,7 +20,7 @@ test "an agent is doing what its hook said last, as long as its program runs" {
             (state("completed", "$at,\"message\":\"Opened a pull request\""), .Completed, "", "Opened a pull request")
             (state("failed", at), .Failed, "", "")
         ] {
-            if !file.is_empty() { w.states.save(state_file(AGENT, BLOCK), file)? }
+            if !file.is_empty() { w.states.save(base.state_file(AGENT, BLOCK), file)? }
             Shared.with_mutex(w.system) { mut s => s.ran = [session([BLOCK, "block:02"]), runs()] }
             provide { outside.FakeSystem(w.system) } {
                 let .Some(agent) = seen(w.sees()?) else { std.test.fail_msg("gone"); return }
@@ -44,7 +44,7 @@ test "a program that ended is never running, and keeps the time of its end after
             let w = World.new([session([BLOCK]), ok("{\"last_exit\":$exit}")])?
             defer World.close(move w)
             // It was ended before its hook could say so.
-            w.states.save(state_file(AGENT, BLOCK), state("running", r#","updated_at_epoch":1700000000"#))?
+            w.states.save(base.state_file(AGENT, BLOCK), state("running", r#","updated_at_epoch":1700000000"#))?
             provide { outside.FakeSystem(w.system), std.sys.Clock.Test } {
                 std.sys.Clock.TestControl.advance(std.time.Duration { ns: 7_000 * MS.to_i64() })
                 let end: Option<base.Moment> = .Some(base.Moment { ms: 7_000 })
@@ -98,7 +98,7 @@ test "when Rex can't say whether a program runs, neither does Clawban" {
         for (file, status) in [("", data.AgentStatus.Unknown), (state("running"), .Unknown), (state("waiting"), .Waiting)] {
             let w = World.new([session([BLOCK]), no("no")])?
             defer World.close(move w)
-            if !file.is_empty() { w.states.save(state_file(AGENT, BLOCK), file)? }
+            if !file.is_empty() { w.states.save(base.state_file(AGENT, BLOCK), file)? }
             provide { outside.FakeSystem(w.system) } { assert seen(w.sees()?).map({ move agent => agent.status }) == .Some(status) }
         }
     }

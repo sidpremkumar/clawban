@@ -16,7 +16,7 @@ fn World.written(w: World) -> Written needs { std.sys.Fs } fails { files.Failed,
 
 /// What the hook reported, and what the file holds.
 fn World.keeps(w: World, path: str, text: str) needs { std.sys.Fs, std.sys.Random } fails { files.Failed } {
-    w.states.save(state_file(AGENT, BLOCK), state("running", ",\"transcript_path\":\"$path\",\"updated_at_epoch\":5"))?
+    w.states.save(base.state_file(AGENT, BLOCK), state("running", ",\"transcript_path\":\"$path\",\"updated_at_epoch\":5"))?
     let bytes: [u8] = text
     Shared.with_mutex(w.system) { mut s => s.files.insert(path.clone(), bytes.to_vec()) }
 }
