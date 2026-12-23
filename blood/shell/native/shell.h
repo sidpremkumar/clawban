@@ -28,6 +28,9 @@ void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
 typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
 void shell_slots_place(uint64_t host, const SlotAt *at, size_t count);
 
+// Keeps the folder that the user picked over that window until the loop takes it (opening.m).
+void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n);
+
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);
 

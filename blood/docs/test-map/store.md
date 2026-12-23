@@ -56,12 +56,12 @@ All tests of `clawban-store` but those of its secrets, which are in [keys.md](ke
 | `clawban-store/src/settings/prefs_tests.rs` `no_preferences_are_the_defaults` | not covered: Blood doesn't take over the Swift app's data. The Rust app brings the preferences over |
 | `clawban-store/src/settings/prefs_tests.rs` `a_value_that_does_not_read_is_named_and_the_rest_comes_across` | not covered: Blood doesn't take over the Swift app's data. The Rust app brings the preferences over |
 | `clawban-store/src/settings/prefs_tests.rs` `preferences_are_imported_once` | not covered: Blood doesn't take over the Swift app's data. The Rust app brings the preferences over |
-| `clawban-store/src/settings/panel_width.rs` `clamps_to_min_and_max` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
-| `clawban-store/src/settings/panel_width.rs` `unmeasured_room_does_not_cap` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
-| `clawban-store/src/settings/panel_width.rs` `saved_width_shrinks_to_fit_smaller_window` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
-| `clawban-store/src/settings/panel_width.rs` `tiny_room_never_goes_below_min` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
-| `clawban-store/src/settings/panel_width.rs` `non_finite_falls_back_to_ideal` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
-| `clawban-store/src/settings/panel_width.rs` `dragging_leading_edge_left_widens` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
+| `clawban-store/src/settings/panel_width.rs` `clamps_to_min_and_max` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
+| `clawban-store/src/settings/panel_width.rs` `unmeasured_room_does_not_cap` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
+| `clawban-store/src/settings/panel_width.rs` `saved_width_shrinks_to_fit_smaller_window` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
+| `clawban-store/src/settings/panel_width.rs` `tiny_room_never_goes_below_min` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
+| `clawban-store/src/settings/panel_width.rs` `non_finite_falls_back_to_ideal` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
+| `clawban-store/src/settings/panel_width.rs` `dragging_leading_edge_left_widens` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room" |
 | `clawban-store/src/settings/panel_width.rs` `save_and_restore` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
 | `clawban-store/src/settings/panel_width.rs` `panel_kinds_use_distinct_keys` | later: step 8: how the windows were left is `ui-state.json`, whose record `mac` has |
 | `clawban-store/src/settings/local_repos.rs` `persistence_symlink_deduplication_and_non_git_refusal` | later: step 6: `engine`, which sees the folder, checks a repository before it is kept |

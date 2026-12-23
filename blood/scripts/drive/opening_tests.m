@@ -10,6 +10,9 @@ static NSString *g_did;
 static int g_failed;
 // box_tests.sh has opening.m call this in the place of NSBeep.
 void beeped(void) { g_did = @"a beep"; }
+// Of app.m, for the panel that picks a folder, which no test opens.
+NSWindow *shell_window(uint64_t host) { (void)host; return nil; }
+void shell_wake(void) {}
 static NSString *name_of(NSArray<NSURL *> *files) { return files.count == 1 ? files[0].lastPathComponent : @"not one file"; }
 
 // Puts `block` in the place of a method of NSWorkspace, and stops all if there is none: it would open something.

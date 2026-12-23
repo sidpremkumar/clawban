@@ -527,6 +527,17 @@ priv fn Board.focus(mut b: Board, at: Slot, mut cmds: ui.Cmds<In>) {
     cmds.focus(b.card_id(at))
 }
 
+/// Opens a card that something beside the board names, and brings it into view. False when the board shows no such card.
+pub fn Board.show_card(mut b: Board, id: str, mut cmds: ui.Cmds<In>) -> bool {
+    if !b.is_free() { return false }
+    let .Some(at) = find_card(b.cols, id) else { return false }
+    b.stop_editing(true)
+    b.collapse(at.col, false)
+    b.open(at)
+    b.focus(at, mut cmds)
+    true
+}
+
 priv fn Board.open(mut b: Board, at: Slot) {
     b.selected = b.cols[at.col].cards[at.ix].id.clone()
     b.outs.push(.Opened { card: b.selected.clone() })
