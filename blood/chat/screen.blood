@@ -118,16 +118,16 @@ pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: 
 /// The window closes and the screen stays: its boxes go and what is written in them is kept, also the pictures. `draw` opens them
 /// again. What Return still waited to send isn't sent.
 pub fn Screen.leave(mut s: Screen) -> Vec<Out> {
-    for ix in 0..s.talks.len() {
-        s.talks[ix].dressed = .None
-        s.talks[ix].draft.leave()
+    for c in mut s.talks {
+        c.dressed = .None
+        c.draft.leave()
     }
     s.take()
 }
 
 /// The screen goes, and with it the drafts and the files of the pictures pasted into them.
 pub fn Screen.close(mut s: Screen) -> Vec<Out> {
-    for ix in 0..s.talks.len() { for path in move std.mem.replace(mut s.talks[ix].attached, []) { s.talks[ix].draft.forget(path) } }
+    for c in mut s.talks { for path in move std.mem.replace(mut c.attached, []) { c.draft.forget(path) } }
     s.leave()
 }
 

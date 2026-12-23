@@ -833,6 +833,12 @@ test "a bubble is as wide as its words, whichever way they run" {
     a.frame(mut w)
     assert (a.bubble(0) - wide(line)).abs() < 3.0 && (a.bubble(1) - 21.0 * 7.0).abs() < 3.0
     assert a.s.talks[0].near[0].bits[0].laid.lines.len() == 1 && a.s.talks[0].near[2].bits[0].laid.lines.len() > 1
+    // Samaritan, and Arabic in its old one-sign forms: all of these letters begin with other bytes than Hebrew's.
+    for word in ["\u{0800}\u{0801}\u{0802}", "\u{fef3}\u{fee2}\u{fdf2}"] {
+        assert kit.text.runs_backwards(word)
+        let (b, _) = staged([talk([words("a", .You, word)])])
+        assert (b.bubble(0) - 21.0).abs() < 3.0
+    }
 }
 
 fn asks(id: str, choices: [str], state: State = .Waiting) -> Item {
