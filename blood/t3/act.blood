@@ -46,7 +46,8 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
         .Push { .. } => fail failed(.Refused, "Clawban can't push a waiting message to T3 Code yet. Nothing was changed."),
         .Answer { request, picked, text } => e.answer(request, picked, text)?,
         .Stop => if e.queue()?.active is .Some(run) { e.stop(run, "Stopped by the user", true)? },
-        .SetModel(model) => {
+        .SetModel { model, options } => {
+            if !options.is_empty() { fail failed(.Refused, "Clawban can't set a model's options in T3 Code yet. Nothing was changed.") }
             let rows = e.rows(PROVIDER)?
             let now: str = if rows.is_empty() { "" } else { rows[0].text(0) ?? "" }
             let choice = object([("instanceId", quoted(model.provider)), ("model", quoted(model.model))])
