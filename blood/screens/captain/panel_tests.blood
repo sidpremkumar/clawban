@@ -1,30 +1,33 @@
 /// The panel worked as someone does with a pointer, a keyboard or a screen reader, without a window.
 namespace screens.captain
 
-priv enum Msg { Panel { what: In }, Room }
+enum Msg { Panel { what: In }, Room }
 
-priv struct Shown { s: Panel, t: kit.Theme, others: u64 = 0 }
-priv struct Rig { a: Shown, w: ui.Scene<Msg>, p: data.BoardPage, revision: u64 = 1 }
+struct Shown { s: Panel, t: kit.Theme, others: u64 = 0 }
+struct Rig { a: Shown, w: ui.Scene<Msg>, p: data.BoardPage, revision: u64 = 1 }
 
-priv fn draw_shown(a: Shown, mut v: ui.View<Msg>) {
-    v.row("window", ui.Box { justify: .End, ..ui.Box.fill() }) { mut v =>
-        draw(mut v, "panel", a.s, a.t, { what => Msg.Panel { what } }) { mut v => v.button_box("other", "Another screen", .Fill, .Fill, v.style(ui.Style {}), .Room) }
+fn draw_shown(a: Shown, mut v: ui.View<Msg>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.row("side", ui.Box { justify: .End, ..ui.Box.fill() }) { mut v =>
+            draw(mut v, "panel", a.s, a.t, { what => Msg.Panel { what } }) { mut v => v.button_box("other", "Another screen", .Fill, .Fill, v.style(ui.Style {}), .Room) }
+        }
+        v.scope("over", { move what: In => Msg.Panel { what } }) { mut v => draw_over(mut v, a.s, a.t) }
     }
 }
 
-priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
-priv fn thread(name: str) -> base.TextId<base.of.Thread> { base.TextId { text: name.clone() } }
-priv fn seated(name: str) -> Option<json.Kept<data.Coordinator>> { .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: thread(name) })) }
-priv fn seat(seat: data.Seat, status: data.AgentStatus) -> data.SeatRow { data.SeatRow { seat, status: .Some(status) } }
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn thread(name: str) -> base.TextId<base.of.Thread> { base.TextId { text: name.clone() } }
+fn seated(name: str) -> Option<json.Kept<data.Coordinator>> { .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: thread(name) })) }
+fn seat(seat: data.Seat, status: data.AgentStatus) -> data.SeatRow { data.SeatRow { seat, status: .Some(status) } }
 
 /// A board in a T3 project without a captain.
-priv fn page() -> data.BoardPage {
+fn page() -> data.BoardPage {
     let project = data.T3Workspace { project_id: base.TextId { text: "p1" }, project_title: "harbour", workspace_root: "/src/harbour" }
     data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: id(1), name: "Harbour", sort_order: json.Order { value: 1.0 }, t3: .Some(json.keep(project)) } }
 }
 
 /// The same with a captain, and a card whose agent waits.
-priv fn crewed() -> data.BoardPage {
+fn crewed() -> data.BoardPage {
     let p = page()
     p.board.captain = seated("captain")
     p.seats = [seat(.Captain, .Idle)]
@@ -32,27 +35,31 @@ priv fn crewed() -> data.BoardPage {
     p
 }
 
-priv fn rig(move p: data.BoardPage) -> Rig {
-    let r = Rig { a: Shown { s: Panel { left: Left { open: true }, room: 1000.0, ..Panel.new(ui.key("window").child("panel")) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<Msg>(4096, 1000.0, 700.0), p: move p }
+fn rig(move p: data.BoardPage) -> Rig {
+    let r = Rig { a: Shown { s: Panel { left: Left { open: true }, room: 1000.0, ..Panel.new(ui.key("window").child("side").child("panel"), ui.key("window").child("over")) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<Msg>(4096, 1000.0, 700.0), p: move p }
     r.w.prefer(.Instant)
     r.settle()
     r
 }
 
-priv fn Rig.settle(mut r: Rig) {
+fn Rig.settle(mut r: Rig) {
     let shell = ui.FakeShell {}
     r.a.s.show(r.p, r.revision)
-    r.w.invalidate()
-    let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+    // A second time for what stands under a button, or measures its rows.
+    for _ in 0..2 {
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+        if !r.a.s.measured(r.w) { break }
+    }
 }
 
 /// The engine has another page.
-priv fn Rig.news(mut r: Rig) {
+fn Rig.news(mut r: Rig) {
     r.revision += 1
     r.settle()
 }
 
-priv fn hear(mut a: Shown, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+fn hear(mut a: Shown, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move m {
         .Room => a.others += 1
         .Panel { what } => {
@@ -64,54 +71,60 @@ priv fn hear(mut a: Shown, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
     cmds
 }
 
-priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+fn Rig.input(mut r: Rig, ev: ui.Input) {
     r.w.input_with(mut r.a, ev, draw_shown, hear)
     r.settle()
 }
 
-priv fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key }) }
+fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key }) }
 
-priv fn Rig.own(r: Rig, path: [str]) -> ui.Id {
+fn Rig.own(r: Rig, path: [str]) -> ui.Id {
     let at = r.a.s.own_id()
     for key in path { at = at.child(key) }
     at
 }
 
-priv fn Rig.rect(r: Rig, at: ui.Id) -> ui.Rect { r.w.rect_of(at) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
+fn Rig.rect(r: Rig, at: ui.Id) -> ui.Rect { r.w.rect_of(at) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
 
-priv fn Rig.click(mut r: Rig, at: ui.Id) {
+fn Rig.click(mut r: Rig, at: ui.Id) {
     let q = r.rect(at)
     assert q.w > 0.0
     let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
     for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
 }
 
-priv fn Rig.drag(mut r: Rig, from: f32, to: f32) { for ev in [ui.Input.Move { x: from, y: 300.0 }, ui.Input.Down { x: from, y: 300.0 }, ui.Input.Move { x: to, y: 300.0 }] { r.input(ev) } }
+fn Rig.drag(mut r: Rig, from: f32, to: f32) { for ev in [ui.Input.Move { x: from, y: 300.0 }, ui.Input.Down { x: from, y: 300.0 }, ui.Input.Move { x: to, y: 300.0 }] { r.input(ev) } }
 
-priv fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
+fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
 
 /// What it asked for, in short.
-priv fn Rig.outs(mut r: Rig) -> str {
+fn Rig.outs(mut r: Rig) -> str {
     std.text.join([match one {
-        .Do { n, command } => "do $n ${if command is .Crew(.Start { seat, .. }) { if seat is .Captain { "captain" } else { "minion" } } else { "?" }}"
-        .Keep => "keep", .Settings(_) => "settings", .PickThread(_) => "pick", .ShowCard(_) => "card", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
+        .Do { n, command } => "do $n ${match command {
+            .Crew(.Start { seat, how, .. }) => "${seat_name(seat)}${if how.replace { " instead" } else { "" }}"
+            .Crew(.Seat { seat, thread, .. }) => "${seat_name(seat)} is ${if thread is .Some(them) { them.text.clone() } else { "nobody" }}"
+            .Crew(.Replace { seat, without_handoff, .. }) => "another ${seat_name(seat)}${if without_handoff { " without notes" } else { "" }}"
+            .Crew(.SendAgain { .. }) => "again", .Crew(.SendInbox { .. }) => "inbox", _ => "?"
+        }}"
+        .Keep => "keep", .Settings(_) => "settings", .Threads { project, .. } => "threads of ${project.text}", .Menu { .. } => "menu", .OpenChat(them) => "open ${them.text}", .CopyLink(_) => "link", .ShowCard(_) => "card", .OpenApp(app) => app_name(app), .Say { text } => text.clone()
     } for one in std.mem.replace(mut r.a.s.outs, [])], "; ")
 }
 
-test "a board without a captain says what one is, and starts it with its minion" {
+test "a board without a captain says what one is, and starts it, and no minion without it" {
     let r = rig(page())
     assert r.says().contains("No captain for this board") && r.says().contains("Start two T3 Code threads in harbour: a captain you talk to") && !r.says().contains("Another screen")
     assert r.a.s.inside() == .Nobody && r.a.s.talk() is .None
     let start = r.own(["nobody", "actions", "buttons", "start", "press"])
     r.click(start)
     r.click(start)
-    assert r.outs() == "do 1 captain; do 2 minion" && r.says().contains("Starting")
+    assert r.outs() == "do 1 captain" && r.says().contains("Starting")
     r.click(r.own(["nobody", "actions", "buttons", "existing", "press"]))
     assert r.outs() == ""
     assert r.a.s.went(1, .Refused(data.Refused { why: "No." })) && !r.a.s.went(1, .Done) && r.outs() == "No."
     r.settle()
     r.click(r.own(["nobody", "actions", "buttons", "existing", "press"]))
-    assert r.outs() == "pick"
+    assert r.outs() == "threads of p1" && r.says().contains("Choose a Captain Thread")
+    r.key(.Escape)
     // One that an agent asked for is on the way.
     r.p.seats = [data.SeatRow { seat: .Captain, starting: true }]
     r.news()
@@ -125,7 +138,8 @@ test "nobody is started over a captain that is there, or between the end of a st
     let r = rig(page())
     let start = r.own(["nobody", "actions", "buttons", "start", "press"])
     r.click(start)
-    assert r.outs() == "do 1 captain; do 2 minion" && !r.a.s.went(1, .Done)
+    assert r.outs() == "do 1 captain" && !r.a.s.went(1, .Done) && r.outs() == "do 2 minion"
+    assert !r.a.s.went(1, .Done) && !r.a.s.went(2, .Done) && r.outs() == ""
     r.settle()
     r.click(start)
     // The next page may still be from before.
@@ -140,14 +154,20 @@ test "nobody is started over a captain that is there, or between the end of a st
     r.p = page()
     r.news()
     r.click(start)
-    assert r.outs() == "do 3 captain; do 4 minion" && !r.a.s.went(3, .Done)
+    assert r.outs() == "do 3 captain" && !r.a.s.went(3, .Done)
+    // No page showed the minion yet that followed the first.
+    assert r.outs() == ""
     // It is after another board, too, though no page showed the captain.
     for n in [2u64, 1] {
         r.p.board.id = id(n)
         r.news()
     }
     r.click(start)
-    assert r.outs() == "do 5 captain; do 6 minion"
+    assert r.outs() == "do 4 captain"
+    // Its minion follows it there as well.
+    r.p.board.id = id(2)
+    r.news()
+    assert !r.a.s.went(4, .Done) && r.outs() == "do 5 minion"
 }
 
 test "a board with no project leads to its settings, and one in Rex gets new panes only" {
@@ -163,7 +183,7 @@ test "a board with no project leads to its settings, and one in Rex gets new pan
     r.news()
     assert r.says().contains("Start two Rex panes in pier") && !r.says().contains("Use existing")
     r.click(r.own(["nobody", "actions", "buttons", "start", "press"]))
-    assert r.outs() == "do 1 captain"
+    assert r.outs() == "do 1 captain" && !r.a.s.went(1, .Done) && r.outs() == ""
 }
 
 test "why no captain started stands at the button, and one that may have started is looked for first" {
@@ -175,8 +195,8 @@ test "why no captain started stands at the button, and one that may have started
     r.settle()
     assert r.outs() == "T3 Code said no." && r.says().contains("no such project") && !r.says().contains("look in")
     r.click(start)
-    assert !r.says().contains("T3 Code said no.") && r.outs() == "do 3 captain; do 4 minion"
-    assert r.a.s.went(3, .Refused(data.Refused { why: "T3 Code didn't answer in time.", may_have_happened: true }))
+    assert !r.says().contains("T3 Code said no.") && r.outs() == "do 2 captain"
+    assert r.a.s.went(2, .Refused(data.Refused { why: "T3 Code didn't answer in time.", may_have_happened: true }))
     r.settle()
     assert r.outs() == "T3 Code didn't answer in time. The captain may have started all the same: look in T3 Code before you start another."
     r.click(r.own(["nobody", "actions", "buttons", "trouble", "look", "press"]))
@@ -186,7 +206,7 @@ test "why no captain started stands at the button, and one that may have started
     r.click(start)
     r.p.board.id = id(2)
     r.news()
-    assert !r.says().contains("in time") && !r.says().contains("Starting") && !r.a.s.went(5, .Gone(data.Gone { may_have_acted: true }))
+    assert !r.says().contains("in time") && !r.says().contains("Starting") && !r.a.s.went(3, .Gone(data.Gone { may_have_acted: true }))
 }
 
 test "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" {
