@@ -22,11 +22,10 @@ priv fn typed(address: Shared<std.sync.Mutex<str>>) -> str { Shared.with_mutex(a
 /// The name of the organisation that the token we keep belongs to, which shows that it works.
 pub fn organisation(address: str) -> str needs { outside.Web, outside.Secrets } fails { outside.Failed } { organisation_by(address, own(address)?.token)? }
 
-/// The same by a token that isn't kept yet, so that it can be tried first. It goes out over `https` only.
+/// The same by a token that isn't kept yet, so that it can be tried first. Over `http` anybody on the way can read it,
+/// which whoever asks for the token has to say.
 pub fn organisation_by(address: str, token: outside.Secret) -> str needs { outside.Web } fails { outside.Failed } {
-    let own = owned(address, token)?
-    if !own.address.starts_with("https://") { fail refused("Grafana's address has to begin with https://, or anybody on the way could read the token.") }
-    json.text_in(own.asks("org", .None)?, "name") ?? "Grafana"
+    json.text_in(owned(address, token)?.asks("org", .None)?, "name") ?? "Grafana"
 }
 
 /// Where the user's Grafana is, without a slash at the end, and the token for it.
@@ -58,7 +57,8 @@ fn address_of(typed: str) -> Option<str> {
     .Some("${url.scheme}://${url.host}$port${url.path[..end]}")
 }
 
-/// What Grafana answers at `api/<path>`; a `body` is a question too, and changes nothing.
+/// What Grafana answers at `api/<path>`; a `body` is a question too, and changes nothing. All that goes to Grafana goes through here, and
+/// the token to the address alone: `redirects` is 0, so one is a failure.
 priv fn Own.asks(own: Own, path: str, body: Option<str>) -> std.json.Value needs { outside.Web } fails { outside.Failed } {
     let request = outside.Request { url: "${own.address}/api/$path", user_typed: true, headers: [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer ${own.token.expose()}") }] }
     if body is .Some(json) {
