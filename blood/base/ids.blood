@@ -70,6 +70,16 @@ pub fn names_a_canvas(text: str) -> bool {
     n > 0 && n <= 40
 }
 
+pub const LONGEST_BRANCH: u64 = 120
+
+/// Whether Clawban passes the name of a branch on. Stricter than git, so that none can be read as an option, a path or a range.
+pub fn is_branch_name(name: str) -> bool {
+    if name.is_empty() || name.len() > LONGEST_BRANCH || name.contains("..") || name.ends_with(".") || "._/-".contains(name[..name.floor_char_boundary(1)]) { return false }
+    for b in std.bytes.of_str(name) { if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '_' || b == '/' || b == '-') { return false } }
+    for part in name.split("/") { if part.is_empty() || part.starts_with(".") || part.ends_with(".lock") { return false } }
+    true
+}
+
 /// What an id can be of. Nothing is ever made of these.
 namespace base.of
 

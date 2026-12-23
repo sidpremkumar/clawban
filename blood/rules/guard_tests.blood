@@ -34,7 +34,7 @@ priv fn about(card: u64) -> Vec<data.Command> {
         .Card(.LinkIssue { card: id, issue: "ENG-1", take_title: false, board: .None }), .Card(.SetParent { card: id, parent: .None })
         .Card(.SetAutoMove { card: id, on: false }), .Card(.SetHandsOff { card: id, on: false }), .Card(.DismissTurn { card: id, dismissed: true })
         .Card(.MarkRead { card: .Some(id) }), .Agent(.Start { card: id, how: nothing }), .Agent(.Settle { card: id, settled: true, remove_worktree: false })
-        .Agent(.Detach { card: id }), .Agent(.Import { board, thread: thread.clone(), card: .Some(id), column: .None, ticket: .None, hands_off: false })
+        .Agent(.Detach { card: id }), .Agent(.ResetLoop { card: id }), .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn, reset_loop: true }), .Agent(.Import { board, thread: thread.clone(), card: .Some(id), column: .None, ticket: .None, hands_off: false })
         .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), .Agent(.Unsend { thread: thread.clone(), message: "m-1" }), .Agent(.Push { thread: thread.clone(), message: "m-1", deliver: .Interrupt })
         .Agent(.Answer { thread: thread.clone(), request: "r-1", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() })
         .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" } })
@@ -185,16 +185,18 @@ test "an agent deletes no board with a card on it that the user handles" {
 
 test "an agent deletes only a board of the user's own where no agent is at work" {
     let busy: str = "An agent is still at work on a card of that board. Stop it before you delete the board. [Theirs]"
-    let states: Vec<(data.AgentStatus, u32, str)> = [
-        (.Idle, 0, ""), (.Completed, 0, ""), (.Failed, 0, ""), (.Completed, 1, busy.clone()), (.Preparing, 0, busy.clone()), (.Queued, 0, busy.clone())
-        (.Starting, 0, busy.clone()), (.Running, 0, busy.clone()), (.Waiting, 0, busy)
+    // How it is doing, how many questions it has, and whether something it started still runs after its own run is over.
+    let states: Vec<(data.AgentStatus, u32, bool, str)> = [
+        (.Idle, 0, false, ""), (.Completed, 0, false, ""), (.Failed, 0, false, ""), (.Completed, 1, false, busy.clone()), (.Completed, 0, true, busy.clone())
+        (.Preparing, 0, false, busy.clone()), (.Queued, 0, false, busy.clone()), (.Starting, 0, false, busy.clone()), (.Running, 0, false, busy.clone()), (.Waiting, 0, false, busy)
     ]
-    for (status, asks, said) in states {
+    for (status, asks, still_runs, said) in states {
         let w: data.Workspace = shared_garden()
         w.cards[0].value.hands_off = .None
         if w.cards[1].value.agent.clone() is .Some(agent) {
             agent.value.status = status
             agent.value.pending_request_count = asks
+            agent.value.background_work = if still_runs { .Some("Watching checks") } else { .None }
             w.cards[1].value.agent = .Some(agent)
         }
         let other: data.Workspace = w.clone()
@@ -211,4 +213,23 @@ test "an agent deletes only a board of the user's own where no agent is at work"
     let at: data.Now = now()
     at.seen.starting = [c(5)]
     try { check_agent(w, .Board(.Delete { board: n<base.of.Board>(HOUSE) }), .Agent, at.seen)?; assert false } catch { data.Refused { quoted, .. } => { assert quoted == "Soon" } }
+}
+
+test "an agent that keeps failing is left alone until somebody resets its loop, and the button is the user's" {
+    let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "mcp:t-2" }
+    for by in agents() { for (paused, reset) in [(false, false), (false, true), (true, false), (true, true)] {
+        let w: data.Workspace = shared_garden()
+        if w.cards[1].value.agent.clone() is .Some(agent) {
+            agent.value.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: if paused { .Some(NOW) } else { .None }, summary: .Some("CI failed") }))
+            w.cards[1].value.agent = .Some(agent)
+        }
+        let said: str = run(mut w, .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn, reset_loop: reset }), by)
+        if by is .CardAgent { .. } && reset { assert said == "A card's agent can't reset a loop." }
+        else if paused && !reset && by != .Agent {
+            assert said.starts_with("Automated steering is paused for this card (Loop paused · 3x CI).") && said.contains("pass `reset_loop: true`") && said.ends_with(": CI failed]")
+        } else { assert said == "" }
+        // It counts on until the message got through, or the user pressed the button.
+        if w.cards[1].value.agent.clone() is .Some(agent) { assert agent.value.loop_guard.is_some() }
+        assert run(mut w, .Agent(.ResetLoop { card: c(2) }), by) == ONLY_THE_USER
+    } }
 }

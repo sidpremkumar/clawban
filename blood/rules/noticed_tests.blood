@@ -1,0 +1,569 @@
+/// What a look at an agent or a pull request changes: the agent, its card's column and title, and the loop guard.
+namespace rules
+
+const URL: str = "https://github.com/acme/garden/pull"
+
+priv fn at_minute(minutes: i64) -> base.Moment { NOW.plus(base.Span.minutes(minutes)) }
+
+/// Garden with T3, and its first card in column `at` with this agent.
+priv fn followed(agent: data.Agent, at: u64) -> data.Workspace {
+    let w: data.Workspace = worked(agent, at)
+    w.boards[0].value.t3 = .Some(json.keep(a_place("p-1")))
+    w.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/repo", repo_title: "repo" }))
+    w
+}
+
+priv fn in_t3(status: data.AgentStatus, pulls: Vec<data.PrState>) -> data.Agent {
+    let agent: data.Agent = an_agent("t-1", status)
+    for i in 0..pulls.len() { agent.pull_requests.push(a_pull(i + 7, .Some(pulls[i]))) }
+    agent
+}
+
+priv fn pane_agent(status: data.AgentStatus) -> data.Agent {
+    let agent: data.Agent = an_agent("t-1", status)
+    agent.runtime = .Some(.Rex)
+    agent.branch = .Some("clawban/rex-card")
+    agent.rex = .Some(json.keep(data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "block:1" }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }))
+    agent
+}
+
+/// Says what was seen, some minutes after `NOW`, and gives what came of it.
+priv fn says_at(mut w: data.Workspace, minutes: i64, what: data.Noticed) -> data.Outcome fails { data.Refused } {
+    let then: data.Now = now()
+    then.seen.at = at_minute(minutes)
+    noticed(mut w, what, then)?
+}
+priv fn sees(mut w: data.Workspace, agent: data.Agent) -> data.Outcome fails { data.Refused } { says_at(mut w, 1, .Agent { card: c(1), agent: .Some(agent.clone()) })? }
+priv fn agent_in(w: data.Workspace) -> data.Agent { if w.cards[0].value.agent is .Some(agent) { agent.value.clone() } else { an_agent("NONE", .Unknown) } }
+priv fn column_in(w: data.Workspace) -> u64 { for at in 0..4 { if w.cards[0].value.column_id == col(GARDEN, at) { return at } }; 9 }
+priv fn why_in(w: data.Workspace) -> str { if w.cards[0].value.last_move is .Some(last) { last.value.by.clone() } else { "" } }
+
+priv fn checked(checks: data.PrChecks, head: str) -> data.Pull {
+    data.Pull { checks, head: .Some(head.clone()), number: 7, review: .None, state: .Open, title: "Fix the loop", url: "$URL/7" }
+}
+priv fn fails_with(mut w: data.Workspace, heads: Vec<str>) fails { data.Refused } {
+    for head in heads { let _ = says_at(mut w, 1, .Pulls([checked(.Failing, head)]))? }
+}
+priv fn bounces(w: data.Workspace) -> u32 { if agent_in(w).loop_guard is .Some(guard) { guard.value.bounce_count } else { 0 } }
+priv fn asks_open(w: data.Workspace) -> u64 { [item.value.id.clone() for item in w.boards[0].value.inbox if item.value.resolved_at.is_none()].len() }
+
+test "a card goes forward with its agent, and back only when there is more work" {
+    let (none, open, merged): (Vec<data.PrState>, Vec<data.PrState>, Vec<data.PrState>) = ([], [.Open], [.Merged, .Closed])
+    let half: Vec<data.PrState> = [.Merged, .Open]
+    let idle: data.Agent = in_t3(.Completed, none)
+    let runs: data.Agent = in_t3(.Running, none)
+    let started: str = "auto-move: its agent started running"
+    let opened: str = "auto-move: its agent opened a PR"
+    let over: str = "auto-move: all its PRs merged or closed"
+    // Its column, the agent as it was and as it is, its column then, and why.
+    let cases: Vec<(u64, data.Agent, data.Agent, u64, str)> = [
+        (0, idle.clone(), runs.clone(), 1, started), (2, idle.clone(), runs.clone(), 2, ""), (0, runs.clone(), in_t3(.Completed, open), 2, opened.clone())
+        (3, runs.clone(), in_t3(.Completed, open), 3, ""), (0, runs.clone(), in_t3(.Completed, merged), 3, over.clone())
+        (0, runs.clone(), in_t3(.Completed, half), 2, opened.clone()), (2, in_t3(.Completed, half), in_t3(.Completed, merged), 3, over.clone())
+        (3, in_t3(.Completed, merged), in_t3(.Completed, half), 2, "auto-move: its agent opened another PR after its work merged")
+        // A pull request of a run that goes on waits for its end.
+        (1, runs.clone(), in_t3(.Running, open), 1, ""), (1, in_t3(.Running, open), in_t3(.Completed, open), 2, opened.clone())
+        // One that waits without a question still works.
+        (1, in_t3(.Running, merged), in_t3(.Waiting, merged), 1, ""), (1, in_t3(.Waiting, merged), in_t3(.Completed, merged), 3, over.clone())
+        // The user talked to it again, with its pull requests as they were.
+        (1, in_t3(.Running, merged), in_t3(.Completed, merged), 3, over.clone()), (1, runs.clone(), in_t3(.Completed, none), 1, "")
+    ]
+    for (at, old, new, then, why) in cases {
+        let w: data.Workspace = followed(old, at)
+        let _ = sees(mut w, new)?
+        assert column_in(w) == then && why_in(w) == why && (w.cards[0].value.auto_move ?? true)
+        // The card's own switch and the board's hold it.
+        for held in 0..2 {
+            let still: data.Workspace = followed(old, at)
+            if held == 0 { still.cards[0].value.auto_move = .Some(false) } else {
+                let place: data.T3Workspace = a_place("p-1")
+                place.auto_move_cards = false
+                still.boards[0].value.t3 = .Some(json.keep(place))
+            }
+            let _ = sees(mut still, new)?
+            assert column_in(still) == at && agent_in(still).status == new.status && agent_in(still).pull_requests == new.pull_requests
+        }
+    }
+}
+
+test "a moved card comes first in its column, and a board without that column leaves it" {
+    let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 2)
+    let _ = with_card(mut w, 2, GARDEN, 3, "Old")
+    let _ = sees(mut w, in_t3(.Completed, [.Merged]))?
+    assert titles(w, GARDEN, 3) == "Water,Old"
+    let small: data.Workspace = followed(in_t3(.Running, []), 1)
+    small.boards[0].value.columns = [column.clone() for column in small.boards[0].value.columns if column.value.role != .Review]
+    let _ = sees(mut small, in_t3(.Completed, [.Open]))?
+    assert column_in(small) == 1 && why_in(small) == ""
+}
+
+test "an agent that ends without a pull request goes to In Review only where that is wanted" {
+    // How it ended, what it asks, and its column then.
+    let cases: Vec<(data.AgentStatus, u32, u64)> = [(.Completed, 0, 2), (.Idle, 0, 2), (.Failed, 0, 1), (.Completed, 1, 1), (.Waiting, 0, 1)]
+    for (status, asks, then) in cases {
+        for card_says in [true, false] {
+            let w: data.Workspace = followed(in_t3(.Running, []), 1)
+            let place: data.T3Workspace = a_place("p-1")
+            place.move_to_review_on_finish = .Some(true)
+            if card_says { w.cards[0].value.t3 = .Some(json.keep(place)) } else { w.boards[0].value.t3 = .Some(json.keep(place)) }
+            let ended: data.Agent = in_t3(status, [])
+            ended.pending_request_count = asks
+            let _ = sees(mut w, ended)?
+            assert column_in(w) == then
+        }
+    }
+}
+
+test "work in the background holds a card until it ends" {
+    let ends: Vec<(data.PrState, u64)> = [(.Open, 2), (.Merged, 3)]
+    for (state, then) in ends {
+        let w: data.Workspace = followed(in_t3(.Running, [.Open]), 1)
+        let watching: data.Agent = in_t3(.Completed, [state])
+        watching.background_work = .Some("Watching PR #7")
+        for _ in 0..2 {
+            let _ = sees(mut w, watching)?
+            assert column_in(w) == 1 && agent_in(w).background_work == .Some("Watching PR #7")
+        }
+        let _ = sees(mut w, in_t3(.Completed, [state]))?
+        assert column_in(w) == then && agent_in(w).background_work.is_none()
+    }
+    let there: data.Workspace = followed(in_t3(.Completed, [.Open]), 2)
+    let watching: data.Agent = in_t3(.Completed, [.Open])
+    watching.background_work = .Some("Watching PR #7")
+    let _ = sees(mut there, watching)?
+    assert column_in(there) == 2
+}
+
+test "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" {
+    // Its column, whether it was settled, what T3 says, its column then.
+    let cases: Vec<(u64, bool, Option<bool>, u64)> = [
+        (3, true, .Some(false), 1), (2, true, .Some(false), 1), (1, true, .Some(false), 1), (3, true, .Some(true), 3), (3, true, .None, 3)
+        (3, false, .Some(false), 3), (3, false, .None, 3), (1, false, .Some(true), 1)
+    ]
+    for (at, was, now_is, then) in cases {
+        for own_switch in [true, false] {
+            let old: data.Agent = in_t3(.Completed, [])
+            old.settled = flag(was)
+            let w: data.Workspace = followed(old, at)
+            w.cards[0].value.auto_move = unless_off(own_switch)
+            let seen: data.Agent = in_t3(.Completed, [])
+            seen.settled = now_is
+            let _ = sees(mut w, seen)?
+            assert column_in(w) == then && (agent_in(w).settled ?? false) == (now_is ?? was)
+            if at == then { assert why_in(w) == "" && w.cards[0].value.auto_move_off_by_move.is_none(); continue }
+            assert why_in(w) == "auto-move: its thread was unsettled in T3"
+            assert w.cards[0].value.auto_move == .Some(false) && w.cards[0].value.auto_move_off_by_move == .Some(true)
+        }
+    }
+    let settled: data.Agent = in_t3(.Completed, [])
+    settled.settled = .Some(true)
+    // Where the board's agents move no cards, this moves none either.
+    let still: data.Workspace = followed(settled, 3)
+    let place: data.T3Workspace = a_place("p-1")
+    place.auto_move_cards = false
+    still.boards[0].value.t3 = .Some(json.keep(place))
+    let _ = sees(mut still, data.Agent { settled: .Some(false), ..settled.clone() })?
+    assert column_in(still) == 3 && agent_in(still).settled.is_none()
+    // Linear hears of it.
+    let linear: data.Workspace = world()
+    let _ = with_synced(mut linear, 1, ENG, 3, "Login")
+    linear.cards[0].value.agent = .Some(json.keep(settled.clone()))
+    linear.boards[2].value.t3 = .Some(json.keep(a_place("p-1")))
+    settled.settled = .Some(false)
+    let _ = sees(mut linear, settled)?
+    assert linear.cards[0].value.dirty && linear.cards[0].value.column_id == col(ENG, 1)
+}
+
+test "a hands-off card stays put, nothing is counted on it, and the log says what did not happen" {
+    let w: data.Workspace = followed(in_t3(.Idle, []), 0)
+    w.cards[0].value.hands_off = .Some(true)
+    let line: str = "Garden: “Water” suppressed auto-move (agent transition) — hands-off"
+    for seen in [in_t3(.Running, []), in_t3(.Completed, [.Open]), in_t3(.Completed, [.Merged])] {
+        let came: data.Outcome = sees(mut w, seen)?
+        assert came.log == [line.clone()] && came.next.is_empty() && agent_in(w).status == seen.status
+    }
+    let settled: data.Agent = in_t3(.Completed, [.Merged])
+    settled.settled = .Some(true)
+    assert sees(mut w, settled)?.log.is_empty()
+    settled.settled = .Some(false)
+    assert sees(mut w, settled)?.log == [line.clone()]
+    for n in 1..5 {
+        let minute: i64 = n.to_i64()
+        let failed: data.Agent = in_t3(.Failed, [.Open])
+        failed.failure = .Some("Build failed")
+        failed.failed_at = .Some(at_minute(minute))
+        let _ = says_at(mut w, minute, .Agent { card: c(1), agent: .Some(failed) })?
+    }
+    fails_with(mut w, ["111aaaa", "222bbbb", "333cccc", "444dddd"])?
+    assert agent_in(w).status == .Failed && agent_in(w).loop_guard.is_none() && w.boards[0].value.inbox.is_empty()
+    assert column_in(w) == 0 && w.cards[0].value.last_move.is_none()
+
+    w.cards[0].value.hands_off = .None
+    fails_with(mut w, ["555eeee", "666ffff", "7770000"])?
+    assert is_paused(agent_in(w)) && asks_open(w) == 1
+    // The user took it over: what was counted goes when its pull request recovers.
+    for state in [data.PrState.Open, data.PrState.Merged] {
+        let taken: data.Workspace = w.clone()
+        taken.cards[0].value.hands_off = .Some(true)
+        let well: data.Pull = checked(.Passing, "999aaaa")
+        well.state = state
+        let came: data.Outcome = says_at(mut taken, 9, .Pulls([well]))?
+        assert agent_in(taken).loop_guard.is_none() && asks_open(taken) == 0 && column_in(taken) == 0 && came.next.is_empty()
+    }
+}
+
+test "a thread that is gone takes its agent away and nothing else, and a closed pane leaves its agent" {
+    let gone: data.Agent = in_t3(.Missing, [])
+    for seen in [Option<data.Agent>.None, .Some(gone)] {
+        let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 2)
+        let _ = says_at(mut w, 1, .Agent { card: c(1), agent: seen.clone() })?
+        assert w.cards[0].value.agent.is_none() && column_in(w) == 2 && w.cards[0].value.last_move.is_none()
+        // Said once more, it changes nothing.
+        let before: data.Workspace = w.clone()
+        let _ = says_at(mut w, 1, .Agent { card: c(1), agent: seen.clone() })?
+        assert w == before
+    }
+    for status in [data.AgentStatus.Running, .Waiting, .Completed, .Failed] {
+        let old: data.Agent = pane_agent(status)
+        old.pull_requests = [a_pull(7, .Some(.Open))]
+        old.worktree_path = .Some("/nowhere/rex-card")
+        old.waiting_request = if status == .Waiting { .Some("Which?") } else { .None }
+        let w: data.Workspace = followed(old, 1)
+        let _ = says_at(mut w, 1, .Agent { card: c(1), agent: .None })?
+        let left: data.Agent = agent_in(w)
+        let ended: bool = status is .Completed | .Failed
+        assert left == data.Agent { status: if ended { status } else { .Missing }, waiting_request: .None, loop_guard: left.loop_guard.clone(), ..old.clone() }
+    }
+    // Another agent has the card by now.
+    let w: data.Workspace = followed(in_t3(.Running, []), 1)
+    let before: data.Workspace = w.clone()
+    let _ = says_at(mut w, 1, .Agent { card: c(1), agent: .Some(an_agent("t-0", .Failed)) })?
+    assert w == before
+}
+
+test "how a pane ended stays until its next turn, and a settled one is left alone" {
+    // As it was, as Rex says, how long after the last end Rex wrote that, and what it is then.
+    let cases: Vec<(data.AgentStatus, data.AgentStatus, i64, data.AgentStatus)> = [
+        (.Completed, .Running, -1, .Completed), (.Completed, .Running, 5, .Running), (.Completed, .Waiting, 5, .Waiting), (.Completed, .Idle, 5, .Completed)
+        (.Completed, .Failed, -1, .Failed), (.Failed, .Running, 5, .Failed), (.Failed, .Completed, 5, .Failed)
+        // The user wrote just now, and Rex speaks of the turn before.
+        (.Running, .Completed, -1, .Running), (.Running, .Completed, 5, .Completed), (.Waiting, .Completed, -1, .Completed)
+    ]
+    for (was, says, later, then) in cases {
+        let old: data.Agent = pane_agent(was)
+        old.last_finished_at = .Some(NOW)
+        old.updated_at = .Some(NOW)
+        if was == .Failed { old.failure = .Some("Rex agent exited with status 137."); old.failed_at = .Some(NOW) }
+        let seen: data.Agent = pane_agent(says)
+        seen.updated_at = .Some(at_minute(later))
+        let .Some(new) = after_look(old, .Some(seen.clone()), at_minute(9)) else { assert false; return }
+        assert new.status == then && new.failure.is_some() == (then == .Failed)
+        if was == .Failed { assert new.failure == old.failure }
+        if was != .Completed && then == .Completed { assert new.last_finished_at == .Some(at_minute(9)) }
+        old.settled = .Some(true)
+        assert after_look(old, .Some(seen.clone()), at_minute(9)) == .Some(old.clone())
+    }
+    // In another pane it is another run.
+    let moved: data.Agent = pane_agent(.Running)
+    let pane: json.Kept<data.RexPane> = moved.rex.clone() ?? { assert false; return }
+    pane.value.block_id = base.TextId<base.of.RexBlock> { text: "block:2" }
+    moved.rex = .Some(pane)
+    let .Some(new) = after_look(pane_agent(.Failed), .Some(moved.clone()), NOW) else { assert false; return }
+    assert new.status == .Running && new.rex == moved.rex
+}
+
+test "no look leaves things that contradict each other" {
+    let all: Vec<data.AgentStatus> = [.Running, .Waiting, .Completed, .Failed, .Missing, .Idle, .Unknown]
+    let steps: u64 = 0
+    for start in [pane_agent(.Running), an_agent("t-1", .Running)] {
+        let agents: Vec<data.Agent> = [start.clone()]
+        for _ in 0..3 {
+            let next: Vec<data.Agent> = []
+            for agent in agents {
+                for status in all {
+                    let seen: data.Agent = an_agent("t-1", status)
+                    seen.updated_at = .Some(at_minute(5))
+                    seen.background_work = .Some("Watching PR #7")
+                    seen.waiting_kind = .Some(.Question)
+                    if status == .Running { seen.failure = .Some("An old one") }
+                    let .Some(new) = after_look(agent, .Some(seen), at_minute(6)) else { continue }
+                    steps += 1
+                    assert new.failure.is_some() == (new.status == .Failed) && new.failed_at.is_some() == (new.status == .Failed)
+                    assert new.waiting_kind.is_none() && !(new.background_work.is_some() && new.status.is_active())
+                    if !next.contains(new) { next.push(new) }
+                }
+            }
+            agents = next
+        }
+    }
+    assert steps > 50
+}
+
+test "a look keeps what the app doesn't know, and a moved update time alone is no news" {
+    let old: data.Agent = in_t3(.Completed, [.Open])
+    old.branch = .Some("clawban/water")
+    old.link = .Some("https://example.com/t-1")
+    old.updated_at = .Some(NOW)
+    old.turn_dismissed = .Some(true)
+    let seen: data.Agent = in_t3(.Completed, [.Open])
+    // The update time by seconds, and whether that is saved.
+    let moves: Vec<(i64, bool)> = [(59_999, false), (-59_999, false), (60_000, true)]
+    for (ms, is_news) in moves {
+        seen.updated_at = .Some(NOW.plus(base.Span { ms }))
+        assert after_look(old, .Some(seen.clone()), NOW) == .Some(if is_news { data.Agent { updated_at: seen.updated_at, ..old.clone() } } else { old.clone() })
+    }
+    let runs: data.Agent = in_t3(.Running, [.Open])
+    let .Some(new) = after_look(old, .Some(runs), NOW) else { assert false; return }
+    assert new.turn_dismissed.is_none() && new.branch == old.branch && new.link == old.link
+}
+
+test "a card follows its thread's name until the user names it" {
+    // The card, the thread's last title, its title now, and the card then.
+    let cases: Vec<(str, Option<str>, str, str)> = [
+        ("Water", .Some("Water"), "[🦞 Garden] Water", "Water"), ("Water", .Some("[🦞 Garden] Water"), "[🦞 Garden] Water the roses", "Water the roses")
+        ("Water", .None, "# Water roses", "Water roses"), ("Mine", .Some("Water"), "Water roses", "Mine"), ("Water", .Some("Water"), "[🦞 Garden]", "Water")
+    ]
+    for (title, last, thread, then) in cases {
+        for follows in [true, false] {
+            let old: data.Agent = in_t3(.Completed, [])
+            old.thread_title = last.clone()
+            old.title_prefixed = .Some(false)
+            let w: data.Workspace = followed(old, 1)
+            w.cards[0].value.title = title.clone()
+            w.cards[0].value.title_follows_thread = flag(follows)
+            let seen: data.Agent = in_t3(.Completed, [])
+            seen.thread_title = .Some(thread.clone())
+            let _ = sees(mut w, seen)?
+            assert w.cards[0].value.title == if follows { then } else { title }
+            assert agent_in(w).thread_title == .Some(thread.clone()) && agent_in(w).title_prefixed == .Some(thread.starts_with(CARD_MARK))
+            assert agent_in(w).title_baseline == .Some(without_mark(thread))
+        }
+    }
+}
+
+test "a pull request that merged on GitHub moves a card of Rex, and T3 speaks for its own" {
+    let merged: data.Pull = checked(.Passing, "aaa1111")
+    merged.state = .Merged
+    for in_rex in [true, false] {
+        let agent: data.Agent = if in_rex { pane_agent(.Completed) } else { in_t3(.Completed, []) }
+        agent.pull_requests = [a_pull(7, .Some(.Open))]
+        let w: data.Workspace = followed(agent, 2)
+        // A card whose board is gone holds nobody up.
+        let lost: u64 = with_card(mut w, 2, GARDEN, 0, "Lost")
+        w.cards[lost].value.board_id = n<base.of.Board>(99)
+        w.cards[lost].value.agent = .Some(json.keep(agent.clone()))
+        let _ = says_at(mut w, 1, .Pulls([checked(.Passing, "aaa1111")]))?
+        assert column_in(w) == 2
+        let _ = says_at(mut w, 1, .Pulls([merged.clone()]))?
+        assert column_in(w) == if in_rex { 3 } else { 2 }
+        assert agent_in(w).pull_requests == [a_pull(7, .Some(if in_rex { .Merged } else { .Open }))]
+    }
+}
+
+test "three failures pause a card and tell the user once" {
+    let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 1)
+    w.boards[0].value.captain = a_seat("captain")
+    w.boards[0].value.minion = a_seat("minion")
+    fails_with(mut w, ["111aaaa", "111aaaa", "111aaaa"])?
+    assert bounces(w) == 1 && !is_paused(agent_in(w)) && asks_open(w) == 0
+    fails_with(mut w, ["222bbbb"])?
+    assert bounces(w) == 2 && !is_paused(agent_in(w))
+    fails_with(mut w, ["333cccc"])?
+    let .Some(guard) = agent_in(w).loop_guard.clone() else { assert false; return }
+    let item: data.InboxItem = w.boards[0].value.inbox[0].value.clone()
+    assert guard.value.kind == .CiLoop && guard.value.paused_at == .Some(at_minute(1)) && guard.value.inbox_item_id == .Some(item.id.clone())
+    assert item.kind == .Action && item.card_id == .Some(c(1)) && item.summary == "Loop paused: Water — Loop paused · 3x CI" && asks_user(w.boards[0].value, item)
+    assert item.detail.contains("after **3** distinct failed attempts (`ci_loop`)") && item.detail.contains("Latest failure: PR #7 checks failing (333cccc)")
+    fails_with(mut w, ["444dddd"])?
+    assert bounces(w) == 4 && asks_open(w) == 1 && w.boards[0].value.inbox.len() == 1
+    // The user closed it, and it failed again: they hear of that anew.
+    settle(mut w.boards[0].value, 0, "Dismissed", at_minute(2))
+    let _ = says_at(mut w, 3, .Pulls([checked(.Failing, "555eeee")]))?
+    assert asks_open(w) == 1 && w.boards[0].value.inbox.len() == 2 && w.boards[0].value.inbox[1].value.id != item.id
+    // Their button lets the agent go on and closes that. A card without an agent has nothing to reset.
+    for _ in 0..2 { assert run(mut w, .Agent(.ResetLoop { card: c(1) }), .User) == "" && agent_in(w).loop_guard.is_none() && asks_open(w) == 0 }
+    w.cards[0].value.agent = .None
+    assert run(mut w, .Agent(.ResetLoop { card: c(1) }), .User) == "" && run(mut w, .Agent(.ResetLoop { card: c(99) }), .User) == "That card no longer exists."
+}
+
+test "passing checks free a card, unless another pull request of it fails" {
+    for kind in 0..3 {
+        let w: data.Workspace = followed(in_t3(.Completed, [.Open, .Open]), 1)
+        fails_with(mut w, ["111aaaa", "222bbbb", "333cccc"])?
+        let well: data.Pull = checked(.Passing, "444dddd")
+        if kind == 0 { well.draft = true }
+        if kind == 1 { well.review = .Approved }
+        let other: data.Pull = checked(.Failing, "888")
+        other.number = 8
+        other.url = "$URL/8"
+        // GitHub said so before.
+        let then: data.Now = now()
+        then.seen.pulls = [other.clone()]
+        let held: data.Workspace = w.clone()
+        let _ = noticed(mut held, .Pulls([well.clone()]), then)?
+        assert is_paused(agent_in(held)) && asks_open(held) == 1
+        let _ = says_at(mut w, 5, .Pulls([well]))?
+        assert agent_in(w).loop_guard.is_none() && asks_open(w) == 0
+        let item: data.InboxItem = w.boards[0].value.inbox[0].value.clone()
+        // Nobody answered it, so it doesn't say that the user did.
+        assert item.resolution == .Some("PR #7 checks passing") && item.resolved_by.is_none()
+    }
+}
+
+test "a failed run without a time counts once, and later ones go on from there" {
+    let w: data.Workspace = followed(in_t3(.Failed, []), 1)
+    let failed: data.Agent = in_t3(.Failed, [])
+    failed.failure = .Some("Exit code 1")
+    for minute in 0..5 { let _ = says_at(mut w, minute.to_i64(), .Agent { card: c(1), agent: .Some(failed.clone()) })? }
+    assert bounces(w) == 1 && agent_in(w).failed_at == .Some(NOW)
+    let later: Vec<(i64, u32)> = [(5, 2), (10, 3)]
+    for (minute, bounced) in later {
+        failed.failed_at = .Some(at_minute(minute))
+        for _ in 0..2 { let _ = says_at(mut w, minute, .Agent { card: c(1), agent: .Some(failed.clone()) })? }
+        assert bounces(w) == bounced
+    }
+    assert is_paused(agent_in(w)) && w.boards[0].value.inbox[0].value.summary == "Loop paused: Water — Loop paused · 3x steer"
+}
+
+test "what a failure is about is read from its words, and another time or commit is the same failure" {
+    let cases: Vec<(str, data.LoopKind, data.LoopKind)> = [
+        ("Please run `gh auth login` to refresh", .SteerLoop, .AuthExpired), ("HTTP 401 from GitHub API", .CiLoop, .AuthExpired)
+        ("OAuth token expired for workspace", .SteerLoop, .AuthExpired), ("zsh: xcodegen: command not found", .SteerLoop, .MissingExe)
+        ("env: node: No such file or directory", .SteerLoop, .MissingExe), ("Error: unknown flag: --foo", .SteerLoop, .BadArgs)
+        ("git: invalid option -- 'Z'", .SteerLoop, .BadArgs), ("ios-tests failed on line 14012", .CiLoop, .CiLoop), ("Unit test assertion failed", .SteerLoop, .SteerLoop), ("", .CiLoop, .CiLoop)
+    ]
+    for (text, usual, kind) in cases { assert loop_kind(text, usual) == kind }
+    let marks: Vec<(str, str)> = [
+        ("2026-12-20T18:10:01Z Failed commit a1b2c3d4 in 4m12s for 12345678-1234-1234-1234-1234567890ab", "<ts> failed commit <sha> in <dur> for <uuid>")
+        ("2026-12-20 19:45:59.25+01:00   Failed   commit f9e8d7c6 in 12.4s for abcdefab-cdef-abcd-efab-cdefabcdefab", "<ts> failed commit <sha> in <dur> for <uuid>")
+        ("Größe 350ms, 3h und 5 mm", "größe <dur>, <dur> und 5 mm"), ("exit 1", "exit 1"), ("  ", "ci_loop")
+    ]
+    for (text, mark) in marks { assert signature(text, .CiLoop) == mark }
+    // What the Mac lacks stays the cause, whatever fails after it.
+    let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 1)
+    let agent: data.Agent = agent_in(w)
+    for (attempt, text) in [("a", "gh: command not found"), ("b", "ci failed")] {
+        count(mut agent, w.cards[0].value, mut w.boards[0].value, Failure { attempt: attempt.clone(), text: text.clone(), usual: .CiLoop, summary: text.clone() }, NOW)
+    }
+    let .Some(guard) = agent.loop_guard.clone() else { assert false; return }
+    assert guard.value.kind == .MissingExe && guard.value.summary == .Some("ci failed") && guard.value.bounce_count == 2
+}
+
+test "a sync that went well clears the trouble of the last one, and one that didn't keeps its time" {
+    let w: data.Workspace = world()
+    let board: base.Id<base.of.Board> = n<base.of.Board>(ENG)
+    // The minute, the trouble, and when the last good one was.
+    let rounds: Vec<(i64, Option<str>, i64)> = [(1, .None, 1), (2, .Some("Linear is down"), 1), (3, .None, 3)]
+    for (minute, trouble, good) in rounds {
+        let _ = says_at(mut w, minute, .Synced { board, trouble: trouble.clone() })?
+        let Some(link) = w.boards[2].value.linear.clone() else { assert false; return }
+        assert link.value.last_sync_error == trouble && link.value.last_synced_at == .Some(at_minute(good))
+    }
+    // The user took Linear off the board meanwhile.
+    let before: data.Workspace = w.clone()
+    let _ = says_at(mut w, 4, .Synced { board: n<base.of.Board>(GARDEN), trouble: .None })?
+    assert w == before
+}
+
+test "what the user was told of is noted once, and a reminder is counted from when the wait began" {
+    let done: data.Agent = in_t3(.Completed, [])
+    done.last_finished_at = .Some(NOW)
+    let w: data.Workspace = followed(done, 1)
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision)), json.keep(an_item("ib-2", .Decision))]
+    let told: data.Noticed = .Told { board: n<base.of.Board>(GARDEN), items: [item_id("ib-1")], card: .Some(c(1)) }
+    for minute in [1i64, 2] { let _ = says_at(mut w, minute, told)? }
+    assert w.boards[0].value.inbox[0].value.notified_at == .Some(at_minute(1)) && w.boards[0].value.inbox[1].value.notified_at.is_none()
+    let Some(twice) = agent_in(w).reminder else { assert false; return }
+    assert twice.value == data.Reminder { count: 2, last_at: at_minute(2), since: NOW }
+    // It ran again and ended anew.
+    done.last_finished_at = .Some(at_minute(5))
+    let _ = sees(mut w, done)?
+    let _ = says_at(mut w, 6, told)?
+    let Some(anew) = agent_in(w).reminder else { assert false; return }
+    assert anew.value == data.Reminder { count: 1, last_at: at_minute(6), since: at_minute(5) }
+    w.cards = []
+    let _ = says_at(mut w, 7, told)?
+}
+
+test "only Clawban says what it saw" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let seen: data.Command = .Noticed(.Agent { card: c(1), agent: .Some(in_t3(.Running, [])) })
+    for by in [data.Caller.User, .Agent, .Captain { board }, .Minion { board }, .MissionMate { board, mission: n<base.of.Mission>(1) }] {
+        let w: data.Workspace = followed(in_t3(.Completed, []), 0)
+        assert run(mut w, seen, by) == "Only Clawban itself says what it saw."
+    }
+    let w: data.Workspace = followed(in_t3(.Completed, []), 0)
+    assert run(mut w, seen, .Clawban) == "" && column_in(w) == 1
+}
+
+test "a seat goes to whoever started for it, unless somebody else sits there by now" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let id: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "new" }
+    let new: data.Coordinator = data.Coordinator { started_at: at_minute(1), thread_id: id.clone() }
+    let note: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "c-1", session_id: base.TextId<base.of.Thread> { text: "old" }, written_at: NOW }
+    // Who sits there, who sat there when it began, and whether the new one gets the seat.
+    let cases: Vec<(str, str, bool)> = [
+        ("", "", true), ("old", "old", true), ("other", "old", false), ("", "old", false), ("other", "", false), ("new", "old", true)
+        // The same thread by another spelling.
+        ("old", "mcp:OLD", true), ("mcp:NEW", "old", true)
+    ]
+    for seat in [data.Seat.Captain, .Minion] {
+        for (there, was, gets) in cases {
+            let w: data.Workspace = world()
+            let held: Option<json.Kept<data.Coordinator>> = if there.is_empty() { .None } else { a_seat(there) }
+            if seat == .Minion { w.boards[0].value.minion = held } else { w.boards[0].value.captain = held }
+            let before: Option<base.TextId<base.of.Thread>> = if was.is_empty() { .None } else { .Some(base.TextId<base.of.Thread> { text: was.clone() }) }
+            let handoff: Option<data.HandoffDigest> = if was.is_empty() { .None } else { .Some(note.clone()) }
+            let why: str = run(mut w, .Noticed(.Crew { board, seat, was: before, now: new.clone(), handoff }), .Clawban)
+            assert why.is_empty() == gets && !why.contains("IT CHANGED")
+            if !gets { continue }
+            let Some(one) = sits(w, board, seat) else { assert false; return }
+            assert one.thread_id == id
+        }
+    }
+    let w: data.Workspace = world()
+    assert run(mut w, .Noticed(.Crew { board, seat: .MissionMate(n<base.of.Mission>(1)), was: .None, now: new, handoff: .None }), .Clawban) != ""
+}
+
+test "why an agent didn't start is in the inbox once, until a later start works" {
+    for hands_off in [true, false] {
+        let w: data.Workspace = world()
+        let _ = with_card(mut w, 1, GARDEN, 0, "Water")
+        w.cards[0].value.hands_off = flag(hands_off)
+        for why in ["No such branch.", "T3 isn't there."] { let _ = says_at(mut w, 1, .StartFailed { card: c(1), why: why.clone() })? }
+        let item: data.InboxItem = w.boards[0].value.inbox[0].value.clone()
+        assert w.boards[0].value.inbox.len() == 1 && item.summary == "Couldn't start: Water" && item.detail == "T3 isn't there." && item.kind == .Action && item.card_id == .Some(c(1))
+        // One from before the failure says nothing about it.
+        let old: data.Agent = in_t3(.Completed, [])
+        w.cards[0].value.agent = .Some(json.keep(old.clone()))
+        let _ = sees(mut w, old)?
+        assert asks_open(w) == 1
+        old.started_at = at_minute(2)
+        w.cards[0].value.agent = .Some(json.keep(old.clone()))
+        let _ = sees(mut w, old)?
+        assert asks_open(w) == 0
+    }
+}
+
+test "one thread is the same by each of its spellings, and in Rex an id is compared as it is" {
+    for app in [data.Runtime.T3, .Rex] {
+        let in_t3: bool = app == .T3
+        let (first, others): (str, Vec<str>) = if in_t3 { ("t-1", ["mcp:t-1", "T-1", "mcp:T-1"]) } else { ("rex:p-1", ["p-1", "rex:P-1", "mcp:rex:p-1"]) }
+        let old: data.Agent = an_agent(first, .Running)
+        old.runtime = .Some(app)
+        for other in others {
+            // What was seen of it is taken.
+            let w: data.Workspace = followed(old, 1)
+            let seen: data.Agent = data.Agent { status: .Completed, thread_id: text_of(other), ..old.clone() }
+            let _ = sees(mut w, seen)?
+            assert (agent_in(w).status == .Completed) == in_t3
+            // A captain doesn't hear of its own thread's card.
+            let captain: data.Coordinator = data.Coordinator { runtime: .Some(app), started_at: NOW, thread_id: text_of(other) }
+            w.boards[0].value.captain = .Some(json.keep(captain))
+            assert is_heard(w, w.boards[0].value, w.cards[0].value, old) == !in_t3
+        }
+    }
+}

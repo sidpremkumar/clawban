@@ -11,7 +11,8 @@ namespace outside
     Push { message: str, deliver: data.Deliver }
     Answer { request: str, picked: Vec<str>, text: Option<str> }
     Stop
-    SetModel(data.T3Model)
+    /// An option or a value that the model doesn't list fails as `Refused`, here and in `Launch`.
+    SetModel { model: data.T3Model, options: Vec<data.ModelOption> = [] }
     /// In Rex `true` closes the pane, and comes back once it is gone; if it isn't in time, that fails as `TimedOut` and the worktree
     /// has to stay. So the engine asks `Repos.can_remove` first, then settles, then calls `Repos.remove`. It made the pane's token
     /// and ends it here and at `LetGo`.
@@ -26,12 +27,13 @@ namespace outside
     Show
 }
 
-/// All is decided here: nothing is left to a default but `model`.
+/// All is decided here: nothing is left to a default but `model` and its `options`.
 pub struct Launch {
     pub title: str
     pub prompt: str
     pub works_in: Works
     pub model: Option<str>
+    pub options: Vec<data.ModelOption> = []
     pub base_branch: str
     pub branch: Option<str>
     pub worktree: data.WorktreeKind
@@ -73,12 +75,18 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub threads: Option<Vec<base.TextId<base.of.Thread>>>
 }
 
+// Every call below comes back: after its limit it fails as `TimedOut`, whatever it waits for, also with the network gone or the Mac
+// just awake. Nobody who calls can cut one off, so the live packages have to. The limits are the Rust app's.
+
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
-    /// What can be seen of each now, in the same order. Fails as a whole only when the agents' app isn't there at all.
+    /// What can be seen of each now, in the same order. Only what the agent's app knows is filled in. Fails as a whole only when
+    /// the agents' app isn't there at all. At most 1 second for T3's database and 5 for Rex.
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Sight> fails { Failed };
     /// One cheap question, so that threads nothing happened to needn't be looked at. Rex has no such mark and always says `.None`.
+    /// At most 1 second.
     fn news(since: str) -> AgentNews fails { Failed };
+    /// At most 60 seconds for T3 and 5 for each question to Rex; `act` too.
     fn start(launch: Launch) -> data.Agent fails { Failed };
     /// `by_user` only for what the user did in the app: false for an agent's tool, a mate, a rule and the monitor, and for whatever is
     /// sent again later, when the agent may ask something else. The engine knows it from who called, never from what a caller
@@ -117,13 +125,16 @@ pub shareable service Linear {
     fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed };
     fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed };
     fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed };
-    fn new_project(name: str, teams: Vec<str>) -> data.Named fails { Failed };
+    fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { Failed };
+    /// The user's name in Linear, for the Settings page and never for a log.
+    fn who() -> str fails { Failed };
 }
 
 /// Pull requests go by their address.
 pub shareable service GitHub {
+    /// At most 30 seconds for each question to GitHub, here and in `search`.
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed };
-    /// Those of these branches of the repository in `folder`.
+    /// Those of these branches of the repository in `folder`. At most 15 seconds.
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
     fn search(query: str) -> Vec<data.Pull> fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };
@@ -137,15 +148,54 @@ pub shareable service Grafana {
     fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { Failed };
 }
 
+/// How a repository's `t3.json` has T3 Code make worktrees: in its own way, with Clove, or with a command of the user's, which
+/// Clawban leaves alone. `Broken`: the file can't be read.
+@derive(Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
+
+/// `path` is its top folder, with all links followed. `in_clove`: `clove init` has been run in it.
+@derive(Eq) pub struct Repo { pub path: str, pub default_branch: Option<str>, pub layout: Layout, pub in_clove: bool }
+
+/// `branch` has a suffix when the name was taken, and `kind` is `Git` when Clove isn't installed.
+@derive(Eq) pub struct Made { pub path: str, pub branch: str, pub kind: data.WorktreeKind }
+
+/// Why a worktree goes, which decides what has to be true of it.
+pub enum Going {
+    /// One of these pull requests was merged with exactly the commit it is at, and nothing changed in it since. Refused when none
+    /// has its branch. Whatever Clawban does by itself says this one, except as below.
+    Merged(Vec<data.Pull>)
+    /// The user gives it up by their own hand. All its commits have to be on a remote. Clawban says this by itself in one case only:
+    /// within the same start, for the path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may
+    /// be running in there, so the worktree stays.
+    GivenUp
+}
+
+@derive(Eq) pub struct Worktree {
+    pub path: str, pub branch: Option<str>, pub head: Option<str>, pub kind: data.WorktreeKind
+    /// How much room it takes, when that can be told quickly.
+    pub bytes: Option<u64> = .None
+    /// Why it has to stay, a few words each. It may go when there are none, and nobody uses it.
+    pub why_not: Vec<str> = []
+    /// The program that has something in it open.
+    pub used_by: Option<str> = .None
+}
+
 /// Git and Clove on this Mac.
 pub shareable service Repos {
-    /// Repositories, branches and files.
+    /// The repositories Clove knows; a repository's branches, the newest first; the files it tracks.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
-    /// The path of a new worktree for the branch.
-    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind) -> str fails { Failed };
-    /// Fails with what is in it that would be lost. The agent itself, still in there, doesn't count.
-    fn can_remove(worktree: str) fails { Failed };
-    /// Refuses one with work in it that is nowhere else.
-    fn remove(worktree: str) fails { Failed };
+    /// The repository a folder is in.
+    fn repo(folder: str) -> Repo fails { Failed };
+    /// A new worktree on a new branch. `steps` lets Clove run the commands that stand in the repository's own files. True only when
+    /// the user has approved them for this repository, never by default, and never for an agent or for Clawban itself.
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> Made fails { Failed };
+    /// All worktrees of the repository, and whether a sweep may take them. For the pull requests of their branches, ask first
+    /// with none: the branches are in the answer.
+    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed };
+    /// Fails with what would be lost, or why else it has to stay. A program that runs in there doesn't count: ask this before an
+    /// agent's pane is closed, so that work which isn't saved doesn't cost the user the agent.
+    fn can_remove(worktree: str, why: Going) fails { Failed };
+    /// Makes the same checks once more, and refuses one that anything still uses as well. There is no way past that. `steps` as for
+    /// `make`, for what Clove does at the end.
+    fn remove(worktree: str, why: Going, steps: bool) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };
 }
