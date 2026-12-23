@@ -39,6 +39,11 @@ pub struct Owner {
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
+    /// Threads that something is done with, and the messages of others that wait for one of those.
+    holds: Vec<Hold> = []
+    waiting: Vec<Errand> = []
+    /// What `crew` saw last of the coordinators' threads.
+    found: Vec<crew.Found> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -382,6 +387,11 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
     let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings, what, o.seen)
     if data.BoardRules.page(o.boards.value, o.settings, what, o.seen) is .Some(page) {
         if page is .Bridge(rows) && missions is .Some(.Bridge(paused)) { return .Bridge(with_paused(rows, paused)) }
+        if page is .Board(it) && !o.found.is_empty() {
+            let own: data.BoardPage = it.clone()
+            own.lost = o.lost(it.board.id)
+            return .Board(own)
+        }
         return page
     }
     if missions is .Some(page) { return page }

@@ -175,6 +175,11 @@ budget in `scripts/budget.txt`.
   the app's connections have ended. `board` is the board that place is on, and
   `crew.Keeps.shown()` is answered with it. `Topic.Looking` says that the place or the chat is another one than before, or
   none, as when the app goes to the back or ends. The same `Look` again says nothing, and over the socket nobody hears of it.
+- **A thread gets one thing at a time**, whether from the outbox, from somebody's `Agent.Send` or from `crew`. The rest waits in its order, in
+  memory, and other threads wait for none of it. `crew` gets at a thread only through `crew.Keeps`, which `engine.InKeeps` fills in: it fails
+  as `NotFound` when the thread has lost its seat, and as `Busy` while something else is done with it. Whoever carries out an
+  `Agent.Send` calls `Owner.send_ended`; without that the thread is free again after three minutes. A mate that was let go of gets
+  nothing more until `crew` has reported it as settled.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may

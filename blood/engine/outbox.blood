@@ -215,6 +215,7 @@ pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, S
         let l: data.Letter = next.value.outbox[i].value.clone()
         if l.at.ms > at.ms || o.on_way.contains_str(l.id) { continue }
         let .Some(to) = seated(next.value, l.board, l.seat).0 else { continue }
+        if o.is_busy(to.thread_id, at) { continue }
         before.push((l.id.clone(), OnWay { was_out: l.is_out, to: to.thread_id.clone() }))
         out.push(Message { id: l.id.clone(), to, text: std.text.join(l.lines.map({ line => line.value.text.clone() }), "\n\n"), may_be_there: l.is_out })
         next.value.outbox[i].value.is_out = true
@@ -295,6 +296,13 @@ fn send_again(mut boards: data.Workspace, board: base.Id<base.of.Board>, at: bas
     data.Answer { made: [], notes: [match count { 0 => "There is nothing to send again.", 1 => "1 message goes out again.", _ => "$count messages go out again." }] }
 }
 
+/// When a letter may go, which is not before its thread is free. While a message to the thread is on its way that wakes the engine.
+priv fn Owner.after_hold(o: Owner, l: data.Letter, too_old: base.Moment) -> base.Moment {
+    let .Some(who) = seated(o.boards.value, l.board, l.seat).0 else { return l.at }
+    if o.on_way.values_view().any({ way => data.same_thread(way.to, who.thread_id) }) { return too_old }
+    o.free_at(who.thread_id, l.at) ?? l.at
+}
+
 /// When `due` has something next, be it to send or to give up.
 pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
     let boards: data.Workspace = o.boards.value.clone()
@@ -306,7 +314,7 @@ pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
         let when: base.Moment = if l.given_up.is_some() {
             if seated(boards, l.board, l.seat).1 { continue }
             l.at.plus(MOST_WAIT)
-        } else if hopeless(boards, l, l.since).is_some() { l.since } else if first.contains(i) && l.at.ms < too_old.ms { l.at } else { too_old }
+        } else if hopeless(boards, l, l.since).is_some() { l.since } else if first.contains(i) && l.at.ms < too_old.ms { o.after_hold(l, too_old) } else { too_old }
         if next is .None || (next is .Some(at) && when.ms < at.ms) { next = .Some(when) }
     }
     if next is .Some(at) && at.ms < o.not_before.ms { .Some(o.not_before) } else { next }

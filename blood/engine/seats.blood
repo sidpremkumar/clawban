@@ -30,8 +30,9 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, at:
                 o.starts[i].failed_at = .None
             } else { o.starts.push(Begun { board, seat }) }
         }
-        out.push(errand.clone())
+        if o.may_send(errand, at) { out.push(errand.clone()) }
     }
+    for ask in asks { if ask.command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.send_ended(now.thread_id) } }
     o.follow_pushes(asks, out)
     out
 }
