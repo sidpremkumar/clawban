@@ -24,7 +24,7 @@
 #   SPARKLE_PUBLIC_KEY         the Swift app's SUPublicEDKey. Sparkle refuses an update that drops the key, so the build it
 #                              hands over to, and every build a Swift copy may still update to, has to carry it
 #   SPARKLE_STABLE_FEED, SPARKLE_BETA_FEED   the Swift app's SUFeedURL and ClawbanBetaFeedURL. The Rune app doesn't read
-#                              them. They are there so that a build which has to go back to Sparkle finds its feeds
+#                              them; its bundle keeps them beside the key
 #
 # Whether a copy gets betas (ClawbanBetaUpdates) isn't in the bundle: the same build goes to both tracks. It is a
 # preference of the copy, under the name the Swift app uses, so it survives the handover.
