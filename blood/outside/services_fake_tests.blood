@@ -137,6 +137,7 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
         let _ = told(state, "repos.make $folder $branch $base_branch")?
         Shared.with_mutex(state) { mut k => first(mut k.made, "a worktree")? }
     }
+    fn can_remove(worktree: str) fails { Failed } { let _ = told(state, "repos.can_remove $worktree")? }
     fn remove(worktree: str) fails { Failed } { let _ = told(state, "repos.remove $worktree")? }
     fn set_clove(folder: str, on: bool) fails { Failed } { let _ = told(state, "repos.clove $folder $on")? }
 }
