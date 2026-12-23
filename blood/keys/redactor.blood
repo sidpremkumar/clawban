@@ -10,21 +10,27 @@ pub struct Redactor { priv known: Vec<str> = [] }
 
 /// Takes `secret` out of everything from now on, and of a sign-in kept as JSON also the tokens in it.
 pub fn Redactor.register(mut r: Redactor, secret: str) {
-    let known = secret.trim()
-    if known.len() >= SHORTEST && !r.known.contains(known) {
-        r.known.push(known.clone())
-        // A long one first, or one that is part of it would leave the rest behind.
-        r.known.sort_by { a, b => b.len().cmp(a.len()) }
-    }
-    let inside = std.json.Doc.parse(known) catch { std.json.Bad { .. } => return }
-    let fields = inside.root().fields()
-    while fields.next(inside.root()) is .Some(field) {
-        if std.text.lower(field.key_str()).contains("token") && field.value.as_str() is .Some(token) { r.register(token) }
-    }
+    for part in parts(secret) { if part.len() >= SHORTEST && !r.known.contains(part) { r.known.push(part.clone()) } }
+    // A long one first, or one that is part of it would leave the rest behind.
+    r.known.sort_by { a, b => b.len().cmp(a.len()) }
 }
 
-/// `secret` is no longer one.
-pub fn Redactor.forget(mut r: Redactor, secret: str) { r.known.retain { k => k != secret.trim() } }
+/// `secret` is no longer one, nor are the tokens in it.
+pub fn Redactor.forget(mut r: Redactor, secret: str) {
+    let gone = parts(secret)
+    r.known.retain { k => !gone.contains(k) }
+}
+
+/// `secret`, and the tokens in it if it is a sign-in.
+priv fn parts(secret: str) -> Vec<str> {
+    let all: Vec<str> = [secret.trim().clone()]
+    let inside = std.json.Doc.parse(secret) catch { std.json.Bad { .. } => return all }
+    let fields = inside.root().fields()
+    while fields.next(inside.root()) is .Some(field) {
+        if std.text.lower(field.key_str()).contains("token") && field.value.as_str() is .Some(token) { all.push(token.trim().clone()) }
+    }
+    all
+}
 
 /// `text` with a placeholder for each secret, and without terminal codes.
 pub fn Redactor.clean(r: Redactor, text: str) -> str {

@@ -73,7 +73,6 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
 budget in `scripts/budget.txt`, but for step 5's product: 5,187 lines, 187
 over, if every package there fills its share. The captain accepted up to 5,282. The PR that goes over says so.
-over, if every package there fills its share. The captain accepted up to 5,282. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
@@ -84,7 +83,7 @@ over, if every package there fills its share. The captain accepted up to 5,282. 
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 650 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
-| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 250 | 200 |
+| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 200 |
 | `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say | `json`, `data` | 6 | 5,000 | 2,400 |
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data` | 6 | 5,000 | 2,400 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
