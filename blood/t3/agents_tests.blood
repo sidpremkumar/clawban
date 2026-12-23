@@ -50,6 +50,9 @@ test "the service reads and lists what T3 has with one database, and no secret i
                 let got: str = match found { .Ok(one) => std.text.join([m.id.clone() for m in one], ", "), .Err(why) => why.why.clone() }
                 assert got.starts_with(want)
             }
+            // Models that can't be read aren't models that nobody has.
+            Shared.with_mutex(system) { mut s => s.folders.insert("$folder/caches", [outside.Found { name: "$i.json", is_folder: false, bytes: 2, changed_at: base.Moment { ms: 0 } } for i in 0..201]) }
+            assert failure(try outside.Agents.names(.Model { name: "old-1", provider: .None })).why.starts_with("Clawban couldn't read T3 Code's models. That folder holds more")
             assert outside.Agents.runs([thread("thread-maps")])? == [.Some(data.Run.Active)] && outside.Agents.filled([thread("thread-maps")])?[0].is_some()
             assert !std.json.encode(outside.Agents.said([thread("thread-cleanup")])?).contains("old-photos")
             assert failure(try outside.Agents.names(.Repos)).fault == .Refused && failure(try outside.Agents.chat(thread("gone"), 1, .None)).fault == .NotFound
