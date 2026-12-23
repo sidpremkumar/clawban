@@ -92,6 +92,9 @@ test "Tab in the same turn as Focus goes on from the box" {
     }
 }
 
+/// One key's event.
+priv fn one_key(kind: u32, mods: u32, a: i32) -> Vec<ui.engine.HostEvent> { [ui.engine.HostEvent { kind, mods, a, b: 0, t_ns: 0 }] }
+
 test "Return and Space that are held down press a button once, and a field gets its spaces" {
     provide { ui.WindowHost, Native, Composers, files.Fake } {
         let l = desk()
@@ -99,16 +102,17 @@ test "Return and Space that are held down press a button once, and a field gets 
         // The button has the keyboard.
         l.hear_box(.Left, 1, .Focus)
         l.outline(0)
-        let (first, again) = (0u32, ui.engine.MOD_REPEAT)
+        let again = ui.engine.MOD_REPEAT
+        // Held for a while, let go, and pressed once more.
+        let strokes: [(u32, u32); 6] = [(ui.engine.EV_KEY, 0), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY_UP, 0), (ui.engine.EV_KEY, 0)]
+        let keys: [i32; 2] = [ui.engine.HOST_KEY_ENTER, 32]
         let presses: u64 = 0
-        for a in [ui.engine.HOST_KEY_ENTER, 32] {
-            // Held for a while, and then pressed once more.
-            for mods in [first, again, again, again, first] {
-                if mods == first { presses += 1 }
-                l.route(0, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a, b: 0, t_ns: 0 })
+        for a in keys {
+            for (kind, mods) in strokes {
+                if kind == ui.engine.EV_KEY && mods == 0 { presses += 1 }
+                l.answer(0, [], one_key(kind, mods, a))
                 l.outline(0)
                 assert l.seat.app.sent_after.len() == presses
-                if mods == first { l.route(0, ui.engine.HostEvent { kind: ui.engine.EV_KEY_UP, mods, a, b: 0, t_ns: 0 }) }
             }
         }
         // Another key repeats as it did.
