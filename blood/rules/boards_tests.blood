@@ -162,6 +162,7 @@ test "completing a board settles the agents that are done, and leaves the others
     // Nobody may ask for that alone.
     for by in [data.Caller.User, .Agent, .Clawban, .Captain { board: b(GARDEN) }] {
         assert run(mut w, .Crew(.Settle { board: b(GARDEN), seat: .Captain, settled: true }), by) == "Only Clawban itself settles a board's coordinators, when the user completes the board."
+        for from in [data.Program.App, .Server] { assert !data.Call.Act(data.Ask { change: "c", by, command: .Crew(.Settle { board: b(GARDEN), seat: .Captain, settled: true }) }).may_come_from(.Some(from)) }
     }
 }
 

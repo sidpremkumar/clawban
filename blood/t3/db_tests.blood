@@ -8,10 +8,10 @@ test "a database that isn't there or isn't one says so" {
         defer std.r#test.TempDir.close(move home)?
         let gone = Db.at("/nonexistent/statev2.sqlite")
         let why = outside.Failed { fault: .NotReady, why: "T3 Code has no database at /nonexistent/statev2.sqlite" }
-        assert failure(try gone.check()) == why && failure(try gone.agents([thread("x")])) == why
+        assert failure(try gone.check()) == why && failure(try look(mut gone, ["x"])) == why
         std.sys.write_text(home.join("s.db")?, "not a database, but long enough to be looked at")?
         let other = Db.at(home.join("s.db")?)
-        assert failure(try other.agents([thread("x")])) == unreadable("file is not a database")
+        assert failure(try look(mut other, ["x"])) == unreadable("file is not a database")
         other.close()
     }
 }
@@ -66,7 +66,7 @@ test "T3 writes while it is read, and neither waits for the other" {
         let db = Db.at(path)
         assert db.rows(PROJECTS, [])?.len() == 3 && db.rows(PROJECTS, [])?[0].text(0) == .Some("Trailhead")
         // A read that is under way, with rows still to come.
-        let query = Sqlite.prepare(db.handle, PROJECTS)
+        let query = Sqlite.prepare(db.handle, PROJECTS, 0)
         assert Sqlite.step(query) == 1
         write(t3, "COMMIT; UPDATE projection_projects SET title = 'newer'")?
         assert Sqlite.step(query) == 1
@@ -105,6 +105,66 @@ test "a database T3 has closed is read as well, and nothing is put beside it" {
     }
 }
 
+/// The rest of what makes a stamp differ is in the test of what a look costs.
+test "a stamp stays while nothing is written, whether T3 runs or not" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = home.join("s.db")?
+        write_once(path, sample(true)?)?
+        write_once(path, "PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'new'")?
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        let db = Db.at(path)
+        let closed = db.stamp()?
+        assert db.stamp()? == closed
+        // T3 starts, writes and quits again before the next question.
+        write_once(path, "UPDATE projection_projects SET title = 'newer'")?
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        let later = db.stamp()?
+        assert later != closed && db.stamp()? == later
+        let t3 = writer(path)?
+        write(t3, "UPDATE projection_projects SET title = 'newest'")?
+        let open = db.stamp()?
+        assert open != later && db.stamp()? == open
+        // Another opening, as after a new start of Clawban, never gives the same.
+        let other = Db.at(path)
+        assert other.stamp()? != open
+        other.close()
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
+/// It would count for ever.
+const ENDLESS: str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
+
+test "a call comes back in time from a database T3 won't let go of, and from a query that doesn't end" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = home.join("s.db")?
+        write_once(path, sample(true)?)?
+        let db = Db.at(path)
+        let late = outside.Failed { fault: .TimedOut, why: "T3 Code's database took too long to answer." }
+        db.until = Sqlite.until(200)
+        assert failure(try db.rows(ENDLESS, [])) == late && failure(try db.rows(ENDLESS, [])) == late
+        // The next call has its own time, on the same connection.
+        assert look(mut db, ["thread-maps"])?.len() == 1 && db.opens == 1
+        let t3 = writer(path)?
+        write(t3, "BEGIN EXCLUSIVE")?
+        let locked = outside.Failed { fault: .TimedOut, why: "T3 Code kept its database locked." }
+        assert failure(try look(mut db, ["thread-sharing"])) == locked
+        assert failure(try db.threads(.None)) == locked && failure(try db.check()) == locked
+        assert failure(try db.news("")) == locked
+        db.close()
+        assert failure(try db.threads(.None)) == locked
+        write(t3, "COMMIT")?
+        assert db.threads(.None)?.len() == 9
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
 test "every query fits a database with just the tables and columns the check asks for" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
@@ -115,7 +175,8 @@ test "every query fits a database with just the tables and columns the check ask
         }
         let db = Db.at(home.join("s.db")?)
         db.check()?
-        for sql in [THREADS, RUNS, PENDING] { assert db.rows(sql, ["[]"])?.is_empty() }
+        for sql in [THREADS, LISTED, RUNS, PENDING, REQUESTS, LAST_SAID, FAILURES, PROVIDERS, QUEUED, ACTIVE, SESSIONS, PROVIDER] { assert db.rows(sql, ["[]"])?.is_empty() }
+        assert db.rows(SUBAGENTS, ["[]", ""])?.is_empty() && db.rows(ITEM, ["t", "i"])?.is_empty()
         db.close()
     }
 }
@@ -145,9 +206,9 @@ test "a table or a column that is gone is named" {
         write(t3, "ALTER TABLE orchestration_v2_projection_runs DROP COLUMN completed_at; DROP TABLE orchestration_v2_projection_provider_sessions")?
         let both = missing("the column completed_at of orchestration_v2_projection_runs, the table orchestration_v2_projection_provider_sessions")
         // Noticed while it is open, and when it opens.
-        assert failure(try db.agents([thread("thread-maps")])) == both
+        assert failure(try look(mut db, ["thread-maps"])) == both
         db.close()
-        assert failure(try db.agents([thread("thread-maps")])) == both
+        assert failure(try look(mut db, ["thread-maps"])) == both
         db.close()
         let _ = Writer.close(t3)
     }

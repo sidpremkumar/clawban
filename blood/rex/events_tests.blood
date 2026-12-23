@@ -1,0 +1,20 @@
+/// The same lines as in the Rust tests of `clawban-rex-protocol`.
+namespace rex
+
+fn wrap(event: str) -> str { "{\"type\":\"session_event\",\"payload\":{\"session_id\":\"session:0a\",\"event\":$event}}" }
+fn exited(code: i32) -> Option<Event> { .Some(.Ended { block: "block:01", code }) }
+
+test "every shape of an event is read, and nothing else is one" {
+    for (line, event) in [
+        (wrap(r#"{"type":"block_event","payload":{"block_id":"block:01","name":"child_exited","payload":{"exit_code":7}}}"#), exited(7))
+        (wrap(r#"{"type":"block_closed","payload":{"block_id":"block:01"}}"#), .Some(.Closed { block: "block:01" }))
+        (wrap(r#"{"type":"block_event","payload":{"block_id":"block:01","name":"title_changed","payload":{}}}"#), .None)
+        // What a program says of itself can't close its pane.
+        (wrap(r#"{"type":"block_event","payload":{"block_id":"block:01","name":"block_closed","payload":{}}}"#), .None)
+        (r#"{"event":"child-exited","block_id":"block:01","exit_code":0}"#, exited(0))
+        (r#"{"kind":"PROCESS_EXITED","data":{"block_id":"block:01","code":99999999999}}"#, exited(2_147_483_647))
+        (r#"{"type":"child_exited","session_id":"nope","block_id":"block:01"}"#, exited(-1))
+        ("", .None), ("[]", .None), (r#"{"type":"child_exited","block_id":"../x"}"#, .None), (r#"{"type":"hello","block_id":"block:01"}"#, .None)
+        ("{\"type\":\"child_exited\",\"block_id\":\"block:01\",\"pad\":\"${"x".repeat(65_536)}\"}", .None)
+    ] { std.test.assert_eq(line[..std.num.min<u64>(line.len(), 100)], Event.parse(line) == event, true) }
+}

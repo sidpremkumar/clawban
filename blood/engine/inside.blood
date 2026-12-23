@@ -1,0 +1,128 @@
+/// The engine for the parts of its own process that run beside it, such as `monitor`: they ask from other threads, the engine
+/// answers on its own, and nothing is written down as JSON in between.
+namespace engine
+
+/// What one of them asks, and where the answer goes. Closed without one, the engine is gone.
+pub linear struct Question { call: data.Call, back: std.sync.Sink<data.Reply> }
+
+/// Where they ask. The engine looks at it whenever `bell` wakes it.
+/// `door` and `bell` are for `Inside`.
+pub linear struct Desk { priv questions: std.sync.Channel<Question>, pub door: std.sync.Sink<Question>, pub bell: std.sys.Waker }
+
+/// It waits for news.
+linear struct Waiting { back: std.sync.Sink<data.Reply>, after: u64, until: u64 }
+
+pub fn Desk.open(mut hub: Hub) -> Desk fails { std.sys.IoError } {
+    let bell: std.sys.Waker = hub.bell()?
+    let questions: std.sync.Channel<Question> = std.sync.Channel.unbounded<Question>()
+    Desk { bell: move bell, door: questions.sink(), questions: move questions }
+}
+
+/// Whoever asks from now on, or waits for an answer, hears that the engine is gone.
+pub fn Desk.close(d: Desk) {
+    d.questions.close()
+    loop {
+        let .Ok(Question { back, .. }) = d.questions.try_recv() else { return }
+        hang_up(move back)
+    }
+}
+
+priv fn hang_up(move back: std.sync.Sink<data.Reply>) {
+    back.close()
+    back.release()
+}
+
+fn gone(move w: Waiting) {
+    let Waiting { back, .. } = move w
+    hang_up(move back)
+}
+
+priv fn answer(move back: std.sync.Sink<data.Reply>, move reply: data.Reply) {
+    // Whoever asked may have stopped waiting.
+    let _ = back.send(move reply)
+    back.release()
+}
+
+/// What `data.Engine` is inside the engine's process.
+pub layer Inside(desk: std.sync.Sink<Question>, bell: std.sys.Waker): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        match asked(desk, bell, .Act(ask.clone()))? { .Did(answer) => answer, .Refused(why) => fail why, _ => fail data.Gone { may_have_acted: true } }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        match asked(desk, bell, .Read(what.clone()))? { .Page(page) => page, .Refused(why) => fail why, _ => fail data.Gone { may_have_acted: false } }
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        match asked(desk, bell, .News { engine: engine.clone(), after, wait_ms })? { .News(news) => news, _ => fail data.Gone { may_have_acted: false } }
+    }
+}
+
+priv fn asked(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move call: data.Call) -> data.Reply fails { data.Gone } {
+    let back: std.sync.Channel<data.Reply> = std.sync.Channel.new<data.Reply>(1)
+    defer std.sync.Channel.release(move back)
+    match move desk.send(Question { call: move call, back: back.sink() }) {
+        .Ok(_) => bell.wake()
+        .Err(.Full { item } | .Closed { item }) => {
+            let Question { back: unheard, .. } = move item
+            unheard.release()
+            fail data.Gone { may_have_acted: false }
+        }
+    }
+    back.recv() catch { _ => fail data.Gone { may_have_acted: true } }
+}
+
+/// Answers all that was asked inside since the last time. What it does shares a save, as over the socket.
+fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>) needs { Serves } {
+    let (asks, backs): (Vec<data.Ask>, Vec<std.sync.Sink<data.Reply>>) = ([], [])
+    loop {
+        let .Ok(Question { call, back }) = desk.questions.try_recv() else { break }
+        match move call {
+            // They tell what they saw, and nobody else's word comes this way.
+            .Act(ask) => if ask.by == .Clawban {
+                asks.push(ask)
+                backs.push(move back)
+            } else { answer(move back, .Refused(data.Refused { why: "Only what Clawban noticed is told from inside." })) }
+            .Read(what) => {
+                let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
+                answer(move back, page)
+            }
+            .News { engine, after, wait_ms } => {
+                let news: data.News = s.owner.news(engine, after)
+                if news.missed || !news.events.is_empty() || wait_ms == 0 { answer(move back, .News(news)) } else {
+                    waits.push(Waiting { back: move back, after, until: std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS })
+                }
+            }
+            _ => answer(move back, .Refused(data.Refused { why: "Not from inside." }))
+        }
+    }
+    let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, today()) }
+    let n: u64 = 0
+    for back in move backs {
+        answer(move back, match answers[n] { .Ok(said) => .Did(said.clone()), .Err(why) => .Refused(why.clone()) })
+        n += 1
+    }
+    if !after.is_empty() { Outside.after(after) }
+    if !asks.is_empty() { s.tell_all(mut hub) }
+    let (now, last): (u64, u64) = (std.sys.Clock.now(), s.owner.last())
+    let i: u64 = 0
+    while i < waits.len() {
+        if waits[i].after >= last && waits[i].until > now {
+            i += 1
+            continue
+        }
+        if move (try waits.swap_remove(i)) is .Ok(w) {
+            let Waiting { back, after, .. } = move w
+            answer(move back, .News(s.owner.news(s.owner.name, after)))
+        }
+    }
+}
+
+/// Once nobody asks any more.
+pub fn Desk.release(move d: Desk) {
+    let Desk { questions, door, bell } = move d
+    door.release()
+    std.sync.Channel.close_drain(move questions) { move q =>
+        let Question { back, .. } = move q
+        hang_up(move back)
+    }
+    bell.release()
+}
