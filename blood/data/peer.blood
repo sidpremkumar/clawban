@@ -31,7 +31,7 @@ pub fn Command.has_tool(command: Command) -> bool {
             _ => false
         }
         .Card(what) => match what {
-            .Add { cards, .. } => !cards.any({ c => c.edits.any({ e => !e.has_tool() }) })
+            .Add { cards, .. } => !cards.any({ c => c.id.is_some() || c.edits.any({ e => !e.has_tool() }) })
             .Edit { edits, .. } => !edits.any({ e => !e.has_tool() })
             .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } => true
             _ => false
@@ -46,18 +46,12 @@ pub fn Command.has_tool(command: Command) -> bool {
         .Crew(what) => match what {
             .Start { seat, .. } => !(seat is .MissionMate(_))
             .Seat { seat, .. } => seat == .Captain
-            .Tell { .. } | .Post { .. } | .NotifyUser { .. } => true
+            // A note says that a mission's message counts as told. Only the engine may say so.
+            .Tell { note, .. } => note.is_none()
+            .Post { .. } | .NotifyUser { .. } => true
             _ => false
         }
-        .Mission(what) => match what {
-            .Propose { .. } | .Edit { .. } | .Ask { .. } | .Review { .. } | .Prove { .. } | .Escaped { .. } | .Check { .. } => true
-            // The user's word, passed on by the board's captain or the mission's own mate. That it is one of them, the engine checks.
-            .Answer { .. } | .Continue { .. } => true
-            // Records of the file have room for the user's word, too. An agent can't write it there.
-            .Submit { stages, .. } => !stages.any({ s => s.continued_at.is_some() })
-            .Amend { amendment, .. } => amendment.status == .Pending
-            _ => false
-        }
+        .Mission(what) => what.has_tool()
         .Inbox(what) => match what {
             .Add { item, .. } => item.user_spoke_at.is_none() && item.resolution.is_none() && item.resolved_by.is_none() && item.resolved_on_own.is_none()
             .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } => true
@@ -92,6 +86,20 @@ priv fn CardEdit.has_tool(edit: CardEdit) -> bool {
     match edit {
         .Title(_) | .Notes(_) | .Priority(_) | .Due(_) | .Labels(_) | .Mission(_) => true
         .T3(to) => to.is_some()
+        _ => false
+    }
+}
+
+fn MissionCommand.has_tool(what: MissionCommand) -> bool {
+    match what {
+        .Propose { .. } | .Edit { .. } | .Ask { .. } | .Review { .. } | .Prove { .. } | .Escaped { .. } | .Check { .. } => true
+        // The user's word, passed on by the board's captain or the mission's own mate. That it is one of them, the engine checks.
+        .Answer { .. } | .Continue { .. } => true
+        // Records of the file have room for the user's word, too. An agent can't write it there.
+        .Submit { stages, .. } => !stages.any({ s => s.continued_at.is_some() })
+        .Amend { amendment, .. } => amendment.status == .Pending
+        // Nothing comes in this way that couldn't by itself.
+        .Together(all) => !all.any({ one => one is .Together(_) || !one.has_tool() })
         _ => false
     }
 }

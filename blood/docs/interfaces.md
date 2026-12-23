@@ -130,7 +130,15 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
     that up before it asks the rules. It never does so for a page.
   - What isn't in it wasn't looked up, so a command takes it with `Seen.issue`, `.all_due`, `.thread`, `.pull` or
     `.repo_files`. These refuse in Clawban's words, and nothing is changed.
+  - `files` is the repo's when a plan is submitted (`Submit`). For a board without a repo the engine passes `.Some([])`: with
+    `.None` every plan is refused, as nobody can tell whether two stages would write the same file.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
+- **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
+  stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
+- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with a `MissionNote`, and again at every
+  `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
+  through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
+  send a note, so it can't make one count as told.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
 - `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
@@ -250,6 +258,8 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
   that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
   `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
+- **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
+  itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` edit by an agent that changes the board's `project_folder`.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
