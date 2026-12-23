@@ -235,7 +235,7 @@ fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
     if app is .Some(id) {
         let _ = change_rex(secrets, ["--autostart=false", "-C", id, "do", "session.select", "session_id=$session"], "", "switched to the session") catch {
             e => {
-                trouble = .Some(if e.fault == .DryRun { e } else { outside.Failed { fault: .NotReady, why: "Enable Remote Control in Rex.app Settings so Clawban can switch sessions.", quoted: e.quoted.clone() } })
+                trouble = .Some(if e.fault == .DryRun { e } else { outside.Failed { fault: .NotReady, why: NO_REMOTE, quoted: e.quoted.clone() } })
                 ""
             }
         }

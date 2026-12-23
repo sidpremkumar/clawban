@@ -36,6 +36,7 @@ test "two starts for one seat close together give one agent, and a failed one is
         let mate: data.Seat = .MissionMate(MISSION)
         // In one batch, or one after the other.
         let o: Owner = opened("one")?
+        o.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, title: "Grow" })])
         assert o.act_all([plan("a"), open_tab("b")], AT).after.len() == 1 && o.act_all([open_tab("c")], later(3_600)).after.is_empty()
         o.start_ended(HOME, mate, .Some("It is down."), AT)
         assert o.act_all([open_tab("d")], later(299)).after.is_empty()
@@ -90,7 +91,7 @@ test "a start is dropped when somebody sits there by then, unless it is to repla
         in_t3(mut o)
         for seat in [data.Seat.Captain, .MissionMate(MISSION)] { assert chair_of(mut o, seating(seat), false)? is .NotNeeded }
         // Nor does the user throw anybody out who doesn't say so.
-        assert chair_of(mut o, seating(.Captain), true)? is .NotNeeded
+        assert chair_of(mut o, seating(.Captain), true)? is .Asked(why) && why.contains("by now")
         let instead: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: data.Start { replace: true } })
         assert chair_of(mut o, instead, true)? is .Free { launch, was: .Some(old), handoff: .None, has_minion: false } && old.thread_id.text == "captain"
             && launch.prompt == data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, HOME, .Captain) && !launch.prompt.is_empty()
@@ -235,6 +236,21 @@ test "a pane whose captain is taken off the board goes on without Clawban, and i
         // With a board go the tokens of all on it.
         let done: Done = o.act_all([data.Ask { change: "gone", by: .User, command: .Board(.Delete { board: HOME }) }], AT)
         assert done.answers[0].is_ok() && does(done.after, true, outside.Known {})?.asked == ["passes.end_on"]
+    }
+}
+
+test "how a start went and what a dry run held back is remembered until the board and its missions go" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        for seat in [data.Seat.MissionMate(MISSION), .Minion] { o.start_ended(HOME, seat, .Some("It is down."), AT) }
+        o.held = [data.Letter { at: AT, id: "l", board: HOME, lines: [], seat: .MissionMate(MISSION), since: AT }]
+        for (command, left) in [(titled(SECOND, "Weed"), 2u64), (.Board(.Delete { board: HOME }), 0)] {
+            assert o.act_all([data.Ask { change: "a $left", by: .User, command: command.clone() }], AT).answers[0].is_ok()
+            assert o.starts.len() == left && o.held.is_empty() == (left == 0)
+        }
+        // One that was under way then leaves nothing behind either.
+        o.start_ended(HOME, .MissionMate(MISSION), .Some("It came too late."), AT)
+        assert o.starts.is_empty() && o.unseated().is_empty()
     }
 }
 

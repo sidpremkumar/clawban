@@ -8,6 +8,8 @@ pub enum Msg {
     System { is: shell.System }
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
+    /// A line of the item in the menu bar.
+    Tray { what: TrayIn }
     Chat { it: chat.In }
     Panel { what: screens.captain.In }
     /// The button that shows the captain's panel or hides it.
@@ -34,6 +36,8 @@ pub struct Mac {
     system: shell.System = shell.System {}
     theme: kit.Theme
     open: bool = true
+    /// Whether it puts its item in the menu bar. Off in tests and trials, as that is the user's own.
+    has_tray: bool = false
     asks: Vec<shell.Ask<Win, Msg>> = []
     window: Window = Window.new()
     toasts: kit.Toasts = kit.Toasts.new()
@@ -73,6 +77,12 @@ priv fn Mac.not_yet(mut a: Mac, what: str, mut cmds: ui.Cmds<Msg>) {
     a.show(kit.Toast { mood: .Info, title: "$what isn't in this version yet.", key: "later" }, mut cmds)
 }
 
+/// The window is there again, with what the chat had in it.
+fn Mac.opens(mut a: Mac) {
+    if !a.open { a.window.shows_chat(true) }
+    a.open = true
+}
+
 fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     let asked = ui.Cmds.new<sidebar.In>()
     a.window.side.on(move what, mut asked)
@@ -89,7 +99,7 @@ fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Panel { what } })) })
 }
 
-priv fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
+fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
     match it {
         .TextBigger => a.menu.zoom = a.menu.zoom.larger()
         .TextSmaller => a.menu.zoom = a.menu.zoom.smaller()
@@ -126,6 +136,8 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     fn menus(a: Self) -> shell.Menu<Msg> { menu_bar(a.menu) }
+
+    fn tray(a: Self) -> Option<shell.Tray<Msg>> { if a.has_tray { .Some(tray_of(a.window.boards, a.window.side.now)) } else { .None } }
 
     fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         a.window.panel.room = size.w - a.window.side.wide()
@@ -166,6 +178,7 @@ impl shell.App<Win, Msg> for Mac {
             .Side { what } => a.on_side(what.clone(), mut cmds)
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
+            .Tray { what } => a.on_tray(what, mut cmds)
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
                 a.window.stand = .Starting
@@ -186,10 +199,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.open = false
                 a.window.shows_chat(false)
             }
-            .Reopened => {
-                if !a.open { a.window.shows_chat(true) }
-                a.open = true
-            }
+            .Reopened => a.opens()
             .Quit => {
                 a.window.is_due = true
                 cmds.quit()
@@ -329,6 +339,8 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let link = Link.new()
     defer link.release()
     let (a, s) = began(word)
+    // Only `scripts/drive/play.sh` sets it.
+    a.has_tray = std.sys.Env.var("CLAWBAN_REOPEN") is .None
     if prefs is .Some(p) { a.restore_left(p.file) }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}) } {

@@ -180,9 +180,12 @@ test "a window that closes and opens again has the draft in its box, and a messa
     r.hear(.Chat { it: .Typed { slot: 2, heard: .Text { edit: 100_000, text: "Light the lamp", links: [], from: 0, to: 0, height: 20.0 } } })
     let seen = shell.App.asks(mut r.a)
     assert seen.any({ ask => ask is .Picture { id: 1, path: "/tmp/pier.png", .. } }) && shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .Some(_)
-    r.hear(.Closed)
-    assert shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .None
-    r.hear(.Reopened)
-    let again = shell.App.asks(mut r.a)
-    assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: 2, path: "/tmp/pier.png", .. } })
+    // Also from the menu bar's item.
+    for id in [2u64, 3] {
+        r.hear(.Closed)
+        assert shell.App.hear(r.a, .NoPicture { win: Win.Main, id: id - 1 }) is .None
+        r.hear(if id == 2 { .Reopened } else { .Tray { what: .Open } })
+        let again = shell.App.asks(mut r.a)
+        assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: found, path: "/tmp/pier.png", .. } && found == id })
+    }
 }

@@ -378,6 +378,13 @@ pub fn is_repo_part(text: str) -> bool {
 /// How the titles begin that Clawban gives the threads of cards.
 pub const CARD_MARK: str = "[🦞"
 
+/// The title with the board's name before it, in the place of any such mark it has. The name can't end the mark itself.
+pub fn with_mark(title: str, board: str) -> str {
+    let words: Vec<str> = []
+    for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") { if !word.trim().is_empty() { words.push(word.trim().clone()) } }
+    "${CARD_MARK} ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] ${without_mark(title)}"
+}
+
 /// A thread's title without the marks Clawban put before it, or the `#` of a heading.
 pub fn without_mark(title: str) -> str {
     let rest: str = title.trim()
