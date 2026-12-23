@@ -94,9 +94,7 @@ priv fn draw_delete(mut v: ui.View<In>, title: str, t: kit.Theme) {
             v.text("text", "The page and its versions go away for good. The board's cards and chats stay as they are.", t.words(mut v, .Body, .TextDim))
         }
     }, { mut v =>
-        v.space()
-        kit.button(mut v, "no", "Keep Canvas", kit.ButtonLook {}, t, .Cancel)
-        kit.button(mut v, "yes", "Delete Canvas", kit.ButtonLook { kind: .PrimaryDanger }, t, .Confirm)
+        kit.foot(mut v, kit.Foot { close: "Keep Canvas", go: "Delete Canvas", danger: true }, t, .Cancel, .Confirm)
     })
 }
 
@@ -122,8 +120,6 @@ priv fn draw_link(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             }
         }
     }, { mut v =>
-        v.space()
-        kit.button(mut v, "no", "Close", kit.ButtonLook {}, t, .Cancel)
-        kit.button(mut v, "yes", "Link", kit.ButtonLook { kind: .Primary, disabled: s.typed() is .None }, t, .Confirm)
+        kit.foot(mut v, kit.Foot { close: "Close", go: "Link", can_go: s.typed() is .Some(_) }, t, .Cancel, .Confirm)
     })
 }

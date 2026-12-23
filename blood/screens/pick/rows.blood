@@ -6,6 +6,7 @@ namespace screens.pick
 
 pub struct Rows {
     pub list: kit.Scroll
+    pub bars: kit.Bars = .WhenScrolling
     /// The key of the picked line, and "" for none.
     pub on: str = ""
     /// The picked line has the keyboard, so it is drawn out of sight too. The screen gives it no room there.
@@ -15,6 +16,23 @@ pub struct Rows {
 }
 
 pub fn Rows.new(keeps: bool = false) -> Rows { Rows { list: kit.Scroll.new([]), keeps } }
+
+/// What someone does in the list. Where the keyboard goes then is left to the screen.
+pub fn Rows.on<Msg>(mut r: Rows, what: FindIn, mut cmds: ui.Cmds<Msg>, wrap: |move FindIn| -> Msg from {}) -> Did {
+    match what {
+        .List { what } => {
+            r.list.on(what, mut cmds, { what => wrap(.List { what }) })
+            .Nothing
+        }
+        .Step { by } => if r.step(by) { .Picked } else { .Nothing }
+        .Line { key, takes } => {
+            let went = r.pick(key)
+            if takes && r.on == key { .Take } else if went { .Picked } else { .Nothing }
+        }
+        .Again => .Again
+        _ => .Nothing
+    }
+}
 
 /// Takes other lines, each about `guess` high. The place in the list stays, and so does what is picked while it is there. Else it is what
 /// came after it, else what came before, else the first.
@@ -46,6 +64,9 @@ pub fn Rows.pick(mut r: Rows, key: str) -> bool {
     r.keep()
     true
 }
+
+/// After a layout, `at` being the box that `found` is drawn in. True when it has to be laid out again.
+pub fn Rows.measured<Msg>(mut r: Rows, w: ui.Scene<Msg>, at: ui.Id) -> bool { r.list.measured(w, at.child("found").child("list")) }
 
 /// Goes over what can't be picked, stops at both ends and shows where it is. With nothing picked, Down and Up both give the first. False
 /// when another line isn't picked by it.

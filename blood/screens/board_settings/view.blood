@@ -19,9 +19,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         }
     }, { mut v =>
         let wrong = s.draft.wrong()
-        v.row("says", ui.Box { w: .Fill }) { mut v => if wrong != "" { v.text("wrong", wrong, t.words(mut v, .Meta, .RedText)) } else if s.refused != "" { v.text("refused", s.refused, t.words(mut v, .Meta, .RedText)) } }
-        kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Close)
-        kit.button(mut v, "save", "Save", kit.ButtonLook { kind: .Primary, disabled: wrong != "", busy: s.saving }, t, .Save)
+        kit.foot(mut v, kit.Foot { words: if wrong != "" { wrong.clone() } else { s.refused.clone() }, wrong: true, go: "Save", key: "save", can_go: wrong == "", busy: s.saving }, t, .Close, .Save)
     })
 }
 

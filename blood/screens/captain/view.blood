@@ -7,7 +7,7 @@ priv const DOT: f32 = 6.0
 
 /// `key` is the last part of `s.at`. `wrap` makes the window's own message of one of these. `room` draws what is under the bar, as
 /// `Panel.inside` says: a chat with what stands above it, the inbox or a canvas. It is called only if there is any.
-pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |In| -> Msg, room: |mut ui.View<Msg>|) {
+pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |move In| -> Msg, room: |mut ui.View<Msg>|) {
     let .Some(k) = s.known else { return }
     if !s.left.open { return }
     v.stack(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)), clip_children: true }) }) { mut v =>
