@@ -18,7 +18,7 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   No figure yet: tried only with a stand-in app. It is commit `bdc630ae3456c23e8e7daeb4f9eea64319cd6c1c` on the local branch
   `clawban/blood-build-2d-scrolling-and-the-basic-s-71c4`, which adds only `spikes/list-sweep/`, with a README on how to run it.
 - **2e, the web view for canvases:** five rounds of memory, with the web view's own processes counted, on both sides.
-  The view is `shell/page.blood`; there is no script for this yet. Then also film `scripts/drive/cases/mac/canvas-scroll.txt` once more on a
+  The view is `shell/page.blood`; there is no script for this yet. Then also film `scripts/drive/cases/windows/canvas-scroll.txt` once more on a
   calm Mac, for its frame rate.
 - **2f, the guard** (`mac guard`, a second process of the app): its memory and CPU on their own, with the app at rest. `measure.sh` switches it
   off with `CLAWBAN_REOPEN=off`, but users have it running, so Blood's total is given with it. No script for it yet.
