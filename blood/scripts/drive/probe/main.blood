@@ -1,0 +1,75 @@
+namespace probe
+
+@derive(Copy, Eq)
+pub enum Win { Main }
+
+pub enum Msg {
+    Pressed
+    Typed { change: ui.FieldChange }
+    Down { x: f32, y: f32, clicks: u32 }
+    Moved
+    Up { x: f32, y: f32 }
+    Wheel { dy: f32 }
+    Chord
+    Quit
+}
+
+pub struct Seen {
+    presses: u64 = 0
+    field: ui.TextField = ui.TextField {}
+    pointer: str = ""
+    moves: u64 = 0
+    wheel: f32 = 0.0
+    chords: u64 = 0
+}
+
+priv fn shell(_s: Seen, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window(.Main, "Probe", 400.0, 400.0)
+    sh.on_quit(.Quit)
+}
+
+priv fn draw(_win: Win, s: Seen, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Chord)
+    v.col("window", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { top: 40.0, left: 20.0, right: 20.0 } }) { mut v =>
+        v.button("press", "Press me", .Pressed)
+        v.text_field("field", "Field", s.field, ui.FieldSpec {}, { move change => Msg.Typed { change: move change } })
+        v.label("presses ${s.presses}, chords ${s.chords}")
+        v.label("typed ${s.field.value}")
+        v.label("wheel ${s.wheel}")
+        v.label("pointer ${s.pointer}")
+        v.col("pad", ui.Box { w: .Fill, h: .Fill }) { mut _v => }
+        v.on_input { move e => match e.kind {
+            .Down { button, clicks } => if button is .Left { .Send(.Down { x: e.x, y: e.y, clicks }) } else { .Pass }
+            .Move => .Send(.Moved)
+            .Up { .. } => .Send(.Up { x: e.x, y: e.y })
+            .Wheel { dy, .. } => .Send(.Wheel { dy })
+            _ => .Pass
+        } }
+    }
+}
+
+priv fn update(mut s: Seen, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Pressed => s.presses += 1
+        .Typed { change } => { let _ = s.field.apply_change(change) }
+        .Down { x, y, clicks } => {
+            s.moves = 0
+            s.pointer = "down $clicks at $x $y"
+        }
+        .Moved => s.moves += 1
+        .Up { x, y } => s.pointer = "up at $x $y after a move: ${s.moves > 5}"
+        .Wheel { dy } => s.wheel += dy
+        .Chord => s.chords += 1
+        .Quit => cmds.quit()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = Seen {}
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        while r.next(mut s, shell, draw, update) {}
+        0
+    }
+}

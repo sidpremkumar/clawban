@@ -1,0 +1,116 @@
+# Clawban in Blood: notes for agents
+
+The app's third port: Rust and Rune (`rust/`) to Blood, for lower memory and CPU. Port what the app does, not Rust's files
+line by line. The trials under `spikes/` answer "can Blood do X"; read their README before you solve something again.
+
+## Commands
+
+```sh
+blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
+blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
+blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the app's empty window
+blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
+```
+
+Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
+
+**GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
+branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
+
+## Packages
+
+`scripts/check.sh` reads this table. A package that isn't in it, or a dependency that isn't, fails.
+
+| Package | May depend on | Native code | What it is |
+| --- | --- | --- | --- |
+| `base` | nothing | no | Dates and ids. Plain values |
+| `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
+| `shell` | `base`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
+| `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
+| `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
+
+- A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
+- **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
+  package needs, and each function says what it uses with `needs`. `base` and `kit` have `caps: []`, so they can't.
+- **Nothing reads the time by itself.** Take a `base.Moment`, or a clock, as a parameter.
+- Missing things are Objective-C in `shell`, through `ffi`. Don't use Blood's `objc` package (it fails `blood check`), nor
+  its crypto or TLS.
+
+## Names to build on
+
+| Name | What |
+| --- | --- |
+| `base.Moment` | UTC to the millisecond, `Moment.parse(text)` and `.text()`, JSON as the Rust app writes it |
+| `base.Span` | The time between two: `t.since(earlier)`, `Span.minutes(5)`, `.compact()` "3h", `.ago()` "3h ago" |
+| `base.Id<base.of.Card>` | A UUID that can only be a card's: `Id.parse`, `.text()`, JSON. `base.of` has every kind |
+| `base.TextId<base.of.Thread>` | An id someone else gave out, as they wrote it |
+| `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
+| `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
+| `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
+| `t.icon(.Body)`, `t.icon_button()`, `t.bar(.Header)` | Sizes that follow the zoom |
+| `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows |
+| `t.scaled(32.0)` | A height that has to grow with the text |
+| `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
+| `kit.Look`, `kit.LookMode` | Dark or Light; and what Settings holds: System, Dark, Light |
+| `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's |
+
+Put a new colour or size in those tables, never in a screen.
+
+## Line budget
+
+`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Tests are
+`*_tests.blood` and `scripts/`. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
+not by dense code or less error handling. If you will go over, say why before you write it.
+
+## Tests
+
+- `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
+- Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
+- In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
+  `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
+  tree: use it before a `shot`.
+- `check.sh` runs them plain, with `--asan` and with `--ubsan`. They don't run Objective-C: play a case for that.
+
+## The user's Mac
+
+**Never take the keyboard, the pointer or the front of the screen while someone uses this Mac.** `play.sh` is made for that:
+the app gets no Dock icon, never becomes active, stays behind all windows, ignores the real pointer and has a pasteboard of
+its own. Events go straight into its own queue, and pictures are taken of the window even when it is covered.
+
+- `--takes-focus` is only for what really needs the keyboard: typing into a native text box, input methods, and AppKit
+  menus. It refuses unless nobody has touched the Mac for 5 minutes, and stops when someone does. Say in the PR which cases
+  need it. No case does yet.
+- Don't open the app any other way for a check, and don't write a second harness. Add commands to `scripts/drive/drive.m`.
+- The bundle id is `dev.clawban.blood`. Never use `com.sidpremkumar.clawban`, its preferences, `~/Library/Application
+  Support/Clawban` or port 47821. `play.sh` sets `CLAWBAN_HOME` to a folder of its own.
+- Never `pkill`, `killall` or kill by name. End only what you started, by pid, after a look at its command, children first.
+- The repo is public: made-up data only, and no user names, home paths or thread ids in files, pictures or PRs.
+
+## What may run beside what
+
+Every worktree shares this Mac, and a measurement is worthless if anything else works beside it. Ask before you start; the
+answer is exit 0, or exit 1 with the reason:
+
+| Command | Before | Refuses beside |
+| --- | --- | --- |
+| `blood/scripts/facts.py busy check` | Blood's `check.sh` (asks it itself) | a measurement |
+| `blood/scripts/facts.py busy` | a window (`play.sh` asks it itself), a simulator, a release build | a measurement, the Rust check |
+| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check |
+
+- **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 30 minutes and says for
+  whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
+- **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
+  depends on speed: if only such tests fail beside a Rust check, `check.sh` runs them again alone and shows both results. The
+  one alone counts.
+
+## Limits of Blood 0.0.19 that cost the trials time
+
+- `[T; N]` takes a number, not a named constant. A labelled argument can't skip one with a default before it.
+- No `Copy` over 64 bytes: `lint` counts it as a finding. Parameters borrow anyway.
+- `ui.app.Runner` draws before the app can place a native view, so it trails by a frame: hence our loop in `shell`.
+- Blood sees no right clicks, no system dark mode, no Increase Contrast, and can't type into its own editor of several lines.
+- A moving thing redraws the whole window at the display's rate, also when hidden: a spinner took 23% of a core. Use a Core
+  Animation layer.
+- `View.scroll` keeps its offset when content shrinks; `ui.VList` doesn't.
+- `blood lint` also reports on Blood's own packages. `check.sh` drops those.
