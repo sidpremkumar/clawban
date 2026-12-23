@@ -10,10 +10,10 @@ namespace engine
 /// `grafana_for` is the address that Grafana's token was entered for.
 pub struct SetUp {
     pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None, pub grafana_for: Option<str> = .None, pub only_rex: Option<bool> = .None
-    pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = []
+    pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = [], pub repo: Option<data.LocalRepo> = .None
 }
 
-pub bundle SetsUp = { outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools }
+pub bundle SetsUp = { outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos }
 
 const SECRETS: [str; 4] = [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]
 /// Longer than any key, and short enough for a header.
@@ -22,7 +22,7 @@ const LONGEST_KEY: u64 = 4_096
 const NOWHERE: str = "?"
 
 /// Whether it is for `set_up` and not for `carry_out`.
-pub fn takes_long(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 || what is .Tools { .. } }
+pub fn takes_long(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 || what is .Tools { .. } || what is .AddRepo { .. } }
 
 /// Does one of the commands that `takes_long` names, which only the user may ask for: `Owner` saw to that. `EndSignIn` must not wait
 /// behind a `SignIn`. What it gives goes to `Owner.has_set_up`. `grafana` is the
@@ -50,6 +50,12 @@ pub fn set_up(what: data.AppCommand, grafana: str, signing_in: Shared<std.sync.M
         .Tools { cli, on } => {
             outside.AgentTools.set_tools(cli, on)?
             SetUp { answer: told_of([]), tools: [tools_row(cli)] }
+        }
+        .AddRepo { folder } => {
+            let r: outside.Repo = outside.Repos.repo(folder)?
+            let parts: Vec<str> = r.path.split("/")
+            let title: str = parts[parts.len() - 1].clone()
+            SetUp { answer: told_of([]), repo: .Some(data.LocalRepo { title, default_branch: r.default_branch ?? "main", uses_clove: r.in_clove, path: r.path.clone() }) }
         }
         _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
