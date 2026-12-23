@@ -435,8 +435,10 @@ fn Watcher.say(mut w: Watcher, move what: data.Noticed) -> bool needs { data.Eng
 }
 
 /// Whether the engine took it. What it refuses it would refuse again, so nobody says that twice.
-fn tell_engine(change: str, move what: data.Noticed) -> bool needs { data.Engine } fails { data.Gone } {
-    let ask: data.Ask = data.Ask { change: change.clone(), by: .Clawban, command: .Noticed(move what) }
+fn tell_engine(change: str, move what: data.Noticed) -> bool needs { data.Engine } fails { data.Gone } { ask_engine(change, .Noticed(move what))? }
+
+fn ask_engine(change: str, move what: data.Command) -> bool needs { data.Engine } fails { data.Gone } {
+    let ask: data.Ask = data.Ask { change: change.clone(), by: .Clawban, command: move what }
     try {
         let _ = data.Engine.act(ask)?
         true
@@ -452,19 +454,21 @@ fn everything() -> Option<data.Workspace> needs { data.Engine } fails { data.Gon
 /// Whether an event is a reason to read the boards again.
 fn is_of_boards(event: data.Event) -> bool { event is .Changed(.Boards | .Board(_) | .Card(_)) }
 
-/// Runs a loop for each source and one for the clock, until the engine is gone and what still waits for an answer has it or gives up. How long a call may
-/// take is for the live services to say: nobody can call one off from here.
-pub fn watch(in_front: bool) needs { Watches, std.sys.Clock, std.tasks.Tasks } {
+/// Runs a loop for each source, one for the clock and one that syncs with Linear, until the engine is gone and what still waits for an
+/// answer has it or gives up. How long a call may take is for the live services to say: nobody can call one off from here.
+pub fn watch(in_front: bool) needs { Watches, Syncs, std.tasks.Tasks } {
     // From before anybody looks, so that no pull request can appear unseen.
     let first: Option<data.Workspace> = everything() ?? { return }
     scope {
         let t3 = fork { watch_one(.T3, in_front, .None) }
         let rex = fork { watch_one(.Rex, in_front, .None) }
         let clock = fork { keep_time() }
+        let linear = fork { keep_synced() }
         watch_one(.GitHub, in_front, first)
         std.tasks.Task.join_ok(move t3)
         std.tasks.Task.join_ok(move rex)
         std.tasks.Task.join_ok(move clock)
+        std.tasks.Task.join_ok(move linear)
     }
 }
 
@@ -489,7 +493,7 @@ pub fn Watcher.run(mut w: Watcher) needs { Watches, std.sys.Clock } fails { data
     while true {
         let next: Option<base.Moment> = .Some(moment().plus(LIVE))
         if everything()? is .Some(boards) { next = w.round(boards, moment())? }
-        ear.sleep(next)?
+        let _ = ear.sleep(next, { e => is_of_boards(e) })?
     }
 }
 
@@ -501,16 +505,16 @@ fn Ear.open() -> Ear needs { data.Engine } fails { data.Gone } {
     Ear { engine: start.engine, last: start.last }
 }
 
-/// Waits until `next`, or until the boards change. What changed while the loop was at work is there at once, so nothing is missed
+/// Waits until `next`, or until something happens that `matters`, and gives what happened by then. What changed while the loop was at work is there at once, so nothing is missed
 /// between its reading and its waiting.
-fn Ear.sleep(mut ear: Ear, next: Option<base.Moment>) needs { data.Engine, std.sys.Clock } fails { data.Gone } {
+fn Ear.sleep(mut ear: Ear, next: Option<base.Moment>, matters: fn(data.Event) -> bool) -> data.News needs { data.Engine, std.sys.Clock } fails { data.Gone } {
     loop {
         let wait: u64 = if next is .Some(at) { std.num.max<i64>(at.since(moment()).ms, 0).to_u64() } else { FOR_EVER_MS }
         let news: data.News = data.Engine.news(ear.engine, ear.last, wait)?
         ear.engine = news.engine.clone()
         ear.last = news.last
         let is_due: bool = if next is .Some(at) { at.ms <= moment().ms } else { false }
-        if is_due || news.missed || (news.events.any { e => is_of_boards(e) }) { return }
+        if is_due || news.missed || (news.events.any { e => matters(e) }) { return news }
     }
 }
 

@@ -33,6 +33,20 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// Only from the engine's own watchers.
     Noticed(Noticed)
 }
+/// Whether it is answered only when something outside is done, which can take minutes. Whoever asks gives it a thread of its own.
+pub fn Command.takes_long(command: Command) -> bool {
+    match command {
+        .Agent(what) => what is .Start { .. } | .QuickTask { .. }
+        .Crew(what) => what is .Start { .. } | .Replace { .. }
+        .Canvas(what) => what is .Draw { .. }
+        .Card(what) => what is .CreateTicket { .. }
+        // The user signs in, in the browser.
+        .App(what) => what is .SignIn
+        // A project in Linear, or an icon from the web.
+        .Board(what) => what.asks_first()
+        .Mission(_) | .Inbox(_) | .Pull(_) | .Noticed(_) => false
+    }
+}
 
 @derive(std.Json, Eq) pub enum BoardCommand {
     Create { name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
@@ -509,4 +523,6 @@ pub const INSTRUCTIONS: u32 = 28
     Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
     /// Time went by, for the reminders and for these boards' Inboxes.
     Clock { looks: Vec<InboxLook> }
+    /// The user's projects in Linear, all of them, for the sidebar. The engine keeps them in memory, and no rule hears of it.
+    Suggested { projects: Vec<Named> }
 }

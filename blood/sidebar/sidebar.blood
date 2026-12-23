@@ -6,8 +6,6 @@ namespace sidebar
 pub const LEAST: f32 = 200.0
 pub const MOST: f32 = 420.0
 pub const WIDTH: f32 = 230.0
-/// How far an arrow key moves its edge.
-priv const NUDGE: f32 = 10.0
 
 @derive(Eq) pub enum Out {
     /// For the engine.
@@ -22,6 +20,16 @@ priv const NUDGE: f32 = 10.0
     Browse { url: str }
     /// The width, or what is folded, is another: the window keeps it.
     Keep
+    Agent { card: base.Id<base.of.Card>, what: AgentDo }
+    /// Its finished run was seen; `.None` for all.
+    Read { card: Option<base.Id<base.of.Card>> }
+    Back
+    Forward
+    AppSettings
+    /// The settings of a service.
+    Fix(data.Service)
+    /// Rex is to be used from now on.
+    OfferRex
     /// Open the menu `Sidebar.menu` makes, at a point of the window.
     Menu { of: Of, x: f32, y: f32 }
 }
@@ -30,7 +38,12 @@ priv const NUDGE: f32 = 10.0
 @derive(Copy, Eq) pub enum On { Nothing, Bridge, Board(base.Id<base.of.Board>) }
 
 /// What a menu is about.
-@derive(Eq) pub enum Of { New, Board(base.Id<base.of.Board>), Section(base.Id<base.of.Section>), Offer { project: str } }
+@derive(Eq) pub enum Of {
+    New, Board(base.Id<base.of.Board>), Section(base.Id<base.of.Section>), Offer { project: str }
+    Agent(base.Id<base.of.Card>)
+    /// Which of its pull requests to open.
+    Reviews(base.Id<base.of.Card>)
+}
 
 /// What is asked over the window before it is done.
 @derive(Copy, Eq) pub enum Question {
@@ -39,8 +52,6 @@ priv const NUDGE: f32 = 10.0
     Delete(base.Id<base.of.Board>)
     Complete { board: base.Id<base.of.Board>, done: bool }
 }
-
-@derive(Copy, Eq) pub enum EdgeIn { Down { x: f32 }, Move { x: f32 }, Up, Cancel, Wider, Narrower }
 
 pub enum In {
     // The pointer on a row that can be dragged.
@@ -72,7 +83,16 @@ pub enum In {
     Name { what: kit.FieldIn }
     Upper { what: kit.ScrollIn }
     Lower { what: kit.ScrollIn }
-    Edge { what: EdgeIn }
+    Edge { what: kit.EdgeIn }
+    Agent { card: base.Id<base.of.Card>, what: AgentDo }
+    Read { card: Option<base.Id<base.of.Card>> }
+    Back
+    Forward
+    /// The list of services.
+    Services { open: bool }
+    AppSettings
+    Fix(data.Service)
+    OfferRex
     /// ⌘B.
     Toggle
 }
@@ -81,11 +101,13 @@ pub struct Sidebar {
     /// The id of its view, which `draw` gets the last part of as its key, and that of what lies over the window.
     pub at: ui.Id
     pub over: ui.Id
+    /// The id of the view `draw_beside` makes, if the window has one.
+    pub beside: ui.Id = ui.Id.none()
     pub on: On = .Nothing
     /// How much waits on the user, over all boards.
     pub waiting: u64 = 0
     /// What counts as waiting now: a card that a coordinator has doesn't until its time is over. Whoever owns the window sets it
-    /// once a minute and draws again; the sidebar reads no clock.
+    /// when `next_look` says so; the sidebar reads no clock.
     pub now: base.Moment = base.Moment { ms: 0 }
     /// Linear is connected.
     pub can_sync: bool = false
@@ -95,7 +117,19 @@ pub struct Sidebar {
     pub bars: kit.Bars = .WhenScrolling
     /// Pictures of boards, by the name of their file.
     pub pictures: Map<str, ui.ImageId> = Map.new()
+    /// How the services stand, from the page `Connections`.
+    pub services: Vec<data.ServiceRow> = []
+    /// Rex is on this Mac and isn't used, and there is no T3 Code: the engine says so.
+    pub offers_rex: bool = false
+    /// Whether the window's `History` has a place there.
+    pub can_back: bool = false
+    pub can_forward: bool = false
     pub outs: Vec<Out> = []
+    /// The list of services, and the line it is over.
+    list_open: Option<kit.Layer> = .None
+    /// The moment the agents were listed for, and when the first of them changes its group.
+    listed: base.Moment = base.Moment { ms: 0 }
+    regroup: Option<i64> = .None
     page: data.BoardsPage
     revision: Option<u64> = .None
     /// How often the rows were made.
@@ -113,8 +147,7 @@ pub struct Sidebar {
     asking: Option<Question> = .None
     /// What is in the field of either.
     typed: ui.TextField = ui.TextField {}
-    /// The edge in hand: where the pointer took it, and how wide the sidebar was.
-    edge: Option<(f32, f32)> = .None
+    edge: kit.Edge = kit.Edge {}
     focus: ui.Id = ui.Id.none()
 }
 
@@ -128,9 +161,14 @@ pub fn Sidebar.wide(s: Sidebar) -> f32 { if s.hidden { 0.0 } else { s.width } }
 /// Within the limits. A saved width that is no number is as at first.
 pub fn within(width: f32) -> f32 { if width.is_finite() { std.num.clamp(width, LEAST, MOST) } else { WIDTH } }
 
-/// Takes the page, which costs nothing while its revision is the one it has. What is in hand stays there unless it is gone.
+/// Takes the page. With the revision it has, that costs nothing, and rows are made again only once an agent changed its group
+/// since. What is in hand stays there unless it is gone.
 pub fn Sidebar.show(mut s: Sidebar, page: data.BoardsPage, revision: u64) {
-    if s.revision == .Some(revision) { return }
+    if s.revision == .Some(revision) {
+        // A clock that was set back counts as well.
+        if s.now.ms < s.listed.ms || s.regroup is .Some(ms) && s.now.ms >= ms { s.list(s.tops()) }
+        return
+    }
     s.revision = .Some(revision)
     let tops = s.tops()
     s.page = page.clone()
@@ -174,7 +212,10 @@ priv const GUESS: f32 = 20.0
 
 priv fn Sidebar.list(mut s: Sidebar, tops: (str, str)) {
     s.made += 1
-    s.rows = upper(s.page)
+    s.listed = s.now
+    s.regroup = .None
+    for c in s.page.agents { s.regroup = regroups(c, s.now, s.regroup) }
+    s.rows = upper(s.page, s.folded, s.now)
     s.pinned = lower(s.page, s.folded)
     refill(mut s.upper, s.rows, s.page, tops.0)
     refill(mut s.lower, s.pinned, s.page, tops.1)
@@ -206,7 +247,10 @@ priv fn Sidebar.can_drag(s: Sidebar, what: Moving) -> bool {
 
 fn Sidebar.upper_id(s: Sidebar) -> ui.Id { s.at.child("inside").child("upper") }
 fn Sidebar.lower_id(s: Sidebar) -> ui.Id { s.at.child("inside").child("pinned").child("lower") }
-pub fn Sidebar.new_id(s: Sidebar) -> ui.Id { s.at.child("inside").child("top").child("new").child("press") }
+/// Where Back, Forward and New are: over the sidebar, or while it is hidden in the strip beside it.
+fn Sidebar.nav_id(s: Sidebar) -> ui.Id { if s.hidden { s.beside } else { s.at.child("inside").child("top") } }
+pub fn Sidebar.new_id(s: Sidebar) -> ui.Id { s.nav_id().child("new").child("press") }
+pub fn Sidebar.services_id(s: Sidebar) -> ui.Id { s.at.child("inside").child("foot").child("services") }
 pub fn Sidebar.edge_id(s: Sidebar) -> ui.Id { s.at.child("edge") }
 
 /// The place of a row by its key, in the list it is in.
@@ -226,7 +270,7 @@ fn Sidebar.name_id(s: Sidebar, id: base.Id<base.of.Board>) -> ui.Id { s.row_id(b
 fn Sidebar.sheet_id(s: Sidebar) -> ui.Id { s.over.child("question").child("place").child("raised").child("panel") }
 
 fn Sidebar.of_id(s: Sidebar, of: Of) -> ui.Id {
-    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project") }
+    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project"), .Agent(id) | .Reviews(id) => s.press_id(agent_key(id)) }
 }
 
 /// Takes from a layout what the sidebar goes by. The main loop calls it after each, and for true lays out again.
@@ -240,6 +284,10 @@ pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>) -> bool {
     }
     if s.hidden { return false }
     let again = s.upper.measured(w, s.upper_id())
+    if s.list_open is .Some(open) && w.rect_of(open.from) is .Some(at) && at != open.at {
+        s.list_open = .Some(kit.Layer { from: open.from, at })
+        again = true
+    }
     if s.lower.measured(w, s.lower_id()) { again = true }
     if w.rect_of(s.upper_id()) is .Some(r) { s.area = r }
     if s.focus != w.focused() {
@@ -364,32 +412,19 @@ priv fn Sidebar.named(mut s: Sidebar, what: kit.FieldIn, mut cmds: ui.Cmds<In>) 
 }
 
 priv fn Sidebar.fold(mut s: Sidebar, part: Part) {
-    match part { .Completed => s.folded.completed = !s.folded.completed, .Suggested => s.folded.suggested = !s.folded.suggested }
+    match part { .Completed => s.folded.completed = !s.folded.completed, .Suggested => s.folded.suggested = !s.folded.suggested, .Agents => s.folded.agents = !s.folded.agents }
     let tops = s.tops()
     s.list(tops)
     s.outs.push(.Keep)
 }
 
-priv fn Sidebar.drag_edge(mut s: Sidebar, what: EdgeIn) {
-    match what {
-        .Down { x } => s.edge = .Some((x, s.width))
-        .Move { x } => if s.edge is .Some((from, was)) { s.width = within(was + x - from) }
-        .Up => if std.mem.replace(mut s.edge, .None) is .Some((_, was)) && was != s.width { s.outs.push(.Keep) }
-        .Cancel => if std.mem.replace(mut s.edge, .None) is .Some((_, was)) { s.width = was }
-        .Wider | .Narrower => {
-            let to = within(s.width + (if what is .Wider { NUDGE } else { -NUDGE }))
-            if to != s.width {
-                s.width = to
-                s.outs.push(.Keep)
-            }
-        }
-    }
-}
+priv fn Sidebar.drag_edge(mut s: Sidebar, what: kit.EdgeIn) { if s.edge.on(what, mut s.width, within) { s.outs.push(.Keep) } }
 
 priv fn Sidebar.toggle(mut s: Sidebar, mut cmds: ui.Cmds<In>) {
     s.stop_renaming(true)
     s.hold = .Free
     s.drag_edge(.Cancel)
+    s.list_open = .None
     s.hidden = !s.hidden
     if s.hidden { cmds.focus(ui.Id.none()) }
 }
@@ -431,6 +466,20 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
         .Upper { what } => s.upper.on(what, mut cmds, { what => .Upper { what } })
         .Lower { what } => s.lower.on(what, mut cmds, { what => .Lower { what } })
         .Edge { what } => s.drag_edge(what)
+        .Agent { card, what } => s.outs.push(.Agent { card, what })
+        .Read { card } => s.outs.push(.Read { card })
+        .Back => s.outs.push(.Back)
+        .Forward => s.outs.push(.Forward)
+        .Services { open } => {
+            if !open && s.list_open is .Some(_) { cmds.focus(s.services_id().child("press")) }
+            s.list_open = if open { .Some(kit.Layer { from: s.services_id(), at: ui.Rect.zero() }) } else { .None }
+        }
+        .AppSettings => s.outs.push(.AppSettings)
+        .Fix(service) => {
+            s.list_open = .None
+            s.outs.push(.Fix(service))
+        }
+        .OfferRex => s.outs.push(.OfferRex)
         .Toggle => s.toggle(mut cmds)
     }
 }

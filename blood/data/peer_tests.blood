@@ -204,3 +204,16 @@ test "whoever publishes a canvas can't say which version it is, or when" {
         assert forged != sent && std.json.decode<Command>(forged)? == publish
     }
 }
+
+test "what is done outside before the answer takes long, and nothing else" {
+    let (web, mac): (BoardEdit, BoardEdit) = (.IconFrom { path: "https://example.com/a.png" }, .IconFrom { path: "/work/a.png" })
+    let long: Vec<Command> = [
+        .Agent(.Start { card: card(), how: start() }), .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() })
+        .Crew(.Start { board: board(), seat: .Captain, how: start() }), .Crew(.Replace { board: board(), seat: .Captain }), .Card(.CreateTicket { card: card() })
+        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn)
+        new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
+        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] })
+    ]
+    for one in long { assert one.takes_long() }
+    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), act(.Comment { text: "t" }), .App(.Look { at: .None }), .Agent(.Detach { card: card() })] { assert !one.takes_long() }
+}
