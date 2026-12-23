@@ -1,0 +1,29 @@
+/// What a new agent on a card is told.
+namespace crew
+
+/// The card's own words, then `extra`, then what every agent hears. A quick task that is a slash command goes as the user typed
+/// it. For an agent in Rex, or on a board that is, what others may have written is marked as such.
+fn card_prompt(card: data.Card, board: data.Board, extra: str, fence: base.Fence) -> str {
+    let notes: str = card.notes.trim()
+    if (card.allow_slash_passthrough ?? false) && notes.starts_with("/") { return if extra.trim().is_empty() { notes } else { "$notes\n\n${extra.trim()}" } }
+    let is_marked: bool = board.rex.is_some() || runs_in(card, board) == .Rex
+    let parts: Vec<str> = []
+    if is_marked { parts.push(fence.instruction()) }
+    parts.push("# ${if is_marked { fence.block(card.title) } else { card.title.clone() }}")
+    let issue: Option<data.IssueLink> = issue_of(card)
+    if issue is .Some(link) { parts.push("Linear issue: ${link.identifier} (${link.url})") }
+    if !card.notes.is_empty() { parts.push(if is_marked { fence.block(card.notes) } else { card.notes.clone() }) }
+    if !extra.trim().is_empty() { parts.push(extra.clone()) }
+    // A stage's proof is read from its pull request, so its agent has to put it there.
+    if card.mission_id.is_some() { parts.push(prompts.PROOF_IN_PR.clone()) }
+    if !board.linked_canvases.is_empty() { parts.push(canvases(board)) }
+    let mentions: str = if issue is .Some(link) { " whose title or description mentions ${link.identifier}" } else { "" }
+    parts.push("---\nYou are working in your own git worktree on a fresh branch. Make the change, run the relevant checks, commit, push the branch and open a pull request$mentions. If something is ambiguous, ask before guessing.")
+    std.text.join(parts, "\n\n")
+}
+
+priv fn canvases(board: data.Board) -> str {
+    let lines: Vec<str> = []
+    for c in board.linked_canvases { lines.push("- ${c.value.title}: https://studio.vitalize.build/c/${c.value.id.text} (id `${c.value.id.text}`)") }
+    "## Board canvas\n\nThe board \"${board.name}\" tracks its work in:\n${std.text.join(lines, "\n")}\n\nA linked canvas is the board's living tracking page on Vitalize Studio. Read it with the Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id keeps the link and bumps the version; only the canvas's owner can change it); add PRs or issues to it with canvas__link {id, refs}."
+}

@@ -44,7 +44,10 @@ priv fn quick_task(
     boards.boards[b].value.last_task_project_id = project
     let made: base.Id<base.of.Card> = card.id
     boards.cards.push(json.keep(card))
-    data.Outcome { answer: data.Answer { made: [.Card(made)], notes: [] }, next: [.Agent(.Start { card: made, how: how.clone() })] }
+    // What it should do is on the card now, and `prompt` would be said besides.
+    let own: data.Start = how.clone()
+    own.prompt = .None
+    data.Outcome { answer: data.Answer { made: [.Card(made)], notes: [] }, next: [.Agent(.Start { card: made, how: own })] }
 }
 
 /// A prompt's first line with a letter or number in it, else its first line: a pasted block opens with a bare ```.
