@@ -44,7 +44,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
 | `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
-| `linear` | `base`, `data`, `json` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules` |
+| `linear` | `base`, `data`, `json`, `outside` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear` |
 | `rules` | `base`, `data`, `json` | no | What a command does to boards, cards, the inbox and canvases, and what their pages say: `rules.Rules` |
 | `engine` | `base`, `data`, `files`, `json` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |

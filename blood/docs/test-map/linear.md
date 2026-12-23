@@ -40,26 +40,38 @@ what the clock starts belongs to `monitor`.
 | `clawban-integrations/src/linear/sync/property_tests.rs` `no_edit_is_dropped_without_a_word` | `linear/any_tests.blood` "any mix of edits on both sides settles in one sync, and none of the user's is lost without a word" |
 | `clawban-integrations/src/linear/sync/property_tests.rs` `a_refused_edit_is_undone_and_reported` | `linear/any_tests.blood` "whatever Linear refuses is told by the card's name" |
 
+### Going back to the Rust app
+
+A note `new:<card>:<when>:<id>` stands in `linearSync` under a key that is no issue's id. The Rust app isn't harmed by it, by its
+code: a `LinearIssueId` is any text and the note has all of an `AgreedIssue`, so the file is read whole; `plan` goes through the
+cards and Linear's issues and only looks entries up by an issue's id, so nothing is archived or removed for it; `Applier::agree`
+keeps only the entries of linked issues, so the first pass drops it. The card has no issue yet and gets one, as it always did there.
+
+### Known gap
+
+When the answer to a new issue got lost with a sign-in, whose server takes no id of ours, and somebody renames that very issue in
+Linear before the next pass, it isn't recognized as the card's: it gets a card of its own, and the first card a second issue.
+
 ## Asking Linear
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/linear/tests.rs` `an_api_key_goes_bare_to_graphql` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `a_rejected_api_key_is_not_retried` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `an_api_key_goes_bare_to_graphql` | `linear/gql_tests.blood` "the key goes bare, only in its header; without one nothing is asked" |
+| `clawban-integrations/src/linear/tests.rs` `a_rejected_api_key_is_not_retried` | `linear/gql_tests.blood` "what goes wrong is told apart, and only Linear's own no is a refusal" |
 | `clawban-integrations/src/linear/tests.rs` `a_sign_in_wins_over_an_api_key` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `errors_are_told_apart` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `issues_are_read_page_by_page` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `a_list_cut_short_says_so` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `one_issue_comes_with_its_comments_when_asked` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `states_come_in_linears_order` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `a_mutation_that_did_not_work_is_a_refusal` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `update_set_sends_milestone_id` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `update_clear_sends_null` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `update_keep_omits_key` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `create_issue_milestone` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `list_milestones_decodes` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `create_and_update_milestone` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `issues_query_decodes_project_milestone` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `errors_are_told_apart` | `linear/gql_tests.blood` "what goes wrong is told apart, and only Linear's own no is a refusal" |
+| `clawban-integrations/src/linear/tests.rs` `issues_are_read_page_by_page` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
+| `clawban-integrations/src/linear/tests.rs` `a_list_cut_short_says_so` | `linear/gql_tests.blood` "issues are read page by page, all of them or none". On purpose not as in Rust, which stopped at 2,000 issues and went on with a part: here up to 6,000 are read, and more fail with a text that says what to do |
+| `clawban-integrations/src/linear/tests.rs` `one_issue_comes_with_its_comments_when_asked` | `linear/gql_tests.blood` "one issue, a search, and what is due". They always come along; each is cut at 20,000 bytes, which Rust doesn't do |
+| `clawban-integrations/src/linear/tests.rs` `states_come_in_linears_order` | `linear/gql_tests.blood` "states come in Linear's order, and projects and milestones with what they say" |
+| `clawban-integrations/src/linear/tests.rs` `a_mutation_that_did_not_work_is_a_refusal` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `update_set_sends_milestone_id` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `update_clear_sends_null` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `update_keep_omits_key` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `create_issue_milestone` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `list_milestones_decodes` | `linear/gql_tests.blood` "states come in Linear's order, and projects and milestones with what they say" |
+| `clawban-integrations/src/linear/tests.rs` `create_and_update_milestone` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `issues_query_decodes_project_milestone` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
 | `clawban-integrations/src/linear/tests.rs` `no_secret_is_ever_printed` | later: step 6: `linear`: asking Linear |
 | `clawban-integrations/src/linear/mcp_tests.rs` `a_sign_in_goes_to_the_mcp_server_as_bearer` | later: step 6: `linear`: asking Linear |
 | `clawban-integrations/src/linear/mcp_tests.rs` `a_rejected_token_is_refreshed_once_and_retried` | later: step 6: `linear`: asking Linear |
