@@ -25,11 +25,16 @@ priv fn sides(look: iosspike.Look, top: f32, bottom: f32) -> ui.Insets {
     ui.Insets { left: look.left + 16.0, top, right: look.right + 16.0, bottom }
 }
 
+/// A button the size of the card, with the words painted on top. A clickable `col` would be simpler, but it has no
+/// label of its own, and on iOS Blood leaves things without a label out of what VoiceOver sees.
 priv fn draw_card(c: iosspike.Card, mut v: ui.View<iosspike.Msg>, box: ui.StyleId, title: ui.StyleId, muted: ui.StyleId) {
-    v.col_at("card", c.id, ui.Box { gap: 4.0, style: box }) { mut v =>
-        v.on_click(.Open(c.id))
-        v.text("title", c.title, title)
-        v.text("note", c.note, muted)
+    v.stack_at("card", c.id, ui.Box {}) { mut v =>
+        v.button_box("open", "${c.title}, ${c.note}", .Fill, .Fill, box, .Open(c.id))
+        v.col("words", ui.Box { gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.decorative()
+            v.text("title", c.title, title)
+            v.text("note", c.note, muted)
+        }
     }
 }
 
@@ -42,7 +47,7 @@ priv fn draw_board(s: iosspike.State, mut v: ui.View<iosspike.Msg>) {
     let muted = ink(mut v, look, 14.0, ui.FACE_REGULAR, t.muted)
     let box = v.style(ui.Style {
         bg: .Some(t.surface), pressed_bg: .Some(t.border), radius: 12.0
-        border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(12.0)
+        border_w: 1.0, border: .Some(t.border), color: .Some(ui.Color.clear())
     })
     v.col("head", ui.Box { gap: 2.0, pad: sides(look, look.top + 8.0, 8.0) }) { mut v =>
         v.text("title", "Garden board", heading)

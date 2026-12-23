@@ -19,18 +19,22 @@ class PhoneTest: XCTestCase {
         app.launch()
     }
 
+    var typed: String { field.value as? String ?? "" }
+
+    /// Upper or lower case: iOS itself turns "Buy" into "buy" on this simulator, in a plain UITextField too.
     func card(_ title: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@", title)).firstMatch
     }
 
     func type(_ text: String) {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no software keyboard")
         let tip = app.buttons["Continue"]
         if tip.exists { tip.tap() }
+        let shift = app.keyboards.buttons["shift"]
         for letter in text {
             if letter == " " { app.keyboards.keys["space"].tap(); continue }
             let key = app.keyboards.keys[String(letter)]
-            if !key.exists { app.keyboards.buttons["shift"].tap() }
+            if !key.exists { shift.tap() }
             key.tap()
         }
     }

@@ -5,7 +5,7 @@ final class TextTests: PhoneTest {
         open()
         field.tap()
         type("Buy twine")
-        XCTAssertEqual(field.value as? String, "Buy twine")
+        XCTAssertEqual(typed.lowercased(), "buy twine")
         keep("typing")
         add.tap()
         let card = card("Buy twine")
@@ -34,9 +34,9 @@ final class TextTests: PhoneTest {
         open()
         field.tap()
         type("teh helo ")
-        note("autocorrect: 'teh helo ' became '\(field.value as? String ?? "")'")
+        note("autocorrect: 'teh helo ' became '\typed'")
         keep("autocorrect")
-        XCTAssertNotEqual((field.value as? String)?.lowercased(), "teh helo ")
+        XCTAssertNotEqual(typed.lowercased(), "teh helo ")
     }
 
     func testSelectCopyAndPaste() {
@@ -57,16 +57,16 @@ final class TextTests: PhoneTest {
         handle.press(forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: 110, dy: field.frame.height / 2)))
         keep("handle")
         type("x")
-        note("typing over a dragged selection left '\(field.value as? String ?? "")'")
-        XCTAssertLessThan((field.value as? String ?? "").count, "x leaves".count, "the handle took in part of the second word")
+        note("typing over a dragged selection left '\typed'")
+        XCTAssertLessThan(typed.count, "x leaves".count, "the handle took in part of the second word")
         field.press(forDuration: 1)
         let paste = app.menuItems["Paste"].firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 3))
         paste.tap()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
         if allow.waitForExistence(timeout: 1) { allow.tap() }
-        note("after paste: '\(field.value as? String ?? "")'")
-        XCTAssertTrue((field.value as? String ?? "").contains("Rake"))
+        note("after paste: '\typed'")
+        XCTAssertTrue(typed.lowercased().contains("rake"))
         keep("paste")
     }
 }

@@ -88,7 +88,7 @@ final class ScreenTests: PhoneTest {
         sleep(3)
         app.activate()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertEqual(field.value as? String, "Half")
+        XCTAssertEqual(typed.lowercased(), "half")
         keep("back")
         if !app.keyboards.firstMatch.exists { field.tap() }
         add.tap()

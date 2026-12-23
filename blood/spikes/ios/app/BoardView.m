@@ -278,7 +278,8 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len
     if (spike_ios_slots(_handle, (float *)&at, sizeof at / sizeof(float)) == 0) return;
 
     if (_field.font.pointSize != 17 * text) _field.font = [UIFont systemFontOfSize:17 * text];
-    _field.keyboardAppearance = dark ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
+    UIKeyboardAppearance keys = dark ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
+    if (_field.keyboardAppearance != keys) _field.keyboardAppearance = keys;
     BOOL shown = at.fieldShown != 0;
     if (shown) _field.frame = CGRectInset(rect(at.field), 12, 1);
     if (!shown && _field.isFirstResponder) [_field resignFirstResponder];

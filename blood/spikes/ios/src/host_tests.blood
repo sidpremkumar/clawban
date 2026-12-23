@@ -89,14 +89,17 @@ test "every card and button has a name for VoiceOver" {
     provide { ui.WindowHost } {
         let h = phone(true)
         let names: Vec<str> = []
+        let buttons: u64 = 0
         for node in h.surface.shell.a11y_nodes {
+            if node.role == ui.engine.Role.Button.raw() { buttons = buttons + 1 }
             let text = h.surface.window.a11y.curr.bytes.view_of()
             let from = node.label_at.to_u64()
             names.push(std.text.from_utf8_lossy(text[from..from + node.label_len.to_u64()]))
         }
         assert names.contains("Garden board")
         assert names.contains("Add")
-        assert names.len() > 6
+        assert names.contains("Water the tomato seedlings, Made-up card 1 of 120")
+        assert buttons > 6
         for name in names { assert !name.is_empty() }
     }
 }
