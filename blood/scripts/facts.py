@@ -50,7 +50,8 @@ def running(listed, me, folder_of):
             continue
         path = pathlib.PurePath(script[1]) if script else None
         if not path or path.name == "measure.sh":
-            found.add("a measurement")
+            # A try measures nothing that counts, so nothing has to wait for it.
+            found |= set() if " --try" in command else {"a measurement"}
         elif path.name == "check.sh":
             # Both have the same name, so a path that doesn't tell needs the folder the script works in.
             folder = path.parts[-3] if len(path.parts) > 2 else folder_of(pid)
