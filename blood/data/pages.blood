@@ -72,12 +72,17 @@ namespace data
 
 @derive(std.Json, Eq) pub enum Page {
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
-    Pulls(Vec<PullRow>), Pull(PullPage), AllPulls(PullsPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Sessions(SessionsPage), Settings(SettingsPage), Query(Series)
+    Pulls(Vec<PullRow>), Pull(PullPage), AllPulls(PullsPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
     Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
+    /// 26 of these carry something, and Blood 0.0.19 refuses the tests with one more. So what comes next goes into one that is there.
+    Own(Own)
 }
+
+/// What goes through all boards, for the user's own windows.
+@derive(std.Json, Eq) pub enum Own { Sessions(SessionsPage) }
 
 /// The sessions that a prompt seems to be about, and the first issue of Linear's it names that no card has.
 @derive(std.Json, Eq) pub struct SessionsPage { pub like: Vec<Like> = [], pub ticket: Option<str> = .None }

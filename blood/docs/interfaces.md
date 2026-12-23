@@ -239,7 +239,7 @@ where its packages' rows add up to more.
   something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds
   up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
 - **`Read.Sessions(words)` is what a new session's words are about**: cards with an agent, with why (`LikeWhy`), and in `ticket` an issue
-  they name that no card has. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
+  they name that no card has, as `Page.Own(.Sessions)`. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
