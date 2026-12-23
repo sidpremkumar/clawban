@@ -42,7 +42,7 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         std.sys.Fs.remove_tree(FOLDER)?
         let o: Owner = opened("one")?
         in_t3(mut o)
-        let known: outside.Known = outside.Known { issues: issues.clone(), made: [outside.Made { path: MADE, branch: "pond", kind: .Git }] }
+        let known: outside.Known = outside.Known { issues: issues.clone(), repos: [outside.Repo { path: "/work/garden", default_branch: .None, layout: .Plain, in_clove: false }], made: [outside.Made { path: MADE, branch: "pond", kind: .Git }] }
         if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
             let new: data.Agent = agent.value.clone()
             new.thread_id = text_id(if in_rex { "rex:block:b" } else { "new" })
@@ -63,7 +63,7 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
             Shared.with_mutex(owner) { mut now =>
                 let agent: Option<json.Kept<data.Agent>> = now.boards.value.cards[0].value.agent.clone()
                 Ran {
-                    asked: Shared.with_mutex(state) { mut k => k.asked.clone() }, failed: went.map({ f => f.1.clone() })
+                    asked: Shared.with_mutex(state) { mut k => k.asked.filter({ line => line != "repos.repo /work/garden" }) }, failed: went.map({ f => f.1.clone() })
                     agent: if agent is .Some(one) { .Some(one.value.clone()) } else { .None }
                     inbox: now.boards.value.boards[0].value.inbox.map({ i => i.value.clone() }), starting: now.seen.starting.len(), left: [t.text.clone() for t in now.undone]
                 }
@@ -85,6 +85,18 @@ test "an agent that runs is on its card, and the one before is let go of only th
         // The new one is on the card, so only this says that the one before is still there.
         let both: Ran = starts_on(true, how(), [("agents.act old", .Refused)], .Some(old))?
         assert both.agent.is_some() && both.left.len() == 1 && both.left[0].contains("couldn't let go")
+    }
+}
+
+test "in a folder without git the agent works in the folder itself, and says so when a worktree was asked for" {
+    provide { files.Fake } {
+        for (in_rex, wanted, said) in [(false, Option<bool>.None, 0u64), (true, .None, 0), (false, .Some(true), 1), (true, .Some(true), 1), (true, .Some(false), 0)] {
+            let there: data.Start = how()
+            there.worktree = wanted
+            let came: Ran = starts_on(in_rex, there, [("repos.repo", .NotFound)])?
+            assert came.failed.is_empty() && came.agent.is_some() && came.left.len() == said && (said == 0 || came.left[0] == "The folder has no git, so the agent works in it directly.")
+            assert came.asked == (if in_rex { ["passes.issue", "agents.start /work/garden - $TOKEN", "passes.activate cb_new b"] } else { ["agents.start in T3"] })
+        }
     }
 }
 

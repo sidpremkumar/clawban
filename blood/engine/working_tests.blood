@@ -9,13 +9,13 @@ test "what belongs together is done in its order, and nothing else waits for it"
     let begun: Vec<(str, u64)> = []
     loop {
         let .Some(job) = t.begin() else { break }
-        begun.push((job.lane.clone(), if job.work is .Errands(all) { all.len() } else { 0 }))
+        begun.push((job.lanes[0].clone(), if job.work is .Errands(all) { all.len() } else { 0 }))
     }
     // The second time something is for `a` it waits, and `c` behind it doesn't.
     assert begun == [("a", 2), ("linear", 2), ("b", 1), ("c", 1)] && t.jobs.len() == 1
     t.busy.retain({ lane => lane != "a" })
     let last: Option<Job> = t.begin()
-    assert last is .Some(job) && job.lane == "a" && t.begin().is_none()
+    assert last is .Some(job) && job.lanes == ["a"] && t.begin().is_none()
     // A message to somebody never waits for a start.
     assert lanes([Errand { command: seating(.Captain), by_user: true }, Errand { command: .Agent(.Start { card: FIRST, how: how() }), by_user: true }, sending("a")]).len() == 3
     // The names that T3 has for one thread are one lane.

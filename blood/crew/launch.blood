@@ -57,6 +57,15 @@ pub fn card_launch(
     }
 }
 
+/// The folder of whose repository the card's agent would get a worktree. `.None` when it works in the folder itself.
+pub fn repo_folder(card: data.Card, board: data.Board, how: data.Start) -> Option<str> {
+    let (rex, t3) = (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }, if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() })
+    let (folder, in_folder): (str, Option<bool>) = if (how.runtime ?? runs_in(card, board)) == .Rex && rex is .Some(at) {
+        (at.value.repo_path.clone(), at.value.project_folder)
+    } else if t3 is .Some(at) { (at.value.workspace_root.clone(), at.value.project_folder) } else { return .None }
+    if folder.is_empty() || !(how.worktree ?? !(in_folder ?? false)) { .None } else { .Some(folder) }
+}
+
 /// The app the card itself names, else its board's. `rules` asks in the same order whether an agent may work in the folder.
 priv fn runs_in(card: data.Card, board: data.Board) -> data.Runtime {
     if card.agent is .Some(agent) { return agent.value.runs_in() }
