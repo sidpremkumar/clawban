@@ -6,7 +6,7 @@ import json, os, socket, socketserver, threading, time
 
 HOME = os.environ["CLAWBAN_HOME"]
 PATH = os.path.join(HOME, "engine.sock")
-BUILD, NAME, DID = "dev", "made-up", {"Did": {"made": [], "notes": []}}
+BUILD, NAME = "dev", "made-up"
 CODE = "```sh\nharbour check --lamp 9\nharbour light --berth 9\n```"
 LAST = f"The pier is ready. See the [harbour notes](https://example.com/notes) first.\n\nThen comes the lamp.\n\n{CODE}\n\nOnly the lamp at berth 9 is left."
 BOARDS = [("Harbour", 1), ("Garden", 2)]
@@ -14,6 +14,15 @@ news, seen, talks, alone = threading.Condition(), set(), {}, [time.monotonic()]
 events = []
 
 
+def of(name, value): return {name: {"0": value}}  # As Blood writes a case with one value and no name for it.
+
+
+def plain(what):
+    if isinstance(what, dict): return plain(what["0"]) if list(what) == ["0"] else {k: plain(v) for k, v in what.items()}
+    return [plain(w) for w in what] if isinstance(what, list) else what
+
+
+DID = of("Did", {"made": [], "notes": []})
 def board_id(n): return f"00000000-0000-4000-8000-0000000000B{n}"
 def entry(by, text): return {"id": f"m{time.monotonic_ns()}", "by": by, "text": text}
 
@@ -28,33 +37,33 @@ for name, n in BOARDS:
 
 def page(read):
     if read == "Boards":
-        return {"Boards": {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n} for name, n in BOARDS]}}
+        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n} for name, n in BOARDS]})
     if "Board" in read:
         for name, n in BOARDS:
             if read["Board"] == board_id(n):
                 captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": f"captain-{n}"}
-                return {"Board": {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [], "captain": captain}}}
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [], "captain": captain}})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
         if what.get("before"):
             items = items[:[i["id"] for i in items].index(what["before"])]
         thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain"}
-        return {"Chat": {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread}}
-    return {"Bridge": []} if read == "Bridge" else None
+        return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread})
+    return of("Bridge", []) if read == "Bridge" else None
 
 
 def says(thread, by, text):
     with news:
         talks[thread].append(entry(by, text))
-        events.append({"Changed": {"Chat": thread}})
+        events.append(of("Changed", of("Chat", thread)))
         news.notify_all()
 
 
 def answer(call, gone):
     if "Read" in call:
         found = page(call["Read"])
-        return {"Page": found} if found else {"Refused": {"why": "The made-up engine doesn't have that."}}
+        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have that."})
     if "News" in call:
         what, until = call["News"], time.monotonic() + call["News"]["wait_ms"] / 1000
         with news:
@@ -62,7 +71,7 @@ def answer(call, gone):
             while not missed and len(events) <= what["after"] and time.monotonic() < until and not gone():
                 alone[0] = time.monotonic()
                 news.wait(0.5)
-            return {"News": {"engine": NAME, "last": len(events), "missed": missed, "events": [] if missed else events[what["after"]:]}}
+            return of("News", {"engine": NAME, "last": len(events), "missed": missed, "events": [] if missed else events[what["after"]:]})
     if "Act" in call:
         sent = call["Act"]["command"].get("Agent", {})
         # The same change once more gets its answer, and does nothing.
@@ -85,7 +94,7 @@ class Caller(socketserver.StreamRequestHandler):
         alone[0] = time.monotonic()
         self.say({"Hello": {"build": BUILD, "engine": NAME}})
         for line in self.rfile:
-            call = json.loads(line)["call"]
+            call = plain(json.loads(line)["call"])
             if call == "Quit":
                 os.unlink(PATH)
                 self.say(DID)

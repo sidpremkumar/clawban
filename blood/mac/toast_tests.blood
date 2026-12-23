@@ -16,9 +16,11 @@ test "the toast lies inside the window, and the box to write in gets the focus b
     for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {
         r.w.input_with(mut r.a, ev, shown, { s, move m, move cmds =>
             shell.App.update(mut s, m, mut cmds)
+            shell.App.update(mut s, Msg.Chat { it: .Typed { slot: s.window.chats.screen.now.to_u32() + 1, heard: .Focus } }, mut cmds)
             cmds
         })
-        r.hear(.Chat { it: .Typed { slot: r.a.window.chats.screen.now.to_u32() + 1, heard: .Focus } })
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, shown)
     }
     assert r.a.toasts.is_empty()
     let (.Some(at), .Some(write)) = (r.w.rect_of(r.w.focused()), r.w.rect_of(ui.key("mac").child("screens").child("rest").child("middle").child("talk").child("chat").child("write"))) else { assert false; return }
