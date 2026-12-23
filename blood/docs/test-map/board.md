@@ -63,10 +63,10 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/moving_tests.rs` `its_frames_stay_where_the_columns_rest` | not covered: no frames are kept beside the layout: a drop goes by the rows it had last |
 | `clawban-kit/src/board/moving_tests.rs` `a_column_held_near_a_side_scrolls_the_board` | `board/board_tests.blood` "the board scrolls sideways to columns out of sight, for a card and for a column" |
 | `clawban-kit/src/board/moving_tests.rs` `a_column_that_is_gone_moves_nothing` | `board/board_tests.blood` "a column in hand: others may go or come before it, and it may go itself" |
-| `clawban-kit/src/board/next_bar.rs` `it_drops_what_matters_least_as_it_narrows` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-kit/src/board/next_bar.rs` `a_failed_sync_is_said_at_every_width_and_nothing_runs_over_the_edge` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-kit/src/board/next_bar.rs` `the_first_card_and_the_others_are_a_press_away` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-kit/src/board/next_bar.rs` `what_comes_and_goes_moves_nothing_else` | later: step 8: the bar over the board, with its counts and popovers |
+| `clawban-kit/src/board/next_bar.rs` `it_drops_what_matters_least_as_it_narrows` | `board/bars_tests.blood` "the line drops what matters least as it narrows, and says a failed sync at every width without its ends meeting" |
+| `clawban-kit/src/board/next_bar.rs` `a_failed_sync_is_said_at_every_width_and_nothing_runs_over_the_edge` | `board/bars_tests.blood` "the line drops what matters least as it narrows, and says a failed sync at every width without its ends meeting" |
+| `clawban-kit/src/board/next_bar.rs` `the_first_card_and_the_others_are_a_press_away` | `board/bars_tests.blood` "the first card, the others and the counts are a press away" |
+| `clawban-kit/src/board/next_bar.rs` `what_comes_and_goes_moves_nothing_else` | not covered: each part of the line has a name of its own, by which Blood finds it again |
 | `clawban-kit/src/board/pr.rs` `one_pull_request` | `board/words_tests.blood` "one pull request in words" |
 | `clawban-kit/src/board/pr.rs` `several_pull_requests_and_the_compact_form` | `board/words_tests.blood` "several pull requests, the short form, and the icon of the most pressing one" |
 | `clawban-kit/src/board/pr.rs` `the_icon_is_the_most_pressing_state` | `board/words_tests.blood` "several pull requests, the short form, and the icon of the most pressing one" |
@@ -188,15 +188,15 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `nothing_is_on_show_once_another_app_is_in_front` | later: step 8: popovers and the bar's lists |
 | `mac/src/screens/board/tests.rs` `the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once` | later: step 6: times are words the engine makes. That a hidden window draws nothing is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_screen_that_times_nothing_costs_nothing` | later: step 8: the other screens. The board at rest is in `board/board_tests.blood` "a card at work has a claw and a light on its edge, and a board without one draws no frame by itself" |
-| `mac/src/screens/board/tests.rs` `showing_a_card_deep_in_a_long_column_scrolls_to_it` | later: step 8: the search and the bar's lists, which jump to a card |
+| `mac/src/screens/board/tests.rs` `showing_a_card_deep_in_a_long_column_scrolls_to_it` | `board/board_tests.blood` "a card that a strip names is opened, shown and focused, also from a column out of the way" |
 | `mac/src/screens/board/tests.rs` `a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short` | not covered: card 3c times both apps. The drag is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_card_that_is_jumped_to_has_a_ring` | later: step 8: the search, which jumps to a card |
-| `mac/src/screens/board/tests.rs` `a_card_the_bar_shows_has_a_ring` | later: step 8: the bar over the board, with its counts and popovers |
+| `mac/src/screens/board/tests.rs` `a_card_the_bar_shows_has_a_ring` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it" |
 | `mac/src/screens/board/tests.rs` `a_card_a_notification_is_about_has_a_ring` | later: step 8: notifications |
 | `mac/src/screens/board/tests.rs` `another_board_starts_without_the_search` | later: step 8: the search, the new-card sheet, the counts and the demo |
 | `mac/src/screens/board/tests.rs` `no_kind_of_column_is_amber_or_red_by_itself` | later: step 6: the kinds of columns and their first colours are stored data |
-| `mac/src/screens/board/tool_tests.rs` `the_boards_tools_are_in_the_windows_toolbar_while_the_board_is_on_show` | later: step 8: the board's tools in the title bar |
-| `mac/src/screens/board/tool_tests.rs` `the_tools_fit_the_smallest_window` | later: step 8: the board's tools in the title bar |
+| `mac/src/screens/board/tool_tests.rs` `the_boards_tools_are_in_the_windows_toolbar_while_the_board_is_on_show` | `board/bars_tests.blood` "the tools fit the smallest window, in their order, and a menu opens under its button" |
+| `mac/src/screens/board/tool_tests.rs` `the_tools_fit_the_smallest_window` | `board/bars_tests.blood` "the tools fit the smallest window, in their order, and a menu opens under its button" |
 | `mac/src/screens/board/tool_tests.rs` `what_a_columns_plus_makes_goes_into_that_column` | later: step 8: what is picked from the plus's menu |
 | `mac/src/screens/board/tool_tests.rs` `a_synced_board_is_synced_by_hand_and_a_dry_run_sends_nothing` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says` | later: step 8: the board's tools in the title bar |

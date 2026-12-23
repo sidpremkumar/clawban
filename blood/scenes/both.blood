@@ -6,14 +6,16 @@ priv const PANEL: f32 = 380.0
 priv const RULE: f32 = 1.0
 
 /// What the scene keeps of the boards that aren't on show. Only `home` has a captain.
-pub struct Both { home: base.Id<base.of.Board>, shown: Option<base.Id<base.of.Board>> = .None, kept: Vec<(base.Id<base.of.Board>, Vec<board.Column>)> = [] }
+pub struct Both { home: base.Id<base.of.Board>, shown: Option<base.Id<base.of.Board>> = .None, bar: board.Toolbar, next: board.NextBar, kept: Vec<(base.Id<base.of.Board>, Vec<board.Column>)> = [] }
 
-pub fn Both.new() -> Both { Both { home: id(1) } }
+pub fn Both.new() -> Both { Both { home: id(1), bar: board.Toolbar.new(screens_id().child("rest").child("top").child("bar")), next: board.NextBar.new(middle_id().child("next").child("line")) } }
 
 priv fn all_id() -> ui.Id { ui.key("window").child("both") }
 priv fn screens_id() -> ui.Id { all_id().child("screens") }
 /// What is under the bar.
 priv fn under_id() -> ui.Id { screens_id().child("rest").child("under") }
+
+priv fn middle_id() -> ui.Id { under_id().child("middle") }
 
 /// Before the scene: the sidebar, the board and the chat go to their places in it. The board that shows is `home`'s.
 fn Scenes.join(mut s: Scenes) {
@@ -60,7 +62,7 @@ fn measured_both(move cols: Vec<board.Column>, move lines: chat.Lines) -> Scenes
 }
 
 priv fn Scenes.put_board(mut s: Scenes, move cols: Vec<board.Column>) {
-    s.board = as_set(board.Board.new(under_id().child("middle").child("place").child("board"), move cols), s.board)
+    s.board = as_set(board.Board.new(middle_id().child("place").child("board"), move cols), s.board)
 }
 
 /// After the sidebar heard something: the board it is on now.
@@ -100,34 +102,71 @@ pub fn draw_both(s: Scenes, mut v: ui.View<Msg>) {
         v.row("screens", ui.Box.fill()) { mut v =>
             v.scope("left", { move what: sidebar.In => Msg.Sidebar { what: move what } }) { mut v => sidebar.draw(mut v, "sidebar", s.sidebar.s, t) }
             v.col("rest", ui.Box.fill()) { mut v =>
-                draw_bar(s, mut v)
+                v.scope("top", { move what: board.ToolIn => Msg.Tools { what: move what } }) { mut v => board.draw_toolbar(mut v, "bar", s.both.bar, v.vp().w - s.sidebar.s.wide(), t) }
                 v.row("under", ui.Box.fill()) { mut v =>
                     v.col("middle", ui.Box.fill()) { mut v => draw_middle(s, mut v) }
                     v.row("right", ui.Box { w: kit.pt(PANEL), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => draw_right(s, mut v) }
                 }
             }
         }
+        v.scope("list", { move what: board.NextIn => Msg.Next { what: move what } }) { mut v => board.draw_next_over(mut v, "more", s.both.next, t) }
         v.scope("over", { move what: sidebar.In => Msg.Sidebar { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", s.sidebar.s, t) }
     }
 }
 
 priv fn Scenes.on_show(s: Scenes) -> Option<data.BoardRow> { if s.both.shown is .Some(at) { s.sidebar.row(at) } else { .None } }
 
-/// What the screen on show is.
-priv fn draw_bar(s: Scenes, mut v: ui.View<Msg>) {
-    let t = s.theme
-    // Without the sidebar the window's buttons are over it.
-    let pad = ui.Insets { left: if s.sidebar.s.hidden { kit.LIGHTS_ROOM } else { kit.SPACE_LG }, right: kit.SPACE_LG }
-    v.row("bar", ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), gap: 7.0, align: .Center, pad, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
-        let .Some(row) = s.on_show() else { return }
-        kit.board_icon(mut v, "icon", s.sidebar.s.icon_of(row), t.scaled(16.0), t.color(.TextDim))
-        v.text("name", row.name, t.words(mut v, .Title, .Text))
+/// What the two bars say of the board on show, which is worked out again after each message.
+fn Scenes.put_bars(mut s: Scenes) {
+    if !(s.scene is .Some(.Both)) { return }
+    s.both.bar.sidebar_hidden = s.sidebar.s.hidden
+    let row = s.on_show()
+    s.both.bar.title = if row is .Some(b) { b.name.clone() } else { "" }
+    s.both.bar.icon = if row is .Some(b) { .Some(s.sidebar.s.icon_of(b)) } else { .None }
+    let home = s.both.shown == .Some(s.both.home)
+    let (waiting, working, open, pulls) = (Vec<board.Waiter>.new(), 0u64, 0u64, board.PullCount {})
+    for failed in [true, false] {
+        for c in s.board.cols {
+            for card in c.cards {
+                match card.agent {
+                    .Failed { why, detail } => if failed { waiting.push(board.Waiter { card: card.id.clone(), title: card.title.clone(), headline: why.clone(), detail: detail.clone(), failed: true }) }
+                    .Waiting { asks, detail } => if !failed { waiting.push(board.Waiter { card: card.id.clone(), title: card.title.clone(), headline: asks.clone(), detail: detail.clone(), asks: true }) }
+                    _ => {}
+                }
+                if failed { continue }
+                if card.agent.works() { working += 1 }
+                if !c.done { open += 1 }
+                for p in card.pulls { if p.open() { pulls.open += 1; if p.failing { pulls.failing += 1 } } }
+            }
+        }
+    }
+    s.both.next.waiting = move waiting
+    s.both.next.working = working
+    s.both.next.open = open
+    s.both.next.inbox = if home { 2 } else { 0 }
+    s.both.next.repo = if home { "harbour (main)" } else { "" }
+    s.both.next.repo_help = "Cards move on their own as their agents work"
+    s.both.next.linear = if home { .Some(.Quiet { text: "Linear synced 2 minutes ago", help: "Harbour" }) } else { .None }
+    s.both.bar.tools = if row is .None { .None } else { .Some(board.Tools { pulls: if home { .Some(pulls) } else { .None }, captain_open: true }) }
+}
+
+/// What the bars want done: a card shown, or a menu, whose entries do nothing here.
+fn Scenes.bar_outs(mut s: Scenes, mut cmds: ui.Cmds<board.In>) {
+    for out in std.mem.replace(mut s.both.next.outs, []) { if out is .Show { card } { let _ = s.board.show_card(card, mut cmds) } }
+    for out in std.mem.replace(mut s.both.bar.outs, []) {
+        match out {
+            .Pressed { what: .Options, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: board.Options {}.menu({ _ => Msg.Nothing }) })
+            .Pressed { what: .NewMore, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: board.new_menu(["T3"], { _ => Msg.Nothing }) })
+            .Pressed { what: .Sidebar, .. } => s.sidebar.on(.Toggle, mut ui.Cmds.new<Msg>())
+            _ => {}
+        }
     }
 }
 
 priv fn draw_middle(s: Scenes, mut v: ui.View<Msg>) {
     let t = s.theme
     if s.on_show() is .None { return kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => } }
+    v.scope("next", { move what: board.NextIn => Msg.Next { what: move what } }) { mut v => board.draw_next(mut v, "line", s.both.next, v.vp().w - s.sidebar.s.wide() - PANEL, t) }
     v.scope("place", { move what: board.In => Msg.Board { what: move what } }) { mut v => board.draw(mut v, "board", s.board, t) }
 }
 
