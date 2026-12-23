@@ -21,7 +21,7 @@ test "secrets, keys, logins and terminal codes go, and the name of a value stays
         ("AWS_SECRET_ACCESS_KEY = \"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\"", "AWS_SECRET_ACCESS_KEY = \"[REDACTED]\"")
         ("authorization: Bearer abcdefghijklmnop.1", "authorization: Bearer [REDACTED]")
     ] {
-        if redactor.clean(text) != wanted { wrong.push(row) }
+        if redactor.clean(text) != wanted { wrong.push(dbg(row)) }
         row += 1
     }
     assert wrong == []
@@ -40,7 +40,7 @@ test "what only looks like a secret stays" {
         "https://user@example.com", "bearer of news", "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----", "é 🦞 ghp_short", "\u{1b}[", "\u{1b}]0;open"
         "-----BEGIN -----", "-----END ", "https://", "aws_secret_access_key=", "bearer ", ""
     ] {
-        if redactor.clean(text) != text { wrong.push(row) }
+        if redactor.clean(text) != text { wrong.push(dbg(row)) }
         row += 1
     }
     assert wrong == []
