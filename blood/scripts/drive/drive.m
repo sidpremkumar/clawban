@@ -13,7 +13,7 @@
 //   keys (from here on the window believes that it has the keyboard; the user's app keeps it. Plain keys then bypass AppKit's
 //   key path and macOS's text input, see believe_in_keys: this shows what a view does with a key, not that one gets there) ·
 //   key CODE [cmd,shift,opt,ctrl] [then TEXT] (TEXT waits already when the key is read, as on a busy Mac) · type TEXT ·
-//   clip TEXT (puts it on the app's own pasteboard) · shot NAME · ax NAME · press LABEL (through accessibility)
+//   clip TEXT (puts it on the app's own pasteboard) · clip-picture W H RRGGBB (the same with a picture of one colour, as TIFF only) · shot NAME · ax NAME · press LABEL (through accessibility)
 //   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
 //   a few tenths of a second behind that tree: use it before a shot)
 //   drop N (the display takes none of the next N frames) · turns MS LEAST MOST (fails unless the app looks for events that many
@@ -393,6 +393,14 @@ static void run_line(NSString *line) {
         });
     }
     else if (is(@"clip")) [g_clip clearContents], [g_clip setString:words forType:NSPasteboardTypeString];
+    else if (is(@"clip-picture")) {
+        unsigned rgb = (unsigned)strtoul([words componentsSeparatedByString:@" "].lastObject.UTF8String, NULL, 16);
+        NSImage *one = [NSImage imageWithSize:NSMakeSize(a, b) flipped:NO drawingHandler:^BOOL(NSRect all) {
+            [[NSColor colorWithSRGBRed:(rgb >> 16 & 255) / 255.0 green:(rgb >> 8 & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1] setFill];
+            return NSRectFill(all), YES;
+        }];
+        [g_clip clearContents], [g_clip setData:one.TIFFRepresentation forType:NSPasteboardTypeTIFF];
+    }
     else if (is(@"type")) {
         letters(words, ^(NSString *one) {
             on_main(^{ key(0, 0, one); });

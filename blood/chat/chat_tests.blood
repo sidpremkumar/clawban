@@ -757,11 +757,11 @@ test "each box has a name and a hint that says who reads it, also where a questi
 test "a pasted picture shows over the box, and its file goes when it is taken off" {
     let (a, w) = staged([harbour()])
     for name in ["pasted-1", "pasted-2"] { paste(mut a, mut w, 1, "/tmp/$name.png") }
-    assert read_out(w).contains("pasted-1.png") && read_out(w).contains("pasted-2.png")
+    assert read_out(w).contains("Button: Picture 1") && read_out(w).contains("Button: Picture 2")
     assert a.s.talks[0].sendable() && !a.forgot("/tmp/pasted-1.png") && a.s.talks[0].draft.pictures.is_empty()
     heard(mut a, mut w, .Detach { ix: 5 })
     heard(mut a, mut w, .Detach { ix: 0 })
-    assert a.forgot("/tmp/pasted-1.png") && !a.forgot("/tmp/pasted-2.png") && !read_out(w).contains("pasted-1.png") && read_out(w).contains("pasted-2.png")
+    assert a.forgot("/tmp/pasted-1.png") && !a.forgot("/tmp/pasted-2.png") && read_out(w).contains("Button: Picture 1") && !read_out(w).contains("Button: Picture 2")
     heard(mut a, mut w, .Detach { ix: 0 })
     // Nothing is left to send, and nothing hidden goes along.
     assert a.forgot("/tmp/pasted-2.png") && !a.s.talks[0].sendable()
