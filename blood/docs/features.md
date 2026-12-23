@@ -83,7 +83,7 @@ line here is open**, that is until every line says "merged".
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | being built | 500 / 167 |
-| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 2 | 6e | not begun | 180 / 60 |
+| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 2 | 6e | being built | 180 / 60 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
