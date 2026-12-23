@@ -112,9 +112,16 @@ test "a page's queries are checked before it is put up, and tried after" {
     let .Some(.Publish { canvas, .. }) = did.drawn().get_cloned(0) else { assert false; return }
     assert canvas.queries.len() == 3 && canvas.queries.lookup("b") == .Some(up("some"))
     // Without Grafana one try is enough.
-    e.unread = [(.Query { query: up(expr), minutes: 15 }, data.Refused { why: "Grafana isn't set up. Add it." }) for expr in ["none", "some", "bad"]]
+    e.unread = [(.Query { query: up(expr), minutes: 15 }, data.Refused { why: "${data.GRAFANA_UNSET} Add it." }) for expr in ["none", "some", "bad"]]
     let without: Did = e.captain("canvas_publish", args)
-    assert without.words().contains("\n- Grafana isn't set up, so these queries weren't checked") && !without.words().contains("Query \"") && without.reads.filter({ read => read is .Query { .. } }).len() == 1
+    assert without.words().contains("\n- ${data.GRAFANA_UNSET} These queries weren't checked") && !without.words().contains("Query \"") && without.reads.filter({ read => read is .Query { .. } }).len() == 1
+    // Neither is a second one tried after one that got no answer. What came before it is still said.
+    e.unread = [(.Query { query: up("some"), minutes: 15 }, data.Refused { why: "${data.GRAFANA_LATE} Look first.", may_have_happened: true })]
+    let late: Did = e.captain("canvas_publish", args)
+    assert late.words().contains("- Query \"a\" returned no rows.\n- Query \"b\" failed: ${data.GRAFANA_LATE} Look first. Not checked after that: \"c\".") && late.reads.filter({ read => read is .Query { .. } }).len() == 2
+    e.unread = [(.Query { query: up("bad"), minutes: 15 }, data.Refused { why: data.GRAFANA_LATE })]
+    let last: Did = e.captain("canvas_publish", args)
+    assert last.words().contains("- Query \"c\" failed: ${data.GRAFANA_LATE}") && !last.words().contains("Not checked")
 }
 
 test "a canvas is read by its id, its link, or as the latest" {

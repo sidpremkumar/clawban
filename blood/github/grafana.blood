@@ -43,7 +43,7 @@ priv fn owned(typed: str, token: outside.Secret) -> Own fails { outside.Failed }
     Own { address: address_of(typed) ?? fail not_set_up(), token: outside.Secret.new(key) }
 }
 
-priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, why: "Grafana isn't set up. Add its URL and a service-account token in Clawban → Settings → Grafana." } }
+priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, why: "${data.GRAFANA_UNSET} Add its URL and a service-account token in Clawban → Settings → Grafana." } }
 
 /// With `https://` when the user left that out. `.None` when it isn't a web address, or has a name or password in it.
 fn address_of(typed: str) -> Option<str> {
@@ -67,7 +67,7 @@ priv fn Own.asks(own: Own, path: str, body: Option<str>) -> std.json.Value needs
         request.headers.push(outside.Header { name: "Content-Type", value: outside.Secret.new("application/json") })
         request.body = std.bytes.of_str(json)
     }
-    let answer = outside.Web.ask(request)?
+    let answer = outside.Web.ask(request) catch { why => fail if why.fault is .TimedOut { outside.Failed { fault: .TimedOut, why: data.GRAFANA_LATE } } else { why } }
     let said = std.json.Value.parse_bytes(answer.body) ?? std.json.Value.Null
     let status = answer.status
     if status >= 200 && status < 300 { return said }
