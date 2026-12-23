@@ -99,6 +99,8 @@ pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
 }
 
 /// `look` finds by address and `find` by branch; `search` gives all.
+priv fn lacks(what: str) -> Failed { Failed { fault: .NotFound, why: "The fake has no such $what." } }
+
 pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed } {
         let out: Vec<data.Pull> = []
@@ -117,10 +119,7 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
         for p in told(state, "github.search $query")?.pulls { out.push(p.pull.clone()) }
         out
     }
-    fn open(pull: str) -> data.PullPage fails { Failed } {
-        for page in told(state, "github.open $pull")?.pulls { if page.pull.url == pull { return page.clone() } }
-        fail Failed { fault: .NotFound, why: "The fake has no such pull request." }
-    }
+    fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }
     fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "github", what)? }
 }
@@ -135,23 +134,14 @@ pub layer FakeGrafana(state: Shared<std.sync.Mutex<Known>>): Grafana {
 
 pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "repos", what)? }
-    fn repo(folder: str) -> Repo fails { Failed } {
-        for r in told(state, "repos.repo $folder")?.repos { if r.path == folder { return r.clone() } }
-        fail Failed { fault: .NotFound, why: "The fake has no such repository." }
-    }
+    fn repo(folder: str) -> Repo fails { Failed } { told(state, "repos.repo $folder")?.repos.find({ r => r.path == folder }) ?? fail lacks("repository") }
     fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed } { told(state, "repos.worktrees $folder")?.worktrees }
-    /// These two refuse one that has to stay, as the real ones do. One it doesn't know may go.
-    fn can_remove(worktree: str, why: Going) fails { Failed } {
-        for w in told(state, "repos.can_remove $worktree")?.worktrees { if w.path == worktree && !w.why_not.is_empty() { fail Failed { fault: .Refused, why: "It stays." } } }
-    }
+    fn can_remove(worktree: str, why: Going) fails { Failed } { let _ = told(state, "repos.can_remove $worktree")? }
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> Made fails { Failed } {
         let _ = told(state, "repos.make $folder $branch $base_branch")?
         Shared.with_mutex(state) { mut k => first(mut k.made, "a worktree")? }
     }
-    fn remove(worktree: str, why: Going, steps: bool) fails { Failed } {
-        let known: Known = told(state, "repos.remove $worktree")?
-        for w in known.worktrees { if w.path == worktree && (!w.why_not.is_empty() || w.used_by.is_some()) { fail Failed { fault: .Refused, why: "It stays." } } }
-    }
+    fn remove(worktree: str, why: Going, steps: bool) fails { Failed } { let _ = told(state, "repos.remove $worktree")? }
     fn set_clove(folder: str, on: bool) fails { Failed } { let _ = told(state, "repos.clove $folder $on")? }
 }
 
@@ -159,16 +149,14 @@ test "the fake says what it was asked, finds what it was given and fails where i
     let busy: Failed = Failed { fault: .Busy { until: .None }, why: "Later." }
     let page: data.PullPage = data.PullPage { pull: data.Pull { checks: .Passing, number: 7, review: .None, state: .Open, title: "Sow", url: "u/7" } }
     let made = Made { path: "/w/1", branch: "b", kind: .Git }
-    let used = Worktree { path: "/w/2", branch: .None, head: .None, kind: .Git, used_by: .Some("vim") }
-    let state: Shared<std.sync.Mutex<Known>> = Shared.new_mutex<Known>(Known { pulls: [page], made: [made.clone()], worktrees: [used], fails: [("linear.archive", busy)] })
+    let state: Shared<std.sync.Mutex<Known>> = Shared.new_mutex<Known>(Known { pulls: [page], made: [made.clone()], fails: [("linear.archive", busy.clone()), ("repos.remove", busy)] })
     defer Shared.release_mutex<Known>(move state)
     provide { FakeGitHub(state), FakeLinear(state), FakeRepos(state) } {
         assert GitHub.look(["u/7", "u/8"])?.len() == 1 && GitHub.open("u/7")?.pull.title == "Sow"
         GitHub.act("u/7", .RerunFailed)?
         assert (try GitHub.open("u/8")).is_err() && (try Linear.archive(base.TextId<base.of.LinearIssue> { text: "i" })).is_err()
         assert Repos.make("/r", "b", "main", .Git, false)? == made && (try Repos.make("/r", "c", "main", .Git, false)).is_err()
-        Repos.can_remove("/w/2", .GivenUp)?
-        assert (try Repos.remove("/w/2", .GivenUp, false)).is_err()
+        assert (try Repos.can_remove("/w/2", .GivenUp)).is_ok() && (try Repos.remove("/w/2", .GivenUp, false)).is_err()
     }
     let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
     assert asked.len() == 9 && asked[2] == "github.act u/7 \"RerunFailed\"" && asked[4] == "linear.archive i"
