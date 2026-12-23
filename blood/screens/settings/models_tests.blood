@@ -43,7 +43,7 @@ test "a default model that is only half saved is none" {
     all.t3.value.provider = .Some("one")
     all.t3.value.model = .Some("large")
     // Refused at each step in turn. What is there then is the old one or none, never one's provider with the other's model.
-    for (step, stays) in [(0u64, Option<str>.Some("one/large")), (1, .None), (2, .None)] {
+    for (step, stays) in [(0u64, "one/large"), (1, ""), (2, "")] {
         let r = shown(all)
         r.a.s.pick_model("default", "two/small")
         let went = ""
@@ -55,7 +55,7 @@ test "a default model that is only half saved is none" {
             if at == step { break }
         }
         assert WAY.starts_with(went) && r.outs() == ""
-        assert (if r.a.s.model_for("default") is .Some(m) { Option<str>.Some("${m.provider}/${m.model}") } else { .None }) == stays
+        assert (if r.a.s.model_for("default") is .Some(m) { "${m.provider}/${m.model}" } else { "" }) == stays
     }
 }
 
