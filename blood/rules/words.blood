@@ -1,0 +1,24 @@
+/// Text: cutting it.
+namespace rules
+
+/// On one line, each run of white space as one space.
+priv fn one_line(text: str) -> str { std.text.join([word.clone() for word in text.split_whitespace()], " ") }
+
+priv fn first_chars(text: str, most: u64) -> str {
+    let kept: str = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == most { break }
+        kept.push_char(c)
+        n += 1
+    }
+    kept
+}
+
+/// Cut to `most` characters, "…" included.
+priv fn cap(text: str, most: u64) -> str {
+    if first_chars(text, most) == text { text.clone() } else { "${first_chars(text, most - 1).trim()}…" }
+}
+
+/// Letters outside ASCII are all above it.
+priv fn is_word(c: u32) -> bool { c >= 128 || std.text.is_ascii_alnum(c.to_u8()) }

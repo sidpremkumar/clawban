@@ -132,6 +132,16 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   - What isn't in it wasn't looked up, so a command takes it with `Seen.issue`, `.all_due`, `.thread`, `.pull` or
     `.repo_files`. These refuse in Clawban's words, and nothing is changed.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
+- **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
+  - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
+    move to another board isn't logged, as in the Rust app. Linking an issue may take the card to the column of its state: that
+    gets a line, which the Rust app leaves out.
+  - Hands-off, for each card whose `hands_off` changed. The coordinators hear how many entries of the board's `watched_prs` went
+    with it. Setting it to what it is already changes nothing, and nobody is told.
+  - So a comparison misses nothing that these rules know. What kept a card from moving isn't a change of the boards, and
+    is in `Outcome.log`.
+- What a rule leaves out because a card is hands-off, it says in `Outcome.log`, and the engine writes that to `moves.log`. A `Tell`
+  names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
 - `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
