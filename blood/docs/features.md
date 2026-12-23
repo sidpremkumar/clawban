@@ -23,7 +23,7 @@ line here is open**, that is until every line says "merged".
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | being built | – |
 | The card's page says which card its own is part of | 6 | 3c | being built | – |
-| The settings say which model a project starts with | 6 | 6e | being built | – |
+| The settings say which model a project starts with | 6 | 6e | merged | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
@@ -65,7 +65,7 @@ line here is open**, that is until every line says "merged".
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
-| The menu bar item with its popover | 8 | 6e | being built | 180 / 50 |
+| The menu bar item with its popover | 8 | 6e | in PR #596 | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | not begun | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
