@@ -30,7 +30,7 @@ priv struct Own { address: str, token: outside.Secret }
 priv fn own(typed: str) -> Own needs { outside.Secrets } fails { outside.Failed } {
     let missing = outside.Failed { fault: .NotReady, why: "Grafana isn't set up. Add its URL and a service-account token in Clawban → Settings → Grafana." }
     let address = address_of(typed) ?? fail missing
-    let token = (outside.Secrets.get("grafana-api-key")? ?? fail missing).expose().trim().clone()
+    let token = (outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail missing).expose().trim().clone()
     if token.is_empty() { fail missing }
     Own { address, token: outside.Secret.new(token) }
 }

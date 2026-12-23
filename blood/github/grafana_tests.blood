@@ -24,7 +24,7 @@ layer Wires(net: Shared<std.sync.Mutex<Net>>): outside.Web, outside.Secrets {
         }
     }
     fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } {
-        let key: Option<str> = Shared.with_mutex(net) { mut n => if name == "grafana-api-key" { n.key.clone() } else { .None } }
+        let key: Option<str> = Shared.with_mutex(net) { mut n => if name == outside.GRAFANA_TOKEN { n.key.clone() } else { .None } }
         if key is .Some(text) { .Some(outside.Secret.new(text)) } else { .None }
     }
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {}

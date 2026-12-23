@@ -1,0 +1,39 @@
+/// Which cards have something on its way to Linear, so that whoever syncs knows when a pass is over.
+namespace engine
+
+/// Each once, however many of its pushes are on their way.
+fn Owner.pushing(o: Owner, board: base.Id<base.of.Board>) -> Vec<base.Id<base.of.Card>> { cards_in(o.pushes, board) }
+
+priv fn cards_in(pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)>, board: base.Id<base.of.Board>) -> Vec<base.Id<base.of.Card>> {
+    let out: Vec<base.Id<base.of.Card>> = []
+    for (home, card) in pushes { if home == board && !out.contains(card) { out.push(card) } }
+    out
+}
+
+/// After a batch: what was answered is off the list, and what is sent now is on it. It is the same step as the save, so nobody
+/// reads an empty list between the two.
+///
+/// An answer counts even when a rule refused it or it couldn't be saved: nobody gives it a second time, and whoever waits for
+/// the end of the pass would wait for good.
+fn Owner.follow_pushes(mut o: Owner, asks: Vec<data.Ask>, errands: Vec<Errand>) {
+    let before: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = o.pushes.clone()
+    let boards: Vec<base.Id<base.of.Board>> = []
+    for ask in asks {
+        let .Noticed(.IssuePushed { push, .. }) = ask.command else { continue }
+        // The last of them, so that the others keep their order.
+        for i in 0..o.pushes.len() {
+            let last: u64 = o.pushes.len() - 1 - i
+            if o.pushes[last] == (push.board, push.card) {
+                let _ = o.pushes.try_remove(last)
+                break
+            }
+        }
+        if !boards.contains(push.board) { boards.push(push.board) }
+    }
+    for errand in errands {
+        let .Card(.PushIssue(push)) = errand.command else { continue }
+        o.pushes.push((push.board, push.card))
+        if !boards.contains(push.board) { boards.push(push.board) }
+    }
+    for board in boards { if cards_in(before, board) != o.pushing(board) { o.tell([.Pushes(board)]) } }
+}

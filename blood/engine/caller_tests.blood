@@ -54,7 +54,7 @@ fn wait_for(file: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoErr
 }
 
 test "the app's own program is let in by its code, and may speak for the user" {
-    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.read("/usr/bin/nc", "/bin/cat")) } {
+    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.at("/usr/bin/nc", "/bin/cat")) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -70,7 +70,7 @@ test "the app's own program is let in by its code, and may speak for the user" {
 }
 
 test "a program that claims to be the user is told no" {
-    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.read("/bin/sleep", "/bin/cat")) } {
+    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.at("/bin/sleep", "/bin/cat")) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -85,7 +85,7 @@ test "a program that claims to be the user is told no" {
 }
 
 test "one that becomes the app's program, or leaves it the connection, gets nothing for what it said" {
-    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.read("/bin/sleep", "/bin/cat")) } {
+    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.at("/bin/sleep", "/bin/cat")) } {
         for how in ["becomes", "shares"] {
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -118,8 +118,8 @@ test "one that becomes the app's program, or leaves it the connection, gets noth
 
 test "what isn't there or isn't a program has no code" {
     provide { Codes } {
-        let own: Own = Own.read("/nowhere", "/etc/hosts")
-        assert own.app.is_none() && own.server.is_none() && Own.read("/bin/cat", "/bin/sleep").app.is_some()
-        assert Own.read("/bin/cat", "").app != Own.read("/bin/sleep", "").app
+        let own: Own = Own.at("/nowhere", "/etc/hosts")
+        assert own.app.is_none() && own.server.is_none() && Own.at("/bin/cat", "/bin/sleep").app.is_some()
+        assert Own.at("/bin/cat", "").app != Own.at("/bin/sleep", "").app
     }
 }
