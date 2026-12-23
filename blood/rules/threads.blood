@@ -244,13 +244,18 @@ priv fn switch_thread(mut boards: data.Workspace, board: base.Id<base.of.Board>,
     check_t3(thread)?
     check_free(boards, thread.id, .Some(id))?
     let old: Option<data.Agent> = if boards.cards[i].value.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }
-    if old is .Some(last) {
-        let past: Vec<base.TextId<base.of.Thread>> = boards.cards[i].value.past_thread_ids.clone()
-        past.retain({ one => !data.same_thread(one, last.thread_id) })
-        past.push(last.thread_id.clone())
-        past.retain({ one => !data.same_thread(one, thread.id) })
+    take_agent(mut boards.cards[i].value, agent_of(thread, old, at))
+}
+
+/// Gives the card another agent. It remembers the thread it had.
+priv fn take_agent(mut card: data.Card, agent: data.Agent) {
+    if card.agent is .Some(last) {
+        let past: Vec<base.TextId<base.of.Thread>> = card.past_thread_ids.clone()
+        past.retain({ one => !data.same_thread(one, last.value.thread_id) })
+        past.push(last.value.thread_id.clone())
+        past.retain({ one => !data.same_thread(one, agent.thread_id) })
         while past.len() > PAST_THREADS { let _ = past.try_remove(0) }
-        boards.cards[i].value.past_thread_ids = past
+        card.past_thread_ids = past
     }
-    boards.cards[i].value.agent = .Some(json.keep(agent_of(thread, old, at)))
+    card.agent = .Some(json.keep(agent.clone()))
 }
