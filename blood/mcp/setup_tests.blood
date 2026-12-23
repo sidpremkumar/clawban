@@ -1,0 +1,183 @@
+/// In a made-up home folder. No command line starts, and no settings of this Mac are read.
+namespace mcp
+
+const BRIDGE: str = "/Applications/Clawban.app/Contents/MacOS/clawban-mcp"
+const CODEX: str = "/h/.codex/config.toml"
+const AGY: str = "/h/.gemini/config/mcp_config.json"
+
+priv struct Desk { runs: Vec<str> = [], answers: Vec<outside.Ran> = [], fault: Option<outside.Fault> = .None, has_none: bool = false }
+
+/// Claude Code, played: each run with its folder. An `answers` that is empty says it went well.
+priv layer Plays(desk: Shared<std.sync.Mutex<Desk>>): outside.Programs {
+    fn find(tool: str) -> Option<str> { Shared.with_mutex(desk) { mut d => if d.has_none { .None } else { .Some("/bin/$tool") } } }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        assert what.tool == "claude" && !what.reads && what.timeout_ms == 60_000
+        let folder: str = if what.env.is_empty() { "" } else { "${what.env[0].0}=${what.env[0].1} " }
+        let (ran, fault): (outside.Ran, Option<outside.Fault>) = Shared.with_mutex(desk) { mut d =>
+            d.runs.push("$folder${std.text.join(what.args, " ")}")
+            (d.answers.remove(0) ?? outside.Ran { status: 0, output: "", errors: "" }, d.fault)
+        }
+        if fault is .Some(fault) { fail outside.Failed { fault, why: "It took too long." } }
+        ran
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { 0 }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+priv fn write(system: Shared<std.sync.Mutex<outside.System>>, path: str, text: str) { Shared.with_mutex(system) { mut s => s.files.insert(path.clone(), std.bytes.of_str(text)) } }
+/// "-" without the file.
+priv fn read(system: Shared<std.sync.Mutex<outside.System>>, path: str) -> str { Shared.with_mutex(system) { mut s => if s.files.lookup(path) is .Some(bytes) { std.text.from_utf8_lossy(bytes) } else { "-" } } }
+
+/// How it stands, or why that can't be said.
+priv fn state(cli: data.RexCli) -> str needs { outside.AgentTools } {
+    try { match outside.AgentTools.tools(cli)? { .NoProgram => "no program", .Missing => "missing", .Elsewhere => "elsewhere", .Installed => "installed" } } catch { no => no.why }
+}
+priv fn sets(cli: data.RexCli, on: bool) -> str needs { outside.AgentTools } { try { outside.AgentTools.set_tools(cli, on)?; "" } catch { no => if no.quoted.is_empty() { no.why } else { "${no.why} | ${no.quoted}" } } }
+priv fn here(bridge: str) -> Registration { Registration { bridge: .Some(bridge.clone()), home: "/h" } }
+
+test "Codex and Antigravity are told once, all else in their settings stays, and taking it out restores every byte" {
+    let codex: str = "# Mine\nmodel = \"m-1\"\nkey = \"keep-me\"\n\n[hooks.state.\"/h/.codex/hooks.json:stop:0:0\"]\ntrusted_hash = \"sha256:abcdef\"\n\n[mcp_servers.other]\ncommand = \"/usr/local/bin/other\" # keep\n"
+    let agy: str = "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"/usr/local/bin/other\", \"env\": { \"TOKEN\": \"keep-me\" } }\n  },\n  \"theme\": \"dark\"\n}"
+    let cases: Vec<(data.RexCli, str, str, str)> = [
+        (.Codex, CODEX, codex, "$codex\n[mcp_servers.clawban]\ncommand = \"BRIDGE\"\n")
+        (.Codex, CODEX, "model = 1", "model = 1\n\n[mcp_servers.clawban]\ncommand = \"BRIDGE\"\n"), (.Codex, CODEX, "", "[mcp_servers.clawban]\ncommand = \"BRIDGE\"\n")
+        (.Agy, AGY, agy, agy.replace("keep-me\" } }\n", "keep-me\" } },\n    \"clawban\": {\n      \"command\": \"BRIDGE\"\n    }\n")), (.Agy, AGY, "{\"mcpServers\": {}}", "{\"mcpServers\": {\"clawban\": {\"command\":\"BRIDGE\"}}}")
+    ]
+    for (cli, path, before, after) in cases {
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        let desk = Shared.new_mutex<Desk>(Desk {})
+        defer Shared.release_mutex<Desk>(move desk)
+        write(system, path, before)
+        // One with letters that both kinds of file have to escape.
+        let odd: str = "/Applications/Clawban \"Dev\"\\Contents/clawban-mcp"
+        provide { outside.FakeSystem(system) } { provide { Plays(desk) } {
+            provide { Registered(here(odd)) } {
+                assert state(cli) == "missing" && sets(cli, true) == "" && state(cli) == "installed"
+                std.test.assert_eq(before, read(system, path), after.replace("BRIDGE", "/Applications/Clawban \\\"Dev\\\"\\\\Contents/clawban-mcp"))
+                let writes: u64 = outside.asked(system).len()
+                assert sets(cli, true) == "" && !outside.asked(system)[writes..].to_vec().any({ line => line.starts_with("write") })
+            }
+            provide { Registered(here(BRIDGE)) } {
+                assert state(cli) == "elsewhere" && sets(cli, true) == "" && state(cli) == "installed"
+                std.test.assert_eq(before, read(system, path), after.replace("BRIDGE", BRIDGE))
+                std.test.assert_eq(before, read(system, "$path${outside.BACKUP}"), before)
+                assert sets(cli, false) == "" && state(cli) == "missing"
+                std.test.assert_eq(before, read(system, path), before)
+            }
+        } }
+        assert Shared.with_mutex(desk) { mut d => d.runs.is_empty() }
+    }
+}
+
+test "settings that aren't there are made, and those nobody can read stay as they are" {
+    let cases: Vec<(data.RexCli, str, str)> = [
+        (.Codex, "not toml", "line 1 isn't"), (.Codex, "a = 1\nb = \"open\n", "line 2 isn't"), (.Codex, "a = [1,\n 2", "line 2 isn't"), (.Codex, "[mcp_servers]\nclawban = { command = \"/old\" }\n", "by hand")
+        (.Codex, "mcp_servers = { other = { command = \"/o\" } }\n", "by hand"), (.Codex, "[[mcp_servers.clawban]]\ncommand = \"/old\"\n", "by hand"), (.Codex, "[mcp_servers]\nclawban.args = []\n", "by hand")
+        (.Agy, "{\"mcpServers\": []}", "isn't an object"), (.Agy, "{\"mcpServers\": {\"clawban\": 1}}", "isn't an object"), (.Agy, "[]", "isn't a JSON object"), (.Agy, "{", "line 1 isn't")
+    ]
+    for (cli, text, want) in cases {
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        let desk = Shared.new_mutex<Desk>(Desk {})
+        defer Shared.release_mutex<Desk>(move desk)
+        let path: str = here("/b").file(cli)
+        provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
+            // Without a file there is nothing to take out.
+            assert state(cli) == "missing" && sets(cli, false) == "" && read(system, path) == "-"
+            assert sets(cli, true) == "" && state(cli) == "installed" && read(system, "$path${outside.BACKUP}") == "-"
+            write(system, path, text)
+            let why: str = sets(cli, true)
+            if !why.contains(want) || !why.contains(path) { std.test.assert_eq(text, why, want) }
+            std.test.assert_eq(text, read(system, path), text)
+        } }
+    }
+}
+
+test "Codex's settings are read as TOML, whatever the form of our entry" {
+    let inside: str = "about = \"\"\"\n[mcp_servers.clawban]\ncommand = \"/fake\"\n\"\"\"\n"
+    // What is there, what it runs, and what it is with another program.
+    for (old, runs, new) in [
+        ("[mcp_servers.\"clawban\"]\nstartup_timeout_sec = 30\ncommand = \"/old\" # mine\n", "/old", "[mcp_servers.\"clawban\"]\nstartup_timeout_sec = 30\ncommand = \"/new\" # mine\n")
+        ("$inside\n[mcp_servers.clawban]\nargs = [\n  \"[no_table]\", # ]\n]\ncommand = \"\"\"\n/old/long\n\"\"\"\n", "/old/long", "$inside\n[mcp_servers.clawban]\nargs = [\n  \"[no_table]\", # ]\n]\ncommand = \"/new\"\n")
+        ("[mcp_servers]\nclawban.command = '/old'\n", "/old", "[mcp_servers]\nclawban.command = \"/new\"\n"), ("mcp_servers.clawban.command = '/old'\n", "/old", "mcp_servers.clawban.command = \"/new\"\n")
+        ("[ mcp_servers . clawban ]\r\n\"command\"  =  '/old'\r\n", "/old", "[ mcp_servers . clawban ]\r\n\"command\"  =  \"/new\"\r\n")
+        ("[mcp_servers.clawban.env]\nA = \"1\"\n", "", "[mcp_servers.clawban.env]\nA = \"1\"\n\n[mcp_servers.clawban]\ncommand = \"/new\"\n")
+        ("[mcp_servers.clawban]\nargs = []\n[z]\n", "", "[mcp_servers.clawban]\ncommand = \"/new\"\nargs = []\n[z]\n"), ("[mcp_servers.clawban]", "", "[mcp_servers.clawban]\ncommand = \"/new\"\n")
+        ("mcp_servers.other.command = \"/o\"\r\n", "-", "mcp_servers.other.command = \"/o\"\r\n\r\n[mcp_servers.clawban]\r\ncommand = \"/new\"\r\n")
+        ("[[x]]\nd = 2026-03-14 07:32:00 # when\ns = ''''a'''''\nt = \"a\\\"]\"\n", "-", "[[x]]\nd = 2026-03-14 07:32:00 # when\ns = ''''a'''''\nt = \"a\\\"]\"\n\n[mcp_servers.clawban]\ncommand = \"/new\"\n")
+    ] {
+        std.test.assert_eq(old, codex_command(old)? ?? "-", runs)
+        std.test.assert_eq(old, codex_with(old, "/new")?, new)
+        std.test.assert_eq(old, codex_command(codex_with(old, "/new")?)? ?? "-", "/new")
+    }
+    // All of our entry goes, and nothing of the others.
+    let out: str = codex_without("a = 1\n\n[mcp_servers.clawban]\ncommand = \"/o\"\n# about it\nargs = []\n\n[mcp_servers.clawban.env]\nA = \"1\"\n\n[mcp_servers.clawban_two]\ncommand = \"/two\"\n")?
+    std.test.assert_eq("without", out, "a = 1\n\n[mcp_servers.clawban_two]\ncommand = \"/two\"\n")
+}
+
+test "Claude Code is told in T3 Code's settings and in the user's own, and only what isn't so already" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    let desk = Shared.new_mutex<Desk>(Desk {})
+    defer Shared.release_mutex<Desk>(move desk)
+    write(system, "/h/.t3/userdata/settings.json", "{\"providerInstances\": {\"claudeAgent\": {\"config\": {\"homePath\": \" ~/.claude \"}}}}")
+    let (named, own): (str, str) = ("/h/.claude/.claude.json", "/h/.claude.json")
+    let (remove, add): (str, str) = ("mcp remove --scope user clawban", "mcp add --scope user clawban -- $BRIDGE")
+    // What T3 Code's has and what the user's has, how it stands, and what Claude Code is asked for on and for off.
+    let cases: Vec<(str, str, str, Vec<str>, Vec<str>)> = [
+        ("", "", "missing", ["CLAUDE_CONFIG_DIR=/h/.claude $add", "$add"], [])
+        (BRIDGE, "", "missing", ["$add"], ["CLAUDE_CONFIG_DIR=/h/.claude $remove"]), (BRIDGE, "/old", "elsewhere", ["$remove", "$add"], ["CLAUDE_CONFIG_DIR=/h/.claude $remove", "$remove"])
+        (BRIDGE, BRIDGE, "installed", [], ["CLAUDE_CONFIG_DIR=/h/.claude $remove", "$remove"])
+    ]
+    provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
+        for (in_t3, in_own, stands, on, off) in cases {
+            for (path, command) in [(named.clone(), in_t3.clone()), (own.clone(), in_own.clone())] { if !command.is_empty() { write(system, path, "{\"mcpServers\":{\"clawban\":{\"command\":\"$command\"}}}") } }
+            assert state(.Claude) == stands
+            assert Shared.with_mutex(desk) { mut d => d.runs.is_empty() }
+            for (is_on, want) in [(true, on.clone()), (false, off.clone())] {
+                assert sets(.Claude, is_on) == ""
+                let runs: Vec<str> = Shared.with_mutex(desk) { mut d => { let all: Vec<str> = d.runs.clone(); d.runs = []; all } }
+                std.test.assert_eq("$in_t3 $in_own $is_on", std.text.join(runs, "\n"), std.text.join(want, "\n"))
+            }
+        }
+        // Only Claude Code writes them.
+        assert !outside.asked(system).any({ line => line.starts_with("write") })
+    } }
+}
+
+test "what Claude Code says when it fails is passed on, and after a time limit it isn't asked again" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    let desk = Shared.new_mutex<Desk>(Desk { answers: [outside.Ran { status: 1, output: "", errors: "no room\n" }] })
+    defer Shared.release_mutex<Desk>(move desk)
+    provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
+        assert sets(.Claude, true) == "Claude Code's own settings: Claude Code didn't change them. | no room"
+        Shared.with_mutex(desk) { mut d => { d.fault = .Some(.TimedOut); d.runs = [] } }
+        assert sets(.Claude, true).ends_with("didn't answer in time. It may have changed them all the same.")
+        assert Shared.with_mutex(desk) { mut d => d.runs.len() } == 1
+    } }
+}
+
+test "a development build, a bridge no file can name and a dry run change nothing and start nothing" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    let desk = Shared.new_mutex<Desk>(Desk {})
+    defer Shared.release_mutex<Desk>(move desk)
+    provide { outside.FakeSystem(system) } { provide { Plays(desk) } {
+        for cli in [data.RexCli.Claude, .Codex, .Agy] {
+            provide { Registered(Registration { bridge: .None, home: "/h" }) } {
+                for why in [state(cli), sets(cli, true), sets(cli, false)] { assert why.contains("not a development build") }
+            }
+            for bridge in ["", "bridge", "/a\nb", "/a\0b"] { provide { Registered(here(bridge)) } { assert sets(cli, true).contains("can't be written") } }
+            assert outside.asked(system).is_empty()
+        }
+        provide { outside.DryRun } { provide { Registered(here(BRIDGE)) } {
+            for cli in [data.RexCli.Claude, .Codex, .Agy] { assert sets(cli, true).contains("This is a dry run") && state(cli) == "missing" }
+        } }
+        Shared.with_mutex(desk) { mut d => d.has_none = true }
+        provide { Registered(here(BRIDGE)) } { for cli in [data.RexCli.Claude, .Codex, .Agy] { assert state(cli) == "no program" } }
+    } }
+    assert outside.asked(system).is_empty() && Shared.with_mutex(desk) { mut d => d.runs.is_empty() }
+}

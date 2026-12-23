@@ -14,14 +14,14 @@ test "the server is started again after it ended, later each time that it ends a
         // Each says when it starts and when it ends, so two at once would show. It has the environment it is given and no other.
         let program: str = dir.join("server")?
         let script: str = r#"#!/bin/sh
-echo "in $CLAWBAN_HOME ${#HOME}" >> "${0%/*}/log"; /bin/sleep .1; echo out >> "${0%/*}/log"
+echo "in $CLAWBAN_HOME $HOME `/usr/bin/env | /usr/bin/grep -c HOME`" >> "${0%/*}/log"; /bin/sleep .1; echo out >> "${0%/*}/log"
 "#
         std.sys.write_text(program, script)?
         let _ = std.sys.Process.run(std.sys.Command { args: ["700", program.clone()], ..std.sys.command("/bin/chmod") })?
         let begun: u64 = std.sys.Clock.now()
-        keep(program, ["CLAWBAN_HOME=/made/up"], 2)
+        keep(program, server_env(store.Place.new("/made/up")?, "/Users/a"), 2)
         assert std.sys.Clock.now() - begun >= SECOND_NS
-        std.test.assert_eq("log", std.sys.Fs.read_text(dir.join("log")?)?, "in /made/up 0\nout\nin /made/up 0\nout\n")
+        std.test.assert_eq("log", std.sys.Fs.read_text(dir.join("log")?)?, "in /made/up /Users/a 2\nout\nin /made/up /Users/a 2\nout\n")
         // One that isn't there holds nobody up.
         keep(dir.join("nothing")?, [], 1)
     }
