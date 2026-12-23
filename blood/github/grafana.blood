@@ -1,5 +1,5 @@
 /// `outside.Grafana` for real: Grafana's own API with the user's service-account token, which goes to the
-/// address they typed and nowhere else: no redirect is followed. It only reads, and only what `Named.canvas_may_read` allows.
+/// server they entered it for and nowhere else: no redirect is followed. It only reads, and only what `Named.canvas_may_read` allows.
 namespace github
 
 const HOUR: u64 = 60
@@ -34,7 +34,15 @@ priv struct Own { address: str, token: outside.Secret }
 priv fn own(typed: str) -> Own needs { outside.Secrets } fails { outside.Failed } {
     // Without an address nobody has to be asked for the token.
     if address_of(typed).is_none() { fail not_set_up() }
-    owned(typed, outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail not_set_up())?
+    // Asked before and after: the user may be entering another token meanwhile.
+    let was: bool = is_token_for(typed)?
+    let token = outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail not_set_up()
+    if !was || !is_token_for(typed)? { fail outside.Failed { fault: .NotReady, why: "${data.GRAFANA_UNSET} Its token was entered for another address. Enter it again in Clawban → Settings → Grafana." } }
+    owned(typed, token)?
+}
+
+priv fn is_token_for(typed: str) -> bool needs { outside.Secrets } fails { outside.Failed } {
+    outside.Secrets.get(outside.GRAFANA_ADDRESS)? is .Some(kept) && data.is_same_server(kept.expose(), typed)
 }
 
 priv fn owned(typed: str, token: outside.Secret) -> Own fails { outside.Failed } {
@@ -47,10 +55,7 @@ priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, why:
 
 /// With `https://` when the user left that out. `.None` when it isn't a web address, or has a name or password in it.
 fn address_of(typed: str) -> Option<str> {
-    let bare = typed.trim()
-    if bare.is_empty() { return .None }
-    let url = (try std.url.parse(if bare.contains("://") { bare.clone() } else { "https://$bare" })).ok()?
-    if (url.scheme != "https" && url.scheme != "http") || url.host.is_empty() || !url.userinfo.is_empty() { return .None }
+    let url = data.web_address(typed)?
     let port = if url.port is .Some(p) { ":$p" } else { "" }
     let end = url.path.len()
     while end > 0 && url.path[..end].ends_with("/") { end -= 1 }
