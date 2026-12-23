@@ -1,0 +1,89 @@
+namespace engine
+
+/// One pane's token: hash "h" is of `bearer`, no other of anybody.
+layer Holds(bearer: Bearer, denied: Shared<std.sync.Mutex<Vec<data.Denial>>>): Bearers {
+    fn whose(hash: str, boards: data.Workspace) -> Bearer { if hash == "h" { bearer.clone() } else { .Nobody } }
+    fn denied(what: data.Denial) { Shared.with_mutex(denied) { mut all => all.push(what.clone()) } }
+}
+priv fn at(thread: str, pane: str) -> data.Coordinator {
+    let who: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: AT, thread_id: thread_id(thread) }
+    if pane != "" { who.rex = .Some(json.keep(pane_in(pane))) }
+    who
+}
+fn thread_id(text: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: text.clone() } }
+priv fn pane_in(pane: str) -> data.RexPane {
+    data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "cb_$pane" }, block_id: block(pane), cli: .Claude, session_id: base.TextId<base.of.RexSession> { text: "s" }
+        window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }
+}
+
+/// A captain and a mission's mate in T3 Code whose missions are over, a minion in Rex, and cards with an agent of each kind.
+fn staffed() -> data.Workspace fails { std.json.Bad } {
+    let boards: data.Workspace = std.json.decode<data.Workspace>(START)?
+    boards.boards[0].value.captain = .Some(json.keep(at("mcp:T-Cap", "")))
+    boards.boards[0].value.minion = .Some(json.keep(at("rex:min", "b-min")))
+    boards.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(at("t-mate", ""))), phase: .Done, title: "Grow" })])
+    let ours: data.Agent = data.Agent { launched_by_clawban: .Some(true), started_at: AT, status: .Running, thread_id: thread_id("t-1") }
+    boards.cards[0].value.agent = .Some(json.keep(ours))
+    boards.cards[1].value.agent = .Some(json.keep(data.Agent { rex: .Some(json.keep(pane_in("b-2"))), started_at: AT, status: .Running, thread_id: thread_id("rex:2") }))
+    boards
+}
+priv fn seen_as(who: data.Known) -> str {
+    match who {
+        .Nobody => "nobody", .NotYet => "not yet"
+        .Is { by, agent, block, is_confined } => {
+            let role: str = match by { .Captain { .. } => "captain", .MissionMate { .. } => "mate", .Minion { .. } => "minion", .CardAgent { card, .. } => if card == FIRST { "card 1" } else { "card 2" }, .Agent => "agent", _ => "?" }
+            "$role${if agent is .Some(id) { " ${id.text}" } else { "" }}${if block is .Some(id) { " ${id.text}" } else { "" }}${if is_confined { " confined" } else { "" }}"
+        }
+    }
+}
+
+test "who calls is known by its token, else by a pane or a thread that is on a board" {
+    let none: Shared<std.sync.Mutex<Vec<data.Denial>>> = Shared.new_mutex<Vec<data.Denial>>([])
+    defer Shared.release_mutex<Vec<data.Denial>>(move none)
+    let pane: Bearer = .Pane { agent: base.TextId<base.of.Agent> { text: "cb_9" }, block: block("b-9"), board: HOME, seat: .Card(SECOND) }
+    // The token's hash, the pane and the thread a caller names, "" for none, and who that is.
+    provide { Holds(pane, none) } {
+        for (token, block_name, thread, want) in [
+            ("h", "", "", "card 2 cb_9 b-9 confined"), ("h", "b-min", "t-cap", "card 2 cb_9 b-9 confined"), ("other", "b-min", "t-cap", "nobody")
+            ("", "", "", "agent"), ("", "b-min", "", "minion cb_b-min b-min confined"), ("", "b-2", "t-cap", "card 2 cb_b-2 b-2 confined")
+            ("", "", "t-cap", "captain"), ("", "nowhere", "MCP:t-cap", "captain"), ("", "nowhere", "", "agent nowhere"), ("", "", "t-mate", "mate"), ("", "", "t-1", "card 1 confined"), ("", "", "t-0", "agent")
+        ] {
+            let who: data.Known = known(staffed()?, if token == "" { .None } else { .Some(token.clone()) }, if block_name == "" { .None } else { .Some(block(block_name)) }, if thread == "" { .None } else { .Some(thread_id(thread)) })
+            std.test.assert_eq("$token/$block_name/$thread", seen_as(who), want)
+        }
+        // Only an agent in T3 Code that Clawban started is held to its card. An older file says so by the title.
+        for (launched, titled, is_held) in [(Option.Some(false), Option.Some(true), false), (.None, .Some(false), true), (.None, .None, false)] {
+            let boards: data.Workspace = staffed()?
+            if boards.cards[0].value.agent is .Some(agent) { boards.cards[0].value.agent = .Some(json.keep(data.Agent { launched_by_clawban: launched, title_prefixed: titled, ..agent.value.clone() })) }
+            assert seen_as(known(boards, .None, .None, .Some(thread_id("t-1")))) == (if is_held { "card 1 confined" } else { "card 1" })
+        }
+    }
+    provide { Holds(.NotYet, none) } { assert known(staffed()?, .Some("h"), .None, .None) == .NotYet }
+}
+
+test "only the MCP server hears who somebody is, and gets a refusal written down" {
+    let denied: Shared<std.sync.Mutex<Vec<data.Denial>>> = Shared.new_mutex<Vec<data.Denial>>([])
+    defer Shared.release_mutex<Vec<data.Denial>>(move denied)
+    provide { std.sys.Host, Titles, Stranger, Quiet, Holds(.Nobody, denied) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let who: data.Call = .Read(.Who { token: .Some("a-hash"), block: .None, thread: .None })
+        let no: data.Denial = data.Denial { by: .Minion { board: HOME }, reason: "role_allowlist", tool: "start_agent" }
+        for (program, is_heard) in [(Option.Some(data.Program.Server), true), (.Some(.App), false)] {
+            for call in [who.clone(), data.Call.Denied(no.clone())] {
+                let fd: std.os.Fd = b.joined(listener, program)?
+                defer std.sys.Net.close_quiet(move fd)
+                let _ = b.ask(listener, fd, .Hello { build: "7" })?
+                let reply: data.Reply = b.ask(listener, fd, call.clone())?
+                if is_heard { assert reply == .Page(.Who(.Nobody)) || reply is .Did(_) } else { assert is_refused(reply, "Clawban's engine doesn't take that from this program.") }
+                assert !std.json.encode<data.Reply>(reply).contains("a-hash")
+            }
+        }
+    }
+    assert Shared.with_mutex(denied) { mut all => all.len() } == 1
+}

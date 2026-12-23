@@ -70,7 +70,7 @@ test "a pane whose token can't be made to work is closed before its worktree goe
     assert open.slice(3, open.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new"] && came is .Err(why) && why.why.contains("couldn't be closed")
 }
 
-fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } { Shared.with_mutex(state) { mut t => t.whose(token, data.Workspace {}) } }
+fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } { Shared.with_mutex(state) { mut t => t.whose(hash_of(token), data.Workspace {}) } }
 
 test "the real tokens begin with the pane and end with it" {
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto, outside.AppleHashes } {

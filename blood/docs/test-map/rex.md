@@ -88,8 +88,8 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-integrations/src/rex/models.rs` `nothing_that_switches_off_approvals_is_passed_on` | `rex/launch_tests.blood` "nothing that switches off approvals is passed on", `rex/launch_tests.blood` "what is taken out brings no forbidden pair together"; more switches are left out |
 | `clawban-integrations/src/rex/models.rs` `a_model_is_a_name_and_nothing_else` | `rex/launch_tests.blood` "each command line has its own command, and a model is a name and nothing else" |
 | `clawban-integrations/src/rex/audit.rs` `each_entry_is_a_line_and_a_full_log_moves_aside` | `rex/audit_tests.blood` "an entry is one line in the Rust app's words, without secrets, and a full log moves aside", `rex/audit_tests.blood` "two that write at the same time lose no line"; links and the length of a line are `files`' |
-| `clawban-integrations/src/rex/audit.rs` `what_a_caller_can_put_in_an_entry_is_cut` | later: step 7: the MCP server: only its entries have words of a caller |
-| `clawban-integrations/src/rex/audit.rs` `a_caller_is_named_as_far_as_it_is_known` | later: step 7: the MCP server: only its entries have words of a caller |
+| `clawban-integrations/src/rex/audit.rs` `what_a_caller_can_put_in_an_entry_is_cut` | `rex/audit_tests.blood` "a refusal says who, as far as it is known, and what a caller put into it is cleaned and cut" |
+| `clawban-integrations/src/rex/audit.rs` `a_caller_is_named_as_far_as_it_is_known` | `rex/audit_tests.blood` "a refusal says who, as far as it is known, and what a caller put into it is cleaned and cut" |
 | `clawban-integrations/src/rex/audit.rs` `the_log_is_in_the_data_folder_and_never_in_one_of_the_shipped_app` | `rex/audit_tests.blood` "an entry is one line in the Rust app's words, without secrets, and a full log moves aside"; `rex` writes only in the folder `store` opens for logs, which is in our data folder |
 
 ## Transcripts
