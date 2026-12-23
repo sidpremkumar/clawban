@@ -197,7 +197,9 @@ test "every kind of item is reached with Tab and has a name, beside the list and
             let opens = ["Open in T3 Code", "Your answer", "Open Mission", "Open Inbox", "Open Chat", "Open Chat"][i]
             std.test.assert_eq("$i in $width: ${r.focused()} on ${r.on()}", r.focused().starts_with(opens), true)
             for _ in 0..30 { r.key(.Tab); heard.push(r.focused()) }
-            r.key(.Escape)
+            // Escape in another item's field leads to that item.
+            let key = r.a.s.keys[i].clone()
+            r.does({ mut s, mut cmds => s.on(.Pick { key: key.clone() }, mut cmds); s.to_list(mut cmds) })
         }
         for name in ["Priority", "Board", "Harbour", "Garden", "Open Card", "Dismiss", "#41", "Continue to Wave 2 (S2, S3)"] { std.test.assert_eq(name, heard.any({ said => said.starts_with(name) }), true) }
         assert heard.all({ said => said != "" && !said.starts_with(",") })

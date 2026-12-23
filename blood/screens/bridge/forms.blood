@@ -84,7 +84,9 @@ priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: Asked, i: u64, m
     let text: Option<str> = .None
     if ask.many {
         if what is .Pick { ix } {
-            if s.typed[i].marks.contains(ix) { s.typed[i].marks.retain({ m => m != ix }) } else { s.typed[i].marks.push(ix) }
+            let marks = s.typed[i].marks.clone()
+            if marks.contains(ix) { marks.retain({ m => m != ix }) } else { marks.push(ix) }
+            s.typed[i].marks = marks
             return
         }
         for ix in 0..ask.choices.len() { if s.typed[i].marks.contains(ix) { picked.push(ask.choices[ix].text.clone()) } }
@@ -106,6 +108,12 @@ priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: Asked, i: u64, m
 
 /// What a Continue lets go: "Wave 2 (S2, S3)", or the one stage that is left of it.
 fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }
+
+/// Each stage a Continue lets go, and what it still waits for then.
+fn Bridge.stages_of(s: Bridge, mission: base.Id<base.of.Mission>, stages: Vec<str>) -> Vec<str> {
+    let .Some(on) = s.mission_of(mission) else { return [] }
+    ["${one.tag}: ${one.stage.title}${if one.after.is_empty() { "" } else { " · starts once ${std.text.join(one.after, ", ")} ${if one.after.len() > 1 { "are" } else { "is" }} merged" }}" for one in on.stages if stages.contains(one.tag)]
+}
 
 /// ⌘Return: a Continue goes, and typed words or marks do. An approval takes a press on what it offers.
 fn Bridge.submit(mut s: Bridge, mut cmds: ui.Cmds<In>) {
@@ -140,8 +148,9 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { .AmberText } else { .TextDim }))
         if row.what is .Question { question, .. } {
             if question.blocks is .Some(blocks) { v.text("blocks", "Blocks $blocks", t.words(mut v, .Meta, .TextDim)) }
-            if question.context is .Some(why) && why.trim() != "" { kit.fold(mut v, "context", why, kit.FoldLook { open: s.typed_for(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
+            if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.typed_for(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
         }
+        if row.what is .Continue { mission, stages, .. } { for words in s.stages_of(mission, stages) { v.text("stage-$words", words, t.words(mut v, .Body, .TextDim)) } }
         if ask is .Some(it) {
             if row.what is .Card { .. } { v.text("asks", it.text, t.words(mut v, .Body, .Text)) }
             if it.kind != .Link {

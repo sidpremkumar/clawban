@@ -80,8 +80,8 @@ pub struct Bridge {
     keys: Vec<str> = []
     picked: str = ""
     cards: Vec<data.CardPage> = []
-    /// The number a mission's next decision gets, by the mission's id.
-    numbers: Map<str, u32> = Map.new()
+    /// Those that ask something, for a decision's number and what a stage waits for.
+    missions: Vec<data.MissionRow> = []
     now: base.Moment = base.Moment { ms: 0 }
     listed: base.Moment = base.Moment { ms: 0 }
     list: kit.Scroll
@@ -110,6 +110,7 @@ fn key_of(row: data.BridgeRow) -> str {
 }
 
 fn Bridge.item(s: Bridge, key: str) -> Option<data.BridgeRow> { s.rows.find { row => key_of(row) == key } }
+fn Bridge.mission_of(s: Bridge, id: base.Id<base.of.Mission>) -> Option<data.MissionRow> { s.missions.find { one => one.mission.id == id } }
 fn Bridge.page_of(s: Bridge, card: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find { page => page.card.id == card } }
 
 /// The pages it needs now. The window reads them, and gives it each new one with `take`.
@@ -119,7 +120,7 @@ pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
     for i in 0..s.lines.len() {
         let .Item { at } = s.lines[i] else { continue }
         let row = s.rows[at].clone()
-        if row.what is .Question { .. } && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
+        if row.what is .Question { .. } | .Continue { .. } && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
         // A wide window shows one item, a narrow one all that are in sight.
         let is_open = if s.is_wide() { key_of(row) == s.picked } else { i >= shown.first && i < shown.end }
         if is_open && row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
@@ -141,7 +142,10 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
         }
-        .Missions(all) => for one in all.missions { let _ = s.numbers.insert(one.mission.id.text(), one.mission.next_decision_number()) }
+        .Missions(all) => for one in all.missions {
+            s.missions.retain({ was => was.mission.id != one.mission.id })
+            s.missions.push(one.clone())
+        }
         _ => {}
     }
     s.forget()

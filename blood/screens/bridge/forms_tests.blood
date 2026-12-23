@@ -30,12 +30,13 @@ test "a decision is answered with an option or in own words, once, and a typed a
     let decides: fn(str) -> Vec<data.Command> = { words => [.Mission(.Answer { mission: id(20), question: id(21), answer: words.clone() })] }
     let rows = one_of_each()
     let why = "because ".repeat(40)
-    rows[1].what = .Question { mission: id(20), title: "Pond", question: data.Question { id: id(21), blocks: .Some("S3"), context: .Some(why), options: ["Two metres (Recommended)", "One"], question: "How deep?" }, waiting: 1 }
+    rows[1].what = .Question { mission: id(20), title: "Pond", question: data.Question { id: id(21), blocks: .Some("S3"), context: .Some(why.clone()), options: ["Two metres (Recommended)", "One"], question: "How deep?" }, waiting: 1 }
     let r = rig(move rows, 1000.0)
     r.key(.Down)
     assert r.says().contains("Blocks S3") && r.says().contains("Two metres, recommended") && !r.says().contains(why.trim())
     r.click(r.a.s.whole_id(r.a.s.picked).child("form").child("context").child("more").child("press"))
     assert r.says().contains(why.trim()) && r.sent().is_empty()
+    r.key(.Escape)
     r.key(.Enter)
     r.key(.Enter)
     assert r.focused().starts_with("Your answer") && r.sent().is_empty()
@@ -54,11 +55,20 @@ test "a decision is answered with an option or in own words, once, and a typed a
     assert r.sent() == decides("Two metres (Recommended)")
 }
 
+priv fn stage(n: u64, title: str, after: Vec<str>) -> data.StageRow {
+    data.StageRow { after: after.clone(), stage: data.Stage { brief: "", id: id(70 + n), title: title.clone() }, tag: "S$n", unblocked: after.is_empty() }
+}
+
 test "a Continue lets go the stages on screen, once, and Return alone doesn't press it" {
     let r = rig(one_of_each(), 1000.0)
     for _ in 0..2 { r.key(.Down) }
     r.key(.Enter)
     assert r.focused().starts_with("Open Mission") && r.sent().is_empty()
+    // What each stage still waits for, once the page of missions is here.
+    let fence = data.Mission { created_at: base.Moment { ms: NOW }, goal: "", id: id(22), title: "Fence" }
+    assert r.a.s.reads().contains(.Missions(id(2)))
+    r.takes(.Missions(data.MissionsPage { missions: [data.MissionRow { done: 0, mission: fence, stages: [stage(1, "Posts", []), stage(2, "Rails", ["S1"]), stage(3, "Gate", [])] }] }))
+    assert r.says().contains("S2: Rails ?? starts once S1 is merged") && r.says().contains("S3: Gate") && !r.says().contains("S1: Posts")
     r.click(r.button("go"))
     r.key(.Enter, true)
     assert r.sent() == [.Mission(.Continue { mission: id(22), stage: .Some("Wave 2 (S2, S3)") })] && wave_name(2, ["S3"]) == "S3"

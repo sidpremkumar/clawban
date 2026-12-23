@@ -139,7 +139,7 @@ fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
             _ => "Agent finished, your turn"
         }
         .Inbox(item) => match item.kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" }
-        .Question { mission, title, .. } => if s.numbers.get_cloned_str(mission.text()) is .Some(n) { "D$n · $title" } else { "Decision · $title" }
+        .Question { mission, title, .. } => if s.mission_of(mission) is .Some(one) { "D${one.mission.next_decision_number()} · $title" } else { "Decision · $title" }
         .Continue { wave, stages, .. } => if stages.len() == 1 { "Continue ${stages[0]}" } else { "Continue Wave $wave" }
     }
 }
