@@ -80,6 +80,9 @@ test "whoever has no seat on the board watches nothing there, unless for its cap
         assert did.why.starts_with("Access denied") && did.asks.is_empty()
     }
     for i in 0..3 { assert watches(w, args, roles(GARDEN)[i]).commands() == watch(.None) }
+    // A mission's mate that was settled has no seat any more.
+    if w.missions[0].1.mate.clone() is .Some(mate) { w.missions[0].1.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), ..mate.value })) }
+    for did in [watches(w, args, roles(GARDEN)[1]), watches(w, args, .Agent, .Some("mcp:t-mate"))] { assert did.why == only && did.asks.is_empty() }
     w.boards[0].captain = .None
     assert watches(w, args, .Agent).why == "\"Garden\" has no captain to tell about the PR."
 }

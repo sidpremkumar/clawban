@@ -75,7 +75,7 @@ fn Call.leave_alone(call: Call, card: data.Card) fails { data.Refused } {
 priv fn parent_named(text: str, page: data.BoardPage) -> Option<str> needs { data.Engine } fails { data.Refused, data.Gone } {
     if text.trim().is_empty() { return .None }
     let found: data.Card = find_card(text.trim(), .Some(page.clone())) catch {
-        data.Refused { why, quoted } => return .Some(issue_named(text) ?? { fail data.Refused { why, quoted } })
+        data.Refused { why, quoted } => return .Some(data.issue_named(text) ?? { fail data.Refused { why, quoted } })
         data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
     }
     .Some(found.id.text())
@@ -130,10 +130,6 @@ priv fn delete_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     let page: data.BoardPage = call.board_or_own()?
     let name: str = page.board.name
     if call.words("confirm_name")? != .Some(name.trim()) { fail refused("confirm_name must be exactly \"$name\" to delete this board.") }
-    if page.board.linear.is_some() { fail refused("\"$name\" is a Linear board. Clawban won't delete it over MCP; the user can remove it in the app.") }
-    // The rows have the agents of the cards the user handles too.
-    let busy: Option<data.CardRow> = page.cards.find({ row => row.needs == .Some(.Answer) || (if row.agent is .Some(status) { status.is_active() || status == .Waiting } else { false }) })
-    if busy is .Some(row) { fail refused("An agent is still working on \"${row.title}\". Stop it before deleting the board.") }
     let _ = call.act("delete", .Board(.Delete { board: page.board.id }))?
     Said { words: "Deleted board \"$name\" and its ${page.cards.len()} card(s)." }
 }
