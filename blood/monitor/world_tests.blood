@@ -14,6 +14,8 @@ pub struct Night {
     pub settings: data.SettingsPage = data.SettingsPage { settings: data.Settings {} }
     /// What is on its way to Linear, from which second on, in order.
     pub pushes: Vec<(i64, Vec<base.Id<base.of.Card>>)> = []
+    pub refused: Vec<str> = []
+    pub unsure: bool = false
     /// What the user looks at, the same way.
     pub shown: Vec<(i64, data.Page)> = []
     /// What was carried out, by the second, and how it ends, from the front; with none left it goes well.
@@ -50,7 +52,7 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
                 .Pushes { .. } => {
                     let there: Vec<base.Id<base.of.Card>> = []
                     for (from, cards) in n.pushes { if from <= now { there = cards.clone() } }
-                    data.Page.Pushes(there)
+                    data.Page.Pushes(data.Pushing { cards: there, refused: n.refused.clone(), unsure: n.unsure })
                 }
                 .Looking => {
                     let there: data.Page = data.Page.Looking { at: .None, board: .None, chat: .None, since: .None }
