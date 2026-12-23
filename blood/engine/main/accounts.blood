@@ -37,8 +37,8 @@ layer OwnAccounts(folder: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, s
                 let lacks: str = rex.lacks(secrets)
                 if lacks.is_empty() { (.Works, "Connected") } else { (.NeedsSetup, lacks) }
             }
-            .Linear => said_by([data.LINEAR_SIGN_IN, data.LINEAR_KEY], { outside.Linear.who()? })
-            .Grafana => said_by([data.GRAFANA_TOKEN], { github.organisation((outside.Secrets.get(data.GRAFANA_ADDRESS)? ?? outside.Secret.new("")).expose())? })
+            .Linear => said_by([data.LINEAR_SIGN_IN, data.LINEAR_KEY], { try outside.Linear.who() })
+            .Grafana => said_by([data.GRAFANA_TOKEN], { try grafana() })
         }
         data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }
     }
@@ -49,17 +49,20 @@ priv fn is_found(app: data.Runtime) -> bool needs { outside.Programs } { outside
 
 priv fn hide(secrets: Shared<std.sync.Mutex<keys.Redactor>>, key: str) { Shared.with_mutex(secrets) { mut r => r.register(key) } }
 
+/// Whose the kept token for Grafana is, at the address it was typed for.
+priv fn grafana() -> str needs { outside.Web, outside.Secrets } fails { outside.Failed } { github.organisation((outside.Secrets.get(data.GRAFANA_ADDRESS)? ?? outside.Secret.new("")).expose())? }
+
 /// Behind the organisation's name. A token whose sources can't be read now works all the same.
 priv fn told_sources(count: Result<u32, outside.Failed>) -> str {
     match count { .Ok(0) => ": no data sources", .Ok(1) => ": 1 data source for canvases", .Ok(n) => ": $n data sources for canvases", .Err(_) => ". Its data sources couldn't be read" }
 }
 
 /// How a service stands by whose the key for it is, one of `names`. Without any it is only off.
-priv fn said_by(names: Vec<str>, whose: || -> str fails { outside.Failed }) -> (data.ServiceState, str) needs { outside.Secrets } {
+priv fn said_by(names: Vec<str>, whose: || -> Result<str, outside.Failed>) -> (data.ServiceState, str) needs { outside.Secrets } {
     let has: bool = false
     for name in names { match (try outside.Secrets.get(name)) { .Ok(kept) => { has = has || kept.is_some() }, .Err(why) => return (.Unreadable, why.why.clone()) } }
     if !has { return (.Off, "Not set up") }
-    match (try whose()) {
+    match whose() {
         .Ok(who) => (.Works, "Connected as $who.")
         .Err(why) => (if why.fault == .NotReady { .NeedsSetup } else { .Refused }, why.why.clone())
     }
