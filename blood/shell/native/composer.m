@@ -4,7 +4,7 @@
 #import "shell.h"
 
 // What happened in a box, numbered as composer.blood reads it, and the looks of kit/composer.
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE };
 enum { MARKER, CODE, BLOCK, FENCE, BOX };
 // Room round a code block's own box, which the view has more than the text on both sides: `BLOCK_ROOM` in kit/composer.
 static CGFloat const ROOM = 6;
@@ -53,9 +53,22 @@ bool shell_keys_to_blood(NSWindow *window) {
 }
 @end
 
+// A pasted picture, as the PNG that another thread may still be making of it. Without one once that is done, it can't be kept.
+@interface Pasted : NSObject
+@property (atomic) NSData *png;
+@property (atomic) bool done;
+// Blood knows that it is coming.
+@property bool told;
+@end
+@implementation Pasted
+@end
+
 @interface Composer : NSTextView
 @property NSMutableArray<NSNumber *> *events;
 @property NSString *pasted;
+// Pasted ones that Blood doesn't have yet, and the last that it was told is there.
+@property NSMutableArray<Pasted *> *pictures;
+@property NSData *picture;
 @property bool listOpen;
 // The last edit it was given.
 @property uint64_t edit;
@@ -73,6 +86,7 @@ bool shell_keys_to_blood(NSWindow *window) {
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
     if (item.action == @selector(undo:)) return self.undoes.canUndo;
     if (item.action == @selector(redo:)) return self.undoes.canRedo;
+    if (item.action == @selector(paste:)) return [NSPasteboard.generalPasteboard availableTypeFromArray:@[NSPasteboardTypeString, NSPasteboardTypePNG, NSPasteboardTypeTIFF]] != nil;
     return [super validateUserInterfaceItem:item];
 }
 // Blood answers a key that isn't text with an edit, or sends what is there. What was typed behind it has to come after that.
@@ -125,10 +139,25 @@ bool shell_keys_to_blood(NSWindow *window) {
 
 - (void)paste:(id)sender {
     (void)sender;
-    NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-    if (!text.length) return;
-    self.pasted = text;
-    [self tell:PASTE];
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    NSString *text = [board stringForType:NSPasteboardTypeString];
+    // A cell of a table or a part of a web page brings a picture of itself along with its text.
+    if (text.length) {
+        self.pasted = text;
+        [self tell:PASTE];
+        return;
+    }
+    NSData *png = [board dataForType:NSPasteboardTypePNG], *tiff = png ? nil : [board dataForType:NSPasteboardTypeTIFF];
+    if (!png && !tiff) return;
+    Pasted *p = [Pasted new];
+    p.png = png, p.done = png != nil;
+    [self.pictures addObject:p];
+    [self tell:COMING];
+    if (tiff) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool { p.png = [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}]; }
+        p.done = true;
+        shell_wake();
+    });
 }
 // What is dropped, dictated or typed. Signs that mean something to Blood (`cleaned` in kit/composer) aren't for a message.
 - (void)insertText:(id)text replacementRange:(NSRange)r {
@@ -223,11 +252,11 @@ static Composer *box(uint64_t host, uint32_t slot) {
 
 static NSString *string(const uint8_t *bytes, size_t n) { return [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] ?: @""; }
 
-static uint64_t copy_out(NSString *s, uint8_t *out, size_t cap) {
-    NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
-    if (d.length <= cap) memcpy(out, d.bytes, d.length);
+static uint64_t copy_data(NSData *d, uint8_t *out, size_t cap) {
+    if (d.length && d.length <= cap) memcpy(out, d.bytes, d.length);
     return d.length;
 }
+static uint64_t copy_out(NSString *s, uint8_t *out, size_t cap) { return copy_data([s dataUsingEncoding:NSUTF8StringEncoding], out, cap); }
 
 static uint64_t bytes_before(NSString *s, NSUInteger at) { return [[s substringToIndex:at] lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; }
 
@@ -262,6 +291,7 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     Composer *c = [Composer textViewUsingTextLayoutManager:NO];
     c.frame = scroll.bounds;
     c.events = [NSMutableArray new];
+    c.pictures = [NSMutableArray new];
     c.undoes = [NSUndoManager new];
     c.verticallyResizable = YES;
     c.autoresizingMask = NSViewWidthSizable;
@@ -390,6 +420,18 @@ void shell_composer_looks(uint64_t host, uint32_t slot, const uint32_t *looks, s
 uint64_t shell_composer_text(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).string ?: @"", out, cap); }
 uint64_t shell_composer_pasted(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).pasted ?: @"", out, cap); }
 
+// The PNG that was pasted last, let go of once it is copied; and the folder for such files, which is this app's alone.
+uint64_t shell_composer_picture(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
+    Composer *c = box(host, slot);
+    uint64_t n = copy_data(c.picture, out, cap);
+    if (n <= cap) c.picture = nil;
+    return n;
+}
+uint64_t shell_composer_folder(uint8_t *out, size_t cap) {
+    NSString *name = [NSBundle.mainBundle.bundleIdentifier ?: @"clawban" stringByAppendingString:@".pasted"];
+    return copy_out([NSTemporaryDirectory() stringByAppendingPathComponent:name], out, cap);
+}
+
 // The pills' links in their order, each with U+001E behind it.
 uint64_t shell_composer_links(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
     NSMutableString *all = [NSMutableString new];
@@ -431,8 +473,16 @@ uint64_t shell_composer_slots(uint64_t host, uint8_t *out, size_t cap) {
 // The oldest thing that happened and wasn't told yet; 0 is nothing.
 uint64_t shell_composer_heard(uint64_t host, uint32_t slot) {
     Composer *c = box(host, slot);
+    Pasted *p = c.pictures.firstObject;
+    // One that is there already comes right behind its paste, so Return after that sends it. Nothing waits for another.
+    if (p.told && p.done) {
+        c.picture = p.png;
+        [c.pictures removeObjectAtIndex:0];
+        return PICTURE;
+    }
     if (!c.events.count) return 0;
     uint64_t what = c.events.firstObject.unsignedLongLongValue;
+    if (what == COMING) for (Pasted *one in c.pictures) if (!one.told) { one.told = true; break; }
     [c.events removeObjectAtIndex:0];
     // Many changes in a row are one: the text is read as it is now.
     if (what == TEXT && c.events.firstObject.intValue == TEXT) return shell_composer_heard(host, slot);

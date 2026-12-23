@@ -5,13 +5,13 @@
 #import "../../shell/native/shell.h"
 #import <objc/runtime.h>
 
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE };
 void shell_start(void), shell_watch(uint64_t), shell_listen(void);
-void shell_composer_open(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
+void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
 void shell_composer_look(uint64_t, uint32_t, float, const float *, size_t), shell_composer_looks(uint64_t, uint32_t, const uint32_t *, size_t);
 uint64_t shell_composer_heard(uint64_t, uint32_t), shell_composer_selected(uint64_t, uint32_t);
-uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_pasted(uint64_t, uint32_t, uint8_t *, size_t);
+uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_pasted(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_picture(uint64_t, uint32_t, uint8_t *, size_t);
 float shell_composer_height(uint64_t, uint32_t);
 
 static NSWindow *g_win;
@@ -29,6 +29,12 @@ void shell_slots_raise(NSWindow *window) { (void)window; }
 static NSString *told(uint64_t (*ask)(uint64_t, uint32_t, uint8_t *, size_t)) {
     uint8_t out[4096];
     return [[NSString alloc] initWithBytes:out length:ask(1, 1, out, sizeof out) encoding:NSUTF8StringEncoding];
+}
+
+static NSData *picture(void) {
+    NSMutableData *out = [NSMutableData dataWithLength:shell_composer_picture(1, 1, NULL, 0)];
+    shell_composer_picture(1, 1, out.mutableBytes, out.length);
+    return out;
 }
 
 static void check(const char *name, NSString *have, NSString *want) {
@@ -77,6 +83,7 @@ static uint64_t g_edits;
 // What was sent, and what a turn left to do to the box.
 static NSMutableString *g_sent;
 static NSMutableArray<dispatch_block_t> *g_orders;
+static NSData *g_picture;
 
 static void order(NSString *text, uint64_t from, uint64_t to) {
     uint64_t edit = ++g_edits;
@@ -94,13 +101,19 @@ static void turn(bool sendable) {
     for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES]);) deliver(e);
     static NSString *text;
     static uint64_t from, to;
+    static int coming;
+    static bool waits;
     for (uint64_t what; (what = shell_composer_heard(1, 1));) {
         uint64_t end = [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
         if (what == TEXT) text = told(shell_composer_text), from = shell_composer_selected(1, 1) >> 32, to = (uint32_t)shell_composer_selected(1, 1);
-        if (what == RETURN && sendable) [g_sent appendFormat:@"[%@]", text], order(@"", 0, end);
+        if (what == COMING) coming++;
+        if (what == PICTURE) coming--, g_picture = picture(), [g_sent appendString:@"picture "];
+        if (what == RETURN && coming) waits = true;
+        else if (what == RETURN && sendable) [g_sent appendFormat:@"[%@]", text], order(@"", 0, end);
         if (what == STEER) [g_sent appendFormat:@"<%@>", text], order(@"", 0, end);
         if (what == LINE) order(@"\n", from, to);
         if (what == PASTE) order(told(shell_composer_pasted), from, to);
+        if (what == PICTURE && waits && !coming) waits = false, [g_sent appendFormat:@"[%@]", text], order(@"", 0, [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
         // The list's card in the place of "@p".
         if (what == TAB) order(@"card ", to - 2, to);
     }
@@ -172,6 +185,34 @@ int main(void) {
         }
         turn(false), turn(false);
         check("a letter whose window closed goes nowhere, and the next one isn't stuck", g_box.string, @"y");
+
+        // Only a picture on the pasteboard, as PNG and as the TIFF that some apps put there, which takes longer to turn into a file.
+        NSBitmapImageRep *dots = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:900 pixelsHigh:700 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+            isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        for (NSPasteboardType type in @[NSPasteboardTypePNG, NSPasteboardTypeTIFF]) {
+            [g_board clearContents], [g_board setData:type == NSPasteboardTypePNG ? [dots representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : dots.TIFFRepresentation forType:type];
+            g_box.string = @"", [g_box didChangeText], [g_sent setString:@""], g_picture = nil;
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+            press(@"a"), press(@"V"), press(@"⏎");
+            for (int n = 0; n < 500 && ![g_sent hasSuffix:@"]"]; n++) turn(true), usleep(4000);
+            bool png = g_picture.length > 8 && !memcmp(g_picture.bytes, "\x89PNG", 4) && [NSBitmapImageRep imageRepWithData:g_picture].pixelsWide == 900;
+            check(type.UTF8String, [NSString stringWithFormat:@"%@ paste %d png %d left %lu", g_sent, [g_box validateUserInterfaceItem:item], png, picture().length], @"picture [a] paste 1 png 1 left 0");
+        }
+
+        // Two boxes in one window, and one that takes the slot of a box that closed. A TIFF pasted before comes only to its own.
+        for (int closes = 0; closes < 2; closes++) {
+            [g_board clearContents], [g_board setData:dots.TIFFRepresentation forType:NSPasteboardTypeTIFF];
+            shell_composer_open(1, 2);
+            [((NSScrollView *)g_win.contentView.subviews.lastObject).documentView paste:nil];
+            if (closes) shell_composer_close(1, 2), shell_composer_open(1, 2);
+            int own = 0, other = 0;
+            for (int n = 0; n < (closes ? 60 : 500) && !own; n++, usleep(4000)) {
+                for (uint64_t what; (what = shell_composer_heard(1, 2));) own += what == PICTURE;
+                for (uint64_t what; (what = shell_composer_heard(1, 1));) other += what == PICTURE;
+            }
+            shell_composer_close(1, 2);
+            check(closes ? "a box that takes the slot of a closed one doesn't get its picture" : "a picture comes to the box it was pasted into", [NSString stringWithFormat:@"%d %d", own, other], closes ? @"0 0" : @"1 0");
+        }
 
         [g_board clearContents], [g_board setString:@"one\x1etwo\x1fthree\ufffc" forType:NSPasteboardTypeString];
         g_box.string = @"";

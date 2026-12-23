@@ -26,8 +26,6 @@ void *blood_mac_nswindow(uint64_t host) { (void)host; return (void *)CFAutorelea
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
 
 static NSHashTable *g_made;
-// The text views themselves: AppKit's checking of what was typed holds a closed one for some seconds more.
-static NSHashTable *g_texts;
 static bool g_watched = true;
 
 static void turn(uint64_t host) {
@@ -48,7 +46,7 @@ static void turn(uint64_t host) {
     @autoreleasepool {
         NSScrollView *box = nil;
         for (NSView *slot in g_open.contentView.subviews) if ([slot.subviews.firstObject isKindOfClass:NSScrollView.class]) box = slot.subviews.firstObject;
-        if (box) [g_made addObject:box], [g_texts addObject:box.documentView];
+        if (box) [g_made addObject:box], [g_made addObject:box.documentView];
         [g_made addObject:NSApp.mainMenu.itemArray[1].submenu];
     }
     shell_composer_close(host, 1);
@@ -70,8 +68,15 @@ static void draw_twice(uint64_t host) {
     shell_slots_place(host, at, 0);
 }
 
-static NSUInteger alive(NSHashTable *of) { @autoreleasepool { return of.allObjects.count; } }
-static NSUInteger left(void) { return alive(g_made); }
+static NSUInteger left(void) { @autoreleasepool { return g_made.allObjects.count; } }
+// The same after a turn's drain, and up to 2 s of the loop's own waiting: AppKit keeps a box that was in a window until the work is
+// done that it put off for then.
+static NSUInteger left_after_a_rest(void) {
+    shell_drain();
+    for (double end = CACurrentMediaTime() + 2; left() > 1 && CACurrentMediaTime() < end;)
+        @autoreleasepool { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]]; }
+    return left();
+}
 
 // Another thread wakes the loop and lives on: shell_drain is for the main one only.
 static dispatch_semaphore_t g_woke, g_done;
@@ -104,16 +109,15 @@ int main(void) {
         NSMenu *main = NSApp.mainMenu = [NSMenu new];
         for (NSString *title in @[@"App", @"Window"]) [main addItemWithTitle:title action:nil keyEquivalent:@""].submenu = [[NSMenu alloc] initWithTitle:title];
         NSApp.windowsMenu = main.itemArray[1].submenu;
-        g_made = [NSHashTable weakObjectsHashTable], g_texts = [NSHashTable weakObjectsHashTable];
+        g_made = [NSHashTable weakObjectsHashTable];
     }
     turn(1);
     NSUInteger before = left();
-    shell_drain();
     // The menu bar keeps the menu it has.
-    NSUInteger after = left();
+    NSUInteger after = left_after_a_rest();
     // More than app.m has places for at a time.
     for (uint64_t host = 2; host <= 40; host++) turn(host), shell_drain();
-    NSUInteger closed = left();
+    NSUInteger closed = left_after_a_rest();
     @autoreleasepool {
         g_open = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
         g_open.releasedWhenClosed = NO;
@@ -123,17 +127,11 @@ int main(void) {
     NSUInteger drawn = left() - closed;
     shell_drain();
     NSUInteger undrawn = left() - closed;
-    NSUInteger texts = alive(g_texts);
-    for (int i = 0; i < 300 && alive(g_texts); i++) {
-        @autoreleasepool { [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; }
-        shell_drain();
-    }
-    NSUInteger held = alive(g_texts);
     printf("drawing leaves %lu of its 3 views, %lu after the pool\n", drawn, undrawn);
-    printf("a turn leaves %lu of its 3 things, %lu after the pool, %lu after 40 turns; %lu text views, %lu once AppKit has checked them; every window was known: %s\n", before, after, closed, texts, held, g_watched ? "yes" : "no");
+    printf("a turn leaves %lu of its 4 things, %lu after the pool, %lu after 40 turns; every window was known: %s\n", before, after, closed, g_watched ? "yes" : "no");
     NSUInteger woken = left_by_a_thread();
     printf("another thread that woke the loop 100 times keeps %lu events\n", woken);
-    return !(!woken && before > 1 && after <= 1 && closed <= 1 && texts && !held && g_watched && drawn && !undrawn);
+    return !(!woken && before > 1 && after <= 1 && closed <= 1 && g_watched && drawn && !undrawn);
 }
 END
 build/drain_test
