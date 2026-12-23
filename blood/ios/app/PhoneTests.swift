@@ -1,0 +1,115 @@
+import XCTest
+
+/// What only a phone can show: no tap is lost, a card moves under a finger, words are typed, and the app goes on after a fault.
+@MainActor
+final class PhoneTests: XCTestCase {
+    let app = XCUIApplication()
+
+    override func setUp() async throws { continueAfterFailure = false }
+
+    func open(_ options: String...) {
+        app.launchArguments = options
+        app.launch()
+        XCTAssertTrue(app.buttons["Board"].waitForExistence(timeout: 20))
+    }
+
+    func keep(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// Where a place's button is, looked up once: a tap there waits for nothing.
+    func spot(_ name: String) -> XCUICoordinate { app.buttons[name].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
+    func card(_ words: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
+
+    /// In the first half second after coming back, iOS hands most taps to no app. The first one it does hand over has to press
+    /// something, 20 times over, and the taps come sooner and later to find it.
+    func testTheFirstTapAfterComingBackCounts() {
+        open()
+        let fingers = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH 'Fingers'")).firstMatch
+        spot("Captain").tap()
+        var (came, kept) = (0, 0)
+        while came < 20 {
+            let name = app.buttons["Board"].isSelected ? "Captain" : "Board", before = fingers.identifier
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            Thread.sleep(forTimeInterval: Double((came + kept) % 6) * 0.1)
+            spot(name).tap()
+            let pressed = app.buttons[name].wait(for: \.isSelected, toEqual: true, timeout: 2)
+            if !pressed && fingers.identifier == before { kept += 1 } else { came += 1; XCTAssertTrue(pressed, "tap \(came)") }
+            XCTAssertLessThan(kept, 40, "iOS keeps too many for the test to say anything")
+        }
+    }
+
+    /// The finger stays down for many frames, each of which lays the screen out or finds no room in Metal.
+    func testALayoutUnderTheFingerKeepsTheTap() { tapsCount("-layouts") }
+    func testADroppedFrameUnderTheFingerKeepsTheTap() { tapsCount("-drops") }
+    func tapsCount(_ option: String) {
+        open(option)
+        for round in 1...6 {
+            let name = round % 2 == 1 ? "Board" : "Captain"
+            spot(name).press(forDuration: round < 5 ? 0.2 : 0.8)
+            XCTAssertTrue(app.buttons[name].wait(for: \.isSelected, toEqual: true, timeout: 5), "tap \(round)")
+        }
+    }
+
+    func testACardMovesUnderAFingerAndTheBoardScrolls() {
+        open()
+        app.buttons["Board"].tap()
+        let first = card("Add review step to the ship flow")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        keep("board")
+        let start = first.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        start.press(forDuration: 0.7, thenDragTo: start.withOffset(CGVector(dx: 300, dy: 60)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertFalse(app.buttons["Back"].exists, "it was moved, not opened")
+        keep("moved")
+        first.tap()
+        XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Needs you"].exists, "it left its column")
+        app.buttons["Back"].tap()
+        let was = first.frame.minX
+        app.swipeLeft()
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5) || first.frame.minX < was - 100, "the columns went by")
+        XCTAssertFalse(app.buttons["Back"].exists, "a swipe opens nothing")
+    }
+
+    func testWordsAreTypedKeptAndSent() {
+        open()
+        app.buttons["Board"].tap()
+        card("Add review step to the ship flow").tap()
+        let box = app.textViews["Message the agent on CLW-212"]
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Send"].isEnabled)
+        keep("card")
+        box.tap()
+        box.typeText("Only warn, please")
+        keep("typed")
+        app.buttons["Back"].tap()
+        card("Add review step to the ship flow").tap()
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value == 'Only warn, please'")).firstMatch.waitForExistence(timeout: 5), "each chat keeps its own words")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.staticTexts["Only warn, please"].waitForExistence(timeout: 5))
+        XCTAssertEqual(box.value as? String, "")
+    }
+
+    /// Every return to the app fails in Blood: one new screen each time, and none after the third.
+    func testAfterAFaultTheAppGoesOnWithOneFreshScreen() {
+        open("-fault")
+        for screen in 1...3 {
+            XCTAssertTrue(app.windows["Screen \(screen)"].waitForExistence(timeout: 5))
+            XCUIDevice.shared.press(.home)
+            app.activate()
+        }
+        let again = app.buttons["Open Clawban"]
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        sleep(2)
+        XCTAssertTrue(app.windows["Screen 3"].exists, "two restarts, and it stays closed")
+        keep("stopped")
+        again.tap()
+        XCTAssertTrue(app.windows["Screen 4"].waitForExistence(timeout: 5))
+        app.buttons["Board"].tap()
+        XCTAssertTrue(app.buttons["Board"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    }
+}
