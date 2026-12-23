@@ -139,6 +139,8 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
   again, but for spaces and line ends, and comes anew for another mission or the same one later. The cases are in
   `monitor/milestones_tests.blood`.
 - A name changed on both sides: the mission's title wins.
+- `MilestoneGone` names the project that was read. It changes nothing when the board is linked to another one or to none by now, or the
+  mission has another milestone: `missions/seats_tests.blood`.
 - A milestone just like the mission that no mission has is taken instead of a second one: it was made by an earlier try whose answer
   got lost.
 - One that isn't in the list counts as deleted only when the list was read to its end, page by page, by the key as by the tools.
