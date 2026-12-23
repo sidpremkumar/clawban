@@ -79,6 +79,6 @@ test "the agent gets a line with each picture's path, and whoever hears of the m
     assert came.asked[0].contains("/h/b/image.png]") && came.told == [.UserWrote { card: FIRST, text: "Look.", via: .Clawban }]
     // Behind the turn it has them, too.
     let steered: data.Command = pasting("", .User, paths).command
-    let late: Seen = does([Errand { command: steered, by_user: true, change: "c" }], false, failing("agents.act t {\"Send\":{\"deliver\":\"Steer\"", .Refused))?
-    assert late.asked.filter({ a => a.contains("/h/b/image.png]") }).len() == 2
+    let late: Seen = does([Errand { command: steered, by_user: true, change: "c" }], false, failing("agents.act t {\"Send\"", .Refused))?
+    assert late.asked.filter({ a => a.contains("/h/b/image.png]") }).len() == 2 && late.asked.any({ a => a.contains("AfterTurn") })
 }
