@@ -27,6 +27,8 @@ pub fn Srgb.color(c: Srgb) -> ui.Color {
 
 priv fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
 
+fn Srgb.faded(c: Srgb, by: f64) -> Srgb { Srgb { a: clamp01(c.a * by), ..c } }
+
 /// How `c` with its opacity looks over `ground`, mixed in sRGB as Rust does.
 fn Srgb.seen_over(c: Srgb, ground: Srgb) -> Srgb { ground.blended(Srgb { a: 1.0, ..c }, c.a) }
 

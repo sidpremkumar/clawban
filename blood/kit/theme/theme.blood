@@ -28,34 +28,45 @@ pub struct Theme {
     /// Follows macOS's Increase Contrast.
     pub contrast: bool
     priv colors: [ui.Color; 35]
-    /// Between its darkest and its lightest ground: see-through colours are worked out over this one.
-    priv middle: Srgb
+    priv over: Over
+}
+
+/// The grounds over which see-through colours are exact. Over the others they are close.
+@derive(Copy)
+struct Over {
+    /// For edges and fills: between the darkest and the lightest, so that they are about as far off over either.
+    middle: Srgb
+    /// For text: over any darker one it has more contrast than in Rust, in both looks, and never less.
+    lightest: Srgb
 }
 
 pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme {
-    let middle = middle_of([shade_in(g, look, contrast) for g in GROUNDS])
+    let over = Over.of([shade_in(g, look, contrast) for g in GROUNDS])
+    let row = shade_in(.SidebarRowSelected, look, contrast).seen_over(shade_in(.Sidebar, look, contrast))
     let colors: [ui.Color; 35] = [ui.Color.clear(); 35]
     for s in shades() {
-        colors[std.arena.Ordinal.index(s.tone)] = shade_in(s.tone, look, contrast).over(middle)
+        colors[std.arena.Ordinal.index(s.tone)] = shade_in(s.tone, look, contrast).over(match s.tone { .Text | .TextDim | .TextFaint => over.lightest, .SidebarText | .SidebarMuted => row, _ => over.middle })
     }
-    Theme { look, device, zoom, contrast, colors, middle }
+    Theme { look, device, zoom, contrast, colors, over }
 }
 
 /// What lines, washes and text lie on.
 const GROUNDS: [Tone; 5] = [.Canvas, .Sidebar, .Column, .Card, .CardHover]
 
-/// The ground over which see-through colours are exact. At this one they are about as far off over the darkest as over the lightest.
-fn middle_of(grounds: Vec<Srgb>) -> Srgb {
+fn Over.of(grounds: Vec<Srgb>) -> Over {
     let (low, high) = (grounds[0], grounds[0])
     for g in grounds {
         if g.luminance() < low.luminance() { low = g }
         if g.luminance() > high.luminance() { high = g }
     }
-    low.blended(high, 0.45)
+    Over { middle: low.blended(high, 0.45), lightest: high }
 }
 
-/// For drawing a colour that is see-through, or is to be: its opacity times `by`.
-pub fn Theme.laid(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { (Srgb { a: std.f64.clamp(c.a * by, 0.0, 1.0), ..c }).over(t.middle) }
+/// For drawing an edge or a fill that is see-through, or is to be: its opacity times `by`.
+pub fn Theme.laid(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.middle) }
+
+/// The same for text and symbols.
+pub fn Theme.written(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.lightest) }
 
 /// White on dark, black on light.
 pub fn Theme.ink(t: Theme) -> Srgb { if t.look is .Dark { white(1.0) } else { black(1.0) } }
