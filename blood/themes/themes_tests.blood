@@ -182,6 +182,7 @@ priv layer Moving(moves: u64, seen: Shared<std.sync.Mutex<u64>>): outside.Others
         .Some([outside.Found { name: each.clone(), is_folder: false, bytes: 1, changed_at: base.Moment { ms: 0 } } for each in ["${if n <= moves * 2 { n } else { 9 }}.log", "CURRENT", "LOCK", "MANIFEST-1"]])
     }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: path.clone() } }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: folder.clone() } }
 }
 
 test "a database that moves is read again, and only its data files are ever read" {
