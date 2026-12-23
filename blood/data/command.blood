@@ -338,7 +338,10 @@ pub struct CardDraft {
 }
 
 /// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which
-/// words, is a rule's to say. What the agent said, asks or failed with is on the card's agent. `pull` is an address on the card.
+/// words, is a rule's to say. Nothing is told twice. What the card shows itself (`Asks`, `Answered`, `Finished`, `Stopped`, `Failed`,
+/// `PullMerged`) the rule compares with the card as it was before the look. Of the rest the watcher remembers what it said: it runs in
+/// the engine's process, so no answer gets lost and it asks nothing again. After a crash it begins anew, and how things stand then
+/// is no news. What the agent said, asks or failed with is on the card's agent. `pull` is an address on the card.
 @derive(std.Json, Eq) pub enum Happening {
     Asks
     /// The user answered in the agent's own app. `text` is what they said, when that could be read.
@@ -346,7 +349,7 @@ pub struct CardDraft {
     Finished, Stopped, Failed
     /// Said once its agent no longer waits for that pull request's checks.
     PullOpened { pull: str }
-    /// T3 and GitHub may both say so. Only the first counts: by the second the card has it as merged.
+    /// Said by one side only: T3 for its agents' pull requests, and GitHub for those of Rex.
     PullMerged { pull: str }
     /// It stayed ready for a review for two minutes, and its agent stopped working.
     PullReady { pull: str, title: str }
@@ -368,14 +371,14 @@ pub struct CardDraft {
 @derive(std.Json, Eq) pub enum Noticed {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
     /// from this look. Both are one change: when the look isn't taken, because the card has another agent by now, nobody is told.
-    Agent { card: base.Id<base.of.Card>, agent: Option<Agent>, happened: Vec<Happening> = [] }
+    Agent { card: base.Id<base.of.Card>, agent: Option<Agent>, happened: Vec<Happening> }
     StartFailed { card: base.Id<base.of.Card>, why: str }
     /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
     /// it is refused.
     Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
     /// Those that were read and are new or changed, with what follows for their cards. `pulls` can be empty: that one is ready for a
     /// review is said two minutes after it was read.
-    Pulls { pulls: Vec<Pull>, happened: Vec<Happened> = [] }
+    Pulls { pulls: Vec<Pull>, happened: Vec<Happened> }
     /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
     /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for, and
     /// `team` and `project` are what the board was linked to then: with another link now, or none, it changes nothing.

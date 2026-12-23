@@ -83,7 +83,11 @@ pub fn pull_news(old: Option<data.Pull>, now: data.Pull, is_old: bool, agent: da
     let (pull, title): (str, str) = (mine.url.clone(), now.title.clone())
     let out: Vec<data.Happening> = []
     if old is .Some(was) {
-        if now.state == .Merged { return if was.state == .Merged || mine.state == .Some(.Merged) { [] } else { [.PullMerged { pull }] } }
+        if now.state == .Merged {
+            // T3 speaks for its own.
+            let is_news: bool = is_rex(agent) && was.state != .Merged && mine.state != .Some(.Merged)
+            return if is_news { [.PullMerged { pull }] } else { [] }
+        }
         let is_going_in: bool = can_go_in(now) && !can_go_in(was)
         let is_open: bool = now.state == .Open
         let changes: Vec<(bool, data.PullChange)> = [
@@ -166,5 +170,5 @@ fn Watcher.say_watched(mut w: Watcher, boards: data.Workspace) needs { data.Engi
         }
     }
     w.watches_said = new
-    if !pulls.is_empty() { let _ = w.say(.Pulls { pulls })? }
+    if !pulls.is_empty() { let _ = w.say(.Pulls { pulls, happened: [] })? }
 }

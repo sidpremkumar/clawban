@@ -51,7 +51,7 @@ test "agents of one app are looked at together, and those of the other beside th
         let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 8 }, known, true)
         assert m.count("agents.look [\"r-1\"]") == 2 && m.count("agents.look [\"t-1\",\"t-2\"]") == 2
         assert noticed(m) == [
-            .Agent { card: n<base.of.Card>(1), agent: .Some(an_agent("t-1", .Running)) }, .Agent { card: n<base.of.Card>(3), agent: .Some(an_agent("t-2", .Running)) }
+            .Agent { card: n<base.of.Card>(1), agent: .Some(an_agent("t-1", .Running)), happened: [] }, .Agent { card: n<base.of.Card>(3), agent: .Some(an_agent("t-2", .Running)), happened: [] }
         ]
     }
 }
@@ -62,7 +62,7 @@ test "an agent that can't be read isn't gone, and hides no other" {
     known.fails.push(("agents.sees r-1", outside.Failed { fault: .TimedOut, why: "Rex took too long." }))
     provide { std.sys.Clock.Test } {
         let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 8 }, known, true)
-        assert noticed(m) == [.Agent { card: n<base.of.Card>(2), agent: .Some(agents[1].clone()) }]
+        assert noticed(m) == [.Agent { card: n<base.of.Card>(2), agent: .Some(agents[1].clone()), happened: [] }]
         assert m.count("agents.look [\"r-1\",\"r-2\"]") == 2
     }
 }
@@ -88,7 +88,7 @@ test "an agent that is gone is said once, also when the engine refuses" {
     for refuses in [false, true] {
         provide { std.sys.Clock.Test } {
             let night: Night = Night { boards: boards([an_agent("t-1", .Running)]), ends_s: 60, refuses }
-            assert noticed(sleep_through(night, outside.Known {}, true)) == [.Agent { card: n<base.of.Card>(1), agent: .None }]
+            assert noticed(sleep_through(night, outside.Known {}, true)) == [.Agent { card: n<base.of.Card>(1), agent: .None, happened: [] }]
         }
     }
 }
@@ -249,7 +249,7 @@ test "an agent that can't be read is asked again at its turn or when T3 has news
         provide { std.sys.Clock.Test } {
             let m: Morning = sleep_through(Night { boards: boards([works.clone(), done.clone()]), ends_s: 25 }, known, true)
             assert m.count("agents.look") == looks
-            assert noticed(m) == [.Agent { card: n<base.of.Card>(1), agent: .Some(works.clone()) }]
+            assert noticed(m) == [.Agent { card: n<base.of.Card>(1), agent: .Some(works.clone()), happened: [] }]
         }
     }
 }

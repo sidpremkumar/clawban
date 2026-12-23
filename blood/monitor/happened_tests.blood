@@ -67,9 +67,9 @@ test "what a read of a pull request says is new, and what its agent sees by itse
     let (merged, closed): (data.Pull, data.Pull) = (a_pull(7, .Merged, .Passing).pull, a_pull(7, .Closed, .Failing).pull)
     // What was read before, what now, whether it was there at the start, whose it is, and what is said.
     let cases: Vec<(Option<data.Pull>, data.Pull, bool, data.Agent, str)> = [
-        (.None, merged.clone(), false, mine.clone(), ""), (.Some(green.clone()), merged.clone(), false, watches_it.clone(), "merged u/7"), (.Some(merged.clone()), merged.clone(), false, mine.clone(), "")
-        // T3 said so before.
-        (.Some(green.clone()), merged, false, with_pull(an_agent("t-1", .Completed), 7, .Merged), "")
+        (.None, merged.clone(), false, mine.clone(), ""), (.Some(green.clone()), merged.clone(), false, in_rex(watches_it), "merged u/7"), (.Some(green.clone()), merged.clone(), false, mine.clone(), ""), (.Some(merged.clone()), merged.clone(), false, mine.clone(), "")
+        // Its card has it as merged.
+        (.Some(green.clone()), merged, false, in_rex(with_pull(an_agent("t-1", .Completed), 7, .Merged)), "")
         (.Some(green.clone()), red.clone(), false, watches_it.clone(), "red u/7"), (.Some(red.clone()), red.clone(), false, mine.clone(), ""), (.None, red.clone(), false, mine.clone(), "red u/7"), (.None, red.clone(), true, mine.clone(), "")
         (.Some(green.clone()), approved.clone(), false, mine.clone(), "approved"), (.Some(green.clone()), clear.clone(), false, mine.clone(), "can go in"), (.Some(approved.clone()), clear.clone(), false, mine.clone(), "can go in")
         (.Some(green.clone()), sent_back.clone(), false, mine.clone(), "sent back"), (.Some(green.clone()), sent_back.clone(), false, another, "sent back"), (.Some(green.clone()), sent_back, false, watches_it.clone(), "")
