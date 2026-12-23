@@ -1,6 +1,6 @@
 # The missions over a chat
 
-The tabs, the header, the proposal and cancelling are `screens.missions`. What a press does to a mission is done by the rules of `missions`.
+The tabs, the proposal and the plan are `screens.missions`. What a press does to a mission is done by the rules of `missions`.
 
 | Rust test | Blood |
 | --- | --- |
@@ -11,20 +11,20 @@ The tabs, the header, the proposal and cancelling are `screens.missions`. What a
 | `mac/src/screens/missions/tray.rs` `the_board_asks_the_first_decision_of_each_mission_under_way` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
 | `mac/src/screens/missions/tray.rs` `the_tray_leaves_the_chat_most_of_the_panel` | `screens/missions/missions_tests.blood` "it takes no more of the panel than it needs, and half of it at most" |
 | `mac/src/screens/missions/build.rs` `a_wave_says_what_starts_and_what_waits` | later: step 8: `screens.missions`: the build |
-| `mac/src/screens/missions/plan_facts.rs` `replaced_criteria_dont_count_and_those_met_on_an_older_commit_count_apart` | later: step 8: `screens.missions`: the plan to approve |
-| `mac/src/screens/missions/state.rs` `a_new_review_opens_on_its_own_worst_lens` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/plan_facts.rs` `replaced_criteria_dont_count_and_those_met_on_an_older_commit_count_apart` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
+| `mac/src/screens/missions/state.rs` `a_new_review_opens_on_its_own_worst_lens` | `screens/missions/missions_tests.blood` "a review opens on its worst lens, and a new one on its own" |
 | `mac/src/screens/missions/overview.rs` `the_details_say_how_much_they_hold` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
-| `mac/src/screens/missions/stages.rs` `a_long_scope_keeps_its_ends` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/stages.rs` `a_long_scope_keeps_its_ends` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
 | `mac/src/screens/missions/crew.rs` `a_long_board_shows_its_newest_messages_and_earlier_ones_on_request` | later: step 8: `screens.inbox`: the message board between the coordinators |
 | `mac/src/screens/missions/crew_tests.rs` `a_message_stays_on_the_board_and_goes_to_the_captain` | later: step 8: `screens.inbox`: the message board between the coordinators |
 | `mac/src/screens/missions/crew_tests.rs` `a_message_to_a_missions_mate_is_tagged_with_the_mission` | later: step 8: `screens.inbox`: the message board between the coordinators |
 | `mac/src/screens/missions/crew_tests.rs` `a_blank_message_is_neither_kept_nor_sent` | later: step 8: `screens.inbox`: the message board between the coordinators |
 | `mac/src/screens/missions/crew_tests.rs` `a_message_that_couldnt_be_sent_comes_back_to_the_box` | later: step 8: `screens.inbox`: the message board between the coordinators |
 | `mac/src/screens/missions/crew_tests.rs` `the_tab_opens_the_message_board_and_another_tab_closes_it` | later: step 8: `screens.inbox`: the message board between the coordinators |
-| `mac/src/screens/missions/tests.rs` `a_mission_goes_from_its_proposal_to_an_approved_plan` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/tests.rs` `a_mission_goes_from_its_proposal_to_an_approved_plan` | `screens/missions/missions_tests.blood` "only the plan that stood before the user is approved or sent back" |
 | `mac/src/screens/missions/tests.rs` `a_proposal_runs_as_picked_or_is_declined` | `screens/missions/missions_tests.blood` "a proposal runs as picked or is declined, and nothing begins by itself" |
-| `mac/src/screens/missions/tests.rs` `a_plan_goes_back_with_what_is_missing` | later: step 8: `screens.missions`: the plan to approve |
-| `mac/src/screens/missions/tests.rs` `a_plan_is_only_approved_without_its_review_after_asking` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/tests.rs` `a_plan_goes_back_with_what_is_missing` | `screens/missions/missions_tests.blood` "what the user typed stays until the engine has it" |
+| `mac/src/screens/missions/tests.rs` `a_plan_is_only_approved_without_its_review_after_asking` | `screens/missions/missions_tests.blood` "a plan is only approved without its review after asking" |
 | `mac/src/screens/missions/tests.rs` `an_amendment_is_approved_or_rejected_by_the_user` | later: step 8: `screens.missions`: the amendments |
 | `mac/src/screens/missions/tests.rs` `a_paused_build_goes_on_when_the_user_says_so` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
 | `mac/src/screens/missions/tests.rs` `a_mate_is_asked_for_the_plans_canvas_once` | `screens/missions/missions_tests.blood` "a mission's coordinator is asked for its canvas once, and one that is there opens" |
@@ -42,7 +42,7 @@ The tabs, the header, the proposal and cancelling are `screens.missions`. What a
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_boards_own_tab` | later: step 8: `screens.missions`: Tab on the board's own tab |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_what_a_mission_asks` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_a_folded_mission` | later: step 8: `screens.missions`: Tab on a folded mission |
-| `mac/src/screens/missions/tests.rs` `tab_reaches_a_plan_to_approve` | later: step 8: `screens.missions`: the plan to approve |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_a_plan_to_approve` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_an_amendment` | later: step 8: `screens.missions`: the amendments |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_closing_checks` | later: step 8: `screens.missions`: the closing checks |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |

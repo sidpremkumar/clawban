@@ -32,18 +32,27 @@ fn MissionsScene.on(mut on: MissionsScene, move what: screens.missions.In, mut c
     let mine = ui.Cmds.new<screens.missions.In>()
     on.s.on(move what, mut mine)
     mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Missions { what: move what } })) })
-    // Every command is taken.
+    // Every command is taken. A plan that goes back comes again with its next revision, reviewed.
     for one in std.mem.replace(mut on.s.outs, []) {
         let .Do(.Mission(command)) = one else { continue }
         let (id, over) = match command {
-            .Cancel { mission, .. } => (mission, true), .Plan { mission, .. } | .Continue { mission, .. } | .SyncToLinear { mission, .. } => (mission, false)
+            .Approve { mission, .. } | .Cancel { mission, .. } => (mission, true), .SendBack { mission, .. } | .Plan { mission, .. } | .Continue { mission, .. } | .SyncToLinear { mission, .. } => (mission, false)
             _ => continue
         }
         for i in 0..on.page.missions.len() { if on.page.missions[i].mission.id == id {
             if over { on.page.missions[i].mission.phase = .Done }
             if command is .SyncToLinear { on: syncs, .. } { on.page.missions[i].mission.sync_to_linear = syncs }
+            if command is .SendBack { .. } { on.reviewed(i) }
         } }
         on.s.answered(id, "")
     }
     on.show()
+}
+
+priv fn MissionsScene.reviewed(mut on: MissionsScene, i: u64) {
+    let next = (on.page.missions[i].mission.plan_revision ?? 0) + 1
+    on.page.missions[i].mission.plan_revision = .Some(next)
+    on.page.missions[i].mission.review = .Some(json.keep(screens.missions.made_up_review(next)))
+    on.page.missions[i].verdict = .Some(.NeedsWork)
+    on.page.missions[i].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
 }

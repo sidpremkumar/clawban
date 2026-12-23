@@ -160,15 +160,19 @@ test "the scene of Settings has the text it was given, and its boxes go with it"
     assert closed == 2
 }
 
-test "the scene of the missions takes what is pressed" {
+test "the scene of the missions takes what is pressed, and a plan that goes back comes again reviewed" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Missions), [], true) }
     let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
     let cmds = ui.Cmds.new<Msg>()
     assert settle(mut a, mut scene, mut sh)
-    for (n, act) in [(1u64, screens.missions.Act.Sync), (3, .Decline)] { shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: screens.missions.made_up_id(n), act } }, mut cmds) }
-    let page = a.s.missions.page.clone()
-    assert page.missions[0].mission.sync_to_linear && page.missions[2].mission.phase == .Done
+    let id = screens.missions.made_up_id<base.of.Mission>(1)
+    shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: id, act: .SendBack } }, mut cmds)
+    assert a.s.missions.page.missions[0].mission.plan_revision == .Some(3) && a.s.missions.page.missions[0].next[0] is .Approve
+    shell.App.update(mut a.s, Msg.Missions { what: .Newest }, mut cmds)
+    assert settle(mut a, mut scene, mut sh)
+    shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: id, act: .Approve } }, mut cmds)
+    assert a.s.missions.page.missions[0].mission.phase == .Done && a.s.missions.s.on is .None
 }
 
 test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {

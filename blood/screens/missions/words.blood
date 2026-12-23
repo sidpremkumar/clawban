@@ -1,6 +1,8 @@
 /// What the screen calls the things of a mission, and the sentences it makes of them.
 namespace screens.missions
 
+const LENSES: [data.Lens; 5] = [.Product, .Architecture, .Design, .Devex, .Security]
+const SCOPES: [data.ScopeLens; 4] = [.Code, .ProductSurfaces, .RelatedFeatures, .History]
 const AUTONOMIES: [str; 2] = ["Pause after each stage", "Run to the end"]
 
 /// The phase as the user sees it: a build whose mate asks something is planned again.
@@ -9,6 +11,68 @@ fn phase_name(m: data.Mission) -> str {
         .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => if m.questions.len() > 0 { "Plan" } else { "Build" }
         .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled"
     }
+}
+
+fn verdict_name(verdict: data.Verdict) -> str { match verdict { .Pass => "PASS", .NeedsWork => "NEEDS WORK", .Blocked => "BLOCKED" } }
+
+/// Its name, the short one for a chip, and its icon.
+fn lens_words(lens: data.Lens) -> (str, str, str) {
+    match lens {
+        .Product => ("Product", "Product", "flag"), .Architecture => ("Architecture", "Arch", "square.stack.3d.up"), .Design => ("Design", "Design", "paintpalette")
+        .Devex => ("Developer experience", "DevEx", "wrench"), .Security => ("Security", "Security", "shield.fill")
+    }
+}
+
+fn scope_words(lens: data.ScopeLens) -> (str, str, str) {
+    match lens {
+        .Code => ("Code", "Code", "chevron.left.forwardslash.chevron.right"), .ProductSurfaces => ("Product surfaces", "Surfaces", "rectangle.split.3x1")
+        .RelatedFeatures => ("Related features", "Related", "arrow.triangle.branch"), .History => ("History", "History", "clock")
+    }
+}
+
+fn scope_status(status: data.ScopeStatus) -> str { match status { .Covered => "Covered", .NothingFound => "Nothing found", .NotSearched => "Not searched" } }
+
+/// The last word a planner had on each place it looked, in the order they are shown.
+fn scoped(m: data.Mission, lens: data.ScopeLens) -> Option<data.Scoping> {
+    let out: Option<data.Scoping> = .None
+    for one in m.scoping { if one.value.lens == lens { out = .Some(one.value.clone()) } }
+    out
+}
+
+/// "2 covered · 1 unsearched".
+fn scoping_sum(m: data.Mission) -> str {
+    let words: Vec<str> = []
+    for (status, word) in [(data.ScopeStatus.Covered, "covered"), (data.ScopeStatus.NothingFound, "empty"), (data.ScopeStatus.NotSearched, "unsearched")] {
+        let n: u64 = 0
+        for lens in SCOPES { if scoped(m, lens) is .Some(one) && one.status == status { n += 1 } }
+        if n > 0 { words.push("$n $word") }
+    }
+    std.text.join(words, " · ")
+}
+
+/// The review that counts for the plan as it is. One of an earlier plan only does while it blocks.
+fn current(row: data.MissionRow) -> Option<data.Review> {
+    let .Some(review) = row.mission.review else { return .None }
+    let fits = row.mission.plan_revision.is_none() || review.value.plan_revision == row.mission.plan_revision
+    if fits || row.verdict == .Some(.Blocked) { .Some(review.value.clone()) } else { .None }
+}
+
+/// A review's lenses in their order, each with its last verdict.
+fn lenses_of(review: data.Review) -> Vec<data.LensVerdict> {
+    let out: Vec<data.LensVerdict> = []
+    for lens in LENSES {
+        let last: Option<data.LensVerdict> = .None
+        for one in review.lenses { if one.value.lens == lens { last = .Some(one.value.clone()) } }
+        if last is .Some(one) { out.push(one.clone()) }
+    }
+    out
+}
+
+/// The one to open first: the worst that didn't pass, the first of equals.
+fn worst_lens(review: data.Review) -> Option<data.Lens> {
+    let all = lenses_of(review)
+    for verdict in [data.Verdict.Blocked, data.Verdict.NeedsWork] { for one in all { if one.verdict == verdict { return .Some(one.lens) } } }
+    .None
 }
 
 fn details_words(m: data.Mission) -> str {
@@ -24,6 +88,45 @@ fn autonomy_name(autonomy: data.Autonomy) -> str { if autonomy == .RunToEnd { AU
 fn how_it_runs(m: data.Mission) -> str {
     let named = if m.milestone is .Some(milestone) { " · $milestone" } else { "" }
     "${autonomy_name(m.autonomy)}$named · merging stays your call"
+}
+
+/// Whether the plan says something of order, files or size, and whether some stages run side by side.
+fn is_ordered(row: data.MissionRow) -> bool { row.stages.any({ s => s.stage.deps.is_some() || (s.stage.write_scopes ?? []).len() > 0 || s.stage.size.is_some() }) }
+fn waves(row: data.MissionRow) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for wave in 1..row.stages.len() + 1 {
+        let of: Vec<u64> = []
+        for i in 0..row.stages.len() { if row.stages[i].wave.to_u64() == wave { of.push(i) } }
+        if of.len() > 0 { out.push(move of) }
+    }
+    out
+}
+
+fn stages_title(waves: Vec<Vec<u64>>, most: u32) -> str {
+    if waves.any({ w => w.len() > 1 }) { "STAGES · ${waves.len()} WAVES · UP TO $most IN PARALLEL" } else { "STAGES · ONE CARD AND ONE PR EACH" }
+}
+
+/// "Sources/Share/Li…reAndMore.swift": a long one loses its middle.
+fn short_scope(scope: str) -> str {
+    // Where each letter starts.
+    let starts: Vec<u64> = []
+    let at: u64 = 0
+    while at < scope.len() { starts.push(at); at = scope.next_grapheme(at) }
+    let n = starts.len()
+    if n <= 34 { scope.clone() } else { "${scope[0..starts[16]]}…${scope[starts[n - 15]..]}" }
+}
+
+/// How the criteria stand: "2/4 passing · 1 stale · 1 superseded".
+fn chain_sum(row: data.MissionRow) -> str {
+    let (met, old, replaced) = (0u64, 0u64, 0u64)
+    for one in row.mission.acceptance {
+        if one.value.status == .Superseded { replaced += 1 }
+        if one.value.status == .Passing { if row.stale.get_cloned_str(one.value.id) is .Some(_) { old += 1 } else { met += 1 } }
+    }
+    let out = "$met/${row.mission.acceptance.len() - replaced} passing"
+    if old > 0 { out.push(" · $old stale") }
+    if replaced > 0 { out.push(" · $replaced superseded") }
+    out
 }
 
 /// "2 agents are running and 1 PR is open on its cards. …" Empty when nothing goes on.

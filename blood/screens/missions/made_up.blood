@@ -12,6 +12,23 @@ priv fn stage(n: u64, title: str, brief: str, size: data.StageSize, after: Vec<u
     }
 }
 
+priv fn lens(lens: data.Lens, verdict: data.Verdict, summary: str, findings: Vec<str>) -> json.Kept<data.LensVerdict> {
+    json.keep(data.LensVerdict { lens, verdict, summary: summary.clone(), findings: findings.clone() })
+}
+
+/// What its minion made of the plan with that revision.
+pub fn made_up_review(revision: u32) -> data.Review {
+    data.Review {
+        by: .Minion, plan_revision: .Some(revision), verdict: .Pass, summary: "Sound plan. The lamps need a word on what happens in fog."
+        findings: ["Name the crew that tests the pier at night."], disagreements: ["Design wants dimmer lamps than Security does."]
+        lenses: [
+            lens(.Product, .Pass, "Solves what the boats asked for.", []), lens(.Architecture, .Pass, "Small pieces, each on its own.", [])
+            lens(.Design, .NeedsWork, "The lamps look alike by day.", ["Give the first lamp another colour.", "Show which berth is free."])
+            lens(.Devex, .Pass, "Easy to try on one pier.", []), lens(.Security, .Pass, "No new way in.", [])
+        ]
+    }
+}
+
 /// A plan of four stages that waits for the user, on a board with a minion that hasn't reviewed it.
 pub fn made_up_plan() -> data.MissionRow {
     let criterion = data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Every berth shows a lamp after dark", proof_signal: "a picture of the pier at night" }

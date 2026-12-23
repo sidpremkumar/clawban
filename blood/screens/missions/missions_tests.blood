@@ -57,6 +57,12 @@ priv fn Rig.news(mut r: Rig) {
     r.settle()
 }
 
+/// Another plan came in with that revision.
+priv fn Rig.plan(mut r: Rig, revision: u32) {
+    r.page.missions[0].mission.plan_revision = .Some(revision)
+    r.news()
+}
+
 /// `speak` gives plain letters only, with a mark for each byte of another one.
 priv fn plain(words: str) -> str {
     let out = words.clone()
@@ -85,12 +91,19 @@ priv fn Rig.press(mut r: Rig, name: str) {
     r.input(.Up { x, y })
 }
 
+priv fn Rig.types(mut r: Rig, text: str) {
+    r.press("What's missing")
+    r.input(.Commit { text: text.clone() })
+}
+
 /// What was asked of the engine and of the window, a word each.
 priv fn Rig.outs(mut r: Rig) -> str {
     let out: Vec<str> = []
     for one in std.mem.replace(mut r.a.s.outs, []) {
         out.push(match one {
             .Do(.Mission(.Plan { autonomy, .. })) => if autonomy == .RunToEnd { "plan to the end" } else { "plan with pauses" }
+            .Do(.Mission(.Approve { plan_revision, skip_review, .. })) => "approve ${plan_revision ?? 0}${if skip_review { " unreviewed" } else { "" }}"
+            .Do(.Mission(.SendBack { plan_revision, note, .. })) => "back ${plan_revision ?? 0} ${note ?? "-"}"
             .Do(.Mission(.Cancel { delete_unstarted, .. })) => if delete_unstarted { "cancel and delete" } else { "cancel" }
             .Do(.Mission(.Continue { stage, .. })) => "continue ${stage ?? "-"}"
             .Do(.Mission(.SyncToLinear { on, .. })) => "sync $on"
@@ -131,6 +144,90 @@ test "a proposal runs as picked or is declined, and nothing begins by itself" {
     assert !r.shows("The board has no captain.")
     r.press("Not now")
     assert r.outs() == "plan with pauses, cancel"
+}
+
+test "a plan shows all that the user approves" {
+    let r = planned()
+    for words in [
+        "Approve the plan?", "rev 2", "Review running…", "Waiting for the minion's 5-lens review (rev 2)…", "STAGES · 3 WAVES · UP TO 2 IN PARALLEL", "2 parallel", "Depends on S2, S3", "lamps/b", "+1"
+        "SCOPING · 4 LENSES", "1 covered · 1 empty · 1 unsearched", "Code: Covered, 2 citations", "Related features: nothing said", "AC-1, Failing: Every berth shows a lamp after dark", "Proof: a picture of the pier at night"
+        "0/1 passing", "Performance sweep · Bug sweep", "1 thing is still assumed, not decided. Approving accepts them.", "Approve and make 4 cards"
+    ] { if !r.shows(words) { assert words == "is on screen" } }
+    // The page doesn't offer to approve it before its review.
+    r.press("Approve and make 4 cards")
+    assert r.outs() == ""
+    r.press("Details · 1 decision · 1 assumed")
+    for words in ["Pause after each stage · Harbour 2 · merging stays your call", "The north pier", "ASSUMED, NOT DECIDED", "Sync is off"] { assert r.shows(words) }
+    r.press("Sync to Linear")
+    assert r.outs() == "sync true"
+}
+
+test "only the plan that stood before the user is approved or sent back" {
+    let r = planned()
+    r.page.missions[0].mission.review = .Some(json.keep(made_up_review(2)))
+    r.page.missions[0].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+    r.plan(2)
+    // A newer one comes in while they read: neither button does anything until they have it.
+    r.plan(3)
+    assert r.shows("The plan changed while you were reading. This is rev 3 now.")
+    r.press("Approve and make 4 cards")
+    r.press("Keep planning")
+    r.press("What's missing")
+    r.key(.Enter)
+    assert r.outs() == ""
+    r.press("Read rev 3")
+    assert !r.shows("The plan changed")
+    r.press("Approve and make 4 cards")
+    assert r.outs() == "approve 3"
+    r.a.s.answered(made_up_id(1), "")
+    // One that changed while its tab was closed is read when it is opened again.
+    r.press("Board")
+    r.plan(4)
+    r.press("Light the pier")
+    r.press("Keep planning")
+    assert r.outs() == "show the board, show 1, back 4 -"
+}
+
+test "what the user typed stays until the engine has it" {
+    let r = planned()
+    r.types("  Fog ")
+    r.news()
+    r.press("Keep planning")
+    assert r.outs() == "back 2 Fog"
+    r.a.s.answered(made_up_id(1), "The engine is busy.")
+    r.news()
+    assert r.shows("The engine is busy.") && r.a.s.own[0].note.value == "  Fog "
+    r.press("What's missing")
+    r.key(.Enter)
+    assert r.outs() == "back 2 Fog"
+    // More was typed before the answer came.
+    r.types("and ice")
+    let typed = r.a.s.own[0].note.value.clone()
+    r.a.s.answered(made_up_id(1), "")
+    assert typed.contains("and ice") && r.a.s.own[0].note.value == typed
+    r.settle()
+    r.press("Keep planning")
+    r.a.s.answered(made_up_id(1), "")
+    assert r.a.s.own[0].note.value == ""
+}
+
+test "a plan is only approved without its review after asking" {
+    let r = planned()
+    r.press("Approve anyway")
+    assert r.shows("Approve \"Light the pier\" before the 5-lens review finishes?") && r.shows("creates 4 stage cards")
+    r.key(.Escape)
+    assert r.a.s.over is .None && r.outs() == ""
+    // The review comes in while it asks, or another plan: it asks no longer.
+    r.press("Approve anyway")
+    r.plan(3)
+    assert r.a.s.over is .None
+    r.press("Read rev 3")
+    r.a.s.on(.Act { mission: made_up_id(1), act: .ApproveAnyway }, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    r.press("Approve anyway")
+    r.a.s.on(.Yes, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.a.s.over is .None && r.outs() == "approve 3 unreviewed"
 }
 
 test "a mission is cancelled from its menu, after it said what that touches" {
@@ -200,6 +297,10 @@ test "a folded mission keeps what it waits for in reach, and says what goes on" 
     r.page.missions[1].next = [.Continue { wave: 3, stages: ["S3"], shared: false }]
     r.news()
     assert r.shows("Continue S3")
+    r.press("Light the pier")
+    assert !r.shows("Approve the plan?")
+    r.press("Review plan")
+    assert r.shows("Approve the plan?")
 }
 
 test "a mission's coordinator is asked for its canvas once, and one that is there opens" {
@@ -218,7 +319,8 @@ test "a mission's coordinator is asked for its canvas once, and one that is ther
     r.board.board.canvases = [json.keep(canvas)]
     r.news()
     r.press("Workbench")
-    assert r.outs() == "workbench 1"
+    r.press("Open Workbench")
+    assert r.outs() == "workbench 1, workbench 1"
     // Without a captain or a mate there is nobody to ask.
     r.page.missions[0].mission.mate = .None
     r.board.board.captain = .None
@@ -226,6 +328,28 @@ test "a mission's coordinator is asked for its canvas once, and one that is ther
     r.news()
     r.press("Make plan canvas")
     assert r.outs() == ""
+}
+
+test "a review opens on its worst lens, and a new one on its own" {
+    let r = planned()
+    r.page.missions[0].mission.review = .Some(json.keep(made_up_review(2)))
+    r.page.missions[0].verdict = .Some(.NeedsWork)
+    r.news()
+    for words in ["REVIEW BY THE MINION · REV 2", "rolled up from PASS", "Give the first lamp another colour.", "LENS DISAGREEMENTS · 1", "GENERAL FINDINGS"] { assert r.shows(words) }
+    r.press("Product: PASS")
+    assert r.shows("No issues raised for this lens.") && !r.shows("Give the first lamp another colour.")
+    r.press("Collapse lens findings")
+    r.news()
+    assert r.shows("Click any lens chip")
+    r.page.missions[0].mission.review = .Some(json.keep(data.Review { summary: "Again.", ..made_up_review(2) }))
+    r.news()
+    assert r.shows("Give the first lamp another colour.")
+    // One of an earlier plan only counts while it blocks.
+    r.plan(3)
+    assert !r.shows("REVIEW BY")
+    r.page.missions[0].verdict = .Some(.Blocked)
+    r.news()
+    assert r.shows("REVIEW BY") && r.shows("The review blocked this plan. Keep planning to fix it.")
 }
 
 test "every control is reached with Tab, has a name, and gets the focus back" {
@@ -238,15 +362,15 @@ test "every control is reached with Tab, has a name, and gets the focus back" {
         if names.contains(name) { break }
         names.push(name)
     }
-    for want in ["Board", "Light the pier", "Approve: Light the pier", "Make plan canvas", "Mission actions", "Details"] {
+    for want in ["Board", "Light the pier", "Approve: Light the pier", "Make plan canvas", "Mission actions", "Details", "Show all", "Code: Covered", "What's missing", "Keep planning", "Approve anyway"] {
         if !names.any({ n => n.starts_with(plain(want)) }) { assert want == "reached" }
     }
-    let menu = r.find("Mission actions")
-    r.input(.Focus { id: menu })
+    let code = r.find("Code: Covered")
+    r.input(.Focus { id: code })
     r.key(.Enter)
-    assert r.shows("Cancel mission…")
+    assert r.shows("pier/cable: the old line")
     r.key(.Escape)
-    assert !r.shows("Cancel mission…") && r.w.focused() == menu
+    assert !r.shows("pier/cable: the old line") && r.w.focused() == code
 }
 
 test "what the pointer rests on says what it does" {
@@ -265,11 +389,9 @@ test "what the pointer rests on says what it does" {
 }
 
 test "it takes no more of the panel than it needs, and half of it at most" {
-    let r = planned()
-    r.a.s.room = 270.0
-    r.press("Details")
+    let r = planned(900.0)
     let .Some(q) = r.w.rect_of(r.a.s.at.child("body")) else { assert false; return }
-    assert (q.h - 145.8).abs() < 0.01 && r.a.s.list.can_move()
+    assert (q.h - 486.0).abs() < 0.01 && r.a.s.list.can_move()
     r.page.missions = [r.page.missions[2].clone()]
     r.a.s.room = 2000.0
     r.news()
@@ -284,8 +406,18 @@ test "it takes no more of the panel than it needs, and half of it at most" {
 test "the sentences count what they speak of" {
     let m = data.Mission { id: made_up_id(1), title: "", goal: "" }
     assert details_words(m) == "Details" && how_it_runs(m) == "Pause after each stage · merging stays your call" && phase_name(m) == "Proposed"
+    for (scope, short) in [("Sources/A.swift", "Sources/A.swift"), ("Sources/Share/Links/ShareLinkStoreAndMore.swift", "Sources/Share/Li…reAndMore.swift")] { assert short_scope(scope) == short }
     let on = "on its cards. Cancelling leaves"
     for (agents, open_prs, want) in [(0u64, 0u32, ""), (1, 0, "1 agent is running $on it alone; stop it yourself."), (0, 2, "2 PRs are open $on them alone; close them yourself."), (2, 1, "2 agents are running and 1 PR is open $on them alone; stop or close them yourself.")] {
         assert left_alone(data.CancelPreview { running: ["" for _ in 0..agents], open_prs }) == want
     }
+    let row = made_up_plan()
+    for (status, stale, want) in [(data.AcceptanceStatus.Failing, false, "0/1 passing"), (.Passing, false, "1/1 passing"), (.Passing, true, "0/1 passing · 1 stale"), (.Superseded, false, "0/0 passing · 1 superseded")] {
+        row.mission.acceptance[0].value.status = status
+        row.stale = Map.new()
+        if stale { row.stale.insert("AC-1", "abc1234 → def5678") }
+        assert chain_sum(row) == want
+    }
+    row.stages = [row.stages[0].clone()]
+    assert stages_title(waves(row), 2) == "STAGES · ONE CARD AND ONE PR EACH"
 }
