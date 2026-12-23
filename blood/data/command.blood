@@ -205,17 +205,28 @@ pub struct CardDraft {
     Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
     Ask { mission: base.Id<base.of.Mission>, question: Question }
     /// Stages name each other in `deps` by the ids the caller made for them.
-    Submit { mission: base.Id<base.of.Mission>, plan: str, stages: Vec<Stage>, edits: Vec<MissionEdit> }
+    Submit { mission: base.Id<base.of.Mission>, plan: str, stages: Vec<StageDraft>, edits: Vec<MissionEdit> }
     RequestReview { mission: base.Id<base.of.Mission> }
     Review { mission: base.Id<base.of.Mission>, review: Review }
     /// For a stage by its tag or its card, and the criteria it meets.
     Prove { mission: base.Id<base.of.Mission>, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<Acceptance> }
-    Amend { mission: base.Id<base.of.Mission>, amendment: Amendment }
+    Amend { mission: base.Id<base.of.Mission>, amendment: AmendmentDraft }
     Escaped { mission: base.Id<base.of.Mission>, escapes: Vec<Escape> }
     RequestChecks { mission: base.Id<base.of.Mission>, by: RunBy }
     Check { mission: base.Id<base.of.Mission>, check: Check }
     /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
     Together(Vec<MissionCommand>)
+}
+
+/// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.
+@derive(std.Json, Eq) pub struct StageDraft {
+    pub id: base.Id<base.of.Stage>, pub title: str, pub brief: str, pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
+    pub size: Option<StageSize> = .None, pub write_scopes: Option<Vec<str>> = .None
+}
+
+/// A change to an approved plan as a coordinator proposes it. Its number, times and state are the rules' to set.
+@derive(std.Json, Eq) pub struct AmendmentDraft {
+    pub reason: str, pub summary: str, pub affected_stages: Vec<str> = [], pub supersedes: Vec<Supersession> = [], pub updated_briefs: Vec<StageBrief> = []
 }
 
 @derive(std.Json, Eq) pub enum MissionEdit {

@@ -95,9 +95,8 @@ fn MissionCommand.has_tool(what: MissionCommand) -> bool {
         .Propose { .. } | .Edit { .. } | .Ask { .. } | .Review { .. } | .Prove { .. } | .Escaped { .. } | .Check { .. } => true
         // The user's word, passed on by the board's captain or the mission's own mate. That it is one of them, the engine checks.
         .Answer { .. } | .Continue { .. } => true
-        // Records of the file have room for the user's word, too. An agent can't write it there.
-        .Submit { stages, .. } => !stages.any({ s => s.continued_at.is_some() })
-        .Amend { amendment, .. } => amendment.status == .Pending
+        // Their drafts have no room for the user's word.
+        .Submit { .. } | .Amend { .. } => true
         // Nothing comes in this way that couldn't by itself.
         .Together(all) => !all.any({ one => one is .Together(_) || !one.has_tool() })
         _ => false
