@@ -1,0 +1,35 @@
+namespace screens.pick
+
+/// "# a b # c": a heading for each "#".
+priv fn lines_of(words: str) -> Vec<Option<str>> { [if word == "#" { Option<str>.None } else { .Some(word.clone()) } for word in words.split(" ") if word != ""] }
+
+test "the arrows go over headings, stop at both ends, and show the line they are on" {
+    let r = Rows.new(true)
+    assert !r.step(.Down) && !r.step(.Last) && r.count() == 0 && r.on == ""
+    r.lay(lines_of("# a b # c"), 400.0)
+    assert r.on == "" && r.count() == 3 && r.line("c") == .Some(4) && r.list.kept == .None
+    let cases: Vec<(Step, bool, str)> = [
+        (.Down, true, "a"), (.Up, false, "a"), (.Down, true, "b"), (.Down, true, "c"), (.Down, false, "c"), (.First, true, "a"), (.Last, true, "c"), (.Up, true, "b")
+    ]
+    for (by, went, on) in cases {
+        assert r.step(by) == went && r.on == on && r.list.kept == r.line(on)
+        let top = r.list.top(r.line(on) ?? 9)
+        assert top >= r.list.offset() && top + 400.0 <= r.list.offset() + r.list.view()
+    }
+    assert !r.pick("b") && !r.pick("z") && r.on == "b" && r.pick("a") && r.on == "a"
+}
+
+test "what is picked stays while it is there, else it is what came after it, else what came before" {
+    // What was picked of "a b # c d", the lines there are then, and what is picked.
+    let cases: Vec<(str, str, str)> = [
+        ("b", "# d b", "b"), ("b", "a # c d", "c"), ("b", "a # d", "d"), ("b", "a", "a"), ("d", "a b", "b"), ("b", "x y", "x"), ("b", "#", ""), ("", "a b", "")
+    ]
+    for (on, then, now) in cases {
+        let r = Rows.new()
+        r.lay(lines_of("a b # c d"), 20.0)
+        r.on = on.clone()
+        r.lay(lines_of(then), 20.0)
+        std.test.assert_eq("$on of $then", r.on, now.clone())
+        assert r.list.kept == .None && r.list.len() == lines_of(then).len()
+    }
+}
