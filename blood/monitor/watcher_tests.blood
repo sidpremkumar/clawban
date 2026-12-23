@@ -100,7 +100,7 @@ test "a new card is looked at at once, and other news wake nobody's agents" {
     night.later = [(10, boards([first.clone()]), .Changed(.Settings)), (20, boards(both), .Changed(.Board(n<base.of.Board>(1))))]
     provide { std.sys.Clock.Test } {
         let m: Morning = sleep_through(night, outside.Known { agents: both.clone(), news: quiet(9, []) }, true)
-        assert m.wakes == 2 && m.count("agents.look") == 2 && m.asked[3] == "agents.look [\"t-2\"]"
+        assert m.wakes == 2 && m.count("agents.look") == 2 && m.asked[4] == "agents.look [\"t-2\"]"
     }
 }
 
@@ -203,8 +203,8 @@ test "while T3 is quiet two hundred finished agents cost one question a minute, 
     let agents: Vec<data.Agent> = [an_agent("t-$i", .Completed) for i in 0..200]
     provide { std.sys.Clock.Test } {
         let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
-        assert m.wakes == 59 && m.count("agents.news") == 60 && m.count("agents.look") == 6
-        assert m.asked[0] == "agents.news " && m.asked[2] == "agents.news 0"
+        assert m.wakes == 59 && m.count("agents.news") == 60 && m.count("agents.look") == 6 && m.count("agents.said") == 6
+        assert m.asked[0] == "agents.news " && m.asked[3] == "agents.news 0"
     }
 }
 
@@ -266,7 +266,7 @@ test "after the Mac slept each overdue thing is done once" {
         // Eight hours later, one round, and the next is no sooner than ever.
         assert w.round(boards(agents), at(28_900))? == .Some(at(28_905))
         let asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
-        assert asked == ["agents.news ", "agents.look [\"t-1\"]", "github.look u/7", "agents.news ", "agents.look [\"t-1\"]", "github.look u/7"]
+        assert asked == ["agents.news ", "agents.look [\"t-1\"]", "agents.said [\"t-1\"]", "github.look u/7", "agents.news ", "agents.look [\"t-1\"]", "agents.said [\"t-1\"]", "github.look u/7"]
     } }
 }
 

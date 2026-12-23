@@ -140,7 +140,6 @@ test "a worktree is made by git or by Clove, with another name when the first is
             for (branch, base) in [("--exec=evil", "main"), ("feat/y", "a..b")] { assert failure(try outside.Repos.make(y.app, branch, base, .Git, false)).fault is .Refused }
             assert y.changes().is_empty() && failure(try outside.Repos.make(y.app, "feat/y", "nothing", .Git, false)).quoted.contains("nothing")
             let _ = y.changes()
-
             y.say("clove", "")
             y.say("clove new", "{\"clone\":{\"path\":\"~/clones/a\"}}")
             assert outside.Repos.make(y.app, "feat/z", "main", .Clove, false)? == outside.Made { path: "${y.home.path}/clones/a", branch: "feat/z", kind: .Clove }
@@ -240,8 +239,6 @@ priv fn pull(branch: str, head: str, state: data.PrState = .Merged, merged_at: O
     data.Pull { branch: .Some(branch.clone()), head: .Some(head.clone()), checks: .None, merged_at, number: 7, review: .None, state, title: "A change", url: "https://example.com/7" }
 }
 
-priv fn swept(all: Vec<data.Pull>) -> Vec<data.Pull> { all.clone() }
-
 test "a sweep goes by a pull request that was merged with exactly the commit the worktree is at" {
     provide { Yards } {
         let y = Yard.new()?
@@ -252,10 +249,11 @@ test "a sweep goes by a pull request that was merged with exactly the commit the
             // Squashed, and its branch deleted: no remote has this commit.
             let head = commit(path, "one.txt")?
             assert stays(path, .Merged([pull("feat/x", head)])).is_empty() && stays(path, .GivenUp) == "1 unpushed commit."
+            let none: Vec<data.Pull> = []
             for (known, why) in [
-                (swept([]), "No pull request of its branch is known"), (swept([pull("feat/other", head)]), "No pull request of its branch is known")
-                (swept([pull("feat/x", head), pull("feat/x", head)]), "2 pull requests have its branch"), (swept([pull("feat/x", head, .Closed)]), "Its pull request was closed without a merge")
-                (swept([pull("feat/x", head, .Open)]), "Its pull request isn't merged"), (swept([pull("feat/x", "1111")]), "It isn't at the commit that was merged")
+                (none, "No pull request of its branch is known"), ([pull("feat/other", head)], "No pull request of its branch is known")
+                ([pull("feat/x", head), pull("feat/x", head)], "2 pull requests have its branch"), ([pull("feat/x", head, .Closed)], "Its pull request was closed without a merge")
+                ([pull("feat/x", head, .Open)], "Its pull request isn't merged"), ([pull("feat/x", "1111")], "It isn't at the commit that was merged")
             ] { assert stays(path, .Merged(known.clone())) == "$why; 1 unpushed commit." }
             assert stays(path, .Merged([pull("feat/x", head, .Merged, .None)])) == "When it was merged isn't known."
             // Something was done after the merge: a file that git ignores, then a commit.
@@ -309,7 +307,6 @@ test "a repository's worktrees are listed in order with their size, and why each
             assert [w.kind for w in all] == [data.WorktreeKind.Clove, .Clove, .Git, .Git] && all[1].branch == .Some("feat/lost")
             assert all.all({ w => w.bytes == .Some(43_008) && w.head == .Some(head.clone()) }) && all[0].used_by == .Some("vim (pid 777)") && all[3].used_by.is_none()
             assert y.changes().is_empty()
-
             // Clove removes its own, and says when it can't.
             y.say("lsof", "")
             y.say("clove rm", "", 1, "Clone has forks; pass --keep-forks")
@@ -372,22 +369,7 @@ test "what git and lsof list is read" {
     let list = read_list("worktree /dev/app\nHEAD 1111\nbranch refs/heads/main\n\nworktree /dev/a b\nHEAD 2222\ndetached\nlocked on a disk\n\nworktree /dev/c\nHEAD 3333\nbranch refs/heads/feat/c\nlocked\nprunable gone\n")
     assert [w.path.clone() for w in list] == ["/dev/app", "/dev/a b", "/dev/c"] && [w.locked.clone() for w in list] == [.None, .Some("on a disk"), .Some("")]
     assert list[1].branch.is_none() && list[2].branch == .Some("feat/c") && list[0].head == .Some("1111")
-    let open = read_users(r#"p1
-cFinder
-fcwd
-n/dev/x
-p2
-cvim
-fcwd
-n/
-f4
-n/dev/x/a\xc3\xa9.txt
-f5
-n*:4000
-p3
-czsh
-n/dev/x-old
-"#)
+    let open = read_users("p1\ncFinder\nfcwd\nn/dev/x\np2\ncvim\nfcwd\nn/\nf4\nn/dev/x/a\\xc3\\xa9.txt\nf5\nn*:4000\np3\nczsh\nn/dev/x-old\n")
     assert [u.path.clone() for u in open] == ["/", "/dev/x/aé.txt", "/dev/x-old"]
     assert user_of(open, "/dev/x") == .Some("vim (pid 2)") && user_of(open, "/dev/x-old") == .Some("zsh (pid 3)") && user_of(open, "/dev/x-ol").is_none()
     assert unescaped(r#"a\x4g\n\"#) == "a\\x4g\n\\"
