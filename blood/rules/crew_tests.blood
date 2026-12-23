@@ -26,8 +26,10 @@ priv fn crew_does(mut w: data.Workspace, command: data.CrewCommand, by: data.Cal
     let linked: data.Thread = a_thread("captain", .Idle, [])
     linked.link = .Some("https://example.com/threads/captain")
     around.seen.threads = [a_thread("free", .Idle, []), linked, pane]
+    let settings: data.Settings = data.Settings {}
+    settings.rex.value.enabled = true
     provide { Rules } {
-        try { ("", data.BoardRules.apply(mut w, data.Settings {}, .Crew(command.clone()), by, around)?.next) } catch { data.Refused { why, quoted } => {
+        try { ("", data.BoardRules.apply(mut w, settings, .Crew(command.clone()), by, around)?.next) } catch { data.Refused { why, quoted } => {
             (if w != before { "IT CHANGED SOMETHING. $why" } else if quoted.is_empty() { why } else { "$why [$quoted]" }, [])
         } }
     }
