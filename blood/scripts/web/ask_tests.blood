@@ -85,7 +85,7 @@ priv fn cases(ports: Ports) -> Vec<Case> {
         Case { name: "untrusted", request: get("https://localhost:${ports.stranger}/json"), expected: "The server's certificate isn't trusted, or is for another name." },
         Case { name: "a line break in a header", request: split, expected: CANT_ASK },
         Case { name: "a NUL in a header", request: nul, expected: "A header can't be sent." },
-        Case { name: "another method", request: put, expected: methods },
+        Case { name: "another method", request: put, expected: methods.clone() },
         Case { name: "a GET with a body", request: get_with_body, expected: methods },
         Case { name: "no address", request: get(""), expected: CANT_ASK },
         Case { name: "a file", request: get("file:///etc/hosts"), expected: CANT_ASK },
@@ -158,7 +158,7 @@ test "redirects are answers, or are followed over https without anything the cal
             assert arrived(ports, "same") == "GET/redirect+token GET/json"
             assert redirected(good, 307, "other", "https://127.0.0.1:${ports.good}/json?key=other", 3) == card
             assert arrived(ports, "other") == "GET/redirect+token GET/json"
-            for from in [good, plain] {
+            for from in [good.clone(), plain.clone()] {
                 for to in ["$plain/json?key=bad", "http://localhost:${ports.plain}/json?key=bad", "https://user:word@localhost:${ports.good}/json?key=bad"] {
                     let said = redirected(from, 302, "from", to, 3)
                     assert "$to $said" == "$to The server redirects to somewhere that isn't allowed."
