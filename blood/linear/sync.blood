@@ -31,7 +31,7 @@ priv struct Remote {
 /// What a sync says of issues, for the engine.
 pub layer Sync: data.SyncRules {
     fn apply(mut boards: data.Workspace, _settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        if by != .Clawban { fail data.Refused { why: "Only Clawban itself sends a card to Linear." } }
+        if by != .Clawban { fail data.Refused { why: "Only Clawban itself syncs a board with Linear." } }
         let (notes, next): (Vec<str>, Vec<data.Command>) = ([], [])
         match command {
             .Noticed(.Issues { board, issues, states, milestones, read_at }) => {
@@ -40,7 +40,6 @@ pub layer Sync: data.SyncRules {
                 for push in move todo { next.push(.Card(.PushIssue(push))) }
             }
             .Noticed(.IssuePushed { push, went }) => { if settle(mut boards, push, went, now) is .Some(told) { notes.push(told) } }
-            .Card(.PushIssue(_)) => { next.push(command.clone()) }
             _ => fail data.Refused { why: "That has nothing to do with a sync." }
         }
         data.Outcome { answer: data.Answer { made: [], notes }, next }
