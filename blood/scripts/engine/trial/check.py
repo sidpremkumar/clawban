@@ -3,11 +3,12 @@
 
 Every start gets an environment made from nothing, folders of its own that go afterwards, and a time limit. Only what was started here is
 ended here, by its pid. The refusal of the installed app's folder is tested in store, never with a program."""
-import json, os, shutil, socket, subprocess, sys, tempfile, time
+import json, os, re, shutil, socket, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+APP, SERVER = (re.search(f'^pub const {name}: str = "(.+)"$', (ROOT / "engine/caller.blood").read_text(), re.M)[1] for name in ("APP", "SERVER"))
 
 
 class Trial:
@@ -17,7 +18,7 @@ class Trial:
         self.top = Path(tempfile.mkdtemp(prefix="clawban-trial.", dir="/tmp")).resolve()
         self.home = self.top / "data"
         self.started = []
-        for name, built in ("clawban-engine", "engine-trial"), ("Clawban", "engine-rounds"), ("clawban-mcp", "engine-rounds"):
+        for name, built in ("clawban-engine", "engine-trial"), (APP, "engine-rounds"), (SERVER, "engine-rounds"):
             to = self.top / "app" / name
             to.parent.mkdir(exist_ok=True)
             shutil.copy(ROOT / "build" / built, to)
@@ -44,7 +45,7 @@ class Trial:
         self.started.append(p)
         return p
 
-    def app(self, *args, name="Clawban"):
+    def app(self, *args, name=APP):
         """The test's own app, which starts the engine beside it, talks to it and quits it or kills it. By its other name it is the MCP server."""
         p = subprocess.run([self.top / "app" / name, *args], env=self.env(), capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr
@@ -141,17 +142,17 @@ def only_the_app_is_the_user(t):
     p = t.start()
     t.hello(p)
     replies = {}
-    for name in "Clawban", "clawban-mcp":
+    for name in APP, SERVER:
         for by in "User", "Agent":
             what = {"Agent": {"Answer": {"thread": "t-1", "request": f"{name} {by}", "picked": ["Approve once"], "text": None}}}
             replies[name, by] = json.loads(t.app("say", json.dumps({"Act": {"change": f"{name} {by}", "by": by, "command": what}}), name=name))
     # Quitting, unlike a kill, ends what it is at first.
     t.app("say", json.dumps("Quit"))
     told = p.communicate(timeout=5)[1].decode().splitlines()
-    assert "Refused" in replies["Clawban", "Agent"] and "Refused" in replies["clawban-mcp", "User"], replies
+    assert "Refused" in replies[APP, "Agent"] and "Refused" in replies[SERVER, "User"], replies
     errands = [line.split(": ", 1) for line in told if line.startswith("errand by ")]
     assert [(who, json.loads(what)["Agent"]["Answer"]["request"]) for who, what in errands] == [
-        ("errand by the user", "Clawban User"), ("errand by somebody else", "clawban-mcp Agent")], (told, replies)
+        ("errand by the user", f"{APP} User"), ("errand by somebody else", f"{SERVER} Agent")], (told, replies)
 
 
 def ends_alone(t):
