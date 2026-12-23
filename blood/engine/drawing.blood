@@ -9,11 +9,15 @@ priv const PNG_SIGN: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
 
 bundle Draws = { Keeper, outside.Desktop, outside.Others, outside.GitHub, std.sys.Fs, std.sys.Random }
 
-/// Carries out a `Draw` that the rules let through. `home` is the data folder. Without a `path` the picture stays among ours.
-pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand) -> data.Drawn needs { Draws } fails { outside.Failed } {
-    let .Draw { path, width, scale, pull, part, theme, caption, alt, in_text, .. } = what else { fail undrawn("That draws nothing.") }
+/// Carries out a `Draw` that the rules let through. `home` is the data folder. Without a `path` the picture stays among ours; one
+/// that isn't `by_user` goes only where the rules say.
+pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand, by_user: bool) -> data.Drawn needs { Draws } fails { outside.Failed } {
+    let .Draw { path, width, scale, pull, part, theme, caption, alt, in_text, into, .. } = what else { fail undrawn("That draws nothing.") }
     // Drawing takes a while, so a path that won't do is refused first.
-    if path is .Some(to) { let _ = room_for(home, to)?; let _ = ground(real(to))? }
+    if path is .Some(to) {
+        allow(to, room_for(home, to)?.is_some(), into, by_user)?
+        let _ = ground(real(to))?
+    }
     let id: std.Uuid = std.Uuid.v4() catch { _ => fail undrawn("macOS gave no random numbers for a new file.") }
     let name: str = "canvas-${id.text()}.png"
     let (folder, file): (files.Folder, str) = try {
@@ -33,6 +37,7 @@ pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand)
                 // What is on the way may be another by now.
                 there = room_for(home, to)?
             }
+            allow(to, there.is_some(), into, by_user)?
             outside.Others.save_unlinked(file, there, png)?
         }
         let (across, down): (u32, u32) = (number(png, 16), number(png, 20))
@@ -69,7 +74,7 @@ priv fn number(bytes: Vec<u8>, at: u64) -> u32 {
 }
 
 /// These two are links on every Mac, and agents like to ask for `/tmp`. No other link is taken for what it leads to.
-priv fn real(path: str) -> str { if path.starts_with("/tmp/") || path.starts_with("/var/") { "/private$path" } else { path.clone() } }
+priv fn real(path: str) -> str { if path == "/tmp" || path.starts_with("/tmp/") || path.starts_with("/var/") { "/private$path" } else { path.clone() } }
 
 /// What the file has that the picture takes the place of, `.None` when there is none. Refused unless the picture may go there: to a whole
 /// path that ends in `.png`, outside of our own folder, through no link, and never in the place of anything but a PNG.
@@ -86,6 +91,14 @@ priv fn room_for(home: str, asked: str) -> Option<Vec<u8>> needs { outside.Other
     if !is_png(part.bytes) { fail undrawn("There is a file with that name that is no PNG, so it stays as it is.") }
     if part.size != part.bytes.len() { fail undrawn("The file with that name is too big to be replaced.") }
     .Some(part.bytes.clone())
+}
+
+/// Refused unless the user picked the place, or one of `into` is above it that takes the picture. [[room_for]] comes first.
+priv fn allow(asked: str, is_there: bool, into: Vec<data.DrawPlace>, by_user: bool) needs { std.sys.Fs } fails { outside.Failed } {
+    if by_user { return }
+    let above: Vec<data.DrawPlace> = [place.clone() for place in into if place.folder.len() > 1 && is_in(real(asked), real(place.folder))]
+    if above.is_empty() { fail undrawn("A picture of yours can't go there. It can go into ${std.text.join(into.map({ place => place.folder.clone() }), ", ")}.") }
+    if is_there && !above.any({ place => place.may_replace }) { fail undrawn("There is a picture with that name already. Pick another name.") }
 }
 
 /// The nearest folder above the file that is there; those between are made once there is a picture for them. [[room_for]] comes first and

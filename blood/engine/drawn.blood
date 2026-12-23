@@ -16,7 +16,7 @@ pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Drawer n
             let .Canvas(what) = errand.command else { fail undrawn("That draws nothing.") }
             let .Draw { board, canvas, .. } = what else { fail undrawn("That draws nothing.") }
             let (home, it): (str, data.Canvas) = match wished(desk, bell, .Canvas { board, canvas: canvas.clone() })? { .Canvas { home, canvas } => (home, canvas), .Not(why) => fail why, _ => fail gone_now() }
-            draw(home, it, page_of(home, it.id)?, what)?
+            draw(home, it, page_of(home, it.id)?, what, errand.by_user)?
         }
         Lates.over(errand.change, reply_of(came))
     }

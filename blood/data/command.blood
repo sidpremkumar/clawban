@@ -271,6 +271,9 @@ pub const INSTRUCTIONS: u32 = 28
     pub queries: Map<str, CanvasQuery> = Map.new()
 }
 
+/// A folder an agent's picture may go into, and whether it may take the place of one there.
+@derive(std.Json, Eq) pub struct DrawPlace { pub folder: str, pub may_replace: bool = false }
+
 @derive(std.Json, Eq) pub enum CanvasCommand {
     /// A canvas with an id that is there gets a new version.
     Publish { board: base.Id<base.of.Board>, canvas: CanvasDraft, html: str }
@@ -285,6 +288,8 @@ pub const INSTRUCTIONS: u32 = 28
     Draw {
         board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: Option<str>, width: u32, scale: u32, pull: Option<str>
         part: Option<str> = .None, theme: DrawTheme = .App, caption: Option<str> = .None, alt: Option<str> = .None, in_text: bool = false
+        /// The rules fill this in, whatever was asked. The user's own `path` needs none.
+        into: Vec<DrawPlace> = []
     }
 }
 
