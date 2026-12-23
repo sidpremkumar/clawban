@@ -12,6 +12,8 @@ pub struct Night {
     pub asks: Vec<data.Ask> = []
     pub refuses: bool = false
     pub settings: data.SettingsPage = data.SettingsPage { settings: data.Settings {} }
+    /// Whether Rex is turned on, from which second on, in order.
+    pub rex: Vec<(i64, bool)> = []
     /// What is on its way to Linear, from which second on, in order.
     pub pushes: Vec<(i64, Vec<base.Id<base.of.Card>>)> = []
     pub refused: Vec<str> = []
@@ -21,6 +23,8 @@ pub struct Night {
     /// What was carried out, by the second, and how it ends, from the front; with none left it goes well.
     pub carried: Vec<(i64, data.Command)> = []
     pub ends: Vec<Option<outside.Failed>> = []
+    /// Which threads are to be looked at now, by the second.
+    pub looked: Vec<str> = []
 }
 
 pub layer FakeCarries(night: Shared<std.sync.Mutex<Night>>): Carries needs { std.sys.Clock } {
@@ -32,6 +36,7 @@ pub layer FakeCarries(night: Shared<std.sync.Mutex<Night>>): Carries needs { std
             if n.ends.try_remove(0) is .Some(.Some(why)) { fail why }
         }
     }
+    fn look_at(thread: base.TextId<base.of.Thread>) { let now: i64 = moment().ms / 1000; Shared.with_mutex(night) { mut n => n.looked.push("$now ${thread.text}") } }
 }
 
 /// The boards change only by `later`: a rule that answers what was noticed isn't here.
@@ -48,7 +53,11 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
         Shared.with_mutex(night) { mut n =>
             n.reads += 1
             match what {
-                .Settings => data.Page.Settings(n.settings.clone())
+                .Settings => {
+                    let page: data.SettingsPage = n.settings.clone()
+                    for (from, on) in n.rex { if from <= now { page.settings.rex.value.enabled = on } }
+                    data.Page.Settings(page)
+                }
                 .Pushes { .. } => {
                     let there: Vec<base.Id<base.of.Card>> = []
                     for (from, cards) in n.pushes { if from <= now { there = cards.clone() } }
