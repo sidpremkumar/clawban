@@ -6,7 +6,7 @@ namespace rules
 pub layer Rules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         check_agent(boards, command, by, now.seen)?
-        if by == .Clawban { check_itself(boards, command)? }
+        if by == .Clawban { check_itself(boards, command)? } else if !settings.rex.value.enabled { check_rex(boards, command)? }
         let out: data.Outcome = match command {
             .Card(what) => card_command(mut boards, what, by, now)?
             .Agent(what) => agent_command(mut boards, what, now)?

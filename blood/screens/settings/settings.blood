@@ -116,6 +116,7 @@ pub struct Screen {
     /// What is folded out.
     folds: Vec<str> = []
     services: Services = Services {}
+    models: Models = Models {}
     known: screens.theme.Known = screens.theme.Known {}
     system_dark: bool = false
     tiles: Vec<Tile> = []
@@ -174,6 +175,7 @@ fn Screen.menu_of(s: Screen) -> Menu {
         if icon_name(now) == now { choices.push((now.clone(), now.clone())) }
         return Menu { title: "Icon", choices, now }
     }
+    if s.menu.starts_with(MODEL_OF) { return s.models_menu(s.menu[MODEL_OF.len()..]) }
     let one = setting(s.menu)
     if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = one.choices.clone() }
     Menu { title: one.title.clone(), choices, now: s.value(s.menu) }
@@ -339,7 +341,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let choices = s.menu_of().choices
             if ix < choices.len() {
                 let value = choices[ix].0.clone()
-                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else { s.set(s.menu.clone(), value) }
+                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else { s.set(s.menu.clone(), value) }
             }
         }
         .Search { what: .Change { change } } => { let _ = s.query.apply_change(change) }
