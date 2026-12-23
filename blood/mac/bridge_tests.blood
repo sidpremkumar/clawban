@@ -43,9 +43,10 @@ test "an answer from the Bridge goes out once and hidden, and the Bridge says th
     let sent = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .Agent(_), .. }]
     assert sent.len() == 1 && sent[0] is .Act { command: .Agent(.Answer { request: "k", text: .Some("made-up-key"), .. }), hides: true, .. }
     assert !r.a.work().chats.contains("made-up-key")
-    let done = "${number<base.of.Board>(1).text()}-card-${number<base.of.Card>(5).text()}"
-    r.does(.Pick { key: done.clone() })
-    r.does(.Dismiss { key: done, card: number(5) })
+    // What comes back about it may be the key itself.
+    assert !r.says("made-up-key")
+    r.press("Weed the path")
+    r.press("Dismiss")
     let asked = r.commands()
     assert asked.len() == 1 && asked[0].1 == .Card(.DismissTurn { card: number(5), dismissed: true })
     r.came(.Ended { n: asked[0].0, how: .Refused(data.Refused { why: "That card is gone." }) })
@@ -60,8 +61,9 @@ test "from the Bridge the user comes to a board, a card's chat and the inbox, an
     r.does(.Show(.Inbox { board: number(2), item: base.TextId { text: "ib-1" } }))
     assert r.a.window.side.on == .Board(number(2)) && r.a.window.panel.left.open && r.a.window.panel.left.tab is .Inbox
     r.hear(.Side { what: .Go(.Bridge) })
-    r.does(.Show(.Chat(number(4))))
-    assert r.a.window.goal == .Some(.Card(number(4))) && r.a.window.part == .Some(.Agent(number(4))) && r.a.window.reads.contains(.Card(number(4)))
+    r.press("Weed the path")
+    r.press("Open Chat")
+    assert r.a.window.goal == .Some(.Card(number(5))) && r.a.window.part == .Some(.Agent(number(5))) && r.a.window.reads.contains(.Card(number(5)))
     r.does(.Show(.App { card: number(4), is_rex: false }))
     assert r.says("Opening the agent's app isn't in this version yet.")
 }

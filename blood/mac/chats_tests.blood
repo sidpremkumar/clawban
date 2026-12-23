@@ -190,3 +190,13 @@ test "a window that closes and opens again has the draft in its box, and a messa
         assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: found, path: "/tmp/pier.png", .. } && found == id })
     }
 }
+
+test "a page that an agent names has a button in the chat only at a web address" {
+    for url in ["https://example.com/in", "file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "x-apple.systempreferences:", "https:///in", "https://example.com/a b", "/Applications", ""] {
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("q", .Agent, "Sign in?")], [data.Request { id: "q", kind: .Approval, text: "Sign in?", choices: [data.InboxOption { label: "Allow" }], url: .Some(url.clone()) }])
+        assert r.says("Sign in?") && r.says("Open the page") == (url == "https://example.com/in")
+    }
+}

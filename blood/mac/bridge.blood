@@ -33,9 +33,8 @@ fn Window.heed_bridge(mut w: Window) -> str {
     let later = ""
     for out in std.mem.replace(mut w.bridge.outs, []) {
         match out {
-            .Do { n, command } => {
-                // It may answer a secret, and what somebody outside says of that isn't shown.
-                w.act(command.clone(), command is .Agent(.Answer { .. }))
+            .Do { n, command, secret } => {
+                w.act(command.clone(), secret)
                 w.bridge_asked.push((w.count, n))
             }
             .Show(place) => {
