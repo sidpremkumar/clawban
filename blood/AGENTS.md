@@ -6,11 +6,12 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ## Commands
 
 ```sh
-blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
+blood/scripts/check.sh                                       # what every change has to pass; names the slow steps that it left out
+blood/scripts/check.sh --all                                 # with all of them
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
-blood/scripts/engine/check.sh                                # after a change to engine or store: kills the engine 100 times while it saves, and all of the next line, a minute
+blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
-blood/scripts/mcp/check.sh                                   # after a change to mcp, or to who may speak to the engine: engine, server and bridge as programs, 10 seconds
+blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
@@ -184,7 +185,10 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
-- `check.sh` runs them plain, with `--asan` and with `--ubsan`. They don't run Objective-C: play a case for that.
+- `check.sh` always runs the facts, `blood check`, lint and all tests. It goes by what changed since the branch left `feat/blood-port`
+  (`--base REF` for another): with `--asan` and `--ubsan` it runs the changed packages that have native code, and the native scripts and
+  `engine/check.sh` and `mcp/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+- Tests don't run Objective-C: play a case for that.
 
 ## The user's Mac
 
@@ -209,9 +213,10 @@ answer is exit 0, or exit 1 with the reason:
 | Command | Before | Refuses beside |
 | --- | --- | --- |
 | `blood/scripts/facts.py busy check` | Blood's `check.sh` (asks it itself) | a measurement |
-| `blood/scripts/facts.py busy` | a window (`play.sh` asks it itself), a simulator, a release build | a measurement |
+| `blood/scripts/facts.py busy` | a simulator, a release build | a measurement |
+| `blood/scripts/facts.py busy play` | a window that a script plays in (`play.sh` asks it itself) | a measurement, a run of the tests with `--asan` or `--ubsan` |
 | `blood/scripts/facts.py busy timed` | the second run of a `(timed)` test (`check.sh` asks it itself) | a measurement, the Rust check |
-| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check |
+| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check, a run with `--asan` or `--ubsan` |
 
 - **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 30 minutes and says for
   whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.

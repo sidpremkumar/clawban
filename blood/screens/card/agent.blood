@@ -10,11 +10,6 @@ priv const WITH_CAPTAIN: str = "The agent finished without opening a PR, and the
 /// `Nothing` is for a pane that is gone.
 @derive(Copy, Eq, Show) enum Main { ResetLoop, Answer, AnswerInRex, Restart, Chat, App, Nothing }
 
-/// The loop that has to be reset, or whose cause on this Mac has to be mended.
-fn stuck(agent: data.Agent) -> Option<data.LoopGuard> {
-    if agent.loop_guard is .Some(guard) && (guard.value.paused_at.is_some() || guard.value.kind is .AuthExpired | .MissingExe | .BadArgs) { .Some(guard.value.clone()) } else { .None }
-}
-
 priv fn in_rex(agent: data.Agent) -> bool { agent.runs_in() is .Rex }
 /// It waits in T3 for an answer that can be given here. A pane waits without saying for what.
 priv fn asks_here(agent: data.Agent) -> bool { !in_rex(agent) && agent.needs_input() && agent.waiting_request.is_some() }
@@ -22,7 +17,7 @@ priv fn can_open(agent: data.Agent) -> bool { if in_rex(agent) { agent.rex.is_so
 
 fn main_of(agent: data.Agent, has_rex: bool) -> Main {
     let rex = in_rex(agent)
-    if stuck(agent).is_some() { .ResetLoop } else if asks_here(agent) { .Answer } else if rex && agent.needs_input() { .AnswerInRex }
+    if agent.stuck().is_some() { .ResetLoop } else if asks_here(agent) { .Answer } else if rex && agent.needs_input() { .AnswerInRex }
     else if rex && has_rex && agent.status is .Failed | .Missing { .Restart } else if agent.can_chat() { .Chat }
     else if rex && (agent.status is .Missing || (agent.settled ?? false)) { .Nothing } else { .App }
 }
@@ -94,7 +89,7 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     let agent: data.Agent = kept.value.clone()
     let (main, rex, gone) = (main_of(agent, k.has_rex), in_rex(agent), in_rex(agent) && agent.status is .Missing)
     let app = if rex { "Rex" } else { "T3 Code" }
-    if stuck(agent) is .Some(guard) {
+    if agent.stuck() is .Some(guard) {
         let paused = guard.paused_at.is_some()
         let tone: kit.Tone = if paused { .Red } else { .Amber }
         callout(mut v, "loop", tone, t) { mut v =>
