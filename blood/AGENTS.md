@@ -35,7 +35,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | --- | --- | --- | --- |
 | `base` | nothing | no | Dates, ids, the marks round text from outside, and what `rex` and its hook both have to say of a pane. Plain values |
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
-| `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
+| `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `chat`, `data`, `engine`, `hands`, `json`, `kit`, `recover`, `screens.board`, `screens.captain`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
@@ -69,11 +69,12 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t3` | `base`, `data`, `json`, `keys`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
 | `skills` | `base`, `data`, `json`, `outside` | no | The skills and slash commands that agents' command lines know, for T3 Code and Rex: `skills.skills`. The engine asks it |
 | `screens.board` | `base`, `board`, `data`, `hands`, `json`, `kit`, `screens.settings`, `ui` | no | The page `Board` as `board` draws it: `columns`, `fill_next`, `tools`, each from the page and a `Site`, which is what the window adds. `NewCard`, `board_for` and `column_for` are a new card, for the board and the menu bar. `hands` only for its tests |
-| `screens.bridge` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked, with the forms that answer an agent and a mission. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went`. `hands` only for its tests |
-| `screens.captain` | `base`, `data`, `hands`, `json`, `kit`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went`. `hands` only for its tests |
+| `screens.bridge` | `base`, `data`, `hands`, `json`, `kit`, `screens.pulls`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked, with the forms that answer an agent and a mission. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went`. `hands` only for its tests |
+| `screens.captain` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went`. `hands` only for its tests |
 | `screens.card` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | A card's page from the pages `Card` and `Board`: title, facts, due date, notes and menu. `Screen.show`, `close`, `save`, `went`, `draw`, `draw_over`; what only the window can do is a `Wish`. `hands` only for its tests |
-| `screens.pick` | `data`, `hands`, `kit`, `ui` | no | What to pick from, as rows for whoever draws them, and what a picked row stands for. T3's models, and how hard one thinks: `models`, `model_of`, `thinking`, `think`, `kept`. `Rows` is a list the arrows go through. `Finder` is a field with one under it: `Finder.on` says what is left to do, and `keys`, `ask`, `found`, `line`, `tick`, `trouble` and `foot` draw it in a `kit.sheet`. `hands` only for its tests |
-| `screens.theme` | `base`, `data`, `hands`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. `hands` only for its tests |
+| `screens.pick` | `data`, `hands`, `kit`, `ui` | no | What to pick from, as rows for whoever draws them, and what a picked row stands for. T3's models, and how hard one thinks: `models`, `model_of`, `thinking`, `think`, `kept`. `Rows` is a list the arrows go through. `Finder` is a field with one under it. `on` says what is left to do, and `keys`, `ask`, `found`, `line`, `tick` and `trouble` draw them. `hands` only for its tests |
+| `screens.pulls` | `base`, `data`, `kit`, `ui` | no | What is said of a pull request wherever one is shown: `title_of`, `state_of`, `checks_of`, `review_of`, `queue_of`, `size_of`, all of it in `about`, and `draw_labels`. It reads and opens nothing |
+| `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following` |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
@@ -83,12 +84,12 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
 | `engine.trial` | `base`, `data`, `engine`, `engine.main`, `json`, `linear`, `missions`, `monitor`, `outside`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
 | `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
-| `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
+| `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
-| `ios` | `base`, `data`, `json`, `kit`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view calls |
+| `ios` | `base`, `data`, `hands`, `json`, `kit`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view calls. `hands` only for its tests |
 | `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
 | `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
@@ -136,7 +137,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's. Draw a see-through one with `t.laid(c, 0.3)`, or `t.written(c, 0.8)` for text, never by thinning a finished colour: Blood mixes in linear light, where it comes out far too strong. `check.sh` looks for `scale_alpha` |
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
 | `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `calendar`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
-| `kit.Layers`, with `sheet`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
+| `kit.Layers`, with `sheet`, `foot`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
 | `kit.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |
 | `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
 | `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |

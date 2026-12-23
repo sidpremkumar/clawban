@@ -14,14 +14,14 @@ fn draw_shown(a: Shown, mut v: ui.View<Msg>) {
             v.col("all", ui.Box.fill()) { mut v =>
                 keys(mut v, finds)
                 ask(mut v, "Find a board", "Its name", a.f, a.t, finds) { mut _v => }
-                found(mut v, "Boards", a.f, a.found, a.t, finds) { mut v, i =>
+                found(mut v, "Boards", a.f.rows, a.found, a.t, finds) { mut v, i =>
                     let name: str = NAMES[i].clone()
                     if a.ticks { return tick(mut v, name, name, a.f, a.t, finds) { mut _v => } }
-                    line(mut v, Line { key: name.clone(), title: name, under: if i == 1 { "" } else { "$i cards" }, at_once: a.at_once }, a.f, a.t, finds, { mut _v => }, { mut v => v.text("after", "$i", ui.StyleId.none()) })
+                    line(mut v, Line { key: name.clone(), title: name, under: if i == 1 { "" } else { "$i cards" }, at_once: a.at_once }, a.f.rows, a.t, finds, { mut _v => }, { mut v => v.text("after", "$i", ui.StyleId.none()) })
                 }
                 trouble(mut v, a.why, a.t)
             }
-        }, { mut v => foot(mut v, Foot { words: "It goes there.", go: "Move", can_go: a.can_go }, a.t, .Close, .Go) })
+        }, { mut v => kit.foot(mut v, kit.Foot { words: "It goes there.", go: "Move", can_go: a.can_go }, a.t, .Close, .Go) })
     }
 }
 fn hear(mut a: Shown, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -76,7 +76,7 @@ test "a line can be taken with one press, and several can be ticked" {
 }
 
 test "without a list it says why, and what failed can be tried again" {
-    let cases: Vec<(Found, str)> = [(.Looking { title: "Looking" }, "Looking"), (.Nothing { icon: "leaf", title: "No board." }, "No board."), (.Failed { title: "No answer", why: "It is off." }, "It is off.")]
+    let cases: Vec<(Found, str)> = [(.Looking { title: "Looking" }, "Looking"), (.Nothing { icon: "leaf", title: "No board.", why: "Add one." }, "Add one."), (.Failed { title: "No answer", why: "It is off." }, "It is off.")]
     for (found, words) in cases {
         let r = rig { mut a => a.found = found.clone() }
         let says = hands.says(r.w)
