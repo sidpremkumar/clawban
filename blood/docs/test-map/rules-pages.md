@@ -81,7 +81,7 @@
 | `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 8: the board names a card after the link that was pasted |
 | `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | not covered: nothing in the app calls the function |
-| `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | later: step 7: `mcp.tools` finds a card by a pull request or a branch |
+| `clawban-domain/src/pr/tests.rs` `github_refs_parse_links_and_shorthand` | `mcp/tools/lookup_tests.blood` "a card is found as agents name it" |
 | `clawban-domain/src/pr/tests/action.rs` `every_spelling_becomes_a_quoted_reference` | `github/acts_tests.blood` "each placeholder becomes a reference that suits the quotes around it" |
 | `clawban-domain/src/pr/tests/action.rs` `preview_writes_each_value_single_quoted` | later: step 8: the page of a pull request shows a command with its values before it runs |
 | `clawban-domain/src/pr/tests/action.rs` `variables_carry_the_values_on_one_line` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went", `github/acts_tests.blood` "zsh gives every value back as one word, whatever quotes stand around it" |

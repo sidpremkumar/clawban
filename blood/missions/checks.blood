@@ -17,7 +17,7 @@ fn who_runs(by: data.RunBy) -> str { if by == .Minion { "minion" } else { "capta
 /// Keeps a review of the plan as it is now. One with lenses has all five and names the revision it read; one of another
 /// revision doesn't count.
 fn review(mut m: data.Mission, given: data.ReviewDraft, by: data.RunBy, now: base.Moment) fails { data.Refused } {
-    if m.phase != .Approve { fail no("This mission has no plan waiting for approval (phase: ${phase_name(m.phase)}).", m.title) }
+    if m.phase != .Approve { fail no("This mission has no plan waiting for approval (phase: ${m.phase.label()}).", m.title) }
     let .Some(summary) = filled(.Some(given.summary.clone())) else { fail no("Missing `summary`: one line on the verdict's reason.", "") }
     let current: u32 = m.plan_revision ?? 0
     if given.plan_revision.is_none() && !given.lenses.is_empty() {
@@ -79,10 +79,8 @@ fn review_line(r: data.Review) -> str {
     s
 }
 fn check_line(c: data.Check) -> str {
-    "${check_label(c.kind)}: ${std.json.encode<data.CheckState>(c.state).replace("\"", "")}${if c.summary.is_empty() { "" } else { " (${c.summary})" }}"
+    "${c.kind.label()}: ${std.json.encode<data.CheckState>(c.state).replace("\"", "")}${if c.summary.is_empty() { "" } else { " (${c.summary})" }}"
 }
-
-priv fn check_label(kind: data.CheckKind) -> str { if kind == .Performance { "Performance sweep" } else { "Bug sweep" } }
 
 /// Both checks, not asked for yet.
 fn restart_checks(mut m: data.Mission, now: base.Moment) {
@@ -114,7 +112,7 @@ fn checks_asked(mut m: data.Mission, by: data.RunBy, now: base.Moment) {
 
 /// Records a check's result. The mission is done when both passed.
 fn report(mut m: data.Mission, given: data.CheckDraft, by: data.RunBy, now: base.Moment) -> data.Check fails { data.Refused } {
-    if m.phase != .Checks { fail no("This mission isn't in Checks (phase: ${phase_name(m.phase)}); the closing checks run once every stage is merged.", m.title) }
+    if m.phase != .Checks { fail no("This mission isn't in Checks (phase: ${m.phase.label()}); the closing checks run once every stage is merged.", m.title) }
     let .Some(summary) = filled(.Some(given.summary.clone())) else { fail no("Missing `summary`: one line on why it passed or failed.", "") }
     let result: data.Check = data.Check {
         at: .Some(now), by: .Some(by), findings: entries(given.findings, FINDINGS_MOST, LINE_MOST), kind: given.kind, state: if given.passed { .Passed } else { .Failed }, summary: first(summary, LINE_MOST)
@@ -133,7 +131,7 @@ fn can_finish(m: data.Mission) -> bool {
 
 priv fn result_line(c: data.Check) -> str {
     let word: str = if c.state == .Passed { "PASS" } else if c.state == .Failed { "FAIL" } else { "not reported yet" }
-    "${check_label(c.kind)} $word${if c.summary.is_empty() { "" } else { ": ${c.summary}" }}"
+    "${c.kind.label()} $word${if c.summary.is_empty() { "" } else { ": ${c.summary}" }}"
 }
 
 priv fn result_lines(m: data.Mission) -> str { std.text.join(m.checks.map { c => "${result_line(c.value)}." }, " ") }
@@ -169,7 +167,7 @@ fn reported(m: data.Mission, c: data.Check) -> str {
     if m.phase == .Done {
         return "[Clawban] Mission \"${m.title}\" is done: both closing checks passed. ${result_lines(m)} Its tab closes. Tell the user in the chat now that the mission is done, in a sentence or two, with what each check found. Don't start anything more for it."
     }
-    let s: str = "[Clawban] The ${who_runs(c.by ?? .Minion)} ran the ${std.text.lower(check_label(c.kind))} for mission \"${m.title}\": ${if c.state == .Passed { "PASS" } else { "FAIL" }}. ${c.summary}"
+    let s: str = "[Clawban] The ${who_runs(c.by ?? .Minion)} ran the ${std.text.lower(c.kind.label())} for mission \"${m.title}\": ${if c.state == .Passed { "PASS" } else { "FAIL" }}. ${c.summary}"
     if !c.findings.is_empty() { s.push(" Findings: ${std.text.join(c.findings, " | ")}") }
     if c.state == .Failed {
         s.push(" Tell the user what it found and propose fixes. Fixes are new cards: make them with `clawban_add_cards` and attach them with `clawban_update_mission` add_cards; start their agents only once the user agrees. Never merge. When the fix PRs have merged the user presses Run checks again; the mission is done only when both checks pass or the user finishes it.")
@@ -211,7 +209,7 @@ fn cancel(mut m: data.Mission, site: Site, delete_unstarted: bool, now: base.Mom
         let agent: view data.Agent = kept_agent.value
         if !(agent.settled ?? false) && agent.is_live() { running.push("\"${card.title}\"") }
     }
-    let was: str = phase_name(if m.phase == .Build && !m.questions.is_empty() { .Planning } else { m.phase })
+    let was: str = if m.phase == .Build && !m.questions.is_empty() { data.Phase.Planning.label() } else { m.phase.label() }
     let s: str = "[Clawban] The user cancelled mission \"${m.title}\" (it was in $was). Stop work on it: start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no longer part of any mission."
     if deleted > 0 { s.push(" $deleted unstarted card${plural(deleted)} ${if deleted == 1 { "was" } else { "were" }} deleted.") }
     if !running.is_empty() { s.push(" These cards still have a running agent, which Clawban did not stop: ${std.text.join(running, ", ")}. Tell the user, and leave stopping them to them.") }

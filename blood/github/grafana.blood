@@ -19,21 +19,31 @@ pub layer OwnGrafana(address: Shared<std.sync.Mutex<str>>): outside.Grafana need
 
 priv fn typed(address: Shared<std.sync.Mutex<str>>) -> str { Shared.with_mutex(address) { mut a => a.clone() } }
 
-/// The name of the organisation that the token belongs to, which shows that it works.
-pub fn organisation(address: str) -> str needs { outside.Web, outside.Secrets } fails { outside.Failed } {
-    json.text_in(own(address)?.asks("org", .None)?, "name") ?? "Grafana"
+/// The name of the organisation that the token we keep belongs to, which shows that it works.
+pub fn organisation(address: str) -> str needs { outside.Web, outside.Secrets } fails { outside.Failed } { organisation_by(address, own(address)?.token)? }
+
+/// The same by a token that isn't kept yet, so that it can be tried first. Over `http` anybody on the way can read it,
+/// which whoever asks for the token has to say.
+pub fn organisation_by(address: str, token: outside.Secret) -> str needs { outside.Web } fails { outside.Failed } {
+    json.text_in(owned(address, token)?.asks("org", .None)?, "name") ?? "Grafana"
 }
 
 /// Where the user's Grafana is, without a slash at the end, and the token for it.
 priv struct Own { address: str, token: outside.Secret }
 
 priv fn own(typed: str) -> Own needs { outside.Secrets } fails { outside.Failed } {
-    let missing = outside.Failed { fault: .NotReady, why: "Grafana isn't set up. Add its URL and a service-account token in Clawban → Settings → Grafana." }
-    let address = address_of(typed) ?? fail missing
-    let token = (outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail missing).expose().trim().clone()
-    if token.is_empty() { fail missing }
-    Own { address, token: outside.Secret.new(token) }
+    // Without an address nobody has to be asked for the token.
+    if address_of(typed).is_none() { fail not_set_up() }
+    owned(typed, outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail not_set_up())?
 }
+
+priv fn owned(typed: str, token: outside.Secret) -> Own fails { outside.Failed } {
+    let key = token.expose().trim().clone()
+    if key.is_empty() { fail not_set_up() }
+    Own { address: address_of(typed) ?? fail not_set_up(), token: outside.Secret.new(key) }
+}
+
+priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, why: "${data.GRAFANA_UNSET} Add its URL and a service-account token in Clawban → Settings → Grafana." } }
 
 /// With `https://` when the user left that out. `.None` when it isn't a web address, or has a name or password in it.
 fn address_of(typed: str) -> Option<str> {
@@ -47,7 +57,8 @@ fn address_of(typed: str) -> Option<str> {
     .Some("${url.scheme}://${url.host}$port${url.path[..end]}")
 }
 
-/// What Grafana answers at `api/<path>`; a `body` is a question too, and changes nothing.
+/// What Grafana answers at `api/<path>`; a `body` is a question too, and changes nothing. All that goes to Grafana goes through here, and
+/// the token to the address alone: `redirects` is 0, so one is a failure.
 priv fn Own.asks(own: Own, path: str, body: Option<str>) -> std.json.Value needs { outside.Web } fails { outside.Failed } {
     let request = outside.Request { url: "${own.address}/api/$path", user_typed: true, headers: [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer ${own.token.expose()}") }] }
     if body is .Some(json) {
