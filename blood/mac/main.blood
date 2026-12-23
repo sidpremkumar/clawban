@@ -15,6 +15,8 @@ pub enum Msg {
     Text { it: TextMsg }
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
+    /// A line of the item in the menu bar.
+    Tray { what: TrayIn }
     /// The engine's threads brought something.
     Came { it: Came }
     /// "Try Again", when the engine stopped too often.
@@ -140,6 +142,8 @@ impl shell.App<Win, Msg> for Mac {
 
     fn menus(a: Self) -> shell.Menu<Msg> { menu_bar(a.menu) }
 
+    fn tray(a: Self) -> Option<shell.Tray<Msg>> { if a.shows_window { .Some(tray_of(a.window.boards, a.window.side.now)) } else { .None } }
+
     fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         if a.shows_text { a.page.prepare(size, a.theme.zoom.factor(), mut a.asks, measure, stops) }
     }
@@ -175,6 +179,7 @@ impl shell.App<Win, Msg> for Mac {
             // None of them has a button of its own.
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
             .Side { what } => a.on_side(what.clone(), mut cmds)
+            .Tray { what } => a.on_tray(what, mut cmds)
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
                 a.window.stand = .Starting

@@ -50,6 +50,17 @@ priv fn Menu.add<Msg>(mut m: Menu<Msg>, title: str, flags: str, keys: str, move 
     m.msgs.push(move msg)
 }
 
+/// The app's own item in the menu bar, there while the app runs. A press opens the menu.
+pub struct Tray<Msg> {
+    pub menu: Menu<Msg>
+    /// Beside the icon, which is filled then. Nothing at 0.
+    pub count: u64 = 0
+    /// What VoiceOver says for it.
+    pub label: str
+}
+
+priv fn Tray.is_like<Msg>(t: Tray<Msg>, other: Tray<Msg>) -> bool { t.count == other.count && t.label == other.label && t.menu.lines() == other.menu.lines() }
+
 /// What a line sends; nothing for a line that isn't there.
 priv fn sent_by<Msg: std.Clone>(m: Menu<Msg>, line: i64) -> Option<Msg> {
     if line < 0 || line.to_u64() >= m.msgs.len() { return .None }

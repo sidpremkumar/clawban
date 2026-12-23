@@ -13,7 +13,7 @@ namespace sidebar
 }
 
 /// The groups that have agents, in the order of `data.AgentGroup`, each with the places of its cards in `page.agents`.
-priv const GROUPS: [data.AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
+pub const GROUPS: [data.AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
 
 fn agent_rows(page: data.BoardsPage, folded: bool, now: base.Moment, mut out: Vec<Row>) {
     let start = out.len()
@@ -39,7 +39,7 @@ priv fn put_first(mut rows: Vec<Row>, at: u64, row: Row) {
     while i > at { rows.swap(i, i - 1); i -= 1 }
 }
 
-fn group_words(group: data.AgentGroup) -> str {
+pub fn group_words(group: data.AgentGroup) -> str {
     match group {
         .Failed => "Failed", .NeedsInput => "Needs Input", .YourTurn => "Your Turn", .ToReview => "To Review", .WithCaptain => "With the Captain"
         .Running => "Running", .Background => "Waiting in Background", .RecentlyFinished => "Recently Finished"
@@ -104,7 +104,7 @@ priv fn agent_symbol(group: data.AgentGroup, c: data.CardRow) -> str {
 priv fn app_words(c: data.CardRow) -> str { if c.runtime is .Some(.Rex) { "Open in Rex" } else { "Open in T3" } }
 
 /// Its thread or pane is still there.
-priv fn has_app(c: data.CardRow) -> bool { c.runtime is .Some(_) && !(c.agent is .Some(.Missing)) }
+pub fn has_app(c: data.CardRow) -> bool { c.runtime is .Some(_) && !(c.agent is .Some(.Missing)) }
 
 /// What a press on the row does: the pull request that waits for a review, the chat, or else the card. Of several the user picks one.
 fn press_of(c: data.CardRow) -> Option<AgentDo> {
