@@ -115,6 +115,21 @@ pub shareable service Restarts {
     fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { Failed };
 }
 
+/// A pane of Rex whose program ended, or that `closed`.
+@derive(Eq) pub struct Stir { pub block: str, pub closed: bool }
+
+/// What came since the last time. With `missed` there may have been more, as Rex was only just listened to, or again.
+@derive(Eq) pub struct Stirs { pub all: Vec<Stir> = [], pub missed: bool = false }
+
+/// Rex's events, for one listener. They only say when to look: how a pane is, `Agents.look` says.
+pub shareable service RexStirs {
+    /// Comes back with the first that comes, or with none after `wait_ms`. Starts to listen if nobody does. Fails once each time that
+    /// Rex can't be heard; until it is tried again there is nothing.
+    fn next(wait_ms: u64) -> Stirs fails { Failed };
+    /// Ends the listening until the next `next`. Never while one waits.
+    fn rest();
+}
+
 /// Clawban's hook in the settings of the agents' command lines.
 pub shareable service RexHooks {
     fn hook(cli: data.RexCli) -> data.HookState fails { Failed };
