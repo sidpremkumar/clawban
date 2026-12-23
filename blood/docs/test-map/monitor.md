@@ -128,15 +128,15 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/rounds.rs` `an_update_time_that_moved_a_little_is_not_stored` | `monitor/watcher_tests.blood` "an update time that moved a little is not said, anything else is" |
 | `clawban-engine/src/monitor/tests/rounds.rs` `anything_else_and_a_large_move_are_stored` | `monitor/watcher_tests.blood` "an update time that moved a little is not said, anything else is" |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_running_agent_is_looked_at_every_five_seconds_and_less_often_in_the_background` | `monitor/pace_tests.blood` "how long an agent isn't looked at hangs on what it does" |
-| `clawban-engine/src/monitor/tests/rounds.rs` `a_new_run_is_looked_at_at_once` | later: step 6: needs `outside.Agents` to say whether T3 has news |
+| `clawban-engine/src/monitor/tests/rounds.rs` `a_new_run_is_looked_at_at_once` | `monitor/watcher_tests.blood` "news of one thread has that one looked at, and not knowing since when has all looked at once" |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_board_that_comes_to_the_front_is_read_again_but_not_twice_in_a_row` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_board_whose_reading_panics_is_read_again_later` | not covered: Blood can't catch a trap and go on: the whole engine starts again |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_round_with_nothing_new_changes_nothing` | `monitor/watcher_tests.blood` "wake-ups in an hour are counted, and never more than Rust's" |
 | `clawban-engine/src/monitor/tests/rounds.rs` `an_agents_fields_stand_for_one_state` | `monitor/pace_tests.blood` "an agent's fields stand for one state" |
-| `clawban-engine/src/monitor/tests/rounds.rs` `two_hundred_unchanged_threads_cost_one_question_a_round` | later: step 6: needs `outside.Agents` to say whether T3 has news |
-| `clawban-engine/src/monitor/tests/rounds.rs` `news_from_t3_a_new_card_and_a_long_time_are_each_a_reason_to_look` | later: step 6: needs `outside.Agents` to say whether T3 has news |
-| `clawban-engine/src/monitor/tests/rounds.rs` `an_agent_at_work_is_looked_at_once_a_minute_while_t3_is_quiet` | later: step 6: needs `outside.Agents` to say whether T3 has news |
-| `clawban-engine/src/monitor/tests/rounds.rs` `a_look_that_failed_is_made_again_although_t3_is_quiet` | later: step 6: needs `outside.Agents` to say whether T3 has news |
+| `clawban-engine/src/monitor/tests/rounds.rs` `two_hundred_unchanged_threads_cost_one_question_a_round` | `monitor/watcher_tests.blood` "while T3 is quiet two hundred finished agents cost one question a minute, and a look every ten" |
+| `clawban-engine/src/monitor/tests/rounds.rs` `news_from_t3_a_new_card_and_a_long_time_are_each_a_reason_to_look` | `monitor/watcher_tests.blood` "news of one thread has that one looked at, and not knowing since when has all looked at once", "a new card is looked at at once, and other news wake nobody's agents", "while T3 is quiet two hundred finished agents cost one question a minute, and a look every ten" |
+| `clawban-engine/src/monitor/tests/rounds.rs` `an_agent_at_work_is_looked_at_once_a_minute_while_t3_is_quiet` | `monitor/watcher_tests.blood` "an agent at work is looked at once a minute while T3 is quiet" |
+| `clawban-engine/src/monitor/tests/rounds.rs` `a_look_that_failed_is_made_again_although_t3_is_quiet` | `monitor/watcher_tests.blood` "a look that failed is made again although T3 is quiet" |
 | `clawban-engine/src/monitor/tests/telling.rs` `new_details_of_a_pull_request_are_told_to_the_boards_that_have_it` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/telling.rs` `a_missing_and_a_signed_out_gh_are_told_apart_and_each_once` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/telling.rs` `a_runtime_that_stops_answering_is_told_once` | later: step 6: what follows from a look |

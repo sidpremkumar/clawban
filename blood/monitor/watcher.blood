@@ -9,8 +9,10 @@ const SLACK: base.Span = base.Span { ms: 60_000 }
 
 /// What is known of an agent on a card.
 struct Look {
-    /// `.None` when the last look came to nothing because the card changed meanwhile.
+    /// When it last had its turn. `.None` when that came to nothing because the card changed meanwhile.
     at: Option<base.Moment> = .None
+    /// When it was last seen. `.None` when that is no longer all there is to know: T3 wrote something since, or a look failed.
+    seen_at: Option<base.Moment> = .None
     /// What was said last, and the card's agent then. The same again isn't said.
     said: Option<(Option<data.Agent>, data.Agent)> = .None
 }
@@ -20,6 +22,8 @@ pub struct Watcher {
     pub in_front: bool = false
     priv looks: Map<str, Look> = Map.new()
     priv reads: Map<str, Read> = Map.new()
+    /// T3's mark for its next news.
+    priv stamp: str = ""
     /// GitHub said to leave it alone until then.
     priv github_held: Option<base.Moment> = .None
     priv said: u64 = 0
@@ -99,7 +103,10 @@ fn Watcher.tidy(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) {
     let there: std.Set<str> = std.Set.new()
     for on in agents { let _ = there.insert(on.card.text()) }
     w.looks.retain { card, _ => there.contains(card) }
-    w.looks.for_each_mut { _, mut look => look.at = not_after(look.at, now) }
+    w.looks.for_each_mut { _, mut look =>
+        look.at = not_after(look.at, now)
+        look.seen_at = not_after(look.seen_at, now)
+    }
     w.reads.for_each_mut { _, mut read =>
         read.at = not_after(read.at, now)
         read.failed_at = not_after(read.failed_at, now)
@@ -118,6 +125,11 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
     }
     if due.is_empty() { return }
     due.append_move(move early)
+    if !rex {
+        w.hear_news(agents)
+        due = w.worth_it(agents, due, now)
+        if due.is_empty() { return }
+    }
     let threads: Vec<base.TextId<base.of.Thread>> = [on.agent.thread_id.clone() for on in due]
     let seen: Option<Vec<Option<data.Agent>>> = try { .Some(outside.Agents.look(threads)?) } catch { outside.Failed { .. } => .None }
     // One that failed has had its turn too, and is tried again when the next one is due.
@@ -128,6 +140,7 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
     let .Some(found) = seen else { return }
     let news: Vec<(OnCard, Option<data.Agent>)> = []
     for i in 0..std.num.min<u64>(due.len(), found.len()) {
+        let _ = w.looks.modify(due[i].card.text(), { mut look => look.seen_at = .Some(now) })
         if w.is_news(due[i], found[i]) { news.push((due[i].clone(), found[i].clone())) }
     }
     if news.is_empty() { return }
@@ -144,8 +157,36 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
             continue
         }
         let _ = w.say(.Agent { card: on.card, agent: agent.clone() })?
-        let _ = w.looks.put(key, Look { at: .Some(now), said: .Some((agent.clone(), on.agent.clone())) })
+        let _ = w.looks.put(key, Look { at: .Some(now), seen_at: .Some(now), said: .Some((agent.clone(), on.agent.clone())) })
     }
+}
+
+/// Asks T3 which threads it wrote to since the last time. When it can't say, any may be new.
+fn Watcher.hear_news(mut w: Watcher, agents: Vec<OnCard>) needs { outside.Agents } {
+    let news: outside.AgentNews = outside.Agents.news(w.stamp) ?? outside.AgentNews { stamp: w.stamp.clone(), threads: .None }
+    w.stamp = news.stamp.clone()
+    for on in agents {
+        let is_new: bool = if news.threads is .Some(threads) { threads.contains(on.agent.thread_id) } else { true }
+        if is_new { let _ = w.looks.modify(on.card.text(), { mut look => look.seen_at = .None }) }
+    }
+}
+
+/// Of T3's agents, those a look can find something new of: those in `due`, whose turn this is now, unless what is known still
+/// holds; and those T3 has news of, whoever's turn it is.
+fn Watcher.worth_it(mut w: Watcher, agents: Vec<OnCard>, due: Vec<OnCard>, now: base.Moment) -> Vec<OnCard> {
+    let turns: std.Set<str> = std.Set.new()
+    for on in due { let _ = turns.insert(on.card.text()) }
+    let out: Vec<OnCard> = []
+    for on in agents {
+        let key: str = on.card.text()
+        if is_rex(on.agent) || next_look(on.agent, .None, w.in_front).is_none() { continue }
+        let i: u64 = w.looks.ensure(key.clone(), Look {})
+        if turns.contains(key) { w.looks.with_value_mut(i, { mut look => look.at = .Some(now) }) }
+        let known: Option<base.Moment> = w.looks.values_view()[i].seen_at
+        let is_known: bool = if known is .Some(at) { !turns.contains(key) || holds(on.agent, at, now) } else { false }
+        if !is_known { out.push(on.clone()) }
+    }
+    out
 }
 
 fn Watcher.is_news(w: Watcher, on: OnCard, seen: Option<data.Agent>) -> bool {
