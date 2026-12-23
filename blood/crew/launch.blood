@@ -26,7 +26,7 @@ pub fn card_launch(
     if card.pending_archive { fail no("That card is being deleted.") }
     let .Some(b) = boards.boards.find_index { one => one.value.id == card.board_id } else { fail no("That board no longer exists.") }
     let board: data.Board = boards.boards[b].value.clone()
-    let runtime: data.Runtime = how.runtime ?? runs_in(card, board)
+    let runtime: data.Runtime = how.runtime ?? card.runs_in(board)
     // Nobody knows here in which app that one starts.
     if seen.starting.contains(id) { fail no("This card's agent is already starting; open it once it's up.") }
     if card.agent is .Some(agent) {
@@ -55,14 +55,6 @@ pub fn card_launch(
         options: if place.works_in is .T3 { .. } { how.options.clone() } else { [] }
         branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
     }
-}
-
-/// The app the card itself names, else its board's. `rules` asks in the same order whether an agent may work in the folder.
-priv fn runs_in(card: data.Card, board: data.Board) -> data.Runtime {
-    if card.agent is .Some(agent) { return agent.value.runs_in() }
-    if card.rex.is_some() { return .Rex }
-    if card.t3.is_some() { return .T3 }
-    if board.rex.is_some() { .Rex } else { .T3 }
 }
 
 priv fn filled(text: Option<str>) -> Option<str> {

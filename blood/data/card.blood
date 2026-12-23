@@ -174,12 +174,26 @@ pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.
 /// Where it runs. An older file says so only by the pane.
 pub fn Agent.runs_in(agent: Agent) -> Runtime { agent.runtime ?? (if agent.rex.is_some() { .Rex } else { .T3 }) }
 pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who.rex.is_some() { .Rex } else { .T3 }) }
+/// Where the next agent on it runs: as the last one did, else where the card itself says, else as its board.
+pub fn Card.runs_in(card: Card, board: Board) -> Runtime {
+    if card.agent is .Some(agent) { return agent.value.runs_in() }
+    if card.rex.is_some() || (card.t3.is_none() && board.rex.is_some()) { .Rex } else { .T3 }
+}
 
 /// Its run goes on, or is about to.
 pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
 
 /// What an agent of T3 has as its failure when T3 gave no reason. A card doesn't repeat it.
 pub const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."
+
+/// What to do about its failure.
+pub fn Agent.suggested_fix(agent: Agent) -> str {
+    let (why, name): (str, str) = (std.text.lower(agent.failure ?? ""), if agent.branch is .Some(branch) { " ($branch)" } else { "" })
+    if why.contains("branch_already_exists") { return "A git branch with this name$name already exists, often from an earlier attempt on this card. Check nothing still needs it, delete or rename it, then Retry in T3" }
+    if why.contains("worktreelayout in t3.json") && why.contains("approved") { return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, Worktree layout), then Retry in T3" }
+    if why.contains("worktree layout command") { return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is installed and `clove init` has run in the repo, then Retry in T3" }
+    "Check the error, then Retry in T3"
+}
 
 /// It can't go on until the user answers. A T3 agent that waits without a request watches something, such as its checks.
 pub fn Agent.needs_input(agent: Agent) -> bool {

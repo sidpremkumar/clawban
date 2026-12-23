@@ -89,8 +89,7 @@ priv fn has_own_worktree(card: Option<data.Card>, board: data.Board) -> bool {
     let rex: Option<json.Kept<data.RexWorkspace>> = board.rex.clone()
     let t3: Option<json.Kept<data.T3Workspace>> = board.t3.clone()
     if card is .Some(there) {
-        if there.rex.is_some() { on_rex = true } else if there.t3.is_some() { on_rex = false }
-        if there.agent is .Some(agent) { on_rex = (agent.value.runtime ?? (if agent.value.rex.is_some() { .Rex } else { .T3 })) == .Rex }
+        on_rex = there.runs_in(board) == .Rex
         if there.rex.is_some() { rex = there.rex.clone() }
         if there.t3.is_some() { t3 = there.t3.clone() }
     }
