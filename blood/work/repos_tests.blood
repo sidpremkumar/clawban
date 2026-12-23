@@ -532,7 +532,7 @@ test "a folder is made again only when git ignores all of it, and tracks nothing
                 ("coverage/*\n", "coverage/mine/one.txt", "coverage/mine/"), ("coverage/\n", "coverage/mine.txt", ""), ("web/\n", "web/build/mine.txt", "web/")
             ] {
                 std.sys.write_text("${y.app}/.git/info/exclude", rules)?
-                let folder = std.path.parent("$path/$file") ?? path.clone()
+                let folder = std.path.parent("$path/$file") ?? ""
                 std.sys.Fs.make_dir_all(folder)?
                 std.sys.write_text("$path/$file", "work")?
                 assert "$rules$file: ${stays(path, .GivenUp)}" == "$rules$file: ${if kept.is_empty() { "" } else { "It holds files that git ignores: $kept." }}"
