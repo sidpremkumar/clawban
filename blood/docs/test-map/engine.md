@@ -36,7 +36,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/outbox/tests.rs` `a_batch_held_back_keeps_its_attempts` | `engine/outbox_tests.blood` "messages for one seat go in their order, and those that wait go together" |
 | `clawban-engine/src/outbox/tests.rs` `a_new_thread_takes_over_what_waits_for_the_old_one` | `engine/outbox_tests.blood` "a message goes to whoever has the seat then, and is given up when nobody has it" |
 | `clawban-engine/src/outbox/tests.rs` `only_the_newest_hundred_dead_letters_are_kept` | `engine/outbox_tests.blood` "the newest hundred that were given up are kept" |
-| `clawban-engine/src/outbox/tests.rs` `a_card_that_goes_hands_off_takes_back_only_its_own_lines` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/tests.rs` `a_card_that_goes_hands_off_takes_back_only_its_own_lines` | `engine/outbox_tests.blood` "a card that goes hands-off takes back only its own lines, and not what is just being sent" |
 | `clawban-engine/src/outbox/tests.rs` `no_line_is_lost_or_overtaken` | later: step 6: `engine`: messages to coordinators that wait |
 
 ## The one way out

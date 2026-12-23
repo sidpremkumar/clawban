@@ -51,6 +51,12 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub id: str
 }
 
+/// `card` is what the line is about: one that goes hands-off takes back its own lines.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct LetterLine {
+    @std.Json(omit_empty: true) pub card: Option<base.Id<base.of.Card>> = .None
+    pub text: str
+}
+
 /// A message to a captain, a minion or a mission mate. It is saved with the change it comes from and stays until it arrived.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Letter {
     /// Not before this. Once it is given up, since when.
@@ -62,7 +68,7 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub id: str
     /// A send of it began, so it may have arrived.
     pub is_out: bool = false
-    pub lines: Vec<str>
+    pub lines: Vec<json.Kept<LetterLine>>
     /// Whoever has it when the message goes out.
     pub seat: Seat
     pub since: base.Moment

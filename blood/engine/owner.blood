@@ -63,7 +63,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<data.Command>) = ([], [])
-        let moves: Moves = Moves.new(next.value)
+        let moves: Moves = Moves.new(next.value, o.on_way)
         let is_spoilt: bool = for i in 0..asks.len() {
             if refused.lookup(i) is .Some(why) {
                 answers.push(.Err(why))
@@ -150,7 +150,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             let now: data.Now = data.Now { at, ids: new_ids(ids)? }
             let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
             made = true
-            moves.look(kept.value, at)
+            moves.look(mut kept.value, at)
             if i == 0 { answer = came.answer }
             for command in move came.next { todo.push(command) }
         }
@@ -159,7 +159,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
     for command in move outside {
         // A message is saved with the change, and goes out by itself.
         if command is .Crew(.Tell { board, seat, text }) {
-            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, text, at)
+            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, .None, text, at)
         } else { after.push(command) }
     }
     if is_kept {

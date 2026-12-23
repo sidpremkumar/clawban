@@ -35,11 +35,25 @@ fn wait_after(tries: u32) -> base.Span {
 }
 
 /// Behind what waits for the same seat, and together with the last of it when that was never tried and isn't too old to go.
-fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.Id<base.of.Board>, seat: data.Seat, text: str, at: base.Moment) {
+fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, at: base.Moment) {
+    let line: json.Kept<data.LetterLine> = json.keep(data.LetterLine { card, text: text.clone() })
     let last: Option<u64> = .None
     for i in 0..letters.len() { if letters[i].value.board == board && letters[i].value.seat == seat { last = .Some(i) } }
-    if last is .Some(i) && !letters[i].value.is_out && letters[i].value.given_up.is_none() && at.ms <= letters[i].value.since.plus(MOST_WAIT).ms { return letters[i].value.lines.push(text.clone()) }
-    letters.push(json.keep(data.Letter { at, board, id, lines: [text.clone()], seat, since: at }))
+    if last is .Some(i) && !letters[i].value.is_out && letters[i].value.given_up.is_none() && at.ms <= letters[i].value.since.plus(MOST_WAIT).ms { return letters[i].value.lines.push(line) }
+    letters.push(json.keep(data.Letter { at, board, id, lines: [line], seat, since: at }))
+}
+
+/// Takes back the lines about a card, and says how many. What was given up stays, and so does what is just being sent.
+fn take_back(mut letters: Vec<json.Kept<data.Letter>>, card: base.Id<base.of.Card>, on_way: Map<str, bool>) -> u64 {
+    let count: u64 = 0
+    for l in mut letters {
+        if l.value.given_up.is_some() || on_way.contains_str(l.value.id) { continue }
+        let before: u64 = l.value.lines.len()
+        l.value.lines = l.value.lines.filter({ line => line.value.card != .Some(card) })
+        count += before - l.value.lines.len()
+    }
+    letters = letters.filter({ l => !l.value.lines.is_empty() })
+    count
 }
 
 /// Who has the seat. `is_there` is false when the board or the mission is gone, and with it the need for the message.
@@ -117,7 +131,7 @@ pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, S
         if l.at.ms > at.ms || o.on_way.contains_str(l.id) { continue }
         let .Some(to) = seated(next.value, l.board, l.seat).0 else { continue }
         before.push((l.id.clone(), l.is_out))
-        out.push(Message { id: l.id.clone(), to, text: std.text.join(l.lines, "\n\n"), may_be_there: l.is_out })
+        out.push(Message { id: l.id.clone(), to, text: std.text.join(l.lines.map({ line => line.value.text.clone() }), "\n\n"), may_be_there: l.is_out })
         next.value.outbox[i].value.is_out = true
     }
     if next.value.outbox == o.boards.value.outbox && out.is_empty() { return [] }

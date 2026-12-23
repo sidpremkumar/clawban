@@ -15,13 +15,15 @@ struct Moves {
     held: Map<base.Id<base.of.Card>, bool>
     /// How many pull requests a board watches.
     watched: Map<base.Id<base.of.Board>, u64>
+    /// Messages that are just being sent.
+    on_way: Map<str, bool>
     lines: Vec<str>
 }
 
-fn Moves.new(boards: data.Workspace) -> Moves {
+fn Moves.new(boards: data.Workspace, on_way: Map<str, bool>) -> Moves {
     let seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>> = Map.new()
     for c in boards.cards { if c.value.last_move is .Some(last) { seen.insert(c.value.id, last.clone()) } }
-    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), lines: [] }
+    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [] }
     m.note(boards)
     m
 }
@@ -31,8 +33,8 @@ priv fn Moves.note(mut m: Moves, boards: data.Workspace) {
     for b in boards.boards { m.watched.insert(b.value.id, b.value.watched_prs.len()) }
 }
 
-/// The user took a card from its coordinators, or gave it back. A new card that is hands-off from the start isn't told.
-priv fn Moves.look_at_hands(mut m: Moves, boards: data.Workspace, at: base.Moment) {
+/// The user took a card from its coordinators, or gave it back. What still waits to tell them of it goes. A new card that is hands-off from the start isn't told.
+priv fn Moves.look_at_hands(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
     for c in boards.cards {
         let is_held: bool = c.value.hands_off == .Some(true)
         if (m.held.lookup(c.value.id) ?? is_held) == is_held { continue }
@@ -42,13 +44,16 @@ priv fn Moves.look_at_hands(mut m: Moves, boards: data.Workspace, at: base.Momen
             board = b.value.name.clone()
             ended = (m.watched.lookup(b.value.id) ?? 0).saturating_sub(b.value.watched_prs.len())
         }
-        let more: str = if is_held && ended > 0 { " (cleared $ended PR watch(es))" } else { "" }
-        m.log(at, "$board: ${label(c.value)} hands-off ${if is_held { "ON" } else { "OFF" }}$more")
+        let queued: u64 = if is_held { take_back(mut boards.outbox, c.value.id, m.on_way) } else { 0 }
+        let more: Vec<str> = []
+        if is_held && ended > 0 { more.push("cleared $ended PR watch(es)") }
+        if queued > 0 { more.push("suppressed $queued queued message(s)") }
+        m.log(at, "$board: ${label(c.value)} hands-off ${if is_held { "ON" } else { "OFF" }}${if more.is_empty() { "" } else { " (${std.text.join(more, ", ")})" }}")
     }
     m.note(boards)
 }
 
-fn Moves.look(mut m: Moves, boards: data.Workspace, at: base.Moment) {
+fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
     for c in boards.cards {
         let .Some(last) = c.value.last_move else { continue }
         if m.seen.lookup(c.value.id) == .Some(last.clone()) { continue }
@@ -57,7 +62,7 @@ fn Moves.look(mut m: Moves, boards: data.Workspace, at: base.Moment) {
         for b in boards.boards { if b.value.id == c.value.board_id { board = b.value.name.clone() } }
         m.log(last.value.at, "$board: ${label(c.value)} ${last.value.from} → ${last.value.to} by ${last.value.by}")
     }
-    m.look_at_hands(boards, at)
+    m.look_at_hands(mut boards, at)
 }
 
 priv fn label(card: data.Card) -> str {

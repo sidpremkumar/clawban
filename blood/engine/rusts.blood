@@ -8,7 +8,7 @@ const RUSTS: str = "outbox.json"
 const TAKEN: str = "outbox.json.taken"
 const FROM_BEFORE: str = "it still waited when you changed over from the older Clawban. It goes out only if you send it again."
 
-@derive(std.Json) priv struct RustLine { text: str }
+@derive(std.Json) priv struct RustLine { text: str, @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct RustBatch {
     id: str
     @std.Json(rename: "threadID") thread: str
@@ -73,7 +73,7 @@ priv fn Owner.take(mut o: Owner, at: base.Moment, is_again: bool) needs { Rules,
         if next.value.outbox.any({ l => l.value.id == b.id }) { continue }
         next.value.outbox.push(json.keep(data.Letter {
             at, board, given_up: .Some(FROM_BEFORE), id: b.id.clone(), is_out: is_again || b.failed_sends > 0
-            lines: b.lines.map({ l => l.text.clone() }), seat, since: b.first_failed_at ?? at
+            lines: b.lines.map({ l => json.keep(data.LetterLine { card: l.card, text: l.text.clone() }) }), seat, since: b.first_failed_at ?? at
         }))
     }
     if next != o.boards && o.commit(next, at) is .Some(why) { fail why }
