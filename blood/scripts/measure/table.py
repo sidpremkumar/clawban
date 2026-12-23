@@ -37,19 +37,23 @@ def main(path):
     for r in csv.DictReader(open(path), delimiter="\t"):
         if r["spoiled"] == "-":
             r["fps"] = float(r["frames"]) / max(float(r["seconds"]), 1)
-            kept[r["app"], r["source"], r["focus"]].append(r)
+            kept[r["app"], r["source"], r["focus"], not r["cpu"] and (r["pictures"] == "-" and 2 or 1)].append(r)
         else:
             spoiled += r["spoiled"] != "thrown away"
             thrown += r["spoiled"] == "thrown away"
     print(f"CPU in % of one core, memory in MB, time in ms, frames a second. {spoiled} spoiled runs are left out, "
           f"and {thrown} thrown away because the Mac was in use.")
-    for (app, source, focus), rows in sorted(kept.items()):
+    for (app, source, focus, memory_only), rows in sorted(kept.items()):
         print(f"\n**{NAMES[app]}**, {source}. The focus was {'' if focus == '1' else 'not '}taken, in any scene. "
               f"Processes counted: {', '.join(sorted({p for r in rows for p in r['processes'].split('+')}))}.\n")
         # The same scene measured for another time is a row of its own.
         kinds = sorted({(r["scene"], int(r["seconds"])) for r in rows}, key=lambda k: (ORDER.index(k[0]), k[1]))
         scenes = {k: [r for r in rows if (r["scene"], int(r["seconds"])) == k] for k in kinds}
         named = {k: SCENES[k[0]] + (f", {k[1]} s" if k[1] else "") for k in kinds}
+        if memory_only:
+            print("These runs lack the count of the pictures held.\n" if memory_only == 2 else "")
+            memory_table(scenes, named)
+            continue
         print("Every round:\n")
         table("Scene", "Average CPU", "Peak CPU", "Window server", "Memory", "Peak memory", "Frames", "Time", "Rest of the Mac")
         table(*["---"] * 9)
@@ -80,6 +84,19 @@ def main(path):
         table(*["---"] * 6)
         for each in limits:
             table(*each)
+
+
+def memory_table(scenes, named):
+    # Without the names of the other apps, which are the user's own: this table goes into PRs.
+    print("Memory and frames at rest, on a busy Mac. Not measured here: CPU and start.\n")
+    table("Scene", "Memory, every round", "Middle", "Noise", "Peak memory", "Pictures held", "Their MB", "Frames before", "Frames drawn", "Rest of the Mac", "Other apps over 20%", "Window")
+    table(*["---"] * 12)
+    for s, rs in scenes.items():
+        middle, noise, *_ = rule(rounds(rs, "memory"), 0)
+        each = lambda key: ", ".join(r[key] for r in rs)
+        table(named[s], each("memory"), f"{middle:.1f}", f"{noise:.1f}", each("memory_peak"), each("pictures"), each("pictures_mb"),
+              each("frames_before"), each("frames"), each("others"),
+              ", ".join(" + ".join(w for w in r["busy"].split() if w.endswith("%")) or "none" for r in rs), ", ".join(sorted({r["size"] for r in rs})))
 
 
 def steady(path, n):
