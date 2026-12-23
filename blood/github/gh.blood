@@ -59,7 +59,9 @@ fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>, 
     // `gh` fails when any part of it did, and prints the rest all the same.
     let answer = std.json.Value.parse(ran.output) ?? std.json.Value.Null
     let errors = objects_in(answer, "errors")
-    let refused: Option<outside.Failed> = if errors.is_empty() { .None } else { .Some(meant(held, errors[0])) }
+    // What isn't there says the least of all that went wrong.
+    let first = errors.find({ e => text_in(e, "type") != .Some("NOT_FOUND") }) ?? if errors.is_empty() { std.json.Value.Null } else { errors[0].clone() }
+    let refused: Option<outside.Failed> = if errors.is_empty() { .None } else { .Some(meant(held, first)) }
     if answer.get_view("data") is .Some(data) {
         if data.is_object() {
             works(held)

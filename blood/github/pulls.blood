@@ -54,7 +54,7 @@ priv fn pull_in(data: std.json.Value, repo: str) -> Option<std.json.Value> {
 /// The five latest pull requests of each branch of the repository in `folder`, whatever became of them.
 fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<str>) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let names: Vec<str> = []
-    for branch in branches { if !branch.is_empty() && !names.contains(branch) { names.push(branch.clone()) } }
+    for branch in branches { if base.is_branch_name(branch) && !names.contains(branch) { names.push(branch.clone()) } }
     if names.is_empty() { return [] }
     check(held)?
     let remote = outside.Programs.run(outside.Run { tool: "git", args: ["-C", folder.clone(), "remote", "get-url", "origin"], reads: true })?
