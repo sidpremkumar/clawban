@@ -6,13 +6,14 @@ pub const WIDTH: f32 = 1400.0
 pub const HEIGHT: f32 = 900.0
 
 @derive(Copy, Eq, Show)
-pub enum Scene { Board, Chat, Spinner }
+pub enum Scene { Board, Chat, Spinner, Sidebar }
 
 /// The word that picks each scene, and what it shows.
-priv const SCENES: [(Scene, str, str); 3] = [
+priv const SCENES: [(Scene, str, str); 4] = [
     (.Board, "board", "Columns of cards, each scrolling by itself"),
     (.Chat, "chat", "The captain's chat, at its end"),
     (.Spinner, "spinner", "The same chat with a turn running"),
+    (.Sidebar, "sidebar", "Boards in sections, to drag, rename and right-click"),
 ]
 
 pub fn scene_named(name: str) -> Option<Scene> {
@@ -34,6 +35,7 @@ pub enum Msg {
     /// The next word of the made-up answer.
     Tell
     Bars { bars: kit.Bars }
+    Sidebar { what: sidebar.In }
     Quit
 }
 
@@ -53,10 +55,11 @@ pub struct Scenes {
     pages: u64 = 0
     bars: kit.Bars = .WhenScrolling
     asks: Vec<shell.Ask<Win, Msg>> = []
+    sidebar: SidebarScene
 }
 
 pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), picks }
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.new(), picks }
     s.show(scene)
     s
 }
@@ -109,6 +112,7 @@ impl shell.App<Win, Msg> for Scenes {
         m.line()
         m.item("Make Text Bigger", .Zoom { to: zoom.larger() }, "⌘+")
         m.item("Make Text Smaller", .Zoom { to: zoom.smaller() }, "⌘-")
+        m.item_if(s.scene is .Some(.Sidebar), "Toggle Sidebar", .Sidebar { what: .Toggle }, "⌘B")
         m.end()
         m
     }
@@ -119,6 +123,7 @@ impl shell.App<Win, Msg> for Scenes {
             match s.scene {
                 .None => draw_list(s.theme, mut v)
                 .Some(.Board) => draw_board(s.theme, s.board, mut v)
+                .Some(.Sidebar) => draw_sidebar(s.theme, s.sidebar, mut v)
                 .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v) })
             }
         }
@@ -151,6 +156,7 @@ impl shell.App<Win, Msg> for Scenes {
                 s.bars = bars
                 if s.chat.len() > 0 { s.chat[0].set_bars(bars) }
             }
+            .Sidebar { what } => s.sidebar.on(what.clone(), mut cmds)
             .Quit => cmds.quit()
         }
         let _ = s.heed()
@@ -170,12 +176,12 @@ impl shell.App<Win, Msg> for Scenes {
     fn asks(mut s: Self) -> Vec<shell.Ask<Win, Msg>> {
         let _ = s.heed()
         let asks = std.mem.replace(mut s.asks, [])
-        asks.append_move(board_asks(mut s.board))
+        asks.append_move(if s.scene is .Some(.Sidebar) { s.sidebar.asks() } else { board_asks(mut s.board) })
         asks
     }
 
     fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
-        let again = s.scene is .Some(.Board) && s.board.measured(scene, now_ns)
+        let again = s.scene is .Some(.Board) && s.board.measured(scene, now_ns) || s.scene is .Some(.Sidebar) && s.sidebar.s.measured(scene)
         if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }
         s.heed() || again
     }
@@ -192,7 +198,7 @@ impl shell.App<Win, Msg> for Scenes {
 pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> Scenes needs { std.sys.Fs } fails { NoData } {
     let name = measured ?? picked ?? ""
     let scene = scene_named(name)
-    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat and spinner" } }
+    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat, spinner and sidebar" } }
     if measured is .None { return Scenes.new(scene, few_columns(), true) }
     let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
     if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, false) }
