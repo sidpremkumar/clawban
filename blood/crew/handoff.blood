@@ -129,13 +129,8 @@ priv fn handed_over(digest: data.HandoffDigest, text: str, missions: Vec<data.Mi
         if !m.decisions.is_empty() { parts.push("Decisions:") }
         for d in m.decisions { parts.push("- D${d.value.number}: ${d.value.question} -> ${d.value.answer}") }
         if filled(m.notes) is .Some(notes) { parts.push("Notes:\n$notes") }
-        if !parts.is_empty() { known.push("#### Mission: ${m.title} (${phase_name(m.phase)})\n${std.text.join(parts, "\n")}") }
+        if !parts.is_empty() { known.push("#### Mission: ${m.title} (${m.phase.label()})\n${std.text.join(parts, "\n")}") }
     }
     if !known.is_empty() { out.push("\n\n### Active Mission Decisions & Notes\n${std.text.join(known, "\n\n")}") }
     out
-}
-
-/// As in `missions`, which `crew` doesn't know.
-priv fn phase_name(phase: data.Phase) -> str {
-    match phase { .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => "Build", .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled" }
 }

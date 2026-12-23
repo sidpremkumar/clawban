@@ -47,7 +47,11 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
                 }
             }
         }
-        .Agent(.Send { thread, reset_loop, .. }) => check_loop(boards, thread, reset_loop, by)?
+        .Agent(.Send { thread, reset_loop, .. }) => {
+            check_loop(boards, thread, reset_loop, by)?
+            check_asks_nothing(boards, thread)?
+        }
+        .Agent(.Push { thread, .. }) => check_asks_nothing(boards, thread)?
         .Canvas(.Delete { board, canvas, with_favorite }) => {
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             check_delete(boards.missions.lookup(board.text()) ?? [], there.canvases[canvas_at(there, canvas)?].value, with_favorite, by)?
@@ -171,5 +175,16 @@ priv fn check_loop(boards: data.Workspace, thread: base.TextId<base.of.Thread>, 
             "Automated steering is paused for this card (${paused_words(agent.value)}). Resolve the underlying blocker first, or pass `reset_loop: true` to clear the circuit breaker and resume (or the user clicks Reset Loop & Resume on the card)."
             if failed.is_empty() { kept.value.title.clone() } else { "${kept.value.title}: $failed" }
         )
+    }
+}
+
+/// An agent that waits for the user's answer gets no message from anybody else, in whatever way: it could take it for the answer.
+priv fn check_asks_nothing(boards: data.Workspace, thread: base.TextId<base.of.Thread>) fails { data.Refused } {
+    for kept in boards.cards[..] {
+        let .Some(agent) = kept.value.agent.clone() else { continue }
+        if !agent.value.needs_input() || !has_thread(kept.value, thread) { continue }
+        fail no_for(if agent.value.runs_in() == .Rex { "The Rex agent on that card is waiting for the user's answer in Rex. Don't answer or steer it." } else {
+            "The agent on that card is waiting for the user's answer to its question, so it can't take messages now. Read the question with clawban_read_agent, ask the user it with your question tool (same questions and options), then pass on exactly what they answer with clawban_answer_agent. Never answer it yourself."
+        }, kept.value.title)
     }
 }
