@@ -61,15 +61,7 @@ priv fn opened(from: From, page: Option<data.BoardPage>, uses_rex: bool) -> Rig 
     r.answer()
     r
 }
-priv fn Rig.settle(mut r: Rig) {
-    let shell = ui.FakeShell {}
-    for _ in 0..5 {
-        r.w.invalidate()
-        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w) { return }
-    }
-    assert false
-}
+priv fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w) }) }
 /// Answers what was read. The rest of `outs` stays.
 priv fn Rig.answer(mut r: Rig) {
     let rest: Vec<Out> = []
@@ -80,9 +72,8 @@ priv fn Rig.answer(mut r: Rig) {
 /// Typing rests at once here.
 priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     a.s.on(m, mut cmds)
-    let rest = ui.Cmds.new<In>()
-    while cmds.pop() is .Some(effect) { match move effect { .After { .. } => {}, other => rest.push(move other) } }
-    rest
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
 }
 priv fn Rig.does(mut r: Rig, what: In) { let cmds = ui.Cmds.new<In>(); r.a.s.on(what, mut cmds); r.settle() }
 priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
@@ -92,15 +83,11 @@ priv fn Rig.types(mut r: Rig, words: str) {
     r.does(.Rest { n: r.a.s.keys })
     r.answer()
 }
-priv fn Rig.click(mut r: Rig, at: ui.Id) {
-    let q = r.w.rect_of(at) ?? ui.Rect.zero()
-    assert q.w > 0.0
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
-}
+priv fn Rig.click(mut r: Rig, at: ui.Id) { for ev in hands.click(r.w, at) { r.input(ev) } }
+priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 priv fn Rig.row(r: Rig, key: str) -> ui.Id { r.a.s.body_id().child("found").child("list").child("rows").child("strip").child(key) }
 priv fn Rig.foot(r: Rig, key: str) -> ui.Id { r.a.s.at.child("place").child("raised").child("panel").child("foot").child(key).child("press") }
-priv fn Rig.says(r: Rig, words: str) -> bool { r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(words) }) }
+priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(words) }
 /// The commands since the last time, and how the first of them went.
 priv fn Rig.went(mut r: Rig, came: Result<data.Answer, data.Refused>) -> Vec<data.Command> {
     let (out, first): (Vec<data.Command>, u64) = ([], 0)
@@ -150,7 +137,7 @@ test "Linear is searched once typing rests, a found issue is imported with a pre
     assert r.went(made([.Card(id(20))])) == [data.Command.Card(.ImportIssue { board: id(1), issue: "TRL-303", column: .None })] && r.a.s.outs == [Out.Close]
     let again = rig(.Linear, chores())
     again.types("accents")
-    again.click(again.row("issue-TRL-302").child("press"))
+    again.press("TRL-302")
     let _ = again.went(made([.Card(id(9))]))
     assert again.a.s.outs == [Out.Show(id(9)), Out.Close]
 }
@@ -161,7 +148,7 @@ test "without Linear the sheet leads to the settings, and says when the keys can
         r.a.s.linear = state
         r.settle()
         assert r.says(words) && !r.a.s.can_go()
-        r.click(r.a.s.body_id().child("none").child("actions").child("settings").child("press"))
+        r.press("Open Settings")
         assert r.a.s.outs == [Out.Settings]
     }
 }
@@ -183,7 +170,7 @@ test "the arrows and Return import a thread hands-off, and one that is on a card
 
 test "a click picks a thread, a double click takes it, and the arrows stop at the ends" {
     let r = rig(.T3, chores())
-    r.click(r.row("thread-c").child("press"))
+    r.press("Old work")
     assert r.a.s.rows.on == "thread-c" && r.a.s.outs.is_empty() && r.w.focused() == r.a.s.field_id()
     r.key(.Down)
     assert r.a.s.rows.on == "thread-c"
@@ -208,7 +195,7 @@ test "the board remembers whether sessions become tickets, but only once one was
 test "the first import from Rex turns it on and makes its board, and turning it on imports nothing" {
     let r = rig(.Rex, chores(), false)
     assert r.says("Use Rex Runtime") && !r.says("Fix the map cache") && !r.a.s.can_go()
-    r.click(r.a.s.body_id().child("offer").child("actions").child("enable").child("press"))
+    r.press("Enable Rex Runtime")
     assert r.went(made([])) == [data.Command.App(.Set { key: "rex.enabled", value: "true" })]
     r.answer()
     assert r.a.s.outs.is_empty() && !r.says("Enable Rex Runtime,") && r.says("Fix the map cache, Claude Code, session Website, Available to import")
@@ -260,11 +247,11 @@ test "a pane is put on one board only, and who uses Rex can change between the t
 test "resync offers what is due, adds what is ticked, and one that was deleted needs a yes" {
     let r = rig(.Due, for_a_day())
     assert r.says("Add 2") && r.says("removed")
-    r.click(r.row("issue-TRL-304").child("tick").child("press"))
+    r.press("TRL-304")
     r.does(.Tick { key: "issue-TRL-305" })
     r.does(.Tick { key: "issue-TRL-301" })
     assert r.says("Add 1")
-    r.click(r.foot("import"))
+    r.press("Add 1")
     let asked = data.Command.Board(.DueToday { day: .Some("2026-07-14"), include_overdue: .None, issues: ["TRL-305"], start_captain: false, edits: [] })
     assert r.went(.Err(data.Refused { why: "That issue isn't due that day.", quoted: "TRL-305" })) == [asked] && r.says("That issue isn't due that day. TRL-305") && r.a.s.outs.is_empty()
 }
@@ -275,7 +262,7 @@ test "a list that couldn't be read says why and is read again, and isn't shown a
     r.a.s.take(read, .Err("This board isn't a Due Today board."))
     r.settle()
     assert r.says("This board isn't a Due Today board.") && !r.says("Up to date.")
-    r.click(r.a.s.body_id().child("found").child("failed").child("actions").child("retry").child("press"))
+    r.press("Try Again")
     assert r.a.s.outs == [Out.Read(read)] && r.says("Checking Linear…")
     r.a.s.take(read, .Ok(.Own(.Importable([]))))
     r.settle()

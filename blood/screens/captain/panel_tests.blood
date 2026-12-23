@@ -43,14 +43,8 @@ fn rig(move p: data.BoardPage) -> Rig {
 }
 
 fn Rig.settle(mut r: Rig) {
-    let shell = ui.FakeShell {}
     r.a.s.show(r.p, r.revision)
-    // A second time for what stands under a button, or measures its rows.
-    for _ in 0..2 {
-        r.w.invalidate()
-        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w) { break }
-    }
+    hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w) })
 }
 
 /// The engine has another page.
@@ -84,18 +78,13 @@ fn Rig.own(r: Rig, path: [str]) -> ui.Id {
     at
 }
 
-fn Rig.rect(r: Rig, at: ui.Id) -> ui.Rect { r.w.rect_of(at) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
+fn Rig.rect(r: Rig, at: ui.Id) -> ui.Rect { hands.rect(r.w, at) }
 
-fn Rig.click(mut r: Rig, at: ui.Id) {
-    let q = r.rect(at)
-    assert q.w > 0.0
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
-}
+fn Rig.click(mut r: Rig, at: ui.Id) { for ev in hands.click(r.w, at) { r.input(ev) } }
 
 fn Rig.drag(mut r: Rig, from: f32, to: f32) { for ev in [ui.Input.Move { x: from, y: 300.0 }, ui.Input.Down { x: from, y: 300.0 }, ui.Input.Move { x: to, y: 300.0 }] { r.input(ev) } }
 
-fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 
 /// What it asked for, in short.
 fn Rig.outs(mut r: Rig) -> str {

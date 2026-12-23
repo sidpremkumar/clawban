@@ -38,16 +38,7 @@ priv fn rig() -> Rig {
     r
 }
 
-/// Lays out until nothing changes, as the main loop does.
-priv fn Rig.settle(mut r: Rig) {
-    let shell = ui.FakeShell {}
-    for _ in 0..5 {
-        r.w.invalidate()
-        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w) { return }
-    }
-    assert false
-}
+priv fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w) }) }
 /// The engine's answer to what the screen reads now.
 priv fn Rig.answer(mut r: Rig) {
     let .Search(query) = r.a.s.reads() else { return }
@@ -57,22 +48,17 @@ priv fn Rig.answer(mut r: Rig) {
 
 priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     a.s.on(m, mut cmds)
-    let rest = ui.Cmds.new<In>()
-    while cmds.pop() is .Some(effect) { match move effect { .After { .. } => {}, other => rest.push(move other) } }
-    rest
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
 }
 priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
 priv fn Rig.key(mut r: Rig, key: ui.KeyIn, cmd: bool = false) { r.input(.Key { key, mods: ui.Mods { cmd } }) }
 priv fn Rig.types(mut r: Rig, words: str) { r.input(.Commit { text: words.clone() }) }
 priv fn Rig.finds(mut r: Rig, words: str) { r.types(words); r.answer() }
-priv fn Rig.click(mut r: Rig, at: ui.Id) {
-    let q = r.w.rect_of(at) ?? ui.Rect.zero()
-    assert q.w > 0.0
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
-}
+priv fn Rig.click(mut r: Rig, at: ui.Id) { for ev in hands.click(r.w, at) { r.input(ev) } }
+priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 priv fn Rig.press_of(r: Rig, i: u64) -> ui.Id { r.a.s.body_id().child("list").child("rows").child("strip").child(key_of(r.a.s.hits[i])).child("press") }
-priv fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
+priv fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 priv fn Rig.places(mut r: Rig) -> Vec<Place> {
     let out: Vec<Place> = []
     for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Show(place) { out.push(place.clone()) } }
@@ -117,15 +103,14 @@ test "the arrows stop at the ends, the keyboard stays in the field, and Return o
 test "a card is shown on its board, and an agent in the app it runs in" {
     let r = rig()
     r.key(.Enter, true)
-    let foot = r.a.s.at.child("place").child("raised").child("panel").child("foot")
-    r.click(foot.child("app").child("press"))
-    r.click(foot.child("board").child("press"))
+    r.press("Open the agent in the app it runs in")
+    r.press("Show on Board")
     assert r.places() == [Place.Card(id(1)), Place.App { card: id(1), is_rex: true }, Place.Card(id(1))]
     // A card without an agent has no app. The search is another one, as the first closed when it led somewhere.
     let other = rig()
     other.finds("pier")
     other.key(.Down)
-    other.click(foot.child("app").child("press"))
+    other.press("Open the agent in the app it runs in")
     assert other.a.s.current() == .Some(1) && other.places().is_empty()
 }
 
@@ -162,7 +147,7 @@ test "a long list shows sixty agents, and more when asked or when the arrows get
     assert r.a.s.current() == .Some(60) && r.a.s.lines[61] == .More { hidden: 9 } && r.w.rect_of(r.press_of(60)) is .Some(_)
     r.a.s.rows.list.reveal(61)
     r.settle()
-    r.click(r.a.s.body_id().child("list").child("rows").child("strip").child("more").child("show").child("press"))
+    r.press("Show 9 more")
     assert r.a.s.lines.len() == 70
 }
 
@@ -176,6 +161,6 @@ test "every control is reached with Tab and has a name, and Escape and Close clo
     r.input(.Focus { id: r.a.s.field_id() })
     r.key(.Escape)
     assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Close
-    r.click(r.a.s.body_id().child("ask").child("clear").child("press"))
+    r.press("Clear")
     assert r.a.s.field.value == "" && r.w.focused() == r.a.s.field_id()
 }
