@@ -43,16 +43,6 @@ fn new_id(now: data.Now, at: u64) -> std.Uuid fails { data.Refused } {
     now.ids[at]
 }
 
-/// Whether git takes it as a branch, and no command line as an option.
-fn is_branch(name: str) -> bool {
-    if name.len() > 120 || name.is_empty() || !std.text.is_ascii_alnum(name.byte(0)) || name.contains("..") || name.ends_with(".") { return false }
-    for i in 0..name.len() {
-        let b: u8 = name.byte(i)
-        if !std.text.is_ascii_alnum(b) && b != '.' && b != '_' && b != '/' && b != '-' { return false }
-    }
-    name.split("/").all { part => !part.is_empty() && !part.starts_with(".") && !part.ends_with(".lock") }
-}
-
 /// Changes a mission's own words, and until the plan is with the user also what it looked at and its criteria.
 fn edit(mut m: data.Mission, edits: Vec<data.MissionEdit>, now: base.Moment) fails { data.Refused } {
     for change in edits {
@@ -63,7 +53,7 @@ fn edit(mut m: data.Mission, edits: Vec<data.MissionEdit>, now: base.Moment) fai
             .AgentDefaults(all) => { m.agent_defaults = defaults(all) }
             .BaseBranch(text) => {
                 let name: str = trimmed(text)
-                if !name.is_empty() && !is_branch(name) { fail no("That isn't a valid branch name for base_branch.", name) }
+                if !name.is_empty() && !base.is_branch_name(name) { fail no("That isn't a valid branch name for base_branch.", name) }
                 m.base_branch = filled(.Some(name))
             }
             .Scoping(all) => {

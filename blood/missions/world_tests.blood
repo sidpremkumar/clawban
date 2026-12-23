@@ -137,12 +137,12 @@ fn World.agent(mut w: World, at: u64, status: data.AgentStatus) {
     w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { started_at: LATER, status, thread_id: base.TextId<base.of.Thread> { text: "t-$at" } }))
 }
 
-/// The stage's agent has stopped with a pull request, `#40` for the first stage.
+/// The stage's agent has stopped with a pull request, `#40` for the first stage, and watches it. So it takes no place.
 fn World.pr(mut w: World, at: u64, state: data.PrState) {
     w.agent(at, .Idle)
     if w.boards.cards[at].value.agent.clone() is .Some(agent) {
         let pull: data.PullRequest = data.PullRequest { number: 40 + at, state: .Some(state), url: url(at) }
-        w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(pull)], ..agent.value }))
+        w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { background_work: .Some("Watching checks"), pull_requests: [json.keep(pull)], ..agent.value }))
     }
     for pull in mut w.pulls { if pull.url == url(at) { pull.state = state } }
 }
@@ -170,8 +170,8 @@ fn World.looks(mut w: World) -> str {
     if w.notices(.LookAtMissions { board: board_id() }) != "" { return "refused" }
     let out: str = w.told()
     for next in w.last.next.clone() {
-        if next is .Crew(.Tell { note: .Some(owed), .. }) {
-            if w.notices(.NoteTold { mission: owed.mission, note: owed.note }) != "" { return "refused" }
+        if next is .Crew(.Tell { notes, .. }) && !notes.is_empty() && notes[0] is .Mission { mission, note } {
+            if w.notices(.NoteTold { mission, note }) != "" { return "refused" }
             out.push(w.told())
         }
     }

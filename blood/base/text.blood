@@ -1,4 +1,4 @@
-/// Cutting text.
+/// Cutting text, and comparing names.
 namespace base
 
 /// The first `most` characters, none of them cut in half.
@@ -6,4 +6,32 @@ pub fn first_chars(text: str, most: u64) -> str {
     let at: u64 = 0
     for _ in 0..most { if at < text.len() { at += std.text.decode_char(text, at).len } else { break } }
     text[..at].clone()
+}
+
+priv const ACCENTED: str = "àáâãäåāăąçćĉċčďèéêëēĕėęěĝğġģĥìíîïĩīĭįĵķĺļľñńņňòóôõöōŏőŕŗřśŝşšșţťțùúûüũūŭůűųŵýÿŷźżž"
+priv const LETTERS: str = "aaaaaaaaacccccdeeeeeeeeegggghiiiiiiiijklllnnnnoooooooorrrssssstttuuuuuuuuuuwyyyzzz"
+
+/// None of `ACCENTED` is this far on, so other scripts and emoji needn't be looked up.
+priv const PAST_ACCENTED: u32 = 0x220
+
+/// Trimmed, lowercase, and without the accents of Latin letters.
+pub fn bare(text: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(text.trim()).chars() {
+        // Accents that stand by themselves.
+        if c >= 0x300 && c <= 0x36F { continue }
+        let i: Option<u64> = if c >= 128 && c < PAST_ACCENTED { place_in(ACCENTED, c) } else { .None }
+        if i is .Some(at) { out.push(LETTERS[at..at + 1]) } else { out.push_char(c) }
+    }
+    out
+}
+
+/// The how manieth character of `text` it is.
+priv fn place_in(text: str, wanted: u32) -> Option<u64> {
+    let i: u64 = 0
+    for c in text.chars() {
+        if c == wanted { return .Some(i) }
+        i += 1
+    }
+    .None
 }
