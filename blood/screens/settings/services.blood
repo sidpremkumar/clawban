@@ -3,13 +3,13 @@
 namespace screens.settings
 
 /// What takes a while. Its answer goes to `told`.
-@derive(Eq) pub enum Job { Key(str), SignIn, Look, T3, Tools(data.RexCli), Hook(data.RexCli), Repo }
+@derive(Eq) pub enum Job { Key(str), SignIn, Look, T3, Tools(data.RexCli), Hook(data.RexCli), Repo, Find }
 
 /// What a command makes the window wait for, if anything.
 pub fn Job.of(command: data.Command) -> Option<Job> {
     match command {
         .App(.SetSecret { name, .. }) => .Some(.Key(name.clone())), .App(.SignIn) => .Some(.SignIn), .App(.Recheck) => .Some(.Look), .App(.ConnectT3) => .Some(.T3)
-        .App(.Tools { cli, .. }) => .Some(.Tools(cli)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo)
+        .App(.Tools { cli, .. }) => .Some(.Tools(cli)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo), .App(.FindSetting { .. }) => .Some(.Find)
         _ => .None
     }
 }
@@ -22,7 +22,7 @@ pub fn Job.of(command: data.Command) -> Option<Job> {
     ConnectT3, LeaveT3, Tools { cli: data.RexCli, on: bool }, Hook { cli: data.RexCli, on: bool }, AddRepo, RemoveRepo(u64), AddArg, RemoveArg(u64)
 }
 
-struct Said { words: str, bad: bool }
+@derive(Eq) struct Said { words: str, bad: bool }
 
 struct Services {
     key: ui.TextField = ui.TextField {}
@@ -160,6 +160,7 @@ pub fn Screen.told(mut s: Screen, job: Job, words: str, failed: bool) {
         }
         .SignIn => s.services.linear = move said
         .Look => if failed { s.services.grafana = move said }
+        .Find => s.claude_told(words, failed)
         _ => s.told_agents(job, move said)
     }
 }

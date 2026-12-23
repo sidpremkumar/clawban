@@ -17,7 +17,7 @@ line here is open**, that is until every line says "merged".
 | A board that comes to the front is looked at right away | 6 | 6d | merged |  |
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
-| A notification is taken back once it no longer holds | 6 | 6c | being built | – |
+| A notification is taken back once it no longer holds | 6 | 6c | in PR #619 | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
@@ -39,16 +39,16 @@ line here is open**, that is until every line says "merged".
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
-| Settings: where agents run | 8 | 6e | in PR #631 | – |
+| Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
-| Settings: asking Claude, the last part | 8 | 6e | being built | – |
+| Settings: asking Claude, the last part | 8 | 6e | in PR #642 | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
-| Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
+| Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | in PR #625 | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | not begun |  |
@@ -56,7 +56,8 @@ line here is open**, that is until every line says "merged".
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
-| The card's page: its agent with the main button, its pull requests, and starting an agent | 8 | 3c | not begun | |
+| The card's page: its agent with the main button, and its pull requests | 8 | 3c | in PR #630 | |
+| The card's page: starting an agent | 8 | 3c | not begun | |
 | The card's page: its sheets for labels, ticket and thread | 8 | 3c | not begun | |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository, a folder or labels from | 8 | 6g | being built | 59 / 32 for places, 45 / 20 for labels |
@@ -74,16 +75,16 @@ line here is open**, that is until every line says "merged".
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
-| The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
+| The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | not begun | 75 / 30 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
-| New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
+| New Session: the form for a board | 8 | 6g | in PR #626 | 351 / 184, without its agents |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
-| Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
+| Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | in PR #619 | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
-| Where a `clawban://` link and Back and Forward lead | 8 | 6c | in PR #600 | 120 / 40 |
+| Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |

@@ -2,9 +2,6 @@
 /// the id of what was on screen, and never for anything else.
 namespace screens.bridge
 
-/// What the user has put into the form of an item and not sent.
-struct Typed { key: str, ask: str, secret: bool = false, words: ui.TextField = ui.TextField {}, marks: Vec<u64> = [], more: bool = false }
-
 /// What an item asks now. `url` is one that may be opened, and there is none when the agent gave another.
 struct Asked { id: str, choices: Vec<kit.Choice>, kind: data.RequestKind = .Question, many: bool = false, text: str, url: Option<str> = .None }
 
@@ -25,32 +22,20 @@ fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<Asked> {
     }
 }
 
-fn Bridge.typed_for(s: Bridge, key: str, ask: str) -> Option<Typed> { s.typed.find({ t => t.key == key && t.ask == ask }) }
-
 fn Bridge.look_of(s: Bridge, key: str, ask: Asked) -> kit.FormLook {
     kit.FormLook {
-        choices: ask.choices.clone(), own: ask.kind is .Question | .Secret, secret: ask.kind == .Secret, many: ask.many, busy: s.is_sent(key)
+        choices: ask.choices.clone(), own: ask.kind is .Question | .Secret, secret: ask.kind == .Secret, many: ask.many, busy: s.sent.is_busy(key)
         hint: if ask.kind == .Secret { "Only the agent that asked gets it" } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
-        picked: if s.typed_for(key, ask.id) is .Some(t) { t.marks } else { [] }
-        trouble: if s.trouble is .Some(it) && it.key == key { if it.quoted == "" { it.why.clone() } else { "${it.why} ${it.quoted}" } } else { "" }
+        picked: if s.sent.draft(key, ask.id) is .Some(t) { t.marks } else { [] }
+        trouble: if s.sent.trouble_of(key) is .Some(it) { it.line() } else { "" }
     }
 }
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another item is picked.
 fn Bridge.forget(mut s: Bridge) {
-    let left: Vec<Typed> = []
-    for t in s.typed {
-        let is_asked = s.item(t.key) is .Some(row) && s.asked(row) is .Some(ask) && ask.id == t.ask
-        if is_asked && (!t.secret || t.key == s.picked) { left.push(t.clone()) }
-    }
-    s.typed = left
-}
-
-/// Where the user's draft for that question is.
-fn Bridge.typing(mut s: Bridge, key: str, ask: Asked) -> u64 {
-    if s.typed.view_of().find_index({ t => t.key == key && t.ask == ask.id }) is .Some(i) { return i }
-    s.typed.push(Typed { key: key.clone(), ask: ask.id.clone(), secret: ask.kind == .Secret })
-    s.typed.len() - 1
+    let waits: Vec<(str, str)> = []
+    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id)) } }
+    s.sent.keep(s.picked, { key, ask => waits.view_of().any({ w => w.0 == key && w.1 == ask }) })
 }
 
 /// Something happened in the form that asked `ask`.
@@ -59,51 +44,35 @@ fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cm
     let now: Option<Asked> = s.asked(row)
     if now is .Some(it) && it.id == ask {
         if key != s.picked { s.pick(key) }
-        let i = s.typing(key, it)
+        let i = s.sent.typing(key, ask, it.kind == .Secret)
         match move what {
-            .Words { what: .Change { change } } => { let _ = s.typed[i].words.apply_change(change) }
+            .Words { what: .Change { change } } => { let _ = s.sent.typed[i].words.apply_change(change) }
             .Words { what: .Escape } => s.to_list(mut cmds)
             .Words { .. } => {}
-            other => s.answers(row, it, i, move other)
+            other => s.answers(row, it, i, other)
         }
         return
     }
     if what is .Words { .. } { return }
-    s.trouble = .Some(Trouble { key: key.clone(), why: GONE })
+    s.sent.fails(key, GONE)
     s.outs.push(.Say { text: GONE })
 }
 
 priv const GONE: str = "That isn't asked any more, so nothing was sent."
 
 /// A press on an option, or Send.
-priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: Asked, i: u64, move what: kit.FormIn) {
+priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: Asked, i: u64, what: kit.FormIn) {
     let key = key_of(row)
-    if ask.kind == .Link || s.is_sent(key) { return }
-    let words = s.typed[i].words.value.clone()
-    let picked: Vec<str> = []
-    let text: Option<str> = .None
-    if ask.many {
-        if what is .Pick { ix } {
-            let marks = s.typed[i].marks.clone()
-            if marks.contains(ix) { marks.retain({ m => m != ix }) } else { marks.push(ix) }
-            s.typed[i].marks = marks
-            return
-        }
-        for ix in 0..ask.choices.len() { if s.typed[i].marks.contains(ix) { picked.push(ask.choices[ix].text.clone()) } }
-        if words.trim() != "" { text = .Some(words.trim().clone()) }
-    } else {
-        let is_pick = what is .Pick { .. }
-        let .Some(said) = s.look_of(key, ask).answer(what, words) else { return }
-        if is_pick { picked.push(said) } else { text = .Some(said) }
-    }
-    if picked.is_empty() && text.is_none() { return }
+    if ask.kind == .Link || s.sent.is_busy(key) { return }
+    let draft = kit.FormDraft { words: s.sent.typed[i].words.clone(), marks: s.sent.typed[i].marks.clone() }
+    let out = draft.sends(s.look_of(key, ask), what)
+    s.sent.typed[i].marks = draft.marks.clone()
+    let .Some((picked, text)) = out else { return }
     match row.what {
-        .Question { mission, question, .. } => s.asks(key, .Mission(.Answer { mission, question: question.id, answer: if picked.is_empty() { text ?? "" } else { picked[0].clone() } }))
-        .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked, text }), ask.kind == .Secret) }
+        .Question { mission, question, .. } => s.asks(key, .Mission(.Answer { mission, question: question.id, answer: if picked.is_empty() { text ?? "" } else { picked[0].clone() } }), ask.id)
+        .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked, text }), ask.id, ask.kind == .Secret) }
         _ => {}
     }
-    // A secret is typed again when it couldn't be sent.
-    if ask.kind == .Secret { let _ = s.typed.try_remove(i) }
 }
 
 /// What a Continue lets go: "Wave 2 (S2, S3)", or the one stage that is left of it.
@@ -121,7 +90,7 @@ fn Bridge.submit(mut s: Bridge, mut cmds: ui.Cmds<In>) {
     let key = key_of(row)
     if row.what is .Continue { .. } { s.go_on(key) }
     else if s.asked(row) is .Some(ask) {
-        if s.typed_for(key, ask.id).is_some() && ask.kind is .Question | .Secret { s.heard(key, ask.id, .Send, mut cmds) } else { s.to_form(mut cmds) }
+        if s.sent.draft(key, ask.id).is_some() && ask.kind is .Question | .Secret { s.heard(key, ask.id, .Send, mut cmds) } else { s.to_form(mut cmds) }
     } else { s.outs.push(.Show(place_of(row))) }
 }
 
@@ -142,26 +111,26 @@ fn Bridge.form_id(s: Bridge, key: str, ask: str) -> ui.Id { s.whole_id(key).chil
 fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
     let (key, place, ask) = (key_of(row), place_of(row), s.asked(row))
     let (open, app) = match place { .Mission { .. } => ("Open Mission", ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => if is_rex { ("Open in Rex", "Rex") } else { ("Open in T3 Code", "T3 Code") }, _ => ("Open Card", "") }
-    let look = if ask is .Some(it) { s.look_of(key, it) } else { kit.FormLook { trouble: if s.trouble is .Some(it) && it.key == key { it.why.clone() } else { "" } } }
+    let look = if ask is .Some(it) { s.look_of(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
     draw_form(mut v, t) { mut v =>
         v.text("title", title_of(row), t.words(mut v, .Title, .Text))
         v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { .AmberText } else { .TextDim }))
         if row.what is .Question { question, .. } {
             if question.blocks is .Some(blocks) { v.text("blocks", "Blocks $blocks", t.words(mut v, .Meta, .TextDim)) }
-            if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.typed_for(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
+            if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
         }
         if row.what is .Continue { mission, stages, .. } { for words in s.stages_of(mission, stages) { v.text("stage-$words", words, t.words(mut v, .Body, .TextDim)) } }
         if ask is .Some(it) {
             if row.what is .Card { .. } { v.text("asks", it.text, t.words(mut v, .Body, .Text)) }
             if it.kind != .Link {
-                let words: ui.TextField = if s.typed_for(key, it.id) is .Some(typed) { typed.words } else { ui.TextField {} }
+                let words: ui.TextField = if s.sent.draft(key, it.id) is .Some(typed) { typed.words } else { ui.TextField {} }
                 kit.form(mut v, "ask-${it.id}", if it.kind == .Secret { "The secret" } else { "Your answer" }, words, look, t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })
             }
         }
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", "Answer it in $app", t.words(mut v, .Body, .Text)) }
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
         v.row("buttons", ui.Box { gap: SIDE }) { mut v =>
-            if row.what is .Continue { wave, stages, .. } { kit.button(mut v, "go", "Continue to ${wave_name(wave, stages)}", kit.ButtonLook { kind: .Primary, busy: s.is_sent(key) }, t, .Go { key: key.clone() }) }
+            if row.what is .Continue { wave, stages, .. } { kit.button(mut v, "go", "Continue to ${wave_name(wave, stages)}", kit.ButtonLook { kind: .Primary, busy: s.sent.is_busy(key) }, t, .Go { key: key.clone() }) }
             if ask is .Some(it) && it.url is .Some(url) { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: url.clone() }, t, .Show(.Page { url: url.clone() })) }
             kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && !(row.what is .Continue { .. }) { .Primary } else { .Plain } }, t, .Show(place))
         }
