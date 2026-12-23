@@ -2,13 +2,15 @@
 
 ```sh
 blood/scripts/measure/prepare-rust.sh OUT                      # the two Rust apps, in OUT
+blood/scripts/measure/prepare-blood.sh OUT                     # the Blood app of the two screens, in OUT
 blood/scripts/measure/measure.sh --app "OUT/Rust whole.app"    # every scene, five rounds, then the table; --help has the rest
 ```
 
 **A Blood app needs** an id that begins with `dev.clawban.blood`, and an ad hoc signature without the hardened runtime, because
 `probe.m` is loaded into it. An app of the two screens reads `$MEASURE_SCENE` (`board`, `chat` or `spinner`) and, from the folder
 `$MEASURE_DATA`, `board.json` and `chat.json`. Its columns, cards and chat stand where `rust-two-screens` has them, or the pointer's
-places in `measure.sh` miss them. Look at the pictures it leaves in `--out`.
+places in `measure.sh` miss them. One whose `MeasuredStandIns` names the board can't drag, so its `drag` runs
+fail. Look at the pictures it leaves in `--out`.
 
 ## When a run is disturbed
 The limits are the same for every run and app. Fixed on 2026-12-22, before the first figure of the baseline:
