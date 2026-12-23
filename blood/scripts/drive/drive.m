@@ -20,7 +20,7 @@
 //   drop N (the display takes none of the next N frames) · turns MS LEAST MOST (fails unless the app looks for events that many
 //   times meanwhile)
 //   pixel X Y RRGGBB (waits until the window's picture has about that colour there)
-//   trap (the box to write in says that its caret is past its text, "!" is typed and Mention pressed: that traps in Blood) ·
+//   trap (the box to write in says that its caret is past its text, and "!" is typed: that traps in Blood) ·
 //   guard kill|stop (the process that watches the app) · flood BYTES (to standard error, on the main thread) · procs N (fails
 //   unless that many processes of the app run, guards too) · lacks WORDS (not in the accessibility tree now) · quit (as from the
 //   Dock or an updater; the app has to end by itself)
@@ -413,7 +413,6 @@ static void run_line(NSString *line) {
     else if (is(@"size")) on_main(^{ [g_win setContentSize:NSMakeSize(a, b)]; });
     else if (is(@"trap")) {
         on_main(^{ plant_trap(), key(0, 0, @"!"); });
-        eyes(@"press", @"Mention");
         usleep(5000000), stop(1, "it didn't trap", "");
     }
     else if (is(@"flood")) on_main(^{ for (int i = 0; i < a; i += 1000) dprintf(2, "%999d\n", i); });
