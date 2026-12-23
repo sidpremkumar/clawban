@@ -91,7 +91,14 @@ test "labels, parent, assignee and address follow Linear, also for a card with e
     s.edit(0, { mut i => { i.assignee = .Some(who.clone()); i.labels = ["later"]; i.parent = .Some("ENG-9"); i.link.identifier = "OPS-1" } })
     assert s.pass() == [] && s.issues[0].title == "B"
     assert s.card(0).labels == ["later"] && s.card(0).parent_identifier == .Some("ENG-9") && s.card(0).parent_card_id.is_none()
-    assert s.card(0).linear is .Some(link) && link.value.assignee == .Some(json.keep(who)) && link.value.identifier == "OPS-1"
+    assert s.card(0).linear is .Some(link) && link.value.assignee == .Some(json.keep(who.clone())) && link.value.identifier == "OPS-1"
+    // A new card asks the issue too, whatever its link still says.
+    for now in [Option<data.Assignee>.None, .Some(data.Assignee { is_you: false, name: "Bo" })] {
+        let issue: data.Issue = an_issue(9, "New", "s-todo", START)
+        issue.link.assignee = .Some(json.keep(who.clone()))
+        issue.assignee = now.clone()
+        assert issue.to_link().value.assignee == (if now is .Some(bo) { .Some(json.keep(bo.clone())) } else { .None })
+    }
     s.edit(0, { mut i => i.assignee = .None })
     let _ = s.pass()
     assert s.card(0).linear is .Some(link) && link.value.assignee.is_none()

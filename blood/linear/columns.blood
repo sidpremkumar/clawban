@@ -3,24 +3,12 @@ namespace linear
 
 const GONE_STATE: str = "Linear sync (its Linear state was removed)"
 
-/// The kind of column a state is. In Progress and In Review are both "started" in Linear, and only the name tells them apart.
-priv fn role_of(state: data.Named) -> data.ColumnRole {
-    match state.more {
-        "triage" => .Triage
-        "backlog" => .Backlog
-        "started" => if std.text.lower(state.name).contains("review") { .Review } else { .InProgress }
-        "completed" => .Done
-        "canceled" => .Canceled
-        _ => .Todo
-    }
-}
-
 /// The state for an issue whose card on a board of the user's own went to a column: the one with the column's name, else the
 /// first for its role. `.None` leaves the issue where it is.
 pub fn state_for(states: Vec<data.Named>, role: data.ColumnRole, column: str) -> Option<data.Named> {
     let name: str = std.text.lower(column)
     for state in states { if std.text.lower(state.name) == name { return .Some(state.clone()) } }
-    for state in states { if role_of(state) == role { return .Some(state.clone()) } }
+    for state in states { if state.column_role() == role { return .Some(state.clone()) } }
     // A team without a review state has its reviews in progress, and the other way round.
     if role != .InProgress && role != .Review { return .None }
     for state in states { if state.more == "started" { return .Some(state.clone()) } }
@@ -45,7 +33,7 @@ priv fn match_columns(mut boards: data.Workspace, b: u64, states: Vec<data.Named
             if old.value.linear_state_id != state_id(state.id) || column_of(columns, state.id).is_some() { continue }
             let column: json.Kept<data.Column> = old.clone()
             column.value.name = state.name.clone()
-            column.value.role = role_of(state)
+            column.value.role = state.column_role()
             // The server behind the sign-in leaves colours out: the last one known stays.
             if state.color.is_some() { column.value.color_hex = state.color.clone() }
             columns.push(column)
@@ -55,7 +43,7 @@ priv fn match_columns(mut boards: data.Workspace, b: u64, states: Vec<data.Named
     for state in states {
         if column_of(columns, state.id) is .Some(at) { after = at + 1; continue }
         let .Some(id) = fresh<base.of.Column>(now, mut used) else { return }
-        let role: data.ColumnRole = role_of(state)
+        let role: data.ColumnRole = state.column_role()
         let new: json.Kept<data.Column> = json.keep(data.Column {
             color_hex: state.color.clone(), hidden: role == .Canceled, id, linear_state_id: state_id(state.id), name: state.name.clone(), role
         })

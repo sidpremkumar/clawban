@@ -423,7 +423,7 @@ priv fn adopt(mut card: data.Card, mut look: Look, remote: Remote, mut taken: st
                     continue
                 }
             }
-            card.linear = link_to(issue)
+            card.linear = .Some(issue.to_link())
             let _ = taken.insert(issue.link.issue_id.text.clone())
             let _ = look.agreed.shift_remove(key)
             look.agreed.insert(issue.link.issue_id.text.clone(), note)
@@ -600,16 +600,10 @@ priv fn new_card(issue: data.Issue, boards: data.Workspace, b: u64, id: base.Id<
     let column: base.Id<base.of.Column> = board.columns[column_of(board.columns, issue.state.text) ?? first_shown(board.columns)].value.id
     data.Card {
         board_id: board.id, column_id: column, created_at: look.seen.at, due_date: if issue.due is .Some(day) { noon(day, look.seen) } else { .None }, id
-        labels: issue.labels.clone(), linear: link_to(issue), mission_id: mission_of(issue.link.milestone_id, look), notes: issue.description.clone()
+        labels: issue.labels.clone(), linear: .Some(issue.to_link()), mission_id: mission_of(issue.link.milestone_id, look), notes: issue.description.clone()
         parent_identifier: issue.parent.clone(), priority: issue.priority, sort_order: issue.sort_order ?? top(boards, column), title: issue.title.clone()
         updated_at: issue.link.remote_updated_at ?? look.seen.at
     }
-}
-
-priv fn link_to(issue: data.Issue) -> Option<json.Kept<data.IssueLink>> {
-    let link: data.IssueLink = issue.link.clone()
-    if issue.assignee is .Some(who) { link.assignee = .Some(json.keep(who.clone())) }
-    .Some(json.keep(link))
 }
 
 /// Above all cards of the column.
