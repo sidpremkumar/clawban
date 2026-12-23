@@ -17,8 +17,10 @@ pub fn object_in(from: std.json.Value, key: str) -> Option<std.json.Value> {
 }
 
 /// The objects in the list `key`; anything else in it is left out. `.None` without a list.
-pub fn objects_in(from: std.json.Value, key: str) -> Option<Vec<std.json.Value>> {
-    let list = from.get_view(key)?
+pub fn objects_in(from: std.json.Value, key: str) -> Option<Vec<std.json.Value>> { objects_of(from.get_view(key)?) }
+
+/// The same for a list that is a whole answer.
+pub fn objects_of(list: std.json.Value) -> Option<Vec<std.json.Value>> {
     if !list.is_array() { return .None }
     let out: Vec<std.json.Value> = []
     for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.is_object() { out.push(item.to_owned()) } } }

@@ -64,16 +64,16 @@ test "a member goes on and off again whatever is in the texts beside it, by the 
     let layout = r#"{"create":"clove new \"$T3_WORKTREE_BRANCH\" --json"}"#
     for text in [T3_FILE.clone(), "{\n\t\"iconPath\": \"a.png\"\n}", r#"{"iconPath":"a.png","scripts":[{"name":"x,}]","command":"echo \"}\""}]}"#] {
         let with = add(text, located(text)?, .Some("worktreeLayout"), layout)
-        let (same, all) = members_of(with) ?? fail std.json.Bad { at: 0, expected: "an object", found: .Str }
-        let last = all.len() - 1
+        let (same, root) = root_of(with) ?? fail std.json.Bad { at: 0, expected: "an object", found: .Str }
+        let (all, last) = (root.members(), root.members().len() - 1)
         assert same == with && all[last].key == "worktreeLayout" && (all[last].value.get("create") ?? located("0")?).text().starts_with("clove new \"$$T3") && all[last].end == all[last].value.end
-        assert with[..all[last - 1].end] == text[..all[last - 1].end] && take_out(with, located(with)?, last) == text
+        assert with[..all[last - 1].end] == text[..all[last - 1].end] && take_out(with, root, last) == text
     }
     assert add(T3_FILE, located(T3_FILE)?, .Some("worktreeLayout"), layout).contains(",\n  \"worktreeLayout\": {\n    \"create\": \"clove new")
     let first = "{\n  \"worktreeLayout\": { \"create\": \"clove new x\" },\n  \"iconPath\": \"a.png\"\n}"
     assert take_out(first, located(first)?, 0) == "{\n  \"iconPath\": \"a.png\"\n}"
-    let (_, none) = members_of(b"{}") ?? fail std.json.Bad { at: 0, expected: "an object", found: .Str }
-    assert none.is_empty()
-    for bad in ["not json", "[1]", "{\"a\": 1, \"a\": 2}", "{\"a\": "] { std.test.assert_eq(bad, members_of(bad).is_none(), true) }
-    assert members_of([0x7B, 0xFF, 0xFE, 0x7D]).is_none()
+    let (_, none) = root_of(b"{}") ?? fail std.json.Bad { at: 0, expected: "an object", found: .Str }
+    assert none.members().is_empty()
+    for bad in ["not json", "[1]", "{\"a\": 1, \"a\": 2}", "{\"a\": "] { std.test.assert_eq(bad, root_of(bad).is_none(), true) }
+    assert root_of([0x7B, 0xFF, 0xFE, 0x7D]).is_none()
 }

@@ -36,11 +36,11 @@ pub fn located(text: str) -> Node fails { std.json.Bad } {
     root
 }
 
-/// The text of a file and its members, when it is an object with no key in it twice.
-pub fn members_of(file: [u8]) -> Option<(str, Vec<Member>)> {
+/// The text of a file and the object it holds, unless a key is in it twice.
+pub fn root_of(file: [u8]) -> Option<(str, Node)> {
     let text = std.text.from_utf8_slice(file) ?? return .None
     let root = located(text) ?? return .None
-    if root.kind is .Object(all) { .Some((text, all.clone())) } else { .None }
+    if root.kind is .Object(_) { .Some((text, root)) } else { .None }
 }
 
 priv fn node(mut pull: std.json.Pull, text: str) -> Node fails { std.json.Bad } {
