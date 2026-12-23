@@ -19,18 +19,6 @@ priv fn crew_told(w: data.Workspace, settings: data.Settings, board: u64) -> Vec
 
 priv fn in_rex() -> Option<json.Kept<data.RexWorkspace>> { .Some(json.keep(data.RexWorkspace { repo_path: "/demo/trailhead", repo_title: "trailhead" })) }
 
-/// The tools a text names, without `clawban_`.
-priv fn tools_in(text: str) -> Vec<str> {
-    let names: Vec<str> = []
-    let parts: Vec<str> = [p.clone() for p in text.split("clawban_")]
-    for part in parts[1..] {
-        let name: str = ""
-        for c in part.chars() { if c == '_' || is_word(c) { name.push_char(c) } else { break } }
-        if !name.is_empty() { names.push(name) }
-    }
-    names
-}
-
 test "each seat is told its own part" {
     // Who is told it: the captain alone, the captain beside a minion, the minion.
     let cases: Vec<(str, Vec<bool>)> = [
@@ -113,7 +101,7 @@ test "every tool the prompts name is on the list" {
     w.boards[1].value.rex = in_rex()
     let known: Vec<str> = prompts.tools()
     let named: Vec<str> = []
-    for board in [GARDEN, HOUSE] { for text in crew_told(w, data.Settings {}, board) { for name in tools_in(text) { named.push(name.clone()) } } }
+    for board in [GARDEN, HOUSE] { for text in crew_told(w, data.Settings {}, board) { for name in prompts.tools_in(text) { named.push(name.clone()) } } }
     assert [name.clone() for name in named if !known.contains(name)] == []
     assert named.len() > 30
 }

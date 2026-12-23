@@ -128,8 +128,7 @@ priv fn try_out(boards: data.Workspace, command: data.BoardCommand, by: data.Cal
 
 /// The picture for the board's icon. No agent of a board may have Clawban read a file on this Mac, but one from the web is fine.
 priv fn picture_in(edits: Vec<data.BoardEdit>, by: data.Caller) -> Option<str> fails { data.Refused } {
-    let last: Option<str> = .None
-    for edit in edits { if edit is .IconFrom { path } { last = .Some(path.clone()) } }
+    let last: Option<str> = data.icon_from(edits)
     if last is .Some(path) && !(by is .User | .Agent | .Clawban) && !data.is_web(path) { fail no("Only the user can have a file on this Mac read as an icon.") }
     last
 }

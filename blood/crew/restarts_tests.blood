@@ -1,0 +1,53 @@
+/// When a session is restarted for lost tools.
+namespace crew
+
+const FAILURE: str = "MCP server \"clawban\" connection timed out after 30000ms"
+
+test "lost tools are told by the words of the real errors, and not by other servers' or by talk" {
+    let far: str = "MCP server \"clawban\" ${"é ".repeat(100)} failed"
+    let cases: Vec<(str, bool)> = [
+        (FAILURE, true), (r#"{"failed_mcp_servers":[{"error":"MCP server \"clawban\" connection timed out after 30000ms","errorCode":"x"}]}"#, true)
+        (r#"{"failed_mcp_servers":[{"name":"clawban","error":"boom"}]}"#, true), (r#"{"failed_mcp_servers":[{"name":\"clawban\","error":"boom"}]}"#, true)
+        ("MCP server \"clawban\" failed to start", true), ("MCP server \"clawban\" connected. MCP server \"clawban\" failed", true)
+        ("MCP server \"garden\" connection timed out after 30000ms", false), (r#"{"failed_mcp_servers":[{"name":"garden"}],"other":"clawban"}"#, false)
+        ("The clawban board timed out waiting for CI, which failed.", false), ("MCP server \"clawban\" connected", false), (far, false), ("", false)
+    ]
+    for (text, is_lost) in cases { assert says_lost(text) == is_lost }
+}
+
+priv fn line(by: data.Speaker, body: data.ChatBody, text: str, at: Option<i64>) -> data.ChatItem {
+    data.ChatItem { at: if at is .Some(s) { .Some(NOW.plus(base.Span.seconds(s))) } else { .None }, body: body.clone(), by, id: "i", text: text.clone() }
+}
+priv fn call(input: str, output: str) -> data.ChatBody { .Call { tool: .Mcp, input: input.clone(), output: output.clone(), drawn: .None } }
+
+test "only what a tool, a notice or the agent said after the last restart counts" {
+    // What is in the chat, when the session was last restarted, in seconds from now, and whether its tools are lost.
+    let cases: Vec<(data.ChatItem, Option<i64>, bool)> = [
+        (line(.Agent, call("", FAILURE), "Searched", .Some(0)), .None, true), (line(.Agent, call(FAILURE, ""), "Searched", .Some(0)), .Some(-10), true)
+        (line(.Agent, call("", ""), FAILURE, .Some(0)), .Some(0), false), (line(.Agent, .Words, FAILURE, .Some(0)), .None, true)
+        (line(.User, .Words, FAILURE, .Some(0)), .None, false), (line(.Captain, .Words, FAILURE, .Some(0)), .None, false)
+        (line(.Agent, .Notice { error: true }, FAILURE, .Some(0)), .None, true), (line(.Agent, .Thought, FAILURE, .Some(0)), .None, false)
+        // Nobody knows when.
+        (line(.Agent, .Words, FAILURE, .None), .None, true), (line(.Agent, .Words, FAILURE, .None), .Some(-10), false)
+    ]
+    for (item, restarted, is_lost) in cases {
+        let since: Option<base.Moment> = if restarted is .Some(s) { .Some(NOW.plus(base.Span.seconds(s))) } else { .None }
+        assert lost_tools([line(.Agent, .Words, "Fine", .Some(5)), item.clone()], since) == is_lost
+    }
+}
+
+test "a session is restarted for lost tools once in ten minutes and three times a day" {
+    let known: data.Restarted = renewed(data.Restarted {}, "100", NOW)
+    assert known == data.Restarted { build: .Some("100"), last: .Some(NOW) } && may_recover(known, NOW)
+    for i in 0..3i64 {
+        let at: base.Moment = NOW.plus(base.Span.minutes(10 * i))
+        assert may_recover(known, at)
+        known = recovered(known, at)
+        assert !may_recover(known, at.plus(base.Span.seconds(599)))
+    }
+    assert known.recovered.len() == 3 && known.last == .Some(NOW.plus(base.Span.minutes(20))) && known.build == .Some("100")
+    assert !may_recover(known, NOW.plus(base.Span.minutes(1439))) && may_recover(known, NOW.plus(base.Span.minutes(1440)))
+    // What is older than a day is let go of. Another build changes nothing about that.
+    let next: data.Restarted = recovered(renewed(known, "101", NOW), NOW.plus(base.Span.minutes(1450)))
+    assert next.build == .Some("101") && next.recovered.len() == 2
+}

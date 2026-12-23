@@ -72,6 +72,11 @@ namespace data
 /// A card as boards, the Bridge and search show it.
 @derive(std.Json, Eq) pub struct CardRow {
     pub agent: Option<AgentStatus> = .None
+    /// When its agent was started, and the thread to open its chat. A hands-off card has them too, as the window is the user's own:
+    /// whoever shows a row to an agent leaves out what `hands_off` keeps from it.
+    pub agent_since: Option<base.Moment> = .None, pub thread: Option<base.TextId<base.of.Thread>> = .None
+    /// Whose its issue is in Linear.
+    pub assignee: Option<Assignee> = .None
     /// Its agent's run is over, but work it started goes on.
     pub background: bool = false, pub board: base.Id<base.of.Board>
     pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None
@@ -144,9 +149,21 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
 }
 
 @derive(std.Json, Eq) pub struct BoardsPage {
+    /// The cards of all boards that have a group in `CardRow.group` at some moment, by board as in `boards`, then by column and
+    /// card. Which one, and whether still, the screen asks for its own moment.
+    pub agents: Vec<CardRow> = []
     pub boards: Vec<BoardRow> = [], pub sections: Vec<Section> = []
     /// Linear projects the user might want a captain for.
     pub suggested: Vec<Named> = []
+}
+
+/// The seat of a captain, a minion or a mission's mate that somebody has or is being started for.
+@derive(std.Json, Copy, Eq) pub struct SeatRow {
+    pub needs_user: bool = false, pub seat: Seat
+    /// Somebody new is on the way, in an empty seat or in the place of who is there.
+    pub starting: bool = false
+    /// `.None` as long as the engine hasn't seen the thread, and `.Missing` once it is gone: only the user puts somebody new there.
+    pub status: Option<AgentStatus> = .None
 }
 
 /// The board without what other pages have: inbox, canvases' pages, crew messages.
@@ -154,6 +171,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub board: Board, pub cards: Vec<CardRow> = []
     /// The board's own canvas: the first as they are listed that is no mission's plan.
     pub main_canvas: Option<base.TextId<base.of.Canvas>> = .None
+    /// The captain first, then the minion, then the mates in the order of their missions.
+    pub seats: Vec<SeatRow> = []
     /// Cards whose agent is being started.
     pub starting: Vec<base.Id<base.of.Card>> = []
 }
@@ -178,7 +197,7 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 
 @derive(std.Json, Eq) pub enum Waits {
     /// `requests` are those of its agent that can be answered in place.
-    Card { row: CardRow, thread: Option<base.TextId<base.of.Thread>>, requests: Vec<Request> }
+    Card { row: CardRow, requests: Vec<Request> }
     Inbox(InboxItem)
     /// The mission's next question. `waiting` counts all its open ones.
     Question { mission: base.Id<base.of.Mission>, title: str, question: Question, waiting: u32 }
@@ -273,6 +292,8 @@ pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
     pub items: Vec<ChatItem> = []
     /// What the agent has now, as far as its app says so.
     pub model: Option<T3Model> = .None, pub options: Vec<ModelOption> = []
+    /// How full the session of a coordinator is, once that was measured.
+    pub filled: Option<Filled> = .None
     /// Whether there are older ones.
     pub more: bool = false, pub requests: Vec<Request> = [], pub thread: Thread
     /// Messages that wait for the agent's turn to end.
