@@ -176,6 +176,7 @@ fn sent_to(m: Message) -> Sent needs { outside.Agents, Passes } {
         .Ok(_) => .Arrived
         .Err(why) => match why.fault {
             .DryRun => .DryRun
+            .TurnGoesOn => .Arrived
             .Busy { .. } | .NotReady | .Unreachable => .NotNow
             .Refused | .NotFound | .TimedOut | .Unreadable => .Failed { why: Passes.clean(why.why) }
         }

@@ -382,6 +382,8 @@ test "whoever waits for a message hears what became of the turn that ran, and no
     let cases: Vec<(data.AgentStatus, bool, bool, data.Deliver, Option<outside.Fault>, str, u64)> = [
         (.Running, false, false, .Steer, .None, steers.clone(), 1), (.Completed, false, false, .Steer, .None, "", 1), (.Running, false, false, .AfterTurn, .None, "", 1), (.Running, false, true, .Interrupt, .None, stops, 1)
         (.Running, false, false, .Steer, .Some(.NotReady), queued, 2), (.Running, false, false, .Steer, .Some(.TimedOut), "It didn't work.", 1), (.Running, false, false, .Interrupt, .Some(.Refused), "It didn't work.", 1), (.Running, false, false, .Steer, .Some(.DryRun), "", 1)
+        // The message is there and the old turn goes on: that counts as sent.
+        (.Running, false, false, .Interrupt, .Some(.TurnGoesOn), "It didn't work. It counts as sent, so don't send it again.", 1), (.Running, false, true, .Interrupt, .Some(.TurnGoesOn), "It didn't work. It counts as sent. To try again, press Send now on it.", 1)
         // What T3 says now counts. One that only watches something takes messages, and the user may always write.
         (.Waiting, true, false, .Steer, .None, asks.clone(), 0), (.Waiting, true, false, .AfterTurn, .None, asks.clone(), 0), (.Waiting, true, false, .Interrupt, .None, asks, 0), (.Waiting, false, false, .Steer, .None, "", 1), (.Waiting, true, true, .Steer, .None, "", 1)
     ]
@@ -400,6 +402,8 @@ test "whoever waits for a message hears what became of the turn that ran, and no
         let came: Seen = does([Errand { command: .Agent(.Push { thread: text_id("t"), message: "m", deliver: .Steer }), by_user }], false, known)?
         assert came.asked.any({ a => a.starts_with("agents.act t {\"Push\"") }) == (by_user || !is_asking) && came.failed.is_empty() == (by_user || !is_asking)
     }
+    let again: Seen = does([Errand { command: .Agent(.Push { thread: text_id("t"), message: "m", deliver: .Interrupt }), by_user: true, change: "c" }], false, failing("agents.act", .TurnGoesOn))?
+    assert again.failed.is_empty() && again.asked[again.asked.len() - 1].starts_with("lates.over c {\"Did\"") && again.asked[again.asked.len() - 1].contains("press Send now")
     // Nobody can say how it is, so T3 decides. A pane of Rex isn't looked at from here.
     let unknown: Seen = does([Errand { command: .Agent(.Send { thread: text_id("t"), text: "Go.", deliver: .Steer }), by_user: false, change: "c" }], false, failing("agents.look", .Unreachable))?
     // T3 takes no steering while the agent waits for the user, so it goes behind the turn, or nowhere.
