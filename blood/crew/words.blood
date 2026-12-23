@@ -1,18 +1,25 @@
 /// What a new agent on a card is told.
 namespace crew
 
-/// The card's own words, then `extra`, then what every agent hears. A quick task that is a slash command goes as the user typed
+/// How many of an issue's comments an agent hears.
+const COMMENTS: u64 = 8
+
+/// The card's own words or, of a `ticket`, the issue's, then `extra`, then what every agent hears. A quick task that is a slash command goes as the user typed
 /// it. For one that starts in Rex, or on a board that is there, what others may have written is marked as such.
-fn card_prompt(card: data.Card, board: data.Board, extra: str, works_in: outside.Works, in_worktree: bool, fence: base.Fence) -> str {
+fn card_prompt(card: data.Card, board: data.Board, extra: str, ticket: Option<data.Issue>, works_in: outside.Works, in_worktree: bool, fence: base.Fence) -> str {
     let notes: str = card.notes.trim()
-    if (card.allow_slash_passthrough ?? false) && notes.starts_with("/") { return if extra.trim().is_empty() { notes } else { "$notes\n\n${extra.trim()}" } }
-    let is_marked: bool = works_in is .Rex { .. } || board.rex.is_some()
+    if ticket.is_none() && (card.allow_slash_passthrough ?? false) && notes.starts_with("/") { return if extra.trim().is_empty() { notes } else { "$notes\n\n${extra.trim()}" } }
+    let mark: Option<base.Fence> = if works_in is .Rex { .. } || board.rex.is_some() { .Some(fence.clone()) } else { .None }
     let parts: Vec<str> = []
-    if is_marked { parts.push(fence.instruction()) }
-    parts.push("# ${if is_marked { fence.block(card.title) } else { card.title.clone() }}")
-    let issue: Option<data.IssueLink> = issue_of(card)
-    if issue is .Some(link) { parts.push("Linear issue: ${link.identifier} (${link.url})") }
-    if !card.notes.is_empty() { parts.push(if is_marked { fence.block(card.notes) } else { card.notes.clone() }) }
+    if mark.is_some() { parts.push(fence.instruction()) }
+    let issue: Option<data.IssueLink> = if ticket is .Some(read) { .Some(read.link.clone()) } else { issue_of(card) }
+    if ticket is .Some(read) {
+        parts.append_move(ticket_parts(read, mark))
+    } else {
+        parts.push("# ${marked_by(mark, card.title)}")
+        if issue is .Some(link) { parts.push("Linear issue: ${link.identifier} (${link.url})") }
+        if !card.notes.is_empty() { parts.push(marked_by(mark, card.notes)) }
+    }
     if !extra.trim().is_empty() { parts.push(extra.clone()) }
     // A stage's proof is read from its pull request, so its agent has to put it there.
     if card.mission_id.is_some() { parts.push(prompts.PROOF_IN_PR.clone()) }
@@ -21,6 +28,26 @@ fn card_prompt(card: data.Card, board: data.Board, extra: str, works_in: outside
     let (place, push): (str, str) = if in_worktree { ("your own git worktree on a fresh branch", "push the branch") } else { ("the project's own folder", "push") }
     parts.push("---\nYou are working in $place. Make the change, run the relevant checks, commit, $push and open a pull request$mentions. If something is ambiguous, ask before guessing.")
     std.text.join(parts, "\n\n")
+}
+
+priv fn marked_by(mark: Option<base.Fence>, text: str) -> str { if mark is .Some(fence) { fence.block(text) } else { text.clone() } }
+
+/// An issue with its latest comments. Whoever wrote one is in the mark too: their name is their own words.
+priv fn ticket_parts(ticket: data.Issue, mark: Option<base.Fence>) -> Vec<str> {
+    let parts: Vec<str> = ["# ${ticket.link.identifier} ${marked_by(mark, ticket.title)}", ticket.link.url.clone()]
+    if !ticket.description.trim().is_empty() { parts.push(marked_by(mark, ticket.description.trim())) }
+    let said: Vec<data.IssueComment> = ticket.comments.filter { c => !c.text.trim().is_empty() }
+    said.sort_by_key { c => if c.at is .Some(at) { at.ms } else { 0 } }
+    if said.is_empty() { return parts }
+    let first: u64 = if said.len() > COMMENTS { said.len() - COMMENTS } else { 0 }
+    parts.push(if first > 0 { "## Comments\n\nOnly the latest $COMMENTS. The issue has more in Linear." } else { "## Comments" })
+    for i in first..said.len() {
+        let by: Vec<str> = []
+        if said[i].by is .Some(name) { by.push(name.clone()) }
+        if said[i].at is .Some(at) { by.push(at.day()) }
+        parts.push(marked_by(mark, "${if by.is_empty() { "" } else { "**${std.text.join(by, ", ")}**:\n" }}${said[i].text.trim()}"))
+    }
+    parts
 }
 
 priv fn canvases(board: data.Board) -> str {

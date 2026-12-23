@@ -29,7 +29,8 @@ test "a coordinator starts in the project's folder, under its mark and with the 
     assert seat_of(w, settings, .Captain, usual())?.model == .Some("s-captain") && seat_of(w, settings, .Minion, usual())?.model == .Some("s-minion")
     w.boards[0].value.models = .Some(json.keep(data.ByRole<data.T3Model> { captain: .Some(json.keep(model("b-captain"))) }))
     assert seat_of(w, settings, mate_of(7), usual())?.model == .Some("b-captain") && seat_of(w, settings, .Minion, usual())?.model == .Some("s-minion")
-    assert seat_of(w, settings, .Captain, data.Start { model: .Some(model("now")), ..usual() })?.model == .Some("now")
+    let picked: outside.Launch = seat_of(w, settings, .Captain, data.Start { model: .Some(model("now")), options: [data.ModelOption { id: "effort", value: "high" }], ..usual() })?
+    assert picked.model == .Some("now") && picked.options == [data.ModelOption { id: "effort", value: "high" }]
 }
 
 test "in Rex a coordinator gets a pane for its seat, in the command line for it" {

@@ -17,9 +17,11 @@ struct Place { of_card: bool, works_in: outside.Works, model: Option<str>, base_
 /// In Rex the owner's id and token file are left empty too.
 ///
 /// It works in the project's own folder only when the card or its board says so, or `how`, which the rules let only the user say.
+/// `ticket` is the card's issue as Linear has it now. It is read before, and only when `how.from_ticket` asks for it.
+///
 /// Without a branch to start a worktree from it doesn't start: the Rust app then took the project's folder without a word.
 pub fn card_launch(
-    boards: data.Workspace, settings: data.Settings, seen: data.Seen, id: base.Id<base.of.Card>, how: data.Start, fence: base.Fence, can_ask: bool
+    boards: data.Workspace, settings: data.Settings, seen: data.Seen, id: base.Id<base.of.Card>, how: data.Start, ticket: Option<data.Issue>, fence: base.Fence, can_ask: bool
 ) -> outside.Launch fails { data.Refused } {
     let .Some(c) = boards.cards.find_index { one => one.value.id == id } else { fail no("That card no longer exists.") }
     let card: data.Card = boards.cards[c].value.clone()
@@ -30,6 +32,11 @@ pub fn card_launch(
     if seen.starting.contains(id) { fail no("This card's agent is already starting; open it once it's up.") }
     if card.agent is .Some(agent) {
         if !how.replace && is_live(agent.value) { fail no("This card's agent is already running; open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.") }
+    }
+
+    if how.from_ticket && ticket.is_none() {
+        let .Some(issue) = issue_of(card) else { fail no("This card has no Linear issue to start from.") }
+        fail no("Couldn't fetch ${issue.identifier}: it hasn't been read from Linear. Nothing was started.")
     }
 
     let place: Place = place_of(card, board, settings, how, runtime)?
@@ -44,8 +51,9 @@ pub fn card_launch(
         fail no("This $whose$what has no base branch, so the agent can't get its own worktree. $choose Nothing was started.")
     }
     outside.Launch {
-        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", place.works_in, in_worktree, fence)
+        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", if how.from_ticket { ticket.clone() } else { .None }, place.works_in, in_worktree, fence)
         works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
+        options: if place.works_in is .T3 { .. } { how.options.clone() } else { [] }
         branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
     }
 }

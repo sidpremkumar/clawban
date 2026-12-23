@@ -17,10 +17,10 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/monitor/real_eyes.rs` `a_folders_repo_is_known_for_a_while_and_then_goes` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_branch_is_named_after_the_issue_and_the_title` | `crew/launch_tests.blood` "a branch is named after the issue and the title" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_title_without_a_letter_still_names_a_branch` | `crew/launch_tests.blood` "a branch is named after the issue and the title" |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_has_its_latest_comments` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `a_comment_by_nobody_known_has_no_line_above_it` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issue_for_rex_has_what_others_wrote_marked` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_is_marked_as_the_cards_is` | later: step 6: starting an agent |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_has_its_latest_comments` | `crew/words_tests.blood` "from its ticket an agent hears the issue as it is in Linear, with the latest comments" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `a_comment_by_nobody_known_has_no_line_above_it` | `crew/words_tests.blood` "from its ticket an agent hears the issue as it is in Linear, with the latest comments" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issue_for_rex_has_what_others_wrote_marked` | `crew/words_tests.blood` "a start from the ticket marks what others wrote, and without the ticket nothing starts" |
+| `clawban-engine/src/monitor/start/tests/prompts.rs` `an_issues_prompt_is_marked_as_the_cards_is` | `crew/words_tests.blood` "a start from the ticket marks what others wrote, and without the ticket nothing starts" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `an_imported_issues_id_is_in_the_prompt_and_the_branch` | `crew/words_tests.blood` "an agent hears its card, what was added, its stage's proof, the board's canvases, and how to hand over", `crew/launch_tests.blood` "a branch is named after the issue and the title" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_slash_command_goes_as_typed_until_somebody_else_edits_it` | `crew/words_tests.blood` "a slash command goes as typed, as long as it is the user's" |
 | `clawban-engine/src/monitor/start/tests/prompts.rs` `a_card_that_begins_with_a_slash_still_gets_its_heading` | `crew/words_tests.blood` "an agent hears its card, what was added, its stage's proof, the board's canvases, and how to hand over" |
@@ -33,7 +33,7 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_dry_run_starts_nothing` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_board_without_a_project_starts_nothing` | `crew/launch_tests.blood` "a start is refused while the agent works or is starting, and where there is nowhere to work" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_thread_is_titled_after_its_board_and_card` | `crew/launch_tests.blood` "a thread is titled after its board and its card, or waits for the title T3 makes up" |
-| `clawban-engine/src/monitor/start/tests/starting.rs` `an_agent_gets_the_given_model_or_the_boards` | later: step 6: starting an agent |
+| `clawban-engine/src/monitor/start/tests/starting.rs` `an_agent_gets_the_given_model_or_the_boards` | `crew/launch_tests.blood` "the model is the one asked for, else the board's, else the settings', else the project's" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_worktree_starts_from_the_missions_branch_or_the_boards` | `crew/launch_tests.blood` "a worktree starts from the branch asked for, else the mission's, else the board's", `crew/launch_tests.blood` "an agent works in the project's own folder only where that was chosen" |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_folder_without_git_gets_no_worktree` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_taken_branch_is_left_alone_and_the_next_name_is_used` | later: step 6: starting an agent |
