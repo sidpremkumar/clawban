@@ -36,7 +36,7 @@ pub struct FormLook {
     pub own: bool = true
     /// Several options may be `picked`, and only Send sends. The screen marks one at each `Pick`, and puts them and the words together.
     pub many: bool = false, pub picked: Vec<u64> = []
-    /// What is typed shows as stars.
+    /// What is typed shows as stars, and goes out with its spaces.
     pub secret: bool = false
 }
 
@@ -58,7 +58,7 @@ pub fn FormLook.answer(f: FormLook, what: FormIn, words: str) -> Option<str> {
     if f.disabled || f.busy || f.many { return .None }
     match what {
         .Pick { ix } => if ix < f.choices.len() { .Some(f.choices[ix].text.clone()) } else { .None }
-        .Send => if !f.own || words.trim() == "" { .None } else { .Some(words.trim().clone()) }
+        .Send => if !f.own || words.trim() == "" { .None } else { .Some(if f.secret { words.clone() } else { words.trim().clone() }) }
         .Words { .. } => .None
     }
 }
