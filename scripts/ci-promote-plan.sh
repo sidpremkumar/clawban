@@ -12,8 +12,7 @@
 #
 # Usage: scripts/ci-promote-plan.sh [-v]   (-v explains the decision on stderr)
 #   CLAWBAN_RELEASES_REPO  where releases live (default sidpremkumar/clawban). Needs gh (GH_TOKEN works).
-#   CLAWBAN_RUNE_RELEASE=1 scripts/rune/promote-release.sh does the promoting. What asks for it is the same: a label or a
-#                          commit line, whatever paths the PR changed
+# scripts/rune/promote-release.sh does the promoting. Whatever paths the PR changed, a label or a commit line asks for it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
@@ -22,7 +21,6 @@ LABEL=release
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 
-if [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ]; then say "CLAWBAN_RUNE_RELEASE is 1: promoting builds of the Rune app (rust/)"; fi
 # Asked for by name: with a beta per merge, a list of the newest builds soon doesn't reach back to it.
 body=$(gh api "repos/$REPO/releases/latest" --jq '.body // ""')
 mark=$(sed -n 's/.*Promoted at `\([0-9a-f]*\)`.*/\1/p' <<< "$body" | head -1)

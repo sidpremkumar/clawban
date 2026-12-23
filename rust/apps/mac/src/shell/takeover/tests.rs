@@ -5,14 +5,12 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use clawban_engine::ports::Openable;
 use clawban_store::lock::LockedRoot;
 use clawban_store::settings::prefs::ExportedFile;
 use tempfile::TempDir;
 
 use super::*;
 use crate::platform::menu;
-use crate::shell::command::Command;
 use crate::shell::dialogs::Dialog;
 use crate::startup::{Found, Place, StartupError};
 use crate::testing::{Rig, app_at};
@@ -72,11 +70,12 @@ fn rig(place: Place, home: TempDir) -> Rig {
     Rig::with(app_at(place, phase), home)
 }
 
-fn show_backup(rig: &Rig) -> bool {
-    let entries = menu::entries(rig.app());
-    entries
-        .iter()
-        .any(|entry| entry.does == menu::Does::Run(Command::ShowBackup))
+/// The folders the backups are in.
+fn backups(data: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(data).unwrap();
+    let paths = entries.map(|entry| entry.unwrap().path());
+    let is_one = |path: &PathBuf| path.to_string_lossy().contains("swift-backup-");
+    paths.filter(is_one).collect()
 }
 
 #[test]
@@ -85,7 +84,6 @@ fn the_first_start_takes_the_boards_over_and_says_so() {
     let data = folder(&home);
     let mut rig = rig(place_with_fakes(&home), home);
     assert!(matches!(rig.app().phase, Phase::TakingOver(Some(_))));
-    assert!(!show_backup(&rig));
     rig.update(AppState::take_over);
 
     let Some(Dialog::TookOver(words)) = &rig.app().dialog else {
@@ -93,14 +91,18 @@ fn the_first_start_takes_the_boards_over_and_says_so() {
     };
     assert!(words.starts_with("2 boards, "), "{words}");
     assert!(words.contains("settings you had changed"), "{words}");
-    assert!(show_backup(&rig));
-    rig.click("dialog-backup");
-    let opened = rig.fakes().opener.opened();
-    let [Openable::Reveal(backup)] = &opened[..] else {
-        panic!("Finder shows the backup: {opened:?}");
+    // There is a backup, which nothing in the app speaks of.
+    let [backup] = &backups(&data)[..] else {
+        panic!("one backup");
     };
     assert_eq!(std::fs::read(backup.join("store.json")).unwrap(), STORE);
-    assert!(backup.join("How to go back.txt").is_file());
+    assert!(!words.to_lowercase().contains("backup"), "{words}");
+    let entries = menu::entries(rig.app());
+    assert!(
+        entries
+            .iter()
+            .all(|entry| !entry.title.to_lowercase().contains("backup"))
+    );
     rig.click("dialog-confirm");
     assert!(rig.app().dialog.is_none());
 
@@ -110,6 +112,45 @@ fn the_first_start_takes_the_boards_over_and_says_so() {
         }
     });
     assert_eq!(std::fs::read(data.join("store.json")).unwrap(), STORE);
+}
+
+#[test]
+fn a_first_start_cut_short_starts_over() {
+    let home = home();
+    let data = folder(&home);
+    let place = place_with_fakes(&home);
+    let Ok(Found::Swift(locked)) = place.open() else {
+        panic!("the Swift app's boards are there");
+    };
+    let mut session = place.take_over(locked).unwrap();
+    session.stop();
+    drop(session);
+    // The boards are written last: without them it is as if the app had been killed just before.
+    std::fs::remove_file(place.root.workspace()).unwrap();
+
+    let mut rig = rig(place, home);
+    assert!(matches!(rig.app().phase, Phase::TakingOver(Some(_))));
+    rig.update(AppState::take_over);
+    let Some(Dialog::TookOver(words)) = &rig.app().dialog else {
+        panic!("it says what it did");
+    };
+    assert!(words.starts_with("2 boards, "), "{words}");
+    assert_eq!(backups(&data).len(), 2);
+    assert_eq!(std::fs::read(data.join("store.json")).unwrap(), STORE);
+}
+
+#[test]
+fn values_that_couldnt_be_read_are_counted() {
+    let home = home();
+    let mut store: serde_json::Value = serde_json::from_slice(STORE).unwrap();
+    store["cards"][0]["agent"] = serde_json::json!("not an agent");
+    std::fs::write(folder(&home).join("store.json"), store.to_string()).unwrap();
+    let mut rig = rig(place_with_fakes(&home), home);
+    rig.update(AppState::take_over);
+    let Some(Dialog::TookOver(words)) = &rig.app().dialog else {
+        panic!("it says what it did");
+    };
+    assert!(words.ends_with(". 1 value couldn't be read."), "{words}");
 }
 
 #[test]
@@ -207,7 +248,7 @@ fn the_next_start_opens_what_is_there_now() {
     let Ok(Found::Boards(session)) = place.open() else {
         panic!("they are this app's boards now");
     };
-    assert!(session.took_over.is_none() && session.backup.is_some());
+    assert!(session.took_over.is_none());
 }
 
 #[test]

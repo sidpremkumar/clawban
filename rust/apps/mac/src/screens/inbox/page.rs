@@ -24,7 +24,7 @@ const PADDING: f32 = 14.0;
 /// What a board's inbox shows.
 pub struct Shown<'a> {
     pub board: &'a Board,
-    pub waiting: Vec<WaitingAgent>,
+    pub waiting: &'a [WaitingAgent],
     pub items: Items<'a>,
 }
 

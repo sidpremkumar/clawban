@@ -9,6 +9,9 @@ mod chat;
 #[cfg(test)]
 mod goldens;
 mod list;
+mod listing;
+#[cfg(test)]
+mod listing_tests;
 mod scenes;
 #[cfg(test)]
 mod tests;
@@ -33,6 +36,7 @@ const LIST_WIDTH: f32 = 240.0;
 #[derive(Default)]
 pub struct Yard {
     toggled: HashSet<Section>,
+    lists: listing::Lists,
 }
 
 pub const SCREEN: Screen = Screen {

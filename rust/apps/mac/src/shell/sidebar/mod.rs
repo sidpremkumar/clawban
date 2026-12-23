@@ -3,6 +3,9 @@
 
 mod agents;
 mod boards;
+#[cfg(test)]
+mod list_tests;
+mod listing;
 mod menus;
 mod suggested;
 #[cfg(test)]
@@ -23,7 +26,9 @@ use clawban_store::settings::panel_width::Panel;
 use clawban_store::settings::ui_state::Collapsed;
 use rune::{Current, Cursor, Drag, El, ScrollSpec, Tx, col, el, icon, row};
 
+use self::listing::{Listing, Lists};
 use super::command::Command;
+use super::kept::Made;
 use super::route::Over;
 use super::state::AppState;
 use super::views::{points, ring};
@@ -45,6 +50,7 @@ pub struct SidebarState {
     width: Option<f64>,
     /// Projects to suggest in a demo, which has no services to look for any.
     pub sample_projects: Vec<MyProject>,
+    lists: Lists,
 }
 
 /// A row that is dragged.
@@ -98,11 +104,13 @@ pub fn view(app: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
         .width
         .unwrap_or_else(|| app.ui().panels.width(Panel::Sidebar));
     let boards = app.view();
-    let rows = boards.as_ref().map_or_else(
+    let listing = boards.as_ref().map(|view| app.sidebar_listing(view));
+    let boards = boards.as_deref().zip(listing.as_ref());
+    let rows = boards.map_or_else(
         || vec![title(theme, "Boards")],
-        |view| rows(app, view, theme),
+        |boards| rows(app, boards, theme),
     );
-    let pinned = boards.as_ref().and_then(|view| pinned(app, view, theme));
+    let pinned = boards.and_then(|boards| pinned(app, boards, theme));
     let list = col()
         .key("sidebar-list")
         .w_full()
@@ -198,13 +206,16 @@ impl AppState {
     }
 }
 
-fn rows(app: &AppState, view: &View, theme: &Theme) -> Vec<El> {
-    let list = view.board_list();
+/// The boards, and what the sidebar lists of them.
+type Boards<'a> = (&'a View, &'a Made<Listing>);
+
+fn rows(app: &AppState, (view, listing): Boards<'_>, theme: &Theme) -> Vec<El> {
+    let list = &listing.boards;
     let preset = |id: &BoardId| view.board(*id)?.review.as_ref()?.preset;
-    let board = |id: &BoardId, section| boards::row_of(app, view, theme, *id, section);
+    let board = |id: &BoardId, section| boards::row_of(app, (view, listing), theme, *id, section);
     let spaced = |el: El| el.mt(8.0);
 
-    let mut rows = vec![bridge(app, view, theme)];
+    let mut rows = vec![bridge(app, theme)];
     rows.push(header(app, theme, "Boards", None).mt(4.0));
     let (personal, linked) = (list.personal.iter(), list.linked.iter());
     rows.extend(
@@ -245,7 +256,7 @@ fn rows(app: &AppState, view: &View, theme: &Theme) -> Vec<El> {
         )));
         rows.extend(ids.iter().map(|board_id| board(board_id, Some(*id))));
     }
-    rows.extend(agents::rows(app, view, theme));
+    rows.extend(agents::rows(app, (view, listing), theme));
     rows
 }
 
@@ -334,9 +345,9 @@ fn pressable(theme: &Theme, is_selected: bool) -> El {
     }
 }
 
-fn bridge(app: &AppState, view: &View, theme: &Theme) -> El {
+fn bridge(app: &AppState, theme: &Theme) -> El {
     let p = &theme.p;
-    let count = view.bridge(app.seen()).len();
+    let count = app.on_the_bridge().map_or(0, |items| items.len());
     let is_selected = app.over == Over::Bridge;
     let (label, help) = if count > 0 {
         (
@@ -439,8 +450,8 @@ fn fold(theme: &Theme, name: &str, count: usize, is_folded: bool, help: &str) ->
         .child(theme.text(count.to_string(), TypeRole::Mono, muted))
 }
 
-fn completed(app: &AppState, view: &View, theme: &Theme) -> Vec<El> {
-    let ids = view.board_list().completed;
+fn completed(app: &AppState, boards: Boards<'_>, theme: &Theme) -> Vec<El> {
+    let ids = &boards.1.boards.completed;
     if ids.is_empty() {
         return Vec::new();
     }
@@ -458,13 +469,13 @@ fn completed(app: &AppState, view: &View, theme: &Theme) -> Vec<El> {
     let shown = if is_folded { &[][..] } else { &ids[..] };
     let rows = shown
         .iter()
-        .map(|id| boards::row_of(app, view, theme, *id, None));
+        .map(|id| boards::row_of(app, boards, theme, *id, None));
     std::iter::once(title).chain(rows).collect()
 }
 
 /// Below the rows that scroll: completed boards, then projects that have no board yet.
-fn pinned(app: &AppState, view: &View, theme: &Theme) -> Option<El> {
-    let mut rows = completed(app, view, theme);
+fn pinned(app: &AppState, boards: Boards<'_>, theme: &Theme) -> Option<El> {
+    let mut rows = completed(app, boards, theme);
     rows.extend(suggested::rows(app, theme));
     if rows.is_empty() {
         return None;

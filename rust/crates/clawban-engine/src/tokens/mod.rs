@@ -1,8 +1,8 @@
 //! The tokens Clawban keeps: the one for T3's server, and one for each Rex pane that may call Clawban's own tools.
 //!
 //! They are in `tokens/` under the data folder, in files only the user can read. The list of pane tokens holds hashes,
-//! so it gives nothing away. It is written as the Swift app writes it, so either app can take the folder over from the
-//! other without ending the agents that run.
+//! so it gives nothing away. It has the form the Swift app gave it, so the agents that app started keep
+//! their tokens.
 
 mod listed;
 
