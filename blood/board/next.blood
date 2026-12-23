@@ -289,10 +289,8 @@ pub fn draw_next_over(mut v: ui.View<NextIn>, key: str, b: NextBar, t: kit.Theme
         v.col("rows", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
             for i in 1..std.num.min(b.waiting.len(), LISTED + 1) {
                 let w = b.waiting[i]
-                let clear = ui.Color.clear()
                 v.stack(w.card, ui.Box { w: .Fill }) { mut v =>
-                    let style = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(t.wash(0.06)), pressed_bg: .Some(t.wash(0.1)), radius: kit.RADIUS_MD, focus_for: v.scope_id().child("press") }
-                    v.button_box("press", "${w.title}: ${w.headline}", .Fill, .Fill, v.style(style), .Press { what: .Show { card: w.card.clone() } })
+                    hidden(mut v, "${w.title}: ${w.headline}", false, t, .Press { what: .Show { card: w.card.clone() } })
                     v.col("face", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
                         v.decorative()
                         // One line, cut off where the room ends.
