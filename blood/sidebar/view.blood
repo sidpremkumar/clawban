@@ -274,9 +274,6 @@ priv fn draw_question(mut v: ui.View<In>, s: Sidebar, q: Question, words: Words,
             if named { kit.field(mut v, "name", "Name", s.typed, kit.FieldLook { hint: "Name" }, t, { move what => In.Name { what: move what } }) }
         }
     }, { mut v =>
-        v.space()
-        kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Cancel)
-        let empty = named && s.typed.value.trim() == ""
-        kit.button(mut v, "yes", words.yes, kit.ButtonLook { kind: if words.danger { .PrimaryDanger } else { .Primary }, disabled: empty }, t, .Confirm)
+        kit.foot(mut v, kit.Foot { go: words.yes.clone(), danger: words.danger, can_go: !named || s.typed.value.trim() != "" }, t, .Cancel, .Confirm)
     })
 }
