@@ -80,10 +80,9 @@ pub fn Db.agents(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<O
             ordinal: row.number(1) ?? 0, status: status_of(row.text(2) ?? ""), held: row.text(3) is .Some("1" | "true"), started: row.flag(4),
             completed_at: row.time(5), silent: row.flag(6),
         }
-        let of = row.text(0) ?? ""
-        let list = runs.lookup(of) ?? []
-        list.push(run)
-        runs.insert(of, list)
+        // In place: a copy of the list for each run would cost the square of the runs.
+        let at = runs.ensure(row.text(0) ?? "", [])
+        runs.push_at(at, run)
     }
     for row in db.rows(THREADS, [ids.clone()])? {
         let id = row.text(0) ?? ""
