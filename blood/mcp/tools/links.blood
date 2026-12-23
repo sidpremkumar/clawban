@@ -8,12 +8,9 @@ pub fn mission_link(id: base.Id<base.of.Mission>) -> str { "clawban://mission/${
 
 pub fn open_in_clawban(link: str) -> str { "[Open in Clawban]($link)" }
 
-/// The parts of an address between slashes, without what is asked of it.
-priv fn parts_of(address: str) -> Vec<str> { [part.clone() for part in address.split("?")[0].split("#")[0].split("/") if !part.is_empty()] }
-
 /// What a `clawban://` link leads to: a board, also by its captain, its inbox or a canvas on it, a card or a mission.
 priv fn linked(text: str) -> Option<data.Place> {
-    let parts: Vec<str> = parts_of(text.trim())
+    let parts: Vec<str> = data.address_parts(text.trim())
     if parts.len() < 3 || std.text.lower(parts[0]) != "clawban:" { return .None }
     match std.text.lower(parts[1]) {
         "board" | "canvas" => .Some(.Board(base.Id.parse<base.of.Board>(parts[2])?))
@@ -25,7 +22,7 @@ priv fn linked(text: str) -> Option<data.Place> {
 
 /// `clawban://canvas/<board>/<id>` names the board too.
 fn canvas_link(text: str) -> Option<(base.Id<base.of.Board>, base.TextId<base.of.Canvas>)> {
-    let parts: Vec<str> = parts_of(text.trim())
+    let parts: Vec<str> = data.address_parts(text.trim())
     if parts.len() != 4 || std.text.lower(parts[0]) != "clawban:" || std.text.lower(parts[1]) != "canvas" { return .None }
     .Some((base.Id.parse<base.of.Board>(parts[2])?, base.TextId<base.of.Canvas> { text: parts[3].clone() }))
 }
@@ -42,7 +39,7 @@ priv fn on_github(text: str) -> Option<OnGitHub> {
         if number is .Some(n) && !repo.is_empty() && repo.split("/").all({ part => data.is_repo_part(part) }) && repo.split("/").len() < 3 { return .Some(.Pull { repo, number: n }) }
     }
     if data.pull_parts(text) is .Some(pull) { return .Some(.Pull { repo: pull.0, number: pull.1 }) }
-    let parts: Vec<str> = parts_of(if text.contains("://") { text } else { "https://$text" })
+    let parts: Vec<str> = data.address_parts(if text.contains("://") { text } else { "https://$text" })
     if parts.len() < 6 || !(std.text.lower(parts[1]) is "github.com" | "www.github.com") || parts[4] != "tree" { return .None }
     .Some(.Branch { repo: "${parts[2]}/${parts[3]}", name: std.text.join(parts.slice(5, parts.len()), "/") })
 }

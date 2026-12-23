@@ -45,7 +45,7 @@ priv fn import_linear_issue(call: Call) -> Said needs { data.Engine } fails { da
 /// A thread's id, or the one in a link to it: what follows `threads`, else the last part.
 priv fn thread_named(text: str) -> base.TextId<base.of.Thread> {
     if !std.text.lower(text).starts_with("https://") && !std.text.lower(text).starts_with("http://") { return base.TextId<base.of.Thread> { text: text.clone() } }
-    let parts: Vec<str> = parts_of(text)
+    let parts: Vec<str> = data.address_parts(text)
     let at: u64 = if parts.find_index({ part => part == "threads" }) is .Some(i) && i + 1 < parts.len() { i + 1 } else { parts.len() - 1 }
     base.TextId<base.of.Thread> { text: parts[at].clone() }
 }
