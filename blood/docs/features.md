@@ -40,7 +40,11 @@ line here is open**, that is until every line says "merged".
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
-| Canvases | 8 | 6h | merged | – |
+| Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
+| Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | in PR #602 | – |
+| Canvases: the page on show, with its queries, its links, and a part of it quoted in the chat | 8 | 6h | not begun | – |
+| Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
+| Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, its pull requests, and starting an agent | 8 | 3c | not begun | |
@@ -57,7 +61,7 @@ line here is open**, that is until every line says "merged".
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | not begun | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
-| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | not begun | 150 / – |
+| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
