@@ -168,6 +168,10 @@ budget in `scripts/budget.txt`.
   names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
+- **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
+  coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
+  only while its chat is open, and nobody is notified of what they see. Only the app says it, and only the watchers within the engine's process read it. It is in
+  memory and nowhere else, and empty once the app's connections have ended.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may

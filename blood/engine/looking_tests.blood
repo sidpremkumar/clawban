@@ -1,0 +1,53 @@
+namespace engine
+
+fn chat(thread: str) -> Option<base.TextId<base.of.Thread>> { if thread.is_empty() { .None } else { .Some(base.TextId<base.of.Thread> { text: thread.clone() }) } }
+fn looks(by: data.Caller, thread: str) -> data.Ask { data.Ask { change: "look", by, command: .App(.Look { at: .Some(.Inbox(HOME)), chat: chat(thread) }) } }
+
+test "a chat is in view since it came there, wherever else the user looks meanwhile" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        assert o.read(.Looking)? == .Looking { at: .None, chat: .None, since: .None }
+        // When, where, which chat, and since when it is in view, -1 for none.
+        let steps: Vec<(i64, data.Place, str, i64)> = [
+            (0, .Board(HOME), "", -1), (1, .Board(HOME), "captain", 1), (2, .Card(FIRST), "captain", 1), (3, .Inbox(HOME), "captain", 1), (4, .Inbox(HOME), "mate", 4)
+            (5, .Inbox(HOME), "captain", 5), (6, .Inbox(HOME), "", -1), (7, .Inbox(HOME), "captain", 7)
+        ]
+        for (when, at, thread, since) in steps {
+            o.look(.Some(at.clone()), chat(thread), later(when))
+            assert o.read(.Looking)? == .Looking { at: .Some(at.clone()), chat: chat(thread), since: if since < 0 { .None } else { .Some(later(since)) } }
+        }
+        // Nobody hears of it, and from inside or after another command nobody says it.
+        assert o.last() == 0 && why(try o.act(looks(.Clawban, "captain"), AT)).starts_with("Only the app says") && !std.sys.Fs.exists("$FOLDER/$FILE")?
+    }
+}
+
+test "only the app says what the user looks at, nobody reads it over the socket, and it ends with the app" {
+    provide { std.sys.Host, Titles, Stranger, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let no: str = "Clawban's engine doesn't take that from this program."
+        {
+            let app: std.os.Fd = b.joined(listener, .Some(.App))?
+            defer std.sys.Net.close_quiet(move app)
+            let _ = b.ask(listener, app, .Hello { build: "7" })?
+            assert b.ask(listener, app, .Act(looks(.User, "captain")))? is .Did(_)
+            assert b.server.owner.read(.Looking)? is .Looking { at: .Some(.Inbox(_)), chat: .Some(thread), since: .Some(_) } && thread.text == "captain"
+            for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] {
+                for call in [data.Call.Act(looks(by, "mate")), .Read(.Looking)] {
+                    let other: std.os.Fd = b.joined(listener, .Some(.Server))?
+                    defer std.sys.Net.close_quiet(move other)
+                    let _ = b.ask(listener, other, .Hello { build: "7" })?
+                    assert is_refused(b.ask(listener, other, call.clone())?, no)
+                }
+            }
+            // It is there still, and in no file and no event.
+            assert b.server.owner.read(.Looking)? is .Looking { chat: .Some(_), .. } && b.server.owner.last() == 0 && !std.sys.Fs.exists(dir.join(FILE)?)?
+            assert is_refused(b.ask(listener, app, .Read(.Looking))?, no)
+        }
+        while b.server.has_app() { b.server.turn(mut b.hub, listener)? }
+        assert b.server.owner.read(.Looking)? == .Looking { at: .None, chat: .None, since: .None }
+    }
+}

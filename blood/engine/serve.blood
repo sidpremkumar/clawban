@@ -87,7 +87,7 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
     s.tell_all(mut hub)
 }
 
-priv fn Server.has_app(s: Server) -> bool {
+fn Server.has_app(s: Server) -> bool {
     for guest in s.guests.values_view() { if guest.peer.program == .Some(.App) { return true } }
     false
 }
@@ -121,7 +121,11 @@ priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { 
 priv fn Server.gone(mut s: Server, id: u64) needs { std.sys.Clock } {
     let had_app: bool = s.has_app()
     let _ = s.guests.remove(id)
-    if had_app && !s.has_app() { s.alone_ms = uptime_ms() }
+    if had_app && !s.has_app() {
+        s.alone_ms = uptime_ms()
+        // An app that is gone looks at nothing.
+        s.owner.look(.None, .None, today())
+    }
 }
 
 priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
@@ -145,7 +149,12 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             s.has_quit = true
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
         }
-        .Act(ask) => acts.push((id, ask))
+        .Act(ask) => {
+            let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
+            // Only the app gets here with it, and nothing of it is saved.
+            s.owner.look(at, chat, today())
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
         .Read(what) => {
             let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
             say(mut hub, id, page, false)
