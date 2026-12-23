@@ -19,11 +19,11 @@ ORDER BY updated_at DESC LIMIT 20"
 fn selection_in(from: std.json.Value) -> Option<Selection> {
     let provider = ""
     // Older versions of T3 gave it other names.
-    for key in ["provider", "providerInstanceId", "instanceId"] { if text_in(from, key) is .Some(text) { provider = text } }
-    let model = text_in(from, "model") ?? ""
+    for key in ["provider", "providerInstanceId", "instanceId"] { if json.text_in(from, key) is .Some(text) { provider = text } }
+    let model = json.text_in(from, "model") ?? ""
     if provider == "" || model == "" { return .None }
     let options: Vec<(str, str)> = []
-    for option in objects_in(from, "options") {
+    for option in json.objects_in(from, "options") ?? [] {
         let (.Some(id), .Some(value)) = (filled(option, "id"), value_in(option, "value")) else { continue }
         options.push((id, value))
     }
@@ -172,7 +172,7 @@ fn started_in(output: str) -> Option<(str, Option<str>)> {
 priv fn anywhere(from: std.json.Value, key: str) -> Option<str> {
     let level: Vec<std.json.Value> = [from.clone()]
     for depth in 0..8 {
-        for value in level { if text_in(value, key) is .Some(text) { return .Some(text) } }
+        for value in level { if json.text_in(value, key) is .Some(text) { return .Some(text) } }
         let next: Vec<std.json.Value> = []
         for value in level {
             if value.is_array() { for i in 0..value.len() { if value.at_view(i) is .Some(item) { next.push(item.to_owned()) } } }

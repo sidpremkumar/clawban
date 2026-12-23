@@ -45,18 +45,18 @@ fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Ve
     let (words, sent) = without_paths(without_notes(text))
     let attached: std.Set<str> = std.Set.new()
     let out: Vec<data.ChatPicture> = []
-    for record in objects_in(payload, "attachments") {
-        let id = text_in(record, "id") ?? ""
-        if text_in(record, "type") != .Some("image") || !is_plain(id) { continue }
+    for record in json.objects_in(payload, "attachments") ?? [] {
+        let id = json.text_in(record, "id") ?? ""
+        if json.text_in(record, "type") != .Some("image") || !is_plain(id) { continue }
         out.push(shelf.stored(id, record))
         let _ = attached.insert(id)
     }
     // The place of each image's record by the id the text names it by. The first of an id counts.
     let known: Map<str, u64> = Map.new()
-    let records: Vec<std.json.Value> = if payload.get_view("context") is .Some(context) { objects_in(context, "records") } else { [] }
+    let records: Vec<std.json.Value> = if payload.get_view("context") is .Some(context) { json.objects_in(context, "records") ?? [] } else { [] }
     for i in 0..records.len() {
-        let id = text_in(records[i], "contextId") ?? ""
-        if text_in(records[i], "kind") == .Some("image") && is_plain(text_in(records[i], "attachmentId") ?? "") && !known.contains(id) { known.insert(id, i) }
+        let id = json.text_in(records[i], "contextId") ?? ""
+        if json.text_in(records[i], "kind") == .Some("image") && is_plain(json.text_in(records[i], "attachmentId") ?? "") && !known.contains(id) { known.insert(id, i) }
     }
     let had_some = !attached.is_empty()
     let kept = ""
@@ -66,7 +66,7 @@ fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Ve
         kept.push(words[done..start])
         named = true
         if known.lookup(id) is .Some(i) {
-            let attachment = text_in(records[i], "attachmentId") ?? ""
+            let attachment = json.text_in(records[i], "attachmentId") ?? ""
             if attached.insert(attachment.clone()) { out.push(shelf.stored(attachment, records[i])) }
         } else if !had_some {
             // Probably one of those attached. Without any, the user should see that something is missing.
@@ -143,8 +143,8 @@ const MOST_FILES: u32 = 20_000
 
 /// T3 names a file `<id>.<ext>`. The ending comes from the name or the type, or else from what is in the folder.
 priv fn Shelf.stored(mut shelf: Shelf, id: str, record: std.json.Value) -> data.ChatPicture needs { outside.Others } {
-    let name = text_in(record, "name") ?? text_in(record, "label") ?? "image"
-    let ending: str = if name.contains(".") { last_of(name, ".") } else { last_of(text_in(record, "mimeType") ?? "", "/") }
+    let name = json.text_in(record, "name") ?? json.text_in(record, "label") ?? "image"
+    let ending: str = if name.contains(".") { last_of(name, ".") } else { last_of(json.text_in(record, "mimeType") ?? "", "/") }
     ending = std.text.ascii_lower_str(ending)
     if !is_plain(ending) { ending = "png" }
     if ending == "jpeg" { ending = "jpg" }

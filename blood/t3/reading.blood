@@ -4,23 +4,12 @@ namespace t3
 /// What `text` holds, or a null when it isn't JSON.
 fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
 
-fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
 /// Its text without the space around it, unless that is empty.
 fn filled(from: std.json.Value, key: str) -> Option<str> {
-    let text = text_in(from, key)?
+    let text = json.text_in(from, key)?
     if text.trim() == "" { .None } else { .Some(text.trim().clone()) }
 }
-fn number_in(from: std.json.Value, key: str) -> Option<u64> { from.get_view(key)?.as_u64() }
-fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(text_in(from, key)?) }
-
-/// The objects in the list `key`; anything else in it is left out.
-fn objects_in(from: std.json.Value, key: str) -> Vec<std.json.Value> {
-    let .Some(list) = from.get_view(key) else { return [] }
-    let out: Vec<std.json.Value> = []
-    if !list.is_array() { return out }
-    for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.is_object() { out.push(item.to_owned()) } } }
-    out
-}
+fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(json.text_in(from, key)?) }
 
 /// The status T3 calls `word`.
 fn status_of(word: str) -> data.AgentStatus {
@@ -39,7 +28,7 @@ fn pull_of(pull: std.json.Value, state: Option<str>) -> Option<data.PullRequest>
         "closed" => .Some(.Closed),
         _ => .None,
     }
-    .Some(data.PullRequest { number: number_in(pull, "number")?, repository: text_in(pull, "repository"), state: known, url: text_in(pull, "url")? })
+    .Some(data.PullRequest { number: json.number_in(pull, "number")?, repository: json.text_in(pull, "repository"), state: known, url: json.text_in(pull, "url")? })
 }
 
 /// The texts in the list `key`.

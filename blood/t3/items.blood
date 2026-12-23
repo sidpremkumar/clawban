@@ -9,7 +9,7 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
     let item = data.ChatItem { by: .Agent, id: row.text(0) ?? "", at: either(time_in(payload, "startedAt"), row.time(3)), text: "" }
     item.state = if flag_in(payload, "streaming") { .Running } else { state_of(row.text(2) ?? "") }
     let title = filled(payload, "title")
-    let said = mask(text_in(payload, "text") ?? "")
+    let said = mask(json.text_in(payload, "text") ?? "")
     if request_kind(kind) is .Some(asks) {
         // T3 leaves the item of an answered secret waiting for a while.
         if !still_waits(payload) && item.state == .Waiting { item.state = .Done }
@@ -20,7 +20,7 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
     match kind {
         "user_message" => {
             // T3 marks as its user's only what was typed in T3.
-            let by_agent = text_in(payload, "createdBy") is .Some(by) && by != "user"
+            let by_agent = json.text_in(payload, "createdBy") is .Some(by) && by != "user"
             let (text, pictures) = pictures_of(mut shelf, if by_agent { message_today(said) } else { said.clone() }, payload)
             let (by, words) = spoken(text, by_agent)
             item.by = by
@@ -34,12 +34,12 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
         }
         "error" => {
             item.body = .Notice { error: true }
-            let why: Option<str> = if payload.get_view("failure") is .Some(failure) { text_in(failure, "message") } else { .None }
+            let why: Option<str> = if payload.get_view("failure") is .Some(failure) { json.text_in(failure, "message") } else { .None }
             item.text = mask(either(why, title) ?? "Error")
         }
         "run_interrupt_result" => {
             item.body = .Notice { error: true }
-            item.text = mask(text_in(payload, "message") ?? "Interrupted")
+            item.text = mask(json.text_in(payload, "message") ?? "Interrupted")
         }
         "notification" | "system_notice" | "compaction" => {
             let words: Option<str> = match kind { "notification" => filled(payload, "summary"), "compaction" => .Some("Context compacted"), _ => either(filled(payload, "message"), title) }
@@ -70,29 +70,29 @@ priv struct Call { tool: data.ChatTool, line: str, input: str = "", output: str 
 priv fn call_of(folder: str, kind: str, payload: std.json.Value, title: Option<str>, mask: |str| -> str) -> Call {
     match kind {
         "command_execution" => {
-            let command = mask(text_in(payload, "input") ?? "")
-            Call { tool: .Command, line: "Ran ${code(command, 70)}", input: command, output: mask(text_in(payload, "output") ?? "") }
+            let command = mask(json.text_in(payload, "input") ?? "")
+            Call { tool: .Command, line: "Ran ${code(command, 70)}", input: command, output: mask(json.text_in(payload, "output") ?? "") }
         }
         "file_change" => {
-            let file = mask(text_in(payload, "fileName") ?? "")
-            let diff = mask(text_in(payload, "diffStr") ?? "")
+            let file = mask(json.text_in(payload, "fileName") ?? "")
+            let diff = mask(json.text_in(payload, "diffStr") ?? "")
             let verb = if diff.starts_with("--- /dev/null") { "Created" } else { "Edited" }
             Call { tool: .Edit, line: "$verb ${code(last_part(file) ?? "file", 200)}", input: file, output: diff }
         }
         "file_search" => {
-            let pattern = mask(either(text_in(payload, "pattern"), title) ?? "")
-            let files = [text_in(r, "fileName") ?? "" for r in objects_in(payload, "results") if text_in(r, "fileName").is_some()]
+            let pattern = mask(either(json.text_in(payload, "pattern"), title) ?? "")
+            let files = [json.text_in(r, "fileName") ?? "" for r in json.objects_in(payload, "results") ?? [] if json.text_in(r, "fileName").is_some()]
             Call { tool: .Search, line: "Searched ${code(pattern, 50)}", input: pattern, output: mask(std.text.join(files, "\n")) }
         }
         "web_search" => {
             let asked = texts_in(payload, "patterns")
             let query = mask(if asked.is_empty() { title.clone() ?? "" } else { asked[0].clone() })
-            let found = ["${text_in(r, "title") ?? ""}  ${text_in(r, "url") ?? ""}" for r in objects_in(payload, "results")]
+            let found = ["${json.text_in(r, "title") ?? ""}  ${json.text_in(r, "url") ?? ""}" for r in json.objects_in(payload, "results") ?? []]
             Call { tool: .Web, line: "Searched the web for ${code(query, 50)}", input: query, output: mask(std.text.join(found, "\n")) }
         }
-        "subagent" => Call { tool: .Subagent, line: "Subagent: ${mask(title ?? "task")}", input: mask(text_in(payload, "prompt") ?? ""), output: mask(text_in(payload, "result") ?? "") },
+        "subagent" => Call { tool: .Subagent, line: "Subagent: ${mask(title ?? "task")}", input: mask(json.text_in(payload, "prompt") ?? ""), output: mask(json.text_in(payload, "result") ?? "") },
         _ => {
-            let name = either(text_in(payload, "toolName"), title) ?? "tool"
+            let name = either(json.text_in(payload, "toolName"), title) ?? "tool"
             for part in name.split("__") { if part != "" { name = part.clone() } }
             let output = payload.get("output") ?? std.json.Value.Null
             Call {
@@ -111,7 +111,7 @@ priv fn as_words(value: std.json.Value) -> str { if value.is_null() { "" } else 
 /// A result's text: itself, the text parts of a list, else its JSON.
 priv fn output_words(output: std.json.Value) -> str {
     let texts: Vec<str> = []
-    if output.is_array() { for i in 0..output.len() { if output.at_view(i) is .Some(part) { if text_in(part, "text") is .Some(text) { texts.push(text) } } } }
+    if output.is_array() { for i in 0..output.len() { if output.at_view(i) is .Some(part) { if json.text_in(part, "text") is .Some(text) { texts.push(text) } } } }
     if texts.is_empty() { as_words(output) } else { std.text.join(texts, "\n") }
 }
 
@@ -120,15 +120,15 @@ fn drawn_in(folder: str, output: std.json.Value, mask: |str| -> str) -> Option<d
     let places: Vec<std.json.Value> = [output.clone()]
     if output.as_str() is .Some(text) { places.push(parsed(text)) }
     if output.get_view("structuredContent") is .Some(inside) { places.push(inside.to_owned()) }
-    if text_in(output, "content") is .Some(text) { places.push(parsed(text)) }
-    for part in objects_in(output, "content") { places.push(parsed(text_in(part, "text") ?? "")) }
+    if json.text_in(output, "content") is .Some(text) { places.push(parsed(text)) }
+    for part in json.objects_in(output, "content") ?? [] { places.push(parsed(json.text_in(part, "text") ?? "")) }
     for place in places {
         let .Some(page) = place.get_view("htmlRender") else { continue }
-        let id = text_in(page, "attachmentId") ?? ""
+        let id = json.text_in(page, "attachmentId") ?? ""
         // An id can't be a way out of the folder.
         if !is_plain(id) { return .None }
-        let height = std.num.min(number_in(page, "height") ?? 400, 100_000)
-        return .Some(data.ChatDrawn { height: height.to_u32(), path: "$folder/$ATTACHMENTS/$id.html", title: mask(text_in(page, "title") ?? "") })
+        let height = std.num.min(json.number_in(page, "height") ?? 400, 100_000)
+        return .Some(data.ChatDrawn { height: height.to_u32(), path: "$folder/$ATTACHMENTS/$id.html", title: mask(json.text_in(page, "title") ?? "") })
     }
     .None
 }
@@ -155,16 +155,16 @@ fn last_part(path: str) -> Option<str> {
 priv fn asked_text(kind: data.RequestKind, payload: std.json.Value, mask: |str| -> str) -> str {
     match kind {
         .Question => {
-            let questions = objects_in(payload, "questions")
+            let questions = json.objects_in(payload, "questions") ?? []
             let texts: Vec<str> = []
             for i in 0..questions.len() {
-                if text_in(questions[i], "question") is .Some(text) { texts.push(if questions.len() > 1 { "${i + 1}. $text" } else { text }) }
+                if json.text_in(questions[i], "question") is .Some(text) { texts.push(if questions.len() > 1 { "${i + 1}. $text" } else { text }) }
             }
             if texts.is_empty() { "The captain asked a question." } else { std.text.join(texts, "\n\n") }
         }
         .Approval => if filled(payload, "prompt") is .Some(what) { "Approval needed: ${code(mask(what), 200)}" } else { "Approval needed" },
         .Secret => {
-            let status = text_in(payload, "secretStatus") ?? ""
+            let status = json.text_in(payload, "secretStatus") ?? ""
             "Asked for ${filled(payload, "label") ?? filled(payload, "title") ?? "a secret"}${if status is "saved" | "declined" | "cancelled" { " ($status)" } else { "" }}"
         }
         .Link => if either(filled(payload, "label"), filled(payload, "url")) is .Some(what) { "Asked to link an environment: $what" } else { "Asked to link an environment" },
@@ -179,11 +179,11 @@ priv fn options_of(kind: data.RequestKind, payload: std.json.Value, mask: |str| 
 priv fn answer_text(payload: std.json.Value) -> str {
     let .Some(answer) = payload.get_view("questionAnswer") else { return "" }
     let .Some(answers) = answer.get_view("answers") else { return "" }
-    let questions = objects_in(payload, "questions")
+    let questions = json.objects_in(payload, "questions") ?? []
     let lines: Vec<str> = []
     for i in 0..questions.len() {
-        let id = text_in(questions[i], "id") ?? ""
-        let said: Vec<str> = if text_in(answers, id) is .Some(one) { [one] } else { texts_in(answers, id) }
+        let id = json.text_in(questions[i], "id") ?? ""
+        let said: Vec<str> = if json.text_in(answers, id) is .Some(one) { [one] } else { texts_in(answers, id) }
         let given = [t.trim().clone() for t in said if t.trim() != ""]
         if !given.is_empty() { lines.push("${if questions.len() > 1 { "${i + 1}. " } else { "" }}${std.text.join(given, ", ")}") }
     }
@@ -192,10 +192,10 @@ priv fn answer_text(payload: std.json.Value) -> str {
 
 /// The request as the chat offers it, or `.None` when only T3 can take the answer.
 fn request_of(item: str, kind: data.RequestKind, payload: std.json.Value, mask: |str| -> str) -> Option<data.Request> {
-    let questions = objects_in(payload, "questions")
+    let questions = json.objects_in(payload, "questions") ?? []
     if kind == .Link || kind != .Secret && filled(payload, "requestId").is_none() || kind == .Question && questions.is_empty() { return .None }
-    let page = text_in(payload, "url") ?? ""
-    let text = if kind == .Approval { text_in(payload, "prompt") ?? "" } else if kind == .Secret { filled(payload, "label") ?? filled(payload, "title") ?? "Secret" } else { asked_text(kind, payload, mask) }
+    let page = json.text_in(payload, "url") ?? ""
+    let text = if kind == .Approval { json.text_in(payload, "prompt") ?? "" } else if kind == .Secret { filled(payload, "label") ?? filled(payload, "title") ?? "Secret" } else { asked_text(kind, payload, mask) }
     if filled(payload, "reason") is .Some(why) { text = "$text\n\n$why" }
     .Some(data.Request {
         choices: options_of(kind, payload, mask), id: item.clone(), kind, text: mask(text), url: if base.is_web(page) { .Some(page) } else { .None }

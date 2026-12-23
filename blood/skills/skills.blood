@@ -172,7 +172,7 @@ priv fn plugin_skills(places: SkillPlaces, on: Map<str, bool>) -> Vec<data.Named
     for part in members_in(all) {
         let key = part.key.clone()
         if on.lookup(key) != .Some(true) { continue }
-        let paths = [text_in(p, "installPath") ?? "" for p in items_in(all, key) if text_in(p, "installPath").is_some() && is_meant(p, places.project)]
+        let paths = [json.text_in(p, "installPath") ?? "" for p in json.objects_in(all, key) ?? [] if json.text_in(p, "installPath").is_some() && is_meant(p, places.project)]
         if paths.is_empty() { continue }
         let at = plain_path(paths.find({ p => entries(p).is_some() }) ?? paths[0].clone())
         let manifest = parsed(text_of("$at/.claude-plugin/plugin.json"))
@@ -186,7 +186,7 @@ priv fn plugin_skills(places: SkillPlaces, on: Map<str, bool>) -> Vec<data.Named
 /// Where the plugin at `at` keeps its skills. Only folders inside it count.
 priv fn folders_of(at: str, manifest: std.json.Value) -> Vec<str> needs { outside.Others } {
     let out: Vec<str> = if entries("$at/skills").is_some() { ["$at/skills"] } else { [] }
-    let said: Vec<str> = if text_in(manifest, "skills") is .Some(one) { [one] } else { [one.as_str() ?? "" for one in items_in(manifest, "skills") if one.as_str().is_some()] }
+    let said: Vec<str> = if json.text_in(manifest, "skills") is .Some(one) { [one] } else { [one.as_str() ?? "" for one in items_in(manifest, "skills") if one.as_str().is_some()] }
     if said.is_empty() && out.is_empty() { return [at.clone()] }
     let seen: std.Set<str> = std.Set.new()
     for folder in out { let _ = seen.insert(folder.clone()) }
@@ -199,11 +199,11 @@ priv fn folders_of(at: str, manifest: std.json.Value) -> Vec<str> needs { outsid
 
 /// Whether a plugin that is installed so is for `project`.
 priv fn is_meant(place: std.json.Value, project: Option<str>) -> bool {
-    match text_in(place, "scope") ?? "" {
+    match json.text_in(place, "scope") ?? "" {
         "" => false,
         "user" | "managed" => true,
         _ => {
-            let (.Some(its), .Some(ours)) = (text_in(place, "projectPath"), project.clone()) else { return false }
+            let (.Some(its), .Some(ours)) = (json.text_in(place, "projectPath"), project.clone()) else { return false }
             plain_path(its) == plain_path(ours)
         }
     }
@@ -221,9 +221,8 @@ fn plain_path(path: str) -> str {
 priv fn last_part(path: str) -> str { path[(path.rfind("/") catch { std.NotFound { .. } => return path.clone() }) + 1..].clone() }
 
 priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
-priv fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
 priv fn filled(from: std.json.Value, key: str) -> Option<str> {
-    let text = text_in(from, key)?
+    let text = json.text_in(from, key)?
     if text.trim() == "" { .None } else { .Some(text.trim().clone()) }
 }
 priv fn items_in(from: std.json.Value, key: str) -> Vec<std.json.Value> {
