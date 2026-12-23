@@ -85,19 +85,25 @@ priv fn new_card(boards: data.Workspace, b: u64, column: base.Id<base.of.Column>
 
 /// A thread is on one card, or a coordinator's. A card on its way out holds none; Rex's ids are its own.
 priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
-    for board in boards.boards {
-        for seat in [board.value.captain.clone(), board.value.minion.clone()] {
-            let .Some(one) = seat else { continue }
-            if one.value.runs_in() == .T3 && data.same_thread(one.value.thread_id, thread) {
-                fail no_for("That thread coordinates a board, so it can't be on a card.", board.value.name)
-            }
-        }
+    for (board, one) in coordinators(boards) {
+        if one.runs_in() == .T3 && data.same_thread(one.thread_id, thread) { fail no_for("That thread coordinates a board, so it can't be on a card.", board) }
     }
     for card in boards.cards {
         if card.value.pending_archive || but == .Some(card.value.id) { continue }
         let .Some(agent) = card.value.agent.clone() else { continue }
         if agent.value.runs_in() == .T3 && data.same_thread(agent.value.thread_id, thread) { fail no_for("That thread is on a card already.", card.value.title) }
     }
+}
+
+/// Everyone who coordinates, with the board's name: captains, minions, and the mates that missions still have.
+priv fn coordinators(boards: data.Workspace) -> Vec<(str, data.Coordinator)> {
+    let all: Vec<(str, data.Coordinator)> = []
+    for board in boards.boards {
+        let seats: Vec<data.Seat> = [.Captain, .Minion]
+        if boards.missions.get_view(board.value.id.text()) is .Some(there) { for mission in there.view_of() { seats.push(.MissionMate(mission.value.id)) } }
+        for seat in seats { if sits(boards, board.value.id, seat) is .Some(one) { all.push((board.value.name.clone(), one)) } }
+    }
+    all
 }
 
 priv fn check_t3(thread: data.Thread) fails { data.Refused } {
@@ -136,18 +142,15 @@ priv fn import_pane(
     }
     let folder: str = (thread.folder ?? "").trim()
     if !folder.is_empty() && (!folder.starts_with("/") || folder.contains("\0")) { fail no("Clawban can't use that pane's folder.") }
-    for board in boards.boards {
-        for seat in [board.value.captain.clone(), board.value.minion.clone()] {
-            if seat is .Some(one) { if is_pane(pane, one.value.rex) { fail no_for("That Rex pane coordinates a board, so it can't be on a card.", board.value.name) } }
-        }
-    }
+    for (board, one) in coordinators(boards) { if is_pane(pane, one.rex) { fail no_for("That Rex pane coordinates a board, so it can't be on a card.", board) } }
+    // A card on its way out has its pane until it is gone, unlike a thread.
     for card in boards.cards { if card.value.agent is .Some(agent) { if is_pane(pane, agent.value.rex) { fail no_for("That Rex pane is on a card already.", card.value.title) } } }
 
     let column: base.Id<base.of.Column> = column_among(boards.boards[b].value, asked, [.InProgress, .Todo])?
     let title: str = thread.title.trim()
     let card: data.Card = new_card(boards, b, column, if title.is_empty() { "Rex session ${pane.block_id.text}" } else { title }, ticket, now)?
     // Clawban's own name for the agent, whatever Rex calls it. The card has the first new id.
-    pane.agent_id = base.TextId<base.of.Agent> { text: "cb_${std.text.ascii_lower_str(fresh<base.of.Card>(now, 1)?.text().replace("-", ""))}" }
+    pane.agent_id = base.agent_id(fresh<base.of.Card>(now, 1)?.uuid)
     pane.worktree_kind = .None
     let place: Option<str> = if folder.is_empty() { .None } else { .Some(folder.clone()) }
     if !folder.is_empty() {
@@ -208,7 +211,7 @@ priv fn agent_of(thread: data.Thread, old: Option<data.Agent>, at: base.Moment) 
 
 /// The kinds of column a thread's card may go in, the best first. A settled thread that still runs is at work too.
 priv fn roles_of(agent: data.Agent) -> Vec<data.ColumnRole> {
-    if is_active(agent.status) || agent.status == .Waiting { return [.InProgress, .Todo] }
+    if agent.status.is_active() || agent.status == .Waiting { return [.InProgress, .Todo] }
     if agent.pull_requests.any({ pull => pull.value.state == .Some(.Open) }) { return [.Review, .InProgress, .Todo] }
     let merged: bool = agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) })
     if merged && agent.pull_requests.all({ pull => pull.value.state.is_some() }) { return [.Done, .Todo] }

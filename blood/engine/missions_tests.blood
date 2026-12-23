@@ -133,9 +133,9 @@ test "what Clawban notices about a mission goes to the missions, and the rest to
         let now: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "t" } }
         for what in [
             data.Noticed.MilestoneGone { mission: MISSION }, .MateFailed { mission: MISSION, why: "" }, .NoteTold { mission: MISSION, note: .ReviewAsked(1) }
-            .Crew { board: HOME, seat: .MissionMate(MISSION), now: now.clone(), handoff: .None }
+            .Crew { board: HOME, seat: .MissionMate(MISSION), was: .None, now: now.clone(), handoff: .None }
         ] { assert why(try o.act(noticing(what), AT)) == "Not for missions." }
-        for what in [data.Noticed.Crew { board: HOME, seat: .Captain, now: now.clone(), handoff: .None }, .Synced { board: HOME, trouble: .None }] {
+        for what in [data.Noticed.Crew { board: HOME, seat: .Captain, was: .None, now: now.clone(), handoff: .None }, .Synced { board: HOME, trouble: .None }] {
             assert why(try o.act(noticing(what), AT)) == "Only titles."
         }
         assert o.prompt(MISSION) == "Go on."
