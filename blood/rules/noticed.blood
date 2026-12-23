@@ -143,7 +143,7 @@ priv fn started(
     }
     if card.pending_archive { fail gone("card") }
     if (card.hands_off ?? false) && !by_user { fail no_for("The user has taken that card over by now.", card.title) }
-    check_free(boards, new.thread_id, .Some(card.id))?
+    check_free(boards, new.thread_id, new.rex, .Some(card.id))?
     if new.runs_in() == .T3 {
         new.launched_by_clawban = .Some(true)
         new.title_prefixed = .Some(!waits_for_title)
