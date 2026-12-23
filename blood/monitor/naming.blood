@@ -15,7 +15,7 @@ fn Watcher.name_threads(mut w: Watcher, boards: data.Workspace, now: base.Moment
         let key: str = data.thread_key(on.agent.thread_id)
         let naming: Naming = w.naming.lookup(key) ?? Naming {}
         let is_new: bool = now.since(on.agent.started_at).ms < TITLE_WAIT && (boards.cards[card].value.title_follows_thread ?? false)
-        if is_rex(on.agent) || !(on.agent.launched_by_clawban ?? false) || !(is_new || naming.asked) { continue }
+        if !on.agent.is_ours_in_t3() || !(is_new || naming.asked) { continue }
         // The user has that thread to themselves.
         if boards.cards[card].value.hands_off ?? false { continue }
         let bare: str = data.without_mark(title)

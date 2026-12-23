@@ -170,12 +170,20 @@ test "what waits on the user goes along with their words" {
     w.pr(0, .Open)
     let go_on: str = w.reminds(.Captain)
     assert missing(go_on, ["\n\n[Clawban] Missions waiting on Continue on the user", "Continue to Wave 2 (S2 \"Stage 2\", S3 \"Stage 3\", S4 \"Stage 4\")", "mission \"Offline mode\" (id $MISSION)"]) == []
+    // The mission's own mate hears it once there is one.
+    assert w.reminds(.MissionMate(mission_id())) == ""
+    w.gets_mate(seated("t-3"))
     assert w.reminds(.MissionMate(mission_id())) == go_on && w.reminds(.Minion) == "" && w.reminds(.MissionMate(nil<base.of.Mission>())) == ""
     assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Which edit\nwins?" } }) == ""
     assert missing(w.reminds(.Captain), ["\n\n[Clawban] Mission decisions waiting on the user", "- mission \"Offline mode\" (id $MISSION) Q1 Which edit wins?"]) == []
     assert w.reminds(.MissionMate(mission_id())).starts_with("\n\n[Clawban] Question cards still waiting on the user") && w.reminds(.MissionMate(mission_id())).ends_with("\n- Q1 Which edit wins?")
-    w.phase(.Cancelled)
-    assert w.reminds(.Captain) == ""
+    w.gets_mate(data.Coordinator { settled: .Some(true), ..seated("t-3") })
+    assert w.reminds(.MissionMate(mission_id())) == "" && w.reminds(.Captain).contains("Q1 Which edit wins?")
+    w.gets_mate(seated("t-3"))
+    for over in [data.Phase.Cancelled, .Done] {
+        w.phase(over)
+        assert w.reminds(.Captain) == "" && w.reminds(.MissionMate(mission_id())) == ""
+    }
 }
 
 /// A handoff that `thread` left this many minutes ago.

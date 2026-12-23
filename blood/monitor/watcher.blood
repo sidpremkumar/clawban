@@ -219,6 +219,7 @@ fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
         look.seen_at = not_after(look.seen_at, now)
     }
     w.settling.for_each_mut { _, mut tries => tries.last = not_after(tries.last, now) }
+    w.naming.for_each_mut { _, mut naming => naming.tries.last = not_after(naming.tries.last, now) }
     w.reads.for_each_mut { _, mut read =>
         read.at = not_after(read.at, now)
         read.changed_at = went_back(read.changed_at, by)

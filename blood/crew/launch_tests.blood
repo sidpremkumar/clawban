@@ -104,6 +104,10 @@ test "an agent works in the project's own folder only where that was chosen" {
         } else { w.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_folder: in_folder, base_branch: branch.clone(), ..in_t3() })) }
         let how: data.Start = usual()
         how.worktree = asked
+        // Whose git is looked at first, which is nobody's when it works in the folder.
+        let looked_at: Option<str> = if wanted == "folder" { .None } else { .Some(if rex { "/work/repo" } else { "/work/p" }) }
+        assert repo_folder(w.cards[0].value, w.boards[0].value, how) == looked_at
+        assert rex || repo_folder(w.cards[0].value, w.boards[0].value, data.Start { runtime: .Some(.Rex), ..how.clone() }).is_none()
         if wanted == "refused" {
             assert why_not(w, how) == "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started."
             w.cards[0].value.rex = w.boards[0].value.rex.clone()
