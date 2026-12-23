@@ -187,14 +187,19 @@ test "a card's row has the loop its agent is stuck in, what kind of answer it wa
     assert page.cards[0].asks_for.is_none()
 }
 
-test "a card's row says whose its issue is" {
+test "a card's row says whose its issue is and where, and its agent's branch and failure, when there are any" {
     let w: data.Workspace = world()
     let who: data.Assignee = data.Assignee { is_you: true, name: "Ada" }
     for has_one in [true, false] {
         let i: u64 = with_card(mut w, 1, HOUSE, 0, "Paint")
         w.cards[i].value.linear = .Some(a_link(1))
         if has_one && w.cards[i].value.linear.clone() is .Some(link) { link.value.assignee = .Some(json.keep(who.clone())); w.cards[i].value.linear = .Some(link) }
+        waits_in(mut w, 2, HOUSE, 0, "Sand", .Failed, 0)
+        let .Some(kept) = w.cards[1].value.agent else { assert false; return }
+        let why: Option<str> = if has_one { .Some("rate limit: wait") } else { .None }
+        w.cards[1].value.agent = .Some(json.keep(data.Agent { branch: why.clone(), failure: why.clone(), ..kept.value.clone() }))
         let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(HOUSE)), now().seen) else { assert false; return }
+        for row in page.cards { if row.title == "Sand" { assert row.branch == why && row.failure == why && row.issue_url.is_none() } else { assert row.issue_url == .Some(a_link(1).value.url.clone()) && row.branch.is_none() } }
         assert page.cards[0].issue == .Some("ENG-1") && page.cards[0].assignee == (if has_one { .Some(who.clone()) } else { .None })
         w.cards = []
     }

@@ -16,6 +16,9 @@ pub struct WebPage {
     pub clear: bool = false
 }
 
+/// A part of a page: its element, where that is as a CSS selector, and what it says. All of it is the page's text.
+@derive(Eq, Show) pub struct WebPart { pub tag: str, pub at: str, pub words: str }
+
 @derive(Eq, Show)
 pub enum WebEvent {
     /// The page is there. `height` is its content's in points at a zoom of 1, or the slot's if that is more.
@@ -27,6 +30,14 @@ pub enum WebEvent {
     Said { text: str }
     /// The user pressed something in the page, and that leads to this `https`, `http` or `clawban` address. Nothing has opened it.
     Link { url: str }
+    /// The user clicked this part of the page with ⌘ held, to ask about it.
+    Picked(WebPart)
     /// It tried something a page may not do: an address it wanted to go to, or a message that isn't one.
     Refused { what: str }
+}
+
+/// A part the user picked on a page, as a line for the box of a chat. `source` says which page.
+pub fn page_quote(source: str, part: WebPart) -> str {
+    let says = if part.words != "" { ": \"${part.words.replace("\n", " ")}\"" } else if part.tag != "" { ": a <${part.tag}>" } else { "" }
+    "> On $source$says${if part.at == "" { "" } else { " (`${part.at.replace("`", "'")}`)" }}"
 }

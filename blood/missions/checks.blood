@@ -6,9 +6,6 @@ priv const LINE_MOST: u64 = 400
 priv const FINDINGS_MOST: u64 = 12
 
 priv fn lens_name(lens: data.Lens) -> str { std.json.encode<data.Lens>(lens).replace("\"", "") }
-fn lens_label(lens: data.Lens) -> str {
-    match lens { .Product => "Product", .Architecture => "Arch", .Design => "Design", .Devex => "DevEx", .Security => "Security" }
-}
 /// How messages name who reviewed or checked. A file keeps `mate` for what is also the captain.
 fn who_runs(by: data.RunBy) -> str { if by == .Minion { "minion" } else { "captain" } }
 
@@ -57,9 +54,9 @@ fn reviewed(m: data.Mission, r: data.Review) -> str {
     if worst != r.verdict { s.push(" (Rolled up from ${r.verdict.label()} by max lens severity.)") }
     s.push(" ${r.summary}")
     if !r.lenses.is_empty() {
-        s.push(" Lenses: ${std.text.join(r.lenses.map { l => "${lens_label(l.value.lens)} ${l.value.verdict.label()}" }, ", ")}.")
+        s.push(" Lenses: ${std.text.join(r.lenses.map { l => "${l.value.lens.label()} ${l.value.verdict.label()}" }, ", ")}.")
         let found: Vec<str> = []
-        for l in r.lenses { for f in l.value.findings { found.push("[${lens_label(l.value.lens)}] $f") } }
+        for l in r.lenses { for f in l.value.findings { found.push("[${l.value.lens.label()}] $f") } }
         if !found.is_empty() { s.push(" Lens findings: ${std.text.join(found, " | ")}") }
     }
     if !r.findings.is_empty() { s.push(" Findings: ${std.text.join(r.findings, " | ")}") }
@@ -72,7 +69,7 @@ fn reviewed(m: data.Mission, r: data.Review) -> str {
 /// The review and a check, a line each, for a mate that takes over.
 fn review_line(r: data.Review) -> str {
     let s: str = "Plan review${if r.plan_revision is .Some(n) { " (rev $n)" } else { "" }}: ${effective(r).label()} by the ${who_runs(r.by)}: ${r.summary}"
-    if !r.lenses.is_empty() { s.push(" [Lenses: ${std.text.join(r.lenses.map { l => "${lens_label(l.value.lens)} ${l.value.verdict.label()}" }, ", ")}]") }
+    if !r.lenses.is_empty() { s.push(" [Lenses: ${std.text.join(r.lenses.map { l => "${l.value.lens.label()} ${l.value.verdict.label()}" }, ", ")}]") }
     if !r.disagreements.is_empty() { s.push(" [Disagreements: ${r.disagreements.len()}]") }
     s
 }
@@ -215,8 +212,7 @@ fn cancel(mut m: data.Mission, site: Site, delete_unstarted: bool, now: base.Mom
         if delete_unstarted && touched.unstarted.contains(card) { next.push(.Card(.Delete { card })) }
     }
     let deleted: u64 = if delete_unstarted { touched.unstarted.len() } else { 0 }
-    let was: str = if m.phase == .Build && !m.questions.is_empty() { data.Phase.Planning.label() } else { m.phase.label() }
-    let s: str = "[Clawban] The user cancelled mission \"${m.title}\" (it was in $was). Stop work on it: start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no longer part of any mission."
+    let s: str = "[Clawban] The user cancelled mission \"${m.title}\" (it was in ${m.phase_label()}). Stop work on it: start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no longer part of any mission."
     if deleted > 0 { s.push(" $deleted unstarted card${plural(deleted)} ${if deleted == 1 { "was" } else { "were" }} deleted.") }
     if !touched.running.is_empty() { s.push(" These cards still have a running agent, which Clawban did not stop: ${std.text.join(touched.running.map({ title => "\"$title\"" }), ", ")}. Tell the user, and leave stopping them to them.") }
     s.push(" Confirm to the user in one line that the mission is cancelled.")

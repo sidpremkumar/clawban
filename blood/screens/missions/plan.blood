@@ -12,7 +12,7 @@ fn draw_plan(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) 
             v.text("words", "Approve the plan?", t.words(mut v, .Title, .Text))
             if m.plan_revision is .Some(n) { v.text("rev", "rev $n", t.words(mut v, .Mono, .TextFaint)) }
             v.space()
-            if row.verdict is .Some(verdict) { tag(mut v, "is", verdict_name(verdict), verdict_tone(verdict), t) }
+            if row.verdict is .Some(verdict) { tag(mut v, "is", verdict.label(), verdict_tone(verdict), t) }
             else if m.review_requested_at is .Some(_) { tag(mut v, "is", "Review running…", .Amber, t) }
             else if waits { tag(mut v, "is", "Awaiting review", .Amber, t) }
             else { label(mut v, "is", "Not reviewed", t) }
@@ -79,21 +79,21 @@ priv fn draw_review(mut v: ui.View<In>, s: Screen, row: data.MissionRow, review:
     let id = row.mission.id
     let verdict = row.verdict ?? review.verdict
     v.col("review", ui.Box { gap: 7.0 }) { mut v =>
-        v.describe(0, "Plan review: ${verdict_name(verdict)}")
+        v.describe(0, "Plan review: ${verdict.label()}")
         let by = if review.by == .Minion { "MINION" } else { "MATE" }
         let named = if review.plan_revision is .Some(n) { "REVIEW BY THE $by · REV $n" } else { "REVIEW BY THE $by" }
-        sum(mut v, "title", named, if verdict != review.verdict { "rolled up from ${verdict_name(review.verdict)}" } else { "" }, verdict_tone(verdict), t)
+        sum(mut v, "title", named, if verdict != review.verdict { "rolled up from ${review.verdict.label()}" } else { "" }, verdict_tone(verdict), t)
         v.text_box("summary", review.summary, .Fill, .Hug, t.strong(mut v, .Meta, .Text))
         let lenses = lenses_of(review)
         if lenses.len() > 0 {
             let on = s.lens(id, review)
             v.row("lenses", ui.Box { gap: 4.0 }) { mut v =>
                 for one in lenses {
-                    let ((name, short, _), tone) = (lens_words(one.lens), verdict_tone(one.verdict))
+                    let ((name, _), short, tone) = (lens_words(one.lens), one.lens.label(), verdict_tone(one.verdict))
                     let is_on = on == .Some(one.lens)
                     let fill = t.laid(t.shade(tone), if is_on { 0.20 } else { 0.10 })
                     let look = ui.Style { bg: .Some(fill), hover_bg: .Some(t.laid(t.shade(tone), 0.24)), border_w: 1.0, border: .Some(if is_on { t.color(.SelectionBorder) } else { t.laid(t.shade(tone), 0.32) }) }
-                    pressed(mut v, short, "$name: ${verdict_name(one.verdict)}", one.summary, if is_on { ui.EXPANDED } else { 0u8 }, .Fill, look, t, .Lens { mission: id, lens: one.lens }) { mut v =>
+                    pressed(mut v, short, "$name: ${one.verdict.label()}", one.summary, if is_on { ui.EXPANDED } else { 0u8 }, .Fill, look, t, .Lens { mission: id, lens: one.lens }) { mut v =>
                         let icon = match one.verdict { .Pass => "checkmark.circle.fill", .NeedsWork => "exclamationmark.triangle.fill", .Blocked => "xmark.octagon.fill" }
                         kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.written(t.shade(tone)))
                         v.text("words", short, if is_on { t.strong(mut v, .Micro, .Text) } else { t.words(mut v, .Micro, .TextDim) })
@@ -102,12 +102,12 @@ priv fn draw_review(mut v: ui.View<In>, s: Screen, row: data.MissionRow, review:
             }
             if on is .None { label(mut v, "none", "Click any lens chip to inspect its summary and findings.", t) }
             for one in lenses { if on == .Some(one.lens) {
-                let ((name, _, icon), tone) = (lens_words(one.lens), verdict_tone(one.verdict))
+                let ((name, icon), tone) = (lens_words(one.lens), verdict_tone(one.verdict))
                 boxed(mut v, "lens", name, .Some(tone), t) { mut v =>
                     v.row("heading", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                         kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.written(t.shade(tone)))
                         v.text("name", name, t.strong(mut v, .Meta, .Text))
-                        tag(mut v, "is", verdict_name(one.verdict), tone, t)
+                        tag(mut v, "is", one.verdict.label(), tone, t)
                         v.space()
                         kit.icon_button(mut v, "close", "Collapse lens findings", "xmark", kit.ButtonLook {}, t, .Lens { mission: id, lens: one.lens })
                     }
