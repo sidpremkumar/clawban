@@ -19,8 +19,11 @@ test "a model is picked for all threads and for each kind of them" {
     assert r.a.s.reads() == [data.Read.Sources(.Models(.T3))]
     r.press("Default model")
     r.press("Large")
-    assert r.outs() == "t3.provider=\"one\" t3.model=\"large\" "
-    assert r.a.s.models_menu("default").now == "one/large"
+    assert r.outs() == "t3.model=\"large\" " && r.a.s.models_menu("default").now == "one/large"
+    r.a.s.answered(MODEL, "")
+    assert r.outs() == "t3.provider=\"one\" "
+    r.a.s.answered(PROVIDER, "")
+    assert r.outs() == "" && r.a.s.models_menu("default").now == "one/large"
     // The same again is no change.
     r.press("Default model")
     r.press("Large")
@@ -31,6 +34,29 @@ test "a model is picked for all threads and for each kind of them" {
     r.press("Default model")
     r.press("Automatic")
     assert r.outs() == "t3.provider=null t3.model=null " && r.a.s.model_for("default") is .None && r.a.s.model_for("captain") is .Some(_)
+}
+
+const WAY: str = "t3.provider=null t3.model=\"small\" t3.provider=\"two\" "
+
+test "a default model that is only half saved is none" {
+    let all = data.Settings {}
+    all.t3.value.provider = .Some("one")
+    all.t3.value.model = .Some("large")
+    // Refused at each step in turn. What is there then is the old one or none, never one's provider with the other's model.
+    for (step, stays) in [(0u64, Option<str>.Some("one/large")), (1, .None), (2, .None)] {
+        let r = shown(all)
+        r.a.s.pick_model("default", "two/small")
+        let went = ""
+        for at in 0u64..3 {
+            went.push(r.outs())
+            r.a.s.answered(if at == 1 { MODEL } else { PROVIDER }, if at == step { "No." } else { "" })
+            let now = r.a.s.model_for("default")
+            assert now is .None || at == step && step == 0
+            if at == step { break }
+        }
+        assert WAY.starts_with(went) && r.outs() == ""
+        assert (if r.a.s.model_for("default") is .Some(m) { Option<str>.Some("${m.provider}/${m.model}") } else { .None }) == stays
+    }
 }
 
 test "without T3 Code's list the page says so and keeps what is chosen" {

@@ -226,6 +226,7 @@ pub fn Screen.answered(mut s: Screen, key: str, why: str) {
     let left = s.waits.get_cloned_str(key) ?? 0
     if left > 1 { s.waits.insert(key.clone(), left - 1) } else { let _ = s.waits.remove(key) }
     if key == "grafana.url" { s.address_answered(why) }
+    s.model_answered(key, why)
     if why == "" { return }
     s.refused.insert(key.clone(), why.clone())
     if left <= 1 { s.now.insert(key.clone(), s.saved.get_cloned_str(key) ?? "null") }
