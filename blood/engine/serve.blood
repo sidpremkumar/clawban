@@ -209,14 +209,18 @@ priv fn heard(line: str) -> data.Call fails { data.Refused } {
     asks.call
 }
 
-priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) needs { Serves } {
+priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) needs { Serves } {
+    if came.is_empty() { return }
+    let at: base.Moment = s.now()
+    let acts: Vec<(u64, data.Ask)> = []
+    for (id, ask) in came { if !s.looks_first(mut hub, id, ask, at) { acts.push((id, ask.clone())) } }
     if acts.is_empty() { return }
     let asks: Vec<data.Ask> = []
     for (_, ask) in acts { asks.push(ask.clone()) }
-    let Done { answers, after } = s.owner.act_all(asks, s.now())
+    let Done { answers, after } = s.owner.act_all(asks, at)
     for i in 0..acts.len() {
         let ask: data.Ask = asks[i].clone()
-        if answers[i] is .Ok(saved) && !ask.change.is_empty() && (after.any({ e => e.change == ask.change }) || s.owner.waiting.any({ e => e.change == ask.change })) {
+        if answers[i] is .Ok(saved) && !ask.change.is_empty() && s.goes_on(after, ask.change) {
             let _ = s.waits(mut hub, acts[i].0, ask, saved)
             continue
         }
@@ -225,6 +229,9 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
     }
     if !after.is_empty() { Outside.after(after) }
 }
+
+/// Whether something is still done outside for that change, whose answer waits for it.
+fn Server.goes_on(s: Server, after: Vec<Errand>, change: str) -> bool { after.any({ e => e.change == change }) || s.owner.waiting.any({ e => e.change == change }) }
 
 /// Everybody who waited for something new.
 fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {

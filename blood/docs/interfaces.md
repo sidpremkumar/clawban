@@ -130,12 +130,15 @@ where its packages' rows add up to more.
   threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
   - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no
     agent has it, and it goes through the gate for dry runs.
-  - The engine fills it in from what it has. For a command that names something, such as `LinkIssue` or `Import`, it looks
-    that up before it asks the rules. It never does so for a page.
+  - The engine fills it in from what it has. For a command that names something, such as `LinkIssue` or `Import`, it has that
+    read before it asks the rules: `engine.lookups` says what, one of its workers reads it, and the engine goes on meanwhile. What was
+    read counts for that command alone. If it can't be read, the command is refused and nothing was changed. It never does so for a
+    page, nor for a command from inside its own process or one that follows from a rule.
   - What isn't in it wasn't looked up, so a command takes it with `Seen.issue`, `.all_due`, `.thread`, `.pull` or
     `.repo_files`. These refuse in Clawban's words, and nothing is changed.
   - `files` is the repo's when a plan is submitted (`Submit`). For a board without a repo the engine passes `.Some([])`: with
-    `.None` every plan is refused, as nobody can tell whether two stages would write the same file.
+    `.None` every plan is refused, as nobody can tell whether two stages would write the same file. A folder that is no git repository
+    counts as none.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
 - **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues` and
   `Noticed.IssuePushed`; `Noticed.Synced` is `BoardRules`'. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.

@@ -95,6 +95,15 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     done
 }
 
+/// One whose rules need what was just read outside for it. That counts for this one alone.
+fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment) -> Done needs { Rules, Saves } {
+    let was: data.Seen = o.seen.clone()
+    o.seen = data.Seen { issues: found.issues.clone(), due: found.due.clone(), states: found.states.clone(), threads: found.threads.clone(), projects: found.projects.clone(), files: found.files.clone(), ..was.clone() }
+    let done: Done = o.act_all([ask.clone()], at)
+    o.seen = data.Seen { at: o.seen.at, pulls: o.seen.pulls.clone(), starting: o.seen.starting.clone(), ..was }
+    done
+}
+
 priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
     // A refusal by its place. One by a rule spoils the copy, for it may have changed a part before: then the rest is done anew
     // without it, so this goes round at most once for each ask.

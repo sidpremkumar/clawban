@@ -17,6 +17,8 @@ namespace engine
     pub turn: u64 = 0
     /// The change whose answer waits for this one.
     pub change: str = ""
+    /// What is to be read for the command, which nobody did yet. Then nothing else is done.
+    pub looks: Vec<Lookup> = []
 }
 
 pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, Pocket, Passes, Chairs, Lates }
@@ -28,6 +30,10 @@ pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repo
 pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Reach } fails { data.Gone } {
     let (failed, is_cut): (Vec<(u64, outside.Failed)>, bool) = ([], false)
     for i in 0..errands.len() {
+        if !errands[i].looks.is_empty() {
+            match (try looked_up(errands[i].looks)) { .Ok(seen) => Lates.found(errands[i].change, seen), .Err(why) => Lates.over(errands[i].change, .Refused(unread(why))) }
+            continue
+        }
         if errands[i].command is .Card(.PushIssue(push)) {
             let went: data.Went = if is_cut { .NotSent } else { pushed(push) }
             is_cut = went is .NotSent | .Unknown

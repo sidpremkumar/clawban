@@ -6,7 +6,8 @@ namespace engine
 const MOST_LATE: u64 = 64
 
 /// `saved` is what the change itself was answered. What came of it outside is added to that.
-struct Late { change: str, hash: u64, saved: data.Answer, guests: Vec<u64> = [], reply: Option<data.Reply> = .None }
+/// `ask` is there while something is read outside for it, and nothing is saved yet.
+struct Late { change: str, hash: u64, saved: data.Answer, guests: Vec<u64> = [], reply: Option<data.Reply> = .None, ask: Option<data.Ask> = .None }
 
 /// Lets the connection `id` wait for what comes of `ask`. True when it is to be begun now, and only then: later
 /// `Lates.over` has to say what came of it, also after a trap or a time limit.
@@ -74,10 +75,11 @@ fn answers_late(command: data.Command) -> bool {
     }
 }
 
-/// For the thread that did it: says what came of the command that `change` names.
-pub shareable service Lates { fn over(change: str, reply: data.Reply); }
+/// For the thread that did it: says what came of the command that `change` names, or what was read for it.
+pub shareable service Lates { fn over(change: str, reply: data.Reply); fn found(change: str, seen: data.Seen); }
 
 /// An engine that is gone needs no word of it.
 pub layer InLates(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Lates {
     fn over(change: str, reply: data.Reply) { let _ = (try asked_of(desk, bell, .Late { change: change.clone(), reply: reply.clone() })).is_ok() }
+    fn found(change: str, seen: data.Seen) { let _ = (try asked_of(desk, bell, .Found { change: change.clone(), seen: seen.clone() })).is_ok() }
 }
