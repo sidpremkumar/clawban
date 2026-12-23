@@ -41,6 +41,33 @@ pub(super) fn sessions(json: &[u8]) -> Result<Vec<Session>, RexError> {
     Ok(sessions.filter_map(session).collect())
 }
 
+/// What is in a session, for whoever takes a pane that isn't there for gone: an answer of which any part can't be read is an
+/// error.
+pub(super) fn whole_inspection(json: &[u8]) -> Result<Inspection, RexError> {
+    const UNREADABLE: &str = "unreadable windows in session inspect";
+    let answer = object(json, UNREADABLE)?;
+    match all_are(&answer, "windows", is_whole_window) {
+        true => inspection(json),
+        false => Err(RexError::BadAnswer(UNREADABLE)),
+    }
+}
+
+/// Whether there is a list under `key`, of nothing but objects that are `fine`.
+fn all_are(object: &Object, key: &str, fine: fn(&Object) -> bool) -> bool {
+    let list = object.get(key).and_then(Value::as_array);
+    list.is_some_and(|list| list.iter().all(|item| item.as_object().is_some_and(fine)))
+}
+
+fn is_whole_window(window: &Object) -> bool {
+    let has_blocks = |place: &Object| all_are(place, "blocks", |object| block(object).is_some());
+    valid(window, "window_id", id::is_window).is_some()
+        && match window.get("layers") {
+            None | Some(Value::Null) => has_blocks(window),
+            Some(_) => all_are(window, "layers", has_blocks),
+        }
+}
+
+/// The windows and panes in a session that can be read.
 pub(super) fn inspection(json: &[u8]) -> Result<Inspection, RexError> {
     const MISSING: &str = "missing session_id in session inspect";
     let answer = object(json, MISSING)?;
@@ -110,14 +137,17 @@ pub(super) fn program(json: &[u8]) -> Result<Program, RexError> {
         }
     };
     let of = |who: &str, key: &str| text(answer.get(who)?.as_object()?, key);
+    // What the pane was opened with says nothing once another program is in front of it.
+    let has_foreground = answer.get("foreground").is_some_and(|at| !at.is_null());
+    let child = |key: &str| of("child", key).filter(|_| !has_foreground);
     Ok(Program {
         exit_code,
         name: of("foreground", "name"),
         argv0: of("foreground", "argv0"),
         path: of("foreground", "path"),
         cwd: of("foreground", "cwd"),
-        child_name: of("child", "name"),
-        child_path: of("child", "path"),
+        child_name: child("name"),
+        child_path: child("path"),
     })
 }
 

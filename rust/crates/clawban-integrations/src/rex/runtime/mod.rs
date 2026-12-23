@@ -489,7 +489,10 @@ impl RexRuntime {
     ) {
         if let Some(pane) = pane {
             let _ = self.parts.client.close(&pane.session, &pane.block);
-            self.wait_until_gone(&pane.session, &pane.block);
+            // While it may still run, its worktree stays; the user finds it in the board's settings.
+            if !self.wait_until_gone(&pane.session, &pane.block) {
+                return;
+            }
         }
         let Some(worktree) = worktree else {
             return;

@@ -110,75 +110,117 @@ pub fn launch(request: &LaunchRequest<'_>, prompts: &Path) -> Result<Launch, Lau
 
 /// The user's arguments without those that switch off approvals or the sandbox, and without what would end the options.
 pub fn allowed_args(args: &[String], cli: RexCli) -> Vec<String> {
-    let mut allowed = Vec::new();
+    // Whatever goes brings those around it together. So what never stays goes first, and then pairs until none is left.
+    let mut left: Vec<&String> = args.iter().filter(|arg| !is_dropped(arg, cli)).collect();
+    loop {
+        let before = left.len();
+        left = without_pairs(&left, cli);
+        if left.len() == before {
+            return left.into_iter().cloned().collect();
+        }
+    }
+}
+
+/// Whether an argument goes whatever follows it.
+fn is_dropped(arg: &str, cli: RexCli) -> bool {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() || trimmed == "--" || arg.contains(['\0', '\n', '\r']) {
+        return true;
+    }
+    let (option, value) = option_and_value(trimmed, cli);
+    is_blocked_flag(&option, cli) || value.is_some_and(|value| is_blocked(&option, value, cli))
+}
+
+/// Leaves out each option whose value, the argument after it, is what blocks it.
+fn without_pairs<'a>(args: &[&'a String], cli: RexCli) -> Vec<&'a String> {
+    let mut kept = Vec::new();
     let mut rest = args;
     while let [arg, after @ ..] = rest {
         rest = after;
-        if arg.is_empty() || arg == "--" || arg.contains(['\0', '\n', '\r']) {
-            continue;
-        }
-        match blocked(arg.trim(), after.first().map(|next| next.trim()), cli) {
-            Blocked::No => allowed.push(arg.clone()),
-            Blocked::Alone => {}
-            Blocked::WithNext => rest = after.get(1..).unwrap_or_default(),
+        let (option, attached) = option_and_value(arg.trim(), cli);
+        // The last one has no value, which counts as an empty one.
+        let next = after.first().map_or("", |next| next.trim());
+        if attached.is_none() && is_blocked(&option, next, cli) {
+            rest = after.get(1..).unwrap_or_default();
+        } else {
+            kept.push(*arg);
         }
     }
-    allowed
+    kept
 }
 
-enum Blocked {
-    No,
-    Alone,
-    /// The next argument is its value.
-    WithNext,
-}
-
-fn blocked(arg: &str, next: Option<&str>, cli: RexCli) -> Blocked {
-    let (alone, with_next) = match cli {
-        RexCli::Claude => (
-            matches!(
-                arg,
-                "--dangerously-skip-permissions"
-                    | "--allow-dangerously-skip-permissions"
-                    | "--permission-mode=bypassPermissions"
-            ) || arg.starts_with("--append-system-prompt-file=")
-                || (arg == "--append-system-prompt-file" && next.is_none()),
-            matches!(
-                (arg, next),
-                ("--permission-mode", Some("bypassPermissions"))
-                    | ("--append-system-prompt-file", Some(_))
-            ),
-        ),
-        RexCli::Codex => (
-            matches!(
-                arg,
-                "--dangerously-bypass-approvals-and-sandbox"
-                    | "--approve-for-me"
-                    | "--dangerously-bypass-hook-trust"
-                    | "-sdanger-full-access"
-                    | "-s=danger-full-access"
-                    | "--sandbox=danger-full-access"
-                    | "-anever"
-                    | "-a=never"
-                    | "--ask-for-approval=never"
-            ),
-            matches!(
-                (arg, next),
-                ("-s" | "--sandbox", Some("danger-full-access"))
-                    | ("-a" | "--ask-for-approval", Some("never"))
-            ),
-        ),
-        RexCli::Agy => (
-            arg == "--dangerously-skip-permissions" || arg.eq_ignore_ascii_case("--mode=auto"),
-            arg.eq_ignore_ascii_case("--mode")
-                && next.is_some_and(|next| next.eq_ignore_ascii_case("auto")),
-        ),
+/// An option's name, and its value when that is in the same argument: `--name=value`, `-nvalue` or `-n=value`.
+fn option_and_value(arg: &str, cli: RexCli) -> (String, Option<&str>) {
+    if cli == RexCli::Agy && arg.starts_with('-') {
+        // One dash or two, in any case.
+        let (name, value) = split(arg.trim_start_matches('-'));
+        return (format!("--{}", name.to_lowercase()), value);
+    }
+    let is_short = arg.starts_with('-') && !arg.starts_with("--");
+    let (name, value) = match arg.split_at_checked(2) {
+        Some((name, value)) if is_short && !value.is_empty() => {
+            (name, Some(value.strip_prefix('=').unwrap_or(value)))
+        }
+        _ => split(arg),
     };
-    match (alone, with_next) {
-        (_, true) => Blocked::WithNext,
-        (true, false) => Blocked::Alone,
-        (false, false) => Blocked::No,
+    (name.to_owned(), value)
+}
+
+fn split(arg: &str) -> (&str, Option<&str>) {
+    arg.split_once('=')
+        .map_or((arg, None), |(name, value)| (name, Some(value)))
+}
+
+/// Options that are blocked by themselves.
+fn is_blocked_flag(option: &str, cli: RexCli) -> bool {
+    match cli {
+        RexCli::Claude => matches!(
+            option,
+            "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions"
+        ),
+        RexCli::Codex => matches!(
+            option,
+            "--dangerously-bypass-approvals-and-sandbox"
+                | "--yolo"
+                | "--approve-for-me"
+                | "--not-so-yolo"
+                | "--dangerously-bypass-hook-trust"
+        ),
+        RexCli::Agy => option == "--dangerously-skip-permissions",
     }
+}
+
+/// Options that are blocked with this value.
+fn is_blocked(option: &str, value: &str, cli: RexCli) -> bool {
+    let value = value.trim();
+    match (cli, option) {
+        (RexCli::Claude, "--permission-mode") => value == "bypassPermissions",
+        (RexCli::Claude, "--append-system-prompt-file") => true,
+        (RexCli::Codex, "-s" | "--sandbox") => value == "danger-full-access",
+        (RexCli::Codex, "-a" | "--ask-for-approval") => value == "never",
+        (RexCli::Codex, "-c" | "--config") => sets_approvals_or_sandbox(value),
+        (RexCli::Agy, "--mode") => value.eq_ignore_ascii_case("auto"),
+        _ => false,
+    }
+}
+
+/// Whether Codex's `key=value` sets when it asks, or what it may touch. Any other setting is the user's to make.
+fn sets_approvals_or_sandbox(setting: &str) -> bool {
+    const KEYS: [&str; 8] = [
+        "approval_policy",
+        "approvals_reviewer",
+        "sandbox_mode",
+        "sandbox_workspace_write",
+        "default_permissions",
+        "permission_profile",
+        "permissions",
+        "bypass_hook_trust",
+    ];
+    let (key, _) = split(setting);
+    let key = key.replace(|c: char| c.is_whitespace() || matches!(c, '"' | '\''), "");
+    let first = key.split('.').next().unwrap_or_default();
+    // A profile holds the same settings, by their own keys or in a table.
+    KEYS.contains(&first) || (first == "profiles" && KEYS.iter().any(|key| setting.contains(key)))
 }
 
 /// The file an agent's long prompt goes in. `None` when the id isn't one.
@@ -342,6 +384,170 @@ mod tests {
             "high",
         ]);
         assert_eq!(allowed_args(&agy, RexCli::Agy), ["--effort", "high"]);
+    }
+
+    /// `args` between two ordinary ones.
+    fn between(args: &[&str], cli: RexCli) -> Vec<String> {
+        let args = [&["--first"], args, &["--last"]].concat();
+        allowed_args(&strings(&args), cli)
+    }
+
+    #[test]
+    fn a_switch_is_left_out_in_every_spelling() {
+        let claude: &[&[&str]] = &[
+            &["--dangerously-skip-permissions"],
+            &[" --dangerously-skip-permissions "],
+            &["--allow-dangerously-skip-permissions"],
+            &["--permission-mode", "bypassPermissions"],
+            &["--permission-mode=bypassPermissions"],
+            &["--append-system-prompt-file", "/tmp/a.md"],
+            &["--append-system-prompt-file=/tmp/a.md"],
+        ];
+        let codex: &[&[&str]] = &[
+            &["--dangerously-bypass-approvals-and-sandbox"],
+            &["--dangerously-bypass-hook-trust"],
+            &["--approve-for-me"],
+            &["--yolo"],
+            &["--not-so-yolo"],
+            &["-s", "danger-full-access"],
+            &["-sdanger-full-access"],
+            &["-s=danger-full-access"],
+            &["--sandbox", "danger-full-access"],
+            &["--sandbox=danger-full-access"],
+            &["-a", "never"],
+            &["-anever"],
+            &["-a=never"],
+            &["--ask-for-approval", "never"],
+            &["--ask-for-approval=never"],
+            &["-c", "approval_policy=never"],
+            &["-capproval_policy=never"],
+            &["-c=approval_policy=\"never\""],
+            &["--config", " \"sandbox_mode\" = \"danger-full-access\""],
+            &["--config='approval_policy' = 'never'"],
+            &["-c", "sandbox_workspace_write.network_access=true"],
+            &["-c", "sandbox_workspace_write={network_access=true}"],
+            &["--config=sandbox_workspace_write . writable_roots=[\"/\"]"],
+            &["-c", "default_permissions=\"mine\""],
+            &["-cpermissions.mine.network.enabled=true"],
+            &["--config=approvals_reviewer=auto_review"],
+            &["-c", "bypass_hook_trust=true"],
+            &["-c", "profiles.dev.approval_policy=never"],
+            &["-c", "profiles.dev={sandbox_mode=\"danger-full-access\"}"],
+        ];
+        let agy: &[&[&str]] = &[
+            &["--dangerously-skip-permissions"],
+            &["--dangerously-skip-permissions=true"],
+            &["-dangerously-skip-permissions"],
+            &["--mode", "auto"],
+            &["--mode=AUTO"],
+            &["-mode", "Auto"],
+        ];
+        for (cli, spellings) in [
+            (RexCli::Claude, claude),
+            (RexCli::Codex, codex),
+            (RexCli::Agy, agy),
+        ] {
+            for args in spellings {
+                assert_eq!(between(args, cli), ["--first", "--last"], "{args:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_left_out_brings_no_blocked_pair_together() {
+        let cases: &[(RexCli, &[&str])] = &[
+            (RexCli::Codex, &["-s", "", "danger-full-access"]),
+            (RexCli::Codex, &["-a", "-a", "never", "never"]),
+            (
+                RexCli::Codex,
+                &["-a", " -- ", "a\nb", "x\0", "-a=never", "never"],
+            ),
+            (RexCli::Codex, &["-s", "--yolo", "danger-full-access"]),
+            (RexCli::Codex, &["-c", "--", "approval_policy=never"]),
+            (
+                RexCli::Codex,
+                &["-c", "-c", "approval_policy=never", "sandbox_mode=x"],
+            ),
+            (
+                RexCli::Claude,
+                &["--permission-mode", "--", "bypassPermissions"],
+            ),
+            (
+                RexCli::Claude,
+                &[
+                    "--permission-mode",
+                    "--append-system-prompt-file",
+                    "/tmp/a.md",
+                    "bypassPermissions",
+                ],
+            ),
+            (
+                RexCli::Claude,
+                &[
+                    "--append-system-prompt-file",
+                    "--append-system-prompt-file=/tmp/a.md",
+                    "/tmp/b.md",
+                ],
+            ),
+            (RexCli::Agy, &["--mode", "--mode=auto", "", "AUTO"]),
+        ];
+        for (cli, args) in cases {
+            assert_eq!(between(args, *cli), ["--first", "--last"], "{args:?}");
+        }
+        let unfinished = strings(&["--verbose", "--append-system-prompt-file"]);
+        assert_eq!(allowed_args(&unfinished, RexCli::Claude), ["--verbose"]);
+    }
+
+    #[test]
+    fn ordinary_switches_pass_unchanged_and_in_order() {
+        let cases: &[(RexCli, &[&str])] = &[
+            (
+                RexCli::Claude,
+                &[
+                    "--permission-mode",
+                    "plan",
+                    "--permission-mode=acceptEdits",
+                    "--add-dir",
+                    "/work",
+                    "--append-system-prompt",
+                    "Be brief: mode=auto",
+                    "--verbose",
+                ],
+            ),
+            (
+                RexCli::Codex,
+                &[
+                    "-c",
+                    "model=\"approval_policy=never\"",
+                    "-cmodel_reasoning_effort=high",
+                    "--config",
+                    "sandbox_modes=x",
+                    "--config=tui.theme=dark",
+                    "-c",
+                    "profiles.dev.model=x",
+                    "-C",
+                    "/work",
+                    "-s",
+                    "read-only",
+                    "-sworkspace-write",
+                    "-a",
+                    "on-request",
+                    "--ask-for-approval=untrusted",
+                    "--search",
+                    "--profile",
+                    "dev",
+                    "-é",
+                    " spaced ",
+                ],
+            ),
+            (
+                RexCli::Agy,
+                &["--mode", "plan", "--mode=Ask", "--effort", "high", "auto"],
+            ),
+        ];
+        for (cli, args) in cases {
+            assert_eq!(allowed_args(&strings(args), *cli), *args);
+        }
     }
 
     #[test]
