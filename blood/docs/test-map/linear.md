@@ -61,8 +61,8 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 | `clawban-integrations/src/linear/tests.rs` `a_sign_in_wins_over_an_api_key` | `linear/sign_in_tests.blood` "a sign-in goes before a key, as bearer; one that can't be read isn't one" |
 | `clawban-integrations/src/linear/tests.rs` `errors_are_told_apart` | `linear/gql_tests.blood` "what goes wrong is told apart, and only Linear's own no is a refusal" |
 | `clawban-integrations/src/linear/tests.rs` `issues_are_read_page_by_page` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
-| `clawban-integrations/src/linear/tests.rs` `a_list_cut_short_says_so` | `linear/gql_tests.blood` "issues are read page by page, all of them or none". On purpose not as in Rust, which stopped at 2,000 issues and went on with a part: here up to 6,000 are read, and more fail with a text that says what to do |
-| `clawban-integrations/src/linear/tests.rs` `one_issue_comes_with_its_comments_when_asked` | `linear/gql_tests.blood` "one issue, a search, and what is due". They always come along; each is cut at 20,000 bytes, which Rust doesn't do |
+| `clawban-integrations/src/linear/tests.rs` `a_list_cut_short_says_so` | `linear/gql_tests.blood` "issues are read page by page, all of them or none". Up to 6,000 are read, and more fail with a text that says what to do |
+| `clawban-integrations/src/linear/tests.rs` `one_issue_comes_with_its_comments_when_asked` | `linear/gql_tests.blood` "one issue, a search, and what is due". They always come along; each is cut at 20,000 bytes and says so |
 | `clawban-integrations/src/linear/tests.rs` `states_come_in_linears_order` | `linear/gql_tests.blood` "states come in Linear's order, and projects and milestones with what they say" |
 | `clawban-integrations/src/linear/tests.rs` `a_mutation_that_did_not_work_is_a_refusal` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
 | `clawban-integrations/src/linear/tests.rs` `update_set_sends_milestone_id` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
@@ -111,18 +111,17 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 | `clawban-integrations/src/linear/loopback_tests.rs` `a_connection_that_says_nothing_is_not_the_request` | `linear/sign_in_tests.blood` "a slow, silent or endless request holds up nobody, and the wait has an end" |
 | `clawban-integrations/src/linear/loopback_tests.rs` `the_users_no_is_passed_on` | `linear/sign_in_tests.blood` "only a request with the right check value ends the wait, and the page repeats nothing of it" |
 
-### Wanted differences
+### What it does on purpose
 
-- A request without the right check value gets a short no and the wait goes on; in Rust the first request ends the sign-in, so any
-  page in the browser could break it off. A connection has ten seconds for its request.
+- A request without the right check value gets a short no and the wait goes on, so no page in the browser can break off a sign-in. A
+  connection has ten seconds for its request.
 - A dry run doesn't renew a sign-in whose token has run out, since a refresh token works once. It says `DryRun` and that the sign-in
-  has run out. Rust renews it.
+  has run out.
 - A refresh doesn't write back a sign-in that was taken away while it ran.
-- By the tools, a list with a row that can't be read is a failure, as by the key; Rust shows the rest and removes no card. A list may
-  have 6,000 issues either way, where Rust stops at 2,000 by the tools.
-- When Linear saved a change but can't be asked what became of it, that counts as "nobody knows" and never as "not sent". In Rust a
-  new issue could be made twice there.
-- A list or an answer that comes after the board was unlinked, or linked to something else, changes nothing. Rust doesn't look.
+- By the tools, a list with a row that can't be read is a failure, as by the key. A list may have 6,000 issues either way.
+- When Linear saved a change but can't be asked what became of it, that counts as "nobody knows" and never as "not sent", so that no
+  issue is made twice.
+- A list or an answer that comes after the board was unlinked, or linked to something else, changes nothing.
 - An empty list of milestones by the tools is a failure of its own (`NotFound`), as it may be a reply that wasn't understood.
 
 ## Links and Donzo
