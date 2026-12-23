@@ -7,6 +7,7 @@ use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace, Thr
 use clawban_domain::card::session::default_project;
 use clawban_engine::crew::chosen_model;
 use clawban_engine::ports::Lookups;
+use clawban_engine::services::PANICKED;
 use clawban_integrations::t3::models::{
     ModelSelection, OptionSelection, OptionValue, Provider, ThreadRole,
 };
@@ -16,6 +17,7 @@ use rune::{FileDialogOptions, TextEdit, Tx};
 
 use super::state::{NewSession, Picker, Projects};
 use crate::screens::settings::outside::{Outside, Refused};
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::state::AppState;
 use crate::startup::PortsFor;
 
@@ -23,6 +25,15 @@ use crate::startup::PortsFor;
 pub struct FromT3 {
     pub projects: Projects,
     pub providers: Vec<Provider>,
+}
+
+impl AfterPanic for FromT3 {
+    fn after_panic() -> Self {
+        Self {
+            projects: Projects::Failed(PANICKED.to_owned()),
+            providers: Vec::new(),
+        }
+    }
 }
 
 fn read_t3(from: &dyn Lookups) -> FromT3 {

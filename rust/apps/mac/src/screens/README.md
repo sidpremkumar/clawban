@@ -37,7 +37,8 @@ pub const SCREEN: Screen = Screen {
   the shell doesn't answer go to each screen's `on_command` until one returns `true`. `SyncLinear`, `NewCard`,
   `LinkLinearIssue`, `EditCardLabels` and `SwitchCardThread` wait for a screen.
 - **Work that takes time.** `app.in_background(work, done, tx)`. Nothing reads a file, waits for a process or talks to
-  the network on the UI thread. In a test without a window it runs right there.
+  the network on the UI thread. In a test without a window it runs right there. Work that panics is written down, and
+  `done` gets what `AfterPanic` says for its answer: a failure, so what waits for it stops waiting.
 - **Colours and sizes.** `app.theme()`, and the parts in `clawban_kit`. `views::ring` draws the focus ring on a control
   of your own.
 - **Toasts.** `app.warn(..)` and `app.show_toast(..)`.

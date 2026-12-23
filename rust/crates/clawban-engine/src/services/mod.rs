@@ -16,7 +16,7 @@ use crate::events::{Change, Event};
 use crate::outbound::Outbound;
 use crate::outbound::live::{LiveRefused, Permit};
 
-pub use care::{Care, Patient, Round};
+pub use care::{Care, PANICKED, Patient, Round};
 pub use desk::Desk;
 use runner::Runner;
 

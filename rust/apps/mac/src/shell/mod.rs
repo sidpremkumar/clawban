@@ -1,5 +1,6 @@
 //! The window around the screens: what is on show, the sidebar, the toolbar, history, dialogs and toasts.
 
+pub mod after_panic;
 pub mod command;
 pub mod dialogs;
 mod dispatch;

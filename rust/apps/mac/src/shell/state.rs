@@ -16,6 +16,7 @@ use clawban_engine::engine::Engine;
 use clawban_engine::events::{Change, Event};
 use clawban_engine::ports::Work;
 use clawban_engine::query::{Seen, View, shows_shipping_yard};
+use clawban_engine::services::Care;
 use clawban_integrations::http::status::ServiceStatus;
 use clawban_integrations::theme_sync::T3Theme;
 use clawban_kit::theme::{
@@ -333,6 +334,12 @@ impl AppState {
         if let Some(engine) = self.engine() {
             let _ = engine.apply(command);
         }
+    }
+
+    /// Looks after whatever runs off the UI thread. Without boards there is no engine yet, only its folder.
+    pub fn care(&self) -> Arc<Care> {
+        let engine = self.engine();
+        engine.map_or_else(|| self.place.care(), Engine::care)
     }
 
     pub fn warn(&mut self, what: impl Into<String>, tx: &mut Tx) {

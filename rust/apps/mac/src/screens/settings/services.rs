@@ -1,6 +1,7 @@
 //! What the Settings window asks of the services outside Clawban: whether a key works, whether T3 and Rex are there, and
 //! what only acts when the app is live. Each call takes time, so make them through `look_up`.
 
+use crate::shell::after_panic::AfterPanic;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use clawban_domain::time::{Clock, SystemClock};
 use clawban_engine::engine::Engine;
 use clawban_engine::outbound::{Act, Acted, Answer, Outbound, OutboundError};
 use clawban_engine::ports::{AgentCli, Openable, PortError};
+use clawban_engine::services::PANICKED;
 use clawban_integrations::clove;
 use clawban_integrations::grafana::GrafanaClient;
 use clawban_integrations::http::UreqClient;
@@ -75,6 +77,17 @@ pub struct T3Facts {
     pub has_token: bool,
     /// The token's file can't be read.
     pub trouble: Option<String>,
+}
+
+impl AfterPanic for T3Facts {
+    fn after_panic() -> Self {
+        Self {
+            found: Workspaces::after_panic(),
+            control: Control::Unavailable,
+            has_token: false,
+            trouble: Some(PANICKED.to_owned()),
+        }
+    }
 }
 
 /// A path with the home folder as `~`.

@@ -12,6 +12,7 @@ use clawban_engine::command::SettingsCommand;
 use clawban_engine::engine::Engine;
 use clawban_engine::outbound::{Act, Sweep};
 use clawban_engine::ports::PictureError;
+use clawban_engine::services::PANICKED;
 use clawban_integrations::clove::{self, Layout};
 use clawban_integrations::git::Git;
 use clawban_integrations::github::GhError;
@@ -27,6 +28,7 @@ use rune::Tx;
 use super::fixtures;
 use super::outside::{Outside, Refused};
 use crate::platform::zone::SystemZone;
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::state::AppState;
 
 /// What T3 has on this Mac.
@@ -55,6 +57,36 @@ pub enum NoLabels {
     NotInstalled,
     SignedOut,
     Because(String),
+}
+
+impl AfterPanic for Workspaces {
+    fn after_panic() -> Self {
+        Self {
+            // It may well be, and then the error says more.
+            is_installed: true,
+            error: Some(PANICKED.to_owned()),
+            ..Self::default()
+        }
+    }
+}
+
+impl AfterPanic for RepoFacts {
+    /// As when git has no answer.
+    fn after_panic() -> Self {
+        Self {
+            is_repo: false,
+            default_branch: None,
+            branches: Vec::new(),
+            layout: Layout::None,
+            has_clove: false,
+        }
+    }
+}
+
+impl AfterPanic for NoLabels {
+    fn after_panic() -> Self {
+        Self::Because(PANICKED.to_owned())
+    }
 }
 
 /// A worktree as the list shows it.

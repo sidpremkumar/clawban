@@ -9,6 +9,7 @@ use rune::{El, Tx, el};
 
 use super::Shown;
 use crate::screens::settings::outside::Outside;
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::state::AppState;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +20,18 @@ pub struct Found {
     pub providers: Vec<Provider>,
     /// What a thread uses when no model is picked. `None` leaves it to T3.
     pub default_model: Option<ModelSelection>,
+}
+
+impl AfterPanic for Found {
+    /// What nobody could look for is taken to be there, so the user can start and is told what is wrong.
+    fn after_panic() -> Self {
+        Self {
+            has_t3: true,
+            has_linear: true,
+            providers: Vec::new(),
+            default_model: None,
+        }
+    }
 }
 
 /// Nothing to see. It reads when a card opens, and again when its project is another.

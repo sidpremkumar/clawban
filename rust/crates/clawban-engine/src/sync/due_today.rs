@@ -18,6 +18,7 @@ use crate::crew::start_captain;
 use crate::engine::Engine;
 use crate::outbound::Outbound;
 use crate::query::View;
+use crate::services::PANICKED;
 
 /// After the launch, so the first sync goes first.
 const FIRST: Duration = Duration::from_secs(20);
@@ -74,6 +75,9 @@ pub enum DueTodayFailed {
     Busy,
     #[error("Connect Linear in Settings first.")]
     NotConnected,
+    /// It panicked.
+    #[error("{PANICKED}")]
+    Broke,
     #[error(transparent)]
     Linear(#[from] LinearError),
     #[error(transparent)]
@@ -144,12 +148,15 @@ impl DueToday {
         if !self.step(Step::Woke) {
             return;
         }
-        let view = self.engine.view();
-        let is_there = || board_of(&view, self.today()).is_some();
-        if (self.linear)().is_some() && (self.engine.settings().due_today.auto || is_there()) {
-            let _ = self.build(Ask::default());
-        }
-        self.step(Step::Finished);
+        let _ = self.finish(|| {
+            let view = self.engine.view();
+            let is_there = || board_of(&view, self.today()).is_some();
+            let is_wanted = self.engine.settings().due_today.auto || is_there();
+            if (self.linear)().is_some() && is_wanted {
+                self.build(Ask::default())?;
+            }
+            Ok(())
+        });
     }
 
     /// Builds the day's board, or adds newly due tickets to it. Blocks until that is done and its captain has started.
@@ -157,9 +164,28 @@ impl DueToday {
         if !self.step(Step::Asked) {
             return Err(DueTodayFailed::Busy);
         }
-        let made = self.build(ask);
+        self.finish(|| self.build(ask))
+    }
+
+    /// Does the work, and can be asked again however it ended.
+    fn finish<T>(
+        &self,
+        work: impl FnOnce() -> Result<T, DueTodayFailed>,
+    ) -> Result<T, DueTodayFailed> {
+        let done = self.engine.care().once("the board of the day", work);
+        let done = done.unwrap_or_else(|| {
+            let mut report = self.report();
+            report.error = Some(PANICKED.to_owned());
+            self.tell(report);
+            Err(DueTodayFailed::Broke)
+        });
         self.step(Step::Finished);
-        made
+        done
+    }
+
+    fn tell(&self, mut report: Report) {
+        report.at = Some(self.engine.now());
+        *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
     }
 
     fn build(&self, ask: Ask) -> Result<DueTodayMade, DueTodayFailed> {
@@ -181,8 +207,7 @@ impl DueToday {
             }
             Err(why) => report.error = Some(why.to_string()),
         }
-        report.at = Some(self.engine.now());
-        *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
+        self.tell(report);
         made
     }
 

@@ -1,14 +1,21 @@
 //! The line at the bottom of the sidebar, its list and the offer of Rex, on a Mac that isn't the demo's.
 
-use clawban_engine::command::BoardCommand;
+use std::sync::Arc;
+
+use clawban_domain::agent_runtime::RuntimeRegistry;
+use clawban_engine::command::{BoardCommand, SettingsCommand};
 use clawban_engine::events::Change;
+use clawban_engine::ports::fakes::{FakeLookups, FakeSecrets, HeldBack};
 use clawban_integrations::http::status::{Level, Service};
+use clawban_store::settings::RexSettings;
 use rune::{Key, Mods};
 
 use super::scenes;
+use crate::shell::outside_tests::FakeRex;
 use crate::shell::route::{About, ImportSource, Route};
-use crate::shell::state::AppState;
-use crate::testing::Rig;
+use crate::shell::state::{AppState, Phase};
+use crate::startup::{Place, PortsFor};
+use crate::testing::{Rig, app_at, on_a_pool};
 
 fn level(rig: &Rig, service: Service) -> Level {
     let all = rig.app().integrations.iter();
@@ -95,4 +102,73 @@ fn without_a_board_rex_is_offered_first() {
     assert!(rig.says("Use Rex Runtime…"));
     rig.click("use-rex");
     assert!(is_offer_open(rig.app()));
+}
+
+/// The demo's boards on a Mac that has Rex, whose services were asked once.
+fn on_a_mac() -> (Rig, Arc<HeldBack>, Arc<FakeLookups>, Arc<FakeSecrets>) {
+    let folder = tempfile::tempdir().unwrap();
+    let mut place = Place::demo(folder.path()).unwrap();
+    let PortsFor::Demo(fakes) = &mut place.ports else {
+        panic!("the demo has fakes");
+    };
+    fakes.runtimes = RuntimeRegistry::default();
+    fakes.runtimes.register(Arc::new(FakeRex::default()));
+    let (lookups, secrets) = (fakes.lookups.clone(), fakes.secrets.clone());
+    let phase = Phase::of(place.open());
+    let mut rig = Rig::with(app_at(place, phase), folder);
+    rig.update(|app, tx| {
+        let rex = RexSettings {
+            enabled: true,
+            ..app.settings().rex.clone()
+        };
+        app.apply(SettingsCommand::Rex(Box::new(rex)), tx).unwrap();
+        app.place.ports = PortsFor::ThisMac;
+    });
+    let held = rig.hold_back();
+    (rig, held, lookups, secrets)
+}
+
+/// Asks the services, as every few minutes.
+fn look(rig: &mut Rig, held: &HeldBack) {
+    rig.update(|app, _| app.refresh_integrations());
+    on_a_pool(|| assert_eq!(held.catch_up(), 1, "it looks"));
+    rig.frames();
+}
+
+#[test]
+fn a_look_that_panics_is_over_and_a_later_one_finds_everything() {
+    // Once while the disk is read, and once while the services are asked.
+    for is_on_disk in [true, false] {
+        let (mut rig, held, lookups, secrets) = on_a_mac();
+        look(&mut rig, &held);
+        assert_eq!(level(&rig, Service::Rex), Level::Ok);
+        if is_on_disk {
+            secrets.bug.plant("read");
+        } else {
+            lookups.bug.plant("rex_panes");
+        }
+        look(&mut rig, &held);
+        assert!(!rig.app().looked.is_looking);
+        assert_eq!(level(&rig, Service::Rex), Level::Ok, "as before");
+
+        look(&mut rig, &held);
+        assert!(!rig.app().looked.is_looking);
+        assert_eq!(level(&rig, Service::Rex), Level::Ok);
+    }
+}
+
+#[test]
+fn a_look_asked_for_during_one_that_panics_is_made() {
+    let (mut rig, held, lookups, _) = on_a_mac();
+    lookups.bug.plant("rex_panes");
+    rig.update(|app, _| {
+        app.refresh_integrations();
+        app.refresh_integrations();
+    });
+    on_a_pool(|| assert_eq!(held.catch_up(), 1));
+    rig.frames();
+    assert_eq!(held.catch_up(), 1, "the one that waited");
+    rig.frames();
+    assert!(!rig.app().looked.is_looking);
+    assert_eq!(level(&rig, Service::Rex), Level::Ok);
 }

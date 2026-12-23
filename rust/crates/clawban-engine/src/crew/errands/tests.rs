@@ -12,7 +12,7 @@ use clawban_domain::mission::plan::MissionStage;
 use super::*;
 use crate::command::{BoardCommand, CardCommand};
 use crate::crew::finished::Farewell;
-use crate::monitor::fakes::Watch;
+use crate::monitor::fakes::{Watch, completed};
 use crate::outbound::Outbound;
 use crate::testing::T0;
 
@@ -176,6 +176,19 @@ fn a_captain_keeps_a_mission_whose_mate_cant_start() {
     assert!(board.crew_messages.is_empty());
     assert_eq!(board.inbox.len(), 1);
     assert!(board.inbox[0].detail.contains("T3 said no"));
+}
+
+#[test]
+fn a_captain_keeps_a_mission_whose_mates_start_panics() {
+    let crew = Crew::new();
+    crew.hands.bug.plant("start");
+    crew.happens(start_planning());
+    crew.work();
+    let start = crew.errands.mate_start(crew.mission);
+    assert_eq!(start, MateStart::FailedAt(T0));
+    assert_eq!(crew.told(), ["captain-1"]);
+    let board = crew.board(crew.board);
+    assert!(board.inbox[0].detail.contains(PANICKED));
 }
 
 #[test]
@@ -452,6 +465,49 @@ fn a_request_for_a_review_is_repeated_while_the_plan_waits_for_one() {
     crew.work();
     crew.errands.leave();
     assert!(crew.waits_for("minion-1"), "it outlives a quit");
+}
+
+#[test]
+fn a_message_that_panics_is_due_again_and_the_next_one_goes_out() {
+    let crew = Crew::new();
+    crew.set_minion(crew.board, "minion-1");
+    crew.in_phase(MissionPhase::Approve);
+    crew.change(|m| m.plan_revision = Some(1));
+    let tell = |effect| {
+        crew.engine.tell(Errand::Mission {
+            board: crew.board,
+            mission: crew.mission,
+            effect: Box::new(effect),
+        });
+    };
+    tell(Effect::AskMinionToVet {
+        text: "Review the plan.".to_owned(),
+        once_told: Box::new(MissionEvent::ReviewRequested { revision: Some(1) }),
+    });
+    tell(Effect::NotifyCaptain("It has a plan.".to_owned()));
+    crew.hands.bug.plant("send minion-1");
+    crew.work();
+    assert_eq!(crew.told(), ["captain-1"]);
+    crew.wait(ASK_AGAIN);
+    crew.work();
+    assert_eq!(crew.told(), ["minion-1"]);
+}
+
+#[test]
+fn an_agent_whose_start_panics_is_said_to_have_failed() {
+    let crew = Crew::new();
+    let card = crew.with_card(ColumnRole::Todo, completed("t-1"));
+    crew.run(CardCommand::SetAgent(card, None));
+    crew.engine.tell(Errand::Mission {
+        board: crew.board,
+        mission: crew.mission,
+        effect: Box::new(Effect::StartAgent(card)),
+    });
+    crew.hands.bug.plant("start");
+    crew.work();
+    let failures = crew.errands.take_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].why, PANICKED);
 }
 
 #[test]

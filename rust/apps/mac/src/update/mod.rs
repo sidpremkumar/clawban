@@ -8,6 +8,7 @@ pub mod waiting;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use clawban_engine::services::Care;
 use rune::task::Queue;
 use rune::{AppHandle, QuitReason, Tx, Waker};
 use rune_update::engine::UpdateEngine;
@@ -78,6 +79,7 @@ impl Updates {
         handle: &AppHandle<S>,
         poll: fn(&mut S, &mut Tx),
         idle: fn(&mut S, &mut Tx),
+        care: &Arc<Care>,
     ) -> Result<Self, NoUpdates> {
         let settings = Settings::of(identity)?;
         let track = Track::from_beta(platform::beta_updates());
@@ -128,7 +130,7 @@ impl Updates {
         if let Some(track) = lab.track.filter(|asked| *asked != track) {
             updates.switch(track);
         }
-        watch_idle(handle.clone(), idle);
+        watch_idle(handle.clone(), idle, care);
         Ok(updates)
     }
 
@@ -270,13 +272,13 @@ impl waiting::Waiting for Updates {
 }
 
 /// Runs `idle` in the app now and then while nobody is at the Mac.
-fn watch_idle<S: 'static>(handle: AppHandle<S>, idle: fn(&mut S, &mut Tx)) {
+fn watch_idle<S: 'static>(handle: AppHandle<S>, idle: fn(&mut S, &mut Tx), care: &Arc<Care>) {
     let look = move || {
         if rune::system_idle_time().is_some_and(|idle| idle >= waiting::IDLE_LIMIT) {
             handle.update(idle);
         }
     };
-    if let Err(why) = repeat(waiting::LOOK_EVERY, look) {
+    if let Err(why) = repeat(care, "watching for an idle Mac", waiting::LOOK_EVERY, look) {
         eprintln!("can't watch for an idle Mac: {why}");
     }
 }

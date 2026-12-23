@@ -201,9 +201,14 @@ impl Monitor {
 
     pub(super) fn label(&self, jobs: Vec<Job>) -> LabelReport {
         let mut report = LabelReport::default();
+        let care = self.engine.care();
         let jobs = self.desk().labelling.begin(jobs);
         for job in jobs {
-            let end = self.label_one(&job, &mut report);
+            let end = care.once("a label", || self.label_one(&job, &mut report));
+            let end = end.unwrap_or_else(|| {
+                report.failed += 1;
+                End::Failed(self.engine.now())
+            });
             self.desk().labelling.end(&job, end);
         }
         report

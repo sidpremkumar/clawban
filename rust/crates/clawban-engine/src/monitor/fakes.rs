@@ -24,6 +24,7 @@ use crate::command::Visit;
 use crate::notify::Tools;
 use crate::outbound::fakes::FakeHands;
 use crate::outbox::Mail;
+use crate::ports::fakes::Bug;
 use crate::testing::{Rig, T0, agent, pane};
 
 /// Holds looks up until it's opened.
@@ -85,6 +86,8 @@ struct Sights {
 pub(crate) struct FakeEyes {
     sights: Mutex<Sights>,
     pub gate: Gate,
+    /// Strikes at "pulls", when GitHub is asked.
+    pub bug: Bug,
 }
 
 impl Default for FakeEyes {
@@ -96,6 +99,7 @@ impl Default for FakeEyes {
                 ..Sights::default()
             }),
             gate: Gate::default(),
+            bug: Bug::default(),
         }
     }
 }
@@ -347,6 +351,7 @@ impl Eyes for FakeEyes {
     }
 
     fn refresh_pulls(&self, urls: &[String], _: &HashSet<String>, _: bool) -> Refreshed {
+        self.bug.strike("pulls");
         let mut sights = self.sights();
         sights.asked_pulls.extend(urls.iter().cloned());
         let mut refreshed = Refreshed::default();
