@@ -1,6 +1,6 @@
 # Canvases
 
-The screen is `screens.canvases`: tabs, menus and sheets. The page of the canvas on show is still to come.
+The screen is `screens.canvases`: tabs, menus and sheets, and the page of the canvas on show. That page's queries are still to come.
 
 | Rust test | Blood |
 | --- | --- |
@@ -18,14 +18,14 @@ The screen is `screens.canvases`: tabs, menus and sheets. The page of the canvas
 | `mac/src/screens/canvases/tests.rs` `a_canvas_goes_only_after_the_user_said_so` | `screens/canvases/canvases_tests.blood` "a canvas goes only after the user said so" |
 | `mac/src/screens/canvases/tests.rs` `a_studio_page_is_linked_renamed_and_unlinked` | `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |
 | `mac/src/screens/canvases/tests.rs` `a_page_gets_an_answer_to_each_query_or_why_there_is_none` | later: step 8: `screens.canvases`: a page's queries |
-| `mac/src/screens/canvases/tests.rs` `a_page_opens_links_and_nothing_else` | later: step 8: `screens.canvases`: the page of the canvas on show |
-| `mac/src/screens/canvases/tests.rs` `a_part_of_a_page_is_quoted_in_the_chat_it_is_in` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `a_page_opens_links_and_nothing_else` | `screens/canvases/page_tests.blood` "a page's link and the part the user picked go to the app, and nothing else it says or tries", `shell/page_tests.blood` "a real click opens one link, whatever the page does with the event, and nothing from a frame" |
+| `mac/src/screens/canvases/tests.rs` `a_part_of_a_page_is_quoted_in_the_chat_it_is_in` | `screens/canvases/page_tests.blood` "a page's link and the part the user picked go to the app, and nothing else it says or tries". The app puts the line into the box, in step 8; a page in a chat comes later in step 8 |
 | `mac/src/screens/canvases/tests.rs` `a_canvas_in_the_chat_gets_taller_and_opens_in_its_tab` | later: step 8: a canvas in a chat, an inbox item or the Bridge |
-| `mac/src/screens/canvases/tests.rs` `a_page_under_a_popover_gets_no_clicks` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `a_page_under_a_popover_gets_no_clicks` | `shell/covers_tests.blood` "what the kit draws over a native view in a dialog is cut out of it, a toast too, whose card doesn't call itself an overlay" |
 | `mac/src/screens/canvases/tests.rs` `a_popover_closes_with_what_it_hangs_from` | later: step 8: `screens.captain`: its popovers |
-| `mac/src/screens/canvases/tests.rs` `tab_reaches_the_retry_wherever_a_page_cannot_be_read` | later: step 8: `screens.canvases`: the page of the canvas on show |
-| `mac/src/screens/canvases/tests.rs` `pages_hear_that_command_is_held` | later: step 8: `screens.canvases`: the page of the canvas on show |
-| `mac/src/screens/canvases/tests.rs` `a_page_hears_of_its_board_only_when_that_changed` | later: step 8: `screens.canvases`: the page of the canvas on show |
+| `mac/src/screens/canvases/tests.rs` `tab_reaches_the_retry_wherever_a_page_cannot_be_read` | `screens/canvases/page_tests.blood` "a page that can't be shown says why, and Tab reaches Try Again" |
+| `mac/src/screens/canvases/tests.rs` `pages_hear_that_command_is_held` | `shell/page_tests.blood` "a real click with ⌘ held picks the part it is on, and a script's never does" |
+| `mac/src/screens/canvases/tests.rs` `a_page_hears_of_its_board_only_when_that_changed` | `screens/canvases/page_tests.blood` "a page hears of its board once it is there, and again only when that changed" |
 | `mac/src/screens/canvases/tests.rs` `an_inbox_items_page_stands_in_the_item` | later: step 8: a canvas in a chat, an inbox item or the Bridge |
 | `mac/src/screens/canvases/tests.rs` `the_yard_shows_the_boards_canvas_and_the_missions_its_own` | `screens/canvases/canvases_tests.blood` "the yard keeps its pick until another canvas is the main one, and a mission shows its own alone" |
 | `mac/src/screens/canvases/tests.rs` `a_query_that_was_answered_is_not_asked_again_at_once` | later: step 8: `screens.canvases`: a page's queries |
