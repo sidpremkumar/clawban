@@ -262,6 +262,7 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
   that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
   `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
+  Until `missions` is plugged in, the engine refuses `Answer` and `Continue` from everybody but the user.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` edit by an agent that changes the board's `project_folder`.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.

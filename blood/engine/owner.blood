@@ -139,9 +139,12 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
     while i < todo.len() {
         if i > MOST_FOLLOW { fail data.Refused { why: "That change brings about others without an end." } }
         let command: data.Command = todo[i].clone()
-        // Only the rules know who may answer for the user, and here nobody would be left to ask about.
-        if i > 0 && (command is .Mission(.Answer { .. }) || command is .Mission(.Continue { .. })) {
-            fail data.Refused { why: "Answering for the user can't follow from another change." }
+        if command is .Mission(.Answer { .. }) || command is .Mission(.Continue { .. }) {
+            // Only the rules know who may answer for the user, and here nobody would be left to ask about.
+            if i > 0 { fail data.Refused { why: "Answering for the user can't follow from another change." } }
+            // Goes when `missions` is plugged in, which knows whose captain and whose mate asks. Until then it's the user alone,
+            // whatever stands in for those rules.
+            if ask.by != .User { fail data.Refused { why: "Only the user answers and continues a mission." } }
         }
         if command is .Crew(.SendAgain { board }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }

@@ -169,25 +169,50 @@ test "a watcher's words are saved but not remembered as a change" {
     }
 }
 
-/// Stands in for `missions`: it says who it was asked by, and refuses a minion.
+/// Stands in for `missions`: it says yes to everybody, and by whom it was asked.
 layer Hears: data.MissionRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        if by is .Minion { .. } { fail data.Refused { why: "Not a minion." } }
         data.Outcome { answer: data.Answer { made: [], notes: [std.json.encode<data.Caller>(by)] }, next: [] }
     }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
-test "the rules of missions hear who asked just as it came, and their no counts" {
+const MISSION: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
+fn agents() -> Vec<data.Caller> { [.Agent, .Minion { board: HOME }, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] }
+fn asked_by(by: data.Caller, what: data.MissionCommand) -> data.Ask { data.Ask { change: "${std.json.encode<data.Caller>(by)}${std.json.encode<data.MissionCommand>(what)}", by, command: .Mission(what.clone()) } }
+fn speaking() -> Vec<data.MissionCommand> { [.Continue { mission: MISSION, stage: .None }, .Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }] }
+
+test "the rules of missions hear who asked just as it came" {
     provide { files.Fake, TitleRules, Hears, Plain } {
         let o: Owner = opened("one")?
-        let mission: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
-        for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission }, .CardAgent { board: HOME, card: FIRST }] {
-            let said: str = std.json.encode<data.Caller>(by)
-            assert o.act(data.Ask { change: said.clone(), by, command: .Mission(.Continue { mission, stage: .None }) }, AT)?.notes == [said]
+        let callers: Vec<data.Caller> = agents()
+        callers.push(.User)
+        for by in callers { assert o.act(asked_by(by, .RequestReview { mission: MISSION }), AT)?.notes == [std.json.encode<data.Caller>(by)] }
+    }
+}
+
+test "until missions are here, nobody but the user answers or continues one, whatever the rules say" {
+    provide { files.Fake, TitleRules, Hears, Plain } {
+        let o: Owner = opened("one")?
+        let _ = o.act(asking("a", "Prune"), AT)?
+        let (file, boards): (str, json.Kept<data.Workspace>) = (std.sys.Fs.read_text("$FOLDER/$FILE")?, o.boards.clone())
+        for by in agents() {
+            for what in speaking() {
+                let done: Done = o.act_all([asked_by(by, what)], AT)
+                assert why(done.answers[0]) == "Only the user answers and continues a mission." && done.after.is_empty()
+            }
         }
-        let no: data.Ask = data.Ask { change: "m", by: .Minion { board: HOME }, command: .Mission(.Continue { mission, stage: .None }) }
-        assert why(try o.act(no, AT)) == "Not a minion."
+        assert std.sys.Fs.read_text("$FOLDER/$FILE")? == file && o.boards == boards
+        for what in speaking() { assert o.act(asked_by(.User, what), AT)?.notes == [std.json.encode<data.Caller>(.User)] }
+    }
+    // Without those rules the user is refused too, and nothing is passed on.
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for what in speaking() {
+            let done: Done = o.act_all([asked_by(.User, what)], AT)
+            assert why(done.answers[0]) == "No missions here." && done.after.is_empty()
+        }
+        assert !std.sys.Fs.exists("$FOLDER/$FILE")?
     }
 }
 
