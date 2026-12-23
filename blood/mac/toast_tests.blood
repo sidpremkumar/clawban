@@ -1,36 +1,28 @@
 namespace mac
 
-priv fn page(a: Mac, mut v: ui.View<Msg>) { shell.App.draw(a, Win.Main, mut v) }
-
-priv fn settle(mut a: Mac, mut w: ui.Scene<Msg>) {
-    let host = ui.FakeShell {}
-    shell.App.prepare(mut a, Win.Main, ui.Size { w: 1280.0, h: 800.0 }, { t, _ => t.len().to_f32() * 8.0 }, { _, _, at => [b.to_f32() * 8.0 for b in at] })
-    w.invalidate()
-    let _ = w.step_with(a, mut host, ui.OutlineText {}, page)
-}
-
 test "the toast lies inside the window, and the box to write in gets the focus beside it" {
-    let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new(), shows_text: true, notice: "Clawban hit a bug and closed." }
-    let w = ui.Scene.open<Msg>(256, 1280.0, 800.0)
-    w.prefer(.Instant)
-    let cmds = ui.Cmds.new<Msg>()
-    shell.App.update(mut a, Msg.System { is: shell.System {} }, mut cmds)
-    let said = [ask.clone() for ask in shell.App.asks(mut a) if ask is .Say { .. }]
-    assert said.len() == 1 && said[0] is .Say { text, urgent: false } && text.contains("closed") && !shell.App.asks(mut a).any({ ask => ask is .Say { .. } })
-    settle(mut a, mut w)
-    let .Some(toast) = w.rect_of(ui.key("mac").child("toasts").child("stack").index(1)) else { assert false; return }
+    let r = rig()
+    r.a.notice = "Clawban hit a bug and closed."
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    r.hear(.System { is: shell.System {} })
+    let said = [ask.clone() for ask in shell.App.asks(mut r.a) if ask is .Say { .. }]
+    assert said.len() == 1 && said[0] is .Say { text, urgent: false } && text.contains("closed") && !shell.App.asks(mut r.a).any({ ask => ask is .Say { .. } })
+    let .Some(toast) = r.w.rect_of(ui.key("mac").child("toasts").child("stack").index(1)) else { assert false; return }
     assert toast.x > 640.0 && toast.x + toast.w <= 1280.0 && toast.y >= 0.0 && toast.h > 20.0
     // The press on "Dismiss" also brings what AppKit says when someone clicks into the box.
     let (x, y) = (toast.x + toast.w - 24.0, toast.y + 20.0)
     for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {
-        w.input_with(mut a, ev, page, { s, move m, move cmds =>
+        r.w.input_with(mut r.a, ev, shown, { s, move m, move cmds =>
             shell.App.update(mut s, m, mut cmds)
-            shell.App.update(mut s, Msg.Text { it: .Typed { heard: .Focus } }, mut cmds)
+            shell.App.update(mut s, Msg.Chat { it: .Typed { slot: s.window.chats.screen.now.to_u32() + 1, heard: .Focus } }, mut cmds)
             cmds
         })
-        settle(mut a, mut w)
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, shown)
     }
-    assert a.toasts.is_empty()
-    let (.Some(at), .Some(write)) = (w.rect_of(w.focused()), w.rect_of(ui.key("mac").child("window").child("write"))) else { assert false; return }
+    assert r.a.toasts.is_empty()
+    let (.Some(at), .Some(write)) = (r.w.rect_of(r.w.focused()), r.w.rect_of(ui.key("mac").child("screens").child("rest").child("middle").child("talk").child("chat").child("write"))) else { assert false; return }
     assert at.w > 0.0 && at.y >= write.y && at.y + at.h <= write.y + write.h
 }
