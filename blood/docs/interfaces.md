@@ -471,7 +471,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `import_linear_issue` | `CardCommand.ImportIssue` |
 | `import_t3_thread`, `import_rex_session` | `AgentCommand.Import`, always onto a new card; only here may an agent say hands-off |
 | `set_pr_labels` | `BoardCommand.Edit` |
-| `watch_pr` | `PullCommand.Watch`, `Unwatch`; without `pr`, `Read.Board` |
+| `watch_pr` | `PullCommand.Watch`, `Unwatch`, whose is decided by the seat; `thread` only from the user; without `pr`, `Read.Board` |
 | `start_agent`, `send_to_agent`, `answer_agent` | `AgentCommand.Start`, `Send`, `Answer` |
 | `read_agent` | `Read.Chat` |
 | `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle`, which keeps the worktree |

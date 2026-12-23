@@ -264,13 +264,28 @@ priv fn set_hands_off(mut boards: data.Workspace, id: base.Id<base.of.Card>, on:
 /// To compare two addresses of pull requests. GitHub takes them in any case, and people leave out `https://`.
 priv fn pull_key(url: str) -> str {
     let lower: str = std.text.lower(url.trim())
-    pull_name(if lower.starts_with("http") { lower } else { "https://$lower" })
+    let whole: str = if lower.starts_with("http") { lower } else { "https://$lower" }
+    pull_name(whole) ?? whole
 }
 
-/// A pull request's address without what may follow its number: `github.com/acme/garden/pull/7`.
-priv fn pull_name(url: str) -> str {
+/// A pull request's address without what may follow its number: `github.com/acme/garden/pull/7`. `.None` for any other address.
+priv fn pull_name(url: str) -> Option<str> {
     let parts: Vec<str> = [part.clone() for part in url.trim().split("/") if !part.is_empty()]
-    if parts.len() < 6 || !parts[1].ends_with("github.com") || parts[4] != "pull" { return url.trim() }
+    if parts.len() < 6 || !(std.text.lower(parts[1]) is "github.com" | "www.github.com") || parts[4] != "pull" { return .None }
     let number: str = parts[5].split("?")[0].split("#")[0].clone()
-    "github.com/${parts[2]}/${parts[3]}/pull/$number"
+    if !is_repo_part(parts[2]) || !is_repo_part(parts[3]) || number.is_empty() { return .None }
+    let digits: [u8] = number[..]
+    for b in digits { if b < 48 || b > 57 { return .None } }
+    .Some("github.com/${parts[2]}/${parts[3]}/pull/$number")
+}
+
+/// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.
+priv fn is_repo_part(text: str) -> bool {
+    let only_dots: bool = true
+    let bytes: [u8] = text[..]
+    for b in bytes {
+        if b != 46 { only_dots = false }
+        if !(b == 45 || b == 46 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { return false }
+    }
+    !only_dots
 }

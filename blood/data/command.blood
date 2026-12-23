@@ -290,8 +290,9 @@ pub struct CardDraft {
 
 /// `pull` is a pull request's address.
 @derive(std.Json, Eq) pub enum PullCommand {
-    Watch { board: base.Id<base.of.Board>, pull: str, thread: base.TextId<base.of.Thread>, why: Option<str> }
-    Unwatch { board: base.Id<base.of.Board>, pull: str }
+    /// `thread` is only for the user, and a coordinator of that board; `.None` is the captain. A coordinator that asks has its own.
+    Watch { board: base.Id<base.of.Board>, pull: str, thread: Option<base.TextId<base.of.Thread>>, why: Option<str> }
+    Unwatch { board: base.Id<base.of.Board>, pull: str, thread: Option<base.TextId<base.of.Thread>> }
     Act { pull: str, act: PullAct }
 }
 
