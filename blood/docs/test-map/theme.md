@@ -31,3 +31,6 @@
 | `clawban-kit/src/theme/css.rs` `oklch_matches_t3s_iris_exactly` | `kit/theme/derive_tests.blood` "CSS colours are read in every form themes use, and nothing else is" |
 | `clawban-kit/src/theme/css.rs` `angles_come_in_every_css_unit` | `kit/theme/derive_tests.blood` "CSS colours are read in every form themes use, and nothing else is" |
 | `clawban-kit/src/theme/css.rs` `what_only_looks_like_a_colour_is_refused` | `kit/theme/derive_tests.blood` "CSS colours are read in every form themes use, and nothing else is" |
+| `mac/src/screens/settings/followed.rs` `a_theme_the_user_made_keeps_the_side_it_has` | `screens/theme/theme_tests.blood` "a theme that T3 Code shows by day or by night comes before the whole, if it has that look" |
+| `mac/src/screens/settings/followed.rs` `a_theme_picked_for_one_side_comes_before_the_whole` | `screens/theme/theme_tests.blood` "a theme that T3 Code shows by day or by night comes before the whole, if it has that look" |
+| `mac/src/screens/settings/followed.rs` `a_theme_that_is_gone_is_t3s_own` | `screens/theme/theme_tests.blood` "a picked theme is the one drawn, and one that is gone or lacks a look falls back", "a theme that T3 Code shows by day or by night comes before the whole, if it has that look" |

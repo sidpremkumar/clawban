@@ -191,6 +191,19 @@ pub fn Agent.is_working(agent: Agent) -> bool {
     agent.status.is_active() || agent.background_work.is_some() || (agent.runs_in() == .T3 && agent.status == .Waiting && !agent.needs_input())
 }
 
+/// It is in a run, or stopped in the middle of one to wait. In a mission it has one of the parallel places. One whose run is over and
+/// that only watches something, such as its checks, has none: it changes no files, so the next stage needn't wait for it.
+pub fn Agent.holds_a_place(agent: Agent) -> bool { agent.status.is_active() || agent.status == .Waiting || agent.needs_input() }
+
+/// The same, or its run is over and something it started goes on. Another agent beside it would be in its way.
+pub fn Agent.is_live(agent: Agent) -> bool { agent.holds_a_place() || agent.background_work.is_some() }
+
+/// Its own thread sees everything of that pull request but the merge itself. T3 says it as "Watching PR #12" or "Watching PRs #7, #12".
+pub fn Agent.watches_pull(agent: Agent, number: u64) -> bool {
+    let work: str = agent.background_work ?? ""
+    work.starts_with("Watching PR") && work.replace(",", " ").split(" ").any({ word => word == "#$number" })
+}
+
 /// It finished and gave the work back. With a pull request that is open or merged, that is what the work goes on with.
 pub fn Agent.gave_back(agent: Agent) -> bool {
     if !(agent.status is .Completed | .Idle) || agent.needs_input() || agent.is_working() { return false }
@@ -203,6 +216,19 @@ pub fn Agent.has_open_pull(agent: Agent) -> bool { agent.pull_requests.any { pul
 /// At least one is merged, and none is open or unknown.
 pub fn Agent.is_all_merged(agent: Agent) -> bool {
     agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
+}
+
+/// Labels for GitHub: split at commas, trimmed, and each once whatever its case, as it was first spelled.
+pub fn tidy_labels(labels: Vec<str>) -> Vec<str> {
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<str> = []
+    for entry in labels {
+        for part in entry.split(",") {
+            let label: str = part.trim()
+            if !label.is_empty() && seen.insert(std.text.lower(label)) { out.push(label) }
+        }
+    }
+    out
 }
 
 /// What it is at, in a word or two. What it asks, and whose turn it is, is for whoever shows it to say.
@@ -257,11 +283,12 @@ pub fn Agent.is_same_but_for_time(old: Agent, new: Agent) -> bool {
 
 /// Whether both name one thread. T3's go by more than one name; Rex's ids are its own.
 pub fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.Thread>) -> bool {
-    one == other || (!one.text.starts_with("rex:") && !other.text.starts_with("rex:") && thread_key(one) == thread_key(other))
+    thread_key(one) == thread_key(other)
 }
 
-/// A T3 thread's id without what is before the last colon in some, and in lowercase.
+/// The same for each name of one thread. T3's: without what is before the last colon in some, and in lowercase. Rex's: the whole id.
 pub fn thread_key(id: base.TextId<base.of.Thread>) -> str {
+    if id.text.starts_with("rex:") { return id.text.clone() }
     let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
     std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
 }
