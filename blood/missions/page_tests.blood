@@ -94,6 +94,20 @@ test "the page names what the user can press" {
     assert line.buttons().is_empty()
 }
 
+test "the page says what was let go until it has started" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    assert w.page(LATER).missions[0].let_go.is_none()
+    assert w.does(.User, .Continue { mission: mission_id(), stage: .None }) == "" && w.buttons() == [STOP]
+    assert w.page(LATER).missions[0].let_go == .Some(on_to(2, ["S2", "S3", "S4"]))
+    w.agent(1, .Running)
+    assert w.page(LATER).missions[0].let_go == .Some(on_to(2, ["S3", "S4"]))
+    let m: data.Mission = w.m()
+    m.autonomy = .RunToEnd
+    w.set(m)
+    assert w.page(LATER).missions[0].let_go.is_none()
+}
+
 test "no Continue is offered while a decision waits" {
     let w: World = World.building(diamond(), .PauseEachStage, [])?
     w.pr(0, .Open)

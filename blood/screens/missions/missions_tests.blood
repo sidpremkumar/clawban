@@ -206,11 +206,8 @@ test "only the plan that stood before the user is approved or sent back" {
 
 test "a plan that comes on show by itself is read before it is approved, whichever stood there before" {
     let r = planned()
-    let other = r.page.missions[0].clone()
-    other.mission.id = made_up_id(6)
-    other.mission.title = "Light the quay"
-    other.mission.plan_revision = .Some(7)
-    r.page.missions.push(other)
+    let first = r.page.missions[0].clone()
+    r.page.missions.push(data.MissionRow { mission: data.Mission { id: made_up_id(6), title: "Light the quay", plan_revision: .Some(7), ..first.mission.clone() }, ..first })
     for (i, live) in [(3u64, 6u64), (0, 1)] {
         r.page.missions[i].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
         r.board.board.live_mission_id = .Some(made_up_id(live))
@@ -340,7 +337,7 @@ test "a folded mission keeps what it waits for in reach, and says what goes on" 
     assert r.shows("Continue W2 · S2, S3") && r.shows("Starts S2 Splice the long ones, S3 Label the hooks")
     let _ = r.outs()
     r.press("Continue W2")
-    assert r.outs() == "continue W2"
+    assert r.outs() == "continue Wave 2 (S2, S3)"
     r.a.s.answered(made_up_id(2), "")
     r.page.missions[1].next = [.Continue { wave: 3, stages: ["S3"], shared: false }]
     r.news()
@@ -406,15 +403,19 @@ test "a build shows its stages, what was proven, and all that a Continue starts"
     // On the board's tab it waits with its own words, before the proposals.
     for words in ["Sort the ropes is paused", "Continue to Wave 2 (S2, S3)?", "S3: Label the hooks", "Start planning a mission?"] { assert r.shows(words) }
     r.press("Continue to Wave 2 (S2, S3)")
-    assert r.outs() == "continue W2"
+    assert r.outs() == "continue Wave 2 (S2, S3)"
     r.a.s.answered(made_up_id(2), "")
     r.press("Sort the ropes, cards done")
     for words in ["S1, PR open: Count the ropes", "S1 proof stale, abc1234 → def5678", "S2, Not started: Splice the long ones", "One Continue authorizes all of Wave 2 (S2, S3); starts once S1 merges."] { if !r.shows(words) { assert words == "is on screen" } }
     r.press("#12")
     r.press("Continue to Wave 2 (S2, S3)")
     r.press("Continue to Wave 2 (S2, S3)")
-    assert r.outs() == "show 2, https://example.com/harbour/pull/12, continue W2"
+    assert r.outs() == "show 2, https://example.com/harbour/pull/12, continue Wave 2 (S2, S3)"
     r.a.s.answered(made_up_id(2), "")
+    // The page of the board has the card. Without it there is no pull request to open.
+    r.board.cards[0].pulls = []
+    r.news()
+    assert !r.shows("#12")
     r.press("S1 proof stale")
     for words in ["S1 proof · from the PR description · abc1234", "Walked the pier twice and counted 41 ropes both times.", "Proof stale (abc1234 → def5678): commits were pushed after it was recorded."] { assert r.shows(words) }
     // The proof is taken back, and what showed it goes with it.
@@ -504,20 +505,17 @@ test "a Continue says what starts at once, what waits, and what goes on once it 
             let of = if i == 1 { after.clone() } else { after3.clone() }
             row.stages[i].unblocked = of == ""
             row.stages[i].after = if of == "" { [] } else { [move of] }
-            row.stages[i].stage.continued_at = .Some(base.Moment { ms: 1 })
         }
         if !shared { row.stages.truncate(2) }
-        let .Some(go) = let_go(row) else { assert false; return }
+        let go = Go { wave: 2, stages: if shared { ["S2", "S3"] } else { ["S2"] }, shared }
         assert go.starts(row) == starts && go.goes_on(row, 3) == on
-        // Nothing was pressed yet, a stage before it isn't up, or it runs to the end: there is nothing to say.
-        let other = row.clone()
-        other.stages[1].stage.continued_at = .None
-        assert let_go(other) is .None
-        other = row.clone()
-        other.stages[0].stands = .Working
-        assert let_go(other) is .None
-        row.mission.autonomy = .RunToEnd
-        assert let_go(row) is .None
+        // The page says when that is, in place of the button.
+        let r = rig()
+        r.press("Sort the ropes, cards done")
+        r.a.s.at_once = 3
+        r.page.missions[1] = data.MissionRow { next: [], let_go: .Some(.Continue { wave: 2, stages: go.stages.clone(), shared }), ..row }
+        r.news()
+        assert r.shows(on) && !r.shows("Continue to")
     }
 }
 

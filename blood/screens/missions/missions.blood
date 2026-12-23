@@ -282,9 +282,9 @@ priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act) {
         .SendBack => .Mission(.SendBack { mission: id, plan_revision: revision, note: if note == "" { .None } else { .Some(note.clone()) } })
         .Cancel => .Mission(.Cancel { mission: id, delete_unstarted: s.deletes && s.unstarted(id) > 0 })
         .Continue => {
-            // The wave by its name: should another one wait by then, the engine refuses.
+            // By its whole name: should other stages wait by then, the engine refuses.
             let .Some(go) = continue_of(s.rows[r]) else { return }
-            .Mission(.Continue { mission: id, stage: .Some("W${go.wave}") })
+            .Mission(.Continue { mission: id, stage: .Some(go.name()) })
         }
         .Rerun => .Mission(.Rerun { mission: id })
         .FinishAnyway => .Mission(.FinishAnyway { mission: id })

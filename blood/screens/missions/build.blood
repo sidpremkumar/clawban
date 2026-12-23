@@ -23,7 +23,7 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
         v.col("stages", ui.Box { gap: 8.0 }) { mut v =>
             let (waves, ordered) = (waves(row), is_ordered(row))
             label(mut v, "label", stages_title(waves, s.most()), t)
-            for w in 0..waves.len() { for i in waves[w] { draw_built(mut v, row, row.stages[i], if ordered { w + 1 } else { 0 }, t) } }
+            for w in 0..waves.len() { for i in waves[w] { draw_built(mut v, s, row, row.stages[i], if ordered { w + 1 } else { 0 }, t) } }
         }
         draw_chain(mut v, row, t)
         draw_changes(mut v, s, m, t)
@@ -33,7 +33,7 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
         } } else if continue_of(row) is .Some(go) {
             // A change to the plan is settled first.
             draw_go(mut v, s, row, go, if waiting > 0 { .Plain } else { .Primary }, t)
-        } else if let_go(row) is .Some(go) { small(mut v, "goes-on", go.goes_on(row, s.most()), .TextDim, t) }
+        } else if row.let_go is .Some(press) && go_of(press) is .Some(go) { small(mut v, "goes-on", go.goes_on(row, s.most()), .TextDim, t) }
     }
 }
 
@@ -58,7 +58,7 @@ fn draw_waits(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
 }
 
 /// A stage with its pull request and what was proven of it.
-priv fn draw_built(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, wave: u64, t: kit.Theme) {
+priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: data.StageRow, wave: u64, t: kit.Theme) {
     let (is, tone) = stand_words(one.stands)
     v.col(one.tag, ui.Box { gap: 3.0 }) { mut v =>
         v.describe(0, "${one.tag}, $is: ${one.stage.title}")
@@ -69,7 +69,7 @@ priv fn draw_built(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow,
             draw_size(mut v, one, t)
             tag(mut v, "is", is, tone, t)
         }
-        let pull = pull_of(one)
+        let pull = s.pull_of(one)
         if pull is .Some(_) || has_proof(one.stage) || one.stands is .PrOpen | .Merged { v.row("shown", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             if pull is .Some(pull) { kit.button(mut v, "pull", "#${pull.number} ↗", kit.ButtonLook { kind: .Bare, tip: "Open PR #${pull.number}: ${pull.title}" }, t, .Wish(.Web(pull.url.clone()))) }
             if !has_proof(one.stage) { v.text("none", "no proof", t.words(mut v, .Micro, .RedText)); return }
@@ -89,7 +89,7 @@ priv fn draw_built(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow,
 fn draw_proof(mut v: ui.View<In>, one: data.StageRow, t: kit.Theme) {
     let from = if one.stage.proof_source == .Some(.Pr) { "from the PR description" } else { "recorded by the mate" }
     let sha = one.stage.proof_head_sha ?? ""
-    let on = if sha == "" { "" } else { " · ${first_of(sha, 7)}" }
+    let on = if sha == "" { "" } else { " · ${base.first_chars(sha, 7)}" }
     v.text_box("title", "${one.tag} proof · $from$on", .Fill, .Hug, t.strong(mut v, .Meta, .TextDim))
     let diff = proof_diff(one)
     if diff != "" { small(mut v, "old", "Proof stale ($diff): commits were pushed after it was recorded.", .AmberText, t) }
