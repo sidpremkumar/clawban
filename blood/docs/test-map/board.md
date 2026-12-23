@@ -219,7 +219,6 @@ user did; what it needs from the engine or from other screens waits for their st
 | A lifted card is drawn 4.5% larger | It keeps its size, as Blood can't enlarge text. Accepted for now | 12: for the QA list |
 | A title that is too long ends in "…" | It ends after its third line without one, as Blood's text has none | 12: for the QA list |
 | The gap for a card in hand has a dashed edge | A plain edge: a box in Blood has no dashed one, only a drawn line does | 12: for the QA list |
-| Buttons, badges and the line in a card have faint edges and fills | They are stronger: Blood mixes see-through colours in linear light, and `kit`'s are written for sRGB. The board's own edges and gap are mixed as meant | `kit`: with the mission mate |
 | A card shows who it is assigned to, and "Add card" has an import button beside it | To come, with Linear | 6 and 8 |
 | A card with an agent at work has a small claw that opens and closes | `kit.spinner` turns there; the small claw is to come | 8 |
 | The dot of a Done column sparks when a card arrives | To come, with the count of arrivals it needs | 8 |

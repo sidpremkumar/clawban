@@ -89,6 +89,19 @@ class Lines(unittest.TestCase):
                 self.assertIn(printed, said.getvalue())
 
 
+class Colours(unittest.TestCase):
+    def test_no_package_thins_a_finished_colour(self):
+        table = "| `a` | none | no |\n"
+        for file, text, found in (("a/b.blood", "x.scale_alpha(0.3)", True), ("a/b.blood", "t.laid(x, 0.3)", False), ("proofs/c.blood", "x.scale_alpha(0.3)", False)):
+            with self.subTest(file=file, text=text), tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                (root / file).parent.mkdir()
+                (root / file).write_text(text)
+                (root / "AGENTS.md").write_text(table)
+                with mock.patch.multiple(facts, ROOT=root, files=lambda file=file: [file]):
+                    self.assertEqual(facts.deps(), [f"{file}: draw see-through colours with Theme.laid, not scale_alpha"] if found else [])
+
+
 class Map(unittest.TestCase):
     def problems(self, says, *closing):
         with tempfile.TemporaryDirectory() as folder:
