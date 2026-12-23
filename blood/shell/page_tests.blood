@@ -254,14 +254,14 @@ test "what an agent wrote is text on the page, in a diagram and in a chart, and 
 test "text for the other look becomes readable, also when it comes later, and what can be read stays" {
     provide { Native, RunLoop } {
         canvas(r#"<h1 id=t style='color:rgba(255,255,255,.92)'>Status</h1><div style='background:#1D1D22'><span id=b style='color:#fff'>dark</span></div><div id=root></div>"#, .Light)
-        assert saw(PageEvent.Loaded { height: 600.0 })
+        assert saw(kit.WebEvent.Loaded { height: 600.0 })
         assert answers([
             ("colour('#t') + colour('#b')", "rgba(24, 24, 28, 0.9)rgb(255, 255, 255)")
             ("one('#root').innerHTML = '<b id=x style=color:#eee>late</b>'; setTimeout(() => say(colour('#x')), 200); 'set'", "set")
         ])
         assert saw(said("rgba(24, 24, 28, 0.9)"))
         canvas("<p id=a style='color:#FAB838'>warn</p>")
-        assert saw(PageEvent.Loaded { height: 600.0 })
+        assert saw(kit.WebEvent.Loaded { height: 600.0 })
         assert answers([("colour('#a')", "rgb(250, 184, 56)")])
         Native.page_keep(HOST, [])
     }
