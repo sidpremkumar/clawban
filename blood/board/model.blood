@@ -1,0 +1,126 @@
+/// What the board shows, as plain values: whoever keeps the cards works these out. How they are stored is another matter,
+/// and nothing here knows of an engine.
+namespace board
+
+@derive(Copy, Eq, Show)
+pub enum Priority { None, Urgent, High, Medium, Low }
+
+pub struct Due { pub text: str, pub late: bool = false }
+
+/// How the subtasks of a card are getting on.
+@derive(Copy, Eq, Show)
+pub struct Subtasks { pub all: u64, pub done: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum PullState { Open, Draft, Merged, Closed }
+
+/// The one thing about an open pull request worth saying after its number. `Queued` has its place, or 0 when nobody knows.
+@derive(Copy, Eq, Show)
+pub enum Signal { None, Changes, Queued { place: u64 }, Approved, AutoMerge }
+
+@derive(Copy, Eq, Show)
+pub struct Pull { pub number: u64, pub state: PullState = .Open, pub failing: bool = false, pub signal: Signal = .None }
+
+/// What the agent on a card does, or wants.
+@derive(Eq, Show)
+pub enum Agent {
+    /// None yet. `can_start` offers one.
+    None { can_start: bool }
+    Starting
+    Working { since: str }
+    /// It waits for someone: for what, and more about it.
+    Waiting { asks: str, detail: str }
+    Failed { why: str, detail: str }
+    /// Anything else worth a line, such as "Agent finished 2 hours ago"; or nothing.
+    Quiet { says: str }
+}
+
+pub struct Card {
+    pub id: str
+    pub title: str
+    pub issue: str = ""
+    pub priority: Priority = .None
+    pub due: Option<Due> = .None
+    /// Two of them show.
+    pub labels: Vec<str> = []
+    /// The issue or the title of the card this one is part of.
+    pub parent: str = ""
+    pub subtasks: Option<Subtasks> = .None
+    pub agent: Agent = .None { can_start: false }
+    /// Its agent keeps failing the same way: the words of its badge, and what went wrong.
+    pub stuck: str = ""
+    pub stuck_by: str = ""
+    pub pulls: Vec<Pull> = []
+    /// Someone handles it without agents.
+    pub hands_off: bool = false
+}
+
+pub struct Column {
+    pub id: str
+    pub title: str
+    pub color: kit.Srgb
+    pub cards: Vec<Card> = []
+    /// What is in it is finished, so its titles are dim and nothing is late.
+    pub done: bool = false
+    pub collapsed: bool = false
+}
+
+/// A place in a column. While a card is held, `ix` counts the others only, so it is also the index the card has once it lands.
+/// For a column, `col` is its place on the board and `ix` is 0.
+@derive(Copy, Eq, Show)
+pub struct Slot { pub col: u64, pub ix: u64 }
+
+/// Moves a card or, with `column`, a whole column. False, and nothing changes, when there is no such place.
+pub fn move_to(mut cols: Vec<Column>, column: bool, from: Slot, to: Slot) -> bool {
+    if from.col >= cols.len() || to.col >= cols.len() { return false }
+    if column {
+        let .Some(col) = cols.try_remove(from.col) else { return false }
+        cols.insert(to.col, move col) catch { _ => return false }
+        return true
+    }
+    let room = cols[to.col].cards.len() - (if from.col == to.col { 1 } else { 0 })
+    if from.ix >= cols[from.col].cards.len() || to.ix > room { return false }
+    let .Some(card) = cols[from.col].cards.try_remove(from.ix) else { return false }
+    cols[to.col].cards.insert(to.ix, move card) catch { _ => return false }
+    true
+}
+
+pub fn find_card(cols: [Column], id: str) -> Option<Slot> {
+    for col in 0..cols.len() {
+        for ix in 0..cols[col].cards.len() { if cols[col].cards[ix].id == id { return .Some(Slot { col, ix }) } }
+    }
+    .None
+}
+
+/// A board as `scripts/measure/data.py` writes it: titles, issues, priorities and labels.
+@derive(std.Json)
+priv struct FileCard { id: str, title: str, issue: str, priority: u64, label: Option<str> }
+
+@derive(std.Json)
+priv struct FileColumn { id: str, title: str, role: str = "", color: str, cards: Vec<FileCard> }
+
+@derive(std.Json)
+priv struct File { columns: Vec<FileColumn> }
+
+/// The text isn't such a board.
+pub struct NotABoard {}
+
+pub fn parse(text: str) -> Vec<Column> fails { NotABoard } {
+    let file = try { std.json.decode<File>(text)? } catch { _ => fail NotABoard {} }
+    let cols: Vec<Column> = []
+    for c in move file.columns {
+        let cards: Vec<Card> = []
+        for one in move c.cards {
+            let labels: Vec<str> = []
+            if one.label is .Some(label) { labels.push(label.clone()) }
+            cards.push(Card { id: one.id.clone(), title: one.title.clone(), issue: one.issue.clone(), priority: priority_of(one.priority), labels: move labels })
+        }
+        cols.push(Column { id: c.id.clone(), title: c.title.clone(), color: kit.parse_hex(c.color) ?? kit.white(0.5), cards: move cards, done: c.role == "done" })
+    }
+    cols
+}
+
+/// Linear's numbers: 0 is none, 1 the most urgent.
+priv fn priority_of(n: u64) -> Priority {
+    match n { 1 => .Urgent, 2 => .High, 3 => .Medium, 4 => .Low, _ => .None }
+}

@@ -1,0 +1,59 @@
+/// The menus a right click opens. What is picked comes back as an `In` like anything else.
+namespace board
+
+priv const PRIORITIES: [Priority; 5] = [.None, .Urgent, .High, .Medium, .Low]
+
+pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    if !b.has_card(at) { return m }
+    let card = b.cols[at.col].cards[at.ix]
+    m.item("Rename", send(.Rename { on: .Card { at } }))
+    m.begin("Move to")
+    for col in 0..b.cols.len() {
+        // At the end of another column; where it is, there is nothing to do.
+        let end = Slot { col, ix: if col == at.col { at.ix } else { b.cols[col].cards.len() } }
+        m.choice(b.cols[col].title, send(.MoveCard { at, to: end }), col == at.col)
+    }
+    m.line()
+    let last = b.cols[at.col].cards.len() - 1
+    m.item_if(at.ix > 0, "Top of Column", send(.MoveCard { at, to: Slot { ix: 0, ..at } }))
+    m.item_if(at.ix < last, "Bottom of Column", send(.MoveCard { at, to: Slot { ix: last, ..at } }))
+    m.end()
+    m.begin("Priority")
+    for p in PRIORITIES { m.choice(p.word(), send(.Prioritise { at, to: p }), card.priority == p) }
+    m.end()
+    if card.agent is .None { can_start } {
+        if can_start {
+            m.line()
+            m.item("Start Agent", send(.Pressed { at, what: .Start }))
+        }
+    } else {
+        m.line()
+        if card.agent is .Waiting { .. } { m.item("Answer", send(.Pressed { at, what: .Answer })) }
+        m.item("Open Chat", send(.Pressed { at, what: .Chat }))
+        m.item("Open in T3", send(.Pressed { at, what: .OpenApp }))
+    }
+    if card.pulls.len() > 0 { m.item(if card.pulls.len() == 1 { "Open Pull Request" } else { "Show Pull Requests" }, send(.Pressed { at, what: .Pulls })) }
+    m.line()
+    m.danger("Delete", send(.Delete { at }))
+    m
+}
+
+pub fn Board.column_menu<Msg>(b: Board, col: u64, send: |In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    if col >= b.cols.len() { return m }
+    let c = b.cols[col]
+    m.item("Add Card", send(.Add { col }))
+    m.item("Rename", send(.Rename { on: .Header { col } }))
+    m.begin("Color")
+    for s in kit.swatches() {
+        let to = kit.parse_hex(s.hex) ?? c.color
+        m.choice(s.name, send(.Colour { col, to }), c.color.hex() == s.hex)
+    }
+    m.end()
+    m.line()
+    m.item_if(col > 0, "Move Left", send(.MoveColumn { col, to: if col == 0 { 0 } else { col - 1 } }))
+    m.item_if(col + 1 < b.cols.len(), "Move Right", send(.MoveColumn { col, to: col + 1 }))
+    m.item(if c.collapsed { "Expand Column" } else { "Collapse Column" }, send(.Collapse { col, is: !c.collapsed }))
+    m
+}
