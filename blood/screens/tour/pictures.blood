@@ -1,0 +1,136 @@
+/// The picture over each step. Each is worked out from the moment in its loop, from 0 to 1, so it can move or be held still.
+namespace screens.tour
+
+/// When the minion's tab is pressed, and when the mission's chip is there.
+priv const MINION_AT: f32 = 0.2
+priv const MISSION_AT: f32 = 0.12
+
+fn draw_picture(mut v: ui.View<In>, step: Step, at: f32, t: kit.Theme) {
+    v.row("stage", ui.Box { w: .Fill, h: kit.pt(t.scaled(STAGE.h)), justify: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Column)), clip_children: true }) }) { mut v =>
+        v.decorative()
+        v.stack("picture", ui.Box { w: kit.pt(t.scaled(STAGE.w)), h: .Fill }) { mut v =>
+            match step {
+                .Welcome => draw_claw(mut v, at, t), .Board => draw_board(mut v, at, t), .Captain => draw_captain(mut v, at, t), .Minion => draw_minion(mut v, at, t)
+                .Mission => draw_mission(mut v, at, t), _ => draw_waiting(mut v, step, at, t)
+            }
+        }
+    }
+}
+
+/// The claw picks a card up and carries it one column over.
+priv fn draw_claw(mut v: ui.View<In>, at: f32, t: kit.Theme) {
+    let names: [str; 3] = ["To do", "Doing", "Done"]
+    for i in 0..3 {
+        put(mut v, "column-$i", Place { x: 20.0 + i.to_f32() * 190.0, y: 22.0, w: 180.0, h: 240.0 }, t, filled(t.laid(t.shade(.Canvas), 0.7), kit.RADIUS_LG)) { mut v =>
+            v.row("name", ui.Box { w: .Fill, h: kit.pt(t.scaled(32.0)), align: .Center, justify: .Center }) { mut v => v.text("words", names[i], t.strong(mut v, .Meta, .TextFaint)) }
+        }
+    }
+    draw_card(mut v, "done", Place { x: 410.0, y: 62.0, w: 160.0, h: 40.0 }, "Write the docs", .Green, 1.0, t) { _ => }
+    let (down, grip) = (ramp(at, 0.0, 0.2) - ramp(at, 0.82, 1.0), ramp(at, 0.2, 0.3) - ramp(at, 0.7, 0.8))
+    let held = Place { x: 30.0 + ramp(at, 0.3, 0.7) * 190.0, y: 140.0 - grip * 10.0, w: 160.0, h: 40.0 }
+    put(mut v, "held", held, t, ui.Style {}) { mut v =>
+        board.draw_dented(mut v, t.scaled(held.w), t.scaled(held.h), grip, t.color(.Card), t.color(.CardBorder), 1.0, t)
+        card_face(mut v, "Add dark mode", .Accent, t)
+    }
+    if down > 0.02 {
+        let stage = ui.Size { w: t.scaled(STAGE.w), h: t.scaled(STAGE.h) }
+        board.draw_hoisted(mut v, "claw", stage, t.scaled(held.x + held.w / 2.0), t.scaled(held.y), grip, t.scaled((1.0 - down) * 170.0), t)
+    }
+}
+
+/// Boards are in the sidebar, and each one is a Linear project.
+priv fn draw_board(mut v: ui.View<In>, at: f32, t: kit.Theme) {
+    let cards: Vec<MockCard> = [
+        MockCard { column: 0, row: 0, words: "Sign-up page", tint: .Blue, shown: ramp(at, 0.2, 0.35) }
+        MockCard { column: 0, row: 1, words: "Fix login", tint: .Amber, shown: ramp(at, 0.32, 0.47) }
+        MockCard { column: 1, row: 0, words: "Write docs", tint: .Green, shown: ramp(at, 0.44, 0.59) }
+    ]
+    draw_mock(mut v, Mock { cards, call: "Each board is a Linear project", step: .Board, at }, t)
+}
+
+/// The mission's three cards. `first` is when the first pops up, or is started, and the others follow.
+priv fn dark_mode(at: f32, first: f32, apart: f32, works: bool, tint: kit.Tone) -> Vec<MockCard> {
+    let out: Vec<MockCard> = []
+    for (column, row, words) in [(0u64, 0u64, "Colors"), (0, 1, "Toggle"), (1, 0, "Tests")] {
+        let from = first + out.len().to_f32() * apart
+        out.push(MockCard { column, row, words: words.clone(), tint, works: works && at > from, shown: if works { 1.0 } else { ramp(at, from, from + 0.08) } })
+    }
+    out
+}
+
+/// The captain lives behind the Captain button, in the panel on the right.
+priv fn draw_captain(mut v: ui.View<In>, at: f32, t: kit.Theme) {
+    let panel = ramp(at, 0.2, 0.32)
+    let (ring, call) = if panel < 0.5 { (CAPTAIN, "Your captain lives behind this button") } else { (TALK, "Talk to it here") }
+    draw_mock(mut v, Mock { panel, cards: dark_mode(at, 0.68, 0.07, false, .Accent), ring, call: call.clone(), step: .Captain, at }, t)
+}
+
+/// What is in the captain's panel at a step, one under the other.
+fn draw_said(mut v: ui.View<In>, step: Step, at: f32, t: kit.Theme) {
+    match step {
+        .Captain => {
+            draw_bubble(mut v, "yours", "Add dark mode", true, ramp(at, 0.4, 0.48), t)
+            draw_bubble(mut v, "its", "On it. Making 3 cards.", false, ramp(at, 0.55, 0.63), t)
+        }
+        .Minion => if at > MINION_AT { draw_works(mut v, at, t) } else { v.text("talk", "The captain and you talk here.", t.words(mut v, .Micro, .TextFaint)) }
+        .Mission => if at > MISSION_AT { draw_steps(mut v, mission_step(at), t) }
+        _ => {}
+    }
+}
+
+priv fn draw_bubble(mut v: ui.View<In>, key: str, words: str, mine: bool, shown: f32, t: kit.Theme) {
+    v.row(key, ui.Box { w: .Fill, justify: if mine { .End } else { .Start }, style: v.style(ui.Style { opacity: shown }) }) { mut v =>
+        let look = ui.Style { pad: ui.Insets.xy(9.0, 6.0), ..filled(t.color(if mine { .Accent } else { .Card }), 9.0) }
+        v.row("bubble", ui.Box { w: .Hug, style: v.style(look) }) { mut v => v.text("words", words, t.words(mut v, .Meta, if mine { .AccentForeground } else { .Text })) }
+    }
+}
+
+/// The minion has a tab of its own in the captain's panel, and gives every card on the board an agent.
+priv fn draw_minion(mut v: ui.View<In>, at: f32, t: kit.Theme) {
+    let on = at > MINION_AT
+    draw_mock(mut v, Mock { step: .Minion, at, panel: 1.0, tab: if on { 1 } else { 0 }, chips: [("Board", "")], cards: dark_mode(at, 0.35, 0.1, true, .Green), ring: tab(1), call: "The Minion tab: it runs the board" }, t)
+}
+
+priv fn draw_works(mut v: ui.View<In>, at: f32, t: kit.Theme) {
+    let from = 0.3f32
+    for (icon, words) in [("play.fill", "Started an agent on Colors"), ("play.fill", "Started an agent on Toggle"), ("play.fill", "Started an agent on Tests"), ("eye.fill", "Watching their PRs")] {
+        v.row(words, ui.Box { align: .Center, gap: 6.0, style: v.style(ui.Style { opacity: ramp(at, from, from + 0.08) }) }) { mut v =>
+            kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.color(.TextDim))
+            v.text("words", words, t.words(mut v, .Micro, .TextDim))
+        }
+        from += 0.1
+    }
+}
+
+/// Which of the mission's steps is under way.
+fn mission_step(at: f32) -> u64 { std.num.min((std.num.max(at - 0.25, 0.0) / 0.75 * MISSION.len().to_f32()).to_u64(), MISSION.len() - 1) }
+
+/// Each mission is a chip along the top of the captain's chat, with its own steps.
+priv fn draw_mission(mut v: ui.View<In>, at: f32, t: kit.Theme) {
+    let shown = at > MISSION_AT
+    let chips: Vec<(str, str)> = if shown { [("Board", ""), ("Dark mode", if mission_step(at) >= 2 { "1/3" } else { "" })] } else { [("Board", "")] }
+    draw_mock(mut v, Mock { step: .Mission, at, panel: 1.0, chips, chip: if shown { 1 } else { 0 }, ring: CHIP, call: if shown { "A mission gets its own tab" } else { "" } }, t)
+}
+
+priv fn draw_steps(mut v: ui.View<In>, now: u64, t: kit.Theme) {
+    v.text("title", "Add dark mode", t.strong(mut v, .Meta, .Text))
+    for i in 0..MISSION.len() {
+        let (phase, says) = MISSION[i]
+        v.row("step-$i", ui.Box { gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", if i < now { "checkmark.circle.fill" } else if i == now { "largecircle.fill.circle" } else { "circle" }, t.icon(.Meta), t.color(if i <= now { .Accent } else { .TextFaint }))
+            v.col("words", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                v.text("name", phase.label(), if i == now { t.strong(mut v, .Micro, .Text) } else { t.words(mut v, .Micro, .TextDim) })
+                if i == now { v.text("says", says, t.words(mut v, .Micro, .TextFaint)) }
+            }
+        }
+    }
+}
+
+/// The claw waits over a badge for what is set up.
+priv fn draw_waiting(mut v: ui.View<In>, step: Step, at: f32, t: kit.Theme) {
+    let icon = match step { .Linear => "link", .Agents => "terminal", .Notifications => "exclamationmark.circle.fill", .Updates => "arrow.triangle.2.circlepath", _ => "checkmark" }
+    put(mut v, "claw", Place { x: 271.0, y: 80.0, w: 58.0, h: 58.0 }, t, ui.Style {}) { mut v => kit.moving(mut v, "is", .Claw, .Accent, .Fill, .Fill) }
+    put(mut v, "badge", Place { x: 274.0, y: 152.0 + std.f32.sin(at * TURN) * 3.0, w: 52.0, h: 52.0 }, t, filled(t.laid(t.shade(.Accent), 0.16), 26.0 * t.scaled(1.0))) { mut v =>
+        v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => kit.symbol(mut v, "icon", icon, t.icon(.Title) * 1.5, t.color(.Accent)) }
+    }
+}

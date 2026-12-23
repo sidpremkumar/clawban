@@ -59,6 +59,7 @@ priv fn draw_rail(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                     for one in found { press_row(mut v, one.id, one.title, one.icon, false, false, one.blurb, t, .Jump { section: one.id.clone() }) }
                 }
             } else if s.query.value.trim() != "" { v.text("none", "Nothing found.", t.words(mut v, .Meta, .SidebarMuted)) }
+            draw_asked(mut v, s, t)
         }
         kit.rule(mut v, "under", t, .SidebarBorder)
         v.col("pages", ui.Box { gap: 2.0, pad: ui.Insets { left: 8.0, right: 8.0, top: 8.0, bottom: 12.0 } }) { mut v =>
@@ -165,6 +166,8 @@ priv fn draw_stages(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.T
     }
 }
 
+const LOCAL: str = "This is a local build, so it doesn't update itself. Releases published from GitHub do."
+
 /// How something went.
 fn draw_said(mut v: ui.View<In>, key: str, words: str, bad: bool, t: kit.Theme) {
     v.row(key, ui.Box { align: .Center, gap: 5.0 }) { mut v =>
@@ -178,7 +181,7 @@ priv fn draw_before(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
     if section == "updates" {
         kit.labelled(mut v, "version", "Version", t) { mut v => kit.badge(mut v, "is", if s.around.version == "" { "Unknown" } else { s.around.version }, kit.BadgeLook { as_: .Mono }, t) }
         let .Some(u) = s.around.updates else {
-            v.text("local", "This is a local build, so it doesn't update itself. Releases published from GitHub do.", t.words(mut v, .Meta, .TextDim))
+            v.text("local", LOCAL, t.words(mut v, .Meta, .TextDim))
             return
         }
         kit.rule(mut v, "line", t)

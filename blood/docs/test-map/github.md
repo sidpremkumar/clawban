@@ -26,9 +26,9 @@ request's own repository, since whatever service is behind a check wrote that ad
 | `clawban-integrations/src/github/tests/batches.rs` `cache_keeps_what_is_being_read` | not covered: nothing is kept here. `monitor` remembers only the pull requests that are on boards |
 | `clawban-integrations/src/github/tests/bodies.rs` `body_uses_signed_picture_addresses` | `github/reading_tests.blood` "a private repository's pictures get the addresses that open without signing in" |
 | `clawban-integrations/src/github/tests/bodies.rs` `body_keeps_addresses_when_counts_differ` | `github/reading_tests.blood` "a private repository's pictures get the addresses that open without signing in" |
-| `clawban-integrations/src/github/tests/bodies.rs` `body_cleans_html_and_comments` | later: step 8: the page of a pull request lays out its text |
-| `clawban-integrations/src/github/tests/bodies.rs` `body_img_tag_without_markdown` | later: step 8: the page of a pull request lays out its text |
-| `clawban-integrations/src/github/tests/bodies.rs` `body_keeps_what_only_looks_like_html_or_a_picture` | later: step 8: the page of a pull request lays out its text |
+| `clawban-integrations/src/github/tests/bodies.rs` `body_cleans_html_and_comments` | `screens/review/page_tests.blood` "what only gives a text its look is taken out, and what looks like it stays" |
+| `clawban-integrations/src/github/tests/bodies.rs` `body_img_tag_without_markdown` | `screens/review/page_tests.blood` "what only gives a text its look is taken out, and what looks like it stays", `kit/text/blocks_tests.blood` "pictures and videos" |
+| `clawban-integrations/src/github/tests/bodies.rs` `body_keeps_what_only_looks_like_html_or_a_picture` | `screens/review/page_tests.blood` "what only gives a text its look is taken out, and what looks like it stays" |
 | `clawban-integrations/src/github/tests/bodies.rs` `body_gives_missions_their_proof` | `github/reading_tests.blood` "the proof is the first section that says so, up to the next heading of its level" |
 | `clawban-integrations/src/github/tests/bodies.rs` `diff_numbers_and_anchors` | later: step 8: the page of a pull request shows its diffs |
 | `clawban-integrations/src/github/tests/bodies.rs` `diff_two_hunks_and_trailing_newline` | later: step 8: the page of a pull request shows its diffs |

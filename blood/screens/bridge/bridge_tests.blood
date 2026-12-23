@@ -217,5 +217,7 @@ test "a redraw or an arrow lists nothing again, and a card is the user's once it
     r.settle()
     assert r.says().contains("AS IT WAS") && r.a.s.keys.len() == 5
     r.a.s.look(base.Moment { ms: NOW + 1001 })
+    // The sidebar and the Dock count with this.
+    assert data.count_waiting(r.a.s.rows, base.Moment { ms: NOW + 1000 }) == 5 && data.count_waiting(r.a.s.rows, r.a.s.now) == r.a.s.keys.len()
     assert r.a.s.keys.len() == 6 && r.on() == "How deep?" && r.a.s.next_look() == .Some(base.Moment { ms: NOW + 61_001 })
 }

@@ -37,6 +37,8 @@ pub shareable service Outside {
     /// Every one of these gets its `Owner.sent`, also when it ran into its time limit (`.Failed`). One that doesn't is on its way for
     /// good: neither it nor what waits behind it goes out before the next engine.
     fn send(messages: Vec<Message>);
+    /// Something the app shows of the boards. Nobody hears how it went.
+    fn show(wish: data.Wish);
     /// What `is_set_up` names. `Within.SetUp` says what came of it.
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>);
     /// `Lates.read` says what came of it.
@@ -49,6 +51,7 @@ pub struct Server {
     guests: Map<u64, Guest>
     /// The commands that are answered later, the oldest first.
     late: Vec<Late> = []
+    dock: Dock = Dock {}
     /// What is being read outside.
     reading: Vec<Reading> = []
     /// Since when no connection of the app's is open.
@@ -76,6 +79,7 @@ fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
+    Outside.after(s.owner.say_left(s.now()))
     s.owner.take_rusts(s.now())
     let waits: Vec<Waiting> = []
     let came: Result<(), std.sys.IoError> = try {
@@ -272,6 +276,7 @@ fn Server.goes_on(s: Server, after: Vec<Errand>, change: str) -> bool { after.an
 
 /// Everybody who waited for something new.
 fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
+    s.tell_app()
     let late: Vec<u64> = []
     for id in s.guests.keys_view() {
         let guest: Guest = s.guests.lookup(id) ?? continue
