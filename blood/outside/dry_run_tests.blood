@@ -62,7 +62,7 @@ test "in a dry run another program's file is read and not written" {
         assert !is_held(try Others.save("/work/garden/t3.json", .None, .Some([2]))) && Others.load("/work/garden/t3.json")? == .Some([1])
         provide { DryRun } {
             assert Others.load("/work/garden/t3.json")? == .Some([1])
-            for now in [Option<Vec<u8>>.Some([2]), .None] { assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), now.clone())) }
+            for now in [Option<Vec<u8>>.Some([2]), .None] { assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), now)) }
         }
         assert Others.load("/work/garden/t3.json")? == .Some([1])
         Others.save("/work/garden/t3.json", .Some([1]), .None)?
