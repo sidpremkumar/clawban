@@ -1,6 +1,7 @@
 //! A pane that runs in Rex already, as a hands-off card. Before Rex is turned on, the sheet offers that first.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use clawban_domain::agent_runtime::{RexAgentRef, WorktreeKind};
 use clawban_domain::board::Board;
@@ -19,6 +20,7 @@ use rune::{El, TextEdit, Tx, col, el, row};
 use super::{change, footnote, list, state};
 use crate::screens::settings::form;
 use crate::screens::settings::outside::{Outside, Refused};
+use crate::shell::kept::{Kept, Same};
 use crate::shell::route::ImportSource;
 use crate::shell::state::AppState;
 
@@ -27,7 +29,7 @@ pub enum Found {
     #[default]
     Loading,
     Failed(Refused),
-    Panes(Vec<Pane>),
+    Panes(Arc<Vec<Pane>>),
 }
 
 type PaneId = (RexSessionId, RexBlockId);
@@ -41,6 +43,8 @@ pub struct Panes {
     pub ticket: Option<bool>,
     /// Rex was off when the sheet opened, so it's about turning it on as well.
     pub onboarding: bool,
+    /// Which of all the panes are on a board, by the boards and cards and what Rex listed.
+    taken: Kept<(Same<View>, Same<Vec<Pane>>), BTreeMap<PaneId, String>>,
 }
 
 fn id(pane: &Pane) -> PaneId {
@@ -66,7 +70,7 @@ fn refresh(app: &mut AppState, tx: &mut Tx) {
         move |app, found, _| {
             if state(app).is_current(asked) {
                 panes(app).found = match found {
-                    Ok(found) => Found::Panes(found),
+                    Ok(found) => Found::Panes(Arc::new(found)),
                     Err(why) => Found::Failed(why),
                 };
             }
@@ -76,8 +80,21 @@ fn refresh(app: &mut AppState, tx: &mut Tx) {
 }
 
 impl Panes {
+    const fn listed(&self) -> Option<&Arc<Vec<Pane>>> {
+        match &self.found {
+            Found::Panes(found) => Some(found),
+            _ => None,
+        }
+    }
+
+    /// How often it was worked out which are on a board.
+    #[cfg(test)]
+    pub fn count(&self) -> u64 {
+        self.taken.count()
+    }
+
     fn shown(&self) -> Vec<&Pane> {
-        let Found::Panes(found) = &self.found else {
+        let Some(found) = self.listed() else {
             return Vec::new();
         };
         let query = &self.query.text;
@@ -92,10 +109,10 @@ impl Panes {
 }
 
 /// Those of the panes that are on a board already, as a card's agent or a coordinator, with the board's name.
-fn taken(view: &View, panes: &[&Pane]) -> BTreeMap<PaneId, String> {
+fn taken<'a>(view: &View, panes: impl IntoIterator<Item = &'a Pane>) -> BTreeMap<PaneId, String> {
     let boards = view.boards();
     let cards: Vec<_> = view.all_cards().iter().collect();
-    let on_a_board = panes.iter().filter_map(|pane| {
+    let on_a_board = panes.into_iter().filter_map(|pane| {
         let (boards, cards) = (boards.iter().copied(), cards.iter().copied());
         let board = board_with(&pane.session, &pane.block, boards, cards)?;
         Some((id(pane), board.name.clone()))
@@ -135,7 +152,7 @@ fn enable(app: &mut AppState, tx: &mut Tx) {
 fn import(app: &mut AppState, pane: Pane, tx: &mut Tx) {
     if app
         .view()
-        .is_none_or(|view| !taken(&view, &[&pane]).is_empty())
+        .is_none_or(|view| !taken(&view, [&pane]).is_empty())
     {
         return;
     }
@@ -182,9 +199,12 @@ fn row_key((session, block): &PaneId) -> String {
 pub fn view(app: &AppState, theme: &Theme, panes: &Panes, board: Option<&Board>) -> El {
     let shown = panes.shown();
     let current = panes.current(&shown);
-    let taken = app
-        .view()
-        .map_or_else(BTreeMap::new, |view| taken(&view, &shown));
+    let taken = app.view().zip(panes.listed()).map(|(view, all)| {
+        let from = (Same::of(&view), Same::of(all));
+        panes.taken.get(from, |_| taken(&view, all.iter()))
+    });
+    let none = BTreeMap::new();
+    let taken = taken.as_deref().unwrap_or(&none);
     let is_free = current.is_some_and(|at| !taken.contains_key(&id(shown[at])));
     let primary = Button::primary("Import Pane")
         .key("import")
@@ -232,7 +252,7 @@ pub fn view(app: &AppState, theme: &Theme, panes: &Panes, board: Option<&Board>)
         .child(form::on_new(&panes.query.text, |app, _| {
             start_at_the_top(app)
         }))
-        .child(content(theme, panes, &taken, (&shown, current)))
+        .child(content(theme, panes, taken, (&shown, current)))
         .children(toggle)
         .children(panes.error.as_ref().map(|why| {
             form::marked(
