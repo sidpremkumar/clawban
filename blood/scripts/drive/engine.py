@@ -50,6 +50,7 @@ def page(read):
             items = items[:[i["id"] for i in items].index(what["before"])]
         thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain"}
         return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread})
+    if "Inbox" in read: return of("Inbox", [])
     return of("Bridge", []) if read == "Bridge" else None
 
 

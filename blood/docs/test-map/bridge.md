@@ -20,7 +20,7 @@
 | `mac/src/screens/bridge/tests.rs` `what_is_typed_stays_when_it_wasnt_sent` | later: step 8: the form for an inbox item |
 | `mac/src/screens/bridge/tests.rs` `an_agents_answer_is_a_dry_run` | later: step 8: the window: a message that goes outside says when nothing was sent |
 | `mac/src/screens/bridge/tests.rs` `going_to_a_board_or_a_card_leaves_the_bridge` | `screens/bridge/bridge_tests.blood` "a finished card shows what its agent said, and is dismissed once" |
-| `mac/src/screens/bridge/tests.rs` `back_returns_to_the_bridge` | later: step 8: the window: Back and Forward between its screens |
+| `mac/src/screens/bridge/tests.rs` `back_returns_to_the_bridge` | `mac/places_tests.blood` "Back and Forward go through where the user was, by a link too, and past a board that is gone" |
 | `mac/src/screens/bridge/tests.rs` `tab_reaches_every_control_of_every_kind_of_item` | `screens/bridge/bridge_tests.blood` "every kind of item is reached with Tab and has a name, beside the list and in it" |
 | `mac/src/screens/bridge/tests.rs` `an_option_is_taken_apart` | `kit/forms/form_tests.blood` "an option is taken apart, and only a bare number is for one" |
 | `mac/src/screens/bridge/tests.rs` `a_key_event_is_taken_once` | `screens/bridge/bridge_tests.blood` "the arrows stop at the ends, Return goes to what answers, and Escape back to the list" |
