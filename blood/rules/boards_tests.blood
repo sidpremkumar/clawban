@@ -30,7 +30,7 @@ test "a refused board command says why and changes nothing" {
         (.Create { name: "A", columns: [new_column(" ", .Todo)], edits: [] }, "Give it a name.")
         (.Edit { board: b(99), edits: [] }, "That board no longer exists.")
         (.Edit { board: b(GARDEN), edits: [.Symbol("bolt"), .Name(" ")] }, "Give it a name.")
-        (.Delete { board: b(99) }, "That board no longer exists."), (.Sync { board: b(GARDEN) }, "That board isn't linked to Linear.")
+        (.Delete { board: b(99) }, "That board no longer exists."), (.LabelPulls { board: b(99) }, "That board no longer exists."), (.Sync { board: b(GARDEN) }, "That board isn't linked to Linear.")
         (.EditColumn { board: b(GARDEN), column: col(HOUSE, 0), edit: .Hidden(true) }, "That column no longer exists.")
         (.EditColumn { board: b(GARDEN), column: col(GARDEN, 0), edit: .Name(" ") }, "Give it a name.")
         (.EditColumn { board: b(ENG), column: col(ENG, 0), edit: .Name("Mine") }, linear.clone())
@@ -337,4 +337,83 @@ test "a column that goes sends its cards to the first, and their issues with the
     let left: data.ColumnDraft = data.ColumnDraft { id: .Some(col(GARDEN, 0)), name: "To Do", role: .Todo }
     let came: data.Outcome = with_issues(mut w, .Board(.SetColumns { board: n<base.of.Board>(GARDEN), columns: [left] }), read([]), data.Settings {})?
     assert came.next == [.Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i-5" }, role: .Todo, column: "To Do" })]
+}
+
+/// What Save sends when all of a board's settings changed.
+priv fn all_of(id: u64, last: data.BoardCommand) -> data.BoardCommand {
+    let columns: Vec<data.ColumnDraft> = [
+        data.ColumnDraft { id: .Some(col(id, 0)), name: "Next", role: .Todo, color: .Some("#aabbcc") }, data.ColumnDraft { id: .None, name: "Blocked", role: .Backlog, color: .Some("#112233"), hidden: .Some(true) }
+        data.ColumnDraft { id: .Some(col(id, 1)), name: "Doing", role: .InProgress }
+    ]
+    .Together([.Edit { board: b(id), edits: [.Name("Meadow"), .NotifyCaptain(false)] }, .SetColumns { board: b(id), columns }, .EditColumn { board: b(id), column: col(id, 1), edit: .Color(.None) }, last.clone()])
+}
+
+test "a board's settings are saved in one step, with the colours of new columns too" {
+    let w: data.Workspace = world()
+    for i in 0..2 { w.boards[0].value.columns[i].value.custom_color_hex = .Some("#000000"); w.boards[0].value.columns[i].value.hidden = true }
+    let _ = with_card(mut w, 1, GARDEN, 3, "Watered")
+    assert board_does(mut w, all_of(GARDEN, .MoveColumn { board: b(GARDEN), column: col(GARDEN, 1), before: .Some(col(GARDEN, 0)) })) == ""
+    let board: data.Board = w.boards[0].value.clone()
+    assert board.name == "Meadow" && board.notify_captain == .Some(false) && column_names(board) == "Doing,Next,Blocked"
+    // What a draft doesn't say stays as it was.
+    assert [(column.value.custom_color_hex.clone() ?? "-", column.value.hidden) for column in board.columns] == [("-", true), ("#AABBCC", true), ("#112233", true)]
+    // The card of a removed column went to what was the first then.
+    assert titles(w, GARDEN, 0) == "Watered"
+}
+
+test "of a board's settings that can't all be saved none is, and nothing else goes with them" {
+    let (once, no): (str, str) = ("Only one board's settings are saved at a time, each of them once.", "That can't be saved together with a board's settings.")
+    let cases: Vec<(data.BoardCommand, str)> = [
+        (all_of(GARDEN, .EditColumn { board: b(GARDEN), column: col(HOUSE, 0), edit: .Hidden(true) }), "That column no longer exists."), (.Together([]), "That changes nothing.")
+        (all_of(GARDEN, .EditColumn { board: b(HOUSE), column: col(HOUSE, 0), edit: .Hidden(true) }), once.clone()), (all_of(GARDEN, .Edit { board: b(GARDEN), edits: [] }), once.clone())
+        (all_of(GARDEN, .SetColumns { board: b(GARDEN), columns: [new_column("New", .Todo)] }), once.clone()), (all_of(GARDEN, .Together([])), no.clone())
+        (all_of(GARDEN, .Delete { board: b(GARDEN) }), no.clone()), (all_of(GARDEN, .Create { name: "New", columns: [], edits: [] }), no.clone())
+        (all_of(ENG, .EditColumn { board: b(ENG), column: col(ENG, 0), edit: .Hidden(true) }), "A Linear board's columns follow the team's workflow, so they can't be renamed here.")
+    ]
+    for (command, why) in cases {
+        let w: data.Workspace = world()
+        std.test.assert_eq(why, board_does(mut w, command), why)
+    }
+}
+
+priv fn with_icon(path: str) -> data.Command {
+    .Board(.Together([.Edit { board: b(GARDEN), edits: [.Name("Meadow"), .IconFrom { path: path.clone() }] }, .EditColumn { board: b(GARDEN), column: col(GARDEN, 0), edit: .Hidden(true) }]))
+}
+
+test "an icon goes with the rest of a board's settings, and one from the web comes first" {
+    provide { Rules } {
+        let (w, file): (data.Workspace, str) = (world(), "/pictures/a.png")
+        // The engine reads the file before it saves anything.
+        assert data.BoardRules.apply(mut w, data.Settings {}, with_icon(file), .User, now())?.next == [data.Command.Board(.Edit { board: b(GARDEN), edits: [.IconFrom { path: file }] })]
+        assert w.boards[0].value.name == "Meadow" && w.boards[0].value.columns[0].value.hidden
+        let (before, web): (data.Workspace, data.Command) = (world(), with_icon("https://example.com/a.png"))
+        w = world()
+        assert data.BoardRules.apply(mut w, data.Settings {}, web, .User, now())?.next == [web.clone()] && w == before
+        assert run(mut w, web, .Clawban) == "Clawban asks for that only with what it has from outside."
+        // Once it is there Clawban asks.
+        assert run(mut w, with_icon("download 1"), .Clawban) == "" && w.boards[0].value.name == "Meadow"
+    }
+}
+
+test "a board becomes a review board and back, and one that is stays as it is" {
+    let w: data.Workspace = world()
+    for i in 0..2 { let _ = i; assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.Review(true)] }) == "" }
+    assert w.boards[0].value.review == .Some(json.keep(data.ReviewConfig {}))
+    assert board_does(mut w, .Review { board: b(GARDEN), edit: .Queries(["is:pr"]) }) == "" && board_does(mut w, .Edit { board: b(GARDEN), edits: [.Review(true)] }) == ""
+    assert w.boards[0].value.review == .Some(json.keep(data.ReviewConfig { queries: ["is:pr"] }))
+    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.Review(false)] }) == "" && w.boards[0].value.review.is_none()
+}
+
+test "only the user saves a board's settings at once, or makes a review board of it" {
+    let board: base.Id<base.of.Board> = b(GARDEN)
+    for command in [data.BoardCommand.Together([.Edit { board, edits: [.Name("Meadow")] }]), .Edit { board, edits: [.Review(true)] }, .Edit { board, edits: [.Name("Meadow"), .Review(false)] }, .Create { name: "New", columns: [], edits: [.Review(true)] }] {
+        for by in agents() {
+            let w: data.Workspace = world()
+            assert run(mut w, .Board(command.clone()), by) == ONLY_THE_USER
+        }
+        for by in [data.Caller.User, .Clawban] {
+            let w: data.Workspace = world()
+            assert run(mut w, .Board(command.clone()), by) == ""
+        }
+    }
 }
