@@ -41,7 +41,7 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-rex-protocol/src/state.rs` `times_are_utc` | `rex/hook/event_tests.blood` "times are in UTC, to the second" |
 | `clawban-rex-protocol/src/state.rs` `a_file_name_keeps_sibling_blocks_apart` | `rex/states_tests.blood` "the state file the Rust app's hook writes is read" |
 | `clawban-rex-protocol/src/payload/tests.rs` `the_first_filled_key_wins_and_other_types_are_skipped` | `rex/hook/event_tests.blood` "the first filled key counts, and a value of another type is none" |
-| `clawban-rex-protocol/src/payload/tests.rs` `anything_but_an_object_is_an_empty_payload` | `rex/hook/event_tests.blood` "anything but one JSON object says nothing". Two inputs come out otherwise: half of an emoji is written as `�` and the event counts, and an event with values more than 128 deep in each other says nothing |
+| `clawban-rex-protocol/src/payload/tests.rs` `anything_but_an_object_is_an_empty_payload` | `rex/hook/event_tests.blood` "anything but one JSON object says nothing". Half of an emoji is written as `�` and the event counts; an event with values more than 128 deep in each other says nothing |
 | `clawban-rex-protocol/src/payload/tests.rs` `each_cli_event_has_its_state` | `rex/hook/event_tests.blood` "each event of a command line has its state" |
 | `clawban-rex-protocol/src/payload/tests.rs` `only_notifications_that_ask_something_wait` | `rex/hook/event_tests.blood` "only notifications that ask something wait" |
 | `clawban-rex-protocol/src/payload/tests.rs` `only_the_first_invocation_of_a_turn_starts_it` | `rex/hook/event_tests.blood` "only the first call of a turn starts it" |
