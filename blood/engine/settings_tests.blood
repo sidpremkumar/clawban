@@ -170,6 +170,12 @@ test "a repository is there once, by its name, and whatever a newer build noted 
         for path in ["/w/atlas", "/w/gone"] { clove.insert(path.clone(), false) }
         o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, clove }, AT)?
         assert o.settings.value.rex.value.local_repos.map({ r => (r.value.path.clone(), r.value.uses_clove) }) == [("/w/atlas", false)]
+        // What the same look found of the services stands, also when this can't be saved.
+        std.sys.Fs.remove_tree(SAVED)?
+        std.sys.Fs.make_dir_all("$SAVED/in the way")?
+        clove.insert("/w/atlas", true)
+        let rows: Vec<data.ServiceRow> = [data.ServiceRow { service: .Linear, state: .Works, says: "Hi." }]
+        assert (try o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, clove, services: rows.clone() }, AT)).is_err() && o.services().contains(rows[0])
     }
 }
 
