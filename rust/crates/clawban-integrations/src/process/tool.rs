@@ -16,6 +16,8 @@ pub enum Tool {
     Gh,
     Rex,
     Clove,
+    /// Hex voice dictation and meeting transcripts (<https://anoma.ly/hex/>).
+    Hex,
     /// The T3 Code CLI.
     T3,
     Claude,
@@ -41,6 +43,9 @@ const USER_INSTALLED: &[&str] = &[
 
 /// Rex's own copy, for when it isn't linked into a folder above.
 const REX_IN_APP: &str = "~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS";
+/// Hex's own copy inside Hex.app, for when `hex` isn't linked into a bin folder yet.
+const HEX_IN_APP: &str = "/Applications/Hex.app/Contents/MacOS";
+const USER_HEX_IN_APP: &str = "~/Applications/Hex.app/Contents/MacOS";
 
 impl Tool {
     /// The file's name.
@@ -50,6 +55,7 @@ impl Tool {
             Self::Gh => "gh",
             Self::Rex => "rex",
             Self::Clove => "clove",
+            Self::Hex => "hex",
             Self::T3 => "t3",
             Self::Claude => "claude",
             Self::Codex => "codex",
@@ -72,6 +78,7 @@ impl Tool {
             Self::Zsh => vec!["/bin"],
             Self::T3 => vec!["~/.t3/bin"],
             Self::Rex => [USER_INSTALLED, &[REX_IN_APP]].concat(),
+            Self::Hex => [USER_INSTALLED, &[HEX_IN_APP, USER_HEX_IN_APP]].concat(),
             Self::Clove | Self::Claude | Self::Codex | Self::Agy => USER_INSTALLED.to_vec(),
         }
     }

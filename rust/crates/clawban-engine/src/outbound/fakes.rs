@@ -19,6 +19,7 @@ use clawban_integrations::clove::CloveError;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::github::pictures::Posted;
 use clawban_integrations::github::{Client, GhError};
+use clawban_integrations::hex::mcp::{HexMcpError, HexMcpSetup};
 use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
@@ -214,6 +215,11 @@ impl Hands for FakeHands {
         add: bool,
     ) -> Result<(), PortError> {
         lock(&self.calls).push(format!("tools {cli:?} {add}"));
+        Ok(())
+    }
+
+    fn set_hex_mcp(&self, _: &HexMcpSetup, cli: AgentCli, add: bool) -> Result<(), HexMcpError> {
+        lock(&self.calls).push(format!("hex-mcp {cli:?} {add}"));
         Ok(())
     }
 

@@ -11,6 +11,9 @@ pub mod followed;
 pub mod form;
 mod grafana;
 mod group;
+mod hex;
+#[cfg(test)]
+mod hex_tests;
 pub mod label_picker;
 mod linear;
 mod links;
@@ -90,6 +93,7 @@ struct Window {
     look: appearance::Look,
     linear: linear::Linear,
     grafana: grafana::Grafana,
+    hex: hex::Hex,
     links: links::Apps,
     due_today: captain::Building,
     reviews: reviews::Reviews,
@@ -257,6 +261,7 @@ fn load(app: &mut AppState, category: Category, tx: &mut Tx) {
         Category::Integrations => {
             linear::load(app, tx);
             grafana::load(app, tx);
+            hex::load(app, tx);
         }
         Category::Links => links::load(app),
         Category::T3 => t3::load(app, tx),
@@ -436,7 +441,11 @@ fn pane(shown: &Shown<'_>, layer: &mut Vec<El>) -> El {
     ];
     let cards = match category {
         Category::Appearance => vec![appearance::section(shown, layer)],
-        Category::Integrations => vec![linear::section(shown), grafana::section(shown)],
+        Category::Integrations => vec![
+            linear::section(shown),
+            grafana::section(shown),
+            hex::section(shown),
+        ],
         Category::Links => vec![links::section(shown, layer)],
         Category::Captain => vec![
             captain::instructions(shown),

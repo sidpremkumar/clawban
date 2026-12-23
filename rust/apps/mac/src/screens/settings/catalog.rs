@@ -9,6 +9,7 @@ pub const fn icon(section: Section) -> &'static str {
         Section::Appearance => "paintpalette",
         Section::Linear => "checklist",
         Section::Grafana => "chart.bar",
+        Section::Hex => "mic",
         Section::Links => "link",
         Section::CaptainInstructions => "text.bubble",
         Section::Missions => "flag",
@@ -32,6 +33,7 @@ pub const fn section_of(service: Service) -> Section {
         Service::Rex => Section::Rex,
         Service::Linear => Section::Linear,
         Service::Grafana => Section::Grafana,
+        Service::Hex => Section::Hex,
     }
 }
 
@@ -56,7 +58,7 @@ impl Category {
     pub const fn of(section: Section) -> Self {
         match section {
             Section::Appearance => Category::Appearance,
-            Section::Linear | Section::Grafana => Category::Integrations,
+            Section::Linear | Section::Grafana | Section::Hex => Category::Integrations,
             Section::Links => Category::Links,
             Section::CaptainInstructions | Section::Missions | Section::DueToday => {
                 Category::Captain
@@ -94,7 +96,7 @@ impl Category {
             Self::Integrations => (
                 "Integrations",
                 "checklist",
-                "Linear sign-in, API key, and Grafana data sources",
+                "Linear, Grafana data sources, and Hex voice dictation & MCP",
             ),
             Self::Links => (
                 "Links",
