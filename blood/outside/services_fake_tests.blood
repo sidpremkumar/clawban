@@ -8,7 +8,7 @@ pub struct Known {
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
     pub names: Vec<(data.Source, Vec<data.Named>)> = []
     /// What `start`, `save`, `make` and `query` give, each from its front.
-    pub started: Vec<data.Agent> = [], pub saved: Vec<data.IssueLink> = [], pub made: Vec<str> = [], pub series: Vec<data.Series> = []
+    pub started: Vec<data.Agent> = [], pub saved: Vec<data.SavedIssue> = [], pub made: Vec<str> = [], pub series: Vec<data.Series> = []
     /// What fails, by how its line in `asked` begins, and why.
     pub fails: Vec<(str, Failed)> = []
     /// A line each, such as `github.act https://example.com/7 {"Merge":{…}}`.
@@ -74,7 +74,7 @@ pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
     fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed } {
         told(state, "linear.issues ${std.json.encode<IssueQuery>(what)}")?.issues
     }
-    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.IssueLink fails { Failed } {
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed } {
         let which: str = if issue is .Some(id) { id.text.clone() } else { "new" }
         let _ = told(state, "linear.save $which ${std.json.encode<data.IssueChange>(change)}")?
         Shared.with_mutex(state) { mut k => first(mut k.saved, "a saved issue")? }
