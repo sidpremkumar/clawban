@@ -1,0 +1,24 @@
+/// What the engine needs of `rules` and `missions`, which it doesn't know: it owns the boards and lends them out.
+namespace data
+
+/// The moment, and new ids for what is made. The same ones give the same result.
+pub struct Now { pub at: base.Moment, pub ids: Vec<std.Uuid> }
+
+/// What came of a command, before anything is saved.
+@derive(Eq) pub struct Outcome {
+    pub answer: Answer
+    /// What follows: changes to boards go into the same save, and what happens outside comes after it.
+    pub next: Vec<Command>
+}
+
+/// `apply` changes `boards` or refuses, and then has changed nothing. `page` is `.None` for a page of someone else's.
+pub shareable service BoardRules {
+    fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
+    fn page(boards: Workspace, settings: Settings, what: Read) -> Option<Page>;
+}
+
+/// The same, for `Command.Mission` and `Read.Missions`.
+pub shareable service MissionRules {
+    fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
+    fn page(boards: Workspace, settings: Settings, what: Read) -> Option<Page>;
+}
