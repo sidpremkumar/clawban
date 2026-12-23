@@ -35,12 +35,12 @@ fn by_name(pulls: Vec<PullId>, fields: str) -> str {
     "query{${std.text.join(parts, " ")}}${if fields == "S" { S } else { "" }}$F"
 }
 
-/// The five latest pull requests of each of `count` branches, whose names are the variables `b0`, `b1` and so on.
+/// The five latest pull requests of each of `count` branches, whose names are the variables `b0`, `b1` and so on. Those of forks come too.
 fn by_branch(count: u64) -> str {
     let (wants, parts): (Vec<str>, Vec<str>) = (["$$owner:String!", "$$name:String!"], [])
     for i in 0..count {
         wants.push("$$b$i:String!")
-        parts.push("p$i:pullRequests(headRefName:$$b$i,first:5,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...F}}")
+        parts.push("p$i:pullRequests(headRefName:$$b$i,first:5,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...F isCrossRepository}}")
     }
-    "query(${std.text.join(wants, ",")}){$LIMIT repository(owner:$$owner,name:$$name){${std.text.join(parts, " ")}}}$F"
+    "query(${std.text.join(wants, ",")}){$LIMIT repository(owner:$$owner,name:$$name){defaultBranchRef{name} ${std.text.join(parts, " ")}}}$F"
 }

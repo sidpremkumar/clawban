@@ -1,23 +1,23 @@
-# The box to write in, on the page of "text". It plays without the keyboard: "keys" makes the window believe that it has it.
+# The box to write in, in the captain's chat. It plays without the keyboard: "keys" makes the window believe that it has it.
 # So it shows what the box does once a key has reached it. It does NOT prove real focus, a plain key's way through AppKit
 # to the box, or macOS's text input (dead keys, input methods, key repeat, autocorrection). "accent" is for those.
-launch text
+engine
+launch
 win Clawban
 keys
-expect Then comes the lamp.
+menu View/Theme/Dark
+expect Only the lamp at berth 9 is left
 say what was selected in a message, pasted into the box
-down 90 50
-drag 250 80 200
+down 360 532
+drag 520 668 200
 up
 key 8 cmd
-press Mention
-expect PLA-2 Mend the rope
-key 0 cmd
+click 700 718
 key 9 cmd
-wait 1200
+wait 600
 shot 1-pasted
 ax 1-pasted
-say letters of many kinds, a list that goes on and ends, a mention by Tab and Space
+say letters of many kinds, and a list that goes on and ends
 key 0 cmd
 type Café and 灯り ✨
 expect Café and 灯り ✨
@@ -27,14 +27,11 @@ key 36 shift
 type two `code`
 key 36 shift
 key 36 shift
-key 48
-key 49
-expect PLA-2 Mend the rope
-wait 1200
+wait 600
 shot 2-typed
 say undone and done again, then a code block, out with Tab and back
 key 6 cmd
-wait 1200
+wait 600
 shot 3-undone
 key 6 cmd,shift
 key 36 shift
@@ -42,20 +39,22 @@ type ```
 key 36 shift
 type let x = 1
 key 48
-wait 1200
+wait 600
 shot 4-tab-out
 key 48 shift then !
 expect let x = 1!
-wait 1200
+wait 600
 shot 5-back
-say sent with Return; undo brings nothing back; the next one goes with command-Return
+say sent with Return, and the captain answers; undo brings nothing back; the next one goes with command-Return
 key 36
-wait 300
+expect I read 15 words.
+see I read 15 words
 key 6 cmd
-wait 1200
+wait 600
 shot 6-sent
 type Next
 key 36 cmd
-wait 300
+expect I read 1 words.
+see I read 1 words
 shot 7-sent-again
 ax 7-sent-again

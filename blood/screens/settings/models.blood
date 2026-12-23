@@ -1,0 +1,78 @@
+/// The page's models: what a new thread in T3 Code starts with, and one for each kind of thread.
+namespace screens.settings
+
+/// How the menu of a model is called, before whose it is.
+const MODEL_OF: str = "model of "
+priv const DEFAULT: str = "default"
+priv const THREADS: [(str, str); 4] = [(DEFAULT, "Default"), ("captain", "Captain"), ("minion", "Minion"), ("agent", "Agents")]
+const MODEL: str = "t3.model"
+const PROVIDER: str = "t3.provider"
+const MODELS: str = "t3.models"
+
+/// T3 Code's models as the engine gave them last, and why it couldn't.
+struct Models { all: Option<Vec<data.Named>> = .None, why: str = "" }
+
+/// The page to ask the engine for, while the models show. Its answer goes to `Screen.show_models`, or `Screen.no_models`.
+pub fn Screen.reads(s: Screen) -> Vec<data.Read> { if s.page == "t3" { [.Sources(.Models(.T3))] } else { [] } }
+
+pub fn Screen.show_models(mut s: Screen, all: Vec<data.Named>) { s.models = Models { all: .Some(all.clone()) } }
+
+/// What is chosen stays, and so does the list from before.
+pub fn Screen.no_models(mut s: Screen, why: str) { s.models.why = why.clone() }
+
+priv fn Screen.by_role(s: Screen) -> json.Kept<data.ByRole<data.T3Model>> { std.json.decode<json.Kept<data.ByRole<data.T3Model>>>(s.value(MODELS)) ?? json.keep(data.ByRole<data.T3Model> {}) }
+
+/// The model that is saved for a kind of thread. Half of one is none.
+fn Screen.model_for(s: Screen, kind: str) -> Option<data.T3Model> {
+    if kind == DEFAULT {
+        let (provider, model) = (s.text(PROVIDER), s.text(MODEL))
+        return if provider == "" || model == "" { .None } else { .Some(data.T3Model { model, provider }) }
+    }
+    let all = s.by_role().value
+    let one = match kind { "captain" => all.captain, "minion" => all.minion, _ => all.agent }
+    if one is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+}
+
+fn Screen.pick_model(mut s: Screen, kind: str, id: str) {
+    let picked = screens.pick.model_of(id)
+    if s.model_for(kind) == picked { return }
+    if kind == DEFAULT {
+        s.set(PROVIDER, if picked is .Some(m) { std.json.encode<str>(m.provider) } else { "null" })
+        s.set(MODEL, if picked is .Some(m) { std.json.encode<str>(m.model) } else { "null" })
+        return
+    }
+    let all = s.by_role()
+    let one: Option<json.Kept<data.T3Model>> = if picked is .Some(m) { .Some(json.keep(m.clone())) } else { .None }
+    match kind { "captain" => all.value.captain = move one, "minion" => all.value.minion = move one, _ => all.value.agent = move one }
+    s.set(MODELS, std.json.encode(all))
+}
+
+fn Screen.models_menu(s: Screen, kind: str) -> Menu {
+    let rows = screens.pick.models(s.models.all ?? [], s.model_for(kind), if kind == DEFAULT { "Automatic" } else { "Same as default" })
+    let now = ""
+    let choices: Vec<(str, str)> = []
+    for row in rows {
+        if row.chosen { now = row.id.clone() }
+        choices.push((row.id.clone(), if row.under == "" { row.words.clone() } else { "${row.words} · ${row.under}" }))
+    }
+    let title = ""
+    for (id, name) in THREADS { if id == kind { title = "$name model" } }
+    Menu { title, choices, now }
+}
+
+fn draw_models(mut v: ui.View<In>, s: Screen, width: f32, t: kit.Theme) {
+    for (kind, name) in THREADS {
+        let menu = s.models_menu(kind)
+        let shown = ""
+        for (id, words) in menu.choices { if id == menu.now { shown = words.clone() } }
+        kit.labelled(mut v, kind, name, t) { mut v =>
+            kit.menu_button(mut v, "control", menu.title, shown, kit.pt(width), s.layers, t, { what => In.Menu { key: "$MODEL_OF$kind", what } })
+        }
+    }
+    for key in [PROVIDER, MODEL, MODELS] { if s.refused.get_cloned_str(key) is .Some(why) { draw_said(mut v, "refused-$key", why, true, t) } }
+    // With Rex alone it is as it should be that T3 Code has none.
+    let is_there = !(s.services.rows.view_of().any({ row => row.service is .T3 && row.state is .Off }))
+    if !is_there && s.is_on("rex.enabled") { return }
+    if s.models.why != "" { draw_warning(mut v, "why", "${s.models.why} What is chosen here stays.", t) }
+    else if s.models.all is .Some(all) && all.is_empty() { draw_warning(mut v, "none", "T3 Code has no models. Open T3 Code and enable a provider there.", t) }
+}

@@ -11,7 +11,7 @@ blood/scripts/store/check.sh                                 # after a change to
 blood/scripts/engine/check.sh                                # after a change to engine or store: kills the real engine 100 times while it saves, 20 seconds
 blood/scripts/mcp/check.sh                                   # after a change to mcp, or to who may speak to the engine: engine, server and bridge as programs, 10 seconds
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
-blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the app's empty window
+blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
 ```
 
@@ -36,13 +36,15 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `data`, `engine`, `json`, `kit`, `recover`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `mac` | `base`, `chat`, `data`, `engine`, `json`, `kit`, `recover`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
-| `scenes` | `base`, `board`, `chat`, `data`, `json`, `kit`, `screens.bridge`, `screens.captain`, `screens.missions`, `screens.settings`, `screens.theme`, `shell`, `sidebar`, `ui` | no | One screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
+| `scenes` | `base`, `board`, `chat`, `data`, `json`, `kit`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.missions`, `screens.settings`, `screens.theme`, `shell`, `sidebar`, `ui` | no | One screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
+| `screens.canvases` | `base`, `data`, `json`, `kit`, `shell`, `ui` | no | A board's canvases, in `screens/canvases`: tabs, menus and sheets. `Screen.show`, `draw`, `draw_over`, `menu`; it only asks, in `outs` |
 | `screens.missions` | `base`, `data`, `json`, `kit`, `ui` | no | The missions over a board's chat, in `screens/missions`: tabs, proposal, the plan to approve, the build with its Continue and amendments, the closing checks. What can be pressed is `MissionRow.next`. `Screen.show`, `answered`, `draw`, `draw_over`; what only the window can do is a `Wish` |
-| `screens.settings` | `base`, `data`, `json`, `kit`, `screens.theme`, `tables`, `ui` | no | Settings, in `screens/settings`: its rows come from `tables`. `Screen.show`, `answered`, `told`, `themes`, `draw`, `draw_over`; what only the app can do is a `Wish` |
+| `screens.settings` | `base`, `data`, `json`, `kit`, `screens.pick`, `screens.theme`, `tables`, `ui` | no | Settings, in `screens/settings`: its rows come from `tables`. `Screen.show`, `answered`, `told`, `themes`, `reads`, `show_models`, `draw`, `draw_over`; what only the app can do is a `Wish` |
+| `screens.board_settings` | `base`, `data`, `json`, `kit`, `ui` | no | A board's settings, from the page `Board`, in `screens/board_settings`: one `Together` at Save, with only what the user changed. `Screen.show`, `answered`, `chose`, `draw`, `draw_over`, and `colour_choice` for a column's color |
 | `sidebar` | `base`, `data`, `json`, `kit`, `shell`, `ui` | no | The sidebar, from the page `Boards`: messages in, commands and wishes out. `Sidebar.show`, `draw`, `draw_over`, `menu` |
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
@@ -56,7 +58,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `mcp` | `base`, `data`, `engine`, `files`, `json`, `outside`, `skills`, `tables` | yes | The MCP server: who calls, which tools they may use, and what in an answer is marked as somebody else's words |
 | `mcp.bridge` | `base`, `data`, `files`, `json`, `outside`, `store` | yes | `clawban-mcp`, a program of its own in `mcp/bridge`: agents' command lines start it, and it passes their calls on to the MCP server |
 | `mcp.server` | `base`, `data`, `engine`, `files`, `mcp`, `outside`, `store` | yes | `clawban-mcp-server`, `mcp` as a program of its own in `mcp/server`: the engine starts it beside itself and keeps it running |
-| `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `missions`, `outside`, `rules`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `rules` and `missions` only for its tests |
+| `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `missions`, `outside`, `rex`, `rules`, `skills`, `store`, `tables` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `rules` and `missions` only for its tests |
 | `engine.main` | `base`, `data`, `files`, `json`, `keys`, `outside`, `rex` | no | `clawban-engine`, the program in the bundle, where the live parts are put together: T3 Code and Rex as one `outside.Agents` and `outside.Restarts` in its file |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
@@ -64,8 +66,9 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `rex.hook` | `base`, `files`, `json`, `store` | no | `clawban-rex-hook`, a program of its own in `rex/hook`: agents in Rex start it at each of their events, and it writes how they are doing |
 | `t3` | `base`, `data`, `json`, `keys`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
 | `skills` | `base`, `data`, `json`, `outside` | no | The skills and slash commands that agents' command lines know, for T3 Code and Rex: `skills.skills`. The engine asks it |
-| `screens.bridge` | `base`, `data`, `json`, `kit`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went` |
-| `screens.captain` | `base`, `data`, `json`, `kit`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went` |
+| `screens.bridge` | `base`, `data`, `json`, `kit`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked, with the forms that answer an agent and a mission. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went` |
+| `screens.captain` | `base`, `data`, `json`, `kit`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went` |
+| `screens.pick` | `data` | no | What to pick from, as rows for whoever draws them, and what a picked row stands for. T3's models, and how hard one thinks: `models`, `model_of`, `thinking`, `think`, `kept` |
 | `screens.review` | `base`, `data`, `json`, `kit`, `ui` | no | Pull requests, in `screens/review`: `List`, those of all boards from their pages `Pulls`, and `PullScreen`, one of them from its page `Pull`. They only read. `reads`, `take`, `refused`, `draw_list`, `draw_pull`, `prepare`; what is opened or copied waits in `outs`. Only `web` makes an address one that is opened |
 | `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following` |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
@@ -132,7 +135,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
 | `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
 
-`mac parts` shows them all and `kit/parts/scenes.blood` is the example for each.
+`windows parts` shows them all and `kit/parts/scenes.blood` is the example for each.
 
 Put a new colour or size in those tables, never in a screen.
 
@@ -166,6 +169,7 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 
 - `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
 - Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
+- A PR that brings a feature changes its line in `docs/features.md`. One without a line there gets it first.
   `not covered: why` means never, `later: step 6: why` means then.
 - Whoever writes a row of the test map opens the Rust test and names what its Blood test asserts; the review samples ten.
 - **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.

@@ -37,6 +37,10 @@ pub shareable service Outside {
     /// Every one of these gets its `Owner.sent`, also when it ran into its time limit (`.Failed`). One that doesn't is on its way for
     /// good: neither it nor what waits behind it goes out before the next engine.
     fn send(messages: Vec<Message>);
+    /// What `is_set_up` names. `Within.SetUp` says what came of it.
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>);
+    /// `Lates.read` says what came of it.
+    fn read(what: data.Read, wants: Needed);
 }
 
 pub struct Server {
@@ -45,6 +49,8 @@ pub struct Server {
     guests: Map<u64, Guest>
     /// The commands that are answered later, the oldest first.
     late: Vec<Late> = []
+    /// What is being read outside.
+    reading: Vec<Reading> = []
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
     priv has_quit: bool
@@ -177,6 +183,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
                 let _ = s.waits(mut hub, id, ask)
                 return
             }
+            if ask.command is .App(what) && is_set_up(what) { return s.sets_up(mut hub, id, ask, what) }
             let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
             // Only the app gets here with it, and nothing of it is saved.
             s.owner.look(at, chat, today())
@@ -188,6 +195,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
         .Read(what) => {
+            if s.reads(mut hub, id, what) { return }
             let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
             say(mut hub, id, page, false)
         }
@@ -200,6 +208,14 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
         }
         .Granted { .. } => say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
     }
+}
+
+/// It goes past the owner, so that no key gets into a file. Another's word doesn't get here, and is refused all the same.
+fn Server.sets_up(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, what: data.AppCommand) needs { Serves } {
+    if ask.by != .User { return say(mut hub, id, .Refused(data.Refused { why: ONLY_THE_USER }), false) }
+    // Before anything can fail over it, so that no log ever has it.
+    if what is .SetSecret { value: .Some(key), .. } { Bearers.hide(key.trim()) }
+    if s.waits(mut hub, id, ask) { Outside.set_up(ask.change, what, s.owner.settings.value.grafana.value.url, s.owner.settings.value.rex.value.local_repos.map({ r => r.value.path.clone() })) }
 }
 
 fn version(line: str) -> u64 fails { std.json.Bad } { std.json.Cursor.new(line).field("v")?.as_u64()? }
@@ -228,7 +244,11 @@ priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) need
             let _ = s.waits(mut hub, acts[i].0, ask, saved)
             continue
         }
-        let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
+        let reply: data.Reply = match answers[i] {
+            // It was drawn too long ago to say where, or is lost with the engine before this one.
+            .Ok(answer) => if ask.command is .Canvas(.Draw { .. }) { not_known() } else { .Did(answer.clone()) }
+            .Err(why) => .Refused(why.clone())
+        }
         say(mut hub, acts[i].0, reply, false)
     }
     if !after.is_empty() { Outside.after(after) }

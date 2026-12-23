@@ -1,7 +1,7 @@
 // Films a window and says whether the native views in its rows move with the rows:
-//   film TITLE SECONDS OUT_DIR     while scripts/drive/play.sh mac scroll runs
+//   film TITLE SECONDS OUT_DIR     while scripts/drive/play.sh windows canvas-scroll runs
 // In every frame that the display showed it measures from the top of each card, which Blood draws, to the top of the blue
-// frame in it, which is a Core Animation layer. That is the same number in every frame if both moved together.
+// frame in it, which is a Core Animation layer, or a web page in one of them. That is the same number in every frame if both moved together.
 // Four successive frames in which the rows moved are saved as pictures.
 import AppKit
 import ScreenCaptureKit

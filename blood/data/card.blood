@@ -181,12 +181,28 @@ pub fn Agent.can_chat(agent: Agent) -> bool {
     agent.status != .Missing && !agent.thread_id.text.is_empty() && (agent.runs_in() == .T3 || (agent.rex.is_some() && !(agent.settled ?? false)))
 }
 pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who.rex.is_some() { .Rex } else { .T3 }) }
+/// Where the next agent on it runs: as the last one did, else where the card itself says, else as its board. Without a repo for
+/// Rex on either it goes on in T3.
+pub fn Card.runs_in(card: Card, board: Board) -> Runtime {
+    if card.rex.is_none() && board.rex.is_none() { return .T3 }
+    if card.agent is .Some(agent) { return agent.value.runs_in() }
+    if card.rex.is_some() || card.t3.is_none() { .Rex } else { .T3 }
+}
 
 /// Its run goes on, or is about to.
 pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
 
 /// What an agent of T3 has as its failure when T3 gave no reason. A card doesn't repeat it.
 pub const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."
+
+/// What to do about its failure.
+pub fn Agent.suggested_fix(agent: Agent) -> str {
+    let (why, name): (str, str) = (std.text.lower(agent.failure ?? ""), if agent.branch is .Some(branch) { " ($branch)" } else { "" })
+    if why.contains("branch_already_exists") { return "A git branch with this name$name already exists, often from an earlier attempt on this card. Check nothing still needs it, delete or rename it, then Retry in T3" }
+    if why.contains("worktreelayout in t3.json") && why.contains("approved") { return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, Worktree layout), then Retry in T3" }
+    if why.contains("worktree layout command") { return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is installed and `clove init` has run in the repo, then Retry in T3" }
+    "Check the error, then Retry in T3"
+}
 
 /// It can't go on until the user answers. A T3 agent that waits without a request watches something, such as its checks.
 pub fn Agent.needs_input(agent: Agent) -> bool {
@@ -361,6 +377,13 @@ pub fn is_repo_part(text: str) -> bool {
 
 /// How the titles begin that Clawban gives the threads of cards.
 pub const CARD_MARK: str = "[🦞"
+
+/// The title with the board's name before it, in the place of any such mark it has. The name can't end the mark itself.
+pub fn with_mark(title: str, board: str) -> str {
+    let words: Vec<str> = []
+    for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") { if !word.trim().is_empty() { words.push(word.trim().clone()) } }
+    "${CARD_MARK} ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] ${without_mark(title)}"
+}
 
 /// A thread's title without the marks Clawban put before it, or the `#` of a heading.
 pub fn without_mark(title: str) -> str {

@@ -55,6 +55,8 @@ pub enum Ask<Win, Msg> {
     /// Opens a menu at a point of the window's content. The picked item's message comes back like any other.
     Menu { win: Win, x: f32, y: f32, menu: Menu<Msg> }
     Copy { text: str }
+    /// Brings the app before all others, and its windows out of the Dock.
+    ToFront
     /// Something to do to the box to write in that `win` shows in `slot`.
     Box { win: Win, slot: u32, order: kit.composer.Order }
     /// Has VoiceOver say something: when it is done with what it says now, or at once if it is urgent.
@@ -63,8 +65,9 @@ pub enum Ask<Win, Msg> {
     Tell { win: Win, slot: u32, name: str, json: str }
     /// Reads and decodes a picture beside the main thread, to at most this many pixels and 4,096 a side, and never larger than it is.
     /// One `Picture` or `NoPicture` answers it, unless it is dropped first. The app picks `id`.
-    /// `path` is a plain one, or starts with `~/`. The shell opens whatever it names, and only checks that the file is a regular one, not
-    /// too large, and a picture. So whoever takes a path from a message first checks that such a message may name it.
+    /// `path` is a plain one, or starts with `~/`, and may come from a message. Shown is only a regular file on a disk of this Mac, of at
+    /// most 20 MB: PNG, JPEG, GIF, WebP, BMP, ICO or ICNS by its first bytes, or an SVG, which loads nothing. Nothing connects to a
+    /// server because of a path, and a file that is only in the cloud isn't fetched.
     Picture { win: Win, id: u64, path: str, most_w: u32, most_h: u32 }
     /// Opens a picture or a video from a chat in the user's app for that kind of file. `path` is a whole one, or starts with `~/`. Links are
     /// followed, and the file has to be one by its name and by what is in it. Anything else is only shown in the Finder: an SVG too, as a
@@ -80,6 +83,8 @@ pub trait App<Win, Msg> {
     fn theme(a: Self) -> view kit.Theme
     /// The menu bar. The first menu goes into the app's own, which macOS names.
     fn menus(a: Self) -> Menu<Msg>
+    /// The item in the menu bar. Once an app has one it keeps it. An app of a test gives none: it would be on the user's screen.
+    fn tray(_a: Self) -> Option<Tray<Msg>> { .None }
     fn windows(a: Self) -> Vec<Spec<Win>>
     /// Before a window that someone sees is drawn, when the app or the window's size changed: lays out text for `kit.text`, which
     /// needs the window's fonts. `measure` is how wide text is, `stops` how far each of some places in it is from its left end.

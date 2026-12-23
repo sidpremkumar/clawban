@@ -5,6 +5,7 @@
 
 Rewrite Clawban in [Blood](https://github.com/anomalyco/blood) 0.0.19, as released, with small Apple-native code beside it, until it
 can replace the Rust app. This file is the build's record. It changes only by PR, and the mission canvas shows the same steps.
+What is still to be built, by whom, is in [docs/features.md](docs/features.md).
 What the seven trials found is in [docs/go-no-go.md](docs/go-no-go.md); fixes to the Rust app that must be carried over are in
 [docs/carry-over.md](docs/carry-over.md).
 
@@ -58,7 +59,7 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 12,600 | 7,450 | | |
+| [2 Window](#2-window) | 12,450 | 7,600 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,450 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,330 | 3,960 | | |
@@ -68,7 +69,7 @@ The last two columns are filled in as each step closes.
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 800 | 0 | | |
-| **Total** | **81,382** | **53,830** | | |
+| **Total** | **81,232** | **53,980** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -76,14 +77,15 @@ on a busy Mac, the pictures an app holds and the verdict on memory. That is step
 script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
 
 The captain has set every row anew since. **The total, 135,212, is a ceiling that doesn't go up, and it counts what is left after step 12:**
-81,382 lines of product and 53,830 of tests. Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
+81,232 lines of product and 53,980 of tests. Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
-800 lines of product went to the tests of steps 6 and 7: 300 each that steps 2 and 3 don't need, and 200 of steps 11 and 12. No feature
-is cut for it.
+950 lines of product went to tests: 800 to steps 6 and 7, of which steps 2 and 3 gave 300 each and steps 11 and 12 gave 200, and 150 to
+step 2's own, with the made-up pages that moved out of the app into a test program. No feature is cut for it.
 
 What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, not handed to a later step.
-Whoever sees that step 7's packages don't fit says so before the lines are written.
+Whoever sees that step 7's packages don't fit says so before the lines are written. The
+engine's side of the settings, `engine/settings.blood` and `engine/checking.blood` with their tests, counts in step 8, whose screen it is for.
 
 - Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
   which step 12 removes.
@@ -96,7 +98,7 @@ Whoever sees that step 7's packages don't fit says so before the lines are writt
 - Lines are saved by design: not by dense code, dropped features, or less safety and error handling.
 - **The target is not proven.** The one part that all three have says Blood isn't shorter by itself: the bridge is 428 lines in Swift,
   818 in Rust and 752 in the Blood trial. SwiftUI also gave the Swift app its text, lists and menus, which Blood needs from us; that is
-  why step 2 has 12,600. Steps 2 and 3 show whether the target holds, and the checkpoint reports it with figures. Going on past it is not
+  why step 2 has 12,450. Steps 2 and 3 show whether the target holds, and the checkpoint reports it with figures. Going on past it is not
   a claim that it holds.
 
 **How the size is kept down**
@@ -142,7 +144,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 12,600 lines, 7,450 of tests.*
+*Budget: 12,450 lines, 7,600 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -266,8 +268,8 @@ QA rounds: use both apps side by side, list what differs, fix, and repeat until 
 pass. This step also removes `blood/spikes/`, and `blood/proofs/` once what is worth keeping has
 moved into the real packages.
 
-- **Done when:** the last round found nothing serious, both closing sweeps pass, `carry-over.md` has no open row, and everything under
-  [Done when](#done-when) is ticked.
+- **Done when:** the last round found nothing serious, both closing sweeps pass, `carry-over.md` has no open row, every line of
+  [features.md](docs/features.md) says "merged", and everything under [Done when](#done-when) is ticked.
 - **Proof:** `blood/docs/sign-off.md`, with the last round's findings and what was not proven.
 
 ## The checkpoint, and what counts as better
@@ -428,7 +430,7 @@ been out for a while.
 - [ ] The 55 tools answer as Rust's do
 - [ ] Data goes from Rust to Blood and back with nothing lost
 - [ ] The whole app passes the rule above against Rust 0.1.514, or the user has seen the misses and decided
-- [ ] A QA round finds nothing serious, and `carry-over.md` has no open row
+- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged"
 - [ ] `blood/docs/sign-off.md` says all this, with what was not proven
 
 **Verify:** `blood/scripts/check.sh`, the measuring script against Rust 0.1.514, and the lab update run. The captain reruns them.

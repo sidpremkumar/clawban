@@ -83,7 +83,7 @@ test "what is for the loops in the engine's process nobody else reads, says or h
         let o: Owner = opened("one")?
         for by in callers { assert o.act_all([data.Ask { change: "a", by, command: suggested.clone() }], AT).answers[0].is_ok() == (by == clawban) }
         for (event, is_inside) in [
-            (data.Event.SyncNow { board: HOME }, true), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
+            (data.Event.SyncNow { board: HOME }, true), (.LabelNow { board: HOME }, true), (.PullsLabelled { board: HOME, went: data.LabelsWent {} }, false), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
             (.Changed(.Boards), false), (.Changed(.Board(HOME)), false), (.Changed(.Pull("p")), false), (.Changed(.Chat(text_id("t"))), false), (.Changed(.Health), false)
         ] {
             let before: u64 = o.last()
@@ -108,6 +108,10 @@ test "whoever syncs hears once of each wish for it, and nothing is done outside"
             assert done.answers[0].is_ok() && done.after.is_empty()
             assert o.news("one", 0, true).events.filter({ e => e == .SyncNow { board: HOME } }).len() == count
         }
+        let label: Done = o.act_all([data.Ask { change: "label", by: .User, command: .Board(.LabelPulls { board: HOME }) }], AT)
+        assert label.answers[0].is_ok() && label.after.is_empty() && o.news("one", o.last() - 1, true).events == [data.Event.LabelNow { board: HOME }]
+        let went: data.LabelsWent = data.LabelsWent { labelled: 2, failed: 1, why: .Some("GitHub isn't there.") }
+        assert o.act_all([noticing(.PullsLabelled { board: HOME, went: went.clone() })], AT).after.is_empty() && o.news("one", o.last() - 1, false).events == [data.Event.PullsLabelled { board: HOME, went }]
     }
 }
 
@@ -115,12 +119,12 @@ test "the user's projects without a board are suggested, and the sidebar is told
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         // The project's id and its teams, what is suggested then, and whether that is news.
-        let steps: Vec<(Vec<(str, str)>, Vec<str>, bool)> = [
-            ([], [], false), ([("a", "t"), ("b", "t,u"), ("d", "")], ["a", "b"], true), ([("a", "t"), ("b", "t,u")], ["a", "b"], false), ([("b", "t")], ["b"], true)
+        let steps: Vec<(Vec<(str, Vec<str>)>, Vec<str>, bool)> = [
+            ([], [], false), ([("a", ["t"]), ("b", ["t", "u"]), ("d", [])], ["a", "b"], true), ([("a", ["t"]), ("b", ["t", "u"])], ["a", "b"], false), ([("b", ["t"])], ["b"], true)
         ]
         for (projects, shown, is_news) in steps {
             let before: u64 = o.last()
-            assert o.act_all([noticing(.Suggested { projects: [data.Named { id: p.0.clone(), more: p.1.clone(), name: "Beds" } for p in projects] })], AT).after.is_empty()
+            assert o.act_all([noticing(.Suggested { projects: [data.Named { id: p.0.clone(), name: "Beds", teams: p.1.clone() } for p in projects] })], AT).after.is_empty()
             assert suggested(o)? == shown && o.news("one", before).events == (if is_news { [data.Event.Changed(.Boards)] } else { [] })
         }
         // It has a board now.

@@ -104,7 +104,8 @@ where its packages' rows add up to more.
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
 | `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
-| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
+| `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
+| `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
@@ -200,10 +201,14 @@ where its packages' rows add up to more.
   - `Noticed.LookAtMissions` goes to a board whose missions have something to go on with, or a review or checks to ask for: at the start,
     once the board or its missions have news (at most every five seconds), and every five minutes for a message that was given up.
   - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
-    isn't in front.
+    isn't in front. A board that comes to the front is looked at right away, though not within ten seconds of the last.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
     20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
+  - `Event.SyncNow` starts a pass of that board, also when Linear asked for a pause or nobody was signed in. What Linear refused is said in
+    `Synced.trouble`, before what is wrong with a mission; when only `unsure` is set, nothing is said and the next pass finds out.
+  - After `Topic.LookAtPull` and `Topic.LookAtThread` it looks within a second at just those, once for acts close together. The usual turns
+    stay as they are, and make up for a look that fails.
 - **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
   coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
   only while its chat is open, and nobody is notified of what they see. Only the app says it. The watchers within the engine's process
@@ -238,7 +243,9 @@ where its packages' rows add up to more.
   The page also has `refused`, why Linear didn't take a change, in Linear's own words, which go into no log; and `unsure`, when something
   wasn't sent, may have arrived, or was answered and couldn't be taken. Both are there in the same step as the last answer, and begin
   anew when the board's next `Noticed.Issues` is taken.
-- **What only the loops in the engine's process hear** `Event.is_inside` lists; over the socket it is never said. `Event.SyncNow { board }`
+- **What only the loops in the engine's process hear** `Event.is_inside` lists; over the socket it is never said. `Event.LabelNow { board }`
+  has `monitor` label a board's open pull requests again, for `BoardCommand.LabelPulls`, and the app hears once what came of it as
+  `Event.PullsLabelled { board, went }`. `Event.SyncNow { board }`
   comes once for each `Board.Sync` that was accepted. `Topic.LookAtPull(url)` and `Topic.LookAtThread(thread)` come once after each act of
   Clawban's that shows only at a look: a merge, labels, a comment, an answered or resolved review thread; a message taken back or
   pushed, an answer, a stop. They come also after a time-out or an answer nobody can read, and after no other failure. If `missed` is
@@ -273,7 +280,8 @@ where its packages' rows add up to more.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
 - The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `skills`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
-  `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
+  `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last. `engine` also asks
+  `skills`, which has no service of its own.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
 - The board screen and the sidebar come from step 3 and read the same pages. `mac` puts all screens together, and holds
   `ui-state.json` with `store`.
@@ -340,7 +348,8 @@ either program works with the other app.
 - A notification of Claude Code's whose kind nobody here knows counts as `waiting`, like an approval.
 - Only the user answers approvals: for a message the user didn't type, `rex` looks at the file, and once more right before it types.
 - In T3 Code, while an agent waits for the user, whatever anybody else sends it waits in T3's queue for the end of that turn. Without a
-  turn it fails as `NotReady`, as stopping and restarting do then. A question that comes up between Clawban's look and T3's receipt is missed.
+  turn it fails as `NotReady`, as stopping, restarting, settling and another model do then. Whoever settles by itself tries again later. A
+  question that comes up between Clawban's look and T3's receipt is missed.
 
 ### Opening the folder
 
@@ -421,6 +430,12 @@ same `change`, and an engine that isn't there is waited for up to 10 seconds. Af
 that it may have happened. What takes long isn't asked again: it is
 answered only once something outside is done, and the next engine wouldn't know it. The same
 `change` from another connection meanwhile waits for the same answer, which comes through `engine.Lates` (`engine/late.blood`). Tests of screens, tools and watchers take `data.FakeEngine`.
+
+**Pages from outside.** `Pull`, `Sources`, `AllPulls` and a review board's `Pulls` are read by one of the engine's workers
+(`engine/reads.blood`), at most four at once: whoever asked waits, for up to five and a half minutes, and nobody else does. Of each only one is
+under way, and who asks meanwhile gets the next one, so that nobody hears of a time before they asked. `AllPulls` is kept for two minutes and a
+review board's for 45 seconds, both in memory: a screen may ask as often as it likes. What GitHub can't say now stays as it was, and `trouble`
+says why.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
@@ -511,6 +526,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
+| Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
@@ -545,11 +561,17 @@ shows both keeps them apart, and `mcp` marks the second as data.
   lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
   the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
-  refuses one in our own folder, behind a link, or in the place of what is no PNG.
-- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
-  caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
+  refuses one in our own folder, behind a link, or where a file is already: a picture is always a new file. An agent's goes into its
+  own worktree, its board's repo or `/tmp`.
+- **Such a file is read through `Others` too, but for a chat's pictures**, which `shell/native/picture.m` reads itself. Their paths come
+  from anyone and lie anywhere, so it tells a network's disk before it touches the path, and checks and reads through one open file.
+  `Others` knows no disks, and its `part` needs a folder that the file has to be in. Take this as no pattern. Beside it only
+  `shell/native/opening.m` looks at a file itself: at the start of a picture or a video that the user opens.
+- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others`, `Secrets`, `Desktop` and `Accounts`, so neither the engine nor
+  any other caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
-  from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
+  from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
+  `Secrets.may_set` is asked before one is tried on its service.
 - The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
   which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
   opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
@@ -558,6 +580,16 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `store.installed_app` names, an empty environment, and `CLAWBAN_HOME` in `--env` alone. It opens nothing when it can't tell which app it is in.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
+
+- **Keys and sign-ins take minutes, and go past the owner.** `Server.came` gives what `engine.is_set_up` names straight to the workers,
+  through `Outside.set_up`, and only from the user. So neither such a command nor its answer is in a file, and `Bearers.hide` has the key out of every log
+  before anything is tried. `engine.InSettingUp` does it, `Owner.has_set_up` takes what came of it, and only then the caller hears: a refusal
+  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove. All of one call has to end within the five and a half minutes. All share one `SignIns`:
+  the live `Accounts.sign_in` goes on only while its number is the last, so a new sign-in and `EndSignIn` wait for none. A key goes nowhere before `may_set` passed, and is
+  taken out of every failure.
+- **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
+  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
+  calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
 
 ## What the screens read
 
@@ -571,7 +603,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Missions | `Missions(board)` | `Missions(board)` |
 | Inbox and tray | `Inbox` | `Inbox(board)` |
 | Bridge | `Bridge` | `Boards`, any `Card`, `Inbox` or `Missions` |
-| Pull requests, review board | `Pulls(board)`, `Pull(url)` | `Pulls(board)`, `Pull(url)` |
+| Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
 | Search, quick task, import | `Search`, `Sources` | each time it opens |
 | Settings, tour, themes | `Settings` | `Settings` |
@@ -599,13 +631,18 @@ shows both keeps them apart, and `mcp` marks the second as data.
   temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
   `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
   has to be sent again still needs them.
+- **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
+  ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
+  the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is
+  shown nowhere and never comes back.
 - What the user is looking at goes to the engine as `AppCommand.Look`, so that nobody is notified of what they see.
 - **Updates are the app's own**, and no page or command has them. `update` tells the app one of: none, there is one,
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
   update is ready. The app then ends the engine, which answers what it has saved and refuses the rest, and starts both anew.
 - Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
-- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own. **Pictures pasted into
-  that text don't come back yet**: the chat screen saves them too in step 8.
+- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own: each chat's
+  draft with its pasted pictures, and each message the engine hasn't answered for. That one says that it may have arrived, and a
+  button puts it back into the box. A picture whose file is gone is said. An answer to a question is never kept: it may be a secret.
 
 ## The iPhone
 
@@ -673,7 +710,8 @@ is in (none when it is set elsewhere) and what its menu offers. The sections sta
 - 3 (`mcpSession…`) the Rust app dropped already.
 
 A setting changes with `AppCommand.Set { key, value }`,
-and the engine refuses a key without a row or a value that doesn't decode.
+and the engine refuses a key without a row or a value that doesn't decode. Only the user changes one (`engine/settings.blood`). It is
+saved before the memory changes, by itself: never with the boards, whose rules don't see it, nor kept back when they refuse something.
 
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
 

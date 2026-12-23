@@ -20,13 +20,13 @@
 | `clawban-kit/src/webview/message.rs` `messages_of_the_wrong_shape_are_refused` | `shell/page_tests.blood` "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts". What the text says is read in step 8 |
 | `clawban-kit/src/webview/message.rs` `pick_from_message` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
 | `clawban-kit/src/webview/picker.rs` `quote_names_the_source_text_and_selector` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
-| `clawban-kit/src/webview/picker.rs` `reference_names_the_canvas_by_title_version_and_id` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
+| `clawban-kit/src/webview/picker.rs` `reference_names_the_canvas_by_title_version_and_id` | `screens/canvases/canvases_tests.blood` "a tab is named in the chat with ⌘ held, and its menu opens by right click and by ⇧F10" |
 | `clawban-kit/src/webview/picker.rs` `insert_puts_the_quote_on_its_own_line_and_leaves_room_for_the_question` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
 | `clawban-kit/src/webview/picker.rs` `script_carries_the_accent_and_posts_to_the_handler` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
 | `clawban-kit/src/webview/wheel.rs` `a_page_keeps_the_wheel_until_it_has_no_room_that_way` | `shell/page_tests.blood` "a page keeps the wheel until it has no room that way" |
 | `clawban-kit/src/webview/wheel.rs` `what_cannot_be_read_leaves_the_wheel_to_the_page` | not covered: only our own script can post to it, from a world the page can't reach; `shell/page_tests.blood` "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts" checks that |
-| `clawban-kit/src/webview/tests.rs` `a_page_lies_on_the_window_or_on_white` | `scripts/drive/cases/mac/canvas.txt`: `pixel` |
-| `clawban-kit/src/webview/tests.rs` `board_data_reaches_the_page_and_its_messages_come_back` | `shell/page_tests.blood` "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts"; `scripts/drive/cases/mac/canvas.txt` |
+| `clawban-kit/src/webview/tests.rs` `a_page_lies_on_the_window_or_on_white` | `scripts/drive/cases/windows/canvas.txt`: `pixel` |
+| `clawban-kit/src/webview/tests.rs` `board_data_reaches_the_page_and_its_messages_come_back` | `shell/page_tests.blood` "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts"; `scripts/drive/cases/windows/canvas.txt` |
 | `clawban-kit/src/webview/tests.rs` `a_board_pushed_while_the_page_loads_is_there_when_it_has` | `shell/page_tests.blood` "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts" |
 | `clawban-kit/src/webview/tests.rs` `the_page_cannot_reach_the_network_or_leave` | `shell/page_tests.blood` "a page can't load anything from the network", "a page can't load a file", "a page can't load anything into a frame, and an empty one can't speak for it", "a page can't go anywhere, and a script's click on a link opens nothing" |
 | `clawban-kit/src/webview/tests.rs` `the_policy_holds_however_the_page_is_written` | `shell/page_tests.blood` "the policy holds however the page is written, and the page keeps what is its own" |
@@ -39,8 +39,8 @@
 | `clawban-kit/src/webview/tests.rs` `command_click_picks_the_part_under_it` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen. Its script acts on `isTrusted` clicks alone, with two tests: a real ⌘-click picks, and a script's does nothing |
 | `clawban-kit/src/webview/tests.rs` `holding_command_outlines_what_a_click_would_pick` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
 | `clawban-kit/src/webview/tests.rs` `a_page_cannot_post_a_pick_of_its_own` | `shell/page_tests.blood` "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts". The picker's own name comes in step 8, in the same world |
-| `clawban-kit/src/webview/tests.rs` `the_wheel_goes_on_at_the_pages_end` | `shell/page_tests.blood` "a page keeps the wheel until it has no room that way"; played in `scripts/drive/cases/mac/canvas.txt` |
-| `clawban-kit/src/webview/tests.rs` `a_page_without_anything_to_scroll_passes_the_wheel_on` | `shell/page_tests.blood` "a page keeps the wheel until it has no room that way"; played in `scripts/drive/cases/mac/canvas.txt` |
+| `clawban-kit/src/webview/tests.rs` `the_wheel_goes_on_at_the_pages_end` | `shell/page_tests.blood` "a page keeps the wheel until it has no room that way"; played in `scripts/drive/cases/windows/canvas.txt` |
+| `clawban-kit/src/webview/tests.rs` `a_page_without_anything_to_scroll_passes_the_wheel_on` | `shell/page_tests.blood` "a page keeps the wheel until it has no room that way"; played in `scripts/drive/cases/windows/canvas.txt` |
 | `clawban-kit/src/webview/tests.rs` `a_zoomed_page_keeps_its_own_height` | `shell/page_tests.blood` "loading again shows the last page, and a zoomed page keeps its height" |
 | `clawban-kit/src/webview/tests.rs` `a_waiting_thread_gets_its_picture_with_the_queries_answered` | later: step 8: pictures of a canvas come with the canvases screen, for its tools and its export |
 | `clawban-kit/src/webview/tests.rs` `renders_the_whole_page_at_the_asked_width_and_scale` | later: step 8: pictures of a canvas come with the canvases screen, for its tools and its export |
@@ -72,8 +72,8 @@ and its process with it, however often one is opened".
 A link goes to the app only after a real press, once: `shell/page_tests.blood` "a link opens only just after a press, and only on the web or
 in Clawban" and "a real click opens one link, whatever the page does with the event, and nothing from a frame", and "Return in a page opens one
 link, and holding it opens no more"; a click and Return in
-`scripts/drive/cases/mac/canvas.txt`. The menu of a right click: "a page's right-click menu keeps only what it knows, and nothing that
+`scripts/drive/cases/windows/canvas.txt`. The menu of a right click: "a page's right-click menu keeps only what it knows, and nothing that
 opens or downloads". No case opens it, as it would show on the user's screen.
 
-A popover over a page takes the clicks, and Escape while the page has the keyboard: `scripts/drive/cases/mac/canvas.txt`. The page gets
+A popover over a page takes the clicks, and Escape while the page has the keyboard: `scripts/drive/cases/windows/canvas.txt`. The page gets
 the keyboard back after it: `shell/page_tests.blood` "a page that has the keyboard gets no keys under a popover, and gets them back after it".

@@ -154,7 +154,7 @@ test "a thread unsettled in T3 puts its card back to work, and then only the use
             let _ = sees(mut w, seen)?
             assert column_in(w) == then && (agent_in(w).settled ?? false) == (now_is ?? was)
             if at == then { assert why_in(w) == "" && w.cards[0].value.auto_move_off_by_move.is_none(); continue }
-            assert why_in(w) == "auto-move: its thread was unsettled in T3"
+            assert why_in(w) == "auto-move: its thread was unsettled"
             assert w.cards[0].value.auto_move == .Some(false) && w.cards[0].value.auto_move_off_by_move == .Some(true)
         }
     }
@@ -791,7 +791,7 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
     let cases: Vec<(data.Command, bool)> = [
         (settle.clone(), false), (labels, true), (.Pull(.Act { pull: pull.clone(), act: .Labels { add: ["agent"], remove: ["bug"] } }), false)
         (.Pull(.Act { pull: pull.clone(), act: .Comment { text: "Hm" } }), false), (.Pull(.Act { pull: pull.clone(), act: .RerunFailed { check: "c" } }), false)
-        (.Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .Steer }), false), (.Agent(.Stop { thread }), false), (.Agent(.Detach { card: c(1) }), false)
+        (.Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .Steer }), false), (.Agent(.Stop { thread: thread.clone() }), false), (.Agent(.Rename { thread, title: .None }), false), (.Agent(.Detach { card: c(1) }), false)
     ]
     for (command, is_let) in cases {
         for hands_off in [true, false] {

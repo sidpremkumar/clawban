@@ -1,0 +1,206 @@
+/// Pages that are asked outside: a pull request, lists of them, and what there is to choose from. A worker reads them, whoever asked waits, and
+/// the engine goes on meanwhile. Only the lists of pull requests are kept, for a short time and in memory.
+namespace engine
+
+/// So many are read at once, so that workers are left for what the user does.
+const MOST_READS: u64 = 4
+/// Before the lane of each.
+const READS: str = "read "
+/// How long a list is good: of all pull requests, and of a review board, whose screen asks again and again.
+const ALL_FOR: base.Span = base.Span { ms: 120_000 }
+const REVIEWS_FOR: base.Span = base.Span { ms: 45_000 }
+/// A search gives no more.
+const MOST_FOUND: u64 = 500
+
+/// What a list is made of: folders or searches, and the addresses of pull requests that it has in any case. For issues `from` is today.
+@derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [] }
+/// Where the user keeps the skills of the agents' command lines. `claude` is `$CLAUDE_CONFIG_DIR`.
+pub struct Homes { pub home: str, pub claude: Option<str> = .None }
+/// `later` asked when it had begun. What they get is read after that, for they may have changed something in between.
+struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [] }
+/// A review board's are all in `rest`.
+struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage }
+
+/// Whether it may be read outside, which takes long.
+fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) }
+
+/// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
+fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
+    let out: Needed = Needed {}
+    match what {
+        .Pull(_) | .SearchIssues(_) => return .Some(out)
+        .Sources(source) => {
+            if source is .DueIssues { .. } { out.from.push(at.plus(base.Span.minutes(o.seen.zone_minutes)).day()) }
+            return .Some(out)
+        }
+        .AllPulls => {
+            for b in o.boards.value.boards {
+                if b.value.completed_at.is_some() { continue }
+                for folder in [if b.value.t3 is .Some(t3) { t3.value.workspace_root.clone() } else { "" }, if b.value.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }] {
+                    if !folder.is_empty() && !out.from.contains(folder) { out.from.push(folder.clone()) }
+                }
+            }
+            for (url, _) in cards_pulls(o.boards.value) { out.named.push(url.clone()) }
+        }
+        .Pulls(board) => {
+            let i: u64 = o.boards.value.boards.find_index({ b => b.value.id == board && b.value.review.is_some() }) ?? return .None
+            let .Some(review) = o.boards.value.boards[i].value.review else { return .None }
+            out.from = review.value.queries.filter({ q => !q.trim().is_empty() })
+            for pin in review.value.pinned { out.named.push("https://github.com/${pin.value.repo}/pull/${pin.value.number}") }
+        }
+        _ => return .None
+    }
+    let i: u64 = o.lists.find_index({ l => l.what == what }) ?? return .Some(out)
+    let age: i64 = at.since(o.lists[i].at).ms
+    if o.lists[i].wants == out && age >= 0 && age < (if what is .AllPulls { ALL_FOR } else { REVIEWS_FOR }).ms { .None } else { .Some(out) }
+}
+
+/// The pull requests of cards, each once, with the first card that has it.
+priv fn cards_pulls(boards: data.Workspace) -> Vec<(str, base.Id<base.of.Card>)> {
+    let (out, known): (Vec<(str, base.Id<base.of.Card>)>, Set<str>) = ([], Set.new())
+    for card in boards.cards {
+        if card.value.pending_archive { continue }
+        for pull in pulls(card.value) { if known.insert(data.pull_key(pull.value.url)) { out.push((pull.value.url.clone(), card.value.id)) } }
+    }
+    out
+}
+
+/// The page as it was read last. `.None` for one that never was, and for a board that is no review board.
+fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } {
+    let i: u64 = o.lists.find_index({ l => l.what == what })?
+    let page: data.PullsPage = o.lists[i].page.clone()
+    if what is .Pulls(_) { return data.BoardRules.page(o.boards.value, o.settings.value, what, data.Seen { pulls: [row.pull.clone() for row in page.rest], ..o.seen.clone() }) }
+    let cards: Map<str, base.Id<base.of.Card>> = Map.new()
+    for (url, card) in cards_pulls(o.boards.value) { cards.insert(data.pull_key(url), card) }
+    for repo in mut page.repos { for row in mut repo.pulls { row.card = cards.lookup(data.pull_key(row.pull.url)) } }
+    for row in mut page.rest { row.card = cards.lookup(data.pull_key(row.pull.url)) }
+    .Some(.AllPulls(page))
+}
+
+/// Keeps a list, with what couldn't be read again as it was before.
+fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.PullsPage, at: base.Moment) {
+    if o.lists.find_index({ l => l.what == what }) is .Some(i) {
+        let old: Listed = o.lists.try_remove(i) ?? return
+        if page.trouble.is_some() {
+            let known: Set<str> = Set.new()
+            for repo in old.page.repos { if !page.repos.any({ r => r.repo == repo.repo }) { page.repos.push(repo.clone()) } }
+            for repo in page.repos { for row in repo.pulls { let _ = known.insert(data.pull_key(row.pull.url)) } }
+            for row in page.rest { let _ = known.insert(data.pull_key(row.pull.url)) }
+            for row in old.page.rest { if known.insert(data.pull_key(row.pull.url)) { page.rest.push(row.clone()) } }
+        }
+    }
+    o.lists.push(Listed { what: what.clone(), wants: wants.clone(), at, page })
+}
+
+/// Puts what a loop saw of a pull request into the lists that have it. Which of them read differently now?
+fn Owner.relist(mut o: Owner, pull: data.Pull) -> Vec<data.Topic> {
+    let (out, key): (Vec<data.Topic>, str) = ([], data.pull_key(pull.url))
+    for list in mut o.lists {
+        let is_new: bool = false
+        for repo in mut list.page.repos { is_new = renewed(mut repo.pulls, key, pull) || is_new }
+        is_new = renewed(mut list.page.rest, key, pull) || is_new
+        if is_new { out.push(if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls }) }
+    }
+    out
+}
+
+priv fn renewed(mut rows: Vec<data.PullRow>, key: str, pull: data.Pull) -> bool {
+    let i: u64 = rows.find_index({ row => data.pull_key(row.pull.url) == key }) ?? return false
+    let was: data.Pull = rows[i].pull.clone()
+    // A loop doesn't read these.
+    let now: data.Pull = data.Pull { by: was.by.clone(), comments: was.comments, mine: was.mine, reviewed: was.reviewed, threads: was.threads.clone(), updated_at: was.updated_at, url: was.url.clone(), ..pull.clone() }
+    rows[i].pull = now.clone()
+    now != was
+}
+
+/// Lets the connection `id` wait for a page from outside. False when the engine has it.
+fn Server.reads(mut s: Server, mut hub: Hub, id: u64, what: data.Read) -> bool needs { Serves } {
+    let wants: Needed = s.owner.wants(what, today()) ?? return false
+    s.waits_for(mut hub, id, s.guests.lookup(id) ?? return true)
+    if s.reading.find_index({ r => r.what == what }) is .Some(i) { s.reading[i].later.push(id) } else {
+        s.reading.push(Reading { what: what.clone(), guests: [id] })
+        Outside.read(what, wants)
+    }
+    true
+}
+
+/// Answers those who asked before it began, and has it read anew for the others.
+fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) needs { Serves } {
+    let i: u64 = s.reading.find_index({ r => r.what == what }) ?? return
+    let Reading { guests, later, .. } = s.reading.try_remove(i) ?? return
+    let reply: data.Reply = match (try s.keeps_far(what, wants, came)) { .Ok(page) => .Page(page), .Err(why) => .Refused(why) }
+    s.answer(mut hub, guests, reply)
+    for id in later {
+        if s.guests.lookup(id) is .Some(guest) && guest.waits_late && !s.reads(mut hub, id, what) { s.answer(mut hub, [id], reply) }
+    }
+}
+
+/// Keeps it if it is a list, and gives the page for whoever asked.
+priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) -> data.Page needs { Serves } fails { data.Refused } {
+    let page: data.Page = came.clone()?
+    let .AllPulls(list) = page.clone() else { return page }
+    // A board's rows have no place for it.
+    let nothing: bool = what is .Pulls(_) && list.rest.is_empty()
+    let why: Option<str> = list.trouble.clone()
+    s.owner.list(what, wants, list, today())
+    if nothing && why is .Some(why) { fail data.Refused { why: why.clone() } }
+    s.owner.read(what)?
+}
+
+/// On a worker's thread. A review board's list comes as a `PullsPage`, too.
+fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { outside.Agents, outside.Repos, outside.Linear, outside.GitHub, outside.Grafana, outside.Others, Passes } fails { outside.Failed } {
+    match what {
+        .Pull(url) => .Pull(outside.GitHub.open(url)?)
+        .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
+        .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants))
+        .Sources(source) => match source {
+            .Threads { project } => .Threads(outside.Agents.threads(project)?.filter({ t => t.runtime == .T3 }))
+            .Panes => .Threads(outside.Agents.threads(.None)?.filter({ t => t.runtime == .Rex }))
+            .DueIssues { overdue } => .Issues(outside.Linear.issues(.Due { day: wants.from[0].clone(), overdue })?)
+            .Projects | .Models(_) | .Model { .. } | .StartsWith { .. } => .Named(outside.Agents.names(source)?)
+            .Repos | .Files { .. } | .Branches { .. } => .Named(outside.Repos.names(source)?)
+            .Labels { .. } | .PullLabels { .. } | .Reviewers { .. } => .Named(outside.GitHub.names(source)?)
+            .LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } => .Named(outside.Linear.names(source)?)
+            .GrafanaSources => .Named(outside.Grafana.names(source)?)
+            .Skills { folder, runtime } => {
+                let claude: str = skills.claude_folder("${homes.home}/.t3", homes.claude, homes.home)
+                .Named(skills.skills(skills.SkillPlaces { claude, home: homes.home.clone(), project: folder.clone() }, runtime))
+            }
+        }
+        _ => fail failed(.NotReady, NOT_YET)
+    }
+}
+
+/// What can't be read is missing, and `trouble` says why. Nothing more is asked when that would end the same way.
+priv fn all_pulls(of_repos: bool, wants: Needed) -> data.PullsPage needs { outside.GitHub, Passes } {
+    let (out, known): (data.PullsPage, Set<str>) = (data.PullsPage {}, Set.new())
+    for one in wants.from {
+        // A folder that has no repository on GitHub has no pull requests either.
+        let repo: str = if of_repos { (try outside.GitHub.repo(one)).ok() ?? { continue } } else { "" }
+        if of_repos && out.repos.any({ r => r.repo == repo }) { continue }
+        match (try outside.GitHub.search(if of_repos { "repo:$repo is:pr is:open sort:created-desc" } else { one.clone() })) {
+            .Ok(found) => {
+                let rows: Vec<data.PullRow> = [data.PullRow { pull: pull.clone() } for pull in found if pull.state == .Open && known.insert(data.pull_key(pull.url))]
+                if of_repos { out.repos.push(data.RepoPulls { repo, is_cut: found.len() >= MOST_FOUND, pulls: rows }) } else { for row in rows { out.rest.push(row.clone()) } }
+            }
+            .Err(why) => if is_no_use(mut out, why) { return out }
+        }
+    }
+    let left: Vec<str> = wants.named.filter({ url => !known.contains_str(data.pull_key(url)) })
+    if !left.is_empty() {
+        match (try outside.GitHub.search(std.text.join(left, " "))) {
+            .Ok(found) => { for pull in found { out.rest.push(data.PullRow { pull: pull.clone() }) } }
+            .Err(why) => { let _ = is_no_use(mut out, why) }
+        }
+    }
+    out
+}
+
+/// Notes the first thing that went wrong. True when the next question would end the same way.
+priv fn is_no_use(mut page: data.PullsPage, why: outside.Failed) -> bool needs { Passes } {
+    if page.trouble.is_none() {
+        page.trouble = .Some(Passes.clean(why.why))
+        if why.fault is .Busy { until } { page.paused_until = until }
+    }
+    why.fault is .Busy { .. } | .NotReady | .Unreachable | .TimedOut
+}

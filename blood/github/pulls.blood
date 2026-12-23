@@ -50,14 +50,19 @@ fn pull_in(data: std.json.Value, repo: str) -> Option<std.json.Value> {
     json.object_in(data.get_view(repo)?, "pullRequest")
 }
 
-/// The five latest pull requests of each branch of the repository in `folder`, whatever became of them.
+fn repo_in(folder: str) -> Repo needs { outside.Programs } fails { outside.Failed } {
+    let remote = outside.Programs.run(outside.Run { tool: "git", args: ["-C", folder.clone(), "remote", "get-url", "origin"], reads: true })?
+    Repo.of_remote(remote.output) ?? fail outside.Failed { fault: .NotFound, why: "This repository isn't on GitHub." }
+}
+
+/// The latest pull requests of each branch of the repository in `folder`, at most five, whatever became of them. A fork can have a branch of
+/// the same name, and the default one is nobody's own, so those don't count, nor do any while GitHub doesn't say which they are.
 fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<str>) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let names: Vec<str> = []
     for branch in branches { if base.is_branch_name(branch) && !names.contains(branch) { names.push(branch.clone()) } }
     if names.is_empty() { return [] }
     check(held)?
-    let remote = outside.Programs.run(outside.Run { tool: "git", args: ["-C", folder.clone(), "remote", "get-url", "origin"], reads: true })?
-    let repo = Repo.of_remote(remote.output) ?? fail outside.Failed { fault: .NotFound, why: "This repository isn't on GitHub." }
+    let repo = repo_in(folder)?
     let found = Found {}
     let from: u64 = 0
     while from < names.len() {
@@ -73,7 +78,14 @@ fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<
         match got {
             .Ok(answer) => {
                 if answer.data.get_view("repository") is .Some(all) {
-                    for i in 0..batch.len() { for node in nodes(all, "p$i") { if pull_of(node, .None) is .Some(pull) { found.pulls.push(pull) } } }
+                    let main: str = json.text_in(json.object_in(all, "defaultBranchRef") ?? std.json.Value.Null, "name") ?? ""
+                    for i in 0..batch.len() {
+                        if main.is_empty() || batch[i] == main { continue }
+                        for node in nodes(all, "p$i") {
+                            let is_ours: bool = if node.get_view("isCrossRepository") is .Some(word) { word.as_bool() == .Some(false) } else { false }
+                            if is_ours && pull_of(node, .None) is .Some(pull) { found.pulls.push(pull) }
+                        }
+                    }
                 }
                 if answer.refused is .Some(why) { found.why = .Some(why) }
             }

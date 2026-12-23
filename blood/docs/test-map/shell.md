@@ -25,7 +25,8 @@
 | `mac/src/shell/tests.rs` `a_section_is_named_in_a_dialog_and_a_board_deleted_after_one` | `sidebar/sidebar_tests.blood` "a section is named in a dialog", `sidebar/sidebar_tests.blood` "a board is deleted, completed and reopened after a question" |
 | `mac/src/shell/tests.rs` `everything_in_the_sidebar_and_toolbar_is_reached_with_tab` | `sidebar/sidebar_tests.blood` "everything in the sidebar is reached with Tab, and has a name". The toolbar comes with step 8 |
 | `mac/src/shell/tests.rs` `an_agent_to_review_opens_its_pull_request` | later: step 8: PR review is a screen of that step |
-| `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | later: step 8: it is quick add from the menu bar's popover, not one of these menus |
+| `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | later: step 8: it is quick add, for which the menu of the menu bar's item has no place. "New Card…" there opens the window |
+| `mac/src/platform/tray.rs` `voiceover_says_how_many_cards_wait` | `mac/tray_tests.blood` "the menu bar's item lists the agents, the most urgent first, and counts the cards that wait" |
 | `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `an_import_that_fails_leaves_the_first_launch_with_the_reason` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `new_board_goes_on_without_an_import` | later: step 8: the first launch and the import are screens of that step |
@@ -59,5 +60,5 @@ New here, without a Rust test because Rune does it:
   the screen; the loop's own call is only looked for in its source.
 - `scripts/frame_test.sh`: a frame shown at once with the native views isn't covered by the one right before it, also when the GPU
   takes too long. Core Animation draws into a picture, without a window; the loop's own call is only looked for in its source.
-- `scripts/drive/cases/mac/scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.
+- `scripts/drive/cases/windows/canvas-scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.
 - `shell/slots_tests.blood`: a view gets into its slot before the slot was ever drawn, and stays there.
