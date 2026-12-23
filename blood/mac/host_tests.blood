@@ -55,7 +55,7 @@ test "the app starts its engine, says why it can't, and has ended it when it qui
         assert how_it_goes("#!/bin/sh\necho '${std.json.encode<data.Refused>(data.Refused { why: why.clone() })}'\n")? == [why, "nobody", "over", "nobody", ""]
         let hangs = ANSWERS.replace("/Quit/", "/never/")
         let short = Waits { down_ms: 200, alone_ms: 200 }
-        assert how_it_goes(hangs, .Some(short))? == ["up", "7", "over", "nobody", "Another Clawban's engine is still running. Quit that Clawban first."]
+        assert how_it_goes(hangs, .Some(short))? == ["up", "7", "over", "nobody", HELD]
         // What this program has open stays with it.
         let mine = std.r#test.TempDir.new_in("/tmp", "open")?
         defer std.r#test.TempDir.close_quiet(move mine)

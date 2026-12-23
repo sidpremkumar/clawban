@@ -38,6 +38,9 @@ priv const LONG: u64 = 4
 /// How long the engine may hold a question for news back.
 priv const NEWS_MS: u64 = 60_000
 
+/// How long to wait before looking again whether another engine is done with the boards, in nanoseconds.
+priv const HELD_NS: u64 = 1_000_000_000
+
 /// What only the app has to do with the engine.
 pub shareable service ForApp {
     /// How something went that only the app can do for it.
@@ -123,12 +126,26 @@ fn run_link(
 /// Sees to it that an engine is there, and listens to it.
 fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>) needs { Threads } {
     let (engine, last): (str, u64) = ("", 0)
+    // Whether the window knows that another engine has the boards.
+    let is_told = false
     while !tries.is_closed() {
+        // It can take half a minute to end, and until then the window says what it waits for.
+        let waits = data.EngineHost.hello(build) is .Some(other) && other != build
+        if waits && !is_told { tell(came, .Apart { why: data.Refused { why: HELD }, gave_up: false }) }
+        is_told = is_told || waits
         if (try data.connect(build)) is .Err(why) {
+            if is_held(why) {
+                if !is_told { tell(came, .Apart { why: data.Refused { why: HELD }, gave_up: false }) }
+                is_told = true
+                let _ = tries.recv_timeout(HELD_NS)
+                continue
+            }
+            is_told = false
             tell(came, .Apart { why: why.clone(), gave_up: true })
             let _ = tries.recv() catch { std.sync.ChannelClosed { .. } => return }
             continue
         }
+        is_told = false
         tell(came, .Joined)
         loop {
             let news: data.News = ForApp.listen(engine, last, NEWS_MS) catch { data.Gone { .. } => break }

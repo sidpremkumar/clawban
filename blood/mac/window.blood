@@ -241,6 +241,9 @@ priv fn draw_line(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
 
 priv fn draw_middle(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.board() is .Some(row) { return kit.empty_state(mut v, "board", .Empty, "tray", row.name, kit.counted(row.open.to_u64(), "open card"), t) { _ => } }
+    // Without the first page nobody knows which boards there are, so nothing may look as if there were none.
+    if w.revision == 0 && w.stand is .Apart { .. } { return kit.empty_state(mut v, "unread", .Empty, "hourglass", "Your boards aren't open yet", "", t) { _ => } }
+    if w.revision == 0 && w.stand is .There { return kit.empty_state(mut v, "opening", .Loading, "", "Opening your boards", "", t) { _ => } }
     if w.stand is .Starting { return kit.empty_state(mut v, "starting", .Loading, "", "Starting Clawban's engine", "", t) { _ => } }
     kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => }
 }
