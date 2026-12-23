@@ -2,8 +2,7 @@
 /// No key is in anything that goes back. All it does goes through the services below it, so a dry run holds it back there. It lies over `linear.Live`, so that all who use a sign-in share its refresh.
 namespace engine.main
 
-/// `is_real`: no dry run. In one no program is started to look at.
-layer OwnAccounts(home: str, is_real: bool, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>): outside.Accounts
+layer OwnAccounts(home: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>): outside.Accounts
     needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, outside.Linear, std.sys.Net, std.sys.Random, std.sys.Clock } {
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
         hide(secrets, key.expose())
@@ -29,16 +28,16 @@ layer OwnAccounts(home: str, is_real: bool, secrets: Shared<std.sync.Mutex<keys.
                     other => (.Refused, other.label())
                 }
             }
-            .Rex => rex_by(if is_real { rex.needs(secrets) } else { [] })
+            .Rex => rex_by(rex.needs(secrets))
             .Linear => if without([data.LINEAR_SIGN_IN, data.LINEAR_KEY]) is .Some(off) { off } else { by_whom(try outside.Linear.who()) }
             .Grafana => if without([data.GRAFANA_TOKEN]) is .Some(off) { off } else { by_whom(try grafana()) }
         }
         data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }
     }
     fn needs() -> outside.Needs {
-        let rows: Vec<data.NeedRow> = if is_real { rex.needs(secrets) } else { [] }
+        let rows: Vec<data.NeedRow> = rex.needs(secrets)
         let (state, says): (data.ServiceState, str) = rex_by(rows)
-        if is_real { for row in work.needs(home) { rows.push(row.clone()) } }
+        for row in work.needs(home) { rows.push(row.clone()) }
         let clean: Vec<data.NeedRow> = []
         for row in rows { clean.push(data.NeedRow { name: row.name.clone(), state: row.state, says: Shared.with_mutex(secrets) { mut r => r.clean(row.says) } }) }
         outside.Needs { rex: data.ServiceRow { service: .Rex, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }, rows: clean }
@@ -46,8 +45,8 @@ layer OwnAccounts(home: str, is_real: bool, secrets: Shared<std.sync.Mutex<keys.
     fn is_here(app: data.Runtime) -> bool { is_found(app) }
 }
 
-/// Rex works when all of its own things do. Otherwise the first that doesn't says why. Without any nobody looked.
-priv fn rex_by(rows: Vec<data.NeedRow>) -> (data.ServiceState, str) { if rows.is_empty() { (.Unchecked, "Not looked at in a dry run.") } else if rows.find({ row => row.state != .Works }) is .Some(row) { (.NeedsSetup, row.says) } else { (.Works, "Connected") } }
+/// Rex works when all of its own things do. Otherwise the first that doesn't says why. One that is only `Optional` wasn't looked at.
+priv fn rex_by(rows: Vec<data.NeedRow>) -> (data.ServiceState, str) { if rows.find({ row => row.state != .Works }) is .Some(row) { (if row.state is .Optional { .Unchecked } else { .NeedsSetup }, row.says) } else { (.Works, "Connected") } }
 
 priv fn is_found(app: data.Runtime) -> bool needs { outside.Programs } { outside.Programs.find(if app == .Rex { "rex" } else { "t3" }).is_some() }
 
