@@ -15,6 +15,10 @@ test "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" {
     assert sizes == [14.0, 12.5, 11.0, 11.0, 10.0]
     for r in std.Variants.values<TextRole>() { assert r.points(.IPhone) > r.points(.Mac) }
     let zoom = Zoom.actual()
+    for _ in 0..7 { zoom = zoom.larger() }
+    assert zoom.factor() == 1.7
+    for _ in 0..7 { zoom = zoom.smaller() }
+    assert zoom == Zoom.actual()
     for _ in 0..5 { zoom = zoom.larger() }
     assert Theme.new(.Dark, .Mac, zoom).font(.Title).effective_pt() == 21.0
     for _ in 0..20 { zoom = zoom.larger() }
@@ -28,4 +32,57 @@ test "the look follows the system or overrides it" {
     assert LookMode.System.resolve(false) is .Light
     assert LookMode.Light.resolve(true) is .Light
     assert LookMode.Dark.resolve(false) is .Dark
+}
+
+test "buttons and bars follow the zoom, and a finger keeps its 44 points" {
+    for (size, factor) in [(0.7f64, 0.7f32), (1.0, 1.0f32), (1.5, 1.5f32), (1.8, 1.8f32), (0.0, 0.7f32), (9.0, 1.8f32), (std.f64.NAN, 1.0f32)] {
+        let mac = Theme.new(.Dark, .Mac, Zoom.nearest(size))
+        let phone = Theme.new(.Dark, .IPhone, Zoom.nearest(size))
+        for (have, points) in [
+            (mac.icon_button(), 24.0f32), (mac.bar(.Telemetry), 32.0f32), (mac.bar(.Header), 36.0f32), (mac.bar(.Sheet), 44.0f32),
+            (mac.bar(.Footer), 28.0f32), (mac.icon(.Title), 16.1f32),
+        ] {
+            assert std.f32.abs(have - points * factor) < 0.001
+        }
+        assert mac.touch() == 0.0
+        assert phone.touch() == 44.0 && phone.icon_button() >= 44.0
+    }
+}
+
+test "surfaces differ and text is readable in both looks" {
+    for look in [Look.Dark, .Light] {
+        let t = Theme.new(look)
+        for (text, on, least) in [
+            (Tone.AmberText, Tone.Card, 4.5f64), (.AmberText, .Canvas, 4.5), (.AmberText, .Column, 4.5),
+            (.RedText, .Card, 4.5), (.RedText, .Canvas, 4.5), (.RedText, .Column, 4.5), (.AccentForeground, .Accent, 3.3),
+        ] {
+            assert t.shade(text).contrast(t.shade(on)) >= least
+        }
+        // The dark look's text is see-through white, so what counts is how it lands on a card.
+        let card = t.shade(.Card)
+        for (text, least) in [(Tone.Text, 6.9f64), (.TextDim, 4.4)] {
+            let c = t.shade(text)
+            assert card.blended(Srgb { a: 1.0, ..c }, c.a).contrast(card) >= least
+        }
+        assert t.shade(.Card).distance(t.shade(.Column)) >= 0.035
+        assert t.shade(.Card).distance(t.shade(.CardHover)) >= 0.015
+        // Selection and focus are neutral, never amber.
+        for tone in [Tone.SelectionFill, .SelectionBorder, .FocusRing] {
+            let c = t.shade(tone)
+            assert c.r == c.g && c.g == c.b
+        }
+        assert t.shade(.SelectionFill).a >= 0.09 && t.shade(.SelectionFill).a <= 0.15
+        assert t.shade(.SelectionBorder).a == 0.24
+    }
+}
+
+test "contrast is WCAG's, and a colour moves until it reads" {
+    assert std.f64.abs(white(1.0).contrast(black(1.0)) - 21.0) < 0.0001
+    let grey = rgb(0.5, 0.5, 0.5)
+    let readable = grey.ensuring_contrast(white(1.0), 7.0, black(1.0))
+    assert readable.contrast(white(1.0)) >= 7.0 && readable.contrast(white(1.0)) < 7.01
+    assert black(1.0).ensuring_contrast(white(1.0), 7.0, black(1.0)) == black(1.0)
+    let amber = Theme.new(.Dark).shade(.Amber)
+    assert amber.foreground().luminance() < 0.05 && amber.foreground().contrast(amber) >= 4.5
+    assert white(0.5).thinned(0.5).a == 0.25
 }
