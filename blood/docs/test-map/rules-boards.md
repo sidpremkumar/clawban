@@ -15,7 +15,7 @@
 | `clawban-domain/src/board/card_refs.rs` `copyable_reference_prefers_linear_then_pr_then_deep_link` | later: step 8: the bar over the board, with its counts and popovers |
 | `clawban-domain/src/board/card_refs.rs` `status_line_and_summary_formatting` | later: step 8: the bar over the board, with its counts and popovers |
 | `clawban-domain/src/board/icon.rs` `the_first_bytes_tell_the_kind` | `engine/pictures_tests.blood` "a picture that can't be used refuses the whole command, and nothing is written", `engine/pictures_tests.blood` "a picture is known by its first bytes" |
-| `clawban-domain/src/board/link.rs` `a_captains_first_name_is_read_however_the_link_ends` | later: step 8: links, history and what they open come with the screens |
+| `clawban-domain/src/board/link.rs` `a_captains_first_name_is_read_however_the_link_ends` | `mac/places_tests.blood` "each form of a link is read under both schemes, and other addresses are no links" |
 | `clawban-domain/src/board/review.rs` `a_board_from_before_presets_fits_the_one_its_searches_mean` | not covered: nothing in the Rust app calls it outside its tests. A board without a kind stays one, and `BoardRow.review` says so |
 | `clawban-domain/src/board/review.rs` `a_config_with_only_its_searches_reads_and_saves_small` | `data/files_tests.blood` "a file with unknown keys at every level comes back as it was". `acme/garden#7` as text is the search's to read |
 | `clawban-domain/src/board/tests.rs` `finished_without_pr_is_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
@@ -43,7 +43,7 @@
 | `clawban-domain/src/board/tests.rs` `sidebar_badge_counts_only_what_needs_the_user` | `rules/pages_tests.blood` "the sidebar counts what is open, at work and waiting on the user" |
 | `clawban-domain/src/board/tests.rs` `old_board_json_without_inbox_decodes` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-domain/src/board/tests.rs` `old_card_and_board_json_decode` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it", `rules/threads_tests.blood` "a session has an issue if that is asked for, else if the board says so" |
-| `clawban-domain/src/board/tests.rs` `inbox_deep_link_round_trip` | later: step 8: links, history and what they open come with the screens |
+| `clawban-domain/src/board/tests.rs` `inbox_deep_link_round_trip` | `mac/places_tests.blood` "each form of a link is read under both schemes, and other addresses are no links", `kit/text/inline_tests.blood` "an app link reads back as it was written" |
 | `clawban-domain/src/board/tests.rs` `a_full_board_round_trips_through_json` | `data/files_tests.blood` "a file with unknown keys at every level comes back as it was" |
 | `clawban-domain/src/board/tests.rs` `canvas_links_escape_and_parse` | later: step 8: links, history and what they open come with the screens |
 | `clawban-domain/src/board/tests.rs` `later_fields_are_saved_and_left_out_when_unset` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it", `data/files_tests.blood` "a file with unknown keys at every level comes back as it was" |
