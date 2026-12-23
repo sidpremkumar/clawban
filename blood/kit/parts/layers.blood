@@ -37,6 +37,8 @@ pub struct Layers {
     priv over_ns: u64 = 0
 }
 
+pub fn Layers.new() -> Layers { Layers {} }
+
 pub fn Layers.on<Msg>(mut l: Layers, what: LayerIn, mut cmds: ui.Cmds<Msg>) {
     l.tip = .None
     match what {
@@ -178,7 +180,7 @@ pub fn sheet<Msg: std.Clone>(
 ) {
     let window = v.vp()
     let (w, h) = (std.num.min(s.w, window.w - EDGE * 2.0), std.num.min(s.h, window.h - EDGE * 2.0))
-    cover(mut v, key, .Some(black(if t.look is .Dark { 0.5 } else { 0.25 }).color()), false, move close) { mut v =>
+    cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), false, move close) { mut v =>
         v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.col("panel", ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }) { mut v =>
                 v.describe_dialog()
