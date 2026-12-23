@@ -34,6 +34,9 @@ pub enum Found {
 
 type PaneId = (RexSessionId, RexBlockId);
 
+/// The boards and cards, and what Rex listed.
+type TakenFrom = (Same<View>, Same<Vec<Pane>>);
+
 #[derive(Default)]
 pub struct Panes {
     pub query: TextEdit,
@@ -44,7 +47,7 @@ pub struct Panes {
     /// Rex was off when the sheet opened, so it's about turning it on as well.
     pub onboarding: bool,
     /// Which of all the panes are on a board, by the boards and cards and what Rex listed.
-    taken: Kept<(Same<View>, Same<Vec<Pane>>), BTreeMap<PaneId, String>>,
+    taken: Kept<TakenFrom, BTreeMap<PaneId, String>>,
 }
 
 fn id(pane: &Pane) -> PaneId {
