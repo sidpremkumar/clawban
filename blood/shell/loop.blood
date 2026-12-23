@@ -570,7 +570,7 @@ priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + st
 priv fn is_held_press<Msg>(w: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool {
     if (ev.mods & ui.engine.MOD_REPEAT) == 0 { return false }
     let key = ui.engine.mac_key(ev.a)
-    key is .Enter || key == .Char { ch: 32 } && w.field_route(w.focused()).is_none()
+    key is .Enter || key is .Space && w.field_route(w.focused()).is_none()
 }
 
 /// False when the app asked to end.
