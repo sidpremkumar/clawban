@@ -18,12 +18,16 @@ pub enum Opened {
 }
 
 /// Why the engine doesn't start, as the user reads it. Then nothing is written either.
-pub fn Opened.refusal(found: Opened) -> Option<Refused> {
+/// `folder` is the path of the data folder.
+pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     match found {
         .New | .Boards(_) => .None
-        .Missing => .Some(Refused { why: "Your boards are gone from their folder. Clawban changed nothing. Put them back, then open Clawban again." })
+        .Missing => .Some(Refused {
+            why: "Your boards aren't in their folder any more, and Clawban wrote nothing. Put them back and open Clawban again. To begin anew, move the file ending in .had-boards beside the folder away too."
+            quoted: folder.clone()
+        })
         .OldSwift => .Some(Refused { why: "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again." })
-        .Unreadable { why } => .Some(Refused { why: "Your boards can't be read. Clawban changed nothing.", quoted: why.clone() })
+        .Unreadable { why } => .Some(Refused { why: "Your boards can't be read, and Clawban wrote nothing.", quoted: "$folder: $why" })
     }
 }
 

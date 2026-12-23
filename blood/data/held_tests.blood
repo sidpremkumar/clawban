@@ -39,7 +39,7 @@ test "a redraw with the same revision asks for nothing" {
 }
 
 test "only a folder without any sign of boards may start with an empty one" {
-    assert Opened.New.refusal().is_none()
+    assert Opened.New.refusal("/boards").is_none()
     let bad: Vec<Opened> = [.Missing, .OldSwift, .Unreadable { why: "line 3" }]
-    for found in bad { assert found.refusal() is .Some(_) }
+    for found in bad { assert found.refusal("/boards") is .Some(_) }
 }

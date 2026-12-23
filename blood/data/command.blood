@@ -6,10 +6,12 @@ namespace data
 @derive(std.Json, Eq)
 pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inbox(base.Id<base.of.Board>), Mission(base.Id<base.of.Mission>), Canvas(base.TextId<base.of.Canvas>), Thread(base.TextId<base.of.Thread>) }
 
-/// Who asks. What each may do is `tables.Tool.who` and the engine's to check.
+/// Who asks. It is only a claim: `Call.may_come_from` says whose word counts. What each may do is `tables.Tool.who`.
 @derive(std.Json, Copy, Eq) pub enum Caller {
-    /// The user in the app, or an agent of theirs that no board knows.
+    /// The user in the app.
     User
+    /// An agent of the user's that no board knows, over MCP.
+    Agent
     Captain { board: base.Id<base.of.Board> }
     MissionMate { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
     Minion { board: base.Id<base.of.Board> }

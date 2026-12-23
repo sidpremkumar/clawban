@@ -1,0 +1,39 @@
+/// Whose word counts on `engine.sock`. Any program of the user's can open it, an agent too, and claim to be the user.
+namespace data
+
+/// The program at the other end, as macOS names it and never as it calls itself: both lie in the engine's own bundle.
+@derive(Copy, Eq) pub enum Program { App, Server }
+
+/// `from` is `.None` for any other program, and when macOS can't tell.
+pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
+    let .Some(program) = from else { return false }
+    match call {
+        .Hello { .. } | .News { .. } => true
+        .Read(what) => !(what is .Everything)
+        .Quit | .Granted { .. } => program == .App
+        .Act(ask) => match program {
+            .App => ask.by == .User && !(ask.command is .Noticed(_))
+            .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
+        }
+    }
+}
+
+/// Whether an agent may ask for it at all. What isn't named here is the user's alone, such as approving a mission, merging a
+/// pull request or changing a setting.
+pub fn Command.has_tool(command: Command) -> bool {
+    match command {
+        .Board(_) | .Card(_) | .Canvas(_) => true
+        .Agent(what) => (what is .Start { .. } || what is .Send { .. } || what is .Answer { .. } || what is .Settle { .. } || what is .Detach { .. } || what is .Import { .. })
+        .Crew(what) => !(what is .Replace { .. })
+        .Inbox(what) => !(what is .Discuss { .. })
+        .Mission(what) => match what {
+            .Propose { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => true
+            .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } => true
+            _ => false
+        }
+        .Pull(.Act { act, .. }) => (act is .Labels { .. })
+        .Pull(_) => true
+        .App(what) => (what is .Open { .. })
+        .Noticed(_) => false
+    }
+}

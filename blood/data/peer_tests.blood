@@ -1,0 +1,29 @@
+namespace data
+
+priv fn mission() -> base.Id<base.of.Mission> { base.Id<base.of.Mission> { uuid: std.Uuid { hi: 3, lo: 4 } } }
+priv fn asks(by: Caller, command: Command) -> Call { .Act(Ask { change: "c", by, command: command.clone() }) }
+
+test "only the app speaks for the user, and only the MCP server for agents" {
+    let approve: Command = .Mission(.Approve { mission: mission(), skip_review: true })
+    let merge: Command = .Pull(.Act { pull: "p", act: .Merge { method: .Squash, as_admin: false } })
+    let labels: Command = .Pull(.Act { pull: "p", act: .Labels { add: ["a"], remove: [] } })
+    let review: Command = .Mission(.RequestReview { mission: mission() })
+    let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
+    // A call, and whether it may come from the app and from the MCP server.
+    let cases: Vec<(Call, bool, bool)> = [
+        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
+        (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
+        (asks(.User, approve), true, false), (asks(.Agent, approve), false, false),
+        (asks(.User, merge), true, false), (asks(.Agent, merge), false, false),
+        (asks(.Agent, labels), false, true), (asks(.User, labels), true, false),
+        (asks(.Agent, review), false, true), (asks(.Clawban, review), false, false),
+        (asks(.User, gone), false, false), (asks(.Agent, gone), false, false),
+        (asks(.Agent, .App(.SetSecret { name: "n", value: .None })), false, false),
+    ]
+    for (call, app, server) in cases {
+        assert call.may_come_from(.Some(.App)) == app
+        assert call.may_come_from(.Some(.Server)) == server
+        // An agent's own program, or one that macOS can't name.
+        assert !call.may_come_from(.None)
+    }
+}

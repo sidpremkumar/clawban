@@ -71,12 +71,12 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,152 lines of product, 152 over, if every package there fills its share.
+budget in `scripts/budget.txt`, but for step 5: 5,202 lines of product, 202 over, if every package there fills its share.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages` | `json` | 5 | 1,430 | 250 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,480 | 250 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 250 | 150 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
@@ -174,7 +174,8 @@ taken for a new user. `store` looks at the folder first and answers with one cas
 | `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
 
 The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
-the first save. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal()` has the words.
+the first save. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal(folder)` has the
+words. Whoever wants to begin anew moves the sign away as well.
 `store`'s card tests each case on a real disk.
 
 ### A folder with only the old Swift data
@@ -221,6 +222,24 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `Hello`; the app keeps one open for `News`. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`; it belongs to the engine's
 card. Tests of screens, tools and watchers take `data.FakeEngine`.
+
+**Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
+`by: User`. So before the first line the engine asks macOS which program is at the other end (`LOCAL_PEERPID` and the path of
+its executable) and compares that with the two in its own bundle. `Call.may_come_from` is the rule:
+
+| Program | May |
+| --- | --- |
+| The app of the same bundle | speak for `User`, and send `Quit` and `Granted` |
+| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`) |
+| Any other, or one macOS can't name | nothing: it gets `Refused` and the connection closes |
+
+- What has no tool is the user's alone: approving a mission, merging, settings, keys. A new command for a
+  mission, a pull request or the app is, too, until someone names it in `has_tool`; whoever adds one elsewhere looks there.
+- An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
+- Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
+- `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
+  tests one that opens the socket, keeps a copy, and then becomes the app's program: a path looked up late would be fooled.
+- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app.
 
 **When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
@@ -336,8 +355,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `link_canvas`, `unlink_canvas` | `CanvasCommand.Link`, `Unlink` |
 | `grafana_datasources`, `grafana_query` | `Read.Sources`, `Read.Query` |
 
-What only the user may do (`Approve`, `ResolveAmendment`, `Cancel`) has no tool, and the engine refuses it from any other
-`Caller` too. The server finds out who calls; the engine decides what they may do. Neither trusts the other's half.
+What only the user may do has no tool, and the engine takes it only [from the app](#asking-the-engine). The server finds out who calls; the engine decides what they may do. Neither trusts the other's half.
 
 ## The settings
 
@@ -419,5 +437,5 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
 | The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
 | The dry run without `--live`; Diagnostics with its timings | Both stay |
-| Boards missing, and the user wants to begin anew | **Open:** the words say to put the boards back. A button for beginning anew would need one more interface |
+| Boards missing, and the user wants to begin anew | No button. The words name the folder, say that nothing was written, and which file to move away |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |
