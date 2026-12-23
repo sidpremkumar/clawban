@@ -24,7 +24,7 @@ fn Screen.does(mut s: Screen, k: Known, act: Act) {
         .Reveal { path } => s.outs.push(.Reveal { path: path.clone() })
         .Chat => s.outs.push(.Chat(k.card.id))
         .App => s.outs.push(.App { card: k.card.id, is_rex: k.card.agent is .Some(agent) && agent.value.runs_in() is .Rex })
-        .Page { url } => s.outs.push(.Page { url: url.clone() })
+        .Page { url } => if base.is_web(url) { s.outs.push(.Page { url: url.clone() }) }
     }
 }
 

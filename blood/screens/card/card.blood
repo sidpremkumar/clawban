@@ -18,8 +18,9 @@ const PARTS: [str; 5] = ["head", "agent", "facts", "pulls", "notes"]
 }
 
 pub enum Out {
-    /// For the engine. `went` hears how it went, by the same number.
-    Do { n: u64, command: data.Command }
+    /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it, as it does
+    /// for the chat.
+    Do { n: u64, command: data.Command, secret: bool = false }
     Wish { card: base.Id<base.of.Card>, wish: Wish }
     /// Shows a folder in the Finder.
     Reveal { path: str }
@@ -28,7 +29,7 @@ pub enum Out {
     /// The chat of the card's agent, and the app it runs in: T3 Code or Rex.
     Chat(base.Id<base.of.Card>)
     App { card: base.Id<base.of.Card>, is_rex: bool }
-    /// A page that its agent asks the user to open, and a pull request, where the user reads them.
+    /// A page that its agent asks the user to open, and a pull request, where the user reads them. Always an `http` or `https` address.
     Page { url: str }
     Pull { url: str }
     Copy { text: str }
@@ -86,7 +87,7 @@ fn about(command: data.Command) -> About {
 }
 
 /// A command that no page shows the end of yet, with the words it saves.
-struct Asked { n: u64, board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, revision: u64, about: About, title: Option<str>, notes: Option<str>, is_over: bool = false }
+struct Asked { n: u64, board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, revision: u64, about: About, title: Option<str>, notes: Option<str>, secret: bool, is_over: bool = false }
 
 /// What it did stands on the page. Nothing else than words is looked for there: any page since will do.
 priv fn Asked.shows(one: Asked, k: Known, revision: u64) -> bool {
@@ -262,8 +263,9 @@ pub fn Screen.save(mut s: Screen) {
 fn Screen.run(mut s: Screen, k: Known, command: data.Command, title: Option<str> = .None, notes: Option<str> = .None) {
     s.count += 1
     let what = if title.is_some() || notes.is_some() { About.Words } else { about(command) }
-    s.asked.push(Asked { n: s.count, board: k.card.board_id, card: k.card.id, revision: s.revision, about: what, title: title.clone(), notes: notes.clone() })
-    s.outs.push(.Do { n: s.count, command: command.clone() })
+    let secret = command is .Agent(.Answer { request, .. }) && k.requests.any({ one => one.id == request && one.kind == .Secret })
+    s.asked.push(Asked { n: s.count, board: k.card.board_id, card: k.card.id, revision: s.revision, about: what, title: title.clone(), notes: notes.clone(), secret })
+    s.outs.push(.Do { n: s.count, command: command.clone(), secret })
 }
 
 /// How a command of this page ended. True when the page says what there is to say: then the window needn't. Words that weren't saved
@@ -275,7 +277,8 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
         return false
     }
     let .Some(one) = s.asked.try_remove(i) else { return false }
-    let (why, quoted, unsure) = match how { .Refused(it) => (it.why.clone(), it.quoted.clone(), it.may_have_happened), .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted), .Done => return false }
+    // What is quoted may be the secret itself.
+    let (why, quoted, unsure) = match how { .Refused(it) => (it.why.clone(), if one.secret { "" } else { it.quoted.clone() }, it.may_have_happened), .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted), .Done => return false }
     // The card is gone, and its words with it.
     if why == data.CARD_GONE { return false }
     let trouble = Trouble { about: one.about, why, quoted, unsure }

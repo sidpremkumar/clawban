@@ -152,7 +152,7 @@ priv fn draw_request(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent,
     v.text_box("asks", if one is .Some(ask) { ask.text.clone() } else { agent.waiting_request.clone() ?? "" }, .Fill, .Hug, t.words(mut v, .Body, .Text))
     if one is .Some(ask) && ask.kind != .Link { kit.form(mut v, "ask-${ask.id}", if ask.kind == .Secret { "The secret" } else { "Your answer" }, s.draft.words, s.look(k, ask), t, { move what => In.Form { ask: ask.id.clone(), what: move what } }) }
     else { note(mut v, "where", "Answer it in T3 Code", .TextDim, t) }
-    if one is .Some(ask) && ask.url is .Some(url) { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: url.clone() }, t, .Act { act: .Page { url: url.clone() } }) }
+    if one is .Some(ask) && ask.url is .Some(url) && base.is_web(url) { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: url.clone() }, t, .Act { act: .Page { url: url.clone() } }) }
 }
 
 /// Why something couldn't be done, and what else can be.

@@ -80,11 +80,33 @@ test "a key that opens a card approves nothing, and a secret is typed again" {
     r.types("made-up")
     assert !r.says().contains("made-up")
     r.key(.Enter)
+    // The window is told that there is one in it.
+    assert r.a.s.outs.view_of().any({ one => one is .Do { secret: true, .. } })
     assert r.outs() == answer("s1", [], .Some("made-up")) && r.a.s.draft.words.value == ""
-    r = asking(data.Request { url: .Some("https://sign.example/in"), ..question("l1", .Link, []) })
+    // What a refusal quotes may be the secret, so it is neither shown nor said.
+    assert r.went(.Refused(data.Refused { why: "It couldn't be sent.", quoted: "made-up" })) && r.outs() == "say It couldn't be sent."
+    assert r.says().contains("It couldn't be sent.") && !r.says().contains("made-up")
+    // Without a secret it stands there.
+    r = asking(question("q1", .Question, ["Trail"]))
+    r.press("Trail")
+    assert r.a.s.outs.view_of().any({ one => one is .Do { secret: false, .. } })
+    assert r.went(.Refused(data.Refused { why: "That can't be said:", quoted: "a quoted line" }))
+    r.has(["That can't be said:", "a quoted line"])
+}
+
+test "a page an agent names is opened by a press, and only on the web" {
+    let r = asking(data.Request { url: .Some("https://sign.example/in"), ..question("l1", .Link, []) })
     r.has(["Answer it in T3 Code"])
     r.press("Open Page")
     assert r.outs() == "page https://sign.example/in"
+    for bad in ["file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "/Applications", ""] {
+        r = asking(data.Request { url: .Some(bad.clone()), ..question("l1", .Link, []) })
+        assert !r.says().contains("Open Page")
+        // Nor when something asks for it all the same.
+        r.tell(.Act { act: .Page { url: bad.clone() } })
+        r.tell(.Pulls { what: .Open { url: bad.clone() } })
+        assert r.outs() == ""
+    }
 }
 
 test "a stuck loop is reset by its button and from the keyboard, before the request under it" {
