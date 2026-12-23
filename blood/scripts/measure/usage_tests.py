@@ -77,4 +77,16 @@ with tempfile.TemporaryDirectory() as place:
     file.write_text("idle 400 locked 1")
     ended(guard, 0, "the screen is locked")
     assert app.wait(5) == -9 and not alive(f"62.{os.getpid()}"), "usage end left something"
-print(f"OK: {len(MAY)} answers to may, 4 to touched, 1 to end, no real app on made-up facts, and a touch at {len(RUNS)} moments of a run, all gone after {slowest:.2f} s at most")
+    # The verdict on memory: Rust's runs, Blood's runs (memory, pictures), what the proof shows, and the word for it.
+    steady, jumps = [(72, 1)] * 5, [(72, 1), (72, 1), (91.6, 2), (72, 1), (72, 1)]
+    for rust, blood, proof, word in [
+            (jumps, [(40, 1)] * 5, jumps, "better"), (jumps, [(70, 1)] * 5, jumps, "no worse"),  # 50.4, and 47.2 is needed
+            (jumps, [(40, 1)] * 5, steady, "no worse"), (jumps, [(60, 2)] * 5, jumps, "WORSE"), (steady, [(74.5, 1)] * 5, jumps, "WORSE"),
+            (steady, [(73.9, 1)] * 5, jumps, "no worse"), (jumps, [(40, 1)] * 5, [(72, 1), (91.6, 1)], "old rule"),
+            (jumps, [(40, 1)] * 4, jumps, "not judged: 5 Rust and 4")]:
+        for side, runs in enumerate([rust, blood, proof]):
+            lines = [f"0{i}:{side}\tscreens\tidle\t{m}\t{n}\t{n * 19.6}\t-" for i, (m, n) in enumerate(runs)]
+            (pathlib.Path(place) / f"v{side}").write_text("\n".join(["when\tapp\tscene\tmemory\tpictures\tpictures_mb\tspoiled", *lines]))
+        said = subprocess.run([HERE / "table.py", "--verdict", *(f"{place}/v{s}" for s in (2, 0, 1))], capture_output=True, text=True)
+        assert f"| {word}" in said.stdout or word == "old rule" and word in said.stdout, (rust, blood, word, said.stdout, said.stderr)
+print(f"OK: {len(MAY)} answers to may, 4 to touched, 1 to end, no real app on made-up facts, and a touch at {len(RUNS)} moments of a run, 8 verdicts on memory, all gone after {slowest:.2f} s at most")

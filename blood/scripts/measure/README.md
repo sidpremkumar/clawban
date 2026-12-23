@@ -35,9 +35,21 @@ from the first second to the last:
 A spoiled run is repeated once, as above. CPU, the window server's CPU and start time stay empty, so that nobody uses them later. The table
 gives the rest of the Mac's load, and every other process of the user's over 20% of a core by name with its share, for every round.
 
-**Pictures held** are those of the window's own size in pixels, as a Metal layer keeps up to three of: at 1400 x 900 one is 19.2 MB. After
+**Pictures held** are those of the window's own size in pixels, as a Metal layer keeps up to three of: at 1400 x 900 one is 19.6 MB. After
 the last second macOS's `footprint` counts them and their MB. That and the frames drawn before the first second are there to explain a
 figure. They change none and spoil no run, and are the same for both sides. `footprint`'s whole answer is beside the samples.
+
+### What proves that the pictures cause the jumps
+Written on 2026-12-22, before the first run of a real app with the count. It is looked at in five new rounds of the two-screen Rust app,
+spoiled runs left out. The ten runs without the count prove nothing either way. The cause is proven only if both hold:
+1. **There was a jump, and the count moved with it.** At least one scene has two runs whose memory differs by more than 10 MB.
+2. **What the pictures take explains every difference.** For any two runs of the same scene, the difference in memory and the difference in
+   the pictures' MB are no more than 5 MB apart. So a jump of 10 MB with an equal count refutes it, and so does another count without a jump.
+
+The 5 MB are a quarter of one picture. They were chosen knowing that the board had 4 MB more in round 3 that a picture doesn't explain. What
+is left stays in the memory without pictures and in its noise. If there is no jump in five rounds, there are up to five more. If there is
+none then, it is not proven. `table.py` says which it is, and `table.py --verdict PROOF.tsv RUST.tsv BLOOD.tsv` judges Blood's memory by
+the rule in `PLAN.md`: with the proof by its three parts, without it by the old rule.
 
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
