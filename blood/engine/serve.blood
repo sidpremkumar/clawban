@@ -54,6 +54,8 @@ pub struct Server {
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
     priv has_quit: bool
+    /// How many wishes the app was sent, and what it said to them since `hear` looked last.
+    priv wishes: u64 = 0, priv granted: Vec<(u64, Result<bool, outside.Failed>)> = []
 }
 
 pub bundle Serves = { Rules, Saves, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Bearers, Zone }
@@ -200,13 +202,16 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, page, false)
         }
         .News { engine, after, wait_ms } => {
-            let news: data.News = s.owner.news(engine, after)
+            let news: data.News = s.news(guest, engine, after)
             if news.missed || !news.events.is_empty() || wait_ms == 0 { return say(mut hub, id, .News(news), false) }
             guest.waits_after = .Some(after)
             s.guests.insert(id, guest)
             hub.keep(id, std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS)
         }
-        .Granted { .. } => say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        .Granted { number, granted, why } => {
+            s.granted.push((number, if granted || why.is_empty() { .Ok(granted) } else { .Err(failed(.Refused, why)) }))
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
     }
 }
 
@@ -237,6 +242,8 @@ priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) need
     if acts.is_empty() { return }
     let asks: Vec<data.Ask> = []
     for (_, ask) in acts { asks.push(ask.clone()) }
+    // Saved before now: this is asked again, and what was done outside is over, or ended with the engine before this one.
+    let is_old: Vec<bool> = [ask.command.takes_long() && s.owner.boards.value.changes.any({ c => c.value.id == ask.change }) for ask in asks]
     let Done { answers, after } = s.owner.act_all(asks, at)
     for i in 0..acts.len() {
         let ask: data.Ask = asks[i].clone()
@@ -244,14 +251,17 @@ priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) need
             let _ = s.waits(mut hub, acts[i].0, ask, saved)
             continue
         }
-        let reply: data.Reply = match answers[i] {
-            // It was drawn too long ago to say where, or is lost with the engine before this one.
-            .Ok(answer) => if ask.command is .Canvas(.Draw { .. }) { not_known() } else { .Did(answer.clone()) }
-            .Err(why) => .Refused(why.clone())
-        }
+        let reply: data.Reply = match answers[i] { .Ok(answer) => if is_old[i] { not_known(ask.command) } else { .Did(answer.clone()) }, .Err(why) => .Refused(why.clone()) }
         say(mut hub, acts[i].0, reply, false)
     }
     if !after.is_empty() { Outside.after(after) }
+}
+
+/// What is wished of the app is said to nobody else.
+fn Server.news(s: Server, guest: Guest, engine: str, after: u64) -> data.News {
+    let news: data.News = s.owner.news(engine, after)
+    if guest.peer.program != .Some(.App) { news.events = news.events.filter { e => !(e is .Wished { .. }) } }
+    news
 }
 
 /// Whether something is still done outside for that change, whose answer waits for it.
@@ -263,7 +273,7 @@ fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
     for id in s.guests.keys_view() {
         let guest: Guest = s.guests.lookup(id) ?? continue
         let after: u64 = guest.waits_after ?? continue
-        let news: data.News = s.owner.news(s.owner.name, after)
+        let news: data.News = s.news(guest, s.owner.name, after)
         // Something may be new that is for nobody out there.
         if news.missed || !news.events.is_empty() { late.push(id) }
     }
@@ -276,7 +286,7 @@ priv fn Server.tell_news(mut s: Server, mut hub: Hub, id: u64) needs { Serves } 
     let after: u64 = guest.waits_after ?? return
     guest.waits_after = .None
     s.guests.insert(id, guest)
-    say(mut hub, id, .News(s.owner.news(s.owner.name, after)), false)
+    say(mut hub, id, .News(s.news(guest, s.owner.name, after)), false)
 }
 
 fn refuse(mut hub: Hub, id: u64, why: str) needs { Serves } { say(mut hub, id, .Refused(data.Refused { why: why.clone() }), true) }

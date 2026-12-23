@@ -75,12 +75,23 @@ namespace data
 
 @derive(std.Json, Eq) pub enum Page {
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
-    Pulls(Vec<PullRow>), Pull(PullPage), AllPulls(PullsPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Sessions(SessionsPage), Settings(SettingsPage), Query(Series)
-    Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Importable(Vec<Importable>), Named(Vec<Named>), Everything(Workspace)
+    Pulls(Vec<PullRow>), Pull(PullPage), AllPulls(PullsPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
+    Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
     Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
+    /// 26 of these carry something, and Blood 0.0.19 refuses the tests with one more. So what comes next goes into one that is there.
+    Own(Own)
 }
+
+/// What goes through all boards, for the user's own windows.
+@derive(std.Json, Eq) pub enum Own { Importable(Vec<Importable>), Sessions(SessionsPage) }
+
+/// The sessions that a prompt seems to be about, and the first issue of Linear's it names that no card has.
+@derive(std.Json, Eq) pub struct SessionsPage { pub like: Vec<Like> = [], pub ticket: Option<str> = .None }
+@derive(std.Json, Eq) pub struct Like { pub card: CardRow, pub why: LikeWhy }
+/// The prompt is a link to a pull request of its agent's, names its issue, or is close to its title.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum LikeWhy { PullRequest, Ticket, Similar }
 
 /// Something that can be put on a board. `on` is the card it is on already, of any board. An issue is only here while it isn't on the
 /// day's board, and `was_removed` says that the user deleted it there.
@@ -92,12 +103,6 @@ namespace data
 @derive(std.Json, Eq) pub enum Offer { Thread(Thread), Issue(Issue) }
 /// `name` is the board's.
 @derive(std.Json, Eq) pub struct OnCard { pub card: base.Id<base.of.Card>, pub board: base.Id<base.of.Board>, pub name: str }
-
-/// The sessions that a prompt seems to be about, and the first issue of Linear's it names that no card has.
-@derive(std.Json, Eq) pub struct SessionsPage { pub like: Vec<Like> = [], pub ticket: Option<str> = .None }
-@derive(std.Json, Eq) pub struct Like { pub card: CardRow, pub why: LikeWhy }
-/// The prompt is a link to a pull request of its agent's, names its issue, or is close to its title.
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum LikeWhy { PullRequest, Ticket, Similar }
 
 /// What a board's pass still waits for, and what it came to so far: since Linear's issues were taken for it last.
 @derive(std.Json, Eq) pub struct Pushing {
@@ -125,6 +130,8 @@ namespace data
 /// A card as boards, the Bridge and search show it.
 @derive(std.Json, Eq) pub struct CardRow {
     pub agent: Option<AgentStatus> = .None
+    /// What kind of answer its agent waits for, as far as that is known.
+    pub asks_for: Option<RequestKind> = .None
     /// When its agent was started, and the thread to open its chat. A hands-off card has them too, as the window is the user's own:
     /// whoever shows a row to an agent leaves out what `hands_off` keeps from it.
     pub agent_since: Option<base.Moment> = .None, pub thread: Option<base.TextId<base.of.Thread>> = .None
@@ -144,8 +151,10 @@ namespace data
     pub parent: Option<base.Id<base.of.Card>> = .None, pub priority: u8 = 0, pub pulls: Vec<Pull> = [], pub runtime: Option<Runtime> = .None
     /// What the card's face says of its agent, or what the captain asks.
     pub says: Option<str> = .None
-    /// Its agent is filed away.
+    /// Its agent's thread is filed away.
     pub settled: bool = false
+    /// The loop its agent is stuck in: one that is paused, or that trying again can't end. Without the attempts that were counted.
+    pub stuck: Option<LoopGuard> = .None
     /// How many of its subtasks are done, and how many there are.
     pub subtasks: Vec<u32> = [], pub title: str
     /// Its agent is done and has a pull request open, in a column where work goes on.

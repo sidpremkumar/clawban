@@ -42,11 +42,11 @@ priv fn on_chores() -> Option<data.OnCard> { .Some(data.OnCard { board: id(1), c
 priv fn answer_to(read: data.Read) -> Result<data.Page, str> {
     match read {
         .SearchIssues(words) => .Ok(.Issues(if words == "accents" { [issue("TRL-302", "Accents"), issue("TRL-303", "More accents")] } else { [] }))
-        .Importable { from: .Threads { .. }, .. } => .Ok(.Importable([thread("a", "Fix the map", .None), thread("b", "Rewrite the landing page", .None), thread("c", "Old work", on_chores())]))
-        .Importable { from: .Panes, .. } => .Ok(.Importable([pane("p1", "Fix the map cache", .Claude, .None), pane("p2", "New footer", .Agy, on_chores())]))
-        .Importable { .. } => .Ok(.Importable([
+        .Importable { from: .Threads { .. }, .. } => .Ok(.Own(.Importable([thread("a", "Fix the map", .None), thread("b", "Rewrite the landing page", .None), thread("c", "Old work", on_chores())])))
+        .Importable { from: .Panes, .. } => .Ok(.Own(.Importable([pane("p1", "Fix the map cache", .Claude, .None), pane("p2", "New footer", .Agy, on_chores())])))
+        .Importable { .. } => .Ok(.Own(.Importable([
             data.Importable { what: .Issue(issue("TRL-301", "Pay")) }, data.Importable { what: .Issue(issue("TRL-304", "Call")) }, data.Importable { was_removed: true, what: .Issue(issue("TRL-305", "Skip")) }
-        ]))
+        ])))
         _ => .Err("nobody asked for that")
     }
 }
@@ -277,7 +277,7 @@ test "a list that couldn't be read says why and is read again, and isn't shown a
     assert r.says("This board isn't a Due Today board.") && !r.says("Up to date.")
     r.click(r.a.s.body_id().child("found").child("failed").child("actions").child("retry").child("press"))
     assert r.a.s.outs == [Out.Read(read)] && r.says("Checking Linear…")
-    r.a.s.take(read, .Ok(.Importable([])))
+    r.a.s.take(read, .Ok(.Own(.Importable([]))))
     r.settle()
     assert r.says("Up to date.") && r.says("Add")
 }

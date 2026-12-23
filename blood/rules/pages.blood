@@ -37,10 +37,10 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
                 let .Ok(b) = try board_at(boards, id) else { return .None }
                 of = .Some(boards.boards[b].value.clone())
             }
-            .Some(.Importable(importable(boards, of, from, seen)))
+            .Some(.Own(.Importable(importable(boards, of, from, seen))))
         }
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
-        .Sessions(prompt) => .Some(.Sessions(sessions_page(boards, prompt, seen)))
+        .Sessions(prompt) => .Some(.Own(.Sessions(sessions_page(boards, prompt, seen))))
         _ => .None
     }
 }
@@ -199,13 +199,17 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         row.thread = .Some(agent.thread_id.clone())
         row.can_chat = agent.can_chat()
         row.runtime = .Some(agent.runs_in())
-        row.settled = agent.settled ?? false
         row.background = agent.is_working() && !agent.status.is_active()
         row.to_review = agent.has_open_pull() && !agent.is_working() && !agent.needs_input()
             && !(agent.settled ?? false) && !is_closed(board, card.column_id)
         row.finished_at = unread_finish(agent)
         for pull in agent.pull_requests { if pull_row(pull.value, known) is .Some(one) { row.pulls.push(one) } }
         row.says = .Some(says(board, card, agent, turn))
+        row.settled = agent.settled ?? false
+        if agent.needs_input() { row.asks_for = agent.waiting_kind }
+        if agent.loop_guard is .Some(guard) && (guard.value.paused_at.is_some() || is_of_the_mac(guard.value.kind)) {
+            row.stuck = .Some(data.LoopGuard { seen_attempt_keys: [], last_failure_signature: .None, ..guard.value.clone() })
+        }
     }
     row
 }

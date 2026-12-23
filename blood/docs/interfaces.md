@@ -89,7 +89,7 @@ where its packages' rows add up to more.
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,050 | 2,190 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they may name, from `tables` | `tables` | 6 | 131 | 52 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
-| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, and `outside.Restarts` in its file. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
+| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, `outside.Restarts` in its file and how the program begins and ends. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,526 | 1,710 |
 | `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
@@ -103,6 +103,7 @@ where its packages' rows add up to more.
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
+| `screens.board` | The board's page as columns, counts and tools of `board`, and what is done there as commands; the new card that the menu bar shares | `data`, `kit`, `shell`, `board` | 8 | 1,200 | 700 |
 | `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
 | `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
@@ -238,7 +239,7 @@ where its packages' rows add up to more.
   something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds
   up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
 - **`Read.Sessions(words)` is what a new session's words are about**: cards with an agent, with why (`LikeWhy`), and in `ticket` an issue
-  they name that no card has. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
+  they name that no card has, as `Page.Own(.Sessions)`. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -575,10 +576,13 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `Others` knows no disks, and its `part` needs a folder that the file has to be in. Take this as no pattern. Beside it only
   `shell/native/opening.m` looks at a file itself: at the start of a picture or a video that the user opens.
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others`, `Secrets`, `Desktop` and `Accounts`, so neither the engine nor
-  any other caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
+  any other caller checks for it. A `GET` passes, and so do loading a file or a key and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
   from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
   `Secrets.may_set` is asked before one is tried on its service.
+- **Where the engine lies decides whether it is a dry run, and nothing it is told**: in the installed app everything is real, and every
+  other build is a dry run. When nobody can tell, it doesn't begin. No argument, variable or switch changes that in either direction. A dry run
+  still reads `$HOME/.t3` and the like, so a development build refuses the user's own `HOME`, and a trial gives it a throwaway folder.
 - The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
   which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
   opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
@@ -784,6 +788,6 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
 | The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
-| The dry run without `--live`; Diagnostics with its timings | Both stay |
+| The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |
