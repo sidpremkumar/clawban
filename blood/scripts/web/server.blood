@@ -52,7 +52,8 @@ priv fn Server.start() -> Server needs { std.sys.Process, Sys } fails { NoServer
     let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped()) catch {
         std.sys.IoError { path, .. } => fail NoServer { why: path },
     }
-    match try first_line(mut child) {
+    let ports = try first_line(mut child)
+    match move ports {
         .Ok(ports) => {
             Sys.trust(unhex(ports.ca))
             Server { child, ports }
