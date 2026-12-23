@@ -11,12 +11,12 @@ priv struct Far {
 
 priv fn moment() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }) }
 
-layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost, Wishes needs { std.sys.Clock } {
+layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost, ForApp needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
-        while takes_long(ask.command) && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
+        while ask.command.takes_long() && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
         Shared.with_mutex(state) { mut f => f.asks.push(ask.command.clone()) }
         if ask.command is .App(.SetSecret { .. }) { fail data.Refused { why: "Linear doesn't take that key.", quoted: "bad key: k-123" } }
-        if ask.command is .App(.SignIn) { fail data.Gone { may_have_acted: true } }
+        if ask.command is .App(.Set { key: "lost", .. }) { fail data.Gone { may_have_acted: true } }
         data.Answer { made: [], notes: [] }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
@@ -26,7 +26,8 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
             .Boards(data.BoardsPage { suggested: [data.Named { id: "p", name: f.name.clone() }] })
         }
     }
-    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+    fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         loop {
             let news: Option<data.News> = Shared.with_mutex(state) { mut f =>
                 if !f.is_up { fail data.Gone { may_have_acted: false } }
@@ -136,7 +137,7 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Joined))
             let draw: data.Command = .Canvas(.Draw { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None })
-            let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), .App(.SetSecret { name: "linear", value: .Some("k-123") }), .App(.SignIn)]
+            let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), .App(.SetSecret { name: "linear", value: .Some("k-123") }), .App(.Set { key: "lost", value: "1" })]
             l.act(1, draw)
             for i in 0..rest.len() { l.act(i + 2, rest[i], rest[i] is .App(.SetSecret { .. })) }
             ok.push(next(l) is .Some(.Ended { n: 2, how: .Did(_) }))

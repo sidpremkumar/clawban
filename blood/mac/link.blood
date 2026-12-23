@@ -38,10 +38,15 @@ priv const LONG: u64 = 4
 /// How long the engine may hold a question for news back.
 priv const NEWS_MS: u64 = 60_000
 
-/// Tells the engine how something went that only the app can do for it.
-pub shareable service Wishes { fn answer(number: u64, granted: bool, why: str); }
+/// What only the app has to do with the engine.
+pub shareable service ForApp {
+    /// How something went that only the app can do for it.
+    fn answer(number: u64, granted: bool, why: str);
+    /// `data.Engine.news`, but it says at once that nobody is there: whoever listens starts the next engine.
+    fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
+}
 
-pub bundle Threads = { data.Engine, data.EngineHost, Wishes, shell.Waker }
+pub bundle Threads = { data.Engine, data.EngineHost, ForApp, shell.Waker }
 
 pub fn Link.new() -> Link {
     Link {
@@ -63,7 +68,7 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) nee
     } }
     let ask = data.Ask { change, by: .User, command: command.clone() }
     let order = Order { n, ask, hides }
-    let _ = if takes_long(command) { l.long.send(move order) } else { l.orders.send(move order) }
+    let _ = if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
 }
 
 pub fn Link.again(l: Link) { let _ = l.tries.send(true) }
@@ -90,11 +95,6 @@ pub fn Link.release(move l: Link) {
     long.release()
     came.release()
     tries.release()
-}
-
-priv fn takes_long(command: data.Command) -> bool {
-    command is .Agent(.Start { .. } | .QuickTask { .. }) || command is .Crew(.Start { .. } | .Replace { .. }) || command is .Canvas(.Draw { .. }) || command is .Card(.CreateTicket { .. })
-        || (command is .Board(what) && what.asks_first())
 }
 
 // The threads.
@@ -130,10 +130,10 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
         }
         tell(came, .Joined)
         loop {
-            let news: data.News = data.Engine.news(engine, last, NEWS_MS) catch { data.Gone { .. } => break }
+            let news: data.News = ForApp.listen(engine, last, NEWS_MS) catch { data.Gone { .. } => break }
             engine = news.engine.clone()
             last = news.last
-            for event in news.events { if event is .Wished { number, .. } { Wishes.answer(number, false, "This Clawban can't do that yet.") } }
+            for event in news.events { if event is .Wished { number, .. } { ForApp.answer(number, false, "This Clawban can't do that yet.") } }
             if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
         }
         if !tries.is_closed() { tell(came, .Apart { why: data.Refused { why: "Clawban's engine stopped. It starts again by itself." }, gave_up: false }) }
