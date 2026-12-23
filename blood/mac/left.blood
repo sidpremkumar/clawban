@@ -1,0 +1,30 @@
+/// How the windows were left: `ui-state.json`. The file and its names stay as they are.
+namespace mac
+
+/// Widths are as the user dragged them. Who shows a panel clamps them.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct Widths {
+    @std.Json(omit_empty: true) pub captain: Option<f64> = .None
+    @std.Json(omit_empty: true) pub card: Option<f64> = .None
+    @std.Json(omit_empty: true) pub review_chat: Option<f64> = .None
+    @std.Json(omit_empty: true) pub sidebar: Option<f64> = .None
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct Collapsed {
+    pub active_agents: bool = false, pub completed_boards: bool = true, pub suggested_captains: bool = false
+}
+
+/// `suggested_captains`: Linear's projects that aren't suggested any more.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Dismissed { pub rex_banner: bool = false, pub suggested_captains: Vec<str> = [] }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct BridgeLeft { pub group_by_board: bool = false }
+
+/// By the board's id.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct BoardsLeft {
+    pub captain_panels: Map<str, json.Kept<screens.captain.Left>> = Map.new(), pub scroll_x: Map<str, f64> = Map.new()
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Left {
+    pub boards: json.Kept<BoardsLeft> = json.keep(BoardsLeft {}), pub bridge: json.Kept<BridgeLeft> = json.keep(BridgeLeft {})
+    pub collapsed: json.Kept<Collapsed> = json.keep(Collapsed {}), pub dismissed: json.Kept<Dismissed> = json.keep(Dismissed {})
+    pub panels: json.Kept<Widths> = json.keep(Widths {}), pub zoom: f64 = 1.0
+}

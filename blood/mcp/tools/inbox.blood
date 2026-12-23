@@ -1,0 +1,125 @@
+/// The user's inbox: what a board's minion puts there, and what becomes of it.
+namespace mcp.tools
+
+const MOST_IN_INBOX: u64 = 20_000
+const MINION_DECIDES: str = "The minion can only withdraw its own inbox items (omit `by` and `hold`)."
+
+/// Only the board's minion. The user isn't notified yet: the captain settles what it can first.
+fn tell_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    let detail: str = call.needed("message")?
+    let name: str = page.board.name.clone()
+    if page.board.captain.is_none() { fail refused("\"$name\" has no captain. Tell the user with clawban_notify_user instead.") }
+    if page.board.minion.is_none() { fail refused("\"$name\" has no minion: clawban_tell_mate is for a board's minion.") }
+    if call.by != (.Minion { board: page.board.id }) { fail refused("clawban_tell_mate is for the board's minion; the captain talks with the user directly.") }
+    let kind: data.InboxKind = call.choice("kind", [data.InboxKind.Decision, .Action, .Fyi])? ?? .Decision
+    let options: Vec<data.InboxOption> = call.options()?
+    let pick: Option<u32> = call.pick(options)?
+    let html: Option<str> = call.text("html")?
+    if html.is_none() && call.record("sketch")? is .Some(spec) {
+        let page: str = drawn(spec.args)?
+        // The inbox cuts a longer page, and half a drawing shows nothing.
+        if base.first_chars(page, MOST_IN_INBOX).len() < page.len() { fail refused("That sketch is too big for the inbox. Draw fewer blocks or nodes, or put it on a canvas.") }
+        html = .Some(page)
+    }
+    let card: Option<base.Id<base.of.Card>> = if call.words("card")? is .Some(named) { .Some(find_card(named, .Some(page.clone()))?.id) } else { .None }
+    let id: base.TextId<base.of.InboxItem> = base.inbox_item_id(call.made_id("item"))
+    let item: data.InboxDraft = data.InboxDraft { card, detail, html, id: id.clone(), kind, options, pick, summary: call.or_blank("summary")? }
+    let _ = call.act("add", .Inbox(.Add { board: page.board.id, item }))?
+    let words: str = "Added ${id.text} (${std.json.encode<data.InboxKind>(kind).replace("\"", "")}) to the user's inbox on \"$name\". Their answer comes back as a [User] Re: … message; carry on with other work meanwhile."
+    call.with_item(words, page.board.id, id)?
+}
+
+/// Each a label, or a label with a sentence on what it means.
+priv fn Call.options(call: Call) -> Vec<data.InboxOption> fails { data.Refused } {
+    let .Some(all) = call.given("options") else { return [] }
+    if !all.is_array() { fail call.wrong("options", "a list of {label, detail?}") }
+    let out: Vec<data.InboxOption> = []
+    for i in 0..all.len() {
+        let item: std.json.Value = if all.at_view(i) is .Some(there) { there.to_owned() } else { .Null }
+        let (label, detail): (Option<str>, Option<str>) = (item.as_str(), .None)
+        if item.is_object() {
+            let one: Call = call.with(item)
+            label = one.words("label")?
+            detail = one.words("detail")?
+        }
+        let line: str = base.one_line(label ?? "")
+        if line.is_empty() { fail refused("Each of `options` needs a `label`.") }
+        out.push(data.InboxOption { label: line, detail })
+    }
+    out
+}
+
+/// The option the minion would take, by its place from 0 or its label.
+priv fn Call.pick(call: Call, options: Vec<data.InboxOption>) -> Option<u32> fails { data.Refused } {
+    let .Some(given) = call.given("pick") else { return .None }
+    if options.is_empty() { fail refused("`pick` needs `options` to pick from.") }
+    let name: str = (given.as_str() ?? "").trim()
+    let place: Option<i64> = whole(given)
+    if place.is_none() { place = try std.text.parse_i64(name) }
+    for i in 0..options.len() { if place.is_none() && is_same(options[i].label, name) { place = .Some(i.to_i64()) } }
+    if place is .Some(at) && at >= 0 && at < options.len().to_i64() { return .Some(at.to_u32()) }
+    fail refused("`pick` must be an option's 0-based index (0…${options.len() - 1}) or its exact label.")
+}
+
+@derive(std.Json) struct InboxInfo {
+    board: str, link: str, open: Vec<ItemInfo>
+    @std.Json(omit_empty: true) resolved: Option<Vec<ItemInfo>> = .None
+}
+
+fn inbox(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    let (all, cards): (Vec<data.InboxRow>, Vec<data.Card>) = (inbox_on(.Some(page.board.id))?, cards_on(page.board.id)?)
+    let info: InboxInfo = InboxInfo { board: page.board.name.clone(), link: inbox_link(page.board.id), open: [call.item_info(row.item, cards) for row in all if row.item.resolved_at.is_none()] }
+    let words: str = "${info.open.len()} open item(s) in \"${info.board}\"'s inbox."
+    if call.flag("include_resolved")? ?? false {
+        let settled: Vec<data.InboxItem> = [row.item.clone() for row in all if row.item.resolved_at.is_some()]
+        settled.sort_by { a, b => (b.resolved_at ?? call.now).ms.cmp((a.resolved_at ?? call.now).ms) }
+        words.push(" ${settled.len()} resolved.")
+        info.resolved = .Some([call.item_info(item, cards) for item in settled])
+    }
+    said("$words ${open_in_clawban(info.link)}", info)?
+}
+
+priv fn inbox_on(board: Option<base.Id<base.of.Board>>) -> Vec<data.InboxRow> needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Inbox(board))? is .Inbox(rows) { rows } else { fail unexpected() }
+}
+
+/// Words, with the item as it is now below them.
+priv fn Call.with_item(call: Call, words: str, board: base.Id<base.of.Board>, id: base.TextId<base.of.InboxItem>) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Some(row) = inbox_on(.Some(board))?.find({ row => row.item.id == id }) else { return Said { words: words.clone() } }
+    Said { under: "inbox", ..said(words, call.item_info(row.item, cards_on(board)?))? }
+}
+
+fn inbox_resolve(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let wanted: str = call.words("item")? ?? { fail refused("Missing `item`: the inbox item's id (ib-…), from clawban_inbox.") }
+    // Whoever is held to a board doesn't hear that there is one elsewhere.
+    let .Some(row) = inbox_on(call.only_board())?.find({ row => is_same(row.item.id.text, wanted) }) else { fail refused("No inbox item \"$wanted\". clawban_inbox lists them.") }
+    let (board, item): (base.Id<base.of.Board>, base.TextId<base.of.InboxItem>) = (row.board, row.item.id.clone())
+    if row.item.resolved_at.is_some() {
+        let how: str = row.item.resolution ?? ""
+        fail refused("${item.text} is already resolved${if how.is_empty() { "" } else { " (${call.fence.inline(how)})" }}.")
+    }
+    let answer: str = base.one_line(call.or_blank("answer")?)
+    let (by, holds): (Option<str>, bool) = (call.words("by")?, call.flag("hold")? ?? false)
+    if by is .Some(who) && !["user", "captain", "mate"].any({ known => is_same(known, who) }) { fail call.wrong("by", "one of user, captain") }
+    if call.by is .Minion { .. } {
+        if holds || by.is_some() { fail refused(MINION_DECIDES) }
+        let _ = call.act("withdraw", .Inbox(.Withdraw { board, item: item.clone(), why: answer }))?
+        return call.with_item("Withdrew ${item.text} from the user's inbox.", board, item)?
+    }
+    if holds {
+        let _ = call.act("hold", .Inbox(.Discuss { board, item: item.clone(), on: true }))?
+        return call.with_item("${item.text} is with you now: out of the user's inbox count and notifications. Resolve it with clawban_inbox_resolve once they've decided.", board, item)?
+    }
+    // An agent that settled it itself says so, and it never counts as the user's word.
+    let on_own: bool = by is .Some(who) && !is_same(who, "user")
+    let is_dismissed: bool = answer.is_empty()
+    let done: data.Answer = call.act("resolve", .Inbox(if is_dismissed { .Dismiss { board, item: item.clone(), on_own } } else { .Answer { board, item: item.clone(), answer, on_own } }))?
+    let words: str = if is_dismissed { "Dismissed ${item.text}." } else { "Resolved ${item.text}." }
+    // Nobody waits for word on an FYI that was dismissed.
+    if (!is_dismissed || row.item.kind != .Fyi) && board_page(board)?.board.minion.is_some() {
+        words.push(if done.dry_run == .Some(true) { " This is a dry run, so the minion wasn't told." } else { " The minion hears it." })
+    }
+    call.with_item(words, board, item)?
+}

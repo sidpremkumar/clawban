@@ -1,24 +1,10 @@
 /// Where a link to Linear opens: in the browser, in Linear's app, or in Donzo when that tracks the ticket.
 namespace linear
 
-/// Its name when a text is one of an issue, such as `ENG-123`. An underscore may be in it, as in Linear's own search.
-priv fn is_identifier(text: str) -> bool {
-    let parts: Vec<str> = text.split("-")
-    if parts.len() != 2 || parts[0].is_empty() || parts[0].len() > 10 || parts[1].is_empty() { return false }
-    std.text.is_ascii_alpha(parts[0].byte(0)) && std.bytes.of_str(parts[0]).all({ b => std.text.is_ascii_alnum(b) || b == '_' }) && is_number(parts[1])
-}
 priv fn is_number(text: str) -> bool { !text.is_empty() && std.bytes.of_str(text).all({ b => std.text.is_ascii_digit(b) }) }
 
 /// The parts of an address's path.
 priv fn parts_of(path: str) -> Vec<str> { [p.clone() for p in path.split("/") if !p.is_empty()] }
-
-/// The issue an address leads to.
-pub fn identifier(url: str) -> Option<str> {
-    let at: std.url.Url = std.url.parse(url) ?? return .None
-    if at.host != "linear.app" && at.host != "www.linear.app" { return .None }
-    let parts: Vec<str> = parts_of(at.path)
-    if parts.len() >= 3 && parts[1] == "issue" && is_identifier(parts[2]) { .Some(parts[2].clone()) } else { .None }
-}
 
 /// The address that opens the same page in Linear's app. `.None` for one it can't show, such as the page of a sign-in, which Linear
 /// itself sends to the browser.
@@ -63,7 +49,7 @@ const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "
 /// in Linear then. Someone is waiting for that, so it has half a second.
 pub fn donzo_task(home: str, ticket: str) -> Option<str> needs { outside.Programs } {
     // Nothing else may get into the question.
-    if !is_identifier(ticket) { return .None }
+    if !data.is_issue_name(ticket) { return .None }
     let ran: outside.Ran = outside.Programs.run(outside.Run {
         // With no settings of the user's own.
         tool: "sqlite3", reads: true, timeout_ms: 2_000, args: [

@@ -279,7 +279,7 @@ pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Erra
         for what in reports(l, way.to) {
             let (told, made, follows, before): (json.Kept<data.Workspace>, bool, Vec<Errand>, Moves) = (next.clone(), false, [], moves.clone())
             // One that is refused, as when the mission is gone, takes nothing from the others.
-            if (try make(o.home, mut told, o.settings, data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, o.seen, o.is_dry_run, mut made, mut follows, mut moves)).is_ok() {
+            if (try make(o.home, mut told, o.settings.value, data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, o.seen, o.is_dry_run, mut made, mut follows, mut moves)).is_ok() {
                 next = told
                 for errand in follows { after.push(errand.clone()) }
             } else { moves = before }

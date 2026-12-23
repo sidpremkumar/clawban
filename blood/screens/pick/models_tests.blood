@@ -1,0 +1,55 @@
+namespace screens.pick
+
+priv fn sets(id: str, value: str) -> data.ModelOption { data.ModelOption { id: id.clone(), value: value.clone() } }
+priv fn choice(id: str, value: str, thinks: bool, is_default: bool) -> data.ModelChoice {
+    data.ModelChoice { is_default, label: std.text.upper(value), of: if thinks { "Effort" } else { "Fast" }, sets: sets(id, value), thinks }
+}
+priv fn model(provider: str, slug: str) -> Option<data.T3Model> { .Some(data.T3Model { model: slug.clone(), provider: provider.clone() }) }
+
+/// Two of one provider, of which the second thinks no harder when asked, and one of another whose id has a slash.
+priv fn offered() -> Vec<data.Named> {
+    [
+        data.Named { id: "one/big-1", name: "Big", more: "One", choices: [choice("effort", "low", true, false), choice("effort", "high", true, true), choice("fast", "true", false, false)] }
+        data.Named { id: "one/small-1", name: "Small", more: "One", choices: [choice("fast", "true", false, false)] }
+        data.Named { id: "two/lab/deep", name: "Deep", more: "Two", choices: [choice("effort", "high", true, false)] }
+    ]
+}
+
+/// "Same as default* | One: Big | ..", with a star at the chosen one.
+priv fn said(rows: [Row]) -> str { std.text.join(["${if r.under == "" { "" } else { "${r.under}: " }}${r.words}${if r.chosen { "*" } else { "" }}" for r in rows], " | ") }
+
+test "every model has a row, and a chosen one that T3 doesn't list any more comes first" {
+    let cases: Vec<(Vec<data.Named>, Option<data.T3Model>, str)> = [
+        (offered(), .None, "Automatic* | One: Big | One: Small | Two: Deep")
+        (offered(), model("two", "lab/deep"), "Automatic | One: Big | One: Small | Two: Deep*")
+        // The same name at another provider is another model.
+        (offered(), model("two", "big-1"), "Automatic | two: big-1* | One: Big | One: Small | Two: Deep")
+        ([], .None, "Automatic*"), ([], model("one", "big-1"), "Automatic | one: big-1*")
+    ]
+    for (all, chosen, words) in cases {
+        let rows = models(all, chosen, "Automatic")
+        assert said(rows) == words && rows.view_of().all({ r => r.can_pick })
+        // Whoever picks what is chosen already gets the same back.
+        for r in rows { if r.chosen { assert model_of(r.id) == chosen } }
+    }
+    assert model_of("two/lab/deep") == model("two", "lab/deep")
+}
+
+test "how hard a model thinks is what was set, else its own default, and only that changes" {
+    let (all, big) = (offered(), model("one", "big-1"))
+    let set: Vec<data.ModelOption> = [sets("effort", "low"), sets("fast", "true")]
+    assert said(thinking(all, big, [])) == "Effort: LOW | Effort: HIGH*" && said(thinking(all, big, set)) == "Effort: LOW* | Effort: HIGH"
+    // A value the model doesn't have counts as none.
+    assert said(thinking(all, big, [sets("effort", "huge")])) == "Effort: LOW | Effort: HIGH*"
+    for other in [Option<data.T3Model>.None, model("one", "small-1"), model("one", "gone")] { assert thinking(all, other, set).is_empty() && think(all, other, set, "high") == set }
+    assert think(all, big, set, "high") == [sets("fast", "true"), sets("effort", "high")] && think(all, big, set, "huge") == set
+}
+
+test "another model keeps only what it can have too" {
+    let (all, big) = (offered(), model("one", "big-1"))
+    let set: Vec<data.ModelOption> = [sets("effort", "high"), sets("fast", "true"), sets("new", "x")]
+    let cases: Vec<(Option<data.T3Model>, Vec<data.ModelOption>)> = [
+        (big.clone(), set.clone()), (model("one", "small-1"), [sets("fast", "true")]), (model("two", "lab/deep"), [sets("effort", "high")]), (model("two", "gone"), []), (.None, [])
+    ]
+    for (to, left) in cases { assert kept(all, big, to, set) == left }
+}

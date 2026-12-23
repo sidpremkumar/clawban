@@ -5,26 +5,6 @@ const TITLE_LIMIT: u64 = 80
 const REASON_LIMIT: u64 = 160
 const WATCHED_FOR: base.Span = base.Span { ms: 1_209_600_000 }
 
-/// `open · approved · checks passing · no conflicts`
-priv fn pull_summary(now: data.PrSeen) -> str {
-    let parts: Vec<str> = [if now.is_draft { "draft" } else { "open" }]
-    match now.review {
-        .Approved => parts.push("approved")
-        .ChangesRequested => parts.push("changes requested")
-        .ReviewRequired => parts.push("review pending")
-        .None => {}
-    }
-    match now.checks {
-        .Passing => parts.push("checks passing")
-        .Failing => parts.push("checks failing")
-        .Pending => parts.push("checks running")
-        .None => {}
-    }
-    parts.push(if now.conflicting { "merge conflicts" } else { "no conflicts" })
-    if now.in_merge_queue { parts.push("in merge queue") }
-    std.text.join(parts, " · ")
-}
-
 /// One line about one of them. Whoever opens a pull request writes its title, and what the watcher promised may repeat what somebody
 /// else wrote.
 priv fn watched_line(watch: data.PrWatch, title: str, news: Vec<str>, now: data.PrSeen, fence: base.Fence) -> str {
@@ -32,7 +12,7 @@ priv fn watched_line(watch: data.PrWatch, title: str, news: Vec<str>, now: data.
     if !title.trim().is_empty() { out.push(" ${fence.inline(cap(one_line(title), TITLE_LIMIT))}") }
     if data.pull_parts(watch.url) is .Some((repo, _)) { out.push(" ($repo)") }
     out.push(": ${std.text.join(news, ", ")}")
-    if now.state == .Open { out.push(". Now: ${pull_summary(now)}") }
+    if now.state == .Open { out.push(". Now: ${now.summary()}") }
     out.push(". ${watch.url}")
     let why: str = cap(one_line(watch.why ?? ""), REASON_LIMIT)
     if !why.is_empty() { out.push(" (you're watching it to: ${fence.inline(why)})") }

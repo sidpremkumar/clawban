@@ -17,7 +17,7 @@ test "a new user's boards are saved at once, so settings alone never look like l
             let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
             defer let_go(move held)
             provide { InStore(place, held) } {
-                let o: Owner = Owner.start(name, place, held, data.Settings {}, seen())?
+                let o: Owner = Owner.start(name, place, held, seen())?
                 assert o.boards == json.keep(data.Workspace {}) && std.sys.Fs.exists(dir.join("data/workspace.json")?)?
                 assert std.sys.Fs.exists(dir.join("data.had-boards")?)?
                 // Only a setting is changed before the next start.
@@ -37,7 +37,7 @@ test "a save by the engine keeps yesterday's boards, and stops when the folder i
         let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
         defer let_go(move held)
         provide { InStore(place, held) } {
-            let o: Owner = Owner.start("one", place, held, data.Settings {}, seen())?
+            let o: Owner = Owner.start("one", place, held, seen())?
             for title in ["Prune", "Mow"] {
                 let _ = o.act(asking(title, title), AT)?
                 assert text_of(dir.join("data/workspace.json")?)?.contains("\"$title\"") && text_of(dir.join("data/workspace.backup.json")?)? == START
@@ -64,7 +64,7 @@ test "a folder that was moved away, and one put in its place, get no log, lose n
             let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
             defer let_go(move held)
             provide { InStore(place, held) } {
-                let o: Owner = Owner.start("one", place, held, data.Settings {}, seen())?
+                let o: Owner = Owner.start("one", place, held, seen())?
                 std.sys.Fs.rename(place.path(), dir.join("away")?)?
                 let kept: str = dir.join("data/canvases/Beds.html")?
                 let theirs: str = dir.join("data/outbox.json")?
@@ -114,9 +114,38 @@ test "boards that turn up, can't be read or are missing are never written over" 
         let broken: Shared<std.sync.Mutex<store.Held>> = hold(bad)?
         defer let_go(move broken)
         provide { InStore(bad, broken) } {
-            let came: Result<Owner, data.Refused> = try Owner.start("one", bad, broken, data.Settings {}, seen())
+            let came: Result<Owner, data.Refused> = try Owner.start("one", bad, broken, seen())
             assert came is .Err(refused) && refused.why == "Your boards can't be read, and Clawban wrote nothing."
             assert text_of(dir.join("bad/workspace.json")?)? == "{ not json"
+        }
+    }
+}
+
+test "the settings are read with the boards, changed on the disk with all a newer build wrote, and left alone when they are newer" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let path: str = dir.join("data/settings.json")?
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text(dir.join("data/workspace.json")?, START)?
+        std.sys.write_text(path, "{\"schema\":1,\"minor\":7,\"captain\":{\"instructions\":\"Be brief.\",\"later\":true},\"zoo\":[1]}")?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen())?
+            assert o.settings.value.captain.value.instructions == "Be brief."
+            let _ = o.act(setting("rex.enabled", "true"), AT)?
+            let file: json.Node = json.located(text_of(path)?)?
+            assert file.get("minor").is_some() && file.get("zoo").is_some()
+            assert file.get("captain") is .Some(captain) && captain.get("later").is_some() && captain.get("instructions") is .Some(text) && text.text() == "Be brief."
+            assert Owner.start("two", place, held, seen())?.settings.value.rex.value.enabled
+            // Another build got at the file in between.
+            std.sys.write_text(path, "{\"schema\":2}")?
+            assert why(try o.act(setting("rex.enabled", "false"), AT)).contains("was saved by a newer Clawban")
+            assert text_of(path)? == "{\"schema\":2}" && o.settings.value.rex.value.enabled
+            assert (try Owner.start("three", place, held, seen())) is .Err(refused) && refused.why.contains("newer Clawban")
+            assert (try Keeper.save_settings(dir.join("other")?, o.settings, AT)).is_err()
         }
     }
 }
@@ -135,7 +164,7 @@ test "a link in the place of the logs gets no line, nothing is written where it 
         std.sys.write_text(dir.join("elsewhere/moves.log")?, "theirs\n")?
         std.sys.Fs.symlink(elsewhere, dir.join("data/logs")?)?
         provide { InStore(place, held) } {
-            let o: Owner = Owner.start("one", place, held, data.Settings {}, seen())?
+            let o: Owner = Owner.start("one", place, held, seen())?
             let _ = o.act(asking("a", "to Done"), AT)?
             assert titles(o)[0] == "to Done" && text_of(dir.join("data/workspace.json")?)?.contains("\"to Done\"")
             assert text_of(dir.join("elsewhere/moves.log")?)? == "theirs\n" && std.sys.Fs.list(elsewhere)?.len() == 1

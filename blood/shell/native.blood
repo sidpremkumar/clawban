@@ -39,6 +39,8 @@ pub extern service Native {
     fn front() -> u64 = "shell_front";
     /// Lets go of what AppKit handed out since the last time.
     fn drain() = "shell_drain";
+    /// Brings another program with windows to the front, by its pid.
+    fn show_other(pid: u64) = "shell_show_other";
     /// Lets the next events in. They wait for this after a press that the app has to answer first.
     fn listen() = "shell_listen";
     /// `System` as bits.
@@ -53,11 +55,18 @@ pub extern service Native {
     fn tints(parts: [f32]) = "shell_tints";
     fn bar(lines: [u8]) = "shell_bar";
     fn bar_picked() -> i64 = "shell_bar_picked";
+    /// Puts the app's item in the menu bar, or changes it: its menu, the number beside the icon and what VoiceOver says.
+    fn tray(lines: [u8], count: [u8], label: [u8]) = "shell_tray";
+    fn tray_picked() -> i64 = "shell_tray_picked";
+    fn to_front() = "shell_to_front";
     fn picture_ask(host: u64, number: u64, path: [u8], most_w: u64, most_h: u64) = "shell_picture_ask";
     fn picture_next(mut out: [u64]) -> u64 = "shell_picture_next";
     fn picture_drop(host: u64, number: u64) = "shell_picture_drop";
     fn pictures_drop(host: u64) = "shell_pictures_drop";
     fn open_media(path: [u8]) = "shell_open_media";
+    fn folder_ask(host: u64) = "shell_folder_ask";
+    fn folder_next(mut head: [u64]) -> u64 = "shell_folder_next";
+    fn folder_take(mut text: [u8]) = "shell_folder_take";
     fn popup(host: u64, x: f32, y: f32, lines: [u8]) -> i64 = "shell_popup";
     fn page_show(host: u64, slot: u32, html: [u8], clear: u64) -> u64 = "shell_page_show";
     fn page_zoom(host: u64, slot: u32, zoom: f32) = "shell_page_zoom";

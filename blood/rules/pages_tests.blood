@@ -105,7 +105,7 @@ test "a board's page has its cards by column, with their family and pull request
     let row: view data.CardRow = page.cards[1]
     assert row.subtasks == [1, 3] && page.cards[0].parent == .Some(n<base.of.Card>(1)) && row.says == .Some("PR open")
     // A hands-off card too leads the user to its agent.
-    assert row.hands_off && row.agent_since == .Some(NOW) && row.thread == .Some(base.TextId<base.of.Thread> { text: "t-1" })
+    assert row.hands_off && row.can_chat && row.agent_since == .Some(NOW) && row.thread == .Some(base.TextId<base.of.Thread> { text: "t-1" })
     // The one GitHub was asked about, and what the file knows of the other; nothing of one that was never read.
     assert row.pulls.len() == 2 && row.pulls[0].title == "Water it" && row.pulls[1].state == .Merged && row.pulls[1].title == ""
     let .Some(.Card(card)) = page_for(w, .Card(n<base.of.Card>(1)), seen) else { assert false; return }
@@ -159,6 +159,32 @@ test "the sidebar has the cards of all boards whose agent has a group at some mo
     let .Some(.Board(garden)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
     for row in page.agents { assert row.board != n<base.of.Board>(GARDEN) || garden.cards.contains(row) }
     assert page.agents[4].hands_off && page.agents[4].thread == .Some(text_of("t-2")) && page.agents[4].agent_since == .Some(NOW) && page.agents[5].pulls[0].title == "Water it"
+}
+
+test "a card's row has the loop its agent is stuck in, what kind of answer it waits for, and whether it is filed away" {
+    let w: data.Workspace = world()
+    waits_in(mut w, 1, GARDEN, 1, "Water it", .Waiting, 0)
+    let .Some(kept) = w.cards[0].value.agent else { assert false; return }
+    let agent: data.Agent = kept.value.clone()
+    agent.pending_request_count = 1
+    agent.waiting_kind = .Some(.Secret)
+    agent.settled = .Some(true)
+    // Its kind, whether it is paused, and whether that shows.
+    let loops: Vec<(data.LoopKind, bool, bool)> = [(.CiLoop, true, true), (.CiLoop, false, false), (.SteerLoop, false, false), (.AuthExpired, false, true), (.MissingExe, false, true)]
+    for (kind, paused, shows) in loops {
+        let guard: data.LoopGuard = data.LoopGuard { bounce_count: 3, kind, paused_at: if paused { .Some(NOW) } else { .None }, seen_attempt_keys: ["a"], summary: .Some("The checks fail") }
+        agent.loop_guard = .Some(json.keep(guard.clone()))
+        w.cards[0].value.agent = .Some(json.keep(agent.clone()))
+        let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+        guard.seen_attempt_keys = []
+        assert page.cards[0].stuck == (if shows { .Some(guard) } else { .None }) && page.cards[0].settled && page.cards[0].asks_for == .Some(.Secret)
+    }
+    // A kind that is left from before says nothing once it has its answer.
+    agent.pending_request_count = 0
+    agent.waiting_request = .None
+    w.cards[0].value.agent = .Some(json.keep(agent))
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+    assert page.cards[0].asks_for.is_none()
 }
 
 test "a card's row says whose its issue is" {
@@ -361,14 +387,17 @@ test "a card is in the first group that fits, and in one that asks only while it
         if step == 6 { row.agent = .Some(.Completed) }
         if step == 7 { row.background = false }
         if step == 8 { row.finished_at = .None }
-        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3)
+        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3) && row.has_group() == wanted.is_some()
     }
     // One that a coordinator has goes to the user when its time is over.
     row.needs = .Some(.Look)
     row.held_until = .Some(at)
     assert row.group(at) == .Some(.WithCaptain) && row.group(NOW.plus(base.Span { ms: until + 1 })) == .Some(.YourTurn)
+    // Held alone is a group too.
+    row.needs = .None
+    assert row.group(at) == .Some(.WithCaptain) && row.has_group()
     row.agent = .None
-    assert row.group(at).is_none()
+    assert row.group(at).is_none() && !row.has_group()
 }
 
 test "the sidebar hears which review board it is, and why the last sync failed" {

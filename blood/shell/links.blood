@@ -1,0 +1,18 @@
+/// Links with the app's own scheme that macOS hands over (native/links.m), from a browser or another app. What one opens isn't decided here.
+/// Only the app calls it, from the main thread.
+namespace shell
+
+pub extern service Links {
+    /// Before the first turn of the loop, or the link that started the app is lost.
+    fn start() = "shell_links_start";
+    fn next() -> u64 = "shell_link_next";
+    fn take(mut text: [u8]) = "shell_link_take";
+}
+
+/// The last link, once. The app is in front by then.
+pub fn next_link() -> Option<str> needs { Links } {
+    let text = Vec.zeroed_u8(Links.next())
+    if text.is_empty() { return .None }
+    Links.take(mut text)
+    .Some(std.text.from_utf8_lossy(text))
+}

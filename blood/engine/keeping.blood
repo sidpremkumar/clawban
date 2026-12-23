@@ -29,16 +29,18 @@ pub enum Wish {
     SendEnded(u64)
     /// For `InPosts`: something couldn't be done outside.
     Failed(str), HeldBack
+    /// For `InDrawer`.
+    Canvas { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
 }
 
-pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Done, Not(outside.Failed) }
+pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Canvas { home: str, canvas: data.Canvas }, Done, Not(outside.Failed) }
 
 fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
 
 /// Who sits there, if it is still that thread.
 priv fn sitter(boards: data.Workspace, who: crew.Sitter) -> Option<data.Coordinator> {
     let .Some(there) = seated(boards, who.board, who.seat).0 else { return .None }
-    if has_thread(there, who.thread) { .Some(there) } else { .None }
+    if data.same_thread(there.thread_id, who.thread) { .Some(there) } else { .None }
 }
 
 /// Whether something is being done with the thread.
@@ -147,7 +149,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Prompt(who) => {
             o.seen.at = at
             if sitter(o.boards.value, who).is_none() { return .Words("") }
-            .Words(if who.seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings, o.seen, who.board, who.seat) })
+            .Words(if who.seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, who.board, who.seat) })
         }
         .Hold { who, leaves } => match (try o.lend(who, leaves, at)) { .Ok(there) => .Sits(there.clone()), .Err(why) => .Not(why.clone()) }
         .Free { who, has_left } => { o.take_back(who, has_left, at); .Done }
@@ -159,6 +161,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .SendEnded(turn) => { o.send_ended(turn); .Done }
         .Failed(why) => { o.failed(why, at); .Done }
         .HeldBack => { o.held_back(at); .Done }
+        .Canvas { board, canvas } => o.canvas(board, canvas)
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
     }
 }

@@ -1,0 +1,30 @@
+/// Whether Clawban can use the Rex on this Mac, for the settings.
+namespace rex
+
+/// The oldest API revision of Rex that Clawban works with.
+const OLDEST: u64 = 37
+/// How long all of it gets.
+const LACKS_MS: u64 = 10_000
+const NO_REMOTE: str = "Enable Remote Control in Rex.app Settings so Clawban can switch sessions."
+priv const SLOW: str = "Rex took too long to answer. Quit Rex.app, open it again and try once more."
+
+/// Empty when it can. Otherwise the first thing that is missing, and what mends it. Rex is never started for it.
+pub fn lacks(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> str needs { outside.Programs, std.sys.Clock } {
+    if outside.Programs.find("rex").is_none() { return "Rex CLI not found in trusted directories (~/.local/bin, /opt/homebrew/bin, Rex Server.app). Install Rex." }
+    let until = std.sys.Clock.now() + LACKS_MS * MS
+    let version = json.parsed(read_rex(secrets, ["version", "--json"], until) catch { why =>
+        return if why.fault == .TimedOut { SLOW.clone() } else { "Rex didn't say its version${if why.quoted == "" { "" } else { " (${why.quoted.replace("\n", " ")})" }}. Update Rex." }
+    })
+    let (.Some(_), .Some(has)) = (json.filled(version, "rex_version"), json.number_in(version, "api_revision")) else {
+        return "Unexpected output from `rex version --json`. Clawban needs Rex API revision $OLDEST. Update Rex."
+    }
+    if has < OLDEST { return "Rex API revision $has is older than required minimum $OLDEST. Update Rex." }
+    let listed = read_rex(secrets, ["ls", "--json"], until) catch { why =>
+        return if why.fault == .TimedOut { SLOW.clone() } else { "Rex server not running — open Rex.app or start a Rex agent to launch it." }
+    }
+    let count = (sessions(listed) catch { why => return "${why.why} Update Rex." }).len()
+    let clients = (try read_rex(secrets, ["client", "ls", "--json"], until))
+    if clients is .Err(why) && why.fault == .TimedOut { return SLOW.clone() }
+    if clients is .Ok(answer) && client(answer).is_some() { return "" }
+    "Server running ($count ${if count == 1 { "session" } else { "sessions" }}), but Rex.app isn't connected. $NO_REMOTE"
+}

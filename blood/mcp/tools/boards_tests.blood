@@ -1,0 +1,184 @@
+namespace mcp.tools
+
+test "boards are listed in the user's order, with the one that is open" {
+    let w: World = world()
+    let did: Did = does(w, "list_boards", "{}")
+    assert did.words() == "2 board(s)." && did.at("boards.0.name") == "Garden" && did.at("boards.1.name") == "House" && did.at("boards.2") == ""
+    assert did.at("boards.0.selected_in_app") == "" && did.at("boards.0.columns") == "" && did.at("boards.0.inbox") == ""
+    assert did.at("boards.0.kind") == "personal" && did.at("boards.0.link") == "clawban://board/${board_id(GARDEN)}"
+    // The hidden column isn't counted.
+    assert did.at("boards.0.card_counts") == "{\"To Do\":1,\"Doing\":1,\"In Review\":0,\"Done\":0,\"Dropped\":0}"
+    w.open = .Some(HOUSE)
+    let open: Did = does(w, "list_boards", "{}")
+    assert open.at("boards.0.selected_in_app") == "" && open.at("boards.1.selected_in_app") == "true"
+}
+
+test "a board says how it is set up, and nothing of what isn't set" {
+    let w: World = world()
+    let plain: Did = does(w, "get_board", "{\"board\":\"Garden\"}")
+    for key in ["linear", "t3_project", "rex_workspace", "models", "mate", "minion", "completed", "pr_labels", "canvases", "pr_label_error", "icon", "mate_instructions"] { assert plain.at(key) == "" }
+    assert plain.at("inbox") == "[]" && plain.at("name") == "Garden"
+
+    let board: data.Board = w.boards[0].clone()
+    board.linear = .Some(json.keep(data.LinearLink { last_sync_error: .Some("No."), project_id: .Some(base.TextId<base.of.LinearProject> { text: "p-1" }), project_name: .Some("Beds"), team_id: base.TextId<base.of.LinearTeam> { text: "t-1" }, team_key: "GAR", team_name: "Gardeners" }))
+    board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "g" }, project_title: "garden", workspace_root: "/code/garden", move_to_review_on_finish: .Some(true) }))
+    board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/code/garden", repo_title: "garden", session_name: .Some("beds") }))
+    board.models = .Some(json.keep(data.ByRole<data.T3Model> { captain: .Some(json.keep(data.T3Model { model: "m-1", provider: "claude" })) }))
+    let who: data.Coordinator = data.Coordinator { link: .Some("https://example.com/t"), started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "t-1" } }
+    board.captain = .Some(json.keep(who.clone()))
+    board.minion = .Some(json.keep(data.Coordinator { link: .None, ..who }))
+    board.notify_captain = .Some(false)
+    board.captain_instructions = .Some("Water first.")
+    board.completed_at = .Some(NOW)
+    board.pr_labels = ["bug"]
+    board.pr_label_error = .Some("No label.")
+    board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: base.TextId<base.of.Canvas> { text: "c9" }, title: "Plan" })]
+    board.icon = .Some(json.keep(data.BoardIcon { emoji: .Some("🌱") }))
+    w.boards[0] = board
+    let did: Did = does(w, "get_board", "{\"board\":\"Garden\"}")
+    for (way, says) in [
+        ("kind", "linear"), ("linear", r#"{"team":"Gardeners","team_key":"GAR","team_id":"t-1","project":"Beds","project_id":"p-1","sync_error":"No."}"#)
+        ("t3_project", r#"{"id":"g","title":"garden","path":"/code/garden","base_branch":"main","auto_move_cards":true,"move_to_review_on_finish":true}"#)
+        ("rex_workspace", r#"{"repo_path":"/code/garden","repo_title":"garden","base_branch":"main","auto_move_cards":true,"use_clove":true,"session_name":"beds"}"#)
+        ("models", r#"{"mate":"claude/m-1"}"#), ("mate", r#"{"thread_id":"t-1","t3_link":"https://example.com/t","notifications":false}"#), ("minion", r#"{"thread_id":"t-1"}"#)
+        ("mate_instructions", "Water first."), ("completed", "true"), ("pr_labels", r#"["bug"]"#), ("pr_label_error", "No label.")
+        ("canvases", r#"[{"id":"c9","title":"Plan","link":"https://studio.vitalize.build/c/c9"}]"#), ("icon", r#"{"emoji":"🌱"}"#)
+    ] { std.test.assert_eq(way.clone(), did.at(way), says.clone()) }
+}
+
+test "a board in full has its columns, their cards and what is open in the inbox" {
+    let w: World = world()
+    let _ = w.card(14, GARDEN, 5, "Long ago")
+    let item: data.InboxItem = data.InboxItem {
+        card_id: .Some(n<base.of.Card>(11)), created_at: NOW.minus(base.Span { ms: 7_200_500 }), detail: "Wood or wire?", id: base.TextId<base.of.InboxItem> { text: "ib-1" }
+        kind: .Decision, options: [json.keep(data.InboxOption { label: "Wood" })], pick: .Some(0), summary: "Which fence"
+    }
+    let settled: data.InboxItem = data.InboxItem { id: base.TextId<base.of.InboxItem> { text: "ib-2" }, resolved_at: .Some(NOW), ..item.clone() }
+    w.inbox = [data.InboxRow { board: n<base.of.Board>(GARDEN), item, needs_user: true }, data.InboxRow { board: n<base.of.Board>(GARDEN), item: settled, needs_user: false }]
+    w.cards[0].linear = .Some(json.keep(an_issue("GAR-7")))
+    let did: Did = does(w, "get_board", "{\"board\":\"Garden\"}")
+    assert did.words() == "Board \"Garden\". [Open in Clawban](clawban://board/${board_id(GARDEN)})"
+    for (i, name, role) in [(0u64, "To Do", "todo"), (1, "Doing", "inProgress"), (2, "In Review", "review"), (3, "Done", "done"), (4, "Dropped", "canceled")] { assert did.at("columns.$i.name") == name && did.at("columns.$i.role") == role }
+    assert did.at("columns.5") == "" && did.at("columns.0.cards.0.title") == "Mend the fence" && did.at("columns.1.cards.0.title") == "Plant beans" && did.at("columns.2.cards") == "[]"
+    assert did.at("inbox.0") == "{\"id\":\"ib-1\",\"kind\":\"decision\",\"summary\":\"Which fence\",\"age\":\"2h\",\"created_at\":\"${iso(NOW.minus(base.Span { ms: 7_201_000 }))}\",\"card\":{\"id\":\"${card_id(11)}\",\"link\":\"clawban://card/${card_id(11)}\",\"title\":\"GAR-7 Mend the fence\"},\"detail\":\"Wood or wire?\",\"options\":[{\"label\":\"Wood\"}],\"pick\":0}"
+    assert did.at("inbox.1") == "" && did.asks.is_empty()
+}
+
+/// How a card on the board Garden is shown, with that change to it.
+fn card_shown(card: data.Card, board: data.Board) -> CardInfo { a_call("get_board", "{}", .Agent, false).card_info(card, board, [card.clone()]) }
+fn linear_board(w: World) -> data.Board { data.Board { linear: .Some(json.keep(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" })), pr_labels: ["Bug", "web"], ..w.boards[0].clone() } }
+
+test "a card says what is set on it" {
+    let w: World = world()
+    let (card, board): (data.Card, data.Board) = (w.cards[0].clone(), w.boards[0].clone())
+    let plain: str = std.json.encode(card_shown(card, board))
+    assert plain == "{\"id\":\"${card_id(11)}\",\"title\":\"Mend the fence\",\"column\":\"To Do\",\"priority\":\"none\",\"link\":\"clawban://card/${card_id(11)}\"}"
+
+    card.notes = std.text.repeat("é", 400)
+    card.priority = 2
+    card.labels = ["wood"]
+    // Half past eleven at night in UTC is the next day for a user an hour ahead.
+    card.due_date = base.Moment.parse("2026-12-30T23:30:00Z")
+    card.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "g" }, project_title: "garden", workspace_root: "/code/garden" }))
+    let set: CardInfo = card_shown(card, board)
+    assert set.notes == card.notes && set.priority == "high" && set.labels == ["wood"] && set.due_date == .Some("2026-12-31") && set.t3_project == .Some("garden")
+    card.notes.push("x")
+    assert card_shown(card, board).notes == "${std.text.repeat("é", 400)}…"
+
+    // Its own labels in place of the board's, also when they are none.
+    let synced: data.Board = linear_board(w)
+    assert card_shown(card, synced).pr_labels.is_none()
+    card.pr_labels = ["bug, docs"]
+    assert card_shown(card, synced).pr_labels == .Some(["Bug", "web", "docs"])
+    card.pr_label_override = .Some([])
+    assert card_shown(card, synced).pr_labels == .Some([])
+}
+
+test "a card says which issue it syncs with, whose that is, and when it has none" {
+    let w: World = world()
+    let (card, board): (data.Card, data.Board) = (w.cards[0].clone(), linear_board(w))
+    assert std.json.encode(card_shown(card, board)).contains("\"linear\":\"pending sync\"")
+    card.local_only = .Some(true)
+    let local: str = std.json.encode(card_shown(card, board))
+    assert local.contains("\"local_only\":true") && !local.contains("\"linear\"")
+    card.imported_from = .Some(json.keep(an_issue("GAR-7")))
+    assert std.json.encode(card_shown(card, board)).contains(r#""imported_from":{"identifier":"GAR-7","url":"https://example.com/GAR-7","assignee":"unassigned","syncs":false}"#)
+    card.linear = .Some(json.keep(data.IssueLink { assignee: .Some(json.keep(data.Assignee { is_you: false, name: "Ada" })), ..an_issue("GAR-8") }))
+    let synced: str = std.json.encode(card_shown(card, board))
+    assert synced.contains(r#""linear":{"identifier":"GAR-8","url":"https://example.com/GAR-8","assignee":{"name":"Ada","is_you":false}}"#)
+    assert !synced.contains("imported_from") && !synced.contains("local_only")
+}
+
+test "a card says what its agent does, and nothing of it when the user handles the card" {
+    let w: World = world()
+    let (card, board): (data.Card, data.Board) = (w.cards[0].clone(), w.boards[0].clone())
+    let agent: data.Agent = data.Agent { branch: .Some("mend/fence"), failure: .Some("branch_already_exists: secret words"), pull_requests: [a_pull(9, .Some(.Open)), a_pull(8)], ..an_agent(.Failed) }
+    agent.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW), seen_attempt_keys: [], summary: .Some("Tests fail") }))
+    card.agent = .Some(json.keep(agent.clone()))
+    let info: CardInfo = card_shown(card, board)
+    let .Some(shown) = info.agent.clone() else { assert false; return }
+    assert info.auto_move == .Some(true) && shown.status == .Failed && shown.state == "PR open" && !shown.needs_input && shown.failure == agent.failure && shown.runtime.is_none()
+    assert (shown.suggested_fix ?? "").starts_with("A git branch with this name (mend/fence) already exists")
+    assert std.json.encode(shown.pull_requests) == r#"[{"number":9,"url":"https://github.com/acme/garden/pull/9","state":"open"},{"number":8,"url":"https://github.com/acme/garden/pull/8","state":"unknown"}]"#
+    assert std.json.encode(shown.loop_state) == "{\"kind\":\"ci_loop\",\"bounce_count\":3,\"is_paused\":true,\"badge\":\"Loop paused · 3x CI\",\"paused_at\":\"${NOW.text()}\",\"summary\":\"Tests fail\"}"
+
+    card.hands_off = .Some(true)
+    let theirs: str = std.json.encode(card_shown(card, board))
+    assert theirs.contains("\"hands_off\":true,\"hands_off_note\":\"The user handles this card themselves; the captain must not act on it. No agent details are shown.\"")
+    assert !theirs.contains("secret words") && !theirs.contains("\"agent\"") && !theirs.contains("auto_move")
+}
+
+test "what an agent waits for is said, and its own words for it are marked" {
+    let call: Call = a_call("get_board", "{}", .Agent, false)
+    let waits: data.Agent = data.Agent { background_work: .Some("Watching PR #9"), ..an_agent(.Waiting) }
+    assert idle_reason(waits) == .Some("watching_pr") && call.state_of(waits) == call.fence.inline("Watching PR #9")
+    assert idle_reason(data.Agent { background_work: .Some("Tests"), ..waits.clone() }) == .Some("background_work")
+    let asks: data.Agent = data.Agent { pending_request_count: 1, ..waits.clone() }
+    assert idle_reason(asks).is_none() && call.state_of(asks) == "Needs input" && call.agent_info(asks).needs_input
+    let pane: data.RexPane = data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "cb_1" }, block_id: base.TextId<base.of.RexBlock> { text: "block:1" }, cli: .Codex
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }
+    let in_rex: AgentInfo = call.agent_info(data.Agent { background_work: .None, rex: .Some(json.keep(pane)), runtime: .Some(.Rex), ..waits })
+    assert in_rex.idle_reason.is_none() && in_rex.runtime == .Some(.Rex)
+    assert std.json.encode(in_rex.rex) == r#"{"agent_id":"cb_1","session_id":"s","window_id":"w","block_id":"block:1","cli":"codex","worktree_kind":"git"}"#
+}
+
+test "what to do about a failure goes by what it says" {
+    for (failure, part) in [("Worktree layout command exited 1", "check clove is installed"), ("worktreeLayout in t3.json is not approved", "Approve it in T3 Code"), ("branch_already_exists", "with this name already exists"), ("anything", "Check the error, then Retry in T3.")] {
+        assert (a_call("get_board", "{}", .Agent, false).agent_info(data.Agent { failure: .Some(failure.clone()), ..an_agent(.Failed) }).suggested_fix ?? "").contains(part)
+    }
+}
+
+test "a board shows whose subtasks are whose" {
+    let w: World = world()
+    w.cards[0].linear = .Some(json.keep(an_issue("GAR-7")))
+    // By the card, or by its issue in any case. What was given up counts by itself.
+    w.cards[1].parent_card_id = .Some(n<base.of.Card>(11))
+    let done: u64 = w.card(13, GARDEN, 3, "Dig")
+    let dropped: u64 = w.card(14, GARDEN, 4, "Dropped")
+    let away: u64 = w.card(15, GARDEN, 0, "Elsewhere")
+    let itself: u64 = w.card(16, GARDEN, 0, "Itself")
+    w.cards[done].parent_identifier = .Some("gar-7")
+    w.cards[done].hands_off = .Some(true)
+    w.cards[done].agent = .Some(json.keep(an_agent()))
+    w.cards[dropped].parent_identifier = .Some("GAR-7")
+    w.cards[away].parent_identifier = .Some("GAR-99")
+    w.cards[itself].linear = .Some(json.keep(an_issue("GAR-8")))
+    w.cards[itself].parent_identifier = .Some("gar-8")
+    let did: Did = does(w, "get_board", "{\"board\":\"Garden\"}")
+    let parent: str = "columns.0.cards.0"
+    assert did.at("$parent.subtasks.summary") == "2 subtasks · 1 done" && did.at("$parent.parent") == "" && did.at("$parent.subtasks.note").contains("Don't start an agent")
+    for (key, count) in [("total", "2"), ("done", "1"), ("in_progress", "1"), ("canceled", "1")] { assert did.at("$parent.subtasks.$key") == count }
+    assert [did.at("$parent.subtasks.children.$i.column") for i in 0..3u64] == ["Doing", "Done", "Dropped"]
+    assert did.at("$parent.subtasks.children.1.hands_off") == "true" && did.at("$parent.subtasks.children.1.agent_status") == ""
+    assert did.at("columns.3.cards.0.parent") == "{\"on_board\":true,\"identifier\":\"GAR-7\",\"title\":\"Mend the fence\",\"id\":\"${card_id(11)}\",\"column\":\"To Do\"}"
+    assert did.at("columns.0.cards.1.parent") == "{\"on_board\":false,\"identifier\":\"GAR-99\"}" && did.at("columns.0.cards.2.parent") == "" && did.at("columns.0.cards.2.subtasks") == ""
+    let _ = w.cards.remove(1)?
+    assert does(w, "get_board", "{\"board\":\"Garden\"}").at("$parent.subtasks.summary") == "1 subtask · all done"
+}
+
+test "an engine that is gone is passed on as that, and nothing is asked twice" {
+    let did: Did = with_engine(world(), a_call("get_board", "{\"board\":\"Garden\"}", .Agent, false), data.Pretend { gone: .Some(data.Gone { may_have_acted: false }) })
+    assert did.said.is_none() && did.why.is_empty() && did.gone == .Some(data.Gone { may_have_acted: false }) && did.reads.len() == 1
+}

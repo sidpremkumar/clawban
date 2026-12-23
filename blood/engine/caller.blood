@@ -22,6 +22,7 @@ pub shareable extern service Codes {
     fn caller(token: [u8], mut out: [u8]) -> i32 = "engine_caller_code";
     fn program(path: [u8], mut out: [u8]) -> i32 = "engine_program_code";
     fn own_path(mut out: [u8]) -> u64 = "engine_own_path";
+    fn user_home(mut out: [u8]) -> u64 = "engine_user_home";
     fn connect(path: [u8]) -> i32 = "engine_connect";
     fn begins_clean() -> i32 = "engine_begins_clean";
 }
@@ -36,10 +37,20 @@ pub struct Own { priv app: Option<Vec<u8>>, priv server: Option<Vec<u8>> }
 pub fn Own.read() -> Own needs { Codes } { if own_folder() is .Some(folder) { Own.in_folder(folder) } else { Own { app: .None, server: .None } } }
 
 /// The folder of the engine's own program, from macOS and never from an argument or the environment.
-fn own_folder() -> Option<str> needs { Codes } {
+fn own_folder() -> Option<str> needs { Codes } { if own_program() is .Some(program) { .Some(std.path.parent(program) ?? "/") } else { .None } }
+
+/// The whole path of the running program, for `store.Place.for_program` too.
+pub fn own_program() -> Option<str> needs { Codes } {
     let out: Vec<u8> = Vec.filled(4096, 0)
     let length: u64 = Codes.own_path(mut out)
-    if length == 0 { .None } else { .Some(std.path.parent(std.text.from_utf8_lossy(out.slice(0, length))) ?? "/") }
+    if length == 0 { .None } else { .Some(std.text.from_utf8_lossy(out.slice(0, length))) }
+}
+
+/// The user's home folder, whatever `HOME` says.
+pub fn user_home() -> Option<str> needs { Codes } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let length: u64 = Codes.user_home(mut out)
+    if length == 0 { .None } else { .Some(std.text.from_utf8_lossy(out.slice(0, length))) }
 }
 
 fn Own.in_folder(folder: str) -> Own needs { Codes } { Own.at(std.path.join(folder, APP), std.path.join(folder, SERVER)) }

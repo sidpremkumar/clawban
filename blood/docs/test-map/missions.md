@@ -78,7 +78,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | --- | --- |
 | `clawban-domain/src/mission/tests/model.rs` `answers_are_numbered_in_the_users_words` | `missions/rules_tests.blood` "an answer becomes the next decision in the user's words" |
 | `clawban-domain/src/mission/tests/model.rs` `a_blank_answer_changes_nothing` | `missions/rules_tests.blood` "an answer becomes the next decision in the user's words" |
-| `clawban-domain/src/mission/tests/model.rs` `find_by_id_title_or_the_only_open_mission` | later: step 7: `mcp.tools` finds a mission by its title; commands have its id |
+| `clawban-domain/src/mission/tests/model.rs` `find_by_id_title_or_the_only_open_mission` | `mcp/tools/lookup_tests.blood` "a mission is found by id, link or name, and a mate has only its own" |
 | `clawban-domain/src/mission/tests/model.rs` `progress_counts_cards_in_done_columns` | `missions/page_tests.blood` "a mission's page says where each stage stands" |
 | `clawban-domain/src/mission/tests/model.rs` `messages_carry_what_the_mate_needs` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain", `missions/rules_tests.blood` "opening a mission's chat makes it the live one", `missions/rules_tests.blood` "an answer becomes the next decision in the user's words" |
 | `clawban-domain/src/mission/tests/model.rs` `missions_survive_a_save_and_reload` | `missions/saved_tests.blood` "a mission with everything in it survives a save" |
@@ -196,7 +196,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | Rust test | Blood |
 | --- | --- |
 | `clawban-domain/src/mission/tests/cancelling.rs` `only_cards_nothing_was_started_on_are_unstarted` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
-| `clawban-domain/src/mission/tests/cancelling.rs` `the_preview_counts_running_agents_and_open_prs` | later: step 8: the sheet that asks before a mission is cancelled |
+| `clawban-domain/src/mission/tests/cancelling.rs` `the_preview_counts_running_agents_and_open_prs` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
 | `clawban-domain/src/mission/tests/cancelling.rs` `the_preview_uses_the_agent_and_pr_predicates` | `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then". The sheet comes with step 8 |
 | `clawban-domain/src/mission/tests/cancelling.rs` `cancelling_drops_the_stages_cards_and_tells_the_coordinator_what_was_deleted` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
 | `clawban-domain/src/mission/tests/cancelling.rs` `the_proposed_path_is_still_not_now` | `missions/rules_tests.blood` "the user says not now to a proposal" |
@@ -219,13 +219,13 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | --- | --- |
 | `clawban-domain/src/mission/tests/mates.rs` `old_data_without_mates_or_messages_decodes` | `missions/saved_tests.blood` "a mission from before a field was there still loads" |
 | `clawban-domain/src/mission/tests/mates.rs` `a_missions_mate_and_the_messages_survive_a_save` | `missions/saved_tests.blood` "a mission with everything in it survives a save" |
-| `clawban-domain/src/mission/tests/mates.rs` `the_message_board_keeps_the_newest` | later: step 6: `rules`, the message board |
-| `clawban-domain/src/mission/tests/mates.rs` `mission_mates_are_coordinators_while_the_mission_is_open` | later: step 6: `rules`, who coordinates a board |
-| `clawban-domain/src/mission/tests/mates.rs` `instruction_updates_know_a_mission_mates_role` | later: step 6: updates of a coordinator's instructions, with `engine`, which starts them |
+| `clawban-domain/src/mission/tests/mates.rs` `the_message_board_keeps_the_newest` | `rules/crew_tests.blood` "a board keeps its last notes, and a long one is cut" |
+| `clawban-domain/src/mission/tests/mates.rs` `mission_mates_are_coordinators_while_the_mission_is_open` | `monitor/settling_tests.blood` "a mission mate's thread is settled for a card only once its mission is over", `monitor/settling_tests.blood` "a coordinator's thread is never settled for a card, whichever board it is the coordinator of" |
+| `clawban-domain/src/mission/tests/mates.rs` `instruction_updates_know_a_mission_mates_role` | `crew/upkeep_tests.blood` "a mission's own mate hears of new instructions, and coordinators in Rex are only looked at and measured", `crew/upkeep_tests.blood` "one version below, a coordinator hears all of its instructions, and at the version or above nothing" |
 | `clawban-domain/src/mission/tests/mates.rs` `a_mate_that_started_is_the_missions_until_it_is_settled` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain", `missions/seats_tests.blood` "a mission that was under way is handed to its mate, and the captain hears so" |
 | `clawban-domain/src/mission/tests/mates.rs` `review_and_check_messages_reach_the_missions_mate` | `missions/checks_tests.blood` "what a mission has to say goes to its own mate while it has one" |
 | `clawban-domain/src/mission/tests/mates.rs` `a_mission_without_a_mate_still_reports_to_the_captain` | `missions/checks_tests.blood` "a review counts only for the plan it read", `missions/checks_tests.blood` "what a mission has to say goes to its own mate while it has one" |
-| `clawban-domain/src/mission/tests/mates.rs` `posts_are_truncated` | later: step 6: `rules`, the message board |
+| `clawban-domain/src/mission/tests/mates.rs` `posts_are_truncated` | `rules/crew_tests.blood` "a board keeps its last notes, and a long one is cut" |
 
 ## `clawban-domain/src/mission/tests/mate_routing.rs`
 
@@ -238,20 +238,20 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/mate_routing.rs` `checks_still_go_to_the_minion_when_there_is_one` | `missions/checks_tests.blood` "what a mission has to say goes to its own mate while it has one" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `checks_of_a_mission_without_a_mate_go_to_the_captain` | `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_rex_mission_mate_gets_its_notes_too` | not covered: a mate's seat is told the same way in Rex; which program that is only `engine` knows |
-| `clawban-domain/src/mission/tests/mate_routing.rs` `an_event_on_a_stages_card_reaches_the_missions_mate` | later: step 6: `monitor`, who hears of a card's agent |
+| `clawban-domain/src/mission/tests/mate_routing.rs` `an_event_on_a_stages_card_reaches_the_missions_mate` | `rules/report_tests.blood` "an agent's news goes to its mission's mate, else to the minion, else to the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_a_mate_asks_for_one_and_a_second_is_ignored` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate", `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_failed_start_keeps_the_captain_and_tells_the_user` | `missions/seats_tests.blood` "without a mate the captain keeps the mission, and the Inbox says so once" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_closed_mission_gets_no_mate` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
-| `clawban-domain/src/mission/tests/mate_routing.rs` `only_started_missions_without_a_mate_are_handed_off` | later: step 6: `engine`, when an older mission gets a mate |
+| `clawban-domain/src/mission/tests/mate_routing.rs` `only_started_missions_without_a_mate_are_handed_off` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_handoff_respects_the_retry_delay` | `engine/seats_tests.blood` "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" |
-| `clawban-domain/src/mission/tests/mate_routing.rs` `no_handoff_for_proposals_or_finished_missions` | later: step 6: `engine`, when an older mission gets a mate |
+| `clawban-domain/src/mission/tests/mate_routing.rs` `no_handoff_for_proposals_or_finished_missions` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_planning_starts_the_missions_mate_and_tells_both` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate", `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `starting_planning_falls_back_to_the_captain_without_the_note` | `missions/seats_tests.blood` "without a mate the captain keeps the mission, and the Inbox says so once" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `planning_only_starts_from_a_proposal` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_finished_missions_mate_settles_after_a_while_and_once` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain". When it is settled is `engine`'s |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `an_open_missions_mate_is_never_settled` | `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `the_captain_hears_of_a_switch_only_while_it_runs_the_mission` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one" |
-| `clawban-domain/src/mission/tests/mate_routing.rs` `completing_a_board_settles_its_open_missions_mates` | later: step 6: `rules`, completing a board |
+| `clawban-domain/src/mission/tests/mate_routing.rs` `completing_a_board_settles_its_open_missions_mates` | later: step 8: what the user is told before they complete a board isn't built. Who is settled is in `rules/boards_tests.blood` "completing a board settles the agents that are done, and leaves the others alone" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `one_missions_mate_in_the_completion_message` | later: step 8: the sheet that asks before a board is completed |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `a_hand_written_older_mission_decodes_without_a_mate` | `missions/saved_tests.blood` "a mission from before a field was there still loads" |
 | `clawban-domain/src/mission/tests/mate_routing.rs` `an_older_mission_in_build_routes_to_the_captain_until_it_has_a_mate` | `missions/saved_tests.blood` "a mission from before a field was there still loads", `missions/seats_tests.blood` "a mission that was under way is handed to its mate, and the captain hears so", `missions/checks_tests.blood` "what a mission has to say goes to its own mate while it has one" |
@@ -293,18 +293,18 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | Rust test | Blood |
 | --- | --- |
 | `clawban-domain/src/mission/tests/linear.rs` `off_by_default` | `missions/saved_tests.blood` "a mission from before a field was there still loads". Which missions sync is `linear`'s |
-| `clawban-domain/src/mission/tests/linear.rs` `no_project_or_no_linear_syncs_nothing` | later: step 6: `linear`, the plan of a sync |
-| `clawban-domain/src/mission/tests/linear.rs` `only_missions_from_build_on_sync` | later: step 6: `linear`, the plan of a sync |
-| `clawban-domain/src/mission/tests/linear.rs` `a_local_rename_is_pushed` | later: step 6: `linear`, the plan of a sync |
+| `clawban-domain/src/mission/tests/linear.rs` `no_project_or_no_linear_syncs_nothing` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
+| `clawban-domain/src/mission/tests/linear.rs` `only_missions_from_build_on_sync` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync", `monitor/milestones_tests.blood` "while a plan waits nothing is written or taken over, and a goal changed in Linear meanwhile isn't forgotten" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_local_rename_is_pushed` | `monitor/milestones_tests.blood` "a goal or title goes to the side that didn't change it, and nothing is written over a goal changed in Linear" |
 | `clawban-domain/src/mission/tests/linear.rs` `a_remote_rename_is_pulled` | `missions/seats_tests.blood` "a change in Linear is taken over, unless the mission changed too" |
 | `clawban-domain/src/mission/tests/linear.rs` `when_both_changed_the_mission_wins_field_by_field` | `missions/seats_tests.blood` "a change in Linear is taken over, unless the mission changed too" |
 | `clawban-domain/src/mission/tests/linear.rs` `a_milestone_deleted_in_linear_turns_sync_off` | `missions/seats_tests.blood` "a change in Linear is taken over, unless the mission changed too" |
-| `clawban-domain/src/mission/tests/linear.rs` `a_card_joining_or_leaving_a_mission_moves_its_issue` | later: step 6: `linear`, the plan of a sync |
-| `clawban-domain/src/mission/tests/linear.rs` `an_edited_card_that_left_a_synced_mission_clears_the_milestone` | later: step 6: `linear`, the plan of a sync |
-| `clawban-domain/src/mission/tests/linear.rs` `a_card_follows_its_issue_between_milestones` | later: step 6: `linear`, the plan of a sync |
-| `clawban-domain/src/mission/tests/linear.rs` `a_move_to_an_unmirrored_milestone_wins_even_when_none_was_known` | later: step 6: `linear`, the plan of a sync |
-| `clawban-domain/src/mission/tests/linear.rs` `a_mission_that_doesnt_sync_ignores_milestones` | later: step 6: `linear`, the plan of a sync |
-| `clawban-domain/src/mission/tests/linear.rs` `a_milestone_in_another_project_is_not_the_missions` | later: step 6: `linear`, the plan of a sync |
+| `clawban-domain/src/mission/tests/linear.rs` `a_card_joining_or_leaving_a_mission_moves_its_issue` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `an_edited_card_that_left_a_synced_mission_clears_the_milestone` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_card_follows_its_issue_between_milestones` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_move_to_an_unmirrored_milestone_wins_even_when_none_was_known` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_mission_that_doesnt_sync_ignores_milestones` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_milestone_in_another_project_is_not_the_missions` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
 | `clawban-domain/src/mission/tests/linear.rs` `old_missions_decode_with_sync_off` | `missions/saved_tests.blood` "a mission from before a field was there still loads", `missions/saved_tests.blood` "a mission with everything in it survives a save" |
 
 ## `clawban-domain/src/mission/tests/parity.rs`
@@ -326,13 +326,13 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-engine/src/command/tests/missions.rs` `what_was_seen_outside_counts` | `missions/build_tests.blood` "stages run side by side only with a place, a worktree and files of their own" |
 | `clawban-engine/src/command/tests/missions.rs` `the_live_mission_and_its_milestone_are_set` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one", `missions/seats_tests.blood` "a change in Linear is taken over, unless the mission changed too" |
 | `clawban-engine/src/command/tests/missions.rs` `opening_a_missions_chat_makes_it_live_and_tells_who_has_it` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one" |
-| `clawban-engine/src/command/tests/missions.rs` `picking_the_board_chat_clears_the_filter` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one". The panel's own state comes with step 8 |
+| `clawban-engine/src/command/tests/missions.rs` `picking_the_board_chat_clears_the_filter` | `missions/rules_tests.blood` "opening a mission's chat makes it the live one" and `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_without_a_coordinator_wants_a_mate` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_is_cancelled_in_every_open_phase_past_proposed` | `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_that_ended_is_not_cancelled` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on", `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then" |
 | `clawban-engine/src/command/tests/missions.rs` `cancelling_releases_the_cards_and_clears_what_waits_on_the_user` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on", `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then" |
 | `clawban-engine/src/command/tests/missions.rs` `deleting_the_unstarted_cards_keeps_every_started_one` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
-| `clawban-engine/src/command/tests/missions.rs` `cancelling_clears_the_filter_that_shows_the_mission` | later: step 8: the board screen's filter by mission |
+| `clawban-engine/src/command/tests/missions.rs` `cancelling_clears_the_filter_that_shows_the_mission` | `screens/missions/missions_tests.blood` "a mission is cancelled from its menu, after it said what that touches" |
 | `clawban-engine/src/command/tests/missions.rs` `a_deleted_stage_card_does_not_hold_up_a_change_of_its_brief` | `missions/amendments_tests.blood` "a stage whose card the user deleted holds nothing up" |
 | `clawban-engine/src/command/tests/missions.rs` `a_caller_hears_its_own_step_in_the_answer_and_another_mate_as_an_errand` | `missions/rules_tests.blood` "a caller hears of its own step in the answer, and another by a message" |
 | `clawban-engine/src/command/tests/missions.rs` `a_stage_has_its_pull_request_and_says_when_its_proof_is_old` | `missions/page_tests.blood` "a mission's page says where each stage stands", `missions/proof_tests.blood` "proof stays with the commit it was seen on, and goes stale when that moves" |
@@ -341,98 +341,98 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-engine/src/crew/tests.rs` `every_prompt_is_filled_in_completely` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `each_role_knows_its_part_of_the_inbox` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `whoever_runs_the_agents_knows_of_subtasks` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `a_captain_knows_how_missions_run` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `whoever_talks_to_the_user_keeps_it_to_two_sentences` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
+| `clawban-engine/src/crew/tests.rs` `every_prompt_is_filled_in_completely` | `rules/captain_tests.blood` "each seat is told its own part", `rules/captain_tests.blood` "a Rex board has its own words, and other seats none" |
+| `clawban-engine/src/crew/tests.rs` `each_role_knows_its_part_of_the_inbox` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `whoever_runs_the_agents_knows_of_subtasks` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `a_captain_knows_how_missions_run` | `rules/captain_tests.blood` "each seat is told its own part", `rules/captain_tests.blood` "every tool the prompts name is on the list" |
+| `clawban-engine/src/crew/tests.rs` `whoever_talks_to_the_user_keeps_it_to_two_sentences` | `rules/captain_tests.blood` "each seat is told its own part" |
 | `clawban-engine/src/crew/tests.rs` `version_10_tells_every_role_about_descriptions_and_favorites` | `crew/upkeep_tests.blood` "one version below, a coordinator hears all of its instructions, and at the version or above nothing", `rules/captain_tests.blood` "each seat is told its own part" |
-| `clawban-engine/src/crew/tests.rs` `each_role_is_told_what_it_is` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `captains_ask_with_a_picker_and_the_minion_never_does` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `captains_brief_the_user_before_a_question` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `captains_put_an_agents_question_to_the_user_and_the_minion_leaves_it_to_them` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `whoever_talks_to_the_user_draws_long_answers` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `both_know_who_an_agents_answer_goes_to` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `only_who_gets_the_boards_events_is_told_of_them` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `a_captain_asks_when_unsure` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `a_captain_doesnt_open_with_a_question` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `a_captain_speaks_through_its_canvases_and_tidies_them` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `linked_canvases_are_named` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
-| `clawban-engine/src/crew/tests.rs` `a_linear_board_is_told_what_syncs_and_which_labels_it_gets` | later: step 6: the captain's and the minion's prompts, with `engine`, which starts them |
+| `clawban-engine/src/crew/tests.rs` `each_role_is_told_what_it_is` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `captains_ask_with_a_picker_and_the_minion_never_does` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `captains_brief_the_user_before_a_question` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `captains_put_an_agents_question_to_the_user_and_the_minion_leaves_it_to_them` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `whoever_talks_to_the_user_draws_long_answers` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `both_know_who_an_agents_answer_goes_to` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `only_who_gets_the_boards_events_is_told_of_them` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `a_captain_asks_when_unsure` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `a_captain_doesnt_open_with_a_question` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `a_captain_speaks_through_its_canvases_and_tidies_them` | `rules/captain_tests.blood` "each seat is told its own part" |
+| `clawban-engine/src/crew/tests.rs` `linked_canvases_are_named` | `rules/captain_tests.blood` "the captain hears what the board is linked to, how many stages run at once and what the user wants" |
+| `clawban-engine/src/crew/tests.rs` `a_linear_board_is_told_what_syncs_and_which_labels_it_gets` | `rules/captain_tests.blood` "the captain hears what the board is linked to, how many stages run at once and what the user wants" |
 | `clawban-engine/src/crew/tests.rs` `the_chosen_number_of_stages_at_once_is_said_everywhere` | `prompts/sections_tests.blood` "the chosen number of stages at once is said everywhere" |
 | `clawban-engine/src/crew/tests.rs` `the_users_instructions_come_last` | `prompts/sections_tests.blood` "the user's instructions come last, every board's first" |
-| `clawban-engine/src/crew/tests.rs` `a_new_captain_takes_the_seat_and_knows_the_instructions` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_dry_run_seats_nobody` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `the_minion_starts_first_so_the_captain_knows_of_it` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_captain_that_runs_is_told_of_its_new_minion` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_rex_captain_is_let_go_of_only_once_its_successor_runs` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_captain_can_start_in_another_cli_than_the_boards` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `an_emptied_seat_lets_go_of_its_rex_pane_and_leaves_a_t3_thread` | later: step 6: `engine`, which starts and settles coordinators |
+| `clawban-engine/src/crew/tests.rs` `a_new_captain_takes_the_seat_and_knows_the_instructions` | `engine/seats_tests.blood` "the one before goes only once the new one has the seat, and a thread that left no handoff stays to be read" |
+| `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | `crew/seats_tests.blood` "no coordinator starts without a place, in the other app, or for a mission that is over" |
+| `clawban-engine/src/crew/tests.rs` `a_dry_run_seats_nobody` | `engine/seats_tests.blood` "a start that fails leaves whoever sits there, and the mission hears of it when nobody does" |
+| `clawban-engine/src/crew/tests.rs` `the_minion_starts_first_so_the_captain_knows_of_it` | `engine/seats_tests.blood` "whoever asks for a start itself gets it at once after a failure, but no second one beside the first" |
+| `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | `engine/seats_tests.blood` "a minion that can't start doesn't keep the captain from it" |
+| `clawban-engine/src/crew/tests.rs` `a_captain_that_runs_is_told_of_its_new_minion` | `rules/crew_tests.blood` "a captain that runs is told of the board's first minion, and of no other" |
+| `clawban-engine/src/crew/tests.rs` `a_rex_captain_is_let_go_of_only_once_its_successor_runs` | `engine/seats_tests.blood` "the one before goes only once the new one has the seat, and a thread that left no handoff stays to be read" |
+| `clawban-engine/src/crew/tests.rs` `a_captain_can_start_in_another_cli_than_the_boards` | `crew/seats_tests.blood` "in Rex a coordinator gets a pane for its seat, in the command line for it" |
+| `clawban-engine/src/crew/tests.rs` `an_emptied_seat_lets_go_of_its_rex_pane_and_leaves_a_t3_thread` | `engine/seats_tests.blood` "a pane whose captain is taken off the board goes on without Clawban, and its token ends" |
 | `clawban-engine/src/crew/tests.rs` `a_mission_handed_over_is_announced` | `missions/seats_tests.blood` "a mission that was under way is handed to its mate, and the captain hears so" |
-| `clawban-engine/src/crew/tests.rs` `each_coordinator_gets_the_model_the_board_has_for_it` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_board_keeps_the_minion_it_has` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_minion_stays_when_the_captain_cant_start` | later: step 6: `engine`, which starts and settles coordinators |
+| `clawban-engine/src/crew/tests.rs` `each_coordinator_gets_the_model_the_board_has_for_it` | `crew/seats_tests.blood` "a coordinator starts in the project's folder, under its mark and with the model for its seat" |
+| `clawban-engine/src/crew/tests.rs` `a_board_keeps_the_minion_it_has` | `engine/seats_tests.blood` "whoever asks for a start itself gets it at once after a failure, but no second one beside the first" |
+| `clawban-engine/src/crew/tests.rs` `a_minion_stays_when_the_captain_cant_start` | `engine/seats_tests.blood` "a start that fails leaves whoever sits there, and the mission hears of it when nobody does" |
 | `clawban-engine/src/crew/tests.rs` `a_mission_mate_is_told_of_its_own_mission_and_no_other` | `missions/mate_tests.blood` "a mission mate is told of its own mission and no other" |
 | `clawban-engine/src/crew/tests.rs` `a_mate_that_takes_over_is_told_where_the_mission_stands` | `missions/mate_tests.blood` "a mate that takes over is told where the mission stands" |
-| `clawban-engine/src/crew/tests.rs` `a_mission_that_is_gone_gets_no_mate` | later: step 6: `engine`, which starts and settles coordinators |
+| `clawban-engine/src/crew/tests.rs` `a_mission_that_is_gone_gets_no_mate` | `crew/seats_tests.blood` "no coordinator starts without a place, in the other app, or for a mission that is over" |
 
 ## `clawban-engine/src/crew/errands/tests.rs`
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-engine/src/crew/errands/tests.rs` `planning_starts_the_missions_mate_and_tells_it_and_the_captain` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_captain_keeps_a_mission_whose_mate_cant_start` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_captain_keeps_a_mission_whose_mates_start_panics` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `opening_a_tab_hands_an_older_mission_over_once` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_failed_handover_is_told_once_and_tried_again_after_a_while` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `how_starting_a_mate_went_goes_with_its_mission` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `that_a_missing_mate_was_told_goes_with_its_mission` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_message_a_dry_run_holds_goes_with_its_mission` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_mate_that_comes_too_late_for_its_mission_is_let_go` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `build_notes_go_to_the_missions_mate_and_are_repeated_until_they_got_through` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_minion_runs_the_checks_where_there_is_one_and_the_captain_without_a_mate` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_finished_boards_missions_are_not_polled` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_message_for_a_mate_that_cant_be_told_goes_to_the_captain` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `what_nobody_can_take_now_waits_in_the_outbox` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_board_without_anybody_to_tell_says_so` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_request_for_a_review_is_repeated_while_the_plan_waits_for_one` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_message_that_panics_is_due_again_and_the_next_one_goes_out` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `an_agent_whose_start_panics_is_said_to_have_failed` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `the_user_hears_of_a_question_with_a_way_to_the_mission` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `taking_a_card_from_its_coordinators_takes_back_what_waits_about_it` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `an_agent_that_cant_start_is_reported` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `quitting_leaves_what_nobody_was_told_in_the_outbox` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_dry_run_writes_each_act_down_once_and_changes_nothing` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_finished_missions_mate_goes_after_a_while_once_it_has_its_mail` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `an_open_missions_mate_stays` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_dry_run_lets_a_mate_go_on_paper_once` | later: step 6: `engine`, which sends what a mission asks for |
+| `clawban-engine/src/crew/errands/tests.rs` `planning_starts_the_missions_mate_and_tells_it_and_the_captain` | `missions/rules_tests.blood` "the user starts planning, and the mission gets a mate", `missions/seats_tests.blood` "a new mission's mate is told, and so is the captain" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_captain_keeps_a_mission_whose_mate_cant_start` | `engine/seats_tests.blood` "a start that fails leaves whoever sits there, and the mission hears of it when nobody does" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_captain_keeps_a_mission_whose_mates_start_panics` | not covered: Blood can't catch a trap and go on: the whole engine starts again |
+| `clawban-engine/src/crew/errands/tests.rs` `opening_a_tab_hands_an_older_mission_over_once` | `missions/seats_tests.blood` "a mission that was under way is handed to its mate, and the captain hears so", `engine/seats_tests.blood` "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_failed_handover_is_told_once_and_tried_again_after_a_while` | `engine/seats_tests.blood` "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" |
+| `clawban-engine/src/crew/errands/tests.rs` `how_starting_a_mate_went_goes_with_its_mission` | `engine/seats_tests.blood` "how a start went and what a dry run held back is remembered until the board and its missions go" |
+| `clawban-engine/src/crew/errands/tests.rs` `that_a_missing_mate_was_told_goes_with_its_mission` | `engine/seats_tests.blood` "how a start went and what a dry run held back is remembered until the board and its missions go" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_message_a_dry_run_holds_goes_with_its_mission` | `engine/seats_tests.blood` "how a start went and what a dry run held back is remembered until the board and its missions go" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_mate_that_comes_too_late_for_its_mission_is_let_go` | `engine/starting_tests.blood` "a mission's mate that isn't seated is stopped and loses its token, also when the mission is over by then" |
+| `clawban-engine/src/crew/errands/tests.rs` `build_notes_go_to_the_missions_mate_and_are_repeated_until_they_got_through` | `engine/missions_tests.blood` "what a mission is owed goes once, also over a restart, and counts as told only once it arrived", `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_minion_runs_the_checks_where_there_is_one_and_the_captain_without_a_mate` | `missions/checks_tests.blood` "what a mission has to say goes to its own mate while it has one", `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_finished_boards_missions_are_not_polled` | `monitor/clock_tests.blood` "missions under way are looked at first of all, when their board has news, and every five minutes" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_message_for_a_mate_that_cant_be_told_goes_to_the_captain` | `engine/notes_tests.blood` "a message for a mission's mate who can't be told goes to the captain, and what the mission is owed doesn't" |
+| `clawban-engine/src/crew/errands/tests.rs` `what_nobody_can_take_now_waits_in_the_outbox` | `engine/outbox_tests.blood` "messages for one seat go in their order, and those that wait go together" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_board_without_anybody_to_tell_says_so` | `engine/outbox_tests.blood` "a message goes to whoever has the seat then, and is given up when nobody has it" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_request_for_a_review_is_repeated_while_the_plan_waits_for_one` | `engine/notes_tests.blood` "a review is asked for only while the plan waits for that one" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_message_that_panics_is_due_again_and_the_next_one_goes_out` | not covered: Blood can't catch a trap and go on: the whole engine starts again |
+| `clawban-engine/src/crew/errands/tests.rs` `an_agent_whose_start_panics_is_said_to_have_failed` | not covered: Blood can't catch a trap and go on: the whole engine starts again |
+| `clawban-engine/src/crew/errands/tests.rs` `the_user_hears_of_a_question_with_a_way_to_the_mission` | `missions/page_tests.blood` "the user hears of a question once, with the mission that it opens" |
+| `clawban-engine/src/crew/errands/tests.rs` `taking_a_card_from_its_coordinators_takes_back_what_waits_about_it` | `engine/outbox_tests.blood` "a card that goes hands-off takes back only its own lines, and not what is just being sent" |
+| `clawban-engine/src/crew/errands/tests.rs` `an_agent_that_cant_start_is_reported` | `engine/agents_tests.blood` "an agent that can't start leaves the card as it was, and says so in the inbox" |
+| `clawban-engine/src/crew/errands/tests.rs` `quitting_leaves_what_nobody_was_told_in_the_outbox` | `engine/outbox_tests.blood` "an engine that ends before, during or after a send loses no message and sends none twice" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_dry_run_writes_each_act_down_once_and_changes_nothing` | `engine/notes_tests.blood` "in a dry run what is owed is held back once, until there is something new in it" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_finished_missions_mate_goes_after_a_while_once_it_has_its_mail` | `crew/upkeep_tests.blood` "the mate of a finished mission goes after ten minutes, once it is done, and no other" |
+| `clawban-engine/src/crew/errands/tests.rs` `an_open_missions_mate_stays` | `crew/upkeep_tests.blood` "the mate of a finished mission goes after ten minutes, once it is done, and no other" |
+| `clawban-engine/src/crew/errands/tests.rs` `a_dry_run_lets_a_mate_go_on_paper_once` | `crew/upkeep_tests.blood` "the mate of a finished mission goes after ten minutes, once it is done, and no other" |
 
 ## `clawban-engine/src/crew/upkeep/tests.rs`
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-engine/src/crew/upkeep/tests.rs` `instruction_updates_go_to_the_shown_board_and_others_wait_their_turn` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `old_sessions_restart_once_per_build_before_the_message` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `without_leave_no_session_is_restarted_and_nothing_is_sent` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_lost_connection_is_told_by_the_words_of_the_real_errors` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `other_servers_and_ordinary_talk_are_no_lost_connection` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `only_what_came_after_the_last_restart_counts` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_session_that_lost_its_tools_is_restarted_and_told_with_a_rest_between` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_session_in_the_middle_of_a_turn_isnt_cut_off` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_failure_from_before_the_board_was_shown_is_stale` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_session_that_keeps_losing_its_tools_is_restarted_three_times_a_day` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_file_of_restarts_that_cant_be_read_is_left_alone_and_nothing_restarts` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_file_of_restarts_that_breaks_meanwhile_isnt_replaced` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_dry_run_changes_nobody_and_writes_each_thing_down_once` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `what_was_tried_with_a_coordinator_goes_with_its_board` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `an_old_captain_is_told_what_changed_once` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_captain_that_knows_everything_is_told_nothing` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `the_minion_and_the_captain_are_each_told_what_is_for_them` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `an_update_that_couldnt_be_sent_is_sent_later` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_completed_board_is_told_once_it_is_reopened` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `only_the_mates_of_open_missions_hear_of_new_instructions` | later: step 6: `crew`: what coordinators are told of new instructions |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_captains_thread_gets_its_mark_and_isnt_fought_over` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `a_marked_or_unknown_title_stays_and_so_does_any_without_leave` | later: step 6: `engine`, which keeps coordinators up to date |
-| `clawban-engine/src/crew/upkeep/tests.rs` `coordinators_in_rex_are_left_to_rex` | later: step 6: `engine`, which keeps coordinators up to date |
+| `clawban-engine/src/crew/upkeep/tests.rs` `instruction_updates_go_to_the_shown_board_and_others_wait_their_turn` | `crew/upkeep_tests.blood` "the coordinators of the board that the user opens get a new session once, then hear what changed" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `old_sessions_restart_once_per_build_before_the_message` | `crew/upkeep_tests.blood` "the coordinators of the board that the user opens get a new session once, then hear what changed" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `without_leave_no_session_is_restarted_and_nothing_is_sent` | `crew/upkeep_tests.blood` "a message that may have arrived counts as told, and only a sure failure is tried again" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_lost_connection_is_told_by_the_words_of_the_real_errors` | `crew/restarts_tests.blood` "lost tools are told by the words of the real errors, and not by other servers' or by talk" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `other_servers_and_ordinary_talk_are_no_lost_connection` | `crew/restarts_tests.blood` "lost tools are told by the words of the real errors, and not by other servers' or by talk" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `only_what_came_after_the_last_restart_counts` | `crew/restarts_tests.blood` "only what a tool, a notice or the agent said after the last restart counts" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_session_that_lost_its_tools_is_restarted_and_told_with_a_rest_between` | `crew/upkeep_tests.blood` "a session that lost its tools is started anew and told, but not in the middle of something" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_session_in_the_middle_of_a_turn_isnt_cut_off` | `crew/upkeep_tests.blood` "a session that lost its tools is started anew and told, but not in the middle of something" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_failure_from_before_the_board_was_shown_is_stale` | `crew/restarts_tests.blood` "only what a tool, a notice or the agent said after the last restart counts" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_session_that_keeps_losing_its_tools_is_restarted_three_times_a_day` | `crew/upkeep_tests.blood` "a session that lost its tools is started anew and told, but not in the middle of something" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_file_of_restarts_that_cant_be_read_is_left_alone_and_nothing_restarts` | `crew/upkeep_tests.blood` "a session that lost its tools is started anew and told, but not in the middle of something" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_file_of_restarts_that_breaks_meanwhile_isnt_replaced` | `engine/main/restarts_tests.blood` "from a file that can't be read nothing is known, and it stays as it is until somebody mends it" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_dry_run_changes_nobody_and_writes_each_thing_down_once` | `crew/upkeep_tests.blood` "a message that may have arrived counts as told, and only a sure failure is tried again", `crew/upkeep_tests.blood` "the mate of a finished mission goes after ten minutes, once it is done, and no other" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `what_was_tried_with_a_coordinator_goes_with_its_board` | `crew/upkeep_tests.blood` "a message that may have arrived counts as told, and only a sure failure is tried again" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `an_old_captain_is_told_what_changed_once` | `crew/upkeep_tests.blood` "the coordinators of the board that the user opens get a new session once, then hear what changed" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_captain_that_knows_everything_is_told_nothing` | `crew/upkeep_tests.blood` "one version below, a coordinator hears all of its instructions, and at the version or above nothing" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `the_minion_and_the_captain_are_each_told_what_is_for_them` | `crew/upkeep_tests.blood` "the coordinators of the board that the user opens get a new session once, then hear what changed" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `an_update_that_couldnt_be_sent_is_sent_later` | `crew/upkeep_tests.blood` "a message that may have arrived counts as told, and only a sure failure is tried again" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_completed_board_is_told_once_it_is_reopened` | `crew/upkeep_tests.blood` "a message that may have arrived counts as told, and only a sure failure is tried again" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `only_the_mates_of_open_missions_hear_of_new_instructions` | `crew/upkeep_tests.blood` "a mission's own mate hears of new instructions, and coordinators in Rex are only looked at and measured" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_captains_thread_gets_its_mark_and_isnt_fought_over` | `crew/upkeep_tests.blood` "a captain's thread gets its mark and keeps its name, and nobody fights over it" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `a_marked_or_unknown_title_stays_and_so_does_any_without_leave` | `crew/upkeep_tests.blood` "a captain's thread gets its mark and keeps its name, and nobody fights over it" |
+| `clawban-engine/src/crew/upkeep/tests.rs` `coordinators_in_rex_are_left_to_rex` | `crew/upkeep_tests.blood` "a mission's own mate hears of new instructions, and coordinators in Rex are only looked at and measured" |

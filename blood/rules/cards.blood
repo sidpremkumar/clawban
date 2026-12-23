@@ -87,9 +87,9 @@ priv fn card_command(mut boards: data.Workspace, command: data.CardCommand, by: 
                 boards.cards[i].value.agent = .Some(agent)
             }
         }
-        .LinkIssue { card, issue, take_title, board } => link_issue(mut boards, card, asked_issue(now, issue)?, board, take_title, now.seen)?
+        .LinkIssue { card, issue, take_title, board } => link_issue(mut boards, card, issue, board, take_title, now)?
         .ImportIssue { board, issue, column } => {
-            return data.Outcome { answer: import_issue(mut boards, board, asked_issue(now, issue)?, column, now)?, next: [] }
+            return data.Outcome { answer: import_issue(mut boards, board, issue, column, now)?, next: [] }
         }
         .Together(all) => { return together(mut boards, all, by, now)? }
         .MoveIssue { .. } => fail no("Only Clawban itself moves an issue after its card.")
@@ -181,7 +181,7 @@ priv fn delete_card(mut boards: data.Workspace, id: base.Id<base.of.Card>) fails
     let i: u64 = card_at(boards, id)?
     let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
     // What the user takes off a Due Today board stays off it.
-    if issue_of(boards.cards[i].value) is .Some(link) {
+    if data.issue_of(boards.cards[i].value) is .Some(link) {
         if boards.boards[b].value.due_today.clone() is .Some(day) {
             if !day.value.dismissed_issues.contains(link.value.issue_id) { day.value.dismissed_issues.push(link.value.issue_id.clone()) }
             boards.boards[b].value.due_today = .Some(day)
@@ -221,29 +221,13 @@ priv fn set_parent(mut boards: data.Workspace, id: base.Id<base.of.Card>, parent
     boards.cards[i].value = new
 }
 
-/// The card on the board that `card` is a part of: the one it names by id, else the one with the issue it names.
-priv fn parent_of(boards: data.Workspace, card: data.Card) -> Option<u64> {
-    if card.parent_card_id.is_none() && card.parent_identifier.is_none() { return .None }
-    let named: Option<u64> = .None
-    for i in 0..boards.cards.len() {
-        let other: view data.Card = boards.cards[i].value
-        if other.board_id != card.board_id || other.pending_archive { continue }
-        if card.parent_card_id == .Some(other.id) { return if other.id == card.id { .None } else { .Some(i) } }
-        if named.is_none() && card.parent_identifier is .Some(name) {
-            if issue_of(other) is .Some(link) { if std.text.upper(link.value.identifier) == std.text.upper(name) { named = .Some(i) } }
-        }
-    }
-    if named is .Some(i) { if boards.cards[i].value.id == card.id { return .None } }
-    named
-}
-
 /// Whether going up from `card` comes to `id`. A ring that is in the file already doesn't hold it up.
 priv fn is_under(boards: data.Workspace, card: data.Card, id: base.Id<base.of.Card>) -> bool {
-    let next: Option<u64> = parent_of(boards, card)
+    let next: Option<u64> = data.parent_of(boards, card)
     for _ in 0..boards.cards.len() {
         let .Some(i) = next else { return false }
         if boards.cards[i].value.id == id { return true }
-        next = parent_of(boards, boards.cards[i].value)
+        next = data.parent_of(boards, boards.cards[i].value)
     }
     false
 }

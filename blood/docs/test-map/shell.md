@@ -7,11 +7,11 @@
 | `mac/src/shell/tests.rs` `a_theme_from_the_menu_colours_the_window` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; the colour on screen in `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`. Themes other than Classic are step 8's |
 | `mac/src/shell/tests.rs` `menu_items_open_their_screens` | later: step 8: the menus send their commands, but there are no screens yet to open |
 | `mac/src/shell/tests.rs` `what_no_screen_answers_yet_says_so` | not covered: only the unfinished Rust app needed it; the placeholder window shows the command instead |
-| `mac/src/shell/tests.rs` `each_form_of_link_opens_its_place` | later: step 8: links, history and what they open come with the screens |
-| `mac/src/shell/tests.rs` `a_link_to_what_is_gone_says_so_and_stays` | later: step 8: links, history and what they open come with the screens |
-| `mac/src/shell/tests.rs` `a_link_before_there_are_boards_waits_for_them` | later: step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `each_form_of_link_opens_its_place` | later: step 8: the board opens and is tested in `mac/places_tests.blood` ; its captain, inbox, card and mission open there with their screens |
+| `mac/src/shell/tests.rs` `a_link_to_what_is_gone_says_so_and_stays` | `mac/places_tests.blood` "a link goes to its board, brings the window back, and waits for the first page" |
+| `mac/src/shell/tests.rs` `a_link_before_there_are_boards_waits_for_them` | `mac/places_tests.blood` "a link goes to its board, brings the window back, and waits for the first page" |
 | `mac/src/shell/tests.rs` `a_clicked_notification_lands_with_a_bar_that_says_why` | later: step 8: links, history and what they open come with the screens |
-| `mac/src/shell/tests.rs` `back_and_forward_go_through_where_the_user_was` | later: step 8: links, history and what they open come with the screens |
+| `mac/src/shell/tests.rs` `back_and_forward_go_through_where_the_user_was` | `mac/places_tests.blood` "Back and Forward go through where the user was, by a link too, and past a board that is gone" |
 | `mac/src/shell/tests.rs` `going_back_to_a_chat_opens_it_and_leaves_an_open_one_as_it_is` | later: step 8: links, history and what they open come with the screens |
 | `mac/src/shell/tests.rs` `a_mission_that_is_gone_comes_to_the_boards_own_chat` | later: step 8: links, history and what they open come with the screens |
 | `mac/src/shell/tests.rs` `back_from_a_shipping_yard_closes_it_and_forward_opens_it_again` | later: step 8: links, history and what they open come with the screens |
@@ -25,15 +25,16 @@
 | `mac/src/shell/tests.rs` `a_section_is_named_in_a_dialog_and_a_board_deleted_after_one` | `sidebar/sidebar_tests.blood` "a section is named in a dialog", `sidebar/sidebar_tests.blood` "a board is deleted, completed and reopened after a question" |
 | `mac/src/shell/tests.rs` `everything_in_the_sidebar_and_toolbar_is_reached_with_tab` | `sidebar/sidebar_tests.blood` "everything in the sidebar is reached with Tab, and has a name". The toolbar comes with step 8 |
 | `mac/src/shell/tests.rs` `an_agent_to_review_opens_its_pull_request` | later: step 8: PR review is a screen of that step |
-| `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | later: step 8: it is quick add from the menu bar's popover, not one of these menus |
+| `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | later: step 8: it is quick add, for which the menu of the menu bar's item has no place. "New Card…" there opens the window |
+| `mac/src/platform/tray.rs` `voiceover_says_how_many_cards_wait` | `mac/tray_tests.blood` "the menu bar's item lists the agents, the most urgent first, and counts the cards that wait" |
 | `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `an_import_that_fails_leaves_the_first_launch_with_the_reason` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `new_board_goes_on_without_an_import` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `a_whole_run_writes_nothing_in_the_shipped_apps_folder` | later: step 6: who owns the boards folder is the engine's |
 | `mac/src/shell/tests.rs` `a_second_copy_finds_the_first_one` | later: step 6: who owns the boards folder is the engine's |
 | `mac/src/shell/tests.rs` `boards_from_a_newer_clawban_are_left_alone_until_they_can_be_read` | later: step 6: who owns the boards folder is the engine's |
-| `mac/src/shell/tests.rs` `imported_boards_are_never_live_beside_the_installed_app` | later: step 6: who owns the boards folder is the engine's |
-| `mac/src/shell/tests.rs` `a_live_copy_stops_acting_once_the_installed_app_opens` | later: step 6: who owns the boards folder is the engine's |
+| `mac/src/shell/tests.rs` `imported_boards_are_never_live_beside_the_installed_app` | `engine/main/main_tests.blood` "only a program of the installed app acts for real, and one that can't tell doesn't begin", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
+| `mac/src/shell/tests.rs` `a_live_copy_stops_acting_once_the_installed_app_opens` | `engine/main/main_tests.blood` "only a program of the installed app acts for real, and one that can't tell doesn't begin", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
 | `mac/src/shell/tests.rs` `a_broken_secrets_file_is_said_and_left_as_it_is` | later: step 5: secrets are one of its shared layers |
 | `mac/src/shell/visible_tests.rs` `a_covered_window_is_hidden_until_it_shows_or_is_in_front` | `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`: `cover on` and `cover off`. The rule for the window in front is AppKit's, read in `shell/native/app.m`, and not played |
 | `mac/src/shell/visible_tests.rs` `an_hour_hidden_asks_no_service_and_showing_asks_them_once` | later: step 6: the loop says `Event.Seen`; what asks the services is the engine |
@@ -59,5 +60,5 @@ New here, without a Rust test because Rune does it:
   the screen; the loop's own call is only looked for in its source.
 - `scripts/frame_test.sh`: a frame shown at once with the native views isn't covered by the one right before it, also when the GPU
   takes too long. Core Animation draws into a picture, without a window; the loop's own call is only looked for in its source.
-- `scripts/drive/cases/mac/scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.
+- `scripts/drive/cases/windows/canvas-scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.
 - `shell/slots_tests.blood`: a view gets into its slot before the slot was ever drawn, and stays there.
