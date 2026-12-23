@@ -23,6 +23,12 @@ fn fetches(what: data.BoardCommand, web: Vec<outside.Response>, move known: outs
     }
 }
 
+fn with_no_web(edits: Vec<data.BoardEdit>) -> (Vec<data.BoardEdit>, Option<str>) needs { Pocket } fails { outside.Failed } {
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { outside.FakeSystem(system) } { with_picture(edits)? }
+}
+
 fn picture(status: u32, body: Vec<u8>) -> outside.Response { outside.Response { status, headers: Map.new(), body: body.clone() } }
 
 fn team(project: Option<str> = .None) -> data.BoardEdit {
@@ -62,6 +68,17 @@ test "an icon from the web is fetched once, guarded, and goes into the same chan
     assert got.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: "download 1" }] }) }]
 }
 
+test "of several icons only the last counts, also when that is a file and another is from the web" {
+    let (web, file): (data.BoardEdit, data.BoardEdit) = (.IconFrom { path: SITE }, .IconFrom { path: "/pictures/a.png" })
+    // The engine reads the file itself.
+    let edited: Fetched = fetches(.Edit { board: HOME, edits: [web.clone(), .Name("Meadow"), file.clone()] }, [], outside.Known {}, data.Pretend {})?
+    assert edited.came.is_ok() && edited.web.is_empty()
+    assert edited.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), file.clone()] }) }]
+    let made: Fetched = fetches(for_project([web, team(), file.clone()]), [], outside.Known {}, data.Pretend {})?
+    assert made.came.is_ok() && made.web.is_empty() && made.linear.len() == 1
+    assert made.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Create { name: "Garden", columns: [], edits: [team(.Some("p-new")), file] }) }]
+}
+
 test "what is no picture at that address changes nothing, neither here nor in Linear" {
     let page: Vec<u8> = std.bytes.of_str("<html>")
     let cases: Vec<(Vec<outside.Response>, str)> = [
@@ -90,6 +107,16 @@ test "the engine leaves the boards alone until all is there, and then saves boar
         let name: str = Pocket.put(PNG[..].to_vec())
         let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: name.clone() }] }) }, AT)?
         assert o.boards.value.boards[0].value.name == "Meadow" && icons(home) == [icon(o)] && std.sys.Fs.read("$home/icons/${icon(o)}")? == PNG[..].to_vec()
+        // With a file as the last one nothing is needed from the web, and the engine takes what is left for a new project's board.
+        let file: str = dir.join("a.png")?
+        std.sys.Fs.write(file, PNG[..].to_vec())?
+        let both: data.BoardCommand = .Edit { board: HOME, edits: [.IconFrom { path: SITE }, .Symbol("leaf"), .IconFrom { path: file.clone() }] }
+        assert !both.asks_first()
+        let _ = o.act(data.Ask { change: "b", by: .User, command: .Board(both) }, AT)?
+        assert o.boards.value.boards[0].value.symbol == "leaf" && std.sys.Fs.read("$home/icons/${icon(o)}")? == PNG[..].to_vec()
+        let (left, _) = with_no_web([.IconFrom { path: SITE }, team(.Some("p-new")), .IconFrom { path: file }])?
+        let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Create { name: "Beds", columns: [], edits: left }) }, AT)?
+        assert o.boards.value.boards.any({ kept => kept.value.name == "Beds" && kept.value.icon.is_some() }) && icons(home).len() == 2
         // Once it was taken it is no name of anything.
         Pocket.empty(name)
         assert (try o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.IconFrom { path: name }] }) }, AT)).is_err()
