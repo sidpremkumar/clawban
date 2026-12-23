@@ -12,17 +12,12 @@ test "the installed app's folder is refused however it is written" {
         let installed = dir.join("Library/Application Support/Clawban")?
         std.sys.Fs.make_dir_all(installed)?
         let link = dir.join("elsewhere")?
-        std.sys.Fs.symlink(installed, link)?
-        let dangling = dir.join("dangling")?
-        std.sys.Fs.symlink("$installed/later", dangling)?
+        for (to, name) in [(installed.clone(), "elsewhere"), ("$installed/later", "dangling"), (dir.join("dangling")?, "chain"), (dir.join("not yet")?, "free"), (dir.join("loop")?, "loop")] { std.sys.Fs.symlink(to, dir.join(name)?)? }
         let other_case = dir.join("Library/application support/CLAWBAN/new")?
         for path in [installed.clone(), "$installed/", "$installed/canvases", other_case, link.clone(), "$link/deeper/still"] {
             assert refused(path) == "installed"
         }
         // Where a link leads counts, also when nothing is there yet.
-        std.sys.Fs.symlink(dangling, dir.join("chain")?)?
-        std.sys.Fs.symlink(dir.join("not yet")?, dir.join("free")?)?
-        std.sys.Fs.symlink(dir.join("loop")?, dir.join("loop")?)?
         for (name, want) in [("dangling", "installed"), ("dangling/more", "installed"), ("chain", "installed"), ("free", "taken"), ("loop", "disk"), ("loop/more", "disk")] { std.test.assert_eq(name, refused(dir.join(name)?), want) }
         for path in ["$installed/../Clawban", "data", "", "/", "/a\0b"] { assert refused(path) == "not absolute" }
         assert refused("$installed-Dev") == "taken"
