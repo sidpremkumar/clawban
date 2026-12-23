@@ -56,6 +56,9 @@ test "the third fault within a minute asks, and the board opens however late the
             answers.push(k.stopped(TRAP, later(s + 1)))
         }
         assert answers == [.Reopen, .Reopen, .Ask]
+        // Opened and quit in between: there is nothing to say.
+        k.end()
+        assert k.begin(ms(later(15)), false) == Start { work: Work { screen: "text", draft: "words" } }
         for (s, board) in [(20i64, false), (900, true)] {
             let back = k.begin(ms(later(s)), board)
             assert back.work == Work { draft: "words" } && back.notice.contains("3 times")

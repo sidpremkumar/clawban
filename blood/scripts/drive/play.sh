@@ -58,7 +58,8 @@ kind_of() { [ ! -f "$out/launch-$1.txt" ] || { read -r kind _ < "$out/launch-$1.
 reopen=off
 if grep -qE '^(again|updated|installed)' "$script"; then
     export DRIVE_AWAY=1 reopen="$out/open"
-    # In place of macOS's `open`: gives the copy the harness and the next part of the case, if that is for it.
+    # In place of macOS's `open`, which would make the copy answer for itself, without this terminal's right to take pictures.
+    # Gives it the harness and the next part of the case, if that is for it.
     cat > "$reopen" <<END
 #!/bin/bash
 cd "$out" && [ ! -e failed ] || exit 1
@@ -66,8 +67,11 @@ n=\$((\$(cat at) + 1)) part="$out/launch-\$n"
 echo \$n > at
 case "\$(head -1 "\$part.txt" 2>/dev/null)" in again*|updated*) ;; *) echo "play: a copy opened that the case doesn't expect" | tee failed; exit 1 ;; esac
 rm -f done; echo "play: part \$n: open \${*##*/}" > "\$part.log"
-exec /usr/bin/open --stdout "\$part.log" --stderr "\$part.log" --env DYLD_INSERT_LIBRARIES="$tools/drive.dylib" --env DRIVE_SCRIPT="\$part.txt" \\
-    --env DRIVE_OUT="$out" --env DRIVE_AWAY=1 --env DRIVE_EYES="$tools/eyes" --env CLAWBAN_REOPEN="$reopen" "\$@"
+while [ \$# -gt 0 ]; do case "\$1" in --env) export "\$2"; shift ;; --args) shift; break ;; -*) ;; *) bundle="\$1" ;; esac; shift; done
+export DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" CLAWBAN_REOPEN="$reopen" DRIVE_SCRIPT="\$part.txt"
+DYLD_INSERT_LIBRARIES="$tools/drive.dylib" "\$bundle/Contents/MacOS/app" "\$@" >> "\$part.log" 2>&1 < /dev/null &
+# The guard waits for this, so that there is a process of the app at every moment.
+while kill -0 \$! 2>/dev/null && [ "\$(ps -o comm= -p \$!)" != "\$bundle/Contents/MacOS/app" ]; do sleep 0.02; done
 END
     chmod +x "$reopen"
 fi

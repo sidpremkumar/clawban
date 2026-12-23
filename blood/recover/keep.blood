@@ -83,7 +83,7 @@ pub fn Keep.begin(mut k: Keep, now_ms: u64, board: bool) -> Start needs { std.sy
     let before = k.get("running")
     let _ = k.put("running", "$now_ms")
     let faults = k.faults()
-    let many = quick(faults, now_ms) >= TOO_MANY
+    let many = !before.is_empty() && quick(faults, now_ms) >= TOO_MANY
     if board || many {
         // The screen itself may be what stops it.
         work.screen = ""
