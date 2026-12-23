@@ -20,12 +20,7 @@ priv fn new_card(edit: CardEdit) -> Command {
 priv fn card_edit(edit: CardEdit) -> Command { .Card(.Edit { card: card(), edits: [.Title("Water"), edit.clone()] }) }
 priv fn due_today(edit: BoardEdit) -> Command { .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [edit.clone()] }) }
 priv fn act(what: PullAct) -> Command { .Pull(.Act { pull: "p", act: what.clone() }) }
-priv fn note(spoke: Option<base.Moment>, resolution: Option<str>, by: Option<InboxVoice>, own: Option<bool>) -> Command {
-    let made: InboxItem = InboxItem {
-        created_at: base.Moment { ms: 0 }, detail: "", id: item(), kind: .Decision, summary: "Ship?", user_spoke_at: spoke, resolution: resolution.clone(), resolved_by: by, resolved_on_own: own
-    }
-    .Inbox(.Add { board: board(), item: made })
-}
+priv fn note() -> Command { .Inbox(.Add { board: board(), item: InboxDraft { detail: "", id: item(), kind: .Decision, summary: "Ship?" } }) }
 priv fn amend() -> Command {
     .Mission(.Amend { mission: mission(), amendment: AmendmentDraft { reason: "r", summary: "s" } })
 }
@@ -72,7 +67,7 @@ test "an agent gets only what a tool does" {
         .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
         .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Continue { mission: mission(), stage: .None }])),
-        submit(), amend(), note(.None, .None, .None, .None), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        submit(), amend(), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
         .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
         .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
     ]
@@ -141,10 +136,6 @@ test "an agent gets only what a tool does" {
         .Mission(.SyncToLinear { mission: mission(), on: true }),
         .Mission(.RequestReview { mission: mission() }),
         .Mission(.RequestChecks { mission: mission(), by: .Mate }),
-        note(now, .None, .None, .None),
-        note(.None, .Some("Yes"), .None, .None),
-        note(.None, .None, .Some(.User), .None),
-        note(.None, .None, .None, .Some(true)),
         .Inbox(.Discuss { board: board(), item: item(), on: false }),
         .Canvas(.Favorite { board: board(), canvas: canvas(), on: true }),
         act(.Comment { text: "t" }),
@@ -182,5 +173,13 @@ test "a draft has no room for the user's word, or for what only the rules know" 
         assert text != plain && std.json.decode<Command>(plain)? == command
         // The words are lost on the way in: what the rules get is the plain draft.
         assert std.json.decode<Command>(text)? == command
+    }
+}
+
+test "whoever adds an inbox item can't say what became of it" {
+    let sent: str = std.json.encode<Command>(note())
+    for key in ["resolved_at", "reviewed_at", "notified_at", "discussed_at", "user_spoke_at", "resolution", "resolved_by", "resolved_on_own", "resolvedAt"] {
+        let forged: str = sent.replace("\"summary\":", "\"$key\":\"2026-03-14T12:00:00Z\",\"summary\":")
+        assert forged != sent && std.json.decode<Command>(forged)? == note()
     }
 }
