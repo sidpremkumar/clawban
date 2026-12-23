@@ -52,8 +52,8 @@ fn Watcher.label(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Op
             if is_early { left.push(job.clone()) }
             continue
         }
-        let names: Vec<str> = labels_for(card, board)
-        if names.is_empty() || card.labelled_prs.contains(job.url) { continue }
+        let names: Vec<str> = labels_for(boards.cards[card].value, boards.boards[board].value)
+        if names.is_empty() || boards.cards[card].value.labelled_prs.contains(job.url) { continue }
         let known: Option<data.Pull> = if w.reads.get_view(job.url) is .Some(read) { read.pull.clone() } else { .None }
         if known.is_none() || is_early {
             next = sooner(next, job.again)

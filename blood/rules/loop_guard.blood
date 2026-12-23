@@ -38,7 +38,7 @@ priv fn count_run(mut agent: data.Agent, card: data.Card, mut board: data.Board,
     if agent.status != .Failed || (agent.settled ?? false) { return }
     let when: Option<base.Moment> = if agent.failed_at.is_some() { agent.failed_at } else { agent.updated_at }
     let run: str = if when is .Some(moment) { "${moment.ms / 1000}" } else { "unknown" }
-    let text: str = if agent.failure is .Some(why) { why.clone() } else { NO_REASON.clone() }
+    let text: str = if agent.failure is .Some(why) { why.clone() } else { data.NO_DETAILS.clone() }
     let summary: str = failure_words(agent.failure) ?? text.clone()
     count(mut agent, card, mut board, Failure { attempt: "agent:${agent.thread_id.text}|$run", text, usual: .SteerLoop, summary }, at)
 }

@@ -43,7 +43,7 @@ fn connect_by(due: Due) needs { outside.Programs, outside.Secrets, std.sys.Clock
     let asks = "auth session issue --scope orchestration:read --scope orchestration:operate --label Clawban --subject clawban --ttl 365d --token-only"
     let token = t3([word.clone() for word in asks.split(" ")], "", due, .Secret)?.trim().clone()
     for odd in [" ", "\n", "\t"] { if token == "" || token.contains(odd) { fail failed(.Unreadable, "T3 didn't return a token.") } }
-    outside.Secrets.set(TOKEN, .Some(outside.Secret.new(token)))?
+    outside.Secrets.set(outside.T3_TOKEN, .Some(outside.Secret.new(token)))?
 }
 
 priv fn has(text: str, words: [str]) -> bool {
