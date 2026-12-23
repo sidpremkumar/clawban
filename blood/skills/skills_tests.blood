@@ -91,7 +91,7 @@ test "Claude's folder is the one set in T3, then the environment's, then the usu
 test "a linked skill is found where the link leads, and no second link is followed" {
     let system = folder_of([
         ("/dots/tidy/SKILL.md", skill("", "Tidy up")), ("/dots/twice/SKILL.md", skill("twice", "Not read")), ("/dots/ship.md", "Ship it"), ("/dots/key.pem", "Not a command"), ("/dots/all/one/SKILL.md", skill("one", "In a linked folder")),
-        ("/h/.claude/skills/own/SKILL.md", skill("own", "A plain one")), ("/h/.claude/commands/own.md", "Own"), ("/h/.agents/x", ""),
+        ("/h/.claude/skills/own/SKILL.md", skill("own", "A plain one")), ("/h/.claude/commands/mine.md", "Own"), ("/h/.agents/x", ""),
     ])
     for (folder, name, to) in [("/h/.claude/skills", "linked", "/dots/tidy"), ("/h/.claude/skills", "nowhere", ""), ("/h/.claude/skills", "twice", "/dots/twice"), ("/h/.claude/commands", "go.md", "/dots/ship.md"), ("/h/.claude/commands", "key.md", "/dots/key.pem"), ("/h/.codex/skills", "one", "/dots/all/one")] {
         system.links.push("$folder/$name")
@@ -100,7 +100,7 @@ test "a linked skill is found where the link leads, and no second link is follow
         system.folders.insert(folder.clone(), all)
     }
     for link in ["/dots/twice/SKILL.md", "/h/.codex/skills"] { system.links.push(link.clone()) }
-    assert offered_in(move system, .None, .Rex, "/h/.claude") == ["own: A plain one", "linked: Tidy up", "one: In a linked folder", "/own: Own", "/go: Ship it"]
+    assert offered_in(move system, .None, .Rex, "/h/.claude") == ["own: A plain one", "linked: Tidy up", "one: In a linked folder", "/mine: Own", "/go: Ship it"]
 }
 
 test "a skill's text gives its fields and its first words" {
