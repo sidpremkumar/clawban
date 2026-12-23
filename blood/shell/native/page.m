@@ -6,7 +6,7 @@
 #import <WebKit/WebKit.h>
 
 // As in page.blood.
-enum { LOADED = 1, FAILED, SAID, LINK, REFUSED };
+enum { LOADED = 1, FAILED, SAID, LINK, REFUSED, PICKED };
 // A page may post as much as it likes, but only this much is kept until the app looks.
 enum { MOST_EVENTS = 1000, MOST_BYTES = 4 << 20 };
 static NSString *const BLANK = @"about:blank";
@@ -164,7 +164,8 @@ uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
     (void)c;
     if ([m.name isEqual:@"ours"]) {
-        if (m.body[@"press"]) self.pressed = NSProcessInfo.processInfo.systemUptime;
+        if (m.body[@"picked"]) [self add:PICKED text:m.body[@"picked"]];
+        else if (m.body[@"press"]) self.pressed = NSProcessInfo.processInfo.systemUptime;
         else self.up = [m.body[@"up"] boolValue], self.down = [m.body[@"down"] boolValue];
         return;
     }
@@ -224,10 +225,23 @@ uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
 
 static NSString *key(uint64_t host, uint32_t slot) { return [NSString stringWithFormat:@"%llu/%u", host, slot]; }
 
+// ⌘ went down or up.
+void shell_pages_command(uint64_t down) {
+    NSString *js = down ? @"command(true)" : @"command(false)";
+    for (ShellPage *page in g_pages.allValues) [page evaluateJavaScript:js inFrame:nil inContentWorld:ours() completionHandler:nil];
+}
+
 // Shows `html` in a slot, in the page that is there or a new one. `clear` lets the window show where the page paints nothing.
 // Gives back the page's address, which only a test looks at.
 uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size_t len, uint64_t clear) {
-    if (!g_pages) g_pages = [NSMutableDictionary new], g_events = [NSMutableArray new];
+    if (!g_pages) {
+        g_pages = [NSMutableDictionary new], g_events = [NSMutableArray new];
+        // A page hears of keys only while it has the keyboard.
+        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^(NSEvent *e) {
+            shell_pages_command((e.modifierFlags & NSEventModifierFlagCommand) != 0);
+            return e;
+        }];
+    }
     ShellPage *page = g_pages[key(host, slot)];
     if (!page) {
         WKWebViewConfiguration *config = locked_down();
@@ -238,6 +252,8 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
         [config.userContentController addScriptMessageHandler:page name:@"clawban"];
         [config.userContentController addScriptMessageHandler:page contentWorld:ours() name:@"ours"];
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:PRESS
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:ours()]];
+        [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:SHELL_PICK
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:ours()]];
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:ROOM
             injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES inContentWorld:ours()]];
