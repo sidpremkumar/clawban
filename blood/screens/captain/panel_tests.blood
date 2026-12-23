@@ -224,7 +224,7 @@ test "the bar has the captain's state, the tabs with what waits, and Close, and 
 
 test "how somebody is, in a word" {
     for (status, needs, starting, word) in [
-        (Option.Some(data.AgentStatus.Completed), false, false, "ready"), (.Some(.Queued), false, false, "working"), (.Some(.Running), true, false, "needs you"), (.Some(.Waiting), false, false, "needs you")
+        (Option.Some(data.AgentStatus.Completed), false, false, "ready"), (.Some(.Queued), false, false, "working"), (.Some(.Running), true, false, "needs you"), (.Some(.Waiting), true, false, "needs you"), (.Some(.Waiting), false, false, "working")
         (.Some(.Failed), true, false, "failed"), (.Some(.Cancelled), false, false, "interrupted"), (.Some(.Missing), false, false, "its thread is gone"), (.None, true, false, "not seen yet"), (.Some(.Missing), false, true, "starting")
     ] { assert standing(status, needs, starting).words() == word }
 }
@@ -238,7 +238,10 @@ test "a card's agent takes the captain's place until the user goes back or it is
     r.click(r.own(["bar", "back", "press"]))
     assert r.outs() == "keep; card; keep" && r.a.s.talk() == .Some(thread("captain"))
     r.a.s.open_agent(id(9))
-    r.settle()
+    // Its agent is being started again.
+    r.p.starting = [id(9)]
+    r.news()
+    assert r.says().contains("Rotate the lamps: starting")
     r.p.cards = []
     r.news()
     assert r.a.s.talk() == .Some(thread("captain"))

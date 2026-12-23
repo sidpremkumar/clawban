@@ -114,10 +114,10 @@ pub struct Panel {
 pub fn Panel.new(at: ui.Id) -> Panel { Panel { at } }
 
 /// How wide it is now: as the user wants it, as far as there is room.
-pub fn Panel.wide(s: Panel) -> f32 { if s.left.open && s.known.is_some() { s.within(s.width) } else { 0.0 } }
+pub fn Panel.wide(s: Panel) -> f32 { if s.left.open && s.known.is_some() { within(s.width, s.room) } else { 0.0 } }
 
-fn Panel.within(s: Panel, width: f32) -> f32 {
-    let most = if s.room > 0.0 { std.num.max(std.f32.floor(s.room * MOST), LEAST) } else { std.f32.MAX }
+fn within(width: f32, room: f32) -> f32 {
+    let most = if room > 0.0 { std.num.max(std.f32.floor(room * MOST), LEAST) } else { std.f32.MAX }
     std.num.clamp(if width.is_finite() { width } else { WIDTH }, LEAST, most)
 }
 
@@ -139,7 +139,7 @@ pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
     for c in page.cards {
         // Also one that a coordinator has: the tab leads to all that wait.
         if c.needs is .Some(.Answer) { k.waiting += 1 }
-        if s.left.agent_card == .Some(c.id) && c.thread is .Some(thread) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), false) })) }
+        if s.left.agent_card == .Some(c.id) && c.thread is .Some(thread) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), page.starting.contains(c.id)) })) }
     }
     if k.captain.is_some() && s.trouble is .Some(t) && t.board == k.id { s.trouble = .None }
     // Whoever comes back to a board sees it as it is by then.
@@ -157,14 +157,14 @@ priv fn sitter(page: data.BoardPage, who: Option<json.Kept<data.Coordinator>>, s
     .Some(Sitter { thread: them.value.thread_id.clone(), is })
 }
 
-/// `needs_user` says nothing without a status.
+/// `needs_user` says nothing without a status. Who waits and doesn't need the user watches something, such as its checks.
 fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
     if starting { return .Starting }
     let .Some(is) = status else { return .Unseen }
     match is {
         .Missing => .Gone
         .Failed => .Failed
-        _ => if needs_user || is is .Waiting { .NeedsUser } else {
+        _ => if needs_user { .NeedsUser } else {
             match is { .Interrupted | .Cancelled | .RolledBack => .Interrupted, .Idle | .Completed => .Ready, .Unknown => .Unseen, _ => .Working }
         }
     }
@@ -238,8 +238,6 @@ priv fn Panel.close(mut s: Panel) {
 /// Whether a captain is on the way, asked for here or by somebody else.
 fn Panel.is_starting(s: Panel, k: Known) -> bool { k.starting || s.asked.view_of().any({ one => one.board == k.id }) }
 
-const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
-
 /// A captain, and its minion unless there is one.
 priv fn Panel.start(mut s: Panel, board: base.Id<base.of.Board>, has_minion: bool) {
     s.trouble = .None
@@ -250,7 +248,7 @@ priv fn Panel.start(mut s: Panel, board: base.Id<base.of.Board>, has_minion: boo
 
 priv fn Panel.asks(mut s: Panel, board: base.Id<base.of.Board>, seat: data.Seat) {
     s.count += 1
-    s.outs.push(.Do { n: s.count, command: .Crew(.Start { board, seat, how: FREELY }) })
+    s.outs.push(.Do { n: s.count, command: .Crew(.Start { board, seat, how: data.Start {} }) })
 }
 
 /// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
@@ -289,9 +287,9 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
         }
         .Edge { what } => {
             // It starts from what shows, which may be less than the user once wanted.
-            let now = s.within(s.width)
-            let (to, bounds) = (now, Panel { room: s.room, ..Panel.new(s.at) })
-            if s.edge.on(what, mut to, { w => bounds.within(w) }) { s.outs.push(.Keep) }
+            let (now, room) = (within(s.width, s.room), s.room)
+            let to = now
+            if s.edge.on(what, mut to, { w => within(w, room) }) { s.outs.push(.Keep) }
             if to != now { s.width = to }
         }
         .Close => s.close()

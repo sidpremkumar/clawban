@@ -20,8 +20,8 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             if seat is .MissionMate(_) { fail no("A mission's own mate starts with its mission.") }
             if there.t3.is_none() && there.rex.is_none() { fail no("Link the board to a project or repo in Board Settings first.") }
-            // The user may want a fresh one, and an agent of theirs may start a new captain. Else it would throw out whoever works there.
-            let may_replace: bool = by == .User || (by == .Agent && seat == .Captain)
+            // The user may want a fresh one, and an agent of theirs a new captain. They say so, as somebody may have come since they looked.
+            let may_replace: bool = how.replace && (by == .User || (by == .Agent && seat == .Captain))
             if !may_replace && sits(boards, board, seat).is_some() { fail no_for("That board has a ${seat_name(seat)} already.", there.name) }
             // What it is told is `BoardRules.prompt`, asked for when it starts, and nobody else's words.
             let own: data.Start = how.clone()
