@@ -6,6 +6,9 @@ namespace engine
 const MOST_HELD: base.Span = base.Span.minutes(3)
 /// How long nothing goes to a thread that was let go of, until `crew` has told so.
 const LEAVING: base.Span = base.Span.minutes(1)
+/// How long the user is told what couldn't be done outside, and how much of it.
+const SAID_FOR: base.Span = base.Span.hours(1)
+const MOST_SAID: u64 = 20
 
 /// A thread that somebody does something with.
 struct Hold { thread: base.TextId<base.of.Thread>, until: base.Moment }
@@ -24,6 +27,8 @@ pub enum Wish {
     CardEnded(base.Id<base.of.Card>)
     Acted(data.Topic)
     SendEnded(base.TextId<base.of.Thread>)
+    /// For `InPosts`: something couldn't be done outside.
+    Failed(str)
 }
 
 pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Done, Not(outside.Failed) }
@@ -71,7 +76,7 @@ priv fn waits(errands: Vec<Errand>, thread: base.TextId<base.of.Thread>) -> bool
     errands.any({ e => e.command is .Agent(.Send { thread: other, .. }) && data.same_thread(other, thread) })
 }
 
-/// An `Agent.Send` is over, however it went. `carry_out` says so with `Chairs.sent`, and whoever runs it after a trap or a time limit.
+/// An `Agent.Send` is over, however it went. `carry_out` says so with `Chairs.sent`.
 pub fn Owner.send_ended(mut o: Owner, thread: base.TextId<base.of.Thread>) { o.let_loose(thread) }
 
 /// The messages that waited for a thread which is free now, one for each.
@@ -147,8 +152,18 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .CardEnded(card) => { o.end_card(card); .Done }
         .Acted(on) => { o.tell([on.clone()]); .Done }
         .SendEnded(thread) => { o.send_ended(thread); .Done }
+        .Failed(why) => { o.failed(why, at); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
     }
+}
+
+/// The same again is said once, as of now.
+priv fn Owner.failed(mut o: Owner, why: str, at: base.Moment) {
+    o.seen.at = at
+    o.undone.retain({ t => t.text != why && at.since(t.since).ms <= SAID_FOR.ms })
+    o.undone.push(data.Trouble { since: at, text: why.clone() })
+    if o.undone.len() > MOST_SAID { let _ = o.undone.try_remove(0) }
+    o.tell([.Health])
 }
 
 /// `crew.Keeps` for real, on the thread of whoever asks. The engine lends it the thread and waits for nothing outside.

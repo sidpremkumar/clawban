@@ -1,0 +1,87 @@
+namespace engine
+
+fn to_thread(thread: str) -> Errand { Errand { command: .Agent(.Stop { thread: text_id(thread) }), by_user: true } }
+
+test "what belongs together is done in its order, and nothing else waits for it" {
+    let pushes: Vec<Errand> = [Errand { command: .Card(.PushIssue(data.IssuePush { board: HOME, card, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "Water" } })), by_user: false } for card in [FIRST, SECOND]]
+    let t: Todo = Todo { jobs: lanes([to_thread("a"), pushes[0].clone(), to_thread("b"), to_thread("a"), pushes[1].clone()]) }
+    for job in lanes([to_thread("a"), to_thread("c")]) { t.jobs.push(job.clone()) }
+    let begun: Vec<(str, u64)> = []
+    loop {
+        let .Some(job) = t.begin() else { break }
+        begun.push((job.lane.clone(), if job.work is .Errands(all) { all.len() } else { 0 }))
+    }
+    // The second time something is for `a` it waits, and `c` behind it doesn't.
+    assert begun == [("a", 2), ("linear", 2), ("b", 1), ("c", 1)] && t.jobs.len() == 1
+    t.busy.retain({ lane => lane != "a" })
+    let last: Option<Job> = t.begin()
+    assert last is .Some(job) && job.lane == "a" && t.begin().is_none()
+}
+
+test "a message that surely didn't get there waits, one that may have counts as tried, and a dry run keeps none" {
+    let m: Message = Message { id: "m", to: who("captain").value, text: "News.", may_be_there: false }
+    for (fault, how) in [(outside.Fault.Unreachable, "later"), (.NotReady, "later"), (.Busy { until: .None }, "later"), (.Refused, "failed"), (.NotFound, "failed"), (.TimedOut, "failed"), (.Unreadable, "failed"), (.DryRun, "dry")] {
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(failing("agents.act", fault))
+        defer Shared.release_mutex<outside.Known>(move state)
+        provide { outside.FakeAgents(state) } { assert match sent_to(m) { .Arrived => "there", .NotNow => "later", .Failed { .. } => "failed", .DryRun => "dry" } == how }
+    }
+}
+
+/// A watcher has two commands done, and the app quits once it reads what couldn't be done.
+fn uses(path: str) -> Vec<str> needs { Reach, Posts, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let out: Vec<str> = []
+    // The rules here take only the first.
+    for command in [data.Command.Agent(.Send { thread: text_id("third"), text: "Look.", deliver: .Steer }), .Agent(.Detach { card: FIRST })] {
+        let how: str = try { carry(command)?; "done" } catch { data.Refused { .. } => "refused", outside.Failed { why, .. } => why }
+        out.push(how)
+    }
+    for _ in 0..500 {
+        let page: Option<data.Page> = try data.Engine.read(.Health)
+        if page is .Some(.Health(all)) && !all.is_empty() {
+            for t in all { out.push(t.text.clone()) }
+            break
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+    }
+    if (try quit(path)).is_err() { out.push("couldn't quit") }
+    out
+}
+
+test "what the engine gives out is done, a message counts as sent once it is, and what couldn't be done is said" {
+    let known: outside.Known = outside.Known { fails: [("agents.act nobody", outside.Failed { fault: .Refused, why: "It didn't work." })] }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let works: Works = Works.open()
+    defer works.release()
+    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        seat_somebody(mut b.server.owner)
+        owe(mut b.server.owner, "m", "News.", [], .Captain, today())
+        b.server.owner.boards.value.outbox[0].value.is_out = true
+        let done: Done = b.server.owner.act_all([wrote("somebody", "one"), wrote("nobody", "two")], today())
+        Outside.after(done.after)
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let said: Vec<str> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell) } {
+            scope {
+                let path: str = b.path.clone()
+                let workers = fork { work_off() }
+                let app = fork { uses(path) }
+                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                works.close()
+                std.tasks.Task.join_ok(move workers)
+                std.tasks.Task.join_ok(move app)
+            }
+        }
+        assert said == ["done", "refused", "It didn't work."]
+        assert letters(b.server.owner).is_empty()
+        let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+        for line in ["agents.act somebody ", "agents.act nobody ", "agents.act captain ", "agents.act third "] { assert asked.filter({ a => a.starts_with(line) }).len() == 1 }
+        assert asked.any({ a => a.starts_with("agents.act captain ") && a.contains("(retried)") && a.contains("AfterTurn") })
+    }
+}
