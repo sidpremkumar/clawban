@@ -53,14 +53,6 @@ priv fn send(request: outside.Request) -> outside.Response needs { outside.Web }
 
 priv fn plain(name: str, value: str) -> outside.Header { outside.Header { name: name.clone(), value: outside.Secret.new(value) } }
 
-/// A colour as `#RRGGBB`, or none.
-priv fn color_of(text: Option<str>) -> Option<str> {
-    let .Some(color) = text else { return .None }
-    if color.len() != 7 || !color.starts_with("#") { return .None }
-    for b in std.bytes.of_str(color)[1..] { if !std.text.is_ascii_hexdigit(b) { return .None } }
-    .Some(std.text.ascii_upper_str(color))
-}
-
 /// Whether it is a day such as `2026-03-14`.
 priv fn is_day(text: str) -> bool { base.Moment.of_day(text).is_some() }
 

@@ -48,7 +48,7 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
                     if boards.boards[b].value.linear.is_some() { fail follows_linear() }
                     boards.boards[b].value.columns[i].value.name = named(name)?
                 }
-                .Color(color) => { boards.boards[b].value.columns[i].value.custom_color_hex = if color is .Some(text) { hex_color(text) } else { .None } }
+                .Color(color) => { boards.boards[b].value.columns[i].value.custom_color_hex = if color is .Some(text) { base.hex_color(text) } else { .None } }
                 .Hidden(on) => { boards.boards[b].value.columns[i].value.hidden = on }
                 .Collapsed(on) => { boards.boards[b].value.columns[i].value.collapsed = flag(on) }
             }
@@ -198,17 +198,6 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
             board.pr_labels = tidy
         }
     }
-}
-
-/// `#rgb` or `#rrggbb`, with or without `#`, as the file has it: `#RRGGBB`. `.None` for what is no colour.
-priv fn hex_color(text: str) -> Option<str> {
-    let upper: str = std.text.ascii_upper_str(text.trim())
-    let digits: str = if upper.starts_with("#") { upper[1..].clone() } else { upper }
-    let bytes: [u8] = digits
-    for b in bytes { if !std.text.is_ascii_hexdigit(b) { return .None } }
-    if bytes.len() == 6 { return .Some("#$digits") }
-    if bytes.len() != 3 { return .None }
-    .Some("#${digits[0..1]}${digits[0..1]}${digits[1..2]}${digits[1..2]}${digits[2..3]}${digits[2..3]}")
 }
 
 /// Just before that column, or after the last one on show. Hidden ones stay behind.

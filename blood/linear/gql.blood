@@ -122,7 +122,7 @@ priv fn comment_of(row: CommentRow) -> data.IssueComment {
 
 /// `more` is what is worth saying beside the name.
 priv fn named(row: NamedRow, more: str) -> data.Named {
-    data.Named { color: color_of(row.color), id: row.id.clone(), more: more.clone(), name: row.name.clone(), url: row.url.clone() }
+    data.Named { color: if row.color is .Some(color) { base.hex_color(color) } else { .None }, id: row.id.clone(), more: more.clone(), name: row.name.clone(), url: row.url.clone() }
 }
 
 priv fn gql_issues(key: outside.Secret, what: outside.IssueQuery) -> Vec<data.Issue> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {

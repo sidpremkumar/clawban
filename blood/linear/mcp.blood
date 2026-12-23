@@ -135,7 +135,7 @@ priv fn each_row<T>(pages: Vec<std.json.Value>, key: str, read: |std.json.Value|
 }
 
 priv fn mcp_named(row: std.json.Value, more: str) -> Option<data.Named> {
-    .Some(data.Named { color: color_of(text_of(row, "color")), id: uuid_of(row) ?? text_of(row, "id")?, more: more.clone(), name: text_of(row, "name")?, url: text_of(row, "url") })
+    .Some(data.Named { color: if text_of(row, "color") is .Some(color) { base.hex_color(color) } else { .None }, id: uuid_of(row) ?? text_of(row, "id")?, more: more.clone(), name: text_of(row, "name")?, url: text_of(row, "url") })
 }
 
 priv fn mcp_teams(session: Shared<std.sync.Mutex<SignedIn>>) -> Vec<data.Named> needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
