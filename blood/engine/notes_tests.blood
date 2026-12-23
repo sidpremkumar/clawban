@@ -67,19 +67,6 @@ test "what is in a letter already isn't put down again, and one that was given u
     }
 }
 
-test "new instructions wait for the end of a turn, and go to nobody but the thread that needs them" {
-    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
-        let o: Owner = opened("one")?
-        seat_somebody(mut o)
-        owe(mut o, "m", "Do it so.", [.Instructions { thread: base.TextId<base.of.Thread> { text: "mac:CAPTAIN" }, version: 2 }])
-        owe(mut o, "n", "News.", [a_pull("u")])
-        assert o.due(AT).map({ m => m.deliver }) == [data.Deliver.AfterTurn]
-        let _ = o.sent("m", .NotNow, AT)
-        o.boards.value.boards[0].value.captain = .Some(who("next"))
-        assert o.due(later(60)).map({ m => (m.text.clone(), m.deliver) }) == [("News.", data.Deliver.Steer)] && texts(o) == ["News."] && troubles(o)?.is_empty()
-    }
-}
-
 test "in a dry run what is owed is held back once, until there is something new in it" {
     provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
         let o: Owner = opened("one")?

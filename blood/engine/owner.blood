@@ -39,8 +39,6 @@ pub struct Owner {
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
-    /// The board the user looked at last, also while they look at none.
-    priv opened: Option<base.Id<base.of.Board>> = .None
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -314,13 +312,13 @@ pub fn Owner.tell(mut o: Owner, topics: Vec<data.Topic>) {
     o.gone += old
 }
 
-/// What the user looks at now. `since` stays for as long as the same chat is in view. Another board than before is news.
+/// What the user looks at now. `since` stays for as long as the same chat is in view. The same again is no news.
 fn Owner.look(mut o: Owner, at: Option<data.Place>, chat: Option<base.TextId<base.of.Thread>>, now: base.Moment) {
     let since: Option<base.Moment> = if chat.is_none() { .None } else if o.looking is .Looking { chat: old, since: before, .. } && old == chat { before } else { .Some(now) }
     let board: Option<base.Id<base.of.Board>> = if at is .Some(place) { board_of(o.boards.value, place) } else { .None }
-    o.looking = .Looking { at: at.clone(), board, chat: chat.clone(), since }
-    if board.is_none() || board == o.opened { return }
-    o.opened = board
+    let next: data.Page = .Looking { at: at.clone(), board, chat: chat.clone(), since }
+    if next == o.looking { return }
+    o.looking = next
     o.tell([.Looking])
 }
 
