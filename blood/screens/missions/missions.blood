@@ -155,7 +155,7 @@ pub fn Screen.show(mut s: Screen, board: data.BoardPage, page: data.MissionsPage
     let other = s.board is .Some(was) && was.board.id != board.board.id
     if other { s.forget() }
     s.board = .Some(board.clone())
-    s.rows = page.missions.filter({ r => !(r.mission.phase is .Done | .Cancelled) }).map({ r => r.clone() })
+    s.rows = page.missions.filter({ r => r.mission.phase.is_open() }).map({ r => r.clone() })
     let there: Vec<base.Id<base.of.Mission>> = [row.mission.id for row in s.rows]
     s.own.retain({ o => there.contains(o.id) })
     for i in 0..s.rows.len() {
