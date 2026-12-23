@@ -44,7 +44,7 @@ test "what the minion says has to make sense" {
         (r#"{}"#, "Missing `message`."), (r#"{"message":" "}"#, "Missing `message`."), (r#"{"message":"x","kind":"shout"}"#, "`kind` must be one of decision, action, fyi")
         (r#"{"message":"x","pick":0}"#, "`pick` needs `options` to pick from."), (r#"{"message":"x","options":["a"],"pick":1}"#, "`pick` must be an option's 0-based index (0…0) or its exact label.")
         (r#"{"message":"x","options":["a","b"],"pick":"c"}"#, "(0…1)"), (r#"{"message":"x","options":["a"],"pick":-1}"#, "`pick` must be"), (r#"{"message":"x","options":[{"detail":"a"}]}"#, "Each of `options` needs a `label`.")
-        (r#"{"message":"x","options":[" "]}"#, "needs a `label`"), (r#"{"message":"x","options":"a"}"#, "`options` must be"), (r#"{"message":"x","sketch":{"blocks":[]}}"#, "can't draw a sketch"), (r#"{"message":"x","card":"Paint the door"}"#, "Paint the door")
+        (r#"{"message":"x","options":[" "]}"#, "needs a `label`"), (r#"{"message":"x","options":"a"}"#, "`options` must be"), (r#"{"message":"x","sketch":{"blocks":[]}}"#, "The sketch needs `blocks`"), (r#"{"message":"x","card":"Paint the door"}"#, "Paint the door")
     ] {
         let did: Did = p.by(MINION, "tell_mate", args)
         assert did.why.contains(why) && did.asks.is_empty()
@@ -53,6 +53,17 @@ test "what the minion says has to make sense" {
         let .Some(.Add { item, .. }) = p.by(MINION, "tell_mate", args).for_the_inbox() else { assert false; return }
         assert item.pick == .Some(pick) && item.kind == .Decision && item.summary == "" && item.card.is_none()
     }
+}
+
+fn page_told(p: Plot, args: str) -> str { if p.by(MINION, "tell_mate", args).for_the_inbox() is .Some(.Add { item, .. }) { item.html ?? "" } else { "refused" } }
+
+test "a sketch is drawn into the inbox, unless there is a page or it is too big" {
+    let p: Plot = crewed()
+    let sketch: str = r#""sketch":{"blocks":[{"type":"note","text":"Two ways in"}]}"#
+    assert page_told(p, "{\"message\":\"x\",$sketch}").contains("<p class=\"nk-sticky\">Two ways in</p>") && page_told(p, "{\"message\":\"x\",$sketch,\"html\":\"<p>mine</p>\"}") == "<p>mine</p>"
+    let nodes: str = std.text.join([ "{\"id\":\"n$i\",\"detail\":\"${"x".repeat(700)}\"}" for i in 0..40], ",")
+    let big: Did = p.by(MINION, "tell_mate", "{\"message\":\"x\",\"sketch\":{\"blocks\":[{\"type\":\"flow\",\"nodes\":[$nodes]}]}}")
+    assert big.why.starts_with("That sketch is too big for the inbox.") && big.asks.is_empty()
 }
 
 test "only a board's minion tells the captain" {

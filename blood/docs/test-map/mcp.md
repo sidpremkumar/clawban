@@ -88,7 +88,7 @@
 | Rust test | Blood |
 | --- | --- |
 | `clawban-mcp/src/tools/tests/inbox.rs` `what_the_minion_needs_goes_to_the_users_inbox` | `mcp/tools/inbox_tests.blood` "what the minion needs goes to the inbox of the user", `mcp/tools/inbox_tests.blood` "what the minion says has to make sense", `mcp/tools/inbox_tests.blood` "only a board's minion tells the captain" |
-| `clawban-mcp/src/tools/tests/inbox.rs` `a_sketch_is_drawn_unless_there_is_a_page` | later: step 7: `mcp.tools`: `tell_mate` draws its `sketch` when the `sketch` tool is there |
+| `clawban-mcp/src/tools/tests/inbox.rs` `a_sketch_is_drawn_unless_there_is_a_page` | `mcp/tools/inbox_tests.blood` "a sketch is drawn into the inbox, unless there is a page or it is too big" |
 | `clawban-mcp/src/tools/tests/inbox.rs` `a_plain_message_is_a_decision_with_a_summary_of_its_own` | `mcp/tools/inbox_tests.blood` "what the minion says has to make sense", `rules/inbox_tests.blood` "a new item is open, from now, and has a short summary" |
 | `clawban-mcp/src/tools/tests/inbox.rs` `a_board_without_a_crew_has_nobody_to_tell` | `mcp/tools/inbox_tests.blood` "only a board's minion tells the captain" |
 | `clawban-mcp/src/tools/tests/inbox.rs` `an_inbox_fences_only_prose` | later: step 7: the MCP server, `mcp`, marks it by its keys. Which key it stands under is in `mcp/tools/inbox_tests.blood` "an inbox shows what is open, and what is settled when asked" |
@@ -104,7 +104,7 @@
 | --- | --- |
 | `clawban-mcp/src/tools/tests/canvases.rs` `a_captain_publishes_reads_lists_and_deletes_a_canvas` | `mcp/tools/canvases_tests.blood` "a page is put up with all that was said of it", `mcp/tools/canvases_tests.blood` "a canvas is read by its id, its link, or as the latest", `mcp/tools/canvases_tests.blood` "several canvases go at once, and what stays says why" |
 | `clawban-mcp/src/tools/tests/canvases.rs` `a_canvas_keeps_what_it_is_for_and_that_it_is_a_favorite` | `mcp/tools/canvases_tests.blood` "a page is put up with all that was said of it", `mcp/tools/canvases_tests.blood` "the list of canvases says whose each is, and each caller what it should tidy up", `rules/canvases_tests.blood` "the next version of a canvas keeps what isn't given", `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
-| `clawban-mcp/src/tools/tests/canvases.rs` `a_sketch_is_drawn_and_redrawn_as_one_canvas` | later: step 7: `mcp.tools`: `sketch` |
+| `clawban-mcp/src/tools/tests/canvases.rs` `a_sketch_is_drawn_and_redrawn_as_one_canvas` | `mcp/tools/sketch_tests.blood` "a sketch is put up as a canvas, and again as the same one", `rules/canvases_tests.blood` "the next version of a canvas keeps what isn't given" |
 | `clawban-mcp/src/tools/tests/canvases.rs` `a_canvas_published_for_a_mission_becomes_its_canvas` | `mcp/tools/canvases_tests.blood` "a page for a mission becomes its canvas", `rules/canvases_tests.blood` "a mission shows a canvas of its board until that is deleted" |
 | `clawban-mcp/src/tools/tests/canvases.rs` `another_boards_canvas_is_never_written_over` | `rules/canvases_tests.blood` "a refused canvas command says why and changes nothing" |
 | `clawban-mcp/src/tools/tests/canvases.rs` `a_canvass_queries_are_checked_before_it_is_published` | `mcp/tools/canvases_tests.blood` "a page's queries are checked before it is put up, and tried after" |
@@ -118,3 +118,26 @@
 | `clawban-mcp/src/tools/tests/grafana.rs` `a_query_shows_its_first_rows_and_how_many_there_are` | `mcp/tools/canvases_tests.blood` "a query shows its first rows, how many there are, and whether there were more" |
 | `clawban-mcp/src/tools/tests/grafana.rs` `without_grafana_both_tools_say_how_to_set_it_up` | `github/grafana_tests.blood` "without an address or a token Grafana isn't asked", `mcp/tools/canvases_tests.blood` "Grafana's sources say whether a canvas may read them" |
 | `clawban-mcp/src/tools/tests/grafana.rs` `a_canvass_queries_are_tried_when_it_is_published` | `mcp/tools/canvases_tests.blood` "a page's queries are checked before it is put up, and tried after" |
+
+## The tools that draw
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp/src/tools/sketch/tests.rs` `a_flow_hands_the_page_its_data_and_keeps_a_plain_list` | `mcp/tools/sketch_tests.blood` "a flow hands the page its data, and keeps a plain list" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `what_an_agent_wrote_cant_end_the_script` | `mcp/tools/sketch_tests.blood` "what an agent wrote can't end the script" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `a_walkthrough_keeps_only_the_steps_that_lead_somewhere` | `mcp/tools/sketch_tests.blood` "a walkthrough keeps only the steps that lead somewhere" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `a_flow_may_have_forty_nodes` | `mcp/tools/sketch_tests.blood` "there is an end to how much is drawn" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `options_checklists_and_notes_are_drawn` | `mcp/tools/sketch_tests.blood` "options, checklists and notes are drawn" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `a_block_that_cant_be_drawn_says_why` | `mcp/tools/sketch_tests.blood` "a block that can't be drawn says why, and slips are passed over" |
+| `clawban-mcp/src/tools/sketch/tests.rs` `slips_are_passed_over` | `mcp/tools/sketch_tests.blood` "a block that can't be drawn says why, and slips are passed over" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_picture_goes_where_it_was_asked_for` | `mcp/tools/picture_tests.blood` "a picture goes where it was asked for", `engine/drawing_tests.blood` "a picture goes to its file and onto the pull request, and nothing stays among ours" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_picture_with_no_path_goes_to_clawbans_own_folder` | `mcp/tools/picture_tests.blood` "a picture goes where it was asked for", `engine/drawing_tests.blood` "a picture goes to its file and onto the pull request, and nothing stays among ours" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_folder_that_is_there_keeps_who_may_read_it` | `work/others_tests.blood` "a file is saved through no link, also when one was put there after the look". No folder is made or changed for a picture: a path into one that isn't there is refused |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_dev_build_writes_pictures_only_outside_the_shipped_apps_folder` | `engine/drawing_tests.blood` "a picture that may not go there isn't drawn, and what is there stays" |
+| `clawban-mcp/src/tools/tests/picture.rs` `the_shipped_app_writes_pictures_wherever_it_is_asked_to` | `mcp/tools/picture_tests.blood` "what can't be drawn is refused before anything is", `engine/drawing_tests.blood` "a picture that may not go there isn't drawn, and what is there stays". A picture never goes into Clawban's own folder by its path, in no build |
+| `clawban-mcp/src/tools/tests/picture.rs` `what_cant_be_drawn_is_refused_before_anything_is` | `mcp/tools/picture_tests.blood` "what can't be drawn is refused before anything is", `rules/canvases_tests.blood` "a refused canvas command says why and changes nothing" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_page_that_cant_be_drawn_or_is_too_long_says_so` | `mcp/tools/picture_tests.blood` "a picture goes where it was asked for", `engine/drawing_tests.blood` "after a drawing that failed nothing is left, and nothing is put anywhere" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_picture_is_put_on_a_pull_request_once` | `mcp/tools/picture_tests.blood` "a picture on a pull request says where it is, or why it isn't there", `engine/drawing_tests.blood` "a picture goes to its file and onto the pull request, and nothing stays among ours" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_dry_run_keeps_the_picture_and_puts_it_nowhere` | `mcp/tools/picture_tests.blood` "a picture on a pull request says where it is, or why it isn't there" |
+| `clawban-mcp/src/tools/tests/picture.rs` `a_picture_that_couldnt_be_posted_is_kept` | `mcp/tools/picture_tests.blood` "a picture on a pull request says where it is, or why it isn't there" |
+| `clawban-mcp/src/tools/tests/picture.rs` `every_role_draws_its_own_boards_canvases_only` | `mcp/tools/picture_tests.blood` "every role draws its own board's canvases only", `tables/tools_tests.blood` "each role has the recorded tools" |

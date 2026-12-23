@@ -1,6 +1,7 @@
 /// The user's inbox: what a board's minion puts there, and what becomes of it.
 namespace mcp.tools
 
+const MOST_IN_INBOX: u64 = 20_000
 const MINION_DECIDES: str = "The minion can only withdraw its own inbox items (omit `by` and `hold`)."
 
 /// Only the board's minion. The user isn't notified yet: the captain settles what it can first.
@@ -15,7 +16,12 @@ fn tell_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused, dat
     let options: Vec<data.InboxOption> = call.options()?
     let pick: Option<u32> = call.pick(options)?
     let html: Option<str> = call.text("html")?
-    if html.is_none() && call.record("sketch")?.is_some() { fail refused("Clawban can't draw a sketch into the inbox yet. Pass `html`, or leave it out.") }
+    if html.is_none() && call.record("sketch")? is .Some(spec) {
+        let page: str = drawn(spec.args)?
+        // The inbox cuts a longer page, and half a drawing shows nothing.
+        if base.first_chars(page, MOST_IN_INBOX).len() < page.len() { fail refused("That sketch is too big for the inbox. Draw fewer blocks or nodes, or put it on a canvas.") }
+        html = .Some(page)
+    }
     let card: Option<base.Id<base.of.Card>> = if call.words("card")? is .Some(named) { .Some(find_card(named, .Some(page.clone()))?.id) } else { .None }
     let id: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: "ib-${base.Id<base.of.Card> { uuid: call.made_id("item") }.text()[30..]}" }
     let item: data.InboxDraft = data.InboxDraft { card, detail, html, id: id.clone(), kind, options, pick, summary: call.or_blank("summary")? }

@@ -7,7 +7,7 @@ fn page_of(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas>
 fn a_canvas(id: str, title: str, hours_ago: i64 = 0) -> data.Canvas { data.Canvas { id: page_of(id), title: title.clone(), updated_at: base.Moment { ms: NOW.ms - hours_ago * 3_600_000 } } }
 
 /// What the engine shows, and what it refuses.
-struct Easel { w: World, pages: Vec<(data.Read, data.Page)> = [], unread: Vec<(data.Read, data.Refused)> = [], keeps: Vec<(str, data.Refused)> = [], made: Vec<data.Place> = [], notes: Vec<str> = [] }
+struct Easel { w: World, pages: Vec<(data.Read, data.Page)> = [], unread: Vec<(data.Read, data.Refused)> = [], keeps: Vec<(str, data.Refused)> = [], made: Vec<data.Place> = [], notes: Vec<str> = [], drawn: Option<data.Drawn> = .None, dry_run: Option<bool> = .None }
 
 fn easel(canvases: Vec<data.Canvas>) -> Easel {
     let w: World = crewed().w
@@ -19,7 +19,7 @@ layer Drawing(state: Shared<std.sync.Mutex<data.Pretend>>, e: Easel): data.Engin
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         if ask.command is .Canvas(.Delete { canvas, .. }) { for (id, why) in e.keeps { if id == canvas.text { fail why.clone() } } }
         Shared.with_mutex(state) { mut s => s.asks.push(ask.clone()) }
-        data.Answer { made: e.made.clone(), notes: e.notes.clone() }
+        data.Answer { made: e.made.clone(), notes: e.notes.clone(), drawn: e.drawn.clone(), dry_run: e.dry_run }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
         Shared.with_mutex(state) { mut s => s.reads.push(what.clone()) }
