@@ -38,6 +38,9 @@ pub enum Msg {
     /// The next word of the made-up answer.
     Tell
     Sidebar { what: sidebar.In }
+    Tools { what: board.ToolIn }
+    Next { what: board.NextIn }
+    Nothing
     /// What the Mac is set to.
     System { bars: kit.Bars, less_motion: bool }
     Quit
@@ -84,7 +87,14 @@ priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     s.answer = .None
     s.pages = 0
     if scene is .Some(.Both) { s.join() }
+    s.put_bars()
     if s.picks && scene is .Some(.Chat | .Spinner) { s.put_chat(made_up_chat(scene is .Some(.Spinner))) }
+}
+
+priv fn Scenes.board_hears(mut s: Scenes, mut cmds: ui.Cmds<Msg>) {
+    let asked = ui.Cmds.new<board.In>()
+    s.bar_outs(mut asked)
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Board { what: move what } })) })
 }
 
 fn Scenes.put_chat(mut s: Scenes, move c: chat.Screen) {
@@ -160,6 +170,17 @@ impl shell.App<Win, Msg> for Scenes {
                 asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Board { what: move what } })) })
                 board_outs(mut s.board)
             }
+            .Tools { what } => {
+                s.both.bar.on(what.clone())
+                s.board_hears(mut cmds)
+            }
+            .Next { what } => {
+                let asked = ui.Cmds.new<board.NextIn>()
+                s.both.next.on(what.clone(), mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Next { what: move what } })) })
+                s.board_hears(mut cmds)
+            }
+            .Nothing => {}
             .AgentMoves => agent_moves(mut s.board)
             // The scene may have been left since.
             .Chat { it } => if s.chat.len() > 0 {
@@ -186,6 +207,8 @@ impl shell.App<Win, Msg> for Scenes {
             }
             .Quit => cmds.quit()
         }
+        // Counting 2,000 cards after each message is nothing to measure.
+        if s.picks { s.put_bars() }
         let _ = s.heed()
         if std.mem.replace(mut s.starts, false) { cmds.after(std.time.millis(700), .Tell) }
     }
@@ -212,6 +235,10 @@ impl shell.App<Win, Msg> for Scenes {
     fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
         let again = s.scene is .Some(.Board | .Both) && s.board.measured(scene, now_ns)
         if s.scene is .Some(.Sidebar | .Both) && s.sidebar.s.measured(scene) { again = true }
+        if s.scene is .Some(.Both) {
+            s.both.bar.measured(scene)
+            if s.both.next.measured(scene) { again = true }
+        }
         if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }
         s.heed() || again
     }

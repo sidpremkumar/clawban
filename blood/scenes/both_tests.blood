@@ -19,9 +19,9 @@ test "both screens share the window, and each has its place" {
     assert settle(mut a, mut scene, mut sh)
     let (left, middle, right) = (place(scene, a.s.sidebar.s.at), place(scene, a.s.board.at), place(scene, a.s.chat[0].list_id()))
     assert left.x == 0.0 && left.w == 230.0 && left.h == HEIGHT && kit.TOP_BAR == 44.0
-    assert middle.x == left.w && middle.w == WIDTH - 230.0 - PANEL && middle.y == kit.TOP_BAR && middle.y + middle.h == HEIGHT
+    assert middle.x == left.w && middle.w == WIDTH - 230.0 - PANEL && middle.y == kit.TOP_BAR + 32.0 && middle.y + middle.h == HEIGHT
     // One bar over both, and under it the chat's own, with its line.
-    let bar = place(scene, screens_id().child("rest").child("bar"))
+    let bar = place(scene, screens_id().child("rest").child("top").child("bar"))
     assert bar.x == left.w && bar.w == WIDTH - left.w && bar.h == kit.TOP_BAR && right.y == kit.TOP_BAR + a.s.theme.bar(.Header) + 1.0
     assert right.x == WIDTH - PANEL + RULE && right.w == PANEL - RULE
     // The board gets what the sidebar gives up, and the chat stays as wide as it is.
@@ -52,6 +52,19 @@ test "a click in the sidebar shows its board, and each board and the chat are ke
     // The board of the scene of its own is the captain's, whichever showed last.
     shell.App.update(mut a.s, Msg.Show { scene: .Some(.Board) }, mut ui.Cmds.new<Msg>())
     assert titles(a.s) == home && a.s.chat.len() == 0 && a.s.board.at == board_of([]).at
+}
+
+test "the line over the board names the card that failed first, and a press shows it" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    assert a.s.both.next.waiting.len() == 3 && a.s.both.next.working == 2 && a.s.both.bar.title == "Harbour"
+    click(mut a, mut scene, mut sh, a.s.both.next.at.child("lead").child("first").child("show"))
+    assert a.s.board.selected == a.s.both.next.waiting[0].card && a.s.both.next.waiting[0].failed
+    // Another board has its own.
+    click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(2)))
+    assert a.s.both.next.waiting.len() == 0 && a.s.both.bar.title == "Chores"
 }
 
 test "a card in hand, its shadow and its claw end where the captain's panel begins" {
