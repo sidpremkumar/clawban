@@ -72,8 +72,8 @@ fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } 
     if what is .Pulls(_) { return data.BoardRules.page(o.boards.value, o.settings.value, what, data.Seen { pulls: [row.pull.clone() for row in page.rest], ..o.seen.clone() }) }
     let cards: Map<str, base.Id<base.of.Card>> = Map.new()
     for (url, card) in cards_pulls(o.boards.value) { cards.insert(data.pull_key(url), card) }
-    for r in 0..page.repos.len() { for p in 0..page.repos[r].pulls.len() { page.repos[r].pulls[p].card = cards.lookup(data.pull_key(page.repos[r].pulls[p].pull.url)) } }
-    for p in 0..page.rest.len() { page.rest[p].card = cards.lookup(data.pull_key(page.rest[p].pull.url)) }
+    for repo in mut page.repos { for row in mut repo.pulls { row.card = cards.lookup(data.pull_key(row.pull.url)) } }
+    for row in mut page.rest { row.card = cards.lookup(data.pull_key(row.pull.url)) }
     .Some(.AllPulls(page))
 }
 
@@ -95,11 +95,11 @@ fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.Pull
 /// Puts what a loop saw of a pull request into the lists that have it. Which of them read differently now?
 fn Owner.relist(mut o: Owner, pull: data.Pull) -> Vec<data.Topic> {
     let (out, key): (Vec<data.Topic>, str) = ([], data.pull_key(pull.url))
-    for i in 0..o.lists.len() {
+    for list in mut o.lists {
         let is_new: bool = false
-        for r in 0..o.lists[i].page.repos.len() { is_new = renewed(mut o.lists[i].page.repos[r].pulls, key, pull) || is_new }
-        is_new = renewed(mut o.lists[i].page.rest, key, pull) || is_new
-        if is_new { out.push(if o.lists[i].what is .Pulls(board) { .Pulls(board) } else { .AllPulls }) }
+        for repo in mut list.page.repos { is_new = renewed(mut repo.pulls, key, pull) || is_new }
+        is_new = renewed(mut list.page.rest, key, pull) || is_new
+        if is_new { out.push(if list.what is .Pulls(board) { .Pulls(board) } else { .AllPulls }) }
     }
     out
 }
@@ -157,7 +157,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
             .Threads { project } => .Threads(outside.Agents.threads(project)?.filter({ t => t.runtime == .T3 }))
             .Panes => .Threads(outside.Agents.threads(.None)?.filter({ t => t.runtime == .Rex }))
             .DueIssues { overdue } => .Issues(outside.Linear.issues(.Due { day: wants.from[0].clone(), overdue })?)
-            .Projects | .Models(_) | .Model { .. } => .Named(outside.Agents.names(source)?)
+            .Projects | .Models(_) | .Model { .. } | .StartsWith { .. } => .Named(outside.Agents.names(source)?)
             .Repos | .Files { .. } | .Branches { .. } => .Named(outside.Repos.names(source)?)
             .Labels { .. } | .PullLabels { .. } | .Reviewers { .. } => .Named(outside.GitHub.names(source)?)
             .LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } => .Named(outside.Linear.names(source)?)

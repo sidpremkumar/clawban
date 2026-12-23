@@ -11,11 +11,11 @@ line here is open**, that is until every line says "merged".
 
 | Feature | Step | Owner | State | Lines |
 | --- | --- | --- | --- | --- |
-| The pull requests of agents that work in Rex | 6 | 6d | merged | 220 / 130, with the next four |
-| The board's mark on a T3 thread | 6 | 6d | merged |  |
+| The pull requests of agents that work in Rex | 6 | 6d | in PR #584 | 220 / 130, with the next four |
+| The board's mark on a T3 thread | 6 | 6d | in PR #584 |  |
 | Rex's events | 6 | 6d | being built | |
-| A board that comes to the front is looked at right away | 6 | 6d | merged |  |
-| Labels on pull requests that are open already | 6 | 6d | merged |  |
+| A board that comes to the front is looked at right away | 6 | 6d | in PR #584 |  |
+| Labels on pull requests that are open already | 6 | 6d | in PR #584 |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | being built | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
