@@ -165,6 +165,9 @@ where its packages' rows add up to more.
   - Completing a board forgets all its messages, and opening it again brings none back.
 - **`BoardRules.reminders` and then `MissionRules.reminders` go behind the user's own words** when they send to a coordinator's
   thread, never behind an agent's. The Inbox items in the first are an agent's words, so they come in the message's own fence.
+  A captain gets at most six items it hasn't heard of, and none that is in a digest on its way; the rest stays for the digest.
+  What counts as heard is in `Aside.notes`. The engine says it as `Noticed.Heard` once the message got through, and after any
+  failure not at all: after `TimedOut` nobody knows, and hearing an item twice is better than never.
 - **Who waits for an agent's answer** is `Workspace.asked`. The engine says `Noticed.Asked` once a coordinator's message to a card's
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
