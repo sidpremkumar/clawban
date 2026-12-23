@@ -1,0 +1,33 @@
+/// The bar over a page, laid out without a window.
+namespace kit
+
+priv struct Headed { look: HeadLook, device: Device }
+
+priv fn draw_headed(a: Headed, mut v: ui.View<bool>) {
+    let t = Theme.new(.Dark, a.device)
+    v.col("page", ui.Box.fill()) { mut v => head(mut v, "head", a.look, t) { mut v =>
+        if a.look.title == "" { v.row("own", ui.Box { w: .Fill }) { mut v => segmented(mut v, "which", "Order", ["One", "Two"], 0, t, { _ => true }) } }
+        icon_button(mut v, "close", "Close", "xmark", ButtonLook {}, t, true)
+    } }
+}
+
+test "a head's button stays at the right however long its words are, and without words the bar is the page's own" {
+    let long: str = "harbour ".repeat(60)
+    let looks: [HeadLook] = [
+        HeadLook {}, HeadLook { title: "Harbour" }, HeadLook { icon: "sailboat", title: "Harbour", says: "2 of 4 cards" }
+        HeadLook { icon: "sailboat", title: long.clone(), says: "2 of 4 cards" }, HeadLook { title: "Harbour", says: long, left: LIGHTS_ROOM }
+    ]
+    let page: ui.Id = ui.key("page")
+    let bar = page.child("head")
+    for device in [Device.Mac, .IPhone] { for look in looks {
+        let a = Headed { look: look.clone(), device }
+        let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, draw_headed)
+        let (all, close) = (w.rect_of(bar) ?? ui.Rect.zero(), w.rect_of(bar.child("close")) ?? ui.Rect.zero())
+        let first = w.rect_of(bar.child(if look.title == "" { "own" } else if look.icon != "" { "icon" } else { "about" })) ?? ui.Rect.zero()
+        assert all.w == 400.0 && close.x + close.w == 400.0 - SPACE_LG && first.x == look.left
+        assert all.h == (if device is .IPhone { 52.0 } else { 36.0 }) && first.y >= 0.0 && first.y + first.h <= all.h && (w.rect_of(page.child("under-head")) ?? ui.Rect.zero()).y == all.h
+        if look.title != "" { let about = w.rect_of(bar.child("about")) ?? ui.Rect.zero(); assert about.x + about.w + SPACE_MD == close.x }
+    } }
+}
