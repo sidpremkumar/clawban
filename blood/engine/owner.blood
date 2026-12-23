@@ -67,6 +67,8 @@ pub struct Owner {
     undone: Vec<data.Trouble> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
+    /// The notifications of what was settled since `tell_app` looked.
+    settled: Vec<str> = []
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
     sidebar: Option<data.Page> = .None
     priv events: Vec<data.Event> = []
@@ -203,6 +205,7 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
+    for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     o.boards = next
     if o.sidebar_changed() { topics.push(.Boards) }
     let is_forgotten: bool = o.forget_gone()
@@ -321,7 +324,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
 /// A notification stays on the screen and in macOS's list, so no secret is in it. Every one comes by here, whatever made it. A rule
 /// may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
 priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.Command {
-    let .Crew(.NotifyUser { board, card, mission, title, text, action, kind }) = command else { return command.clone() }
+    let .Crew(.NotifyUser { board, card, mission, title, text, action, kind, item }) = command else { return command.clone() }
     let safe: Vec<str> = []
     for words in [title.clone(), text.clone()] {
         let parts: Vec<str> = redactor.clean(words).split("…")
@@ -333,7 +336,7 @@ priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.
         }
         safe.push(std.text.join(parts, "…"))
     }
-    .Crew(.NotifyUser { board, card, mission, title: safe[0].clone(), text: safe[1].clone(), action: action.clone(), kind })
+    .Crew(.NotifyUser { board, card, mission, title: safe[0].clone(), text: safe[1].clone(), action: action.clone(), kind, item: item.clone() })
 }
 
 /// Whether what follows is the very thing that was asked for. The rules put a start in another form, of the card they made for it or
