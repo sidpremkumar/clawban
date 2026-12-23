@@ -92,6 +92,8 @@ pub struct Bridge {
 pub fn Bridge.new(at: ui.Id) -> Bridge { Bridge { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]) } }
 
 fn Bridge.is_wide(s: Bridge) -> bool { s.width >= TWO_PANES }
+/// The room in an item's form, 0 where there is enough for all.
+fn Bridge.inside(s: Bridge) -> f32 { if s.is_wide() { 0.0 } else { std.num.max(s.width - 70.0, 1.0) } }
 
 /// Tells an item from all others, as long as it waits.
 fn key_of(row: data.BridgeRow) -> str {

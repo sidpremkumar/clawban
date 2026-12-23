@@ -1101,3 +1101,24 @@ test "the names of the conversations have their own width at the usual size, and
         if text == 1.0 { assert at.x == (if a.s.leftmost { kit.LIGHTS_ROOM } else { kit.SPACE_LG }) && (usual == 0.0 || at.w >= usual); usual = at.w }
     }
 }
+
+test "the buttons under a question and the pasted pictures go under each other in a narrow window" {
+    for (wide, text, under) in [(W, 1.0f32, false), (375.0f32, 3.1f32, true)] {
+        let (a, w) = staged([asking(), harbour()])
+        a.w = wide
+        a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+        w = ui.Scene.open<In>(1024, wide, H)
+        w.prefer(.Instant)
+        a.frame(mut w)
+        let acts = a.s.id.child("chat").child("form").child("middle").child("acts")
+        let line: fn(ui.Id, u64, bool) -> ui.Id = { id, i, under => if under { id.child("line").index(i) } else { id } }
+        let (aside, reply) = (w.rect_of(line(acts, 0, under).child("aside")) ?? ui.Rect.zero(), w.rect_of(line(acts, 1, under).child("reply")) ?? ui.Rect.zero())
+        assert aside.h > 0.0 && reply.h > 0.0 && reply.x + reply.w <= wide && (reply.y >= aside.y + aside.h) == under
+        a.s.now = 1
+        a.frame(mut w)
+        for name in ["pasted-1", "pasted-2", "pasted-3"] { paste(mut a, mut w, 2, "/tmp/$name.png") }
+        let strip = a.s.id.child("chat").child("write").child("middle").child("attached")
+        let last = w.rect_of(line(strip, 2, under).child("picture2")) ?? ui.Rect.zero()
+        assert last.h > 0.0 && last.x >= 0.0 && last.x + last.w <= wide
+    }
+}

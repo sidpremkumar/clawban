@@ -79,3 +79,32 @@ test "a menu is never wider than the window, and else as wide as it was asked to
 priv fn draw_menu(wide: f32, mut v: ui.View<bool>) {
     v.stack("window", ui.Box.fill()) { mut v => menu(mut v, "menu", "Mission actions", Layer { from: ui.key("window"), at: ui.Rect.new(300.0, 20.0, 24.0, 24.0) }, [MenuItem { label: "Cancel mission…" }], wide, Theme.new(.Dark), { _ => true }) }
 }
+
+priv fn draw_measured(a: bool, mut v: ui.View<bool>) {
+    let (t, _) = (Theme.new(.Dark), a)
+    v.col("page", ui.Box.fill()) { mut v =>
+        for (i, as_, icon) in [(0u64, Badge.Mono, ""), (1, .Chip, "flag"), (2, .Pill, "")] {
+            let w = badge_width(mut v, "Harbour", t, as_, icon != "")
+            v.rect("w-$i", ui.Box { w: pt(w), h: pt(1.0) })
+            v.row("r-$i", ui.Box {}) { mut v => badge(mut v, "it", "Harbour", BadgeLook { as_, icon }, t) }
+        }
+        let w = toggle_width(mut v, "Sync to Linear", t)
+        v.rect("w-3", ui.Box { w: pt(w), h: pt(1.0) })
+        v.row("r-3", ui.Box {}) { mut v => toggle(mut v, "it", "Sync to Linear", ToggleLook {}, t, true) }
+        // Not all fit, and each still has its name.
+        flow(mut v, "whole", 100.0, 8.0, [60.0, 30.0, 40.0], { mut v, i => v.rect("part-$i", ui.Box { w: pt(30.0), h: pt(20.0) }) }, .Whole)
+    }
+}
+
+test "badges and check boxes are as wide as is said of them, and parts that keep their names go under each other" {
+    let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+    w.invalidate()
+    let _ = w.step_with(true, mut ui.FakeShell {}, ui.OutlineText {}, draw_measured)
+    let page = ui.key("page")
+    for i in 0..4u64 {
+        let (said, is) = (w.rect_of(page.child("w-$i")) ?? ui.Rect.zero(), w.rect_of(page.child("r-$i").child("it")) ?? ui.Rect.zero())
+        assert is.w > 13.0 && (said.w - is.w).abs() <= 1.5
+    }
+    let top = w.rect_of(page.child("whole")) ?? ui.Rect.zero()
+    for i in 0..3u64 { assert w.rect_of(page.child("whole").child("part-$i")) is .Some(at) && at.y == top.y + i.to_f32() * 25.0 }
+}

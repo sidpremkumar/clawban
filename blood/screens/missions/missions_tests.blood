@@ -648,6 +648,62 @@ test "at the usual size a stage and its words share a row, and in large text the
     }
 }
 
+test "on a phone nothing of a mission sticks out at the side, at the usual size and the largest" {
+    for text in [1.0f32, 3.1] {
+        for tab in 0..4u64 {
+            let r = rig(9000.0)
+            r.w = ui.Scene.open<In>(16384, 375.0, 9000.0)
+            r.w.prefer(.Instant)
+            r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+            // A proof that later commits made old, and a question of a mission whose name is long.
+            r.page.missions[1].mission.title = "Sort the ropes of the north pier before winter"
+            r.page.missions[1].mission.questions = [json.keep(data.Question { id: made_up_id(70), question: "Hemp or steel?", options: ["Hemp (Recommended)", "Steel"] })]
+            for i in 0..r.page.missions[1].stages.len() {
+                r.page.missions[1].stages[i].stage.proof = .Some("It holds.")
+                r.page.missions[1].stages[i].stage.proof_head_sha = .Some("abc1234567")
+            }
+            if tab > 0 { r.a.s.open(.Some(made_up_id(tab))) }
+            r.news()
+            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && !r.w.a11y.speak(node.id).contains("tab") { assert at.x + at.w <= 375.0 || at.y < 60.0 * text } }
+        }
+    }
+}
+
+test "what is asked fits between a phone's clock and its keyboard, and the keys reach its last line and its buttons" {
+    for (text, wide, top, keyboard, moves) in [(1.0f32, 520.0f32, 0.0f32, 0.0f32, false), (1.0, 375.0, 59.0, 336.0, false), (3.1, 375.0, 59.0, 0.0, true), (3.1, 375.0, 59.0, 336.0, true)] {
+        let r = rig()
+        r.w = ui.Scene.open<In>(8192, wide, 812.0)
+        r.w.prefer(.Instant)
+        r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+        r.a.s.taken = ui.Insets { top, bottom: keyboard }
+        r.a.s.open(.Some(made_up_id(2)))
+        r.settle()
+        r.a.s.on(.Ask { mission: made_up_id(2), act: .Cancel, from: r.a.s.at }, mut ui.Cmds.new<In>())
+        r.settle()
+        let (panel, list) = (r.a.s.sheet_id(), kit.sheet_list(r.a.s.above))
+        let words = list.child("rows").child("strip").child("words")
+        let (all, view) = (r.w.rect_of(panel) ?? ui.Rect.zero(), r.w.rect_of(list) ?? ui.Rect.zero())
+        assert all.y >= top && all.y + all.h <= 812.0 - keyboard && view.h >= 44.0
+        for button in ["cancel", "yes"] {
+            let at = r.w.rect_of(panel.child("foot").child(button).child("press")) ?? ui.Rect.zero()
+            assert at.h > 0.0 && at.x >= all.x && at.x + at.w <= all.x + all.w && at.y >= view.y + view.h && at.y + at.h <= all.y + all.h
+        }
+        // What fits stands at the top, as in any sheet, and nothing moves.
+        assert r.a.s.found.can_move() == moves && r.w.rect_of(words) is .Some(at) && at.y == view.y && at.w == view.w
+        r.key(.End)
+        let last = r.w.rect_of(words.child("which")) ?? ui.Rect.zero()
+        assert last.h > 0.0 && last.y + last.h <= view.y + view.h && last.x + last.w <= view.x + view.w
+        r.key(.Home)
+        // Tab goes to the switch, which comes into view for it, and on to the buttons.
+        r.input(.Focus { id: list.child("listens") })
+        for _ in 0..3 {
+            r.key(.Tab)
+            if r.w.focused() == r.find("Delete 2 unstarted cards") { break }
+        }
+        assert r.w.focused() == r.find("Delete 2 unstarted cards") && r.w.rect_of(r.w.focused()) is .Some(at) && at.y >= view.y && at.y < view.y + view.h
+    }
+}
+
 test "the sentences count what they speak of" {
     let m = data.Mission { id: made_up_id(1), title: "", goal: "" }
     assert details_words(m) == "Details" && how_it_runs(m) == "Pause after each stage · merging stays your call" && m.phase_label() == "Proposed"

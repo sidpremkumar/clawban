@@ -197,6 +197,8 @@ pub struct SheetLook {
     pub subtitle: str = ""
     pub w: f32 = 520.0
     pub h: f32 = 420.0
+    /// What of the window is something else's, such as a phone's clock and its keyboard. The sheet stays between.
+    pub taken: ui.Insets = ui.Insets.zero()
 }
 
 /// A sheet over the window: a bar with its title, a body, and a bar whose last button is the one thing it is for. `head`
@@ -207,9 +209,9 @@ pub fn sheet<Msg: std.Clone>(
     head: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>| -> (), foot: |mut ui.View<Msg>| -> (),
 ) {
     let window = v.vp()
-    let (w, h) = (std.num.min(s.w, window.w - EDGE * 2.0), std.num.min(s.h, window.h - EDGE * 2.0))
+    let (w, h) = (std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0), std.num.min(s.h, window.h - s.taken.top - s.taken.bottom - EDGE * 2.0))
     cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), false, move close) { mut v =>
-        v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
             raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
                 v.col("panel", ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }) { mut v =>
                     v.describe_dialog()
@@ -234,6 +236,22 @@ pub fn sheet<Msg: std.Clone>(
         }
     }
 }
+
+/// A `sheet` whose body scrolls where it is higher than its room, also with Page Up and Down and as Tab goes through it. The screen
+/// has `list`, a `Scroll` of one row, and calls its `measured` with `sheet_list`.
+@inline
+pub fn scrolled_sheet<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: SheetLook, list: Scroll, bars: Bars, t: Theme, move close: Msg,
+    send: |ScrollIn| -> Msg, body: |mut ui.View<Msg>| -> (), foot: |mut ui.View<Msg>| -> (),
+) {
+    let title = s.title.clone()
+    sheet(mut v, key, s, t, move close, { mut _v => }, { mut v =>
+        scroll(mut v, "list", title, list, ScrollLook { bars, takes_keys: true }, t, { what => send(what) }) { mut v, _ => body(mut v) }
+    }, { mut v => foot(mut v) })
+}
+
+/// Where the list of a `scrolled_sheet` is, by the sheet's own id.
+pub fn sheet_list(id: ui.Id) -> ui.Id { id.child("place").child("raised").child("panel").child("body").child("list") }
 
 pub struct Foot {
     /// What will happen, or which keys there are.
