@@ -22,6 +22,12 @@ void shell_hold(void);
 // the same frame as everything around it, and hides it while no frame has the slot. nil empties the slot (slots.m).
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
 
+// Has the slots in dialogs asked first for the clicks (slots.m).
+void shell_slots_raise(NSWindow *window);
+
+// Gives the keyboard to Blood's own view (composer.m).
+bool shell_keys_to_blood(NSWindow *window);
+
 // Slots from here on are for what moves (kit/moving.blood), which slots.m fills by itself with one of these (moving.m).
 enum : uint32_t { MOVING_SLOTS = 0x80000000 };
 @interface ShellMoving : NSView

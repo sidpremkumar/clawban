@@ -299,12 +299,10 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
     }
     let moving = p.scene.wants_frame_now()
     if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
-        let slots: Vec<SlotAt> = [slot_at(s) for s in p.scene.surfaces()]
-        Native.slots_place(p.shell.host_handle(), slots, 0)
+        let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]
+        Native.slots_place(p.shell.host_handle(), slots)
         // The time it took, and 0 when Blood dropped the frame. It forgets it then, but still has it to show again.
         p.misses = if p.shell.present(mut p.scene, kind, moving) == 0 { p.misses + 1 } else { 0 }
-        // Blood makes the view for a dialog as it shows the dialog's first frame, so what moves in it can't go in earlier.
-        if slots.view_of().any({ s => s.over == 1 }) { Native.slots_place(p.shell.host_handle(), slots, 1) }
         p.ticking = moving
     }
     if p.wanted && !p.shown {
@@ -313,10 +311,42 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
     }
 }
 
-priv fn slot_at(s: ui.engine.SurfacePlacement) -> SlotAt {
-    let shown: u32 = if s.visible { 1 } else { 0 }
-    let over: u32 = if s.overlay { 1 } else { 0 }
-    SlotAt { id: s.slot_id, shown, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h, clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl, over }
+priv fn bit(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+priv fn slot_at<Msg>(w: ui.Scene<Msg>, i: u64) -> SlotAt {
+    let s = w.surfaces()[i]
+    let node = w.slab.v.decl.surfaces[i].node
+    let part = ui.engine.clip_to(s.clip, s.rect)
+    let under = w.slab.out.hits.view_of().any({ h => h.blocks && h.node > node && ui.engine.clip_to(h.at, part) == part })
+    let (cut, light): (ui.Rect, f32) = if s.overlay { covered(w, node.to_u64(), part) } else { (ui.Rect.zero(), 1.0) }
+    SlotAt {
+        id: s.slot_id, shown: bit(s.visible), x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h
+        clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl, over: bit(s.overlay), under: bit(under)
+        cut_x: cut.x, cut_y: cut.y, cut_w: cut.w, cut_h: cut.h, light
+    }
+}
+
+/// The piece of `part` that lies behind something solid drawn after `node`, such as a list, a menu or a second dialog's panel: one
+/// box round it if there are several. And how much light what darkens all of `part`, as a second dialog does, leaves of it.
+priv fn covered<Msg>(w: ui.Scene<Msg>, node: u64, part: ui.Rect) -> (ui.Rect, f32) {
+    let light: f32 = 1.0
+    let shown = w.slab.shown
+    let (left, top, right, bottom): (f32, f32, f32, f32) = (part.x + part.w, part.y + part.h, part.x, part.y)
+    for k in node + 1..shown.presented.len() {
+        if !shown.style[k].overlay { continue }
+        let solid = if shown.style[k].bg is .Some(bg) { bg.a * shown.alpha[k] } else { 0.0 }
+        let both = ui.engine.clip_to(ui.engine.clip_to(shown.clip[k], shown.presented[k]), part)
+        if !(solid > 0.0 && both.w > 0.0 && both.h > 0.0) { continue }
+        if solid < 0.9 {
+            if both == part { light *= 1.0 - solid }
+            continue
+        }
+        left = std.num.min(left, both.x)
+        top = std.num.min(top, both.y)
+        right = std.num.max(right, both.x + both.w)
+        bottom = std.num.max(bottom, both.y + both.h)
+    }
+    (if left < right && top < bottom { ui.Rect { x: left, y: top, w: right - left, h: bottom - top } } else { ui.Rect.zero() }, light)
 }
 
 /// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.

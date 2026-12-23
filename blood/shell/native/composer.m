@@ -11,6 +11,18 @@ static CGFloat const ROOM = 6;
 
 static NSAttributedStringKey const LINK = @"ClawbanLink";
 
+bool shell_keys_to_blood(NSWindow *window) {
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        if ([NSStringFromClass(views[i].class) isEqual:@"UiMetalView"]) return [window makeFirstResponder:views[i]];
+        [views addObjectsFromArray:views[i].subviews];
+    }
+    static bool said;
+    if (!said) fprintf(stderr, "shell: Blood has no view of the class UiMetalView, so a box to write in can't give up the keyboard\n");
+    said = true;
+    return false;
+}
+
 // A mention: a rounded label that is one character to the caret.
 @interface ComposerPill : NSTextAttachmentCell
 @property NSColor *ink, *back, *ring;
@@ -107,20 +119,8 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 
 // Blood's own focus waits at this box (`stop_id` in kit/composer), so the Tab that leaves it moves on from there.
 - (void)leave:(NSEvent *)e {
-    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:self.window.contentView];
-    for (NSUInteger i = 0; i < views.count; i++) {
-        if (![NSStringFromClass(views[i].class) isEqual:@"UiMetalView"]) {
-            [views addObjectsFromArray:views[i].subviews];
-            continue;
-        }
-        [self.window makeFirstResponder:views[i]];
-        // Blood reads keys off the queue. This one goes back to its front, before those that were typed behind it.
-        [NSApp postEvent:e atStart:YES];
-        return;
-    }
-    static bool said;
-    if (!said) fprintf(stderr, "shell: Blood has no view of the class UiMetalView, so Tab can't leave a box to write in\n");
-    said = true;
+    // Blood reads keys off the queue. This one goes back to its front, before those that were typed behind it.
+    if (shell_keys_to_blood(self.window)) [NSApp postEvent:e atStart:YES];
 }
 
 - (void)paste:(id)sender {

@@ -18,6 +18,15 @@ pub struct SlotAt {
     radius: f32
     /// Whether it is in something drawn over the rest, such as a dialog.
     over: u32
+    /// Whether such a thing lies over it and takes its clicks and keys.
+    under: u32
+    /// The piece of it that something later in the front hides. Nothing at all is no such piece.
+    cut_x: f32
+    cut_y: f32
+    cut_w: f32
+    cut_h: f32
+    /// How much of its light is left under a second dialog that darkens it: 1 for all.
+    light: f32
 }
 
 pub extern service Native {
@@ -29,7 +38,7 @@ pub extern service Native {
     fn system() -> u64 = "shell_system";
     fn watch(host: u64) = "shell_watch";
     fn seen(host: u64) -> u64 = "shell_seen";
-    fn slots_place(host: u64, slots: [SlotAt], after: u64) = "shell_slots_place";
+    fn slots_place(host: u64, slots: [SlotAt]) = "shell_slots_place";
     fn moving_run(host: u64, run: u64) = "shell_moving_run";
     fn tints(parts: [f32]) = "shell_tints";
     fn bar(lines: [u8]) = "shell_bar";
