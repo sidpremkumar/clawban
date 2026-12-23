@@ -122,11 +122,7 @@ priv fn tell_watchers(
 priv fn end_watches(mut boards: data.Workspace, b: u64, at: base.Moment) {
     let board: data.Board = boards.boards[b].value.clone()
     if board.watched_prs.is_empty() { return }
-    let seats: Vec<data.Seat> = [.Captain, .Minion]
-    for mission in boards.missions.lookup(board.id.text()) ?? [] { if is_open(mission.value) { seats.push(.MissionMate(mission.value.id)) } }
-    let sitting: Vec<base.TextId<base.of.Thread>> = []
-    for seat in seats { if sits(boards, board.id, seat) is .Some(who) { sitting.push(who.thread_id.clone()) } }
     boards.boards[b].value.watched_prs = board.watched_prs.filter({ watch =>
-        board.completed_at.is_none() && at.ms <= watch.value.since.plus(WATCHED_FOR).ms && sitting.any({ one => data.same_thread(one, watch.value.thread_id) })
+        board.completed_at.is_none() && at.ms <= watch.value.since.plus(WATCHED_FOR).ms && is_crew(boards, board, watch.value.thread_id)
     })
 }

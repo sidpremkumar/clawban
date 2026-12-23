@@ -51,16 +51,16 @@ test "an agent's news goes to its mission's mate, else to the minion, else to th
     // What the board is like, and who hears that the agent finished.
     let cases: Vec<(str, str)> = [
         ("", "minion"), ("no minion", "captain"), ("nobody", ""), ("mission", "mission mate"), ("mission is over", "minion"), ("mate has left", "minion")
-        ("hands-off", ""), ("notes are off", ""), ("board is done", ""), ("is the minion", ""), ("is the mate", "")
+        ("hands-off", ""), ("notes are off", ""), ("board is done", ""), ("is the minion", ""), ("is the mate", ""), ("was the mate", "minion")
     ]
     for (like, who) in cases {
-        let thread: str = if like == "is the minion" { "mcp:Minion" } else if like == "is the mate" { "mate" } else { "t-1" }
+        let thread: str = if like == "is the minion" { "mcp:Minion" } else if like is "is the mate" | "was the mate" { "mate" } else { "t-1" }
         let w: data.Workspace = with_work(data.Agent { last_message: .Some("Done."), ..an_agent(thread, .Completed) })
         if like is "no minion" | "nobody" { w.boards[0].value.minion = .None }
         if like == "nobody" { w.boards[0].value.captain = .None }
-        if like is "mission" | "mate has left" | "is the mate" | "hands-off" { in_mission(mut w, .Build) }
+        if like is "mission" | "mate has left" | "is the mate" | "was the mate" | "hands-off" { in_mission(mut w, .Build) }
         if like == "mission is over" { in_mission(mut w, .Done) }
-        if like == "mate has left" {
+        if like is "mate has left" | "was the mate" {
             let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: text_of("mate") }
             w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: .Some(json.keep(left)), phase: .Build, title: "Grow" })])
         }
