@@ -26,6 +26,8 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
             // What it is told is `BoardRules.prompt`, asked for when it starts, and nobody else's words.
             let own: data.Start = how.clone()
             own.prompt = .None
+            // A coordinator works in the project's folder, whatever is said here.
+            own.worktree = .None
             next.push(.Crew(.Start { board, seat, how: own }))
         }
         .Seat { board, seat, thread } => {
@@ -47,8 +49,9 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
             next.push(.Crew(command.clone()))
         }
         .Post { board, mission, to, text } => { next = post(mut boards, board, mission, to, text, by, now)? }
-        // Going outside, a message and a notification are the engine's.
-        _ => fail no("The boards don't know that command.")
+        // What Clawban tells goes as it is, with the note of a mission that is owed it.
+        .Tell { board, seat, card, text, .. } => { next = if by == .Clawban { [.Crew(command.clone())] } else { tell(mut boards, board, seat, card, text, by, now)? } }
+        .NotifyUser { .. } => { next = notify_user(boards, command, by)? }
     }
     data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
 }

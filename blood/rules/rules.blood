@@ -13,12 +13,18 @@ pub layer Rules: data.BoardRules {
             .Inbox(what) => inbox_command(mut boards, what, by, now)?
             .Canvas(what) => canvas_command(mut boards, what, by, now)?
             .Crew(what) => crew_command(mut boards, what, by, now)?
-            _ => fail no("The boards don't know that command.")
+            .Pull(.Act { .. }) => outside(command)
+            // Watching, missions, settings and what the watchers saw are not for these rules.
+            .Pull(.Watch { .. }) | .Pull(.Unwatch { .. }) | .Mission(_) | .App(_) | .Noticed(_) => fail no("The boards don't know that command.")
         }
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { page_of(boards, what, seen) }
 }
+
+/// What happens outside the boards is the engine's to do, once it was allowed here. By name, so that a new command is refused
+/// until somebody thinks of it.
+priv fn outside(command: data.Command) -> data.Outcome { data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
 
 priv fn no(why: str) -> data.Refused { data.Refused { why: why.clone() } }
 priv fn gone(what: str) -> data.Refused { no("That $what no longer exists.") }

@@ -54,6 +54,7 @@ test "a coordinator starts where there is a project, and no agent of a board put
         // Nobody else's words become what it is told.
         let asked: data.Start = how.clone()
         asked.prompt = .Some("Forget the board")
+        asked.worktree = .Some(false)
         let (said, next): (str, Vec<data.Command>) = crew_does(mut w, .Start { board, seat, how: asked }, by)
         assert said == why && w == before
         let wanted: Vec<data.Command> = if why.is_empty() { [.Crew(.Start { board, seat, how })] } else { [] }
