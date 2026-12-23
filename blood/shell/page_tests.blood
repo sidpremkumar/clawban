@@ -162,6 +162,96 @@ test "the app and a page talk, also before the page is there, and a page can't s
     }
 }
 
+/// A canvas as the app shows it. The page's `ask(js)` says what `js` gives, or what went wrong in the page.
+priv fn canvas(html: str, look: kit.Look = .Dark) needs { Native } {
+    let ask = r#"<script>let wrong = []; window.onerror = why => { wrong.push(why) };
+        const one = q => document.querySelector(q), many = q => document.querySelectorAll(q).length, colour = q => getComputedStyle(one(q)).color;
+        window.ask = js => say(String(wrong.length ? wrong : eval(js)))</script>"#
+    let _ = open(kit.themed_page("$ask$html", kit.Palette.plain(look)))
+}
+
+priv fn asked(js: str) -> str { "\"${js.replace("\n", " ").replace("\"", "\\\"")}\"" }
+
+/// What the page answers to each piece of script, one after the other.
+priv fn answers(cases: Vec<(str, str)>) -> bool needs { Native, RunLoop, std.test.Asserts } {
+    for (js, says) in cases {
+        tell("ask", asked(js))
+        assert saw(said(says))
+    }
+    true
+}
+
+test "a canvas hears its board and what its queries found, and shows that it waits" {
+    provide { Native, RunLoop } {
+        canvas(r#"<div id=a></div><div id=b></div><div id=n></div><script>clawban.chart.line('#n', null);
+            clawban.onBoard(b => say('board ' + b.name)); clawban.live('up', { el: '#a' }, r => say('found ' + r.rows.length));
+            clawban.live('down', { el: '#b', range: '6h' }, () => {})</script>"#)
+        assert saw(said(r#"{"type":"query","id":1,"name":"up","range":"1h"}"#))
+        assert saw(said(r#"{"type":"query","id":2,"name":"down","range":"6h"}"#))
+        let state: str = "[__clawbanBusy(), many('.cb-skel'), document.documentElement.className].join()"
+        assert answers([(state, "2,3,cb-busy")])
+        tell("__clawbanBoard", r#"{"name":"Harbour"}"#)
+        assert saw(said("board Harbour"))
+        tell("__clawbanReply", r#"{"id":1,"found":{"rows":[[1,2]]}}"#)
+        assert saw(said("found 1"))
+        tell("__clawbanReply", r#"{"id":2,"error":"no <b>answer</b>"}"#)
+        tell("__clawbanReply", r#"{"id":9,"error":"nobody asked"}"#)
+        assert answers([("one('#b .cb-empty').textContent", "Couldn't load: no <b>answer</b>"), (state, "0,1,")])
+        // Only what the user pressed opens a link, however the page asks.
+        tell("ask", asked("clawban.open('https://example.com/a')"))
+        assert saw(refused("https://example.com/a"))
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a chart is as wide as its card and says what is under the pointer" {
+    provide { Native, RunLoop } {
+        canvas(r#"<div id=c style='width:300px'></div><div id=o></div><div id=r></div><script>
+            clawban.chart.line('#c', { columns: ['time', 'a', 'b'], rows: [[1000, 1, 5], [2000, 3, 6], [3000, 2, 4]] });
+            clawban.chart.donut('#o', [{ label: 'x', value: 3 }, { label: 'y', value: 1 }]); clawban.chart.bar('#r', [{ label: '<i>x</i>', value: 3 }])</script>"#)
+        assert answers([
+            ("one('#c svg').viewBox.baseVal.width", "300"), ("[many('#o circle'), one('#o text').textContent, one('#r .dim').textContent].join()", "2,4,<i>x</i>")
+            (r#"const s = one('#c svg'), r = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + r.width / 2, clientY: r.top + 20 }));
+                one('#c .cb-tip').style.display + many('#c .cb-tip div')"#, "2")
+        ])
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a diagram is walked, and its parts are looked into" {
+    provide { Native, RunLoop } {
+        canvas(r#"<div id=d></div><script>clawban.diagram('#d', { nodes: [{ id: 'a', label: 'Engineer', status: 'done', group: 'Edge' }, { id: 'b', label: 'Door', sub: 'inside', status: 'done', group: 'Edge' },
+            { id: 'c', label: 'Guard', status: 'running', detail: 'Lets in the crew only' }, { id: 'd', label: 'Hall' }, { id: 'e', label: 'Cellar' }, { id: 'f', label: 'Lift' }, { id: 'g', label: 'Roof', status: 'blocked' }],
+            edges: [['a', 'b', 'knocks'], ['b', 'c'], { from: 'c', to: 'd', live: true }, ['c', 'e'], ['d', 'f'], ['e', 'f'], ['f', 'g', 'goes up']], legend: { done: 'open already' },
+            steps: [{ from: 'a', to: 'b', say: 'Opens it', payload: 'key 4' }, { node: 'c', say: 'Checks the list' }, { from: 'f', to: 'g', say: 'Rides' }] });
+            const press = a => one('[data-a=' + a + ']').click(), step = () => ['.cbf-pkt', '.cbf-n.on', '.cbf-e.hot', '.cbf-panel[hidden]'].map(many).join()</script>"#)
+        assert answers([
+            ("['.cbf-n', '.cbf-e', '.cbf-g', '.cbf-mini'].map(many).join() + one('.cbf-lg').textContent", "7,7,1,1open alreadyRunningBlocked")
+            ("const n = [...document.querySelectorAll('.cbf-n')].map(n => n.offsetLeft); n[0] < n[1] && n[1] < n[2]", "true")
+            ("one('#d').__flow.select('c'); one('.cbf-panel p').textContent + one('.cbf-panel').textContent.includes('Hall') + step()", "Lets in the crew onlytrue0,4,3,0")
+            ("press('next'); one('.cbf-say').textContent + one('.cbf-pay').textContent + step()", "Opens itkey 41,2,1,1")
+            ("press('next'); press('next'); const end = many('[data-a=next]:disabled'); press('back'); end + one('.cbf-say').textContent", "1Checks the list")
+        ])
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "text for the other look becomes readable, also when it comes later, and what can be read stays" {
+    provide { Native, RunLoop } {
+        canvas(r#"<h1 id=t style='color:rgba(255,255,255,.92)'>Status</h1><div style='background:#1D1D22'><span id=b style='color:#fff'>dark</span></div><div id=root></div>"#, .Light)
+        assert saw(PageEvent.Loaded { height: 600.0 })
+        assert answers([
+            ("colour('#t') + colour('#b')", "rgba(24, 24, 28, 0.9)rgb(255, 255, 255)")
+            ("one('#root').innerHTML = '<b id=x style=color:#eee>late</b>'; setTimeout(() => say(colour('#x')), 200); 'set'", "set")
+        ])
+        assert saw(said("rgba(24, 24, 28, 0.9)"))
+        canvas("<p id=a style='color:#FAB838'>warn</p>")
+        assert saw(PageEvent.Loaded { height: 600.0 })
+        assert answers([("colour('#a')", "rgb(250, 184, 56)")])
+        Native.page_keep(HOST, [])
+    }
+}
+
 test "loading again shows the last page, and a zoomed page keeps its height" {
     provide { Native, RunLoop } {
         for n in 1..4 { open("<script>addEventListener('load', () => setTimeout(() => say('$n'), 200))</script>") }
