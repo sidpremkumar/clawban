@@ -372,6 +372,18 @@ test "a start that the rules put in another form is still the user's, and nothin
     }
 }
 
+test "only the user answers approvals, whoever else asks" {
+    let answer: data.Command = .Agent(.Answer { thread: base.TextId<base.of.Thread> { text: "t" }, request: "r", picked: ["Approve"], text: .None })
+    let callers: Vec<data.Caller> = agents()
+    callers.push(.User)
+    for by in callers {
+        provide { files.Fake, Titles } {
+            let o: Owner = opened("one")?
+            assert o.act_all([data.Ask { change: "a", by, command: answer.clone() }], AT).after == [Errand { command: answer.clone(), by_user: by == .User }]
+        }
+    }
+}
+
 test "an answer says that it was a dry run, and the same change again says what was so the first time" {
     provide { std.sys.Host, Titles } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
