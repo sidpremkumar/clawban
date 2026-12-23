@@ -355,7 +355,7 @@ test "a clone stays for any stash, and for any branch or commit that isn't on th
             let _ = by_hand(path, ["checkout", "-q", "feat-x"])?
             // Whatever git can't answer keeps it, about the clone or about the repository.
             y.say("lsof", "")
-            for (key, why) in [("git stash", "Whether its clone holds more isn't known"), ("git ls-files", "Submodules can't be looked for"), ("git status", "Uncommitted changes can't be looked for")] {
+            for (key, why) in [("git stash", "Whether its clone holds more isn't known"), ("git ls-files", "Its list of files can't be read"), ("git status", "Uncommitted changes can't be looked for")] {
                 y.say(key, "", 128, "fatal: broken")
                 assert stays(path, .GivenUp) == "$why: git failed. fatal: broken."
                 y.mute(key)
@@ -382,6 +382,7 @@ test "what git ignores keeps a worktree, unless a build makes it again" {
                 ("", ".DS_Store", ""), ("target/debug", "server.key", ""), ("web/node_modules/left/test", "ours.key", ""), ("web/node_modules/left", ".git", "")
                 ("", ".env.local", "An ignored file is nowhere else: .env.local."), ("web", "SERVER.KEY", "An ignored file is nowhere else: web/SERVER.KEY.")
                 ("target", ".env", "An ignored file is nowhere else: target/.env."), ("", "a.log", "It holds files that git ignores: a.log.")
+                ("", "target", "It holds files that git ignores: target.")
                 ("notes/old", "shop.sqlite", "An ignored file is nowhere else: notes/old/shop.sqlite; It holds files that git ignores: notes/.")
                 ("notes/lib/.git", "HEAD", "Another repository is inside it: notes/lib; It holds files that git ignores: notes/.")
             ] {
@@ -435,6 +436,14 @@ test "a worktree stays while something is under way in it, or something else liv
             assert stays(path, .GivenUp).contains("Another worktree is inside it: inner")
             let _ = by_hand(y.app, ["worktree", "remove", inner])?
             std.sys.Fs.remove_tree("$path/.claude")?
+            // A change that git was told not to see.
+            for how in ["skip-worktree", "assume-unchanged"] {
+                let _ = by_hand(path, ["update-index", "--$how", "README.md"])?
+                std.sys.write_text("$path/README.md", "work")?
+                assert stays(path, .GivenUp) == "Git was told not to look at all its files."
+                std.sys.write_text("$path/README.md", "hello\n")?
+                let _ = by_hand(path, ["update-index", "--no-$how", "README.md"])?
+            }
             // Another repository that the index only points to.
             let _ = by_hand(path, ["update-index", "--add", "--cacheinfo", "160000,${by_hand(path, ["rev-parse", "HEAD"])?},lib"])?
             let _ = by_hand(path, ["commit", "-q", "-m", "lib"])?

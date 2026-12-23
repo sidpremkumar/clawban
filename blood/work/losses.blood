@@ -23,6 +23,9 @@ priv const MOST_COMPARED: u64 = 67_108_864
 /// In all ignored folders together.
 priv const MOST_LOOKED_AT: u64 = 20_000
 
+/// macOS has no path with as many folders.
+priv const DEEPEST: u64 = 1_024
+
 /// How many changes `git status -z` has, and the ignored paths, a folder with a slash at its end.
 priv fn read_status(text: str) -> (u64, Vec<str>) {
     let (n, ignored): (u64, Vec<str>) = (0, [])
@@ -56,8 +59,10 @@ priv fn look_at_ignored(mut out: outside.Worktree, repo: str, ignored: Vec<str>)
         let bare = if path.ends_with("/") { "${path[..path.len() - 1]}" } else { path.clone() }
         // Nobody misses what the Finder makes for itself.
         if file_name(bare) == ".DS_Store" { continue }
-        let is_made_again = bare.split("/").any({ part => MADE_AGAIN.any({ name => name == part }) })
-        look_into(mut out, repo, bare, if is_made_again { 1 } else { 100 }, mut left)
+        let is_file = if (try std.sys.Fs.lstat("${out.path}/$bare")) is .Ok(it) { it.kind is .File } else { false }
+        let folders = if is_file { std.path.parent(bare) ?? "" } else { bare.clone() }
+        let is_made_again = folders.split("/").any({ part => MADE_AGAIN.any({ name => name == part }) })
+        look_into(mut out, repo, bare, if is_made_again { 1 } else { DEEPEST }, mut left)
         // Of a precious file the reasons say it already, when it is nowhere else.
         if !is_made_again && (path.ends_with("/") || !is_precious(file_name(bare))) { out.ignored.push(path.clone()) }
     }
@@ -101,12 +106,17 @@ priv fn look_for_others(mut out: outside.Worktree, listed: Result<Vec<Listed>, s
         }
         .Err(e) => out.why_not.push("Whether something is under way isn't known: ${words(e)}")
     }
-    let index = git(out.path, ["ls-files", "--stage", "-z"])
+    let index = git(out.path, ["ls-files", "-v", "--stage", "-z"])
     index.timeout_ms = FILES_MS
     let files = try said(index)
     match files {
-        .Ok(text) => if text.split("\0").any({ line => line.starts_with("160000 ") }) { out.why_not.push("It has a submodule") }
-        .Err(e) => out.why_not.push("Submodules can't be looked for: ${words(e)}")
+        // `H` is a file like any other. The user can have told git not to look at one, and then no change in it shows.
+        .Ok(text) => for line in text.split("\0") {
+            if line.is_empty() { continue }
+            if !line.starts_with("H ") { note(mut out, "Git was told not to look at all its files") }
+            if line.contains(" 160000 ") { note(mut out, "It has a submodule") }
+        }
+        .Err(e) => out.why_not.push("Its list of files can't be read: ${words(e)}")
     }
     // Whether the list can be read is asked with the lock.
     if listed is .Ok(all) { for one in all { if is_inside(real(one.path) ?? one.path, out.path) { out.why_not.push("Another worktree is inside it: ${file_name(one.path)}") } } }
