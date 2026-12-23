@@ -8,10 +8,12 @@ priv fn is_fresh(m: data.Mission) -> bool {
 }
 
 const TAKEN: str = "Somebody else took that mission over, or its mate left, while this one started."
+const DELETED: str = "That mission was deleted while its new mate started."
 const OVER: str = "That mission was over by the time its new mate had started."
 
-/// A mission's mate was started, replaced or settled. `was` is who had the mission when that began.
-fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Option<base.TextId<base.of.Thread>>) fails { data.Refused } {
+/// A mission's mate was started, replaced or settled. `was` is who had the mission when that began, and `handoff` what they left for
+/// the one that takes over.
+fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Option<base.TextId<base.of.Thread>>, handoff: Option<data.HandoffDigest>) fails { data.Refused } {
     if now.settled ?? false {
         // Only the mate that is there, and only once the mission is over.
         if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) && !is_open(m.phase) {
@@ -31,6 +33,7 @@ fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Op
         }
         let is_next: bool = if was is .Some(before) { data.same_thread(there.value.thread_id, before) } else { false }
         if !is_next { fail no(TAKEN, m.title) }
+        if handoff is .Some(left) { m.handoff_digest = .Some(json.Kept<data.HandoffDigest> { value: left.clone(), extras: if m.handoff_digest is .Some(old) { old.extras.clone() } else { [] } }) }
         m.mate = .Some(json.keep(now.clone()))
         return
     }
@@ -72,15 +75,18 @@ const LOST_MOST: u64 = 4000
 
 /// The milestone in Linear as it was last written or read. A name or a description that changed there is taken over, unless
 /// the mission changed it too. Then the mission's goes to Linear, and what it replaces there comes back as lines for the log.
-fn milestone_saved(mut m: data.Mission, linear: data.MissionLinear, board: str) -> Vec<str> {
+fn milestone_saved(mut m: data.Mission, board: data.Board, linear: data.MissionLinear) -> Vec<str> {
+    if !m.sync_to_linear || !is_linked(board, linear.project_id) { return [] }
+    let is_known: bool = if m.linear is .Some(old) { old.value.milestone_id == linear.milestone_id } else { false }
     // Not under the user's eyes while they read a plan. What was last written stays as it is too, so the change still counts
     // as one made there, and the next look at Linear after the approval brings it again.
-    if m.phase == .Approve { return [] }
+    if is_known && m.is_being_read() { return [] }
     let lost: Vec<str> = []
     let extras: Vec<json.Extra> = if m.linear is .Some(old) { old.extras.clone() } else { [] }
-    if m.linear is .Some(old) {
+    // One that was just made is only noted, also while the user reads, or the mission would get a second one. It has the mission's own words.
+    if is_known && m.linear is .Some(old) {
         let was: data.MissionLinear = old.value.clone()
-        let where: str = "$board: Linear's own change to mission \"${m.title}\" gave way to the one made in Clawban"
+        let where: str = "${board.name}: Linear's own change to mission \"${m.title}\" gave way to the one made in Clawban"
         if m.title == was.pushed_name { m.title = linear.pushed_name.clone() }
         else if linear.pushed_name != was.pushed_name && linear.pushed_name != m.title { lost.push("$where. Its name there was: ${one_line(linear.pushed_name, LOST_MOST)}") }
         if m.goal == was.pushed_goal { m.goal = linear.pushed_goal.clone() }
@@ -90,11 +96,12 @@ fn milestone_saved(mut m: data.Mission, linear: data.MissionLinear, board: str) 
     lost
 }
 
+priv fn is_linked(board: data.Board, project: base.TextId<base.of.LinearProject>) -> bool { if board.linear is .Some(link) { link.value.project_id == .Some(project.clone()) } else { false } }
+
 /// `project` is the one that was read. The user may have linked the board to another meanwhile, and the milestone isn't missed there.
 fn milestone_gone(mut m: data.Mission, board: data.Board, milestone: base.TextId<base.of.LinearMilestone>, project: base.TextId<base.of.LinearProject>) {
-    let is_linked: bool = if board.linear is .Some(link) { link.value.project_id == .Some(project.clone()) } else { false }
     let is_its_own: bool = if m.linear is .Some(to) { to.value.milestone_id == milestone } else { false }
-    if !is_linked || !is_its_own { return }
+    if !is_linked(board, project) || !is_its_own { return }
     m.linear = .None
     m.sync_to_linear = false
     m.linear_note = .Some("The Linear milestone was deleted, so sync was turned off.")

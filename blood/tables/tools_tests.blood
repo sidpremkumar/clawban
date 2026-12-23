@@ -1,0 +1,57 @@
+/// Against the recorded list of the shipped server, in `samples/`.
+namespace tables
+
+/// Where the table differs from the recorded list on purpose, and why: the line as `lines` has it. None does so far.
+const ON_PURPOSE: [(str, str); 0] = []
+
+/// One line for each word of `value`, with the way to it. The order counts, but not that of the keys and of what is required.
+priv fn lines(value: std.json.Value, path: str, mut into: Vec<str>) {
+    // One of its own for an empty object, too.
+    if value.len() == 0 || !value.is_object() && !value.is_array() { into.push("$path = ${value.encode()}") }
+    match value {
+        .Object { keys, values } => { for i in 0..keys.len() { lines(values[i], "$path.${keys[i]}", mut into) } },
+        .List { items } => { for i in 0..items.len() { lines(items[i], if path.ends_with(".required") { "$path" } else { "$path[$i]" }, mut into) } },
+        _ => {},
+    }
+}
+
+priv fn recorded(name: str) -> std.json.Value needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.Value.parse(std.sys.Fs.read_text("tables/samples/$name.json")?)?
+}
+
+test "the tools are the recorded ones, name by name and argument by argument" {
+    provide { std.sys.Host } {
+        let list = recorded("tools")?
+        let ours = tools()
+        assert ours.len() == 55 && list.len() == 55
+        let differs: Vec<str> = []
+        for i in 0..ours.len() {
+            let (mine, theirs): (Vec<str>, Vec<str>) = ([], [])
+            lines(std.json.Value.parse(ours[i].definition())?, "${ours[i].name}", mut mine)
+            lines(list.at(i)?, "${ours[i].name}", mut theirs)
+            assert theirs.len() > 2
+            for line in mine { if !theirs.contains(line) { differs.push("ours: $line") } }
+            for line in theirs { if !mine.contains(line) { differs.push("recorded: $line") } }
+        }
+        std.test.assert_eq("differences", differs, [line.clone() for (line, _) in ON_PURPOSE])
+    }
+}
+
+test "each role has the recorded tools" {
+    provide { std.sys.Host } {
+        let roles = recorded("roles")?
+        for (role, may) in [("card", 0u64), ("mate", 1), ("mate", 2), ("minion", 3)] {
+            let theirs: Vec<str> = []
+            lines(roles.get(role)?, "", mut theirs)
+            let ours = [t.name.clone() for t in tools() if [t.who.card, t.who.captain, t.who.mate, t.who.minion][may]]
+            std.test.assert_eq(role, ours.len(), theirs.len())
+            for name in ours { assert theirs.any({ line => line.ends_with(" = \"clawban_$name\"") }) }
+        }
+        // Closed to every role: exactly these, and none of them is a role's as well.
+        let own: Vec<str> = []
+        lines(roles.get("interactive_only")?, "", mut own)
+        let ours = tools().filter({ t => t.who.interactive_only })
+        assert own.len() == 3 && ours.len() == 3
+        for t in ours { assert t.who == INTERACTIVE && own.any({ line => line.ends_with(" = \"clawban_${t.name}\"") }) }
+    }
+}

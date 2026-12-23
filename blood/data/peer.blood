@@ -9,6 +9,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     let .Some(program) = from else { return false }
     match call {
         .Hello { .. } | .News { .. } => true
+        .Read(.Who { .. }) | .Denied(_) => program == .Server
         .Read(what) => !(what is .Everything || what is .Pushes { .. }) && (program == .Server || !(what is .Looking || what is .Cards { .. }))
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
@@ -32,7 +33,9 @@ pub fn Command.has_tool(command: Command) -> bool {
         }
         .Card(what) => what.has_tool()
         .Agent(what) => match what {
-            .Start { .. } | .Send { .. } | .Answer { .. } | .Detach { .. } => true
+            .Start { .. } | .Answer { .. } | .Detach { .. } => true
+            // By its path an agent could have any file of the user's read.
+            .Send { pictures, .. } => pictures.is_empty()
             // A worktree goes only at the user's word, and a card's own agent isn't replaced.
             .Settle { remove_worktree, .. } => !remove_worktree
             .Import { card, .. } => card.is_none()

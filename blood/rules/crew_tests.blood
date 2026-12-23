@@ -238,7 +238,7 @@ test "whoever hears of new instructions is noted to know them, but nobody who ca
         for (thread, version) in [(name.clone(), Option<u32>.Some(28)), ("somebody", .None)] {
             let w: data.Workspace = staffed(true, true)
             let before: data.Workspace = w.clone()
-            assert noticed(mut w, .Instructed { board, seat, thread: text_of(thread), version: 28 }, now())?.next.is_empty()
+            assert noticed(mut w, data.Settings {}, .Instructed { board, seat, thread: text_of(thread), version: 28 }, now())?.next.is_empty()
             let .Some(one) = sits(w, board, seat) else { assert false; return }
             assert one.instructions_version == version && one.thread_id.text == name && (w == before) == version.is_none()
         }
