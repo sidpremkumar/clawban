@@ -3,6 +3,7 @@ namespace mac
 
 @derive(Eq) pub enum TrayIn {
     Agent { card: base.Id<base.of.Card>, what: sidebar.AgentDo }
+    QuickAdd
     NewCard
     Open
 }
@@ -28,6 +29,7 @@ fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
         }
         if !is_first { m.line() }
     }
+    m.item("Quick Add…", .Tray { what: .QuickAdd })
     m.item("New Card…", .Tray { what: .NewCard })
     m.item("Open Clawban", .Tray { what: .Open })
     m.line()
@@ -45,11 +47,15 @@ priv fn Mac.come(mut a: Mac) {
 }
 
 fn Mac.on_tray(mut a: Mac, what: TrayIn, mut cmds: ui.Cmds<Msg>) {
+    if what is .QuickAdd {
+        a.window.quick.open()
+        return
+    }
     // An agent's own app opens without the window, once that is there. Until then the window says that it isn't.
     a.come()
     match what {
-        .Agent { card, what } => a.on_side(.Agent { card, what: what.clone() }, mut cmds)
+        .Agent { card, what: does } => a.on_side(.Agent { card, what: does.clone() }, mut cmds)
         .NewCard => a.run(.NewCard, mut cmds)
-        .Open => {}
+        .QuickAdd | .Open => {}
     }
 }

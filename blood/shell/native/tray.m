@@ -31,19 +31,39 @@ static NSImage *tray_icon(bool filled) {
 
 static NSString *text_of(const uint8_t *text, size_t len) { return [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding] ?: @""; }
 
+static NSStatusItem *g_item;
+
 // The first call puts the item there. It stays until the app ends.
 void shell_tray(const uint8_t *text, size_t len, const uint8_t *count, size_t count_len, const uint8_t *label, size_t label_len) {
-    static NSStatusItem *item;
-    if (!item) item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    item.menu = shell_make_menu(text, len, tray());
-    item.button.title = text_of(count, count_len);
-    item.button.image = tray_icon(count_len > 0);
-    item.button.imagePosition = count_len ? NSImageLeading : NSImageOnly;
-    item.button.toolTip = @"Clawban";
-    item.button.accessibilityLabel = text_of(label, label_len);
+    if (!g_item) g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+    g_item.menu = shell_make_menu(text, len, tray());
+    g_item.button.title = text_of(count, count_len);
+    g_item.button.image = tray_icon(count_len > 0);
+    g_item.button.imagePosition = count_len ? NSImageLeading : NSImageOnly;
+    g_item.button.toolTip = @"Clawban";
+    g_item.button.accessibilityLabel = text_of(label, label_len);
 }
 
 void shell_to_front(void) {
     for (NSWindow *window in NSApp.windows) if (window.isMiniaturized) [window deminiaturize:nil];
     [NSApp activateIgnoringOtherApps:YES];
+}
+
+// Under the item, and with the keyboard. It is asked to close as soon as something else gets that, as a menu does.
+void shell_under_tray(uint64_t host) {
+    NSWindow *window = shell_window(host);
+    if (!window) return;
+    NSWindow *bar = g_item.button.window;
+    if (bar.screen) {
+        NSRect at = [bar convertRectToScreen:[g_item.button convertRect:g_item.button.bounds toView:nil]], all = bar.screen.visibleFrame;
+        CGFloat left = MAX(NSMinX(all), MIN(NSMidX(at) - NSWidth(window.frame) / 2, NSMaxX(all) - NSWidth(window.frame)));
+        [window setFrameTopLeftPoint:NSMakePoint(left, NSMinY(at))];
+    } else [window center];
+    [window makeKeyAndOrderFront:nil];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification object:window queue:nil usingBlock:^(NSNotification *n) {
+        (void)n;
+        enum { QUIT = 10 };
+        blood_ui_post_event(host, QUIT, 0, 0, 0);
+        shell_wake();
+    }];
 }
