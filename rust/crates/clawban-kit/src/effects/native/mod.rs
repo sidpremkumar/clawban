@@ -1,6 +1,6 @@
 //! What moves for hours, turned by macOS instead of by drawing the window again.
 //!
-//! Rune draws the whole window for each step of one small loop, which costs a tenth of a processor core for as long as an
+//! Rune draws the whole window for each step of one small loop, which costs 6 to 11% of a processor core as long as an
 //! agent works (`docs/perf-spinner.md` has the figures). Here each loop is a Core Animation layer in a slot Rune lays out,
 //! clips and cuts popovers out of, and the app sleeps while it turns.
 //!

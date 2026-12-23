@@ -1,24 +1,25 @@
 # What a spinner costs
 
-While an agent works, something in the window moves for hours. Rune draws the whole window again for every step of it, 30
-times a second. This is what that cost, and what it costs now that macOS's Core Animation turns those things.
+While an agent works, something in the window moves for hours. Rune draws the whole window again for every step of it,
+30 times a second. This is what that cost, and what it costs now that macOS's Core Animation turns those things.
 
-**Result:** OPEN: to be filled in from the measurement.
+**So far:** in a pilot and one run a scene, the app with something moving in it used about as much CPU as with nothing
+moving, 0.03% of a core, where it used 6 to 11% before. That is too few runs for a verdict. The full comparison, three
+runs a scene, visible and hidden, follows at the end of the project.
 
 ## How it was measured
 
-- **Machine:** Apple M3 Pro, macOS 26.5, on mains power, one display. Nothing else was building, testing or simulating: the
-  script doesn't start beside such a process and throws away a run in which one begins. The load average is beside each run.
-- **Before:** `main` at 8c26a66e plus the scenes below. **After:** 2c620539. Both built with
+- **Machine:** Apple M3 Pro, macOS 26.5, on mains power, one display. The Mac was not quiet: other programs of its user
+  ran, so the load average and the whole Mac's CPU (100% is one core) are beside each run. The script doesn't start
+  beside a build, a check or a simulator, and throws away a run in which one begins.
+- **Before:** `main` at 8c26a66e plus the scenes below. **After:** this change on the same `main`. Both built with
   `cargo build --release -p clawban-mac -p clawban-workbench`. Building the Workbench along turns on Rune's `tooling`
-  feature, without which a release build ignores `--size`; the app that ships doesn't have it. Both sides were built alike.
-- **Window:** `clawban --demo --size 1400x900 --scene NAME`, made-up data, its own empty `CLAWBAN_HOME`, dark.
-- **Figures:** CPU is the process's user and system time (100% is one core); its peak is the busiest second. Memory is the
-  physical footprint. Both come from outside the process, once a second for 20 s, 8 s after the start. The program is the
-  one PR #374 measured its trial with. WindowServer is the share of a core macOS's compositor used meanwhile, for everything
-  on the screen, as Core Animation's work is done there and not in the app.
-- **Order:** before and after in turn, three runs of 20 s each. Hidden windows ran side by side, visible ones one at a time. Every run is in the tables. Where three runs
-  differ among themselves by more than before differs from after, it says "no measurable difference".
+  feature, without which a release build ignores `--size`; the app that ships doesn't have it.
+- **Window:** `clawban --demo --size 1400x900 --scene NAME`, made-up data, its own empty `CLAWBAN_HOME`, dark, in front
+  and with the keyboard.
+- **Figures:** CPU is the process's user and system time (100% is one core); its peak is the busiest second. Memory is
+  the physical footprint. Both come from outside the process, once a second for 20 s, 8 s after the start, with the
+  program PR #374 measured its trial with.
 
 | Scene | What moves |
 | --- | --- |
@@ -27,20 +28,60 @@ times a second. This is what that cost, and what it costs now that macOS's Core 
 | `board/busy` | The same, and a working card: the light round it and its claw |
 | `captain/tool-running` | A chat with a running tool: spinners in the chat, the sidebar and the header, and the card behind |
 
-## Before
+## The pilot
 
-OPEN
+One spinner in the sidebar and nothing else changed yet, one run of 18 s each. The load wasn't written down.
 
-## After
+| Build | CPU average | CPU peak | Memory average |
+| --- | --- | --- | --- |
+| before | 10.77% | 14.17% | 192 MB |
+| after | 0.04% | 0.06% | 69 MB |
 
-OPEN
+## The runs that finished
+
+Visible, one at a time, nine of the 24 planned. Someone came back to the Mac in the tenth, which ended it. Another
+build, of 14 s, ran shortly before the first of them (`rest/agent-elsewhere`, before).
+
+| Scene | Build | Run | CPU average | CPU peak | Memory average | Memory peak | Load, start to end | Whole Mac's CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `rest/idle` | before | 1 | 0.03% | 0.07% | 69 MB | 69 MB | 4.98 to 4.11 | 169% |
+| `rest/idle` | after | 1 | 0.03% | 0.05% | 69 MB | 69 MB | 4.11 to 3.74 | 206% |
+| `rest/idle` | before | 2 | 0.04% | 0.07% | 69 MB | 69 MB | 5.07 to 4.61 | 140% |
+| `rest/agent-elsewhere` | before | 1 | 5.89% | 8.49% | 192 MB | 192 MB | 6.10 to 5.21 | 298% |
+| `rest/agent-elsewhere` | after | 1 | 0.03% | 0.07% | 69 MB | 69 MB | 3.68 to 3.26 | 214% |
+| `board/busy` | before | 1 | 7.92% | 11.24% | 195 MB | 195 MB | 3.26 to 3.85 | 181% |
+| `board/busy` | after | 1 | 0.03% | 0.05% | 72 MB | 72 MB | 3.85 to 5.08 | 547% |
+| `captain/tool-running` | before | 1 | 6.08% | 11.61% | 219 MB | 219 MB | 5.08 to 6.29 | 552% |
+| `captain/tool-running` | after | 1 | 0.03% | 0.08% | 92 MB | 92 MB | 6.29 to 4.90 | 225% |
+
+Hidden, all eight side by side, three rounds. **These don't show what a hidden window costs:** the script didn't check
+that the windows were hidden, and the figures of `captain/tool-running` before, in rounds 2 and 3, look like those of a
+visible one. They are here so that nothing is left out. Load, start to end: 4.49 to 6.09, 6.09 to 4.98, 4.98 to 4.98;
+the whole Mac's CPU: 300%, 204%, 259%.
+
+| Scene | Build | Round 1 | Round 2 | Round 3 |
+| --- | --- | --- | --- | --- |
+| `rest/idle` | before | 0.00%, 47 MB | 0.01%, 50 MB | 0.00%, 49 MB |
+| `rest/idle` | after | 0.01%, 48 MB | 0.03%, 68 MB | 0.00%, 47 MB |
+| `rest/agent-elsewhere` | before | 0.00%, 48 MB | 0.01%, 49 MB | 0.00%, 47 MB |
+| `rest/agent-elsewhere` | after | 0.00%, 49 MB | 0.01%, 49 MB | 0.00%, 49 MB |
+| `board/busy` | before | 0.00%, 51 MB | 0.01%, 52 MB | 0.00%, 51 MB |
+| `board/busy` | after | 0.00%, 49 MB | 0.01%, 52 MB | 0.00%, 52 MB |
+| `captain/tool-running` | before | 0.00%, 51 MB | 8.88%, 196 MB | 5.96%, 196 MB |
+| `captain/tool-running` | after | 0.00%, 53 MB | 0.05%, 73 MB | 0.00%, 53 MB |
+
+## Still to be measured
+
+- Three runs a scene, and hidden windows with a check that they are hidden.
+- WindowServer, macOS's compositor, which does the moving now. The script rounded its figure to 5% of a core, too
+  coarsely to say whether it works more or less than before.
 
 ## How it works
 
 `clawban-kit/src/effects/native` is one module with one way in. Screens still call `spinner(...)`, `pulse_dot(...)`,
-`running_border(...)` and `claw(...)`. In a window of the Mac app each of these puts a Core Animation layer in one of Rune's
-native slots (`El::native_view`): Rune lays the slot out, clips it and cuts out what lies over it, macOS turns the layer, and
-the app sleeps. Everywhere else they draw as before.
+`running_border(...)` and `claw(...)`. In a window of the Mac app each of these puts a Core Animation layer in one of
+Rune's native slots (`El::native_view`): Rune lays the slot out, clips it and cuts out what lies over it, macOS turns
+the layer, and the app sleeps. Everywhere else they draw as before.
 
 Rune still draws these, at the old cost:
 
@@ -53,8 +94,8 @@ A test goes through every scene of the app and fails if Rune draws one again and
 
 ## It looks the same
 
-Before is above, after below, a quarter of a second apart. The two weren't started together, so they are at different points
-of their turn.
+Before is above, after below, a quarter of a second apart. The two weren't started together, so they are at different
+points of their turn.
 
 A working card, dark and light:
 
@@ -84,7 +125,7 @@ The spinners in the sidebar, on a tool and above the composer, light:
 | Text scaling | The slot has the spinner's size at every scale | Test |
 | Several windows | Each has its own layers | Test |
 | The view goes away | Its layers are let go. After closing and opening the window again only its own five are there | Test, `heap` |
-| Hidden window | No CPU to speak of, and it turns when shown again | Measured, picture |
+| Hidden window | It turns when shown again. Its CPU is still to be measured | Picture |
 | Reduce Motion | As before: only the spinner turns | Test |
 | VoiceOver, clicks, the Tab key | Passed over; what is under it gets the click | Test |
 
