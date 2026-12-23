@@ -93,3 +93,18 @@ priv fn is_in(path: str, folder: str) -> bool needs { std.sys.Fs } {
 priv fn id_of(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
     (std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return .None).file_id()
 }
+
+const KEPT_FOR: base.Span = base.Span.hours(7 * 24)
+
+/// Takes away the pictures of canvases that nobody fetched for a week. For the start of the engine, which goes on whatever becomes of it.
+pub fn clear_renders(home: str, at: base.Moment) needs { Keeper, std.sys.Fs } {
+    let own: Option<files.Folder> = try Keeper.folder(home, .Renders)
+    let .Some(folder) = own else { return }
+    let path: str = std.path.join(home, "renders")
+    for entry in std.sys.Fs.list(path) ?? [] {
+        if !entry.name.starts_with("canvas-") || !entry.name.ends_with(".png") { continue }
+        // About the name itself: what a link leads to is none of Clawban's. The others still go when one can't.
+        let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? continue
+        if stat.kind is .File && at.since(base.Moment.at(stat.modified)).ms > KEPT_FOR.ms { let _ = (try folder.remove(entry.name)).is_ok() }
+    }
+}

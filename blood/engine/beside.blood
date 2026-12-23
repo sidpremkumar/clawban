@@ -25,7 +25,7 @@ priv bundle Wire = { std.sys.Net, std.sys.Poll, std.sys.Clock, Codes }
 /// time limit nothing is asked again.
 pub layer Beside(path: str, build: str, patience: Patience): data.Engine needs { Wire } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
-        let ms: u64 = if is_remembered(ask.command) { patience.call_ms } else { patience.long_ms }
+        let ms: u64 = if answers_late(ask.command) { patience.long_ms } else { patience.call_ms }
         match reply_to(path, build, .Act(ask.clone()), ms, patience)? { .Did(answer) => answer.clone(), .Refused(why) => fail why.clone(), _ => fail data.Gone { may_have_acted: true } }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
@@ -42,13 +42,6 @@ pub fn tell_denied(path: str, build: str, what: data.Denial) needs { Wire } {
     let _ = (try once(path, build, line_of(.Denied(what.clone())), end, end)).is_ok()
 }
 
-/// Whether the engine keeps what came of it before it answers. The others are answered only when something outside is done, which takes
-/// long, and an engine that ended meanwhile left no word of it.
-priv fn is_remembered(command: data.Command) -> bool {
-    !(command is .Agent(.Start { .. } | .QuickTask { .. }) || command is .Crew(.Start { .. } | .Replace { .. }) || command is .Canvas(.Draw { .. }) || command is .Card(.CreateTicket { .. })
-        || command is .App(.SetSecret { .. } | .SignIn | .Tools { .. } | .RexHook { .. } | .Clove { .. }))
-}
-
 priv fn line_of(move call: data.Call) -> str { "${std.json.encode<Asks>(Asks { v: data.WIRE, call })}\n" }
 
 priv fn reply_to(path: str, build: str, call: data.Call, ms: u64, patience: Patience) -> data.Reply needs { Wire } fails { data.Gone } {
@@ -56,7 +49,7 @@ priv fn reply_to(path: str, build: str, call: data.Call, ms: u64, patience: Pati
     if line.len() > MOST_BYTES { return .Refused(data.Refused { why: "That is too much at once." }) }
     let acts: bool = call is .Act(_)
     // Whoever waits for news wants to hear at once that the engine is gone.
-    let again: bool = match call { .Act(ask) => is_remembered(ask.command), .Read(_) => true, _ => false }
+    let again: bool = match call { .Act(ask) => !answers_late(ask.command), .Read(_) => true, _ => false }
     let end: u64 = std.sys.Clock.now() + ms * MS
     let (back, was_cut): (u64, bool) = (std.num.min<u64>(end, std.sys.Clock.now() + patience.back_ms * MS), false)
     loop {
