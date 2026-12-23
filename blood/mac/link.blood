@@ -13,7 +13,6 @@ pub enum Came {
     Unread { it: data.Unread }
     /// How the command `n` ended. Nothing asks for it a second time after this.
     Ended { n: u64, how: Ended }
-    Wished { number: u64, wish: data.Wish }
 }
 
 pub enum Ended { Did(data.Answer), Refused(data.Refused), Gone(data.Gone) }
@@ -39,7 +38,10 @@ priv const LONG: u64 = 4
 /// How long the engine may hold a question for news back.
 priv const NEWS_MS: u64 = 60_000
 
-pub bundle Threads = { data.Engine, data.EngineHost, shell.Waker }
+/// Tells the engine how something went that only the app can do for it.
+pub shareable service Wishes { fn answer(number: u64, granted: bool, why: str); }
+
+pub bundle Threads = { data.Engine, data.EngineHost, Wishes, shell.Waker }
 
 pub fn Link.new() -> Link {
     Link {
@@ -130,7 +132,7 @@ fn keep_engine(build: str, wants: std.sync.Channel<Need>, came: std.sync.Channel
             let news: data.News = data.Engine.news(engine, last, NEWS_MS) catch { data.Gone { .. } => break }
             engine = news.engine.clone()
             last = news.last
-            for event in news.events { if event is .Wished { number, wish } { tell(came, .Wished { number, wish: wish.clone() }) } }
+            for event in news.events { if event is .Wished { number, .. } { Wishes.answer(number, false, "This Clawban can't do that yet.") } }
             if news.missed || !news.events.is_empty() { let _ = wants.send(.News(news)) }
         }
         if !tries.is_closed() { tell(came, .Apart { why: data.Refused { why: "Clawban's engine stopped. It starts again by itself." }, gave_up: false }) }

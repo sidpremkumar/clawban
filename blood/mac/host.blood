@@ -27,7 +27,9 @@ bundle Hosts = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, engi
 /// `socket` is where the engines of this data folder answer, and `program` the engine's own.
 ///
 /// One that can't begin says why in a line on its standard output, a `data.Refused`, and ends. Otherwise it writes nothing there.
-layer Beside(socket: str, build: str, program: str, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>): data.EngineHost needs { Hosts } {
+layer Beside(socket: str, build: str, program: str, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>): data.EngineHost, Wishes needs { Hosts } {
+    fn answer(number: u64, granted: bool, why: str) { engine.tell_granted(socket, build, number, granted, why) }
+
     fn hello(mine: str) -> Option<str> { engine.build_at(socket, mine, ANSWER_MS) }
 
     fn start() fails { data.Refused } {

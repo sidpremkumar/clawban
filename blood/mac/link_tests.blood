@@ -4,14 +4,14 @@ namespace mac
 priv struct Far {
     /// How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
     engine: u64 = 1, is_up: bool = true, can_start: bool = true, starts: u64 = 0
-    events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = []
+    events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
     /// A long command waits for this.
     may_go_on: bool = false
 }
 
 priv fn moment() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }) }
 
-layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost needs { std.sys.Clock } {
+layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost, Wishes needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         while takes_long(ask.command) && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
         Shared.with_mutex(state) { mut f => f.asks.push(ask.command.clone()) }
@@ -38,6 +38,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
             moment()
         }
     }
+    fn answer(number: u64, granted: bool, why: str) { Shared.with_mutex(state) { mut f => f.answered.push((number, granted)) } }
     fn hello(mine: str) -> Option<str> { Shared.with_mutex(state) { mut f => if f.is_up { .Some(mine.clone()) } else { .None } } }
     fn start() fails { data.Refused } {
         Shared.with_mutex(state) { mut f =>
@@ -97,13 +98,15 @@ test "an engine that dies is started again, and what is on screen is read anew" 
             }
             ok.push(next(l) is .Some(.Apart { gave_up: false, .. }) && next(l) is .Some(.Joined))
             ok.push(boards_of(next(l)) == "Orchard")
-            // News that changes nothing on screen brings nothing, and a wish comes once.
+            // News that changes nothing on screen brings nothing, and a wish is answered once.
+            set(state) { mut f => f.events.push(.Changed(.Boards)) }
             set(state) { mut f =>
-                f.events.push(.Changed(.Boards))
+                f.name = "Grove"
                 f.events.push(.Wished { number: 4, wish: .Badge(2) })
+                f.events.push(.Changed(.Boards))
             }
-            ok.push(next(l) is .Some(.Wished { number: 4, .. }))
-            set(state) { mut f => ok.push(f.starts == 1) }
+            ok.push(boards_of(next(l)) == "Grove")
+            set(state) { mut f => ok.push(f.starts == 1 && f.answered == [(4, false)]) }
             ok
         }
         assert !held.contains(false)
