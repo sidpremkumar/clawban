@@ -103,7 +103,7 @@ priv fn leaving(boards: data.Workspace, at_work: Vec<Worker>) -> Vec<(base.Id<ba
 fn captains_title(title: str, board: str) -> Option<str> {
     let rest: str = title.trim()
     if rest.starts_with(CAPTAIN_MARK) { return .None }
-    rest = unmarked(rest)
+    rest = data.without_mark(rest)
     if rest.starts_with(MATE_MARK) { rest = rest[MATE_MARK.len()..].trim() }
     if rest.starts_with(":") { rest = rest[1..].clone() }
     while rest.trim().starts_with("👑") { rest = rest.trim()["👑".len()..].clone() }

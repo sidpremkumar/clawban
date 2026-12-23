@@ -257,9 +257,9 @@ priv fn follow_title(mut card: data.Card, board: data.Board, last: Option<str>, 
     if !(card.title_follows_thread ?? false) { return }
     let .Some(there) = thread else { return }
     // Without the board's mark, as adding that is no new name.
-    let .Some(new) = typed(without_mark(there)) else { return }
+    let .Some(new) = typed(data.without_mark(there)) else { return }
     if new == card.title { return }
-    if last is .Some(before) { if without_mark(before) == new || without_mark(before) != card.title { return } }
+    if last is .Some(before) { if data.without_mark(before) == new || data.without_mark(before) != card.title { return } }
     card.title = new
     card.updated_at = at
     if syncs(card, board) { card.dirty = true }
