@@ -140,8 +140,8 @@ impl shell.App<Win, Msg> for Scenes {
 
     fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
         let again = s.scene is .Some(.Board) && s.board.measured(scene, now_ns)
-        for i in 0..s.rows.len() {
-            if s.rows[i].laid_out(scene, messages_id()) { again = true }
+        for one in mut s.rows {
+            if one.laid_out(scene, messages_id()) { again = true }
         }
         again
     }

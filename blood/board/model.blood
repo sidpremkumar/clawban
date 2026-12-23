@@ -70,18 +70,28 @@ pub struct Column {
 @derive(Copy, Eq, Show)
 pub struct Slot { pub col: u64, pub ix: u64 }
 
+/// Puts `x` before what is at `at`, or last.
+fn put<T>(mut v: Vec<T>, at: u64, move x: T) {
+    v.push(move x)
+    let ix = v.len() - 1
+    while ix > at {
+        v.swap(ix, ix - 1)
+        ix -= 1
+    }
+}
+
 /// Moves a card or, with `column`, a whole column. False, and nothing changes, when there is no such place.
 pub fn move_to(mut cols: Vec<Column>, column: bool, from: Slot, to: Slot) -> bool {
     if from.col >= cols.len() || to.col >= cols.len() { return false }
     if column {
         let .Some(col) = cols.try_remove(from.col) else { return false }
-        cols.insert(to.col, move col) catch { _ => return false }
+        put(mut cols, to.col, move col)
         return true
     }
     let room = cols[to.col].cards.len() - (if from.col == to.col { 1 } else { 0 })
     if from.ix >= cols[from.col].cards.len() || to.ix > room { return false }
     let .Some(card) = cols[from.col].cards.try_remove(from.ix) else { return false }
-    cols[to.col].cards.insert(to.ix, move card) catch { _ => return false }
+    put(mut cols[to.col].cards, to.ix, move card)
     true
 }
 
@@ -103,6 +113,7 @@ priv struct FileColumn { id: str, title: str, role: str = "", color: str, cards:
 priv struct File { columns: Vec<FileColumn> }
 
 /// The text isn't such a board.
+@derive(Copy)
 pub struct NotABoard {}
 
 pub fn parse(text: str) -> Vec<Column> fails { NotABoard } {

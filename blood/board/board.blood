@@ -225,15 +225,15 @@ priv fn without(mut s: kit.Scroll, ix: u64, lead: f32) {
 priv fn with(mut s: kit.Scroll, ix: u64, lead: f32) {
     let (sizes, top) = (sizes_of(s), row_at(s, s.offset()))
     if sizes.len() > 0 { sizes[0] -= lead }
-    sizes.insert(std.num.min(ix, sizes.len()), 0.0) catch { _ => return }
+    put(mut sizes, ix, 0.0)
     sizes[0] += lead
     s.refill(sizes, if ix <= top { top + 1 } else { top })
 }
 
 /// Which row is drawn even out of sight: the place of what floats.
-priv fn Board.keep(mut b: Board, h: Option<Held>) {
-    b.across.kept = if h is .Some(h) { .Some(h.from.col) } else { .None }
-    for i in 0..b.lanes.len() { b.lanes[i].list.kept = if h is .Some(h) && !h.column && h.from.col == i { .Some(h.from.ix) } else { .None } }
+priv fn Board.keep(mut b: Board, held: Option<Held>) {
+    b.across.kept = if held is .Some(h) { .Some(h.from.col) } else { .None }
+    for i in 0..b.lanes.len() { b.lanes[i].list.kept = if held is .Some(h) && !h.column && h.from.col == i { .Some(h.from.ix) } else { .None } }
 }
 
 /// Takes the size of what was lifted from its row and gives it to the gap. What is on screen stays.
@@ -315,7 +315,7 @@ priv fn Board.drags(mut b: Board, event: DragEvent, mut cmds: ui.Cmds<In>) {
         let id = b.id_of(h)
         let _ = move_to(mut b.cols, h.column, h.from, to)
         if h.column {
-            if b.lanes.try_remove(h.from.col) is .Some(lane) { b.lanes.insert(to.col, move lane) catch { _ => {} } }
+            if b.lanes.try_remove(h.from.col) is .Some(lane) { put(mut b.lanes, to.col, move lane) }
             without(mut b.across, h.from.col, SIDE)
             with(mut b.across, to.col, SIDE)
             b.outs.push(.ColumnMoved { column: id, at: to.col })
@@ -521,11 +521,11 @@ priv fn Board.wheel(mut b: Board, col: u64, dx: f32, dy: f32, t_ns: u64, precise
     let past: kit.ScrollIn = .Past { dx, dy, t_ns, precise }
     if over < b.lanes.len() && !b.cols[over].collapsed && b.lanes[over].list.ours(dx, dy) is .Some(_) {
         b.lanes[over].list.on(past, mut cmds, { what => .Cards { col: over, what } })
-    } else { b.across.on(past, mut cmds, { what => .Across { what } }) }
+    } else { b.across.on(past, mut cmds, { in_ => .Across { what: in_ } }) }
 }
 
-pub fn Board.on(mut b: Board, move what: In, mut cmds: ui.Cmds<In>) {
-    match move what {
+pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
         .Down { on, x, y, clicks } => {
             let _ = b.is_free()
             if !b.has(on) { return }
@@ -555,8 +555,8 @@ pub fn Board.on(mut b: Board, move what: In, mut cmds: ui.Cmds<In>) {
         .Key { on, key, shift } => b.key(on, key, shift, mut cmds)
         .Wheel { col, dx, dy, t_ns, precise } => b.wheel(col, dx, dy, t_ns, precise, mut cmds)
         .Cards { col, what } => if what is .Past { dx, dy, t_ns, precise } { b.wheel(col, dx, dy, t_ns, precise, mut cmds) }
-            else if col < b.lanes.len() { b.lanes[col].list.on(what, mut cmds, { what => .Cards { col, what } }) }
-        .Across { what } => b.across.on(what, mut cmds, { what => .Across { what } })
+            else if col < b.lanes.len() { b.lanes[col].list.on(what, mut cmds, { in_ => .Cards { col, what: in_ } }) }
+        .Across { what } => b.across.on(what, mut cmds, { in_ => .Across { what: in_ } })
         .Landed { attempt } => if b.drag is .Landing { attempt: current, .. } && current == attempt { b.settle() }
         .Pressed { at, what } => if b.has_card(at) { b.outs.push(.Pressed { card: b.cols[at.col].cards[at.ix].id.clone(), what }) }
         .MoveCard { at, to } => if b.has_card(at) { b.send(Held { column: false, from: at }, to, mut cmds) }

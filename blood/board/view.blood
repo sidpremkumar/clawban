@@ -198,7 +198,7 @@ priv fn draw_card(mut v: ui.View<In>, b: Board, at: Slot, t: kit.Theme) {
     v.col("card", ui.Box {}) { mut v =>
         let chosen = b.selected == card.id
         v.describe(if chosen { ui.SELECTED } else { 0u8 }, card_words(b.cols, at))
-        draw_face(mut v, card, at, b.card_id(at), c, chosen, false, b.tint, if named { .Some(b.name.text.clone()) } else { .None }, t)
+        draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint }, if named { .Some(b.name.text.clone()) } else { .None }, t)
     }
     v.on_input { move e => heard(.Card { at }, at.col, e) }
 }
@@ -234,7 +234,7 @@ priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
         if h.column { draw_column(mut v, b, h.from.col, true, t) } else {
             let c = b.cols[h.from.col]
             let card = c.cards[h.from.ix]
-            draw_face(mut v, card, h.from, b.card_id(h.from), c, b.selected == card.id, true, b.tint, .None, t)
+            draw_face(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, floats: true, tint: b.tint }, .None, t)
         }
     }
 }

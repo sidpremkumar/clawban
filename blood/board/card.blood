@@ -11,28 +11,31 @@ priv fn washed(tone: kit.Tone, by: Option<(kit.Srgb, f64)>, t: kit.Theme) -> ui.
     if by is .Some((c, much)) { t.shade(tone).blended(c, much).color() } else { t.color(tone) }
 }
 
-priv fn face_style(card: Card, id: ui.Id, column: Column, selected: bool, floats: bool, tint: bool, t: kit.Theme) -> ui.Style {
+@derive(Copy)
+struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = false }
+
+priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit.Theme) -> ui.Style {
     let works = card.agent is .Starting | .Working { .. }
-    let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), 0.06)) } else if tint { .Some((column.color, 0.10)) } else { .None }
+    let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), 0.06)) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
     let (edge, hover, wide): (ui.Color, ui.Color, f32) = match card.agent {
         .Waiting { .. } => (faint(t.shade(.Amber), 0.8), faint(t.shade(.Amber), 0.8), 1.5)
         .Failed { .. } => (faint(t.shade(.Red), 0.8), faint(t.shade(.Red), 0.8), 1.5)
-        _ => if selected { (t.color(.FocusRing), t.color(.FocusRing), 1.5) }
+        _ => if look.selected { (t.color(.FocusRing), t.color(.FocusRing), 1.5) }
             else if works { (faint(t.shade(.Purple), 0.35), faint(t.shade(.Purple), 0.55), 1.0) }
-            else if tint { (faint(column.color, 0.4), faint(column.color, 0.65), 1.0) }
+            else if look.tint { (faint(column.color, 0.4), faint(column.color, 0.65), 1.0) }
             else { (t.color(.CardBorder), t.color(.HairlineStrong), 1.0) }
     }
     ui.Style {
         bg: .Some(washed(.Card, wash, t)), hover_bg: .Some(washed(.CardHover, wash, t)), border: .Some(edge), hover_border: .Some(hover), border_w: wide, inherit_hover: true
         radius: kit.RADIUS_LG, focus_for: id
-        shadow_blur: if floats { 18.0 } else { 0.0 }, shadow_dy: if floats { 8.0 } else { 0.0 }, shadow_alpha: if floats { 0.45 } else { 0.0 }
+        shadow_blur: if look.floats { 18.0 } else { 0.0 }, shadow_dy: if look.floats { 8.0 } else { 0.0 }, shadow_alpha: if look.floats { 0.45 } else { 0.0 }
     }
 }
 
 /// The face of a card, as wide as the box it is in. `name` is the field its title is edited in, while it is.
-fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, selected: bool, floats: bool, tint: bool, name: Option<ui.TextField>, t: kit.Theme) {
+fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<ui.TextField>, t: kit.Theme) {
     let banded = has_band(card)
-    v.col("face", ui.Box { style: v.style(face_style(card, id, column, selected, floats, tint, t)) }) { mut v =>
+    v.col("face", ui.Box { style: v.style(face_style(card, id, column, look, t)) }) { mut v =>
         v.col("body", ui.Box { gap: 5.0, pad: ui.Insets { left: 11.0, right: 11.0, top: 9.0, bottom: if banded { 8.0 } else { 9.0 } } }) { mut v =>
             draw_meta(mut v, card, column.done, t)
             if name is .Some(f) {

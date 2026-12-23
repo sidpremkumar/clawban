@@ -58,6 +58,6 @@ test "a board as data.py writes it, and text that isn't one" {
     let c = cols[0]
     assert cols.len() == 1 && c.done && c.color.hex() == "#4DCC85" && c.cards[0].title == "Rename a berth 港" && c.cards[0].priority is .Urgent
     assert c.cards[0].labels.len() == 0 && c.cards[1].labels[0] == "pier" && c.cards[1].priority is .None
-    let refused = try { let _ = parse("{\"columns\": [{}]}")?; false } catch { _ => true }
+    let refused = try { let _ = parse("{\"columns\": [{}]}")?; false } catch { NotABoard {} => true }
     assert refused
 }

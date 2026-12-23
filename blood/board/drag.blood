@@ -39,7 +39,7 @@ pub enum DragEvent {
 /// What the caller carries out after a step, in this order.
 @derive(Eq, Show)
 pub struct Effects {
-    /// Take it out of its list, so that the others close up round a gap.
+    /// Take its size from its list, so that the others close up round a gap.
     pub lift: Option<Held> = .None
     /// Move it in the data.
     pub commit: Option<(Held, Slot)> = .None
@@ -104,7 +104,7 @@ priv fn Drag.land(mut d: Drag, held: Held, to: Slot, attempt: u64) -> Effects {
     Effects { commit: .Some((held, to)), land: .Some(attempt), say: .Some(.Dropped) }
 }
 
-/// What floats, and where the data has it now. It is out of its list as long as it floats.
+/// What floats, and where the data has it now. Its row has no size as long as it floats.
 pub fn Drag.floats(d: Drag) -> Option<Held> {
     match d {
         .Idle | .Pressed { .. } => .None
