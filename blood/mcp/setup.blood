@@ -58,7 +58,7 @@ priv fn Registration.change(r: Registration, cli: data.RexCli, bridge: str, on: 
         } else {
             let now: str = if cli == .Codex { codex_without(text)? } else { json_without(text)? }
             // When it is still what putting ours in made of the copy, that is the copy, with an empty object that was there before.
-            if now != text && outside.load_text("$path${outside.BACKUP}")? is .Some(old) && (with_entry(cli, old, bridge) ?? "") == text { now = old.clone() }
+            if now != text && outside.before_us(path) is .Some(old) && (with_entry(cli, old, bridge) ?? "") == text { now = old.clone() }
             outside.write_back(path, was, now)?
         }
     } catch { Odd { why } => fail refused("Clawban left $path alone: $why."), _ => ? }

@@ -18,8 +18,8 @@ const MOST_REFUSED: u64 = 16
 
 /// Runs a tool for a caller that may use it.
 pub shareable service Runs { fn run(asked: Request, caller: Caller, fence: base.Fence) -> Ran; }
-/// `text` has the marks already.
-@derive(Eq) pub struct Ran { pub text: str, pub is_error: bool }
+/// `text` has the marks already. `reason` is a word for the log when the tool refused its caller, such as `cross_board`.
+@derive(Eq) pub struct Ran { pub text: str, pub is_error: bool, pub reason: str = "" }
 
 /// Writes down that somebody was refused a tool.
 pub shareable service Notes { fn denied(what: data.Denial); }
@@ -151,17 +151,22 @@ priv fn ran(asked: Request, known: data.Known, has_pane_token: bool) -> str need
     let fence: base.Fence = base.Fence.new(std.Uuid.v4() ?? return error(.Unavailable, "macOS gave no random numbers."))
     let caller: Caller = may_use(known, has_pane_token, asked, tables.tools()) catch {
         no => {
-            if no.status != .Fine { return error(no.status, no.why) }
-            if !no.reason.is_empty() && known is .Is { by, agent, block, .. } {
-                Notes.denied(data.Denial { by, agent: agent.clone(), block: block.clone(), reason: no.reason.clone(), tool: asked.tool.clone() })
-            }
-            return answer(.Fine, content(no.why, true, fence))
+            note(no.reason, asked, known)
+            return if no.status == .Fine { answer(.Fine, content(no.why, true, fence)) } else { error(no.status, no.why) }
         }
     }
     // A token says who it is. The thread that a caller names beside it is only its own word, and could be somebody else's.
     let call: Request = if has_pane_token { Request { thread: .None, ..asked.clone() } } else { asked.clone() }
     let ran: Ran = Runs.run(call, caller, fence)
+    note(ran.reason, asked, known)
     answer(.Fine, content(ran.text, ran.is_error, fence))
+}
+
+/// Without a reason nobody was refused.
+priv fn note(reason: str, asked: Request, known: data.Known) needs { Notes } {
+    if !reason.is_empty() && known is .Is { by, agent, block, .. } {
+        Notes.denied(data.Denial { by, agent: agent.clone(), block: block.clone(), reason: reason.clone(), tool: asked.tool.clone() })
+    }
 }
 
 priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Told>)

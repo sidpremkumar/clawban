@@ -65,6 +65,10 @@ test "Codex and Antigravity are told once, all else in their settings stays, and
                 std.test.assert_eq(before, read(system, "$path${outside.BACKUP}"), before)
                 assert sets(cli, false) == "" && state(cli) == "missing"
                 std.test.assert_eq(before, read(system, path), before)
+                // A copy that isn't text keeps nobody from taking it out.
+                assert sets(cli, true) == ""
+                Shared.with_mutex(system) { mut s => s.files.insert("$path${outside.BACKUP}", [255]) }
+                assert sets(cli, false) == "" && state(cli) == "missing"
             }
         } }
         assert Shared.with_mutex(desk) { mut d => d.runs.is_empty() }

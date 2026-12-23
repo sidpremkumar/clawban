@@ -171,11 +171,8 @@ priv fn filled(text: str) -> str { if text.trim().is_empty() { "{}\n" } else { t
 /// or object that was there before them.
 priv fn Setup.before(s: Setup, cli: data.RexCli, path: str, text: str) -> str needs { outside.Others } fails { outside.Failed } {
     let without = s.without_hook(cli, path, text)?
-    if without == text { return without }
-    try {
-        if outside.load_text("$path${outside.BACKUP}")? is .Some(old) { if s.with_hook(cli, path, filled(old))? == text { return old } }
-        without
-    } catch { outside.Failed { .. } => without }
+    if without != text && outside.before_us(path) is .Some(old) && (s.with_hook(cli, path, filled(old)) ?? "") == text { return old }
+    without
 }
 
 priv fn Setup.uninstall(s: Setup, cli: data.RexCli) needs { outside.Others, std.sys.Fs } fails { outside.Failed } {

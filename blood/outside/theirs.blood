@@ -19,3 +19,7 @@ pub fn write_back(path: str, was: Option<str>, now: str) needs { Others } fails 
     if before is .Some(bytes) { if Others.load("$path$BACKUP")?.is_none() { Others.save("$path$BACKUP", .None, .Some(bytes.clone()))? } }
     Others.save(path, before, .Some(std.bytes.of_str(now)))?
 }
+
+/// The text of the file at `path` as it was before Clawban first changed it. `.None` also when that copy can't be read: taking our own
+/// entry out doesn't wait for it.
+pub fn before_us(path: str) -> Option<str> needs { Others } { try { load_text("$path$BACKUP")? } catch { Failed { .. } => .None } }
