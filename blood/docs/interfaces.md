@@ -500,6 +500,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
   on a thread of their own, then its result to `Owner.has_set_up`, and only then the answer to the caller. All share one `SignIns`:
   the live `Accounts.sign_in` goes on only while its number is the last. A key goes nowhere before `may_set` passed, and is
   taken out of every failure.
+- **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
+  after one is taken away. `data.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
+  calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
 
 ## What the screens read
 

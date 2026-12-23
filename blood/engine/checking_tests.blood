@@ -6,6 +6,8 @@ const GRAFANA: str = "https://grafana.example"
 /// A file of keys and the services behind it. `fails` is what trying a key comes to, `cant_keep` what the file says.
 struct KeyRing {
     secrets: Map<str, str> = Map.new(), asked: Vec<str> = []
+    /// How often something can be kept before the engine dies.
+    keeps: u64 = 99
     fails: Option<outside.Failed> = .None, cant_keep: Option<outside.Failed> = .None
     /// Commands that come while the browser is open.
     meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
@@ -36,6 +38,8 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     fn may_set() fails { outside.Failed } { Shared.with_mutex(ring) { mut d => if d.cant_keep is .Some(why) { fail why.clone() } } }
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
         Shared.with_mutex(ring) { mut d =>
+            if d.keeps == 0 { fail outside.Failed { fault: .Unreadable, why: "Gone." } }
+            d.keeps -= 1
             d.asked.push(if value.is_some() { "keep $name" } else { "remove $name" })
             if value is .Some(key) { d.secrets.insert(name.clone(), key.expose()) } else { let _ = d.secrets.remove(name) }
         }
@@ -74,7 +78,7 @@ priv fn fault_of(came: Result<SetUp, outside.Failed>) -> Option<outside.Fault> {
 test "a key is tried before it is kept, and the answer says whose it is" {
     for (name, service) in [(data.LINEAR_KEY, data.Service.Linear), (data.GRAFANA_TOKEN, .Grafana), (data.T3_TOKEN, .T3)] {
         let (came, ring) = at_ring([key(name, .Some(" $KEY\n"))], KeyRing {})
-        assert ring.asked == ["try $name${if service == .Grafana { GRAFANA } else { "" }}", "keep $name"] && ring.secrets.lookup(name) == .Some(KEY)
+        assert ring.asked == (if service == .Grafana { ["try $name$GRAFANA", "keep grafana-address", "keep $name", "keep grafana-address"] } else { ["try $name", "keep $name"] }) && ring.secrets.lookup(name) == .Some(KEY)
         let .Ok(done) = came[0] else { assert false; return }
         assert done.answer.notes == ["Connected as Ada."] && done.services == [data.ServiceRow { service, state: .Works, says: "Connected as Ada." }]
         assert done.ready.clone().and_then({ move all => all.lookup(name) }) == .Some(true)
@@ -98,7 +102,7 @@ test "what Clawban keeps no secret for, and what is no key, is refused before an
     let long: str = std.text.join(["x" for _ in 0..LONGEST_KEY + 1], "")
     let bad: Vec<data.AppCommand> = [
         key("linear"), key(""), key("grafana-api-key "), key("other", .None), key(data.LINEAR_SIGN_IN), key(data.LINEAR_KEY, .Some(" "))
-        key(data.LINEAR_KEY, .Some("a\r\nX: b")), key(data.LINEAR_KEY, .Some("a b")), key(data.LINEAR_KEY, .Some("schlüssel")), key(data.LINEAR_KEY, .Some(long))
+        key(data.LINEAR_KEY, .Some("a\r\nX: b")), key(data.LINEAR_KEY, .Some("a b")), key(data.LINEAR_KEY, .Some("schlüssel")), key(data.LINEAR_KEY, .Some(long)), key(data.GRAFANA_ADDRESS)
     ]
     let (came, ring) = at_ring(bad, KeyRing {})
     assert came.all({ one => fault_of(one) == .Some(.Refused) }) && ring.asked.is_empty()
@@ -171,4 +175,29 @@ test "how the command lines stand is looked at again, and after a change that on
     assert one.tools == [data.ToolsRow { cli: .Codex, state: .Some(.Installed) }] && ring.asked[4] == "tools \"codex\" true"
     let (failed, ring) = at_ring([.Tools { cli: .Claude, on: false }], KeyRing { fails: unwell(.TimedOut) })
     assert fault_of(failed[0]) == .Some(.TimedOut) && ring.asked.len() == 1
+}
+
+test "a Grafana token is only ever beside the address it was entered for, wherever the engine dies" {
+    let both: Map<str, str> = holding(data.GRAFANA_TOKEN, "the old one")
+    both.insert(data.GRAFANA_ADDRESS.clone(), GRAFANA.clone())
+    for (keeps, token, stands) in [(0u64, "the old one", true), (1, "the old one", false), (2, KEY, false), (3, KEY, true)] {
+        let (came, ring) = at_ring([key(data.GRAFANA_TOKEN)], KeyRing { keeps, secrets: both.clone() })
+        assert came[0].is_ok() == (keeps == 3) && ring.secrets.lookup(data.GRAFANA_TOKEN) == .Some(token.clone())
+        std.test.assert_eq("after $keeps", data.is_same_server(ring.secrets.lookup(data.GRAFANA_ADDRESS) ?? "", GRAFANA), stands)
+    }
+    let (_, ring) = at_ring([key(data.GRAFANA_TOKEN, .None)], KeyRing { secrets: both })
+    assert ring.secrets.lookup(data.GRAFANA_TOKEN).is_none() && ring.secrets.lookup(data.GRAFANA_ADDRESS) == .Some(NOWHERE)
+}
+
+test "a token from before belongs to the address that is saved at the first start, and later starts note nothing" {
+    let cases: Vec<(Map<str, str>, str, str)> = [(holding(data.GRAFANA_TOKEN, KEY), GRAFANA, GRAFANA), (holding(data.GRAFANA_TOKEN, KEY), "", NOWHERE), (Map.new(), GRAFANA, NOWHERE)]
+    for (secrets, saved, noted) in cases {
+        let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(KeyRing { secrets: secrets.clone() })
+        defer Shared.release_mutex<KeyRing>(move state)
+        let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
+        defer Shared.release_mutex<SignIns>(move signing_in)
+        provide { KeyRings(state, signing_in) } { for address in [saved.clone(), "https://other.example"] { note_grafana(address)? } }
+        let ring: KeyRing = Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) }
+        assert ring.secrets.lookup(data.GRAFANA_ADDRESS) == .Some(noted.clone()) && ring.asked == ["keep grafana-address"]
+    }
 }

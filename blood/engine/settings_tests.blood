@@ -158,3 +158,18 @@ test "the review buttons of a board are on the page until the user sets a list, 
 }
 
 priv fn stands(cli: data.RexCli, state: data.ToolsState) -> data.ToolsRow { data.ToolsRow { cli, state: .Some(state) } }
+
+test "with another address a Grafana token has to be entered again, and the page says so" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let ready: Map<str, bool> = Map.new()
+        ready.insert(data.GRAFANA_TOKEN.clone(), true)
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, ready: .Some(ready), grafana_for: .Some("https://grafana.example") })
+        for (address, stands) in [("https://grafana.example/team", true), ("https://grafana.example:8443", false), ("http://grafana.example", false), ("grafana.example", true)] {
+            let _ = o.act(data.Ask { change: address.clone(), by: .User, command: .App(.Set { key: "grafana.url", value: std.json.encode<str>(address) }) }, AT)?
+            let page: data.SettingsPage = o.settings_page()
+            std.test.assert_eq(address, page.ready.lookup(data.GRAFANA_TOKEN) == .Some(true), stands)
+            assert page.services[3].says.contains("Enter it again") == !stands && (page.services[3].state == .NeedsSetup) == !stands
+        }
+    }
+}

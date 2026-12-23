@@ -62,7 +62,7 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
 }
 
 /// The page of the settings. No key or token is in it, not even a part of one.
-fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready.clone(), settings: o.settings.value.clone() } }
+fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready_now(), settings: o.settings.value.clone() } }
 
 /// Those of the first board with its own, until the user set a list for all.
 priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
@@ -71,12 +71,22 @@ priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
     []
 }
 
+/// There is a token for Grafana, and it is for another server than the saved one.
+priv fn Owner.is_token_elsewhere(o: Owner) -> bool { (o.ready.lookup(data.GRAFANA_TOKEN) ?? false) && !data.is_same_server(o.grafana_for, o.settings.value.grafana.value.url) }
+
+/// Which secrets there are to use.
+priv fn Owner.ready_now(o: Owner) -> Map<str, bool> {
+    let out: Map<str, bool> = o.ready.clone()
+    if o.is_token_elsewhere() { out.insert(data.GRAFANA_TOKEN.clone(), false) }
+    out
+}
+
 /// A read never waits for a service, so more than the settings say is known only once somebody asked it.
 fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
     let rex: data.ServiceState = if o.settings.value.rex.value.enabled { .Unchecked } else { .Off }
     let grafana: data.ServiceState = if o.settings.value.grafana.value.url.is_empty() { .Off } else { .Unchecked }
     let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana)]
-    [if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
+    [if service == .Grafana && state != .Off && o.is_token_elsewhere() { data.ServiceRow { service, state: .NeedsSetup, says: "The token was entered for another address. Enter it again to use it here." } } else if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
 }
 
 /// What the foot of the sidebar shows.
@@ -84,18 +94,19 @@ fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: o.
 
 /// Takes what `set_up` found out. Whoever ran it says so here, before the answer goes out.
 pub fn Owner.has_set_up(mut o: Owner, came: SetUp) {
-    let (rows, ready, hooks, tools): (data.Connections, Map<str, bool>, Vec<data.HookRow>, Vec<data.ToolsRow>) = (o.connections(), o.ready.clone(), o.hooks.clone(), o.tools.clone())
+    let (rows, ready, hooks, tools): (data.Connections, Map<str, bool>, Vec<data.HookRow>, Vec<data.ToolsRow>) = (o.connections(), o.ready_now(), o.hooks.clone(), o.tools.clone())
     for row in came.services {
         o.stood.retain({ old => old.service != row.service })
         o.stood.push(row.clone())
     }
     if came.ready is .Some(now) { o.ready = now.clone() }
+    if came.grafana_for is .Some(address) { o.grafana_for = address.clone() }
     if !came.hooks.is_empty() { o.hooks = came.hooks.clone() }
     if came.tools.len() == 1 && !o.tools.is_empty() {
         for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli { o.tools[i] = came.tools[0].clone() } }
     } else if !came.tools.is_empty() { o.tools = came.tools.clone() }
     if came.only_rex is .Some(is) { o.only_rex = is }
-    if o.connections() != rows || o.ready != ready || o.hooks != hooks || o.tools != tools { o.tell([.Settings]) }
+    if o.connections() != rows || o.ready_now() != ready || o.hooks != hooks || o.tools != tools { o.tell([.Settings]) }
 }
 
 /// Which of these `app_done` can do. By name, so that a new one is refused until somebody builds it.
