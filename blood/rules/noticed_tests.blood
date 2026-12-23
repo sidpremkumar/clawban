@@ -410,6 +410,8 @@ test "three failures pause a card and tell the user once" {
 test "a message of the user's frees a paused card, and one sent to reset the loop does only that" {
     let cases: Vec<(data.Noticed, bool, str)> = [
         (.UserWrote { card: c(1), text: "Use the old key.", via: .T3 }, true, "Human replied in T3"), (.UserWrote { card: c(1), text: "Go on.", via: .Clawban }, true, "Human replied in Clawban")
+        // Only a picture.
+        (.UserWrote { card: c(1), text: "", via: .T3 }, true, "Human replied in T3")
         (.LoopReset { card: c(1) }, false, "Reset via clawban_send_to_agent (reset_loop: true)")
     ]
     for (what, by_user, why) in cases {

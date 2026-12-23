@@ -23,6 +23,14 @@ struct Look {
     said: Option<(Option<data.Agent>, data.Agent)> = .None
 }
 
+/// What is known of what the user typed to an agent in T3.
+struct Heard {
+    thread: str
+    last: Option<data.Typed> = .None
+    /// It was looked at, and what the user typed wasn't asked since.
+    owed: bool = false
+}
+
 /// Who is asked.
 @derive(Copy, Eq, Show) pub enum Asks { T3, Rex, GitHub }
 
@@ -31,6 +39,7 @@ pub struct Watcher {
     pub in_front: bool = false
     pub asks: Vec<Asks> = [.T3, .Rex, .GitHub]
     priv looks: Map<str, Look> = Map.new()
+    priv heard: Map<str, Heard> = Map.new()
     priv reads: Map<str, Read> = Map.new()
     /// T3's mark for its next news.
     priv stamp: str = ""
@@ -114,6 +123,7 @@ pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -
     for (who, rex) in [(Asks.Rex, true), (Asks.T3, false)] {
         if w.asks.contains(who) {
             w.look(agents, rex, now)?
+            if !rex { w.hear_user(agents)? }
             next = sooner(next, w.settle_done(boards, rex, now)?)
         } else { agents.retain { on => is_rex(on.agent) != rex } }
     }
@@ -144,6 +154,7 @@ fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
         let _ = there.put(card.value.id.text(), if card.value.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" })
     }
     w.looks.retain { card, look => if there.get_view(card) is .Some(thread) { thread == look.thread } else { !is_time } }
+    w.heard.retain { card, heard => if there.get_view(card) is .Some(thread) { thread == heard.thread } else { !is_time } }
     if is_time {
         w.settling.retain { card, _ => there.get_view(card).is_some() }
         w.settled.retain { card, _ => there.get_view(card).is_some() }
@@ -193,6 +204,10 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
             look.seen_at = .Some(now)
             look.unread = false
         })
+        if agent.is_some() && !rex {
+            let i: u64 = w.heard.ensure(on.card.text(), Heard { thread: on.agent.thread_id.text.clone() })
+            w.heard.with_value_mut(i, { mut heard => heard.owed = true })
+        }
         if w.is_news(on, agent) { news.push((on.clone(), agent)) }
     }
     if news.is_empty() { return }
