@@ -13,7 +13,7 @@ test "the first thing that keeps Clawban from Rex is said, with what mends it" {
     // Whether there is a `rex`, what it answers in turn, and what is said.
     let cases: Vec<(bool, Vec<outside.Ran>, str)> = [
         (false, [], "Rex CLI not found in trusted directories (~/.local/bin, /opt/homebrew/bin, Rex Server.app). Install Rex.")
-        (true, [version(36)], old), (true, [ok("{}")], odd), (true, [ok("Rex 1.0")], odd), (true, [ok("{\"rex_version\":\"\",\"api_revision\":37}")], odd)
+        (true, [version(36)], old), (true, [ok("{}")], odd.clone()), (true, [ok("Rex 1.0")], odd.clone()), (true, [ok("{\"rex_version\":\"\",\"api_revision\":37}")], odd)
         (true, [no("no such\ncommand")], "Rex didn't say its version (no such command). Update Rex."), (true, [no("")], "Rex didn't say its version. Update Rex.")
         (true, [version(37), no("no daemon")], down), (true, [version(37), ok("[]")], "Clawban can't read what Rex says about its sessions. Update Rex.")
         (true, [version(37), one.clone(), ok("{\"clients\":[]}")], "Server running (1 session), $off"), (true, [version(37), ok("{\"sessions\":[]}"), clients("gone")], "Server running (0 sessions), $off")
@@ -50,7 +50,7 @@ test "a secret in what Rex says isn't passed on" {
 }
 
 /// A Rex that thinks for so long before each answer.
-layer Slow(each_ms: u64): outside.Programs needs { outside.Programs, std.sys.Clock } {
+layer Thinks(each_ms: u64): outside.Programs needs { outside.Programs, std.sys.Clock } {
     fn find(tool: str) -> Option<str> { .Some("/opt/homebrew/bin/$tool") }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         std.sys.Clock.sleep(std.time.Duration { ns: (std.num.min<u64>(each_ms, what.timeout_ms) * MS).to_i64() })
@@ -71,7 +71,7 @@ test "all that is asked of Rex has one time limit" {
             w.answers([version(37), sessions_with("web"), clients("connected")])
             provide { std.sys.Clock.Test } {
                 let began = std.sys.Clock.now()
-                let said = provide { outside.FakeSystem(w.system) } { provide { Slow(each_ms) } { lacks(w.secrets) } }
+                let said = provide { outside.FakeSystem(w.system) } { provide { Thinks(each_ms) } { lacks(w.secrets) } }
                 assert said.starts_with("Rex took too long to answer.") == (answers < 3) && outside.asked(w.system).len() == answers
                 std.test.assert_eq("takes", (std.sys.Clock.now() - began) / MS, ends_ms)
             }
