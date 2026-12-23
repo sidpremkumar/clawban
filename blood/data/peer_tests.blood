@@ -74,13 +74,13 @@ test "an agent gets only what a tool does" {
     ]
     for command in open { assert command.has_tool() }
 
-    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .None })
+    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [] })
     assert told.has_tool()
 
     let refused: Vec<Command> = [
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), plan_revision: .Some(1), skip_review: true }])),
         .Mission(.Together([.Together([])])),
-        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(Owed { mission: mission(), note: .AllMerged }) }),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [.Mission { mission: mission(), note: .AllMerged }] }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
         card_edit(.Mission(.Some(mission()))), card_edit(.Mission(.None)), due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
@@ -124,7 +124,7 @@ test "an agent gets only what a tool does" {
         .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .MissionMate(mission()), how: start() }),
         .Crew(.Seat { board: board(), seat: .Minion, thread: .None }),
-        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }), .Crew(.Replace { board: board(), seat: .Captain }), .Crew(.SendAgain { board: board() }),
+        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }), .Crew(.Replace { board: board(), seat: .Captain }), .Crew(.SendAgain { board: board() }), .Crew(.SendInbox { board: board() }),
         .Mission(.Plan { mission: mission(), autonomy: .RunToEnd }),
         .Mission(.ShowLive { board: board(), mission: .None }),
         .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: false }),

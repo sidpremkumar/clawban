@@ -39,29 +39,27 @@ priv fn turn_of(boards: data.Workspace, board: data.Board, card: data.Card) -> T
 
 /// `.None` when no coordinator hears of the card, when it asked the user already, or was reminded in vain.
 priv fn held_until(boards: data.Workspace, board: data.Board, card: data.Card, agent: data.Agent, finished: Option<base.Moment>) -> Option<base.Moment> {
-    if is_paused(agent) || !is_heard(boards, board, card, agent) { return .None }
+    if is_paused(agent) || heard_by(boards, board, card, agent).is_none() { return .None }
     for item in board.inbox { if asks_user(board, item.value) && card_of(item.value) == .Some(card.id) { return .None } }
     let Some(since) = finished else { return .None }
     if agent.nudge is .Some(nudge) { if nudge.value.since == since && nudge.value.count >= NUDGES { return .None } }
     .Some(since.plus(HELD_FOR))
 }
 
-/// Whether a coordinator hears of the card: its open mission's mate, else the board's minion or captain.
-priv fn is_heard(boards: data.Workspace, board: data.Board, card: data.Card, agent: data.Agent) -> bool {
-    if (card.hands_off ?? false) || !(board.notify_captain ?? true) || board.completed_at.is_some() { return false }
-    let is_there: bool = false
-    for seat in [board.captain.clone(), board.minion.clone()] {
-        let Some(who) = seat else { continue }
-        if data.same_thread(who.value.thread_id, agent.thread_id) { return false }
-        is_there = true
+/// Who hears of the card: the mate of its open mission, else the board's minion, else its captain. Nobody hears of a thread that is
+/// the crew's own.
+priv fn heard_by(boards: data.Workspace, board: data.Board, card: data.Card, agent: data.Agent) -> Option<data.Seat> {
+    if (card.hands_off ?? false) || !(board.notify_captain ?? true) || board.completed_at.is_some() || is_crew(boards, board, agent.thread_id) { return .None }
+    if card.mission_id is .Some(id) && mission_of(boards, board.id, id) is .Some(mission) && is_open(mission) && mission.mate is .Some(mate) && !(mate.value.settled ?? false) {
+        return .Some(.MissionMate(id))
     }
-    for mission in boards.missions.lookup(board.id.text()) ?? [] {
-        if mission.value.phase is .Done | .Cancelled { continue }
-        let Some(mate) = mission.value.mate.clone() else { continue }
-        if data.same_thread(mate.value.thread_id, agent.thread_id) { return false }
-        if card.mission_id == .Some(mission.value.id) && !(mate.value.settled ?? false) { is_there = true }
-    }
-    is_there
+    if board.minion.is_some() { .Some(.Minion) } else if board.captain.is_some() { .Some(.Captain) } else { .None }
+}
+
+/// A coordinator's thread of that board, or of one of its open missions.
+priv fn is_crew(boards: data.Workspace, board: data.Board, thread: base.TextId<base.of.Thread>) -> bool {
+    for seat in [board.captain.clone(), board.minion.clone()] { if seat is .Some(who) && data.same_thread(who.value.thread_id, thread) { return true } }
+    (boards.missions.lookup(board.id.text()) ?? []).any({ kept => is_open(kept.value) && (if kept.value.mate is .Some(mate) { data.same_thread(mate.value.thread_id, thread) } else { false }) })
 }
 
 /// Open, and not only for information.

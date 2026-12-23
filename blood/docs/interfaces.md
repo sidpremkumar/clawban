@@ -143,13 +143,20 @@ budget in `scripts/budget.txt`.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
   What follows from a command isn't asked about: the rules made that themselves.
-- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with an `Owed`, which has the mission and the note, and
-  again at every `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
-  through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
-  send a note, so it can't make one count as told. A note goes in a message of its own, and a card that goes hands-off doesn't
-  take it back. While nobody has the seat none is sent. After five tries it is given up and shown like any other, and goes again
-  when it is still owed an hour later.
-- **`MissionRules.reminders` go behind the user's own words** when they send to a coordinator's thread, never behind an agent's.
+- **What counts as told is what arrived.** A `CrewCommand.Tell` can carry notes, `Owed`: what a mission owes, and inbox items.
+  The engine reports them in the same save once the message got through, a mission's as
+  `Noticed.NoteTold` and the others together as `Noticed.Heard`; never after a dry run or a failure. Until then the rules ask
+  again, `missions` at every `Noticed.LookAtMissions`. The engine keeps what is on its way over a restart, and never sends the same
+  note beside itself. An agent can't send a note, so it can't make anything count as told. A text with notes goes in a message of
+  its own, and a card that goes hands-off doesn't take it back. While nobody has the seat none is sent. After five tries it is given
+  up and shown like any other, and goes again when it is still owed an hour later.
+- **`BoardRules.reminders` and then `MissionRules.reminders` go behind the user's own words** when they send to a coordinator's
+  thread, never behind an agent's.
+- **Who waits for an agent's answer** is `Workspace.asked`. The engine says `Noticed.Asked` once a coordinator's message to a card's
+  agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
+  the run ends, after twelve hours, and when the card is gone or has another agent or board.
+- **What got stuck** is `BoardPage.stuck`: messages that were given up, and inbox items the captain hasn't finished reviewing. A letter
+  that is given up or sent again changes that page.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
     move to another board isn't logged, as in the Rust app. Linking an issue may take the card to the column of its state: that
@@ -162,6 +169,9 @@ budget in `scripts/budget.txt`.
   names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
+  - `Noticed.Clock` says only that time went by: every 15 seconds while a board with a captain and a minion has something in its Inbox
+    that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
+    count reminders and notices themselves, so one that changes nothing is neither saved nor told.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -220,7 +230,7 @@ budget in `scripts/budget.txt`.
 - `std.json` turns half a surrogate pair into U+FFFD unless told otherwise. `store` parses with
   `std.json.ParseOptions { surrogates: .Reject }`, so it refuses such a file, and has no scanner of its own.
 - Keys are written in the order of their names, indented by two, as the Rust app does, so either app can read the other's
-  file. The Rust app keeps `changes` and `outbox` as unknown keys of the file.
+  file. The Rust app keeps `asked`, `changes` and `outbox` as unknown keys of the file.
 - **Messages to captains, minions and mission mates** are `outbox` in `workspace.json`, saved with the change they come from.
   After a spell with the Rust app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
   is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age

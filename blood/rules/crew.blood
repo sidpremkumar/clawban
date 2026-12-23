@@ -50,9 +50,10 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
         }
         .Settle { .. } => fail no("Only Clawban itself settles a board's coordinators, when the user completes the board.")
         .Post { board, mission, to, text } => { next = post(mut boards, board, mission, to, text, by, now)? }
-        // What Clawban tells goes as it is, with the note of a mission that is owed it.
+        // What Clawban tells goes as it is, with its notes.
         .Tell { board, seat, card, text, .. } => { next = if by == .Clawban { [.Crew(command.clone())] } else { tell(mut boards, board, seat, card, text, by, now)? } }
         .NotifyUser { .. } => { next = notify_user(boards, command, by)? }
+        .SendInbox { board } => { next = send_inbox(boards, board, by, now)? }
         // The messages that wait are the engine's own, and it never asks the rules about them.
         .SendAgain { .. } => fail no("Only the engine sends messages again.")
     }
@@ -102,7 +103,7 @@ fn take_seat(mut board: data.Board, seat: data.Seat, new: data.Coordinator, hand
     if handoff.is_some() { put(mut board.minion_handoff_digest, handoff) }
     if held.is_some() || board.captain.is_none() { return [] }
     // One that is replaced before this is sent leaves it to the next, whose prompt said it already. Twice does no harm.
-    [.Crew(.Tell { board: board.id, seat: .Captain, card: .None, text: HAS_MINION, note: .None })]
+    [.Crew(.Tell { board: board.id, seat: .Captain, card: .None, text: HAS_MINION, notes: [] })]
 }
 
 /// Each pull request once, also when the new one watches it already.
@@ -141,7 +142,7 @@ priv fn post(
     if boards.boards[b].value.captain.is_none() { return [] }
     let fence: base.Fence = a_fence(now)?
     let said: str = "[Clawban] Mission mate for \"$title\": ${fence.inline(words)}\n${fence.instruction()}"
-    [.Crew(.Tell { board: id, seat: .Captain, card: .None, text: said, note: .None })]
+    [.Crew(.Tell { board: id, seat: .Captain, card: .None, text: said, notes: [] })]
 }
 
 priv fn leave(mut board: data.Board, from: str, to: Option<str>, about: Option<base.Id<base.of.Mission>>, text: str, now: data.Now) fails { data.Refused } {

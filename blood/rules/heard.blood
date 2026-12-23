@@ -1,0 +1,13 @@
+/// What counts as told, once the message that carried it got through.
+namespace rules
+
+priv fn heard(
+    mut boards: data.Workspace, b: u64, seat: data.Seat, thread: base.TextId<base.of.Thread>, notes: Vec<data.Owed>, at: base.Moment
+) fails { data.Refused } {
+    for note in notes {
+        match note {
+            .Inbox { items, mark } => heard_items(mut boards.boards[b].value, items, mark, at)
+            .Mission { .. } => fail no("What a mission is owed is its own rules' to note.")
+        }
+    }
+}

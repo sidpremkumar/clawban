@@ -171,8 +171,16 @@ pub struct CardDraft {
     ChecksAsked(RunBy)
 }
 
-/// A mission's note as a `Tell` carries it. The seat alone doesn't say which mission it is: many may talk to one captain.
-@derive(std.Json, Copy, Eq) pub struct Owed { pub mission: base.Id<base.of.Mission>, pub note: MissionNote }
+/// Something that somebody has to hear, as a `Tell` carries it: what counts as told once the message got through, and not before.
+@derive(std.Json, Eq) pub enum Owed {
+    /// The seat alone doesn't say which mission it is: many may talk to one captain.
+    Mission { mission: base.Id<base.of.Mission>, note: MissionNote }
+    Inbox { items: Vec<base.TextId<base.of.InboxItem>>, mark: InboxMark }
+}
+
+/// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
+/// user has the chat open and can be asked now.
+@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented }
 
 @derive(std.Json, Eq) pub enum CrewCommand {
     Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
@@ -181,12 +189,15 @@ pub struct CardDraft {
     /// A new thread takes over with the old one's handoff.
     Replace { board: base.Id<base.of.Board>, seat: Seat }
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
-    /// With a `note` the engine reports `Noticed.NoteTold` once the message got through, and only then.
-    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, note: Option<Owed> }
+    /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
+    /// `Noticed.Heard` for the others.
+    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<Owed> }
     /// Settles the thread of whoever sits there, or takes it back out. Only `Outcome.next` has it, when a board is completed or reopened.
     Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
     SendAgain { board: base.Id<base.of.Board> }
+    /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
+    SendInbox { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
     NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
@@ -376,6 +387,12 @@ pub struct CardDraft {
 /// `ReadyToMerge` covers the approval, and isn't said beside it.
 @derive(std.Json, Copy, Eq) pub enum PullChange { Approved, ChangesRequested, Queued, Closed, ReadyToMerge }
 
+/// What an Inbox's next step hangs on: how the captain's latest run stands (`.None` when nobody can say), since when the user has the
+/// captain's chat in view, and the card that is open beside it.
+@derive(std.Json, Eq) pub struct InboxLook {
+    pub board: base.Id<base.of.Board>, pub run: Option<Run> = .None, pub in_view: Option<base.Moment> = .None, pub open: Option<base.Id<base.of.Card>> = .None
+}
+
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
 @derive(std.Json, Eq) pub enum Noticed {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
@@ -403,6 +420,8 @@ pub struct CardDraft {
     MateFailed { mission: base.Id<base.of.Mission>, why: str }
     /// The message with that note got through.
     NoteTold { mission: base.Id<base.of.Mission>, note: MissionNote }
+    /// The message with these notes got through, to that thread. None of them is a mission's.
+    Heard { board: base.Id<base.of.Board>, seat: Seat, thread: base.TextId<base.of.Thread>, notes: Vec<Owed> }
     /// Something about the board's cards or pull requests is new: `missions` answers with all that is still owed.
     LookAtMissions { board: base.Id<base.of.Board> }
     /// `.None` when it went well.
@@ -419,6 +438,10 @@ pub struct CardDraft {
     /// A message of the user's own to the card's agent got through. Nothing is said after a dry run or a failure. Without any words, as
     /// when it is only a picture, `text` is empty: they wrote all the same, but nobody is told.
     UserWrote { card: base.Id<base.of.Card>, text: str, via: Via }
+    /// A message from whoever has that seat of the card's board got through to the card's agent. Nothing is said after a dry run or a failure.
+    Asked { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: Seat }
     /// The same for a message of anybody else's that was sent with `reset_loop`.
     LoopReset { card: base.Id<base.of.Card> }
+    /// Time went by, for the reminders and for these boards' Inboxes.
+    Clock { looks: Vec<InboxLook> }
 }

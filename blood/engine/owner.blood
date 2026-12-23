@@ -185,10 +185,10 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
     }
     for command in move outside {
         // A message is saved with the change, and goes out by itself.
-        if command is .Crew(.Tell { board, seat, card, text, note }) {
+        if command is .Crew(.Tell { board, seat, card, text, notes }) {
             // Nobody is there to hear it. It stays owed, and is asked for again.
-            if note.is_some() && seated(kept.value, board, seat).0.is_none() { continue }
-            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, note, at)
+            if !notes.is_empty() && seated(kept.value, board, seat).0.is_none() { continue }
+            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, notes, at)
             continue
         }
         // What a rule made of the user's word isn't the user's word.

@@ -165,28 +165,28 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/automation/tests.rs` `a_missing_pane_is_not_settled` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
 | `clawban-engine/src/automation/tests.rs` `a_waiting_thread_is_not_settled_until_it_ends` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
 | `clawban-engine/src/automation/tests.rs` `a_label_is_worked_on_once_at_a_time_and_goes_again_after_a_failure` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't" |
-| `clawban-engine/src/notify/tests/agents.rs` `only_a_request_for_the_user_notifies_them_and_only_once` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_request_for_approval_is_named_on_the_card_and_in_the_notification` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_hands_off_agent_can_ask_its_user_but_nothing_reaches_a_coordinator` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_hands_off_agent_finishes_silently` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `neither_the_end_of_a_watch_nor_a_merge_notifies` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_watch_that_was_on_at_launch_ends_silently` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/agents.rs` `only_a_request_for_the_user_notifies_them_and_only_once` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too", `rules/happened_tests.blood` "what a look, a read of a pull request or the user's own words say reaches the crew once", `monitor/happened_tests.blood` "what happens to an agent is told once, a finish at the end of its run and its pull request after the watch" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_request_for_approval_is_named_on_the_card_and_in_the_notification` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_hands_off_agent_can_ask_its_user_but_nothing_reaches_a_coordinator` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too", `rules/report_tests.blood` "what a hands-off card would have said is counted in the log" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_hands_off_agent_finishes_silently` | `rules/report_tests.blood` "what a hands-off card would have said is counted in the log" |
+| `clawban-engine/src/notify/tests/agents.rs` `neither_the_end_of_a_watch_nor_a_merge_notifies` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too", `monitor/happened_tests.blood` "what happens to an agent is told once, a finish at the end of its run and its pull request after the watch" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_watch_that_was_on_at_launch_ends_silently` | `monitor/happened_tests.blood` "how things stood when the watching began is no news, and a look that was thrown away loses none", `monitor/happened_tests.blood` "what happens to an agent is told once, a finish at the end of its run and its pull request after the watch" |
 | `clawban-engine/src/notify/tests/agents.rs` `what_happened_before_the_launch_is_no_news` | `monitor/happened_tests.blood` "how things stood when the watching began is no news, and a look that was thrown away loses none" |
-| `clawban-engine/src/notify/tests/agents.rs` `neither_a_stopped_nor_a_failed_run_notifies_the_user` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_failure_is_told_once_with_the_error_and_what_to_do` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_failure_without_details_gets_a_plain_message` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `the_failure_of_an_agent_that_had_failed_before_is_noted_silently` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_hands_off_agents_failure_reaches_no_coordinator` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_card_that_waits_is_raised_again_until_the_inbox_has_it` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `the_user_is_reminded_of_a_card_that_is_theirs` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/agents.rs` `neither_a_stopped_nor_a_failed_run_notifies_the_user` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_failure_is_told_once_with_the_error_and_what_to_do` | `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_failure_without_details_gets_a_plain_message` | `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut", `rules/noticed_tests.blood` "no look leaves things that contradict each other" |
+| `clawban-engine/src/notify/tests/agents.rs` `the_failure_of_an_agent_that_had_failed_before_is_noted_silently` | `rules/happened_tests.blood` "what a look at an agent says happened is news once, and only when the card is so after it" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_hands_off_agents_failure_reaches_no_coordinator` | `rules/report_tests.blood` "an agent's news goes to its mission's mate, else to the minion, else to the captain" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_card_that_waits_is_raised_again_until_the_inbox_has_it` | `rules/nudge_tests.blood` "whoever hears of a card is reminded after ten minutes and every two hours, three times and never of an old one", `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user" |
+| `clawban-engine/src/notify/tests/agents.rs` `the_user_is_reminded_of_a_card_that_is_theirs` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" |
 | `clawban-engine/src/notify/tests/agents.rs` `a_tools_notification_can_be_silent_and_open_a_chat_about_a_card` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/agents.rs` `hands_off_takes_back_that_cards_nudge_and_no_other` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/agents.rs` `a_card_taken_over_while_its_line_waits_to_go_again_is_left_out` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `an_answer_to_the_captains_question_goes_back_to_the_captain` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_captain_hears_when_the_run_it_asked_for_was_stopped` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_captain_without_a_minion_hears_of_the_answer_once` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `the_minions_own_messages_wait_for_no_answer` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/agents.rs` `a_waiting_pane_notifies_without_a_request_and_is_answered_in_rex` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/agents.rs` `an_answer_to_the_captains_question_goes_back_to_the_captain` | `rules/report_tests.blood` "whoever wrote to the agent gets its answer, though its news goes to somebody else" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_captain_hears_when_the_run_it_asked_for_was_stopped` | `rules/report_tests.blood` "whoever wrote to the agent gets its answer, though its news goes to somebody else" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_captain_without_a_minion_hears_of_the_answer_once` | `rules/report_tests.blood` "whoever wrote to the agent gets its answer, though its news goes to somebody else" |
+| `clawban-engine/src/notify/tests/agents.rs` `the_minions_own_messages_wait_for_no_answer` | `rules/report_tests.blood` "whoever wrote to the agent gets its answer, though its news goes to somebody else" |
+| `clawban-engine/src/notify/tests/agents.rs` `a_waiting_pane_notifies_without_a_request_and_is_answered_in_rex` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too", `monitor/happened_tests.blood` "what happens to an agent is told once, a finish at the end of its run and its pull request after the watch" |
 | `clawban-engine/src/notify/tests/agents.rs` `a_secret_in_a_question_stays_out_of_the_notification` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/agents.rs` `rex_holding_a_message_back_is_not_a_failure` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/agents.rs` `a_deleted_boards_nudges_go_nowhere` | later: step 6: telling coordinators and the user |
@@ -194,27 +194,27 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/notify/tests/badge.rs` `finished_work_the_inbox_asks_about_counts_once` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/badge.rs` `what_the_captain_has_yet_to_review_is_not_counted` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/badge.rs` `it_is_gone_while_the_user_has_it_off` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `new_items_go_to_a_quiet_captain` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `the_user_hears_once_the_captain_reviewed_and_only_once` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `a_notification_about_an_item_names_the_card_it_is_linked_to` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/digests.rs` `new_items_go_to_a_quiet_captain` | `rules/triage_tests.blood` "a quiet captain is sent what is new, once, and the user hears of what it leaves once it has looked" |
+| `clawban-engine/src/notify/tests/digests.rs` `the_user_hears_once_the_captain_reviewed_and_only_once` | `rules/triage_tests.blood` "a quiet captain is sent what is new, once, and the user hears of what it leaves once it has looked" |
+| `clawban-engine/src/notify/tests/digests.rs` `a_notification_about_an_item_names_the_card_it_is_linked_to` | `rules/triage_tests.blood` "without a captain and a minion the user hears of an item after ten minutes, and later when they just spoke" |
 | `clawban-engine/src/notify/tests/digests.rs` `an_item_taken_back_before_a_busy_captain_saw_it_never_reaches_the_user` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `filing_an_item_notifies_nobody` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/digests.rs` `filing_an_item_notifies_nobody` | `rules/triage_tests.blood` "a quiet captain is sent what is new, once, and the user hears of what it leaves once it has looked" |
 | `clawban-engine/src/notify/tests/digests.rs` `an_item_is_sent_again_once_when_the_captains_run_failed_and_is_then_owed` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `sending_the_inbox_again_starts_the_captains_time_over` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `a_captain_hears_that_the_minion_took_back_an_item_it_knows` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `what_was_taken_back_goes_along_with_what_is_new` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `a_captain_at_work_is_left_alone_and_that_is_no_try` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `a_digest_waits_until_the_captain_is_quiet` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `digests_keep_their_distance_and_repeat_nothing` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/digests.rs` `sending_the_inbox_again_starts_the_captains_time_over` | `rules/waiting_tests.blood` "what got stuck shows on its board, and only the user has the Inbox sent again, which starts the captain's time over" |
+| `clawban-engine/src/notify/tests/digests.rs` `a_captain_hears_that_the_minion_took_back_an_item_it_knows` | `rules/triage_tests.blood` "what the captain's run failed on is sent again once, and what the minion took back is said" |
+| `clawban-engine/src/notify/tests/digests.rs` `what_was_taken_back_goes_along_with_what_is_new` | `rules/triage_tests.blood` "what the captain's run failed on is sent again once, and what the minion took back is said" |
+| `clawban-engine/src/notify/tests/digests.rs` `a_captain_at_work_is_left_alone_and_that_is_no_try` | `rules/triage_tests.blood` "a captain at work, a board without a minion or that is done, and a digest on its way get none" |
+| `clawban-engine/src/notify/tests/digests.rs` `a_digest_waits_until_the_captain_is_quiet` | `rules/triage_tests.blood` "a captain at work, a board without a minion or that is done, and a digest on its way get none" |
+| `clawban-engine/src/notify/tests/digests.rs` `digests_keep_their_distance_and_repeat_nothing` | `rules/triage_tests.blood` "a captain at work, a board without a minion or that is done, and a digest on its way get none", `rules/triage_tests.blood` "a quiet captain is sent what is new, once, and the user hears of what it leaves once it has looked" |
 | `clawban-engine/src/notify/tests/digests.rs` `a_digest_that_failed_goes_again_after_the_spacing` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `completed_boards_boards_without_a_minion_and_settled_items_get_no_digest` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/digests.rs` `completed_boards_boards_without_a_minion_and_settled_items_get_no_digest` | `rules/triage_tests.blood` "a captain at work, a board without a minion or that is done, and a digest on its way get none" |
 | `clawban-engine/src/notify/tests/digests.rs` `no_digest_goes_out_blind` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `a_captain_raises_what_waits_once_while_the_user_watches_its_chat` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/digests.rs` `a_captain_raises_what_waits_once_while_the_user_watches_its_chat` | `rules/triage_tests.blood` "a captain whose chat the user watches raises what waits about the open card, once" |
 | `clawban-engine/src/notify/tests/digests.rs` `a_bug_report_can_say_when_the_inbox_was_looked_after` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/digests.rs` `looking_away_starts_the_wait_over_and_a_busy_captain_is_not_asked` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/digests.rs` `what_waits_goes_along_with_a_digest` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/digests.rs` `a_settled_item_takes_its_notification_back_once` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/digests.rs` `an_items_notification_names_its_card` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/digests.rs` `an_items_notification_names_its_card` | `rules/triage_tests.blood` "without a captain and a minion the user hears of an item after ten minutes, and later when they just spoke" |
 | `clawban-engine/src/notify/tests/digests.rs` `a_board_without_a_captain_has_nobody_to_send_the_inbox_to` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/mail.rs` `a_failed_send_is_tried_again_later_with_what_is_new` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/mail.rs` `what_waits_and_what_was_given_up_on_survive_a_restart` | later: step 6: telling coordinators and the user |
@@ -231,27 +231,27 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/notify/tests/mail.rs` `what_a_board_owes_is_announced_when_it_changes` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/mail.rs` `a_dry_run_sends_nothing_and_keeps_nothing_back` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/mail.rs` `each_coordinator_gets_one_message_of_its_own` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/pulls.rs` `a_green_pull_request_is_told_to_the_user_and_the_captain` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/pulls.rs` `a_green_pull_request_is_told_to_the_user_and_the_captain` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too", `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut", `monitor/happened_tests.blood` "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" |
 | `clawban-engine/src/notify/tests/pulls.rs` `a_green_pull_request_waits_until_its_agent_stops` | `monitor/happened_tests.blood` "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" |
 | `clawban-engine/src/notify/tests/pulls.rs` `a_pull_request_has_to_stay_green_before_that_is_told` | `monitor/happened_tests.blood` "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" |
-| `clawban-engine/src/notify/tests/pulls.rs` `a_hands_off_cards_green_pull_request_is_told_only_to_the_user` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/pulls.rs` `failing_checks_are_told_only_to_the_captain` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/pulls.rs` `a_hands_off_cards_green_pull_request_is_told_only_to_the_user` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too" |
+| `clawban-engine/src/notify/tests/pulls.rs` `failing_checks_are_told_only_to_the_captain` | `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut", `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too" |
 | `clawban-engine/src/notify/tests/pulls.rs` `a_pull_request_on_no_card_is_ignored` | `monitor/happened_tests.blood` "what a read of a pull request says is new, and what its agent sees by itself" |
-| `clawban-engine/src/notify/tests/pulls.rs` `an_approval_nobody_watches_for_goes_to_the_minion` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/pulls.rs` `requested_changes_go_to_the_captain_without_a_minion` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/pulls.rs` `a_review_is_left_to_an_agent_that_watches` | `monitor/happened_tests.blood` "what a read of a pull request says is new, and what its agent sees by itself" |
+| `clawban-engine/src/notify/tests/pulls.rs` `an_approval_nobody_watches_for_goes_to_the_minion` | `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut", `rules/report_tests.blood` "a pull request that somebody watches already isn't told twice" |
+| `clawban-engine/src/notify/tests/pulls.rs` `requested_changes_go_to_the_captain_without_a_minion` | `rules/report_tests.blood` "an agent's news goes to its mission's mate, else to the minion, else to the captain", `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut" |
+| `clawban-engine/src/notify/tests/pulls.rs` `a_review_is_left_to_an_agent_that_watches` | `monitor/happened_tests.blood` "what a read of a pull request says is new, and what its agent sees by itself", `rules/report_tests.blood` "a pull request that somebody watches already isn't told twice" |
 | `clawban-engine/src/notify/tests/pulls.rs` `a_merge_is_told_once_whoever_says_it_first` | `rules/happened_tests.blood` "a merge that T3 and GitHub both report is told once, and a card that lost its pull request holds up no other" |
 | `clawban-engine/src/notify/tests/pulls.rs` `a_merge_is_logged_from_waiting_to_delivered` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/pulls.rs` `a_send_that_failed_is_logged_as_failed` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/pulls.rs` `a_hands_off_cards_reviews_reach_nobody` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/pulls.rs` `a_hands_off_cards_reviews_reach_nobody` | `rules/report_tests.blood` "an agent's news goes to its mission's mate, else to the minion, else to the captain" |
 | `clawban-engine/src/notify/tests/pulls.rs` `a_deleted_cards_event_is_dropped_and_logged_so` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/rules.rs` `what_a_look_at_github_makes_of_a_pull_request` | `monitor/happened_tests.blood` "what a read of a pull request says is new, and what its agent sees by itself", "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" |
-| `clawban-engine/src/notify/tests/rules.rs` `a_new_finish_is_a_new_wait_and_old_waits_are_left` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/rules.rs` `a_failed_agent_is_raised_too` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/rules.rs` `a_finish_says_the_agent_is_idle_and_to_read_it` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/rules.rs` `of_all_events_only_an_open_request_is_for_the_user` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/rules.rs` `a_new_finish_is_a_new_wait_and_old_waits_are_left` | `rules/nudge_tests.blood` "whoever hears of a card is reminded after ten minutes and every two hours, three times and never of an old one", `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user", `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-engine/src/notify/tests/rules.rs` `a_failed_agent_is_raised_too` | `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user" |
+| `clawban-engine/src/notify/tests/rules.rs` `a_finish_says_the_agent_is_idle_and_to_read_it` | `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut" |
+| `clawban-engine/src/notify/tests/rules.rs` `of_all_events_only_an_open_request_is_for_the_user` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too" |
 | `clawban-engine/src/notify/tests/rules.rs` `an_agent_saved_before_failures_were_kept_still_loads` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/rules.rs` `a_notification_says_what_the_agent_waits_for` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/rules.rs` `a_notification_says_what_the_agent_waits_for` | `rules/report_tests.blood` "only a question and a pull request to review reach the user, on a hands-off card too" |
 | `clawban-engine/src/notify/tests/rules.rs` `a_finish_is_told_at_the_end_of_the_run_and_its_pull_request_after_the_watch` | `monitor/happened_tests.blood` "what happens to an agent is told once, a finish at the end of its run and its pull request after the watch" |
 | `clawban-engine/src/notify/tests/rules.rs` `a_board_owes_what_never_reached_its_own_coordinators` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/rules.rs` `an_item_is_owed_ten_minutes_after_the_captain_got_it` | later: step 6: telling coordinators and the user |
@@ -259,28 +259,28 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/notify/tests/rules.rs` `nothing_is_owed_for_settled_items_or_by_boards_that_triage_nothing` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/rules.rs` `a_missions_open_question_is_the_users_and_not_owed` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/rules.rs` `the_captains_chat_shows_only_when_the_boards_own_chat_does` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/said.rs` `what_the_user_types_in_t3_goes_to_the_minion_once` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/said.rs` `what_the_user_types_in_t3_goes_to_the_minion_once` | `rules/happened_tests.blood` "what a look, a read of a pull request or the user's own words say reaches the crew once", `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is" |
 | `clawban-engine/src/notify/tests/said.rs` `a_coordinators_own_thread_is_not_read` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is" |
-| `clawban-engine/src/notify/tests/said.rs` `a_message_carries_what_the_inbox_asks_about_the_card` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/said.rs` `a_message_about_a_card_the_inbox_asks_nothing_about_is_only_that` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/said.rs` `the_minion_hears_of_a_hands_off_card_only_when_the_inbox_asks_about_it` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/said.rs` `a_message_sent_from_clawban_carries_the_items_too` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/said.rs` `a_message_carries_what_the_inbox_asks_about_the_card` | `rules/report_tests.blood` "with the user's words comes what the Inbox still asks about the card, and those items wait" |
+| `clawban-engine/src/notify/tests/said.rs` `a_message_about_a_card_the_inbox_asks_nothing_about_is_only_that` | `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut" |
+| `clawban-engine/src/notify/tests/said.rs` `the_minion_hears_of_a_hands_off_card_only_when_the_inbox_asks_about_it` | `rules/report_tests.blood` "with the user's words comes what the Inbox still asks about the card, and those items wait" |
+| `clawban-engine/src/notify/tests/said.rs` `a_message_sent_from_clawban_carries_the_items_too` | `rules/report_tests.blood` "a line names the card and what happened, and others' words are marked and cut", `rules/report_tests.blood` "with the user's words comes what the Inbox still asks about the card, and those items wait" |
 | `clawban-engine/src/notify/tests/said.rs` `a_message_in_t3_frees_a_paused_card_and_settles_its_item` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is", `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
 | `clawban-engine/src/notify/tests/said.rs` `an_answer_in_t3_is_told_as_an_answer_and_not_again_as_a_message` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is", `monitor/happened_tests.blood` "how things stood when the watching began is no news, and a look that was thrown away loses none" |
-| `clawban-engine/src/notify/tests/tidy.rs` `what_was_told_of_an_agent_goes_with_its_card` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/tidy.rs` `when_a_pull_request_changed_goes_with_its_card` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/tidy.rs` `since_when_a_pull_request_is_ready_goes_with_its_card` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/tidy.rs` `that_a_pull_request_was_announced_goes_with_its_card` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/tidy.rs` `when_an_agent_was_answered_goes_with_its_card` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/tidy.rs` `what_the_user_said_last_goes_with_its_card` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/tidy.rs` `a_note_about_a_watch_goes_with_the_watch` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/tidy.rs` `what_was_told_of_an_agent_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
+| `clawban-engine/src/notify/tests/tidy.rs` `when_a_pull_request_changed_goes_with_its_card` | `monitor/happened_tests.blood` "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" |
+| `clawban-engine/src/notify/tests/tidy.rs` `since_when_a_pull_request_is_ready_goes_with_its_card` | `monitor/happened_tests.blood` "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" |
+| `clawban-engine/src/notify/tests/tidy.rs` `that_a_pull_request_was_announced_goes_with_its_card` | `monitor/happened_tests.blood` "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" |
+| `clawban-engine/src/notify/tests/tidy.rs` `when_an_agent_was_answered_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
+| `clawban-engine/src/notify/tests/tidy.rs` `what_the_user_said_last_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
+| `clawban-engine/src/notify/tests/tidy.rs` `a_note_about_a_watch_goes_with_the_watch` | `monitor/happened_tests.blood` "a pull request that was read before is said once more for who only began to watch it" |
 | `clawban-engine/src/notify/tests/tidy.rs` `what_is_known_of_an_inbox_goes_with_its_board` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `that_a_notification_was_taken_back_is_known_while_it_is_asked_about` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `what_a_dry_run_kept_from_the_captain_goes_with_the_item` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `a_captain_hears_when_its_pull_request_can_merge_and_when_it_did` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `checks_that_flap_are_not_told` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `watches_of_a_replaced_captain_and_old_ones_end` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/watches.rs` `a_captain_that_watches_a_cards_pull_request_hears_of_it_once` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/watches.rs` `a_captain_that_watches_a_cards_pull_request_hears_of_it_once` | `rules/report_tests.blood` "a pull request that somebody watches already isn't told twice" |
 | `clawban-engine/src/notify/tests/watches.rs` `a_mission_mates_watch_is_kept_and_told_to_it` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `a_hands_off_cards_watch_is_not_told_and_others_are` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `hands_off_ends_only_that_cards_watches` | later: step 6: telling coordinators and the user |
@@ -392,7 +392,7 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/crew/upkeep/tests.rs` `the_minion_and_the_captain_are_each_told_what_is_for_them` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/upkeep/tests.rs` `an_update_that_couldnt_be_sent_is_sent_later` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/upkeep/tests.rs` `a_completed_board_is_told_once_it_is_reopened` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/upkeep/tests.rs` `only_the_mates_of_open_missions_hear_of_new_instructions` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/upkeep/tests.rs` `only_the_mates_of_open_missions_hear_of_new_instructions` | later: step 6: `crew`: what coordinators are told of new instructions |
 | `clawban-engine/src/crew/upkeep/tests.rs` `a_captains_thread_gets_its_mark_and_isnt_fought_over` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/upkeep/tests.rs` `a_marked_or_unknown_title_stays_and_so_does_any_without_leave` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/upkeep/tests.rs` `coordinators_in_rex_are_left_to_rex` | later: step 6: starting and keeping coordinators |

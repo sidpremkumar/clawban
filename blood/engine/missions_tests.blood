@@ -7,9 +7,9 @@ layer Owes: data.MissionRules {
         let next: Vec<data.Command> = []
         match command {
             .Noticed(.LookAtMissions { board }) => {
-                if boards.boards[0].value.name != "told" { next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: "All is merged.", note: .Some(OWED) })) }
+                if boards.boards[0].value.name != "told" { next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: "All is merged.", notes: [OWED] })) }
             }
-            .Noticed(.NoteTold { mission, note }) if by == .Clawban && mission == OWED.mission && note == OWED.note => {
+            .Noticed(.NoteTold { mission, note }) if by == .Clawban && OWED == (data.Owed.Mission { mission, note }) => {
                 boards.boards[0].value.name = "told"
                 next.push(.Crew(.NotifyUser { board: HOME, card: .None, mission: .Some(mission), title: "t", text: "n", action: .None }))
             }
@@ -31,7 +31,7 @@ layer Owes: data.MissionRules {
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
-const OWED: data.Owed = data.Owed { mission: MISSION, note: .AllMerged }
+const OWED: data.Owed = data.Owed.Mission { mission: MISSION, note: .AllMerged }
 bundle Owing = { TitleRules, Owes, Syncs, Plain, OnThisMac }
 
 fn noticing(what: data.Noticed) -> data.Ask { data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) } }
@@ -74,7 +74,7 @@ test "a card that goes hands-off takes back its nudges, and nothing that a missi
         let _ = o.act(asking("a", "tell nudge"), AT)?
         let _ = o.act(look(), AT)?
         // Even one that names the card.
-        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(FIRST), "merged", .Some(data.Owed { mission: MISSION, note: .ReviewAsked(1) }), AT)
+        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(FIRST), "merged", [.Mission { mission: MISSION, note: .ReviewAsked(1) }], AT)
         let _ = o.act(asking("b", "take"), AT)?
         assert texts(o) == ["All is merged.", "merged"]
         assert std.sys.Fs.read_text("/boards/logs/moves.log")?.ends_with("hands-off ON (suppressed 1 queued message(s))\n")
@@ -85,7 +85,7 @@ test "when the missions refuse to hear that a note was told, the message is gone
     provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
-        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "Review it.", .Some(data.Owed { mission: MISSION, note: .ReviewAsked(2) }), AT)
+        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "Review it.", [.Mission { mission: MISSION, note: .ReviewAsked(2) }], AT)
         assert o.due(AT).len() == 1 && o.sent("m", .Arrived, AT).is_empty()
         assert letters(o).is_empty() && titles(o) == ["Water", "Weed"] && o.boards.value.boards[0].value.name == "Garden"
         assert !std.sys.Fs.exists("/boards/logs/moves.log")?
@@ -183,6 +183,7 @@ fn paused() -> data.BridgeRow { row(true, .Continue { mission: MISSION, title: "
 
 /// The boards' Bridge has `rows`, and a mission waits for the user's Continue.
 layer BoardsBridge(rows: Vec<data.BridgeRow>): data.BoardRules {
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "Only pages." } }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { if what is .Bridge { .Some(.Bridge(rows.clone())) } else { .None } }
@@ -239,6 +240,7 @@ layer Adds: data.BoardRules {
         boards.cards.push(card)
         data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }

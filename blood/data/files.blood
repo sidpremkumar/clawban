@@ -51,10 +51,12 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub id: str
 }
 
-/// `card` is what the line is about: one that goes hands-off takes back its own lines.
+/// `card` is what the line is about: one that goes hands-off takes back its own lines. `by_user`: it comes from something the user
+/// did, so it may reach a pane in Rex that is at work.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct LetterLine {
+    @std.Json(omit_empty: true) pub by_user: Option<bool> = .None
     @std.Json(omit_empty: true) pub card: Option<base.Id<base.of.Card>> = .None
-    @std.Json(omit_empty: true) pub note: Option<Owed> = .None
+    @std.Json(omit_empty: true) pub notes: Vec<Owed> = []
     pub text: str
 }
 
@@ -76,7 +78,14 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub tries: u32 = 0
 }
 
+/// A coordinator that wrote to the agent of a card and waits for its answer, while the card's news goes to somebody else.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Asked {
+    pub at: base.Moment, pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub seat: Seat, pub thread: base.TextId<base.of.Thread>
+}
+
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Workspace {
+    /// One for a card at most.
+    @std.Json(omit_empty: true) pub asked: Vec<json.Kept<Asked>> = []
     pub boards: Vec<json.Kept<Board>> = []
     pub cards: Vec<json.Kept<Card>> = []
     @std.Json(omit_empty: true) pub changes: Vec<json.Kept<Done>> = []

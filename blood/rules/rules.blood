@@ -17,7 +17,7 @@ pub layer Rules: data.BoardRules {
             .Pull(.Act { .. }) => outside(command)
             .Noticed(what) => {
                 if by != .Clawban { fail no("Only Clawban itself says what it saw.") }
-                noticed(mut boards, what, now)?
+                noticed(mut boards, settings, what, now)?
             }
             .Pull(.Watch { board, pull, thread, why }) => {
                 watch_pull(mut boards, board, pull, thread, why, by, now)?
@@ -33,6 +33,7 @@ pub layer Rules: data.BoardRules {
     }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { page_of(boards, what, seen) }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> str { still_open(boards, board, seat) }
 }
 
 /// What happens outside the boards is the engine's to do, once it was allowed here. By name, so that a new command is refused
