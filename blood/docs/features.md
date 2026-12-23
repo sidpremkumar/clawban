@@ -21,7 +21,7 @@ line here is open**, that is until every line says "merged".
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
-| What an agent waits with reaches the Bridge and its card | 6 | 6f | in PR #615 | – |
+| What an agent waits with reaches the Bridge and its card | 6 | 6f | in PR #620 | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
@@ -71,7 +71,8 @@ line here is open**, that is until every line says "merged".
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
-| Quick task, search and import | 8 | 6e, 6f | being built | 1,200 / 343 |
+| Quick add from the menu bar, with the board picked in it | 8 | 6e | in PR #610 | 234 / 152 |
+| Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |

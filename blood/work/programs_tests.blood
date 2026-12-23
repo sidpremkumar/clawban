@@ -306,7 +306,8 @@ test "the last words of a program that was ended are read from both streams, how
             let end = provide { Busy(looks) } { read(id, mut said, mut errors, LAST_WORDS_MS, 1 << 40, true)? }
             if is_written("${h.path}/child") { std.sys.Process.kill(std.num.parse_u64(std.sys.Fs.read_text("${h.path}/child")?.trim())?, 9)? } else { assert std.text.from_utf8_lossy(said) == output }
             Sys.forget(id)
-            assert end is .Exited { .. } && std.text.from_utf8_lossy(errors) == "why\n"
+            assert end is .Exited { .. }
+            assert std.text.from_utf8_lossy(errors) == "why\n"
         }
     }
 }
@@ -324,8 +325,15 @@ test "the two streams are read in turn, an exit is told of at once, and the one 
         let before: Vec<i32> = [Sys.take(id, mut buffer, mut length, mut number) for _ in 0..2]
         Sys.end(id, 0)
         // Its exit is the very next thing, though both still have some. Once the errors are at their end, the output gets every look.
-        let after: Vec<i32> = [Sys.take(id, mut buffer, mut length, mut number) for _ in 0..8]
-        assert before == [OUTPUT, ERRORS] && after == [EXITED, OUTPUT, ERRORS, OUTPUT, OUTPUT, OUTPUT, OUTPUT, CLOSED]
+        let after: Vec<i32> = [Sys.take(id, mut buffer, mut length, mut number) for _ in 0..7]
+        assert before == [OUTPUT, ERRORS] && after == [EXITED, OUTPUT, ERRORS, OUTPUT, OUTPUT, OUTPUT, OUTPUT]
+        // The system may close the streams a little after the exit. An event tells of that, and nothing else comes first.
+        let last = Sys.take(id, mut buffer, mut length, mut number)
+        while last == NOTHING {
+            assert wait(id, std.sys.Clock.now() + PATIENT_MS * MS)?
+            last = Sys.take(id, mut buffer, mut length, mut number)
+        }
+        assert last == CLOSED
     }
 }
 
