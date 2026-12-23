@@ -142,10 +142,11 @@ pub shareable service Grafana {
 /// Why a worktree goes, which decides what has to be true of it.
 pub enum Going {
     /// One of these pull requests was merged with exactly the commit it is at, and nothing changed in it since. Refused when none
-    /// has its branch. Whatever Clawban does by itself says this one.
+    /// has its branch. Whatever Clawban does by itself says this one, except as below.
     Merged(Vec<data.Pull>)
-    /// The user gives it up by their own hand, or the agent it was just made for didn't start. All its commits have to be on a
-    /// remote.
+    /// The user gives it up by their own hand. All its commits have to be on a remote. Clawban says this by itself in one case only:
+    /// within the same start, for the path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may
+    /// be running in there, so the worktree stays.
     GivenUp
 }
 

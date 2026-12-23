@@ -260,7 +260,7 @@ test "a mission goes into Build together with its cards: neither an end in betwe
         provide { files.Fake, Adds, Approves, Syncs, Remembers(states, is_over), OnThisMac } {
             let o: Owner = opened("one")?
             let before: json.Kept<data.Workspace> = o.boards.clone()
-            let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: .Mission(.Approve { mission: MISSION, skip_review: is_refused }) }], AT)
+            let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: .Mission(.Approve { mission: MISSION, plan_revision: .None, skip_review: is_refused }) }], AT)
             let all: Vec<data.Workspace> = Shared.with_mutex(states) { mut s => s.clone() }
             if said.is_empty() {
                 assert done.answers[0].is_ok() && all.len() == 1 && all[0].boards[0].value.name == "Build"

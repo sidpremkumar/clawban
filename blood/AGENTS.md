@@ -39,19 +39,23 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
 | `chat` | `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
-| `scenes` | `board`, `chat`, `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
+| `scenes` | `base`, `board`, `chat`, `data`, `json`, `kit`, `shell`, `sidebar`, `ui` | no | One screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
 | `sidebar` | `base`, `data`, `json`, `kit`, `shell`, `ui` | no | The sidebar, from the page `Boards`: messages in, commands and wishes out. `Sidebar.show`, `draw`, `draw_over`, `menu` |
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
 | `monitor` | `base`, `data`, `json`, `outside` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers |
 | `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
+| `missions` | `base`, `data`, `json`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules` |
 | `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
 | `engine` | `base`, `data`, `files`, `json`, `keys`, `outside`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
+| `linear` | `base`, `data`, `json`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`. `rules` only for its tests |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
-| `t3` | `base`, `data`, `json`, `outside` | yes | T3 Code: its database, only ever read. Its JSON and SQL stay in here |
+| `rex` | `base`, `data`, `files`, `json`, `keys`, `outside` | no | Rex: its panes, events and the state files its hook writes. Its words and JSON stay in here |
+| `t3` | `base`, `data`, `json`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
+| `work` | `outside` | yes | `outside.Programs` and `outside.Others` for real: programs on this Mac, and the files of other programs |
 | `store` | `base`, `data`, `files`, `json` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `engine.rounds` | `base`, `data`, `engine`, `files`, `json`, `rules`, `store` | yes | Test only: `engine` as a program and an app that kills it, for `scripts/engine/check.sh` |
 | `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
@@ -95,7 +99,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
 | `t.icon(.Body)`, `t.icon_button()`, `t.bar(.Header)` | Sizes that follow the zoom |
-| `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows |
+| `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows. What floats over the window gets `kit.draw_shadow` |
 | `t.scaled(32.0)` | A height that has to grow with the text |
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
 | `base.Fence` | Marks round text from outside for an agent: `Fence.new(uuid)` for each message, `.instruction()`, `.block(text)`, `.inline(text)`; `Fence.found_in(text)` |

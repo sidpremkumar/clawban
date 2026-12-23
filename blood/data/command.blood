@@ -225,8 +225,9 @@ pub struct CardDraft {
     Propose { board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<Autonomy>, milestone: Option<str> }
     Plan { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
     ShowLive { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>> }
-    Approve { mission: base.Id<base.of.Mission>, skip_review: bool }
-    SendBack { mission: base.Id<base.of.Mission>, note: Option<str> }
+    /// This and `SendBack` name the `Mission.plan_revision` the user has on screen. For another one they are refused.
+    Approve { mission: base.Id<base.of.Mission>, plan_revision: Option<u32>, skip_review: bool }
+    SendBack { mission: base.Id<base.of.Mission>, plan_revision: Option<u32>, note: Option<str> }
     Answer { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, answer: str }
     Continue { mission: base.Id<base.of.Mission>, stage: Option<str> }
     ResolveAmendment { mission: base.Id<base.of.Mission>, seq: u32, approved: bool }
@@ -289,8 +290,9 @@ pub struct CardDraft {
 
 /// `pull` is a pull request's address.
 @derive(std.Json, Eq) pub enum PullCommand {
-    Watch { board: base.Id<base.of.Board>, pull: str, thread: base.TextId<base.of.Thread>, why: Option<str> }
-    Unwatch { board: base.Id<base.of.Board>, pull: str }
+    /// `thread` is only for the user, and a coordinator of that board; `.None` is the captain. A coordinator that asks has its own.
+    Watch { board: base.Id<base.of.Board>, pull: str, thread: Option<base.TextId<base.of.Thread>>, why: Option<str> }
+    Unwatch { board: base.Id<base.of.Board>, pull: str, thread: Option<base.TextId<base.of.Thread>> }
     Act { pull: str, act: PullAct }
 }
 

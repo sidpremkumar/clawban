@@ -66,7 +66,7 @@
 | `clawban-engine/src/command/tests/boards.rs` `moving_a_column_skips_the_hidden_ones` | `rules/boards_tests.blood` "a moved column goes before another one, or behind the last on show" |
 | `clawban-engine/src/command/tests/boards.rs` `moving_columns_makes_no_card_dirty_and_asks_for_no_sync` | `rules/boards_tests.blood` "a moved column goes before another one, or behind the last on show" |
 | `clawban-engine/src/command/tests/boards.rs` `cards_of_a_removed_column_go_to_the_first` | `rules/boards_tests.blood` "cards of a removed column go to the first, and a kept column keeps what it had", `rules/boards_tests.blood` "a refused board command says why and changes nothing" |
-| `clawban-engine/src/command/tests/boards.rs` `a_watch_is_replaced_kept_and_handed_to_a_new_thread` | later: step 6: `rules` |
+| `clawban-engine/src/command/tests/boards.rs` `a_watch_is_replaced_kept_and_handed_to_a_new_thread` | `rules/watch_tests.blood` "watching again keeps since when, and a board watches only so many", `rules/crew_tests.blood` "who takes over has the digest and the pull requests of the one before, each once" |
 | `clawban-engine/src/command/tests/boards.rs` `there_is_one_review_board_of_each_kind` | `rules/boards_tests.blood` "there is one review board of each kind, and its settings can be edited" |
 | `clawban-engine/src/command/tests/boards.rs` `a_board_turns_into_a_review_board_whose_settings_can_be_edited` | later: step 6: `rules`: the threads and buddies of a review board; its settings are in `rules/boards_tests.blood` |
 | `clawban-engine/src/command/tests/boards.rs` `an_old_review_board_takes_the_kind_that_fits_when_it_is_free` | later: step 6: `rules` |
@@ -97,12 +97,12 @@
 | `clawban-engine/src/command/tests/panels.rs` `a_mission_that_ends_no_longer_narrows_its_board` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/settings.rs` `every_group_of_settings_is_replaced_told_and_saved` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/settings.rs` `a_rig_starts_with_no_settings_from_this_machine` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/linear.rs` `a_pass_brings_cards_up_to_date_and_asks_for_no_push` | later: step 6: `linear` |
-| `clawban-engine/src/command/tests/linear.rs` `a_local_card_is_left_alone_until_it_becomes_a_ticket` | later: step 6: `linear` |
-| `clawban-engine/src/command/tests/linear.rs` `columns_follow_the_workflow` | later: step 6: `linear` |
-| `clawban-engine/src/command/tests/linear.rs` `a_passs_end_is_noted_on_the_board` | later: step 6: `linear` |
+| `clawban-engine/src/command/tests/linear.rs` `a_pass_brings_cards_up_to_date_and_asks_for_no_push` | `linear/sync_tests.blood` "a pull adds, changes and removes cards, and sends nothing back" |
+| `clawban-engine/src/command/tests/linear.rs` `a_local_card_is_left_alone_until_it_becomes_a_ticket` | `linear/sync_tests.blood` "a local card is left alone until it isn't local, and then becomes one issue" |
+| `clawban-engine/src/command/tests/linear.rs` `columns_follow_the_workflow` | `linear/columns_tests.blood` "columns mirror the states: names and colours follow, and the user's order and own colour stay", `linear/columns_tests.blood` "a new state goes after the one before it in Linear, and cards of a removed one to the first column" |
+| `clawban-engine/src/command/tests/linear.rs` `a_passs_end_is_noted_on_the_board` | later: step 6: `rules`: what `Noticed.Synced` leaves on the board |
 | `clawban-engine/src/command/tests/linear.rs` `a_milestone_is_created_merged_and_forgotten` | later: step 6: `linear` |
-| `clawban-engine/src/command/tests/linear.rs` `a_cancelled_mission_never_pulls_issues_back_from_its_milestone` | later: step 6: `linear` |
+| `clawban-engine/src/command/tests/linear.rs` `a_cancelled_mission_never_pulls_issues_back_from_its_milestone` | `linear/sync_tests.blood` "a refused milestone is told without undoing the card, and a cancelled mission takes no card back" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_is_proposed_once` | later: step 6: `missions` |
 | `clawban-engine/src/command/tests/missions.rs` `approving_a_plan_makes_its_cards_and_leaves_the_rest_as_errands` | later: step 6: `missions` |
 | `clawban-engine/src/command/tests/missions.rs` `how_many_stages_run_at_once_comes_from_the_settings` | later: step 6: `missions` |

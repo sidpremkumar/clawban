@@ -69,8 +69,8 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
             .QuickTask { .. } => false
         }
         .Crew(.Seat { thread: .Some(thread), .. }) => has_thread(card, thread)
-        .Pull(.Watch { pull, thread, .. }) => has_pull(card, pull) || has_thread(card, thread)
-        .Pull(.Unwatch { pull, .. }) | .Pull(.Act { pull, .. }) | .Canvas(.Draw { pull: .Some(pull), .. }) => has_pull(card, pull)
+        .Pull(.Watch { pull, thread, .. }) | .Pull(.Unwatch { pull, thread, .. }) => has_pull(card, pull) || (if thread is .Some(id) { has_thread(card, id) } else { false })
+        .Pull(.Act { pull, .. }) | .Canvas(.Draw { pull: .Some(pull), .. }) => has_pull(card, pull)
         _ => false
     }
 }
@@ -78,7 +78,7 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
 /// T3's threads go by more than one name. Rex's ids are its own.
 priv fn has_thread(card: data.Card, thread: base.TextId<base.of.Thread>) -> bool {
     let .Some(agent) = card.agent.clone() else { return false }
-    if agent.value.runs_in() == .T3 { data.same_thread(agent.value.thread_id, thread) } else { agent.value.thread_id == thread }
+    data.same_thread(agent.value.thread_id, thread)
 }
 
 priv fn has_pull(card: data.Card, pull: str) -> bool {

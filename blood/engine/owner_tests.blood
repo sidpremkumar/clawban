@@ -244,8 +244,8 @@ fn speaking() -> Vec<data.MissionCommand> {
     let out: Vec<data.MissionCommand> = []
     for what in [
         data.MissionCommand.Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }
-        .Continue { mission: MISSION, stage: .None }, .Plan { mission: MISSION, autonomy: .RunToEnd }, .Approve { mission: MISSION, skip_review: true }
-        .SendBack { mission: MISSION, note: .None }, .ResolveAmendment { mission: MISSION, seq: 1, approved: true }, .Rerun { mission: MISSION }
+        .Continue { mission: MISSION, stage: .None }, .Plan { mission: MISSION, autonomy: .RunToEnd }, .Approve { mission: MISSION, plan_revision: .None, skip_review: true }
+        .SendBack { mission: MISSION, plan_revision: .None, note: .None }, .ResolveAmendment { mission: MISSION, seq: 1, approved: true }, .Rerun { mission: MISSION }
         .FinishAnyway { mission: MISSION }, .Cancel { mission: MISSION, delete_unstarted: true }, .SyncToLinear { mission: MISSION, on: true }
     ] {
         let once: data.MissionCommand = .Together([.RequestReview { mission: MISSION }, what.clone()])

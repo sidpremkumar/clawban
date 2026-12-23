@@ -91,7 +91,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,000 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,300 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
 | `themes` | T3 Code's theme as our tones | `json`, `data`, `outside`, `files` | 6 | 500 | 200 |
@@ -138,12 +138,15 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   - `files` is the repo's when a plan is submitted (`Submit`). For a board without a repo the engine passes `.Some([])`: with
     `.None` every plan is refused, as nobody can tell whether two stages would write the same file.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
-- **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues`, `Noticed.IssuePushed` and
-  `CardCommand.PushIssue`. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
+- **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues` and
+  `Noticed.IssuePushed`; `Noticed.Synced` is `BoardRules`'. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
   - A pass reads Linear first, then says `Issues` once. What has to be sent comes back in `Outcome.next` as a `PushIssue` for each
     card, and is sent after the save, one after the other. How each went comes back as `IssuePushed`.
   - After `Went.Refused` the next one still goes. After `NotSent` or `Unknown` the rest isn't sent: each comes back as `NotSent`.
-  - `PushIssue` comes only from `Outcome.next`, like `MoveIssue`.
+  - `PushIssue` comes only from `Outcome.next`, like `MoveIssue`. The engine sends it after the save, with `outside.Linear`; all
+    rules refuse it, whoever gives it.
+  - What `outside.Linear` fails with says how it went: `Refused` and `NotFound` are `Went.Refused`; `Busy`, `NotReady` and `DryRun`
+    are `NotSent`; all else is `Unknown`, since the request may have got there.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
   What follows from a command isn't asked about: the rules made that themselves.
@@ -217,6 +220,20 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   type deep inside makes the whole file unreadable, with its place, and nothing is written over it.
 - **Nothing in a file stays raw.** Missions and review boards are typed down to their last part, and the round-trip test has
   unknown keys down to the deepest of them.
+
+### What Rex's agents say
+
+`rex-state/` holds a file for each pane, written by `rex.hook` and read by `rex`. The Rust app's hook and app use the same, so
+either program works with the other app.
+
+- An agent's command line starts `clawban-rex-hook --provider claude|codex|agy --state-dir <folder>`, with the event as JSON on its
+  input. `CLAWBAN_AGENT_ID` and `REX_BLOCK` say whose it is.
+- The name is `<agent>.<block>.json`, with `_` for whatever isn't an ASCII letter, a digit or `-`: `cb_….block_01ab-02.json`.
+- One line of JSON, its keys in the order of the alphabet: `agent_id`, `block_id`, `cwd`, `event`, `message` (at most 400
+  characters), `provider`, `state` (`running`, `waiting`, `completed`, `failed`), `tool_name` (at most 120), `transcript_path`,
+  `updated_at` (`2026-12-15T12:00:00Z`), `updated_at_epoch` (seconds, with a fraction).
+- `rex` reads at most 256 KB, only an ordinary file, and only when the ids in it are those of its name. It goes with its agent, or
+  after a week.
 
 ### Opening the folder
 
@@ -314,6 +331,7 @@ ones without a certificate our own builds have. A path or a pid could be another
   "not known". `Approve`, `SendBack`, `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
   The engine refuses all of these when they follow from another command, whatever the rules say, and the user's alone from any other
   caller. It looks inside a `Together` too, however deep. Until `missions` is plugged in, `Answer` and `Continue` are the user's alone.
+  `Approve` and `SendBack` name the plan's revision that was on screen, so a plan handed in just before the click isn't meant.
 - **`Together` is one tool call that changes several things of a mission**, its `Cards` included, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
@@ -367,7 +385,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - A file that grows, such as an agent's transcript, is read with `Others.part`. Its `file` says when the path leads to another one.
 - A worktree is removed only by `Repos.remove`, which checks everything right before. Ask `Repos.can_remove` before the pane of the
   agent in it is closed. Both take a `Going`: `Merged` with the pull requests of its branch for a sweep and whatever Clawban does by
-  itself, `GivenUp` only for the user's own hand and for a start that failed. `steps` is true only when the user has approved them.
+  itself, `GivenUp` for the user's own hand. The one exception: Clawban may say `GivenUp` by itself within the same start, for the
+  path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may be running in there, so the
+  worktree stays. `steps` is true only when the user has approved them.
 - A pane's agent gets a `PaneOwner`, with its card or its mission in the role: the engine makes its id and its token first, passes only the token's file, and lets the token
   work once `start` has given the pane.
 - No function here reads the time. Pass a `base.Moment` in.
@@ -456,7 +476,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `import_linear_issue` | `CardCommand.ImportIssue` |
 | `import_t3_thread`, `import_rex_session` | `AgentCommand.Import`, always onto a new card; only here may an agent say hands-off |
 | `set_pr_labels` | `BoardCommand.Edit` |
-| `watch_pr` | `PullCommand.Watch`, `Unwatch`; without `pr`, `Read.Board` |
+| `watch_pr` | `PullCommand.Watch`, `Unwatch`, whose is decided by the seat; `thread` only from the user; without `pr`, `Read.Board` |
 | `start_agent`, `send_to_agent`, `answer_agent` | `AgentCommand.Start`, `Send`, `Answer` |
 | `read_agent` | `Read.Chat` |
 | `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle`, which keeps the worktree |

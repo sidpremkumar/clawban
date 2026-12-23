@@ -1,0 +1,102 @@
+namespace scenes
+
+priv fn titles(s: Scenes) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in s.board.cols { for one in c.cards { out.push(one.title.clone()) } }
+    out
+}
+
+priv fn click(mut a: Seat, mut scene: ui.Scene<Msg>, mut sh: ui.Window, at: ui.Id) {
+    let q = place(scene, at)
+    let (x, y) = (q.x + 30.0, q.y + q.h / 2.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { scene.input(mut a, ev); assert settle(mut a, mut scene, mut sh) }
+}
+
+test "both screens share the window, and each has its place" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let (left, middle, right) = (place(scene, a.s.sidebar.s.at), place(scene, a.s.board.at), place(scene, a.s.chat[0].list_id()))
+    assert left.x == 0.0 && left.w == 230.0 && left.h == HEIGHT && BAR == 44.0
+    assert middle.x == left.w && middle.w == WIDTH - 230.0 - PANEL && middle.y == BAR && middle.y + middle.h == HEIGHT
+    // One bar over both, and under it the chat's own, with its line.
+    let bar = place(scene, screens_id().child("rest").child("bar"))
+    assert bar.x == left.w && bar.w == WIDTH - left.w && bar.h == BAR && right.y == BAR + a.s.theme.bar(.Header) + 1.0
+    assert right.x == WIDTH - PANEL + RULE && right.w == PANEL - RULE
+    // The board gets what the sidebar gives up, and the chat stays as wide as it is.
+    a.s.sidebar.on(.Toggle, mut ui.Cmds.new<Msg>())
+    assert settle(mut a, mut scene, mut sh)
+    assert place(scene, a.s.board.at).x == 0.0 && place(scene, a.s.board.at).w == WIDTH - PANEL && place(scene, a.s.chat[0].list_id()).w == right.w
+}
+
+test "a click in the sidebar shows its board, and each board and the chat are kept meanwhile" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    agent_moves(mut a.s.board)
+    a.s.chat[0].talks[0].note = "still here"
+    let home = titles(a.s)
+    let list = a.s.chat[0].list_id()
+    click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(2)))
+    // As many cards as the sidebar counts, and no captain.
+    assert titles(a.s).len() == 4 && titles(a.s) != home && scene.slab.v.decl.find(list) is .None
+    let own = place(scene, under_id().child("right").child("nobody").child("header"))
+    assert own.y == BAR && own.h == a.s.theme.bar(.Header) && own.x == WIDTH - PANEL + RULE
+    a.s.board.cols[0].cards.truncate(1)
+    click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(1)))
+    assert titles(a.s) == home && scene.slab.v.decl.find(list) is .Some(_) && a.s.chat[0].talks[0].note == "still here"
+    click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(2)))
+    assert titles(a.s).len() == 1
+    // The board of the scene of its own is the captain's, whichever showed last.
+    shell.App.update(mut a.s, Msg.Show { scene: .Some(.Board) }, mut ui.Cmds.new<Msg>())
+    assert titles(a.s) == home && a.s.chat.len() == 0 && a.s.board.at == board_of([]).at
+}
+
+test "a card in hand, its shadow and its claw end where the captain's panel begins" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let (all, from) = (place(scene, a.s.board.at), place(scene, a.s.board.card_id(board.Slot { col: 0, ix: 0 })))
+    let (x, y) = (from.x + 20.0, from.y + 10.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Move { x: x + 20.0, y: y + 20.0 }, ui.Input.Move { x: all.x + all.w - 60.0, y: y + 200.0 }] {
+        scene.input(mut a, ev)
+        assert settle(mut a, mut scene, mut sh)
+    }
+    let held = place(scene, a.s.board.at.child("held"))
+    assert held.x + held.w > all.x + all.w + 100.0
+    for key in ["held", "claw"] {
+        let .Some(n) = scene.slab.v.decl.find(a.s.board.at.child(key)) else { assert false; return }
+        assert scene.slab.shown.clip[n.to_u64()] == all
+    }
+    assert !kit.CanvasUse.of(scene).lost
+}
+
+test "what the Mac is set to reaches all three, and stays with the next board and scene" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    shell.App.update(mut a.s, Msg.System { bars: .Always, less_motion: true }, mut ui.Cmds.new<Msg>())
+    click(mut a, mut scene, mut sh, a.s.sidebar.s.board_id(id(2)))
+    assert a.s.board.bars is .Always && a.s.board.less_motion && a.s.sidebar.s.bars is .Always
+    for next in [Scene.Sidebar, Scene.Both] {
+        shell.App.update(mut a.s, Msg.Show { scene: .Some(next) }, mut ui.Cmds.new<Msg>())
+        assert a.s.board.bars is .Always && a.s.sidebar.s.bars is .Always
+    }
+}
+
+test "measured, both screens have the 2,000 of each" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data")?
+        std.sys.write_text("/data/board.json", BOARD)?
+        assert why_not(.Some("both"), .Some("/data"), .None) == "can't read /data/chat.json"
+        std.sys.write_text("/data/chat.json", CHAT)?
+        let s = open(.Some("both"), .Some("/data"), .None)?
+        assert !s.picks && titles(s).len() == 2 && s.chat.len() == 1 && s.chat[0].talks[0].len() == 2
+        // Its board alone is in the sidebar, as in the whole Rust app that is measured.
+        assert s.sidebar.page.boards.len() == 1 && s.sidebar.page.boards[0].open == 2
+    }
+}
