@@ -249,7 +249,8 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
   too, and so is the user's word inside a record: an amendment that says it is approved, an inbox item that says it is answered.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
-  that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
+  that `Ask.by` is one of the two, refuses all other agents, and a line in `logs/moves.log` says who passed it on, by `Ask.by` alone. The mission has no
+  field for it, as in the Rust app. `Approve`, `SendBack`,
   `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` edit by an agent that changes the board's `project_folder`.

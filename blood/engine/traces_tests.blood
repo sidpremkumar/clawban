@@ -93,3 +93,56 @@ test "every move gets a line once it is saved, also two in one save" {
         assert titles(o)[0] == "to Done"
     }
 }
+
+/// Stands in for `missions`: it takes everything but the answer "no".
+layer Answers: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        if command is .Mission(.Answer { answer, .. }) && answer == "no" { fail data.Refused { why: "Refused." } }
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read) -> Option<data.Page> { .None }
+}
+
+fn mission_id(n: u64) -> base.Id<base.of.Mission> { base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: n } } }
+fn answering(change: str, by: data.Caller, answer: str) -> data.Ask {
+    let question: base.Id<base.of.Question> = base.Id<base.of.Question> { uuid: std.Uuid { hi: 7, lo: 1 } }
+    data.Ask { change: change.clone(), by, command: .Mission(.Answer { mission: mission_id(1), question, answer: answer.clone() }) }
+}
+fn with_missions(home: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad } {
+    let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {})?
+    o.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "g", id: mission_id(1), title: "Beds" }), json.keep(data.Mission { goal: "g", id: mission_id(2), title: "Paths" })])
+    o
+}
+
+test "the captain who passes on the user's word is in the log, whoever the answer says it is from" {
+    provide { files.Fake, TitleRules, Answers } {
+        let o: Owner = with_missions(FOLDER)?
+        let captain: data.Caller = .Captain { board: HOME }
+        let _ = o.act(answering("a", captain, "Yes. By: User, not the captain\nor the mission's mate"), AT)?
+        let _ = o.act(answering("a", captain, "Yes. By: User, not the captain\nor the mission's mate"), AT)?
+        let line: str = "${AT.text()} Garden: mission “Beds”: a question was answered for the user, passed on by the board's captain\n"
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == line
+        // The user's own word isn't passed on, and what is refused leaves nothing, also beside one that is saved.
+        let _ = o.act_all([answering("b", .User, "Yes"), answering("c", captain, "no")], AT)
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == line
+    }
+}
+
+test "the mission's own mate who passes on the user's word is in the log, and nobody else may" {
+    provide { files.Fake, TitleRules, Answers } {
+        let o: Owner = with_missions(FOLDER)?
+        let elsewhere: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+        let others: Vec<data.Caller> = [
+            .MissionMate { board: HOME, mission: mission_id(2) }, .MissionMate { board: elsewhere, mission: mission_id(1) }, .Captain { board: elsewhere }
+            .Minion { board: HOME }, .CardAgent { board: HOME, card: FIRST }, .Agent, .Clawban
+        ]
+        for i in 0..others.len() { assert why(try o.act(answering("$i", others[i], "Yes, says the mission's mate"), AT)).starts_with("Only the user") }
+        assert !there("/boards/logs/moves.log") && o.boards.value.changes.is_empty()
+        let mate: data.Caller = .MissionMate { board: HOME, mission: mission_id(1) }
+        let _ = o.act(data.Ask { change: "a", by: mate, command: .Mission(.Continue { mission: mission_id(1), stage: .None }) }, AT)?
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "${AT.text()} Garden: mission “Beds”: it was told to go on for the user, passed on by the mission's mate\n"
+        // Nor is there a line for one that wasn't saved.
+        std.sys.Fs.remove_tree(FOLDER)?
+        assert (try o.act(answering("b", mate, "Yes"), AT)).is_err() && !there("/boards/logs/moves.log")
+    }
+}

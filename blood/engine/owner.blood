@@ -147,10 +147,12 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         } else if i > 0 && is_outside(command) {
             outside.push(command)
         } else {
+            let word: Option<str> = if i == 0 { passed_on(kept.value, command, ask.by)? } else { .None }
             let now: data.Now = data.Now { at, ids: new_ids(ids)? }
             let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
             made = true
             moves.look(kept.value)
+            if word is .Some(line) { moves.log(at, line) }
             if i == 0 { answer = came.answer }
             for command in move came.next { todo.push(command) }
         }
