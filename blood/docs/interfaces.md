@@ -249,6 +249,10 @@ where its packages' rows add up to more.
   true one of these may be lost, and the next look at its usual time finds it.
 - `Noticed.Suggested { projects }` are all of the user's projects in Linear. The engine keeps them in memory, and `BoardsPage.suggested` has
   those with a team and without a board. The app leaves out those that the user doesn't want to see: only it knows them.
+- `Noticed.Asks { thread, requests }` is all that the agent in that thread waits with, read by `monitor` once the boards say that it waits,
+  and cleaned like its chat. When it can't be read nothing is said. The engine keeps it in memory by thread until the agent waits no more,
+  has another thread, was answered (`Topic.LookAtThread`) or its card is gone. Over the socket only the app gets it, in `CardPage.requests` and the Bridge's rows. It is only to be shown: `Agent.Answer` goes by the
+  request as it is read at that moment. An agent in Rex has none, as Rex takes no answers from outside.
 - **The time zone** is asked anew for each command with `engine.MacZone`, so that a journey or the change to summer time counts at once.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When

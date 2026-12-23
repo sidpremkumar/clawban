@@ -50,6 +50,8 @@ pub struct Owner {
     heard: Vec<Heard> = []
     /// The user's projects in Linear, as its loop said them last. In memory only.
     projects: Vec<data.Named> = []
+    /// What the agents that wait ask, by their threads. In memory only.
+    requests: Map<str, Vec<data.Request>> = Map.new()
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
     /// Threads that something is done with, and the messages of others that wait for one of those.
@@ -95,6 +97,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     let before: u64 = o.last()
     let topics: Vec<data.Topic> = o.see(asks)
     let done: Done = o.act_on(asks, at)
+    for topic in o.hear_requests(asks) { topics.push(topic.clone()) }
     // What was seen counts whatever became of the asks, and is said once.
     let told: Vec<data.Event> = o.news(o.name, before, true).events
     o.tell(topics.filter({ topic => !told.contains(.Changed(topic.clone())) }))
@@ -240,9 +243,9 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
-        if command is .Noticed(.Suggested { .. }) {
-            if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what reads Linear for Clawban says that." } }
-            // `Owner.suggest` has them already.
+        if command is .Noticed(.Suggested { .. } | .Asks { .. }) {
+            if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what looks outside for Clawban says that." } }
+            // `act_all` takes them.
             return answer
         }
         if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
