@@ -11,6 +11,10 @@ pub struct System {
     pub apps: Vec<str> = []
     /// `Others`, by the path.
     pub files: Map<str, Vec<u8>> = Map.new()
+    /// Paths that are links, which `part` refuses.
+    pub links: Vec<str> = []
+    /// Where programs are, by their name.
+    pub tools: Map<str, str> = Map.new()
     /// What it was asked, a line each, such as `run git status`. A secret never shows in one.
     pub asked: Vec<str> = []
 }
@@ -34,6 +38,7 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
     fn send(socket: u64, text: str, reads: bool) fails { Failed } { let _ = note(state, "say $text") }
     fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed } { line(state) }
     fn close(socket: u64) { let _ = note(state, "hang up") }
+    fn find(tool: str) -> Option<str> { Shared.with_mutex(state) { mut s => if s.tools.lookup(tool) is .Some(at) { .Some(at.clone()) } else { .None } } }
     fn run(what: Run) -> Ran fails { Failed } {
         Shared.with_mutex(state) { mut s =>
             s.asked.push("run ${what.tool} ${std.text.join(what.args, " ")}")
@@ -53,6 +58,17 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
         }
     }
     fn load(path: str) -> Option<Vec<u8>> fails { Failed } { file(state, path) }
+    /// Each `save` makes another `file` of it, as the real one does. A test that changes `files` itself makes the same one grow.
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<Part> fails { Failed } {
+        let links = Shared.with_mutex(state) { mut s => s.links.clone() }
+        if !is_below(path, under) || links.any({ l => l == path || l == under || is_below(l, under) && is_below(path, l) }) {
+            fail Failed { fault: .Refused, why: "That isn't a file below $under." }
+        }
+        let .Some(all) = file(state, path) else { return .None }
+        let start = std.num.min<u64>(from, all.len())
+        let saves = asked(state).filter({ line => line == "write $path" }).len()
+        .Some(Part { bytes: all[start..start + std.num.min<u64>(most, all.len() - start)].to_vec(), file: "$saves", size: all.len(), modified_ns: all.len().to_i64() })
+    }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed } {
         if file(state, path) != was { fail Failed { fault: .Refused, why: "The file has changed since it was read." } }
         Shared.with_mutex(state) { mut s =>

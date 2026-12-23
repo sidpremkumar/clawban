@@ -61,6 +61,7 @@ test "in a dry run another program's file is read and not written" {
         // One that appeared meanwhile isn't overwritten.
         assert !is_held(try Others.save("/work/garden/t3.json", .None, .Some([2]))) && Others.load("/work/garden/t3.json")? == .Some([1])
         provide { DryRun } {
+            assert Others.part("/work/garden/t3.json", "/work", 0, 9)? == .Some(Part { bytes: [1], file: "1", size: 1, modified_ns: 1 }) && Programs.find("rex").is_none()
             assert Others.load("/work/garden/t3.json")? == .Some([1])
             for now in [Option<Vec<u8>>.Some([2]), .None] { assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), now)) }
         }
@@ -69,6 +70,21 @@ test "in a dry run another program's file is read and not written" {
         assert Others.load("/work/garden/t3.json")?.is_none()
     }
     assert asked(state) == ["write /work/garden/t3.json", "delete /work/garden/t3.json"]
+}
+
+test "a part is taken of a growing file, and only of one below its folder and behind no link" {
+    let one = "/c/garden/1.jsonl"
+    let state: Shared<std.sync.Mutex<System>> = Shared.new_mutex<System>(System { links: ["/c", "/c/sub"] })
+    defer Shared.release_mutex<System>(move state)
+    provide { FakeSystem(state) } {
+        for path in [one.clone(), "/c/sub/2"] { Others.save(path, .None, .Some([1, 2, 3]))? }
+        assert Others.part(one, "/c/garden", 1, 5)? == .Some(Part { bytes: [2, 3], file: "1", size: 3, modified_ns: 3 })
+        assert Others.part(one, "/c/garden", 9, 5)?.map({ move p => p.bytes.len() }) == .Some(0)
+        assert Others.part(one, "/c/garden", 0, 1)?.map({ move p => p.size }) == .Some(3) && Others.part("/c/garden/no", "/c/garden", 0, 1)?.is_none()
+        for (path, under) in [(one, "/c"), ("/c/sub/2", "/c/sub"), ("/c/garden/../sub/2", "/c/garden"), ("/c/gardens/1", "/c/garden"), ("c/1", "c"), ("/c/garden//1", "/c/garden")] {
+            assert if (try Others.part(path, under, 0, 9)) is .Err(e) { e.fault == .Refused } else { false }
+        }
+    }
 }
 
 test "a dry run hashes as always, since that changes nothing" {
