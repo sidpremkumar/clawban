@@ -118,8 +118,45 @@ test "projects to suggest are said when they are others, stay when Linear can't 
             }
             s.look_at_sign_in()?
             s.suggest_next = .None
-            assert s.suggest()?.is_none() == told.ends_with("0")
+            assert s.suggest(boards([]))?.is_none() == told.ends_with("0")
             assert Shared.with_mutex(night) { mut n => std.text.join([word(ask.command) for ask in n.asks], ", ").replace("suggested ", "") } == told
         }
     } }
+}
+
+test "whoever hears first that nobody is signed in, all of the loop stops, and nothing goes on until somebody is" {
+    let w: data.Workspace = two_boards(0)
+    // Whether a pass is due then, or only the projects are.
+    for by_pass in [true, false] {
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: w.clone(), ends_s: 9000 })
+        defer Shared.release_mutex<Night>(move night)
+        let linear: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { names: [(.LinearProjects { team: .None }, [data.Named { id: "1", name: "Rain" }])] })
+        defer Shared.release_mutex<outside.Known>(move linear)
+        let s: Syncer = Syncer {}
+        provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeLinear(linear) } {
+            assert s.round(w)?.is_some()
+            // A change of the first board is still on its way.
+            s.sending = [Sending { board: ONE, link: link(), trouble: .None }]
+            Shared.with_mutex(night) { mut n =>
+                n.asks = []
+                n.pushes = [(0, [card(1)])]
+            }
+            if by_pass { s.passes.at_once(moment()) } else { s.suggest_next = .None }
+            let fails: Vec<(str, outside.Failed)> = [("linear.", NO_LINEAR)]
+            Shared.with_mutex(linear) { mut k => k.fails = fails.clone() }
+            assert s.round(w)?.is_none()
+            let asked: u64 = Shared.with_mutex(linear) { mut k => k.asked.len() }
+            // Later the change has its answer and the projects' time has come: nobody is asked, and no board counts as synced.
+            Shared.with_mutex(night) { mut n => n.pushes = [] }
+            std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000_000_000 })
+            assert s.round(w)?.is_none() && Shared.with_mutex(linear) { mut k => k.asked.len() } == asked
+            assert Shared.with_mutex(night) { mut n => std.text.join([word(ask.command) for ask in n.asks], ", ") } == "one: ${NO_LINEAR.why}, two: ${NO_LINEAR.why}, suggested 0"
+            // After another sign-in both boards are read at once, also the one whose change was on its way.
+            Shared.with_mutex(linear) { mut k => k.fails = [] }
+            Shared.with_mutex(night) { mut n => n.asks = [] }
+            s.look_at_sign_in()?
+            assert s.round(w)?.is_some()
+            assert Shared.with_mutex(night) { mut n => std.text.join([word(ask.command) for ask in n.asks], ", ") } == "issues, one: fine, issues, two: fine, suggested 1"
+        } }
+    }
 }

@@ -16,8 +16,6 @@ pub struct Syncer {
     priv sending: Vec<Sending> = []
     /// Which services were ready, as the settings had it last.
     priv ready: Map<str, bool> = Map.new()
-    /// Nobody is signed in to Linear. Only another sign-in ends that.
-    priv is_off: bool = false
     priv knows_teams: bool = false
     priv day_next: Option<base.Moment> = .None
     priv suggest_next: Option<base.Moment> = .None
@@ -39,14 +37,16 @@ priv fn joined(parts: Vec<Option<str>>) -> Option<str> {
     if all.is_empty() { .None } else { .Some(std.text.join(all, " ")) }
 }
 
-/// Does what is due, and says when the next is.
+/// Does what is due, and says when the next is: `.None` once Linear said that nobody is signed in.
 fn Syncer.round(mut s: Syncer, boards: data.Workspace) -> Option<base.Moment> needs { Syncs } fails { data.Gone } {
     s.hear_pushes()?
     let (due, _) = s.passes.due(boards, moment())
     for board in due { if s.passes.begin(board, moment()) { s.pass(board, boards)? } }
-    let (_, next) = s.passes.due(boards, moment())
+    // The last that asks Linear, so that the rest knows whether somebody is signed in.
+    let projects: Option<base.Moment> = s.suggest(boards)?
     let day: Option<base.Moment> = s.fill_day(boards)?
-    sooner(sooner(next, day), s.suggest()?)
+    let (_, next) = s.passes.due(boards, moment())
+    sooner(sooner(next, day), projects)
 }
 
 /// One pass for a board. What has to be sent goes out by itself afterwards.
@@ -67,11 +67,11 @@ fn Syncer.pass(mut s: Syncer, board: base.Id<base.of.Board>, before: data.Worksp
     let read: Result<Option<data.Noticed>, outside.Failed> = try read_linear(boards, board, missions.milestones)
     match read {
         .Err(why) => {
+            if why.fault is .NotReady { return s.goes_off(boards, why)? }
             // When the milestones couldn't be read either, it is the same trouble.
             let more: Option<str> = if missions.milestones.is_some() { missions.trouble.clone() } else { .None }
             let .Synced { trouble, .. } = s.passes.failed(board, link, why, moment()) else { return }
             let _ = tell_engine("", sync_ended(board, link, joined([trouble.clone(), more])))?
-            if why.fault is .NotReady { s.goes_off(boards, board, trouble)? }
         }
         .Ok(found) => {
             let is_taken: bool = if found is .Some(issues) { tell_engine("", issues.clone())? } else { false }
@@ -85,12 +85,16 @@ fn Syncer.pass(mut s: Syncer, board: base.Id<base.of.Board>, before: data.Worksp
     }
 }
 
-/// The same is true for every other board.
-fn Syncer.goes_off(mut s: Syncer, boards: data.Workspace, but: base.Id<base.of.Board>, trouble: Option<str>) needs { data.Engine } fails { data.Gone } {
-    s.is_off = true
+/// Nobody is signed in to Linear, whoever of the loop heard it: every linked board says so, no pass is under way, nothing is suggested, and
+/// there is no timer until `look_at_sign_in`.
+fn Syncer.goes_off(mut s: Syncer, boards: data.Workspace, why: outside.Failed) needs { data.Engine, std.sys.Clock } fails { data.Gone } {
+    // How those went is said by the first pass after it. Else a board would count as synced again.
+    s.sending = []
     for b in boards.boards {
-        if b.value.id != but && b.value.linear is .Some(link) { let _ = tell_engine("", sync_ended(b.value.id, link.value, trouble))? }
+        if b.value.linear is .Some(link) { let _ = tell_engine("", s.passes.failed(b.value.id, link.value, why, moment()))? }
     }
+    s.passes.is_off = true
+    s.offer([])?
 }
 
 /// Asks what is still on its way of each pass, and says how a pass went once that is nothing.
@@ -127,7 +131,7 @@ fn Syncer.fill_day(mut s: Syncer, boards: data.Workspace) -> Option<base.Moment>
     let day: str = now.plus(base.Span.seconds(std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0)).day()
     let is_there: bool = boards.boards.any { b => if b.value.due_today is .Some(link) { link.value.day == day } else { false } }
     let is_wanted: bool = is_there || (if settings_page()? is .Some(page) { page.settings.due_today.value.auto } else { false })
-    if s.is_off || !is_wanted { return .None }
+    if s.passes.is_off || !is_wanted { return .None }
     if s.day_next is .Some(due) && due.ms > now.ms { return .Some(due) }
     let _ = ask_engine("", .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: true, edits: [] }))?
     s.day_next = .Some(moment().plus(DAY_EVERY))
@@ -135,31 +139,32 @@ fn Syncer.fill_day(mut s: Syncer, boards: data.Workspace) -> Option<base.Moment>
 }
 
 /// The user's projects, for the engine to suggest those that have no board. When they can't be read the last ones stay.
-fn Syncer.suggest(mut s: Syncer) -> Option<base.Moment> needs { data.Engine, outside.Linear, std.sys.Clock } fails { data.Gone } {
+fn Syncer.suggest(mut s: Syncer, boards: data.Workspace) -> Option<base.Moment> needs { data.Engine, outside.Linear, std.sys.Clock } fails { data.Gone } {
+    if s.passes.is_off { return .None }
     let now: base.Moment = moment()
     s.suggest_next = not_after(s.suggest_next, now.plus(SUGGEST_EVERY))
-    if s.suggest_next is .Some(due) && due.ms > now.ms { return if s.is_off { .None } else { .Some(due) } }
-    let projects: Vec<data.Named> = s.suggested.clone()
-    try { projects = outside.Linear.names(.LinearProjects { team: .None })? } catch { why => {
-        if why.fault is .NotReady {
-            s.is_off = true
-            projects = []
-        }
-    } }
-    s.suggest_next = .Some(moment().plus(SUGGEST_EVERY))
-    if projects != s.suggested {
-        let _ = tell_engine("", .Suggested { projects: projects.clone() })?
-        s.suggested = projects
+    if s.suggest_next is .Some(due) && due.ms > now.ms { return .Some(due) }
+    let read: Result<Vec<data.Named>, outside.Failed> = try outside.Linear.names(.LinearProjects { team: .None })
+    match read {
+        .Ok(projects) => s.offer(projects)?
+        .Err(why) => if why.fault is .NotReady { s.goes_off(boards, why)? }
     }
-    if s.is_off { .None } else { s.suggest_next }
+    if s.passes.is_off { return .None }
+    s.suggest_next = .Some(moment().plus(SUGGEST_EVERY))
+    s.suggest_next
+}
+
+fn Syncer.offer(mut s: Syncer, projects: Vec<data.Named>) needs { data.Engine } fails { data.Gone } {
+    if projects == s.suggested { return }
+    let _ = tell_engine("", .Suggested { projects: projects.clone() })?
+    s.suggested = projects.clone()
 }
 
 /// After the settings changed: with another sign-in all is asked anew.
 fn Syncer.look_at_sign_in(mut s: Syncer) needs { data.Engine, std.sys.Clock } fails { data.Gone } {
     let page: data.SettingsPage = settings_page()? ?? { return }
-    if page.ready == s.ready && !s.is_off { return }
+    if page.ready == s.ready && !s.passes.is_off { return }
     s.ready = page.ready.clone()
-    s.is_off = false
     s.knows_teams = false
     s.suggest_next = .None
     s.passes.at_once(moment())
