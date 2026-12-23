@@ -1,0 +1,149 @@
+/// Who may write in the data folder, and what is found there. Nothing is written to a folder whose boards aren't there or
+/// can't be read, not even a lock.
+namespace store
+
+const BOARDS: str = "workspace.json"
+const FILE_MODE: u32 = 384 // 0600
+
+/// Each has a lock of its own, since both work on one folder. The engine's is the Rust app's too, so neither starts beside
+/// the other.
+@derive(Copy, Eq) pub enum Who { App, Engine }
+
+@derive(Copy, Eq) enum Boards { Closed, New, Open }
+
+/// The data folder, held against a second app or engine until `release` or the end of this process, however that comes.
+pub linear struct Held {
+    priv fd: std.os.Fd
+    priv lock: str
+    priv who: Who
+    priv place: Place
+    folder: files.Folder
+    boards: Boards
+    /// What the file that `open` read looked like.
+    seen: Option<std.sys.Stat>
+    /// The boards from before this process were copied, or it was tried.
+    is_backed_up: bool
+}
+
+pub enum NotHeld {
+    /// Another copy has the folder; `pid` is its process, when it left a note.
+    Busy { pid: Option<u64> }
+    /// Never `New` or `Boards`.
+    Boards(data.Opened)
+    /// Refused rather than risking two writers.
+    Lock { why: str }
+}
+
+/// As the user reads it.
+pub fn NotHeld.refusal(e: NotHeld, place: Place) -> data.Refused {
+    let other = data.Refused { why: "Another Clawban is using this data folder.", quoted: place.path() }
+    match e {
+        .Busy { .. } => other
+        .Boards(found) => found.refusal(place.path()) ?? other
+        .Lock { why } => data.Refused { why: "Clawban can't get hold of its data folder, and wrote nothing.", quoted: "${place.path()}: $why" }
+    }
+}
+
+/// Says that there were boards. It lies beside the folder, since the folder itself can go.
+priv fn sign(place: Place) -> str { "${place.path()}.had-boards" }
+
+/// What the names in the folder say, without writing anything. `.None` is a `workspace.json` to read.
+fn look(place: Place) -> Option<data.Opened> needs { std.sys.Fs } {
+    try {
+        // Copies of the boards tell as much as the sign does.
+        let had_boards = std.sys.Fs.exists(sign(place))?
+        let is_likely = false
+        let is_swift = false
+        if std.sys.Fs.exists(place.path())? {
+            for entry in std.sys.Fs.list(place.path())? {
+                let name = entry.name
+                if name == BOARDS { return .None }
+                had_boards = had_boards || name.starts_with("workspace.")
+                is_swift = is_swift || name == "store.json"
+                is_likely = is_likely || name == "settings.json" || name.starts_with("swift-backup-") || name == "canvases" && has_any(place, entry)?
+            }
+        }
+        // The Swift app has canvases too, and its file stays for good beside newer boards.
+        if had_boards { .Some(.Missing) } else if is_swift { .Some(.OldSwift) } else if is_likely { .Some(.Missing) } else { .Some(.New) }
+    } catch { e => .Some(.Unreadable { why: said(e.kind) }) }
+}
+
+priv fn has_any(place: Place, folder: std.sys.DirEntry) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    !(folder.kind is .Dir) || !std.sys.Fs.list("${place.path()}/${folder.name}")?.is_empty()
+}
+
+/// Takes the folder, and makes it for a new user. It doesn't wait for another copy to finish.
+pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs } fails { NotHeld } {
+    if look(place) is .Some(found) {
+        if !(found is .New) { fail .Boards(found.clone()) }
+    }
+    let folder = files.Folder.open(place.path()) catch { e => fail .Lock { why: e.text() } }
+    let lock = "${place.path()}/${if who is .App { "app.lock" } else { "store.lock" }}"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(lock), .ReadWriteCreateNoFollow, FILE_MODE) catch {
+        e => fail .Lock { why: said(e.kind) }
+    }
+    let refused: Option<NotHeld> = try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?; .None } catch {
+        e => .Some(if e.kind is .WouldBlock { NotHeld.Busy { pid: note_in(fd) } } else { NotHeld.Lock { why: said(e.kind) } })
+    }
+    if move refused is .Some(why) {
+        std.sys.Fs.close_quiet(move fd)
+        fail why
+    }
+    // The lock holds without the note, and saves work beside leftovers.
+    let _ = has_left_note(fd)
+    if who is .Engine { let _ = has_cleared(folder) }
+    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, seen: .None, is_backed_up: false }
+}
+
+pub fn Held.release(move h: Held) needs { std.sys.Fs } {
+    let Held { fd, .. } = move h
+    std.sys.Fs.close_quiet(move fd)
+}
+
+priv fn note_in(fd: std.os.Fd) -> Option<u64> needs { std.sys.Fs } {
+    let note = std.bytes.Bytes.new()
+    try {
+        let _ = std.sys.Fs.read_at(fd, 0, 32, mut note)?
+        .Some(std.num.parse_u64(note.to_str()?.trim())?)
+    } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+priv fn has_left_note(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.truncate(fd, 0)?
+        std.sys.Fs.write_at(fd, 0, "${std.os.current_pid()}")? > 0
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn has_cleared(folder: files.Folder) -> bool needs { std.sys.Fs } {
+    try { folder.clear_leftovers()?; true } catch { files.Failed { .. } => false }
+}
+
+/// Whether the folder is still the one that was taken, and not another that was put in its place.
+fn Held.is_ours(h: Held) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(h.lock)?.file_id() == std.sys.Fs.stat_fd(h.fd)?.file_id() } catch { std.sys.IoError { .. } => false }
+}
+
+/// Without the sign the boards are as safe, and the next save tries again.
+fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
+    let path = sign(h.place)
+    try {
+        if !std.sys.Fs.exists(path)? {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, FILE_MODE)?
+            std.sys.Fs.close_quiet(move fd)
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// The folder of the canvases' pages or the icons, made when it isn't there. A link in its place is refused. `files.Folder`
+/// takes no name that leads out of it.
+pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
+    let name = if which is .Canvases { "canvases" } else { "icons" }
+    let path = "${h.place.path()}/$name"
+    let is_link = try { std.sys.Fs.lstat(path)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
+    if is_link { fail files.Failed { doing: .Open, name, why: .NotAFile } }
+    files.Folder.open(path)?
+}
+
+@derive(Copy, Eq) pub enum Inner { Canvases, Icons }
