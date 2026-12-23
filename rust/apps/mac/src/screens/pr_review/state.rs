@@ -28,7 +28,7 @@ use super::act::Hands;
 use super::chat::{self, ChatPane};
 use super::demo::Demo;
 use super::github::{FromGitHub, Reads};
-use super::listing::Lists;
+use super::listing::{Lists, Trees};
 use super::rules;
 use super::sheets::Sheet;
 use crate::screens::prs::github::Trouble;
@@ -159,7 +159,7 @@ pub struct Pull {
     pub detail: Option<PrDetail>,
     pub error: Option<Trouble>,
     pub is_reading: bool,
-    pub files: Vec<ChangedFile>,
+    pub files: Arc<Vec<ChangedFile>>,
     /// GitHub lists no more than that.
     pub is_cut: bool,
     pub files_error: Option<Trouble>,
@@ -186,6 +186,7 @@ pub struct Pull {
     pub tree_at: Option<String>,
     pub filter: TextEdit,
     pub folded_folders: HashSet<String>,
+    pub(super) tree: Trees,
     /// The files whose diff is unfolded.
     pub open: HashSet<String>,
     /// Each file's diff, by its path.
@@ -659,7 +660,7 @@ impl AppState {
             state.is_reading_files = false;
             match read {
                 Ok((listed, diffs)) => {
-                    state.files = listed.items;
+                    state.files = Arc::new(listed.items);
                     state.diffs = diffs;
                     if state.files_at.is_none() {
                         state.open = rules::open_at_first(&state.files, &viewed);
