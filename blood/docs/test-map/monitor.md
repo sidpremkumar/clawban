@@ -9,7 +9,8 @@ The thread of a captain, a minion or an open mission's mate isn't settled for a 
 before it happens. The cases are in `monitor/settling_tests.blood` and `rules/noticed_tests.blood`.
 
 The first message the user types to an agent themselves is news when T3 said before that there was none yet. When T3 couldn't say,
-it is only noted, as it may be old. The cases are in `monitor/typed_tests.blood`.
+it is only noted, as it may be old. An answer to a question is told as one: T3 marks the message that it keeps of it. The cases are in
+`monitor/typed_tests.blood`.
 
 | Rust test | Blood |
 | --- | --- |
@@ -259,13 +260,13 @@ it is only noted, as it may be old. The cases are in `monitor/typed_tests.blood`
 | `clawban-engine/src/notify/tests/rules.rs` `a_missions_open_question_is_the_users_and_not_owed` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/rules.rs` `the_captains_chat_shows_only_when_the_boards_own_chat_does` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/said.rs` `what_the_user_types_in_t3_goes_to_the_minion_once` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/said.rs` `a_coordinators_own_thread_is_not_read` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer to its question isn't said again" |
+| `clawban-engine/src/notify/tests/said.rs` `a_coordinators_own_thread_is_not_read` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is" |
 | `clawban-engine/src/notify/tests/said.rs` `a_message_carries_what_the_inbox_asks_about_the_card` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/said.rs` `a_message_about_a_card_the_inbox_asks_nothing_about_is_only_that` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/said.rs` `the_minion_hears_of_a_hands_off_card_only_when_the_inbox_asks_about_it` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/said.rs` `a_message_sent_from_clawban_carries_the_items_too` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/said.rs` `a_message_in_t3_frees_a_paused_card_and_settles_its_item` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer to its question isn't said again", `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
-| `clawban-engine/src/notify/tests/said.rs` `an_answer_in_t3_is_told_as_an_answer_and_not_again_as_a_message` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer to its question isn't said again", `monitor/happened_tests.blood` "how things stood when the watching began is no news, and a look that was thrown away loses none" |
+| `clawban-engine/src/notify/tests/said.rs` `a_message_in_t3_frees_a_paused_card_and_settles_its_item` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is", `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
+| `clawban-engine/src/notify/tests/said.rs` `an_answer_in_t3_is_told_as_an_answer_and_not_again_as_a_message` | `monitor/typed_tests.blood` "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is", `monitor/happened_tests.blood` "how things stood when the watching began is no news, and a look that was thrown away loses none" |
 | `clawban-engine/src/notify/tests/tidy.rs` `what_was_told_of_an_agent_goes_with_its_card` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `when_a_pull_request_changed_goes_with_its_card` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `since_when_a_pull_request_is_ready_goes_with_its_card` | later: step 6: telling coordinators and the user |

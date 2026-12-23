@@ -29,9 +29,8 @@ struct Heard {
     last: Option<data.Typed> = .None
     /// It was looked at, and what the user typed wasn't asked since.
     owed: bool = false
-    answered_at: Option<base.Moment> = .None
-    /// What was typed as that answer, for a look that was thrown away.
-    reply: Option<str> = .None
+    /// The id of the last answer that was told, or was there before.
+    answer: str = ""
 }
 
 /// Who is asked.
@@ -133,7 +132,7 @@ pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -
     for (who, rex) in [(Asks.Rex, true), (Asks.T3, false)] {
         if w.asks.contains(who) {
             w.look(agents, rex, now)?
-            if !rex { w.hear_user(agents, boards.live_coordinators(), now)? }
+            if !rex { w.hear_user(agents, boards.live_coordinators())? }
             next = sooner(next, w.settle_done(boards, rex, now)?)
         } else { agents.retain { on => is_rex(on.agent) != rex } }
     }
@@ -177,7 +176,6 @@ fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
         look.at = not_after(look.at, now)
         look.seen_at = not_after(look.seen_at, now)
     }
-    w.heard.for_each_mut { _, mut heard => heard.answered_at = not_after(heard.answered_at, now) }
     w.settling.for_each_mut { _, mut tries => tries.last = not_after(tries.last, now) }
     w.reads.for_each_mut { _, mut read =>
         read.at = not_after(read.at, now)
@@ -219,12 +217,9 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
             look.seen_at = .Some(now)
             look.unread = false
         })
-        if agent is .Some(there) && !rex {
+        if agent.is_some() && !rex {
             let i: u64 = w.heard.ensure(on.card.text(), Heard { thread: on.agent.thread_id.text.clone() })
-            w.heard.with_value_mut(i, { mut heard =>
-                heard.owed = true
-                if was_answered(on.agent, there) { heard.answered_at = .Some(now) }
-            })
+            w.heard.with_value_mut(i, { mut heard => heard.owed = true })
         }
         let (told, happened) = w.compare(on, agent)
         if w.is_news(on, agent) || !happened.is_empty() { news.push(News { on: on.clone(), agent, told, happened }) } else { let _ = w.told.put(on.card.text(), told) }
