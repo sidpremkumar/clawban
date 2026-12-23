@@ -225,6 +225,8 @@ pub fn Scroll.on<Msg>(mut s: Scroll, what: ScrollIn, mut cmds: ui.Cmds<Msg>, wra
         .Home => s.to(0.0)
         .End => s.to_end()
         .Grab { at, track } => {
+            // The press took the focus, which a Mac's bar never does.
+            if !s.focus.is_none() { cmds.focus(s.focus) }
             let (from, long) = s.thumb(track)
             if at < from { s.to(s.offset() - page) }
             else if at > from + long { s.to(s.offset() + page) }
