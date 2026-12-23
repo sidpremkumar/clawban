@@ -13,16 +13,20 @@ fn fitting(widths: [f32], first: u64, room: f32, gap: f32) -> u64 {
 }
 
 /// Draws `item` for each of `widths`, which is what it takes without breaking or cutting a word. Without a `room` yet all are in
-/// one row. They keep their names there; in more rows each is in one named by its number.
+/// one row. They keep their names there; in more rows each is in one named by its number. With `apart` the last stands at the right
+/// end, unless it has a row alone.
 @inline
-pub fn flow<Msg>(mut v: ui.View<Msg>, key: str, room: f32, gap: f32, widths: [f32], item: |mut ui.View<Msg>, u64| -> ()) {
+pub fn flow<Msg>(mut v: ui.View<Msg>, key: str, room: f32, gap: f32, widths: [f32], item: |mut ui.View<Msg>, u64| -> (), apart: bool = false) {
     let one = room <= 0.0 || fitting(widths, 0, room, gap) >= widths.len()
     let all = if one { v.open_row(key, ui.Box { w: .Fill, align: .Center, gap }) } else { v.open_col(key, ui.Box { w: .Fill, gap: SPACE_XS }) }
     let first = 0u64
     while first < widths.len() {
         let line: Option<ui.Group> = if one { .None } else { .Some(v.open_row_at("line", first, ui.Box { w: .Fill, align: .Center, gap })) }
         let next = if one { widths.len() } else { first + fitting(widths, first, room, gap) }
-        for i in first..next { item(mut v, i) }
+        for i in first..next {
+            if apart && i > first && i + 1 == widths.len() { v.space() }
+            item(mut v, i)
+        }
         match move line { .Some(done) => v.end(move done), .None => () }
         first = next
     }

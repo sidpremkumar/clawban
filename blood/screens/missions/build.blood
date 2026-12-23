@@ -6,26 +6,30 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
     let m: view data.Mission = row.mission
     let waiting = pending(m)
     boxed(mut v, "build", "Building ${m.title}", .None, t) { mut v =>
-        if m.original_plan_digest is .Some(original) { v.row("frozen", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        if m.original_plan_digest is .Some(original) {
             let effective = m.effective_plan_digest ?? original
             let (word, tone): (str, kit.Tone) = if effective == original { ("frozen", .Green) } else { ("amended", .Accent) }
             let short = short_digest(effective)
             let look = ui.Style { bg: .Some(t.laid(t.shade(tone), 0.12)), border_w: 1.0, border: .Some(t.laid(t.shade(tone), 0.32)) }
-            let from = v.scope_id().child("digest").child("press")
-            pressed(mut v, "digest", "Plan $word, digest $short", "The plan as it was approved. Click for its whole digests.", 0u8, .Hug, look, t, .Peek { what: .Digest, from }) { mut v =>
-                kit.symbol(mut v, "icon", "lock.fill", t.icon(.Micro), t.written(t.shade(tone)))
-                v.text("words", "$word $short", t.words(mut v, .Mono, .TextDim))
-            }
-            v.space()
-            if waiting > 0 { tag(mut v, "pending", "${kit.counted(waiting, "amendment")} pending", .Amber, t) }
-        } }
-        draw_scoping(mut v, m, t)
+            let changes = "${kit.counted(waiting, "amendment")} pending"
+            let widths: Vec<f32> = [v.measure_text("$word $short", t.font(.Mono)) + t.icon(.Micro) * 1.2 + 19.0]
+            if waiting > 0 { widths.push(kit.badge_width(mut v, changes, t)) }
+            kit.flow(mut v, "frozen", s.inside(), 6.0, widths, { mut v, i =>
+                if i == 1 { tag(mut v, "pending", changes, .Amber, t); return }
+                let from = v.scope_id().child("digest").child("press")
+                pressed(mut v, "digest", "Plan $word, digest $short", "The plan as it was approved. Click for its whole digests.", 0u8, .Hug, look, t, .Peek { what: .Digest, from }) { mut v =>
+                    kit.symbol(mut v, "icon", "lock.fill", t.icon(.Micro), t.written(t.shade(tone)))
+                    v.text("words", "$word $short", t.words(mut v, .Mono, .TextDim))
+                }
+            }, true)
+        }
+        draw_scoping(mut v, s, m, t)
         v.col("stages", ui.Box { gap: 8.0 }) { mut v =>
             let (waves, ordered) = (waves(row), is_ordered(row))
             label(mut v, "label", stages_title(waves, s.most()), t)
             for w in 0..waves.len() { for i in waves[w] { draw_built(mut v, s, row, row.stages[i], if ordered { w + 1 } else { 0 }, t) } }
         }
-        draw_chain(mut v, row, t)
+        draw_chain(mut v, s, row, t)
         draw_changes(mut v, s, m, t)
         if m.questions.len() > 0 { v.row("asks", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
             kit.symbol(mut v, "icon", "questionmark.bubble.fill", t.icon(.Meta), t.color(.AmberText))
@@ -65,10 +69,11 @@ priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
         v.row("line", ui.Box { gap: 6.0 }) { mut v =>
             if wave > 0 { code(mut v, "wave", "W$wave", "", t) }
             v.text("tag", one.tag, t.strong(mut v, .Mono, .TextDim))
-            v.text_box("title", one.stage.title, .Fill, .Hug, t.words(mut v, .Body, .Text))
+            if !s.is_tight(t) { v.text_box("title", one.stage.title, .Fill, .Hug, t.words(mut v, .Body, .Text)) }
             draw_size(mut v, one, t)
             tag(mut v, "is", is, tone, t)
         }
+        if s.is_tight(t) { v.text_box("title", one.stage.title, .Fill, .Hug, t.words(mut v, .Body, .Text)) }
         let pull = s.pull_of(one)
         if pull is .Some(_) || has_proof(one.stage) || one.stands is .PrOpen | .Merged { v.row("shown", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             if pull is .Some(pull) { kit.button(mut v, "pull", "#${pull.number} ↗", kit.ButtonLook { kind: .Bare, tip: "Open PR #${pull.number}: ${pull.title}" }, t, .Wish(.Web(pull.url.clone()))) }
@@ -82,7 +87,7 @@ priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
                 v.text("words", says, v.style(ui.Style { font: t.font(.Micro), color: .Some(t.written(t.shade(tone))) }))
             }
         } }
-        draw_needs(mut v, row, one, t)
+        draw_needs(mut v, row, one, s.inside(), t)
     }
 }
 
@@ -116,9 +121,7 @@ priv fn draw_changes(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Them
     v.col("changes", ui.Box { gap: 6.0 }) { mut v =>
         pressed(mut v, "fold", title, "", if open { ui.EXPANDED } else { 0u8 }, .Fill, ui.Style {}, t, .Amendments { mission: m.id }) { mut v =>
             kit.symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextFaint))
-            label(mut v, "words", title, t)
-            v.space()
-            if waiting > 0 { tag(mut v, "pending", "$waiting PENDING", .Amber, t) }
+            sum_with(mut v, "line", s.inside() - 24.0 - t.icon(.Micro), title, if waiting > 0 { "$waiting PENDING" } else { "" }, .Amber, true, t)
         }
         if !open { return }
         let first = true
@@ -127,11 +130,14 @@ priv fn draw_changes(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Them
             if one.value.status == .Pending { first = false }
         }
         if m.escapes.len() > 0 { label(mut v, "escapes", "ESCAPES", t) }
-        for one in m.escapes { v.row(one.value.id.text(), ui.Box { gap: 5.0 }) { mut v =>
-            v.text("stage", one.value.stage_tag, t.strong(mut v, .Mono, .TextDim))
-            let (kind, tone): (str, kit.Tone) = match one.value.kind { .Scope => ("SCOPE", .Amber), .Design => ("DESIGN", .Accent), .Plan => ("PLAN", .Red) }
-            tag(mut v, "kind", kind, tone, t)
-            small(mut v, "words", one.value.description, .TextDim, t)
+        for one in m.escapes { v.col(one.value.id.text(), ui.Box { gap: 2.0 }) { mut v =>
+            v.row("line", ui.Box { gap: 5.0 }) { mut v =>
+                v.text("stage", one.value.stage_tag, t.strong(mut v, .Mono, .TextDim))
+                let (kind, tone): (str, kit.Tone) = match one.value.kind { .Scope => ("SCOPE", .Amber), .Design => ("DESIGN", .Accent), .Plan => ("PLAN", .Red) }
+                tag(mut v, "kind", kind, tone, t)
+                if !s.is_tight(t) { small(mut v, "words", one.value.description, .TextDim, t) }
+            }
+            if s.is_tight(t) { small(mut v, "words", one.value.description, .TextDim, t) }
         } }
     }
 }
@@ -140,12 +146,13 @@ priv fn draw_changes(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Them
 priv fn draw_amendment(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, one: data.Amendment, first: bool, t: kit.Theme) {
     let (is, tone): (str, kit.Tone) = match one.status { .Pending => ("PENDING", .Amber), .Approved => ("APPROVED", .Green), .Rejected => ("REJECTED", .Red) }
     boxed(mut v, "amendment-${one.seq}", "Amendment ${one.seq}, $is: ${one.summary}", .Some(tone), t) { mut v =>
-        v.row("heading", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-            v.text("name", "AMENDMENT #${one.seq}", t.strong(mut v, .Mono, .Text))
-            for i in 0..one.affected_stages.len() { code(mut v, "stage-$i", one.affected_stages[i], "", t) }
-            v.space()
-            tag(mut v, "is", is, tone, t)
-        }
+        let (name, n) = ("AMENDMENT #${one.seq}", one.affected_stages.len())
+        let widths: Vec<f32> = [v.measure_text(name, t.font_in(.Mono, ui.FACE_SEMIBOLD)) + 1.0]
+        for tag in one.affected_stages { widths.push(v.measure_text(tag, t.font(.Mono)) + 13.0) }
+        widths.push(kit.badge_width(mut v, is, t))
+        kit.flow(mut v, "heading", s.inside() - 18.0, 5.0, widths, { mut v, i =>
+            if i == 0 { v.text("name", name, t.strong(mut v, .Mono, .Text)) } else if i > n { tag(mut v, "is", is, tone, t) } else { code(mut v, "stage-${i - 1}", one.affected_stages[i - 1], "", t) }
+        }, true)
         v.text_box("summary", one.summary, .Fill, .Hug, t.strong(mut v, .Body, .Text))
         small(mut v, "reason", one.reason, .TextDim, t)
         for i in 0..one.supersedes.len() {
@@ -160,9 +167,10 @@ priv fn draw_amendment(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Missio
             let of: view data.StageBrief = one.updated_briefs[i].value
             small(mut v, "brief-$i", "New brief for ${of.stage_tag}: ${of.brief}", .TextDim, t)
         }
-        if one.status == .Pending { v.row("acts", ui.Box { gap: 6.0 }) { mut v =>
-            act_button(mut v, "approve", "Approve amendment ${one.seq}", kit.ButtonLook { kind: if first { .Primary } else { .Plain } }, s, id, .Amend { seq: one.seq, approved: true }, t)
-            act_button(mut v, "reject", "Reject", kit.ButtonLook {}, s, id, .Amend { seq: one.seq, approved: false }, t)
+        let title = "Approve amendment ${one.seq}"
+        if one.status == .Pending { draw_pair(mut v, "acts", s.inside() - 18.0, (title, "Reject"), t) { mut v, i =>
+            if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: if first { .Primary } else { .Plain } }, s, id, .Amend { seq: one.seq, approved: true }, t) }
+            else { act_button(mut v, "reject", "Reject", kit.ButtonLook {}, s, id, .Amend { seq: one.seq, approved: false }, t) }
         } }
     }
 }
@@ -174,11 +182,10 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
     let runner = by ?? (if s.board is .Some(page) && page.board.minion.is_some() { data.RunBy.Minion } else { .Mate })
     let failed = m.checks.any({ c => c.value.state == .Failed })
     boxed(mut v, "checks", "Closing checks of ${m.title}", .None, t) { mut v =>
-        v.row("heading", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-            v.text("words", "Closing checks", t.words(mut v, .Title, .Text))
-            v.space()
-            small_right(mut v, "by", "Run by the ${runner_name(runner)}", t)
-        }
+        let run = "Run by the ${runner_name(runner)}"
+        kit.flow(mut v, "heading", s.inside(), 6.0, [v.measure_text("Closing checks", t.font(.Title)) + 1.0, v.measure_text(run, t.font(.Meta)) + 1.0], { mut v, i =>
+            if i == 0 { v.text("words", "Closing checks", t.words(mut v, .Title, .Text)) } else { small_right(mut v, "by", run, t) }
+        }, true)
         for (kind, name) in [(data.CheckKind.Performance, "Performance sweep"), (data.CheckKind.Bugs, "Bug sweep")] {
             let found: Option<data.Check> = .None
             for c in m.checks { if c.value.kind == kind { found = .Some(c.value.clone()) } }
@@ -186,21 +193,24 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
             let (is, tone) = check_words(check.state)
             v.col(name, ui.Box { gap: 3.0 }) { mut v =>
                 v.describe(0, "$name: $is")
-                v.row("line", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                    v.text("name", name, t.strong(mut v, .Body, .Text))
-                    v.space()
-                    if check.state is .Passed | .Failed && check.by is .Some(by) { small_right(mut v, "by", "by the ${runner_name(by)}", t) }
-                    tag(mut v, "is", is, tone, t)
-                }
+                let by = if check.state is .Passed | .Failed && check.by is .Some(by) { "by the ${runner_name(by)}" } else { "" }
+                let end = v.measure_text(by, t.font(.Meta)) + kit.badge_width(mut v, is, t) + 7.0
+                kit.flow(mut v, "line", s.inside(), 6.0, [v.measure_text(name, t.font_in(.Body, ui.FACE_SEMIBOLD)) + 1.0, end], { mut v, i =>
+                    if i == 0 { v.text("name", name, t.strong(mut v, .Body, .Text)); return }
+                    v.row("end", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                        if by != "" { small_right(mut v, "by", by, t) }
+                        tag(mut v, "is", is, tone, t)
+                    }
+                }, true)
                 if check.summary != "" { small(mut v, "summary", check.summary, .Text, t) }
                 bullets(mut v, "finding", check.findings, .TextDim, t)
             }
         }
-        v.row("acts", ui.Box { gap: 8.0 }) { mut v =>
-            act_button(mut v, "again", "Run checks again", kit.ButtonLook { kind: if failed { .Primary } else { .Plain }, tip: if m.check_requested_at.is_none() { "The mate hasn't got the last request yet." } else { "" } }, s, m.id, .Rerun, t)
+        draw_pair(mut v, "acts", s.inside(), ("Run checks again", if offers(row, .FinishAnyway) { "Finish anyway" } else { "" }), t) { mut v, i =>
+            if i == 0 { act_button(mut v, "again", "Run checks again", kit.ButtonLook { kind: if failed { .Primary } else { .Plain }, tip: if m.check_requested_at.is_none() { "The mate hasn't got the last request yet." } else { "" } }, s, m.id, .Rerun, t); return }
             let from = v.scope_id().child("finish").child("press")
             let busy = s.own_at(m.id) is .Some(i) && s.own[i].waits == .Some(.FinishAnyway)
-            if offers(row, .FinishAnyway) { kit.button(mut v, "finish", "Finish anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(m.id, .FinishAnyway) }, t, .Ask { mission: m.id, act: .FinishAnyway, from }) }
+            kit.button(mut v, "finish", "Finish anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(m.id, .FinishAnyway) }, t, .Ask { mission: m.id, act: .FinishAnyway, from })
         }
         small(mut v, "foot", if failed { "A check failed: the mate proposes fixes as new cards. When their PRs have merged, run the checks again." } else { "Done when both pass. Checks never open or merge anything." }, .TextFaint, t)
     }

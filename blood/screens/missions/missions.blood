@@ -143,6 +143,8 @@ pub struct Screen {
 
 /// The room in a card, 0 before the first layout.
 fn Screen.inside(s: Screen) -> f32 { std.num.max(s.wide - 48.0, 0.0) }
+/// Too narrow, for text of this size, to have a sentence beside a stage's number and its state.
+fn Screen.is_tight(s: Screen, t: kit.Theme) -> bool { s.wide > 0.0 && s.inside() < t.scaled(250.0) }
 
 pub fn Screen.new(at: ui.Id, above: ui.Id) -> Screen { Screen { at, above, list: kit.Scroll.new([]), found: kit.Scroll.new([]), tabs: kit.Scroll.new([], .Across) } }
 
