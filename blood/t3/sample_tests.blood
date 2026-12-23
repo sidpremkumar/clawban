@@ -34,9 +34,16 @@ fn sample(full: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.M
 
 fn thread(id: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: id.clone() } }
 
+/// When the sample was made up.
+fn now() -> base.Moment { base.Moment.parse("2026-12-07T17:05:00Z") ?? base.Moment { ms: 0 } }
+
+fn look(mut db: Db, ids: Vec<str>) -> Vec<Option<data.Agent>> needs { Sqlite } fails { outside.Failed } {
+    db.look([thread(id) for id in ids], now()) { text => text.replace("hunter2hunter2", "[REDACTED]") }?
+}
+
 /// The one thread, which has to be there.
 fn agent(mut db: Db, id: str) -> data.Agent needs { Sqlite } fails { outside.Failed } {
-    let .Some(found) = db.agents([thread(id)])?[0].clone() else { fail outside.Failed { fault: .NotFound, why: id.clone() } }
+    let .Some(found) = look(mut db, [id.clone()])?[0].clone() else { fail outside.Failed { fault: .NotFound, why: id.clone() } }
     found
 }
 

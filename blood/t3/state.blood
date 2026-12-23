@@ -1,8 +1,5 @@
-/// The state of threads, worked out from the database the way T3's own command does it.
+/// The status of a thread, worked out from its runs the way T3's own command does it.
 namespace t3
-
-const THREADS: str = "SELECT thread_id, payload_json FROM orchestration_v2_projection_threads
-WHERE thread_id IN (SELECT value FROM json_each(?1)) AND deleted_at IS NULL"
 
 /// The last column is "silent": T3 compacted an idle thread, and that went well.
 const RUNS: str = "SELECT r.thread_id, r.ordinal, r.status,
@@ -18,9 +15,6 @@ const RUNS: str = "SELECT r.thread_id, r.ordinal, r.status,
 FROM orchestration_v2_projection_runs r
 WHERE r.thread_id IN (SELECT value FROM json_each(?1))
 ORDER BY r.ordinal"
-
-const PENDING: str = "SELECT thread_id, count(*) FROM orchestration_v2_projection_runtime_requests
-WHERE thread_id IN (SELECT value FROM json_each(?1)) AND status = 'pending' GROUP BY thread_id"
 
 /// What decides a thread's status about one of its runs.
 @derive(Copy, Eq) struct Run {
@@ -69,49 +63,17 @@ fn run_status(all: Vec<Run>) -> data.AgentStatus {
     latest
 }
 
-/// Each thread as the database has it, `.None` for one that isn't there. A status this version doesn't know is `.Unknown`.
-pub fn Db.agents(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> needs { Sqlite } fails { outside.Failed } {
-    if threads.is_empty() { return [] }
-    let ids: str = std.json.encode<Vec<str>>([t.text.clone() for t in threads])
-    let found: Map<str, data.Agent> = Map.new()
+/// The runs of each of `ids`, a JSON list of threads, in the order of their ordinals.
+fn Db.runs(mut db: Db, ids: str) -> Map<str, Vec<Run>> needs { Sqlite } fails { outside.Failed } {
     let runs: Map<str, Vec<Run>> = Map.new()
     for row in db.rows(RUNS, [ids.clone()])? {
-        let run = Run {
-            ordinal: row.number(1) ?? 0, status: status_of(row.text(2) ?? ""), held: row.text(3) is .Some("1" | "true"), started: row.flag(4),
-            completed_at: row.time(5), silent: row.flag(6),
-        }
         let of = row.text(0) ?? ""
         let list = runs.lookup(of) ?? []
-        list.push(run)
+        list.push(Run {
+            ordinal: row.number(1) ?? 0, status: status_of(row.text(2) ?? ""), held: row.text(3) is .Some("1" | "true"), started: row.flag(4),
+            completed_at: row.time(5), silent: row.flag(6),
+        })
         runs.insert(of, list)
     }
-    for row in db.rows(THREADS, [ids.clone()])? {
-        let id = row.text(0) ?? ""
-        found.insert(id.clone(), agent_of(id, parsed(row.text(1) ?? ""), run_status(runs.lookup(id) ?? [])))
-    }
-    for row in db.rows(PENDING, [ids])? {
-        let id = row.text(0) ?? ""
-        let .Some(agent) = found.lookup(id) else { continue }
-        agent.pending_request_count = (row.number(1) ?? 0).to_u32()
-        found.insert(id, agent)
-    }
-    [found.lookup(t.text) for t in threads]
-}
-
-priv fn agent_of(id: str, thread: std.json.Value, status: data.AgentStatus) -> data.Agent {
-    let pulls: Vec<json.Kept<data.PullRequest>> = []
-    for pull in objects_in(thread, "pullRequests") {
-        if text_in(pull, "source") == .Some("stack-dismissed") { continue }
-        let state: Option<str> = if pull.get_view("snapshot") is .Some(snapshot) { text_in(snapshot, "state") } else { .None }
-        if pull_of(pull, state) is .Some(known) { pulls.push(json.keep(known)) }
-    }
-    let updated = time_in(thread, "updatedAt")
-    data.Agent {
-        branch: text_in(thread, "branch"), pull_requests: pulls, runtime: .Some(.T3),
-        settled: .Some(text_in(thread, "settledOverride") == .Some("settled")),
-        started_at: time_in(thread, "createdAt") ?? updated ?? base.Moment { ms: 0 },
-        status, thread_id: base.TextId<base.of.Thread> { text: id.clone() },
-        thread_title: if text_in(thread, "title") is .Some(title) { .Some(title_today(title)) } else { .None },
-        updated_at: updated, worktree_path: text_in(thread, "worktreePath"),
-    }
+    runs
 }

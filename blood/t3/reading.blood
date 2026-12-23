@@ -5,6 +5,11 @@ namespace t3
 fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
 
 fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
+/// Its text without the space around it, unless that is empty.
+fn filled(from: std.json.Value, key: str) -> Option<str> {
+    let text = text_in(from, key)?
+    if text.trim() == "" { .None } else { .Some(text.trim().clone()) }
+}
 fn number_in(from: std.json.Value, key: str) -> Option<u64> { from.get_view(key)?.as_u64() }
 fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(text_in(from, key)?) }
 
