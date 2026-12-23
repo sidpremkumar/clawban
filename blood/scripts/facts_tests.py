@@ -37,6 +37,10 @@ class Beside(unittest.TestCase):
             ("/tmp/bin/usage try /tmp/app", "", set()),
             ("/tmp/bin/usage may", "", set()),
             ("python3 blood/scripts/measure/usage_tests.py", "", set()),
+            ("/made/up/bin/blood --db build/db/asan test --asan shell", "", {"a sanitizer run"}),
+            ("blood test mac --ubsan", "", {"a sanitizer run"}),
+            ("blood --db build/db/test test asan", "", set()),
+            ("vim blood test --asan", "", set()),
             (MENTIONS, "rust", set()),
             ("vim rust/scripts/check.sh", "rust", set()),
             ("/bin/bash scripts/check.sh", "another", set()),
@@ -51,6 +55,7 @@ class Beside(unittest.TestCase):
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["window"])
         self.assertIn("the Rust check", facts.KEEPS_OUT["timed"])
+        self.assertEqual([work for work, jobs in facts.KEEPS_OUT.items() if "a sanitizer run" in jobs], ["play", "measurement"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
         self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
 
@@ -105,6 +110,83 @@ class Deps(unittest.TestCase):
                     (root / "AGENTS.md").write_text(table)
                     with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a/package.blood"]):
                         self.assertEqual(facts.deps(), found)
+
+
+class Chosen(unittest.TestCase):
+    # `a` is what the engine's program is built from, `b` what the server's and the app are, and `shell` has native code, as has `a.c`.
+    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"]), "mac": ("mac", False, ["b", "shell"])}
+    ALL = {"asan", "ubsan", "build", "engine", "mcp", *facts.ABOUT}
+
+    def test_a_change_runs_what_it_can_have_broken(self):
+        native = {"asan", "ubsan"}
+        for files, steps, names in (
+            (["docs/a.md"], set(), []),
+            (["b/b.blood"], {"build", "mcp"}, []),
+            (["a/x.blood"], {"build", "engine", "mcp"}, []),
+            (["a/c/x.blood"], native, ["a.c"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box", "build", "mcp"}, ["a.c", "shell"]),
+            (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
+            (["scripts/bar_test.sh"], {"bar"}, []),
+            (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
+            (["scripts/mcp/check.sh"], {"mcp"}, []),
+            (None, self.ALL, []),
+        ):
+            with self.subTest(files=files):
+                run, left = facts.choose(files, self.HAVE)
+                self.assertEqual(set(run), steps)
+                self.assertEqual(set(left), self.ALL - steps)
+                self.assertTrue(all(left.values()))
+                self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
+
+    def test_code_that_nobody_has_is_named(self):
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "proofs/x/x.m", "workspace.blood"]
+        self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
+
+    def test_everything_runs_when_it_cant_tell(self):
+        for args, files, says in (((), ["a/x.blood"], ""), ((), None, "can't be told"), ((), ["gone/x.blood"], "no package has gone/x.blood"), (("--all",), ["a/x.blood"], "")):
+            with self.subTest(args=args, files=files), contextlib.redirect_stdout(io.StringIO()) as said:
+                with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=lambda _base, files=files: files):
+                    self.assertEqual(facts.chosen(*args), [])
+                self.assertIn(says, said.getvalue())
+                self.assertEqual("left " in said.getvalue(), args == () and files == ["a/x.blood"])
+                self.assertEqual("note " in said.getvalue(), bool(says))
+
+    def test_what_changed_is_all_since_the_branch_began(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder) / "blood"
+            root.mkdir()
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *args], cwd=root, check=True, capture_output=True)
+            put = lambda name, text: (root / name).write_text(text)
+            version = lambda n: put("workspace.blood", f'Workspace {{ members: [], toolchain: "{n}" }}\n')
+            version("1")
+            for name in ("moved", "gone", "same", "edited"):
+                put(name, f"{name} has some words of its own\n")
+            git("init", "-q", "-b", "main")
+            git("add", ".")
+            git("commit", "-qm", "a")
+            git("checkout", "-qb", "ours")
+            git("mv", "moved", "here")
+            git("rm", "-q", "gone")
+            git("commit", "-qm", "b")
+            # What the base got since isn't ours.
+            git("checkout", "-q", "main")
+            put("theirs", "x")
+            git("add", ".")
+            git("commit", "-qm", "c")
+            git("checkout", "-q", "ours")
+            put("edited", "x")
+            put("new", "x")
+            with mock.patch.object(facts, "ROOT", root):
+                self.assertEqual(facts.changed("main"), ["edited", "gone", "here", "moved", "new"])
+                self.assertIsNone(facts.changed("nowhere"))
+                version("2")
+                self.assertIsNone(facts.changed("main"))
+
+    def test_the_real_packages_are_all_read(self):
+        have = facts.packages()
+        self.assertTrue(have["shell"][1] and not have["base"][1])
+        self.assertLessEqual({"engine", "store"}, set(have["engine.rounds"][2]))
+        self.assertIn("mcp", have["mcp.server"][2])
 
 
 class Colours(unittest.TestCase):
@@ -212,6 +294,11 @@ class Alone(unittest.TestCase):
         self.owner()
         second = self.start("/bin/echo", "in", minutes=0.01)
         self.assertIn("FAIL  busy: waited 0.01 minutes for the Blood check of process", second.communicate(timeout=20)[0])
+
+    def test_what_it_starts_can_do_without_the_lock_and_it_keeps_it(self):
+        first = self.start("/bin/bash", "-c", "[ -e /dev/fd/9 ] && bash -c '[ -e /dev/fd/9 ] || echo closed' 9>&-; read -r _ < <(sleep 5)")
+        self.assertEqual(first.stdout.readline(), "closed\n")
+        self.assertIn("FAIL  busy", self.start("/bin/echo", "in", minutes=0.01).communicate(timeout=20)[0])
 
     def test_it_runs_under_nice(self):
         nice = self.start("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
