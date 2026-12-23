@@ -465,6 +465,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Search, quick task, import | `Search`, `Sources` | each time it opens |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
+| The sidebar's connections | `Connections` | `Settings`, `Health` |
 
 - **An event names what changed**, so a screen reads one page again and never goes through all boards. The app keeps a page
   as long as its topic is on screen, and reads again at most once a frame.
