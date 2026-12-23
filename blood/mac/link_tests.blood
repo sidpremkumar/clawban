@@ -5,7 +5,7 @@ priv struct Far {
     /// How often the folder is still held: first by an older engine that answers, then by one that doesn't. How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
     engine: u64 = 1, is_up: bool = true, held: u64 = 0, can_start: bool = true, starts: u64 = 0
     events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
-    /// A long command waits for this.
+    /// A picture to draw waits for this.
     may_go_on: bool = false
 }
 
@@ -13,7 +13,7 @@ priv fn moment() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration
 
 layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost, ForApp needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
-        while ask.command.takes_long() && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
+        while ask.command is .Canvas(.Draw { .. }) && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
         Shared.with_mutex(state) { mut f => f.asks.push(ask.command.clone()) }
         if ask.command is .App(.SetSecret { .. }) { fail data.Refused { why: "Linear doesn't take that key.", quoted: "bad key: k-123" } }
         if ask.command is .App(.Set { key: "lost", .. }) { fail data.Gone { may_have_acted: true } }
@@ -145,7 +145,7 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Joined))
             let draw: data.Command = .Canvas(.Draw { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None })
-            let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), .App(.SetSecret { name: "linear", value: .Some("k-123") }), .App(.Set { key: "lost", value: "1" })]
+            let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), .App(.Set { key: "lost", value: "1" })]
             l.act(1, draw)
             let w = Window.new()
             w.count = 1
@@ -153,14 +153,14 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
             for one in rest { w.act(one.clone()) }
             w.hand_over(l)
             ok.push(next(l) is .Some(.Ended { n: 2, how: .Did(_) }))
-            // The engine's refusal has the key in it, and the window didn't say that it is one.
-            ok.push(next(l) is .Some(.Ended { n: 3, how: .Refused(why) }) && refusal(why).title == "Linear doesn't take that key." && refusal(why).detail == "")
             // Nobody knows whether it was done, so nobody asks for it again.
-            ok.push(next(l) is .Some(.Ended { n: 4, how: .Gone(gone) }) && gone.may_have_acted)
-            set(state) { mut f =>
-                ok.push(f.asks == rest)
-                f.may_go_on = true
-            }
+            ok.push(next(l) is .Some(.Ended { n: 3, how: .Gone(gone) }) && gone.may_have_acted)
+            set(state) { mut f => ok.push(f.asks == rest) }
+            // It takes long too, and isn't held up either. The refusal has the key in it, and the window didn't say that it is one.
+            w.act(.App(.SetSecret { name: "linear", value: .Some("k-123") }))
+            w.hand_over(l)
+            ok.push(next(l) is .Some(.Ended { n: 4, how: .Refused(why) }) && refusal(why).title == "Linear doesn't take that key." && refusal(why).detail == "")
+            set(state) { mut f => f.may_go_on = true }
             ok.push(next(l) is .Some(.Ended { n: 1, how: .Did(_) }))
             set(state) { mut f => ok.push(f.asks.len() == 4) }
             ok
