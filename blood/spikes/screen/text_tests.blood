@@ -24,20 +24,20 @@ test "runs share a line, and a space between them belongs to the first" {
         Run { look: .Plain, text: "see " }, Run { look: .Link, text: "the notes" }, Run { look: .Plain, text: ", then go" },
     ]
     let lines = wrap(runs, 150.0, { t, l => ten(t, l) })
-    assert shape(lines) == ["[see][the notes][,]", "[then go]"]
+    assert shape(lines) == ["[see ][the notes][,]", "[then go]"]
     assert lines[0].pieces[0].w == 40.0
 }
 
 test "a link breaks over two lines and stays a link" {
     let runs: [Run; 2] = [Run { look: .Plain, text: "see " }, Run { look: .Link, text: "the long notes" }]
     let lines = wrap(runs, 90.0, { t, l => ten(t, l) })
-    assert shape(lines) == ["[see][the]", "[long]", "[notes]"]
+    assert shape(lines) == ["[see ][the]", "[long]", "[notes]"]
     assert lines[1].pieces[0].look == Look.Link
 }
 
-test "a word wider than the line is alone on it, and no words are no lines" {
+test "a word wider than the line is broken inside, and no words are no lines" {
     let lines = wrap([Run { look: .Plain, text: "a abcdefghijkl b" }], 50.0, { t, l => ten(t, l) })
-    assert shape(lines) == ["[a]", "[abcdefghijkl]", "[b]"]
+    assert shape(lines) == ["[a]", "[abcde]", "[fghij]", "[kl b]"]
     assert wrap([Run { look: .Plain, text: "" }], 50.0, { t, l => ten(t, l) }).len() == 0
 }
 
@@ -50,6 +50,16 @@ test "an emoji gets a run of its own, whole, and the full stop after it stays be
     let runs = part_emoji([Run { look: .Plain, text: "all 👩‍👩‍👧 on ☕️." }])
     assert [r.text.clone() for r in runs] == ["all ", "👩‍👩‍👧", " on ", "☕️", "."]
     assert runs[1].look == Look.Emoji && runs[4].look == Look.Plain
-    let lines = wrap(runs, 120.0, { t, l => if l is .Emoji { 20.0 } else { ten(t, l) } })
-    assert shape(lines) == ["[all][👩‍👩‍👧][on][☕️][.]"]
+    let lines = wrap(runs, 130.0, { t, l => if l is .Emoji { 20.0 } else { ten(t, l) } })
+    assert shape(lines) == ["[all ][👩‍👩‍👧][ on ][☕️][.]"]
+    // Blood may break beside an inline box, so with less room the full stop goes to the next line.
+    assert shape(wrap(runs, 120.0, { t, l => if l is .Emoji { 20.0 } else { ten(t, l) } })) == ["[all ][👩‍👩‍👧][ on ][☕️]", "[.]"]
+}
+
+test "in a paragraph that starts in Hebrew, the runs go from right to left" {
+    let runs: [Run; 3] = [Run { look: .Plain, text: "אב " }, Run { look: .Link, text: "גד" }, Run { look: .Plain, text: " הו" }]
+    let lines = wrap(runs, 300.0, { t, l => ten(t, l) })
+    assert lines.len() == 1
+    let p = lines[0].pieces
+    assert p[0].text.contains("הו") && p[p.len() - 1].text.contains("אב")
 }

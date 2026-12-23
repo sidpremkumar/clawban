@@ -8,12 +8,26 @@ conditions:
    answer for text input is **no**.
 2. **The app runs its own main loop**, not Blood's `ui.app.Runner`, so that the native view, the message heights and the
    frame stay together.
-3. **Rich text is ours to lay out.** A line with a link, code or a coloured emoji in it is broken and placed by this
-   package.
+3. **Text with links, code or coloured emoji needs about 120 lines of ours.** Blood breaks such lines and orders
+   right-to-left ones (`ui.tokens.layout_rich`), but can't measure with real fonts there and has no view that draws the
+   result. See [Rich text](#rich-text).
 4. **Someone accepts, or builds, what is still missing:** selecting text in the transcript, a scroll bar, the trackpad's
    bounce, and Tab from the composer to the buttons.
+5. **Anything that turns or pulses for long is a native layer, not Blood's.** See next.
 
-Tried on 2026-12-22 on an Apple M3 Pro with macOS 26.5, against `feat/blood-port` at b4b36bd.
+**CPU and memory: this trial doesn't show that Blood lowers them.** Next to the Rust port's own chat in Rune, with one spinner of
+the same size, in a 1400 × 900 window ([figures](#cpu-memory-and-start-time)):
+
+- **Blood's spinner as it comes is worse**: 23.4% of a core, Rune 9.8%. Blood draws the whole window again 119 times a second for it.
+- **Slowed to 29 frames a second, about the pace Clawban asks of Rune, Blood took 5.5%.** That needed a way round in our main loop.
+- **As a Core Animation layer it took 0.03%**, the same as no spinner: 41 lines of native code. That is the big saving, and it
+  isn't Blood's: a layer over a Rune window should do the same, which was not tried.
+- **Worse when hidden**: Blood's spinner goes on costing 16.6%, Rune's stops (0.01%). Idle and hidden, Blood holds 104 MB, Rune 53 MB.
+- **Scrolling is dear**: 31.3% of a core. Blood's own board took 16.9% and Rune's 17.4%, but those are boards, not chats.
+- **Idle CPU is low, as Rune's is**: 0.03%. Memory is about 86 MB once it settles, and 213 to 225 MB whenever something moves, Rune's
+  spinner included. The whole Rust app is at 0.05% and 119 to 126 MB, with far more in it.
+
+Tried on 2026-12-22 on an Apple M3 Pro with macOS 26.5, against `feat/blood-port` at ff64587.
 
 ![The chat screen after sending a message](proof/chat.png)
 
@@ -26,7 +40,9 @@ blood check && blood lint && blood test && blood test --asan && blood test --ubs
 ./screen bench                                    # frame times without a window, 85 seconds
 scripts/play.sh chat scripts/drive/typing.txt /tmp/chat-trial    # also scrolling, access, proof, measure
 scripts/play.sh fields scripts/drive/fields.txt /tmp/chat-trial
-scripts/idle.sh /tmp/chat-trial                   # CPU and memory, 5 minutes
+./screen spinner                                  # also spinner-calm and spinner-layer
+scripts/play.sh spinner scripts/drive/spin.txt /tmp/chat-trial   # the spinner's frames; then frames.py /tmp/chat-trial
+scripts/usage.sh /tmp/chat-trial ../../../rust/target/release/clawban-workbench   # CPU, memory, start; 12 minutes
 ```
 
 `play.sh` puts the program in an app with the id `dev.clawban.spike.blood-chat` and plays a script of real `NSEvent`s into
@@ -37,8 +53,8 @@ got in or the window lost the keyboard, and then that run is thrown away.
 
 | Mark | Result | |
 | --- | --- | --- |
-| p99 frame under 8.33 ms | **Met for CPU.** 4.0 to 5.2 ms without a window, 5.8 and 6.1 ms in one | With the wait for the GPU counted too, a frame without a window took 8.1 to 11.6 ms at p99, which is over. In the window 119 of 120 frames a second were made |
-| Idle CPU under 1% | **Met.** 0.03% and 0.13% of one core | Over 60 seconds, twice |
+| p99 frame under 8.33 ms | **Met for CPU.** 4.0 to 5.2 ms without a window, 5.8 to 6.3 ms in one | With the wait for the GPU counted too, a frame without a window took 8.1 to 11.6 ms at p99, which is over. In the window 119 of 120 frames a second were made |
+| Idle CPU under 1% | **Met.** 0.03% of one core, 0.13% at most | Over 60 seconds, several runs |
 
 ## Each part
 
@@ -110,30 +126,70 @@ event got into the window runs.
 The window made 2,384 and 2,385 frames in 20 seconds, 119 a second. 16 and 20 gaps were longer than 12.5 ms, each about a
 missed refresh.
 
-| At rest | |
-| --- | --- |
-| CPU over 60 s | 18.8 ms (0.03% of one core); 80.5 ms (0.13%) in a run where other windows opened and closed meanwhile |
-| CPU to open, up to 5 s | 151 and 154 ms |
-| First frame, CPU, no window | 7 to 20 ms |
-| Memory at 5 s | 63.6 MB |
-| Memory after 5 minutes | 65.6 MB |
-
-One reading at 65 seconds in the 5-minute run said 173.8 MB. It was back at 65.6 MB by the end, and a second run, read every
-five seconds, never went over 65.5 MB. What it was is not known.
+Both tables are from before the text went through `layout_rich`. A third run after it was in the same range: p99 4.6 to 5.0 ms of CPU a
+frame without a window (8.9 to 10.6 ms with the GPU), 6.26 ms in one, 119 frames a second.
 
 - **Without a window** (`bench.blood`): one wheel event and one display tick a frame, 120 frames a second, ten seconds up
   and ten down. CPU is the thread's own, for a whole turn: input, update, breaking new lines, layout and encoding. The GPU
   is not in it, nor is how evenly frames reach the display.
 - **In a window** (`measure.txt`, `frames.py`): Blood's hook after each encoded frame notes the time and the main thread's
   CPU.
-- **Idle and memory** (`idle.sh`): from outside, by `proc_pid_rusage`. The footprint is what Activity Monitor shows.
 
 **Next to Rune.** `rust/docs/spikes/board-drag.md` measured a board, not a chat, so this is a rough comparison of the same
 kind of number (CPU a frame, no window, 1400×900, 120 a second, the same chip): the Rune board with 2,000 cards had p50 0.20, p95 0.42 and
 p99 0.88 ms, and this chat has 2.5, 4.3 and 5.0 to 5.2. So a Blood chat frame costs several times what a Rune board frame
-does, though both fit. How much of that is Blood and how much is the text can't be told without a Rune chat measured the
-same way. It has no numbers for idle CPU or
-memory, so there is nothing to compare those with.
+does, though both fit. How much of that is Blood and how much is the text can't be told without a Rune chat scrolled the
+same way.
+
+### CPU, memory and start time
+
+Release build, 2,000 messages, a real 1400 × 900 window at 2x, M3 Pro. `scripts/usage.sh` and `usage.swift` are the board
+trial's (`blood/spikes/board`), so its tables can be read beside this one. CPU is a share of one core. Memory is
+`phys_footprint`, which `footprint -p PID` shows too. Both are read once a second from outside.
+
+| Scene | Time | CPU, average and peak second | Memory, average and peak |
+| --- | --- | --- | --- |
+| Idle, visible | 60 s | 0.03%, 0.90% | 89.6, 197.3 MB; 86 at the end |
+| Idle, hidden | 60 s | 0.03%, 1.03% | 103.9, 213.4 MB |
+| Spinner, Blood's, at the display's rate | 60 s | **23.39%**, 28.39% | 223.2, 223.8 MB |
+| Spinner, Blood's, slowed to 29 a second | 60 s | **5.52%**, 7.24% | 213.2, 213.3 MB |
+| Spinner, a Core Animation layer | 60 s | **0.03%**, 1.04% | 91.9, 201.5 MB |
+| Spinner, Blood's, window hidden | 60 s | 16.58%, 20.35% | 239.3, 243.8 MB |
+| Scrolling, 4,800 points a second | 30 s | 31.28%, 36.38% | 221.8, 225.6 MB |
+| Rune's chat with one spinner | 60 s | **9.84%**, 13.59% | 216.0, 216.2 MB |
+| Rune's chat with one spinner, hidden | 60 s | 0.01%, 0.09% | 52.7, 53.1 MB |
+
+The peaks of the idle rows are from the first seconds, before macOS takes back the memory of the last frames.
+
+- **How often and how much Blood redraws for a spinner:** 119 times a second at the display's rate, and the whole window
+  each time: every frame clears and draws the full 2,800 × 1,800 pixels, and Blood's Mac code has no way to draw a part (read in its
+  source). That is about 2 ms of CPU a frame, for a spinner 9 points wide. Blood's kit spinner works the same way.
+- **Slowed down** (`spinner-calm`) the main loop turns the display's ticks off, waits 33 ms and hands Blood a tick of its own;
+  without that tick the frames are drawn and the spinner stands still. While it shows, other movement isn't in step with the display.
+- **The layer** (`native/spinner.m`) made Blood draw no frames in ten seconds. macOS's window server turns it, and that work is in
+  no figure here, nor is GPU time.
+- **Start**, five runs: the window was on screen after 356, 197, 184, 227 and 216 ms, and the first frame was handed to macOS
+  334, 171, 163, 200 and 196 ms after launch. The first run was of a freshly signed copy.
+- **Most memory since the start**, in every scene: 280 to 313 MB, in the first seconds; Rune 221 MB.
+- **A helper beside the app**, `com.apple.SafariPlatformSupport`, has 10 MB more and 0.00% CPU. The table leaves it out.
+
+**The 173.8 MB reading** came from a run in the first, 560 × 820 window, which was otherwise at 64 to 66 MB. It is very
+likely one redraw. At that size memory goes from 64 to 172 MB when a single frame is drawn and is back a second later (tried once, with a
+click on an empty place). It is graphics memory: while a spinner turns, 174 of the 217 MB are the window's buffers
+and the GPU's (`footprint`). In the run with the odd reading other windows opened and closed, which can make this one draw. What
+drew that one frame was not recorded.
+
+What limits these figures:
+
+- One run a scene in the table; idle, hidden and scrolling were run before too and came out the same within half a percent of a core.
+  Nothing was compiling, but other apps were open. One row, Rune's spinner, was first measured with the spinner scrolled out of
+  sight; that run was thrown away.
+- Rune's frames were not counted. Clawban asks it for 30 a second.
+- **This app is far smaller than Clawban**, so a low figure doesn't show that Blood would save anything. A figure near or
+  over the Rust app's says more.
+- **The Rune rows are a chat, but another one**: the Workbench's made-up chat, with one tool running and its spinner 9 points wide.
+  It is short, dark and has a sidebar, and its binary holds a dozen other panes. The 9%, 0.05% idle CPU and 119 to 126 MB of the whole
+  Rust app were measured by others, in its own window.
 
 ## Gaps, and how each was closed
 
@@ -141,7 +197,8 @@ memory, so there is nothing to compare those with.
 | --- | --- | --- |
 | The editor of several lines is drawn, not typed in; Blood's Mac shell only asks macOS for input methods while a one-line field has the caret | `native/composer.m`: an `NSTextView` over a slot from `View.surface` | While the window is resized by hand Blood draws no frames if a native view is in it (from its source; not tried by hand). AppKit keeps the composer in place meanwhile |
 | `ui.app.Runner` draws before the app can move a native view | Our loop in `main.blood`: step, place the view, present | About 60 lines every such app needs |
-| No text with several looks in it | `text.blood` breaks the lines | Kerning across two looks, and right-to-left text, are not handled |
+| No view for text with several looks in it, though the package has the layout for one | `text.blood` measures for `layout_rich` and turns its lines into rows of texts | See [Rich text](#rich-text) |
+| A moving thing redraws the whole window at the display's rate, also when hidden | `native/spinner.m`, a Core Animation layer | Each such thing needs a slot and a layer |
 | `View.scroll` keeps its offset when content shrinks (439) | `ui.VList` with our own wheel handling | No scroll bar, bounce or drag to scroll: 485 is open |
 | Message heights aren't known until drawn | A guess, corrected by `VList.measured`, and the frame laid out again. What is being read stays still (a test) | Nothing |
 | Grey emoji in text (681) | `View.icon`, with a clear text over it for screen readers | Spacing round an emoji is a little off |
@@ -149,14 +206,31 @@ memory, so there is nothing to compare those with.
 | No Increase Contrast | `native/look.m` | Reduce Motion is the same few lines, not done |
 | Text in the transcript can't be selected or copied (477) | A Copy button on code | **Not closed.** The smallest way round is a Copy button on each message; real selection would need a native text view for each message on screen |
 
+### Rich text
+
+Blood 0.0.19 has a layout engine for text with several looks, `ui.tokens.layout_rich`. A first version of this trial missed
+it and broke the lines itself, in 47 lines. The trial now uses it, and it works. What that means for a plan:
+
+| | Blood does it | We still write |
+| --- | --- | --- |
+| Where lines break, spaces at their ends, a word wider than a line | Yes | |
+| Right-to-left text | Yes, the order of the runs (a test in Hebrew) | Setting such lines from the right |
+| Boxes in a line, for emoji and icons | Yes. A full stop after one can end up on the next line | Finding the emoji: 28 lines |
+| Measuring words with the real fonts | No. The engine only takes a measurer that touches nothing outside, and Blood's own goes through the window | Measuring every word beforehand into a table: about 50 lines |
+| Drawing the result | No view takes it | A row of texts for each line, links as buttons: 34 lines |
+
+**It saves no lines today: `text.blood` went from 96 to 123.** Our line breaker went, and feeding the engine takes more than that.
+It is still the better way, because right-to-left text and long words come with it. If Blood let the engine measure with the
+window's fonts, the 50 lines would go; if it also had a view for the result, nearly all but the emoji would: about 90 lines of the 157 this trial has for text with several looks.
+
 ## Tests and sanitizers
 
-21 tests: the state, the line breaking, the screen run without a window through Blood's own input and layout, and two that
+23 tests: the state, the line breaking, the screen run without a window through Blood's own input and layout, and two that
 hold down what Blood itself doesn't do. All pass plain, with `--asan` and with `--ubsan`, with **no sanitizer findings**.
 `blood lint` has nothing to say about this package; its 72 lines of advice are about Blood's own.
 
-The unit tests don't reach the Objective-C. So the app was also built with each sanitizer, and `typing.txt`, `scrolling.txt`
-and `access.txt` were played in it: no findings there either.
+The unit tests don't reach the Objective-C. So the app was also built with each sanitizer, and `typing.txt`, `scrolling.txt`,
+`access.txt` and `spin.txt` were played in it: no findings there either.
 
 A test that had to fail (`5 == 6` messages) was added, was reported as failed with exit code 1 in all three modes, and was
 removed.
@@ -177,19 +251,27 @@ removed.
    only be named through its value.
 3. **`View.icon` is not in the accessibility tree**, not even with `View.describe`, so an emoji or symbol drawn as one is
    silent.
-4. **Expose macOS's Increase Contrast and Reduce Motion.** A capability for reduced motion is reserved, but nothing in the
+4. **Let `layout_rich` measure with the real fonts, and draw what it returns.** `RichMeasurer.measure_text` may have no
+   effects and gets its measurer unchangeable, so neither `Window.measure_text` nor `View.measure_text` can be behind it, and
+   no `View` takes a `RichLayout`. Every app that shows a link in a sentence has to measure each word first and place the runs itself.
+5. **Draw a small moving thing without the whole window, or slower.** A 10-point stroke with a `Drift` keeps the display's ticks
+   on and redraws everything: 23% of a core in a 1400 × 900 window on an M3 Pro, and 17% with the window hidden. A rate for a
+   `Drift`, and no frames while hidden, would help most.
+6. **Expose macOS's Increase Contrast and Reduce Motion.** A capability for reduced motion is reserved, but nothing in the
    Mac shell reads either.
 
 ## Size and time
 
 | | Lines |
 | --- | --- |
-| The screen in Blood (`text`, `talk`, `app`, `view`, `main`) | 725 |
+| The screen in Blood (`text`, `talk`, `app`, `view`, `main`) | 800 |
 | Made-up messages, measuring, and Blood's own inputs to try | 204 |
-| Tests | 305 |
-| Native code the screen needs (`composer.m`, `look.m`, `screen.h`) | 186 |
-| Native test driver (`drive.m`) | 233 |
+| Tests | 326 |
+| Native code the screen needs (`composer.m`, `look.m`, `spinner.m`, `screen.h`) | 227 |
+| Native test driver (`drive.m`) | 253 |
 
-About 45 minutes from start to finish, by a coding agent, part of it waiting for a quiet Mac.
+About 45 minutes for the screen, by a coding agent, and later more than an hour for the CPU and memory figures, most of it
+waiting for a quiet Mac.
 
-The test driver, accessibility reader and capture script are adapted from the board trial (`blood/spikes/board`).
+The test driver, accessibility reader, capture script and `usage` scripts are adapted from the board trial (`blood/spikes/board`). If more window
+trials follow, one shared copy belongs in the build plan.

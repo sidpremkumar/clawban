@@ -209,8 +209,10 @@ static void run_line(char *line) {
             [clip setString:@(words) forType:NSPasteboardTypeString];
         } else if IS("clip?") {
             fprintf(stderr, "clip: \"%s\"\n", [clip stringForType:NSPasteboardTypeString].UTF8String);
-        } else if IS("size") [g_win setContentSize:NSMakeSize(a, b)];
-        else if IS("contrast") screen_look_pretend(!strcmp(words, "on"));
+        } else if IS("size") {
+            [g_win setContentSize:NSMakeSize(a, b)];
+            [g_win center];
+        } else if IS("contrast") screen_look_pretend(!strcmp(words, "on"));
         else if IS("frames") frames(words);
         else if IS("hide") [NSApp hide:nil];
         else if IS("quit") quit();

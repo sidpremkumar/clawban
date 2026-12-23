@@ -42,55 +42,82 @@ pub fn part_emoji(runs: [Run]) -> Vec<Run> {
     out
 }
 
-/// Breaks runs into lines at most `width` wide. Blood draws a text in one look, so a line with a link or code in it is a
-/// row of texts, and where such a line ends is ours to work out. A new line in a run starts a line here. A word wider than the line gets a line of its own.
-pub fn wrap(runs: [Run], width: f32, measure: |str, Look| -> f32) -> Vec<Line> {
-    let lines: Vec<Line> = []
-    let pieces: Vec<Piece> = []
-    let used: f32 = 0.0
-    // The width of the space before the next word, and none where two runs touch, as in "(link)".
-    let gap: Option<f32> = .None
-    for run in runs {
-        let space = measure(" ", run.look)
-        let starts = true
-        for part in run.text.split("\n") {
-            if !starts {
-                lines.push(Line { pieces: std.mem.replace(mut pieces, []) })
-                used = 0.0
-                gap = .None
-            }
-            starts = false
-            let joins = false
-            let first = true
-            for word in part.split(" ") {
-                if !first { gap = .Some(space) }
-                first = false
-                if word.len() == 0 { continue }
-                let w = measure(word, run.look)
-                let before = gap ?? 0.0
-                let last = pieces.len()
-                if last > 0 && gap is .Some(_) && used + before + w > width {
-                    lines.push(Line { pieces: std.mem.replace(mut pieces, []) })
-                    used = 0.0
-                    pieces.push(Piece { look: run.look, text: word.clone(), w })
-                } else if last > 0 && joins {
-                    pieces[last - 1].text.push(" ")
-                    pieces[last - 1].text.push(word)
-                    pieces[last - 1].w += before + w
-                    used += before
-                } else {
-                    if last > 0 {
-                        pieces[last - 1].w += before
-                        used += before
-                    }
-                    pieces.push(Piece { look: run.look, text: word.clone(), w })
-                }
-                used += w
-                gap = .None
-                joins = true
-            }
+/// Widths measured beforehand, by the look's place in the styles and the word. Blood's layout_rich may only ask something
+/// that touches nothing outside, and measuring with the real fonts goes through the window.
+priv struct Widths { words: Vec<Map<str, i64>> }
+
+/// Calls `each` with every word and every stretch of space in `text`, the pieces layout_rich puts lines together from.
+priv fn each_word(text: view str, each: |view str|) {
+    let from: u64 = 0
+    let at: u64 = 0
+    let was = false
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        let space = std.text.is_whitespace(std.text.Char(c.c))
+        if at > from && space != was {
+            each(text[from..at])
+            from = at
         }
+        was = space
+        at += c.len
     }
-    if pieces.len() > 0 { lines.push(Line { pieces: move pieces }) }
-    lines
+    if at > from { each(text[from..at]) }
 }
+
+impl ui.tokens.RichMeasurer for Widths {
+    fn measure_text(m: Widths, text: view str, style: ui.tokens.TextStyle) -> i64 {
+        let sum: i64 = 0
+        let known = m.words[style.weight.to_u64()]
+        each_word(text, { word =>
+            if known.get_cloned(word) is .Some(w) { sum += w } else {
+                // Part of a word too wide for a line: letter by letter.
+                for c in word.chars() { sum += known.get_cloned(std.text.from_scalar(c)) ?? 0 }
+            }
+        })
+        sum
+    }
+    // Every look has the same line height here, so only the widths matter.
+    fn metrics(_m: Widths, _style: ui.tokens.TextStyle) -> ui.tokens.RichFontMetrics { ui.tokens.RichFontMetrics { ascent: 64 } }
+}
+
+/// Breaks runs into lines at most `width` wide with Blood's own layout_rich. Blood draws a text in one look, so a line with
+/// a link or code in it is a row of texts.
+pub fn wrap(runs: [Run], width: f32, measure: |str, Look| -> f32) -> Vec<Line> {
+    let doc = ui.tokens.RichDoc.new()
+    let widths = Widths { words: [] }
+    for i in 0..runs.len() {
+        let run = runs[i]
+        // The weight says which run's widths to look in; nothing else reads it.
+        let _ = doc.push_style(ui.tokens.TextStyle { weight: i.to_u16(), direction: .Auto })
+        let words: Map<str, i64> = Map.new()
+        if run.look is .Emoji {
+            let _ = doc.push_atom(ui.tokens.InlineAtom { width: units(measure(run.text, run.look)), style_ix: i.to_u16() })
+        } else {
+            each_word(run.text, { word =>
+                let w = units(measure(word.to_owned(), run.look))
+                let _ = words.insert(word.to_owned(), w)
+                if w > units(width) {
+                    for c in word.chars() {
+                        let one = std.text.from_scalar(c)
+                        let _ = words.insert(one.clone(), units(measure(one, run.look)))
+                    }
+                }
+            })
+            let _ = doc.push_text(run.text, i.to_u16())
+        }
+        widths.words.push(move words)
+    }
+    let out = ui.tokens.RichLayout.new()
+    if ui.tokens.layout_rich(doc, units(width), widths, mut out) is .Err(_) { return [] }
+    [Line { pieces: [piece(runs, doc, r) for r in out.runs[l.run_start.to_u64()..(l.run_start + l.run_len).to_u64()]] } for l in out.lines]
+}
+
+priv fn piece(runs: [Run], doc: ui.tokens.RichDoc, r: ui.tokens.PositionedRun) -> Piece {
+    let run = runs[r.item_ix.to_u64()]
+    let from = r.byte_start.to_u64()
+    let text = if r.is_atom { run.text.clone() } else { doc.text[from..from + r.byte_len.to_u64()].clone() }
+    Piece { look: run.look, text: move text, w: r.width.to_f32() / 64.0 }
+}
+
+/// Sixty-fourths of a point, rounded up, so that nothing is drawn in less room than it needs.
+priv fn units(w: f32) -> i64 { (w * 64.0).ceil().to_i64() }
