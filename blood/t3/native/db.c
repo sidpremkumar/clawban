@@ -33,16 +33,37 @@ int32_t t3_which(const uint8_t *path, size_t length, uint64_t *device, uint64_t 
     return 0;
 }
 
-// 0 when it can't be opened.
-uint64_t t3_open(const uint8_t *path, size_t length) {
-    char name[PATH_MAX];
+static sqlite3 *opened(const char *name, int flags) {
     sqlite3 *db = NULL;
-    if (!terminated(path, length, name)) return 0;
-    if (sqlite3_open_v2(name, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK
+    if (sqlite3_open_v2(name, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | flags, NULL) == SQLITE_OK
         && sqlite3_busy_timeout(db, BUSY_MS) == SQLITE_OK
-        && sqlite3_exec(db, "PRAGMA query_only = 1", NULL, NULL, NULL) == SQLITE_OK) return (uint64_t)db;
+        && sqlite3_exec(db, "PRAGMA query_only = 1", NULL, NULL, NULL) == SQLITE_OK) return db;
     sqlite3_close_v2(db);
-    return 0;
+    return NULL;
+}
+
+// 0 when it can't be opened. T3 Code takes the log beside its database away when it quits, and without one macOS's SQLite
+// won't open it for reading only. Then nobody writes, and it is opened as a file that doesn't change: `*still` is 1. Such a
+// one is good for a single query, since it wouldn't notice T3 Code starting again.
+uint64_t t3_open(const uint8_t *path, size_t length, uint64_t *still) {
+    char name[PATH_MAX], uri[3 * PATH_MAX + 32] = "file:";
+    struct stat log;
+    *still = 0;
+    if (length + 4 >= PATH_MAX || !terminated(path, length, name)) return 0;
+    sqlite3 *db = opened(name, 0);
+    if (!db || sqlite3_exec(db, "SELECT 1 FROM sqlite_schema LIMIT 1", NULL, NULL, NULL) != SQLITE_CANTOPEN) return (uint64_t)db;
+    memcpy(name + length, "-wal", 5);
+    if (!stat(name, &log)) return (uint64_t)db;
+    sqlite3_close_v2(db);
+    char *end = uri + strlen(uri);
+    for (size_t i = 0; i < length; i++) {
+        static const char HEX[] = "0123456789ABCDEF";
+        if (path[i] != '%' && path[i] != '?' && path[i] != '#') { *end++ = (char)path[i]; continue; }
+        *end++ = '%'; *end++ = HEX[path[i] >> 4]; *end++ = HEX[path[i] & 15];
+    }
+    strcpy(end, "?immutable=1");
+    *still = 1;
+    return (uint64_t)opened(uri, SQLITE_OPEN_URI);
 }
 
 void t3_close(uint64_t db) { sqlite3_close_v2((sqlite3 *)db); }

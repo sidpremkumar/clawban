@@ -5,7 +5,7 @@ namespace t3
 /// `native/db.c`.
 pub shareable extern service Sqlite {
     fn which(path: [u8], mut device: u64, mut file: u64) -> i32 = "t3_which";
-    fn open(path: [u8]) -> u64 = "t3_open";
+    fn open(path: [u8], mut still: u64) -> u64 = "t3_open";
     fn close(db: u64) = "t3_close";
     fn prepare(db: u64, sql: [u8]) -> u64 = "t3_prepare";
     fn bind(query: u64, at: i32, text: [u8]) -> i32 = "t3_bind";
@@ -36,6 +36,8 @@ pub struct Db {
     handle: u64 = 0
     device: u64 = 0
     file: u64 = 0
+    /// 1 when T3 isn't running, and it was opened for one query only.
+    still: u64 = 0
     /// How often it was opened.
     opens: u64 = 0
 }
@@ -67,9 +69,11 @@ priv fn Db.ready(mut db: Db) needs { Sqlite } fails { outside.Failed } {
         if error == ENOENT { fail outside.Failed { fault: .NotReady, why: "T3 Code has no database at ${db.path}" } }
         fail unreadable("The system's error is $error.")
     }
-    if db.handle != 0 && db.device == device && db.file == file { return }
+    if db.handle != 0 && db.device == device && db.file == file && db.still == 0 { return }
     db.close()
-    db.handle = Sqlite.open(db.path)
+    let still: u64 = 0
+    db.handle = Sqlite.open(db.path, mut still)
+    db.still = still
     if db.handle == 0 { fail unreadable("It can't be opened.") }
     db.device = device
     db.file = file

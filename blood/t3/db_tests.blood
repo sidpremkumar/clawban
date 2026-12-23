@@ -79,6 +79,32 @@ test "T3 writes while it is read, and neither waits for the other" {
     }
 }
 
+test "a database T3 has closed is read as well, and nothing is put beside it" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let folder = home.join("50% of #1?")?
+        std.sys.Fs.make_dir_all(folder)?
+        let path = "$folder/s.db"
+        write_once(path, sample(true)?)?
+        write_once(path, "PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'new'")?
+        // T3's SQLite takes them away. The one of macOS, which writes here, leaves them.
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        let db = Db.at(path)
+        for _ in 0..2 { assert db.rows(PROJECTS, [])?[0].text(0) == .Some("new") }
+        db.check()?
+        assert std.sys.Fs.list(folder)?.len() == 1
+        // Once T3 is back, it is open as usual.
+        let t3 = writer(path)?
+        write(t3, "UPDATE projection_projects SET title = 'newer'")?
+        assert db.rows(PROJECTS, [])?[0].text(0) == .Some("newer")
+        let opens = db.opens
+        assert db.rows(PROJECTS, [])?.len() == 3 && db.opens == opens
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
 test "every query fits a database with just the tables and columns the check asks for" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
