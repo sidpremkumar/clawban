@@ -10,17 +10,17 @@
 | `clawban-domain/src/bridge/tests.rs` `a_completed_board_has_nothing_on_the_bridge` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
 | `clawban-domain/src/bridge/tests.rs` `stepping_through_the_list_stops_at_the_ends` | later: step 8: `screens.bridge`: moving through the list |
 | `clawban-domain/src/bridge/tests.rs` `selection_initializes_to_first_and_auto_advances_on_resolution` | later: step 8: `screens.bridge`: moving through the list |
-| `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | later: step 6: `rules` |
-| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 6: `rules` |
-| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 6: `rules` |
-| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 6: `rules` |
+| `clawban-domain/src/bridge/tests.rs` `a_paused_mission_offers_its_continue` | later: step 6: `missions`: what a mission's page says |
+| `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 6: `missions`: what a mission's page says |
+| `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 6: `missions`: what a mission's page says |
+| `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 6: `missions`: what a mission's page says |
 | `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | later: step 6: `monitor`: reminders to the user |
 | `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | later: step 6: `monitor`: reminders to the user |
 | `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | later: step 6: `monitor`: reminders to the user |
 | `clawban-domain/src/bridge/tests.rs` `reminder_waits_while_the_mate_has_it` | later: step 6: `monitor`: reminders to the user |
 | `clawban-domain/src/bridge/tests.rs` `the_mate_lets_go_when_its_nudges_are_spent_or_the_wait_is_old` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
 | `clawban-domain/src/bridge/tests.rs` `nobody_has_it_without_a_mate_or_when_hands_off_or_busy` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
-| `clawban-domain/src/bridge/tests.rs` `only_an_agent_with_a_request_on_a_card_still_open_waits` | later: step 6: `rules` |
+| `clawban-domain/src/bridge/tests.rs` `only_an_agent_with_a_request_on_a_card_still_open_waits` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/search/tests.rs` `ranking_tiers` | `rules/search_tests.blood` "a text is found by the whole of it, its start, a word, a part, all words, then its letters" |
 | `clawban-domain/src/search/tests.rs` `scattered_match_prefers_word_starts` | `rules/search_tests.blood` "a text is found by the whole of it, its start, a word, a part, all words, then its letters" |
 | `clawban-domain/src/search/tests.rs` `fuzzy_results_ranked_and_no_agent_cards_excluded` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board" |
@@ -44,11 +44,11 @@
 | `clawban-domain/src/search/tests.rs` `a_search_wants_every_word_and_puts_titles_first` | later: step 8: `screens.settings`: finding a setting |
 | `clawban-domain/src/search/tests.rs` `claudes_answer_is_read_even_wrapped_in_prose` | later: step 8: `screens.settings`: finding a setting |
 | `clawban-domain/src/search/tests.rs` `claude_is_told_every_section_and_the_question` | later: step 8: `screens.settings`: finding a setting |
-| `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | later: step 6: `rules` |
-| `clawban-domain/src/yard/tests.rs` `nothing_waiting_is_empty` | later: step 6: `rules` |
-| `clawban-domain/src/yard/tests.rs` `inbox_decisions_wait_on_you_but_fyis_do_not` | later: step 6: `rules` |
-| `clawban-domain/src/yard/tests.rs` `missions_waiting_on_you_come_first_in_board_order` | later: step 6: `rules` |
-| `clawban-domain/src/yard/tests.rs` `one_question_reads_singular` | later: step 6: `rules` |
+| `clawban-domain/src/yard/tests.rs` `questions_then_approvals_then_cards` | later: step 8: `screens.captain`: the next steps over the chat |
+| `clawban-domain/src/yard/tests.rs` `nothing_waiting_is_empty` | later: step 8: `screens.captain`: the next steps over the chat |
+| `clawban-domain/src/yard/tests.rs` `inbox_decisions_wait_on_you_but_fyis_do_not` | later: step 8: `screens.captain`: the next steps over the chat |
+| `clawban-domain/src/yard/tests.rs` `missions_waiting_on_you_come_first_in_board_order` | later: step 8: `screens.captain`: the next steps over the chat |
+| `clawban-domain/src/yard/tests.rs` `one_question_reads_singular` | later: step 8: `screens.captain`: the next steps over the chat |
 | `clawban-domain/src/yard/tests.rs` `only_in_motion_and_finished_sections_start_folded` | later: step 8: `screens.captain`: which groups start folded |
 | `clawban-domain/src/yard/tests.rs` `section_openness` | later: step 8: `screens.captain`: which groups start folded |
 | `clawban-domain/src/yard/tests.rs` `unread_finished_card_is_grouped_until_read` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
@@ -56,7 +56,7 @@
 | `clawban-domain/src/yard/tests.rs` `other_groups_win` | `rules/pages_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish" |
 | `clawban-domain/src/yard/tests.rs` `an_agent_watching_its_pr_works_in_the_background` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/yard/tests.rs` `every_group_has_its_cards` | `rules/pages_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
-| `clawban-engine/src/query/pages.rs` `a_page_whose_reading_panics_says_so_and_can_be_tried_again` | later: step 6: `rules` |
+| `clawban-engine/src/query/pages.rs` `a_page_whose_reading_panics_says_so_and_can_be_tried_again` | not covered: the engine makes the pages in its own process, so no screen has a reading that can fail in its middle |
 | `clawban-engine/src/query/tests.rs` `agents_are_grouped_with_the_urgent_ones_first` | `rules/pages_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-engine/src/query/tests.rs` `an_open_pr_waits_for_review_unless_its_agent_works_or_asks` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/pages_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks" |
 | `clawban-engine/src/query/tests.rs` `a_captains_finished_card_is_the_users_only_once_it_asks` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
@@ -64,9 +64,9 @@
 | `clawban-engine/src/query/tests.rs` `the_bridge_covers_every_open_board` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
 | `clawban-engine/src/query/tests.rs` `boards_are_listed_where_they_belong` | `rules/pages_tests.blood` "the sidebar has the completed boards last, the latest first". Which part of the sidebar a board is in, the screen reads from `BoardRow.section` and `.linear` |
 | `clawban-engine/src/query/tests.rs` `a_board_shows_its_cards_in_columns_and_who_belongs_to_whom` | `rules/pages_tests.blood` "a board's page has its cards by column, with their family and pull requests" |
-| `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 6: `rules` |
-| `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | later: step 6: `rules` |
-| `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | later: step 6: `rules` |
+| `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 6: `missions`: what a mission's page says |
+| `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | later: step 6: `missions`: what a mission's page says |
+| `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board", `rules/threads_tests.blood` "a thread that somebody has, or that nobody read, is not taken", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
 | `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | later: step 6: `rules` |
 | `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
 | `clawban-engine/src/query/tests.rs` `only_sessions_in_progress_are_found` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
@@ -74,8 +74,8 @@
 | `clawban-engine/src/query/tests.rs` `a_ticket_found_is_not_repeated_as_similar` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
 | `clawban-engine/src/query/tests.rs` `a_pasted_pr_finds_the_session_that_opened_it` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
 | `clawban-engine/src/query/tests.rs` `agents_are_searched_in_flight_first` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
-| `clawban-domain/src/no_io_tests.rs` `the_crate_does_no_io` | later: step 6: `rules` |
-| `clawban-domain/src/no_io_tests.rs` `grouped_imports_are_fine_unless_they_do_io` | later: step 6: `rules` |
+| `clawban-domain/src/no_io_tests.rs` `the_crate_does_no_io` | not covered: `rules` may use only the packages that its row in AGENTS.md names, none of which reads a file, a clock or the network, and `scripts/facts.py deps` checks that |
+| `clawban-domain/src/no_io_tests.rs` `grouped_imports_are_fine_unless_they_do_io` | not covered: `rules` may use only the packages that its row in AGENTS.md names, none of which reads a file, a clock or the network, and `scripts/facts.py deps` checks that |
 | `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | later: step 6: `t3` and `rex` |
 | `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | later: step 6: `t3` and `rex` |
 | `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 6: `github`, which reads pull requests |

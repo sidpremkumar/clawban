@@ -156,23 +156,23 @@ What the engine's own code did in Rust. A row that names another package is fill
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-engine/src/query/tests.rs` `agents_are_grouped_with_the_urgent_ones_first` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `an_open_pr_waits_for_review_unless_its_agent_works_or_asks` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `a_captains_finished_card_is_the_users_only_once_it_asks` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `without_a_captain_a_finished_card_is_the_users` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `the_bridge_covers_every_open_board` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `boards_are_listed_where_they_belong` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `a_board_shows_its_cards_in_columns_and_who_belongs_to_whom` | later: step 6: `rules`: what a page says |
+| `clawban-engine/src/query/tests.rs` `agents_are_grouped_with_the_urgent_ones_first` | `rules/pages_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks", `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-engine/src/query/tests.rs` `an_open_pr_waits_for_review_unless_its_agent_works_or_asks` | `rules/pages_tests.blood` "Clear All reads what Recently Finished shows, and no other finish", `rules/pages_tests.blood` "a card is in the first group that fits, and in one that asks only while it asks" |
+| `clawban-engine/src/query/tests.rs` `a_captains_finished_card_is_the_users_only_once_it_asks` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-engine/src/query/tests.rs` `without_a_captain_a_finished_card_is_the_users` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
+| `clawban-engine/src/query/tests.rs` `the_bridge_covers_every_open_board` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
+| `clawban-engine/src/query/tests.rs` `boards_are_listed_where_they_belong` | `rules/pages_tests.blood` "the sidebar has the completed boards last, the latest first". Which part of the sidebar a board is in, the screen reads from `BoardRow.section` and `.linear` |
+| `clawban-engine/src/query/tests.rs` `a_board_shows_its_cards_in_columns_and_who_belongs_to_whom` | `rules/pages_tests.blood` "a board's page has its cards by column, with their family and pull requests" |
 | `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 6: `missions`: what a mission's page says |
 | `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | later: step 6: `missions`: what a mission's page says |
-| `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `only_sessions_in_progress_are_found` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `similar_titles_need_a_strong_match` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `a_ticket_found_is_not_repeated_as_similar` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `a_pasted_pr_finds_the_session_that_opened_it` | later: step 6: `rules`: what a page says |
-| `clawban-engine/src/query/tests.rs` `agents_are_searched_in_flight_first` | later: step 6: `rules`: what a page says |
+| `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board", `rules/threads_tests.blood` "a thread that somebody has, or that nobody read, is not taken", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
+| `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | later: step 6: `rules` |
+| `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `only_sessions_in_progress_are_found` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `similar_titles_need_a_strong_match` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `a_ticket_found_is_not_repeated_as_similar` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `a_pasted_pr_finds_the_session_that_opened_it` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `agents_are_searched_in_flight_first` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
 | `clawban-engine/src/query/pages.rs` `a_page_whose_reading_panics_says_so_and_can_be_tried_again` | not covered: Blood can't catch a trap. A page that can't be read has its own row in `engine/tests.rs` |
 
 ## The files, saved and read again

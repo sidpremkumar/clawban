@@ -30,6 +30,7 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
             let b: u64 = board_at(boards, board)?
             // The first time counts.
             boards.boards[b].value.completed_at = if done { .Some(boards.boards[b].value.completed_at ?? now.seen.at) } else { .None }
+            if done { next = [.Agent(.Settle { card, settled: true, remove_worktree: false }) for card in finished_on(boards, board)] }
         }
         .Delete { board } => {
             let b: u64 = board_at(boards, board)?
@@ -285,4 +286,20 @@ priv fn edit_review(mut review: data.ReviewConfig, edit: data.ReviewEdit, at: ba
         }
         .Seen { pull } => { review.seen.insert(pull.clone(), at) }
     }
+}
+
+/// The board's cards whose agent is done: nothing runs or waits, and no pull request of it is open or was never read.
+priv fn finished_on(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<base.Id<base.of.Card>> {
+    let crew: Vec<(str, data.Coordinator)> = coordinators(boards)
+    let done: Vec<base.Id<base.of.Card>> = []
+    for card in boards.cards {
+        if card.value.board_id != id || card.value.pending_archive { continue }
+        let .Some(kept) = card.value.agent.clone() else { continue }
+        let agent: data.Agent = kept.value
+        if (agent.settled ?? false) || !(agent.status is .Completed | .Idle) || agent.background_work.is_some() || needs_input(agent) { continue }
+        if agent.pull_requests.any({ pull => !(pull.value.state is .Some(.Merged) | .Some(.Closed)) }) { continue }
+        if crew.any({ one => one.1.runs_in() == agent.runs_in() && data.same_thread(one.1.thread_id, agent.thread_id) }) { continue }
+        done.push(card.value.id)
+    }
+    done
 }

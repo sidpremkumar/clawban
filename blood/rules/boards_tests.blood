@@ -117,6 +117,38 @@ test "completing counts the first time, and reopening forgets it" {
     assert board_does(mut w, .Complete { board: b(GARDEN), done: false }) == "" && w.boards[0].value.completed_at.is_none()
 }
 
+test "completing a board settles the agents that are done, and leaves the others alone" {
+    let w: data.Workspace = world()
+    w.boards[0].value.captain = a_seat("captain")
+    let read: Vec<Vec<Option<data.PrState>>> = [[], [.Some(.Merged), .Some(.Closed)], [.Some(.Merged), .Some(.Open)], [.None]]
+    // The agent, its state, its pull requests, what it does in the background, and whether it is settled.
+    let cases: Vec<(str, data.AgentStatus, u64, str, bool)> = [
+        ("done", .Completed, 0, "", true), ("idle", .Idle, 1, "", true), ("open", .Completed, 2, "", false), ("unread", .Completed, 3, "", false), ("runs", .Running, 0, "", false)
+        ("waits", .Waiting, 0, "", false), ("failed", .Failed, 0, "", false), ("missing", .Missing, 0, "", false), ("watches", .Completed, 0, "Checks", false)
+        ("settled", .Completed, 0, "", false), ("mcp:CAPTAIN", .Completed, 0, "", false), ("leaving", .Completed, 0, "", false), ("asks", .Idle, 0, "", false)
+    ]
+    let wanted: Vec<data.Command> = []
+    for i in 0..cases.len() {
+        let (thread, status, pulls, work, settles) = cases[i]
+        let at: u64 = with_card(mut w, i + 1, GARDEN, 0, thread)
+        let agent: data.Agent = an_agent(thread, status)
+        agent.pull_requests = [a_pull(n, read[pulls][n]) for n in 0..read[pulls].len()]
+        if !work.is_empty() { agent.background_work = .Some(work.clone()) }
+        agent.settled = flag(thread == "settled")
+        agent.pending_request_count = if thread == "asks" { 1 } else { 0 }
+        w.cards[at].value.agent = .Some(json.keep(agent))
+        w.cards[at].value.pending_archive = thread == "leaving"
+        if settles { wanted.push(.Agent(.Settle { card: c(i + 1), settled: true, remove_worktree: false })) }
+    }
+    let _ = with_card(mut w, 90, GARDEN, 0, "No agent")
+    let away: u64 = with_card(mut w, 91, HOUSE, 0, "Another board's")
+    w.cards[away].value.agent = .Some(json.keep(an_agent("away", .Completed)))
+    provide { Rules } {
+        assert data.BoardRules.apply(mut w, data.Settings {}, .Board(.Complete { board: b(GARDEN), done: true }), .User, now())?.next == wanted
+        assert data.BoardRules.apply(mut w, data.Settings {}, .Board(.Complete { board: b(GARDEN), done: false }), .User, now())?.next.is_empty()
+    }
+}
+
 test "a deleted board takes everything of it along" {
     let w: data.Workspace = world()
     let _ = with_card(mut w, 1, GARDEN, 0, "Stays")

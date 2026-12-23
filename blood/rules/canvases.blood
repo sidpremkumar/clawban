@@ -7,11 +7,17 @@ const UNTITLED: str = "Canvas"
 
 priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
     let made: Vec<data.Place> = []
+    let notes: Vec<str> = []
     let next: Vec<data.Command> = []
     match command {
         .Publish { board, canvas, html } => {
             if html.len() > PAGE_LIMIT { fail no("The canvas HTML is over 2 MB. Make it smaller (no embedded images or fonts).") }
-            made = [.Canvas(publish(mut boards, board_at(boards, board)?, canvas, by, now)?)]
+            let b: u64 = board_at(boards, board)?
+            let id: base.TextId<base.of.Canvas> = publish(mut boards, b, canvas, by, now)?
+            // The pile grows with a new one, so that is when to ask.
+            let there: data.Board = boards.boards[b].value.clone()
+            if there.canvases[canvas_at(there, id)?].value.version == 1 { if tidy_note(boards, there, id, by, now)? is .Some(note) { notes.push(note) } }
+            made = [.Canvas(id)]
         }
         .Favorite { board, canvas, on } => {
             let b: u64 = board_at(boards, board)?
@@ -48,7 +54,7 @@ priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, 
             next = [.Canvas(command.clone())]
         }
     }
-    data.Outcome { answer: data.Answer { made, notes: [] }, next }
+    data.Outcome { answer: data.Answer { made, notes }, next }
 }
 
 priv fn canvas_at(board: data.Board, id: base.TextId<base.of.Canvas>) -> u64 fails { data.Refused } {
