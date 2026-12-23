@@ -32,7 +32,8 @@ step deps scripts/facts.py deps
 step lines scripts/facts.py lines
 step map scripts/facts.py map
 step guard scripts/facts_tests.py
-step hands scripts/measure/usage_tests.py
+hands() { scripts/measure/usage_tests.py && scripts/drive/play_tests.sh; }
+step hands hands
 step bar scripts/bar_test.sh
 step check blood --db build/db/check check
 step lint lint

@@ -123,7 +123,7 @@ func playing() -> String? {
 /// Why no window may open now.
 func mayNot() -> String? {
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-    if isSo("locked", session?["CGSSessionScreenIsLocked"] as? Bool ?? (session == nil)) { return "the screen is locked" }
+    if isSo("locked", session?["CGSSessionScreenIsLocked"] as? Bool == true || session?["kCGSSessionOnConsoleKey"] as? Bool != true) { return "the screen is locked, or another user's" }
     if isSo("asleep", CGDisplayIsAsleep(CGMainDisplayID()) != 0) { return "the display sleeps" }
     if untouched() < 300 { return "someone used this Mac \(Int(untouched())) s ago, not 5 minutes" }
     if isSo("filled", filled()) { return "an app is in full screen" }

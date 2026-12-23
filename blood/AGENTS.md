@@ -100,7 +100,7 @@ the app gets no Dock icon, never becomes active, stays behind all windows, ignor
 its own. Events go straight into its own queue, and pictures are taken of the window even when it is covered.
 
 - `--takes-focus` is only for what really needs the keyboard: typing into a native text box, input methods, and AppKit
-  menus. It refuses unless nobody has touched the Mac for 5 minutes, and stops when someone does. Say in the PR which cases
+  menus. It refuses unless nobody is at the Mac, and ends the app at the first touch. Say in the PR which cases
   need it. No case does yet.
 - Don't open the app any other way for a check, and don't write a second harness. Add commands to `scripts/drive/drive.m`.
 - The bundle id is `dev.clawban.blood`. Never use `com.sidpremkumar.clawban`, its preferences, `~/Library/Application
