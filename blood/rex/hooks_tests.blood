@@ -13,7 +13,7 @@ fn samples() -> Vec<(data.RexCli, str)> needs { std.sys.Fs } fails { std.sys.IoE
     [(.Claude, sample("claude-settings.json")?), (.Codex, sample("codex-hooks.json")?), (.Agy, sample("agy-hooks.json")?)]
 }
 
-fn write(system: Shared<std.sync.Mutex<outside.System>>, path: str, text: str) { Shared.with_mutex(system) { mut s => s.files.insert(path.clone(), raw(text)) } }
+fn write(system: Shared<std.sync.Mutex<outside.System>>, path: str, text: str) { Shared.with_mutex(system) { mut s => s.files.insert(path.clone(), std.bytes.of_str(text)) } }
 fn read(system: Shared<std.sync.Mutex<outside.System>>, path: str) -> str { Shared.with_mutex(system) { mut s => std.text.from_utf8_lossy(s.files.lookup(path) ?? []) } }
 fn status(system: Shared<std.sync.Mutex<outside.System>>, setup: Setup, cli: data.RexCli) -> data.HookState needs { std.sys.Fs } fails { outside.Failed } {
     provide { outside.FakeSystem(system) } { provide { Hooks(setup) } { outside.RexHooks.hook(cli)? } }
@@ -238,10 +238,10 @@ test "on a real disk, off gives the settings back byte for byte, and what can't 
                     outside.RexHooks.set_hook(cli, true)?
                     assert std.sys.Fs.read_text(path)?.contains(HOOK) && outside.RexHooks.hook(cli)? != .Missing
                     outside.RexHooks.set_hook(cli, false)?
-                    std.test.assert_eq("${tool_of(cli)}: $before", std.sys.Fs.read(path)?, raw(before))
+                    std.test.assert_eq("${tool_of(cli)}: $before", std.sys.Fs.read(path)?, std.bytes.of_str(before))
                 }
                 // Not JSON, not an object, a key twice on the way to our hooks, and not UTF-8.
-                for bad in [raw("{\"hooks\": {\"Stop\": ["), raw("[1]"), raw("// mine\n{}"), raw(twice), [123, 255, 125]] {
+                for bad in [std.bytes.of_str("{\"hooks\": {\"Stop\": ["), std.bytes.of_str("[1]"), std.bytes.of_str("// mine\n{}"), std.bytes.of_str(twice), [123, 255, 125]] {
                     std.sys.Fs.write(path, bad)?
                     for on in [true, false] { assert if (try outside.RexHooks.set_hook(cli, on)) is .Err(e) { e.fault == .Unreadable } else { false } }
                     assert std.sys.Fs.read(path)? == bad
