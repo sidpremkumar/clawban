@@ -11,8 +11,9 @@ const TAKEN: str = "Somebody else took that mission over, or its mate left, whil
 const DELETED: str = "That mission was deleted while its new mate started."
 const OVER: str = "That mission was over by the time its new mate had started."
 
-/// A mission's mate was started, replaced or settled. `was` is who had the mission when that began.
-fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Option<base.TextId<base.of.Thread>>) fails { data.Refused } {
+/// A mission's mate was started, replaced or settled. `was` is who had the mission when that began, and `handoff` what they left for
+/// the one that takes over.
+fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Option<base.TextId<base.of.Thread>>, handoff: Option<data.HandoffDigest>) fails { data.Refused } {
     if now.settled ?? false {
         // Only the mate that is there, and only once the mission is over.
         if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) && !is_open(m.phase) {
@@ -32,6 +33,7 @@ fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Op
         }
         let is_next: bool = if was is .Some(before) { data.same_thread(there.value.thread_id, before) } else { false }
         if !is_next { fail no(TAKEN, m.title) }
+        if handoff is .Some(left) { m.handoff_digest = .Some(json.Kept<data.HandoffDigest> { value: left.clone(), extras: if m.handoff_digest is .Some(old) { old.extras.clone() } else { [] } }) }
         m.mate = .Some(json.keep(now.clone()))
         return
     }
