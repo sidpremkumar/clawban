@@ -116,9 +116,9 @@ For every step, "done" also means its Blood tests pass plain and with Blood's sa
 This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust baseline and the margins.
 
 - **Done when:** the script measures every scene of [the checkpoint](#the-checkpoint-and-what-counts-as-better) on the Rust side, and
-  [the margins table](#the-margins) is filled from five Rust runs a scene, by a PR merged before the comparison takes any Blood figure. The
-  30-minute scene isn't part of this.
-- **Proof:** the command, the figures of all five runs a scene, and the Rust build they came from.
+  [both baselines](#the-margins), the two-screen build and the whole app, are filled from five Rust runs a scene, by a PR merged before the
+  comparison takes any Blood figure. The 30-minute scene isn't part of this.
+- **Proof:** the command, the figures of all five runs a scene, and the two Rust builds they came from.
 
 ### 2 Window
 
@@ -149,16 +149,23 @@ The board and one chat screen on made-up data. Text in past messages can be sele
 
 *Budget: 2,000 lines, 1,000 of tests. Beside steps 1 to 3, and never holding them up.*
 
+These cards work in `blood/proofs/`, so later cards find the code and the findings there.
+
 - The engine and MCP server as two processes, with the engine as the only owner of the boards: how they talk, and what happens to a call
   in flight when either ends.
 - A tool that waits minutes without holding up others.
 - Crash reports and recovery on Mac and iPhone. After a trap the iPhone view stops drawing: say what the user sees.
-- A minimal signed iPhone app ready for TestFlight, uploaded only after the user says yes.
+- A minimal iPhone app as an unsigned archive, with the scripts that sign and upload it to TestFlight ready. Signing and uploading wait for
+  the user.
 
-- **Done when:** each of the four is shown working or its limit is written down, and the iPhone app is signed and waiting for the user's
-  yes.
+- **Done when:** each of the four is shown working or its limit is written down, the unsigned iPhone archive passes our offline checks, and
+  the signing and upload scripts are ready.
 - **Proof:** a run that ends each process with a call in flight and shows what the caller and the boards got; other tools answering while
-  one waits for minutes; a planted trap on Mac and iPhone, its crash report and what the user sees; the signature of the iPhone archive.
+  one waits for minutes; a planted trap on Mac and iPhone, its crash report and what the user sees; the output of the offline checks on the
+  unsigned iPhone archive.
+
+*Corrected after the approval, by the mission mate:* the approved text says "a minimal signed iPhone app". Signing uses keys, and those are
+the user's.
 
 ### 5 Interfaces and shared layers
 
@@ -236,7 +243,8 @@ crash.
 *Budget: in step 11's.*
 
 QA rounds: use both apps side by side, list what differs, fix, and repeat until a round finds nothing serious and both closing sweeps
-pass. This step also removes `blood/spikes/`.
+pass. This step also removes `blood/spikes/`, and `blood/proofs/` once what is worth keeping has
+moved into the real packages.
 
 - **Done when:** the last round found nothing serious, both closing sweeps pass, `carry-over.md` has no open row, and everything under
   [Done when](#done-when) is ticked.
@@ -245,14 +253,15 @@ pass. This step also removes `blood/spikes/`.
 ## The checkpoint, and what counts as better
 
 - **Like with like:** the same board and chat screens on the same made-up data, on both sides, with no engine or MCP server in either.
-  On the Rust side that is a small build of only those two Rune screens, kept in `blood/` and changing nothing in `rust/`.
+  On the Rust side that is a small build of only those two Rune screens, made from the 0.1.514 sources plus the native spinner layer in our
+  own code. It is kept in `blood/` and changes nothing in `rust/`.
 - **Scenes:** idle and visible, idle and hidden, one spinner, scrolling a 2,000-card board, a drag, a long chat, 30 minutes in view, and
   start time. For each: average and peak CPU, memory footprint and frames drawn. Same window, duration and Mac, release builds, own data
   folder and lab id.
 - **Memory counts every process an app has running**, on both sides: Blood's SafariPlatformSupport helper, and the web view's processes
   when one is open. Moving memory into another process saves nothing.
 - **The margin comes from Rust first:** five runs a scene. Noise is the gap between its highest and lowest run, and at least 5% for memory
-  and time and half a percentage point of a core for CPU. These numbers go into the table below by PR before this comparison takes any
+  and time and half a percentage point of a core for CPU. These numbers go into the tables below by PR before this comparison takes any
   Blood figure.
 - **Then at least three Blood runs a scene**, comparing the middle values. "No worse" is within noise of Rust. "Better" is lower than
   Rust by more than twice the noise and by at least 10%.
@@ -270,16 +279,18 @@ These points differ from the text the user approved, and count in its place:
 - **The spinner.** When both sides have the native animation layer, spinner CPU must be "no worse", not "better": two figures near zero
   can't differ by the margin. If the Rust side has no layer, the spinner still doesn't count as a Blood gain. Any gain that comes from the
   layer is reported as Apple's, not Blood's.
-- **The Rust baseline is 0.1.514 as published, without F23's spinner change**, and is labelled so. If F23 works, a second baseline is taken
-  for the spinner scenes only.
-- **The baseline's runs:** five a scene, 60 seconds or less each, one scene after the other, about 30 to 40 minutes in all.
-- **The 30-minute scene isn't in the baseline.** It gets one run on each side, at step 11 or overnight. So what it shows **rests on a single
-  run**, with no margin from runs of its own.
+- **There are two Rust baselines.** The checkpoint compares against the small two-screen build, which has the native spinner layer. Steps 6
+  and 11 compare against the whole app, 0.1.514 as published, without F23's spinner change, and labelled so. If F23 works, the whole app is
+  measured again for the spinner scenes only.
+- **The runs of a baseline:** five a scene, 60 seconds or less each, one scene after the other, about 30 to 40 minutes in all.
+- **The 30-minute scene isn't in either baseline.** It gets one run on each side, at step 11 or overnight. So what it shows **rests on a
+  single run**, with no margin from runs of its own.
 
 ### The margins
 
-**Baseline: Rust 0.1.514 as published, without F23's spinner change.** Card 1b fills this from the five Rust runs. "Rust" is the middle run;
-"noise" follows the rule above.
+Card 1b measures both baselines and fills these from its five runs a scene. "Rust" is the middle run; "noise" follows the rule above.
+
+**For the checkpoint: the small two-screen build**, from the 0.1.514 sources plus the native spinner layer in our own code.
 
 | Scene | Average CPU: Rust | Noise | Peak CPU: Rust | Noise | Memory: Rust | Noise | Frames drawn: Rust | Time: Rust | Noise |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -291,13 +302,25 @@ These points differ from the text the user approved, and count in its place:
 | A long chat | | | | | | | | n/a | n/a |
 | Start | | | | | | | | | |
 
-Second baseline, only if F23 works: Rust with F23's spinner change.
+**For steps 6 and 11: the whole app, Rust 0.1.514 as published**, without F23's spinner change, so with no native spinner layer.
+
+| Scene | Average CPU: Rust | Noise | Peak CPU: Rust | Noise | Memory: Rust | Noise | Frames drawn: Rust | Time: Rust | Noise |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle, visible | | | | | | | | n/a | n/a |
+| Idle, hidden | | | | | | | | n/a | n/a |
+| One spinner | | | | | | | | n/a | n/a |
+| Scrolling a 2,000-card board | | | | | | | | n/a | n/a |
+| A drag | | | | | | | | n/a | n/a |
+| A long chat | | | | | | | | n/a | n/a |
+| Start | | | | | | | | | |
+
+The whole app again, only if F23 works: Rust with F23's spinner change.
 
 | Scene | Average CPU: Rust | Noise | Peak CPU: Rust | Noise | Memory: Rust | Noise | Frames drawn: Rust |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | One spinner | | | | | | | |
 
-30 minutes in view, a single run on each side, at step 11 or overnight:
+30 minutes in view, the whole app, a single run on each side, at step 11 or overnight:
 
 | Side | Average CPU | Peak CPU | Memory | Frames drawn |
 | --- | --- | --- | --- | --- |
