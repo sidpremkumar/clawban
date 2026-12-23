@@ -46,7 +46,7 @@ pub fn Seen.thread(seen: Seen, id: base.TextId<base.of.Thread>) -> Thread fails 
 }
 
 pub fn Seen.pull(seen: Seen, url: str) -> Pull fails { Refused } {
-    for pull in seen.pulls { if pull.url == url { return pull.clone() } }
+    for pull in seen.pulls { if pull_key(pull.url) == pull_key(url) { return pull.clone() } }
     fail Refused { why: "Clawban hasn't read that pull request from GitHub, so nothing was changed.", quoted: url.clone() }
 }
 

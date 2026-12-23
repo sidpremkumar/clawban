@@ -363,6 +363,24 @@ test "a pull request that merged on GitHub moves a card of Rex, and T3 speaks fo
     }
 }
 
+test "a pull request is the same one in other letter case, without https and with something after its number" {
+    let merged: data.Pull = checked(.Passing, "aaa1111")
+    merged.state = .Merged
+    merged.url = "https://github.com/acme/garden/pull/7"
+    let same: Vec<str> = ["https://GitHub.com/Acme/Garden/pull/7", "github.com/acme/garden/pull/7", "https://github.com/acme/garden/pull/7/files?w=1", "https://github.com/acme/garden/pull/7#issue-1"]
+    for (urls, is_same) in [(same, true), (["https://github.com/acme/garden/pull/70", "https://github.com/acme/shed/pull/7"], false)] {
+        for url in urls {
+            let agent: data.Agent = pane_agent(.Completed)
+            agent.pull_requests = [json.keep(data.PullRequest { number: 7, state: .Some(.Open), url: url.clone() })]
+            let w: data.Workspace = followed(agent, 2)
+            let _ = says_at(mut w, 1, .Pulls([merged.clone()]))?
+            assert agent_in(w).pull_requests[0].value.state == .Some(if is_same { .Merged } else { .Open }) && agent_in(w).pull_requests[0].value.url == url
+            let seen: data.Seen = data.Seen { at: at_minute(1), pulls: [merged.clone()], zone_minutes: 0 }
+            assert (try seen.pull(url)).is_ok() == is_same
+        }
+    }
+}
+
 test "three failures pause a card and tell the user once" {
     let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 1)
     w.boards[0].value.captain = a_seat("captain")

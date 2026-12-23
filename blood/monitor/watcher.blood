@@ -5,8 +5,6 @@ namespace monitor
 
 /// The wait when nothing is due by itself.
 const FOR_EVER_MS: u64 = 9_000_000_000_000
-/// How far the update time of an agent may move, with nothing else new, before it is said.
-const SLACK: base.Span = base.Span { ms: 60_000 }
 
 /// How long T3 must know none of the threads on the boards before that is believed.
 const EMPTY_FOR: base.Span = base.Span { ms: 300_000 }
@@ -299,11 +297,7 @@ fn Watcher.is_news(w: Watcher, on: OnCard, seen: Option<data.Agent>) -> bool {
     if stored != on.agent { return true }
     let .Some(a) = said else { return seen.is_some() }
     let .Some(b) = seen else { return true }
-    let same: data.Agent = data.Agent { updated_at: a.updated_at, ..b.clone() }
-    if same != a { return true }
-    let (.Some(before), .Some(after)) = (a.updated_at, b.updated_at) else { return a.updated_at != b.updated_at }
-    let moved: i64 = after.since(before).ms
-    moved >= SLACK.ms || moved <= -SLACK.ms
+    !a.is_same_but_for_time(b)
 }
 
 /// Reads the pull requests whose time has come, and says when the next one's has.
@@ -344,7 +338,7 @@ fn Watcher.read_due(mut w: Watcher, wanted: Vec<str>, at_work: std.Set<str>, now
     } }
     let news: Vec<data.Pull> = []
     for url in due {
-        let there: Option<data.Pull> = found.find { p => p.url == url }
+        let there: Option<data.Pull> = found.find { p => data.pull_key(p.url) == data.pull_key(url) }
         let changed: bool = false
         w.reads.modify(url, { mut read =>
             if there is .Some(pull) {

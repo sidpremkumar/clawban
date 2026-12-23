@@ -11,13 +11,10 @@ priv fn watch_pull(
 ) fails { data.Refused } {
     let b: u64 = board_at(boards, id)?
     let thread: base.TextId<base.of.Thread> = watcher(boards, id, named, by)?
-    let key: str = pull_key(pull)
-    let not_one: data.Refused = no_for("That is no pull request's address. Write it like https://github.com/owner/repo/pull/123.", pull)
-    let address: str = pull_name(if std.text.lower(pull.trim()).starts_with("http") { pull.trim() } else { "https://${pull.trim()}" }) ?? { fail not_one }
-    let parsed: Option<u64> = try std.text.parse_u64(address.split("/")[4])
-    let number: u64 = parsed ?? { fail not_one }
+    let key: str = data.pull_key(pull)
+    let (repo, number) = data.pull_parts(pull) ?? { fail no_for("That is no pull request's address. Write it like https://github.com/owner/repo/pull/123.", pull) }
     let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
-    let new: json.Kept<data.PrWatch> = json.keep(data.PrWatch { number, since: now.seen.at, thread_id: thread.clone(), url: "https://$address" })
+    let new: json.Kept<data.PrWatch> = json.keep(data.PrWatch { number, since: now.seen.at, thread_id: thread.clone(), url: "https://github.com/$repo/pull/$number" })
     if watched.find_index({ old => is_watch(old.value, key, thread) }) is .Some(i) { new = watched.try_remove(i) ?? new } else if watched.len() >= WATCHES {
         fail no_for("That board watches $WATCHES pull requests already. Stop watching some first.", boards.boards[b].value.name)
     }
@@ -33,11 +30,11 @@ priv fn unwatch_pull(mut boards: data.Workspace, id: base.Id<base.of.Board>, pul
     let b: u64 = board_at(boards, id)?
     let thread: base.TextId<base.of.Thread> = watcher(boards, id, named, by)?
     let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
-    watched.retain({ old => !is_watch(old.value, pull_key(pull), thread) })
+    watched.retain({ old => !is_watch(old.value, data.pull_key(pull), thread) })
     boards.boards[b].value.watched_prs = watched
 }
 
-priv fn is_watch(watch: data.PrWatch, pull: str, thread: base.TextId<base.of.Thread>) -> bool { data.same_thread(watch.thread_id, thread) && pull_key(watch.url) == pull }
+priv fn is_watch(watch: data.PrWatch, pull: str, thread: base.TextId<base.of.Thread>) -> bool { data.same_thread(watch.thread_id, thread) && data.pull_key(watch.url) == pull }
 
 /// Whose watch it is. A coordinator has only its own, whatever thread it names, so that it can't end another's. For the user it
 /// is the captain's, unless they name another coordinator of that board.
