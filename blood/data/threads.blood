@@ -27,6 +27,9 @@ namespace data
 /// The last thing the user typed to an agent in the agent's own app. Another `id` than before is another message.
 @derive(std.Json, Eq) pub struct Said { pub id: str, pub text: str }
 
+/// What the user typed to an agent themselves. `Nothing` is an answer too: whatever comes after it is new.
+@derive(std.Json, Eq) pub enum Typed { Nothing, Last { said: Said } }
+
 /// How a thread's latest run stands.
 @derive(std.Json, Copy, Eq) pub enum Run {
     /// It goes on, waits or is queued; an earlier one of the thread that still goes on counts too.
