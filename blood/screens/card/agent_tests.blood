@@ -106,9 +106,17 @@ test "a page an agent names, a ticket and a pull request are opened by a press, 
         r.tell(.Act { act: .Page { url: bad.clone() } })
         r.tell(.Pulls { what: .Open { url: bad.clone() } })
         assert r.outs() == ""
-        r = rig({ mut m => m.page.card.linear = .Some(json.keep(data.IssueLink { url: bad.clone(), ..issue("HRB-12").value.clone() })) })
-        r.press("HRB-12")
-        assert r.outs() == ""
+        // Its ticket stands there without a button, as one without an address does.
+        for url in [Option.Some(bad.clone()), .None] {
+            r = rig({ mut m =>
+                m.page.card.linear = .Some(issue("HRB-12"))
+                m.page.row.issue_url = url.clone()
+            })
+            r.has(["HRB-12"])
+            assert hands.find(r.w, "HRB-12").is_none()
+            r.tell(.OpenIssue)
+            assert r.outs() == ""
+        }
     }
 }
 
