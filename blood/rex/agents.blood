@@ -269,15 +269,13 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
                 let program = if hangs { Program {} } else { program_of(secrets, session, block.id, until) catch { e => { hangs = e.fault == .TimedOut; Program {} } } }
                 let id = base.TextId<base.of.RexBlock> { text: block.id.clone() }
                 let known = pane_of(state, thread_of(id))
-                // A program may go elsewhere later, so the folder an agent was started in stays.
-                let folder = if known.is_none() { program.folder.clone() } else { "" }
                 let pane = known ?? data.RexPane {
                     agent_id: base.agent_id(std.Uuid.v4() catch { _ => fail refused("This Mac gave no random numbers.") }), block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
                     session_id: base.TextId<base.of.RexSession> { text: session.clone() }, window_id: base.TextId<base.of.RexWindow> { text: window.id.clone() }
                 }
                 pane.pane_count = .Some(window.blocks.len().to_u32())
-                // So that it keeps its id until it is put on a card.
-                know(state, pane, folder)
+                // So that it keeps its id until it is put on a card. Which folder it belongs to only the engine says.
+                know(state, pane, "")
                 let status: data.AgentStatus = if program.exit is .Some(code) { if code == 0 { .Completed } else { .Failed } } else if program.name.is_empty() { .Unknown } else { .Running }
                 let title = title_of(block, window, program.folder, session_name)
                 all.push((session_name.clone(), window.label.clone(), block.id.clone(), data.Thread {

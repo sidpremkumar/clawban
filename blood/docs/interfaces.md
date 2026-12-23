@@ -358,8 +358,7 @@ ones without a certificate our own builds have. A path or a pid could be another
   user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
-  boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read. For a pane that no board
-  knows yet, the list of panes notes the folder its program works in; the engine's own replaces it once that pane gets a card.
+  boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read.
 - `Wish.Show` with an empty `what` and an `app` brings only that app to the front; with neither it is refused.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
