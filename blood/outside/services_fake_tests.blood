@@ -3,6 +3,7 @@
 namespace outside
 
 pub struct Known {
+    pub hooks: Map<str, data.HookState> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
     pub names: Vec<(data.Source, Vec<data.Named>)> = []
@@ -58,6 +59,13 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
         out
     }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
+}
+
+pub layer FakeRexHooks(state: Shared<std.sync.Mutex<Known>>): RexHooks {
+    fn hook(cli: data.RexCli) -> data.HookState fails { Failed } {
+        told(state, "hooks.hook ${std.json.encode(cli)}")?.hooks.lookup(std.json.encode(cli)) ?? data.HookState.Missing
+    }
+    fn set_hook(cli: data.RexCli, on: bool) fails { Failed } { let _ = told(state, "hooks.set ${std.json.encode(cli)} $on")? }
 }
 
 /// `issues` gives all it has, whatever the query.
