@@ -6,10 +6,10 @@ pub const WIDTH: f32 = 1400.0
 pub const HEIGHT: f32 = 900.0
 
 @derive(Copy, Eq, Show)
-pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, Missions }
+pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, Missions, Canvases }
 
 /// The word that picks each scene, and what it shows.
-priv const SCENES: [(Scene, str, str); 9] = [
+priv const SCENES: [(Scene, str, str); 10] = [
     (.Board, "board", "Columns of cards, each scrolling by itself"),
     (.Chat, "chat", "The captain's chat, at its end"),
     (.Spinner, "spinner", "The same chat with a turn running"),
@@ -19,6 +19,7 @@ priv const SCENES: [(Scene, str, str); 9] = [
     (.Settings, "settings", "The pages of Settings, with rows from the table"),
     (.BoardSettings, "board-settings", "The sheet with a board's settings"),
     (.Missions, "missions", "A plan to approve, a build that waits and a proposal, as they stand over the chat"),
+    (.Canvases, "canvases", "A board's canvases in tabs, with their menus and sheets"),
 ]
 
 pub fn scene_named(name: str) -> Option<Scene> {
@@ -51,6 +52,7 @@ pub enum Msg {
     Settings { what: screens.settings.In }
     BoardSettings { what: screens.board_settings.In }
     Missions { what: screens.missions.In }
+    Canvases { what: screens.canvases.In }
     /// What the Mac is set to.
     System { bars: kit.Bars, less_motion: bool }
     Quit
@@ -85,10 +87,11 @@ pub struct Scenes {
     /// A board's, while they show.
     sheet: Vec<screens.board_settings.Screen> = []
     missions: MissionsScene
+    canvases: CanvasesScene
 }
 
 pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), picks }
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), canvases: CanvasesScene.new(), picks }
     s.show(scene)
     s
 }
@@ -190,6 +193,7 @@ impl shell.App<Win, Msg> for Scenes {
                 .Some(.Settings) => draw_settings(s.theme, s.settings[0], mut v)
                 .Some(.BoardSettings) => draw_sheet(s.theme, s.sheet[0], mut v)
                 .Some(.Missions) => s.missions.draw(s.theme, mut v)
+                .Some(.Canvases) => draw_canvases(s.theme, s.canvases, mut v)
                 .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v) })
             }
         }
@@ -258,6 +262,7 @@ impl shell.App<Win, Msg> for Scenes {
                 s.both.list.bars = bars
                 s.bars = bars
                 s.missions.s.bars = bars
+                s.canvases.s.bars = bars
                 if s.chat.len() > 0 { s.chat[0].set_bars(bars) }
                 if s.settings.len() > 0 { s.settings[0].bars = bars }
                 if s.sheet.len() > 0 { s.sheet[0].bars = bars }
@@ -277,6 +282,11 @@ impl shell.App<Win, Msg> for Scenes {
                 mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.BoardSettings { what: move what } })) })
             }
             .Missions { what } => s.missions.on(what.clone(), mut cmds)
+            .Canvases { what } => {
+                let mine = ui.Cmds.new<screens.canvases.In>()
+                s.canvases.s.on(what.clone(), mut mine)
+                mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Canvases { what: move what } })) })
+            }
             .Quit => cmds.quit()
         }
         s.put_panel()
@@ -308,6 +318,7 @@ impl shell.App<Win, Msg> for Scenes {
         let asks = std.mem.replace(mut s.asks, [])
         asks.append_move(board_asks(mut s.board))
         asks.append_move(s.sidebar.asks())
+        asks.append_move(s.canvases.asks())
         asks
     }
 
@@ -325,10 +336,14 @@ impl shell.App<Win, Msg> for Scenes {
         if s.settings.len() > 0 && s.settings[0].measured(scene, now_ns) { again = true }
         if s.sheet.len() > 0 && s.sheet[0].measured(scene, now_ns) { again = true }
         if s.scene is .Some(.Missions) && s.missions.s.measured(scene, now_ns) { again = true }
+        if s.scene is .Some(.Canvases) && s.canvases.s.measured(scene, now_ns) { again = true }
         s.heed() || again
     }
 
-    fn due(s: Self) -> Option<u64> { if s.settings.len() > 0 { s.settings[0].next_due() } else if s.sheet.len() > 0 { s.sheet[0].next_due() } else if s.scene is .Some(.Missions) { s.missions.s.next_due() } else { s.board.next_due() } }
+    fn due(s: Self) -> Option<u64> {
+        if s.scene is .Some(.Canvases) { return s.canvases.s.next_due() }
+        if s.settings.len() > 0 { s.settings[0].next_due() } else if s.sheet.len() > 0 { s.sheet[0].next_due() } else if s.scene is .Some(.Missions) { s.missions.s.next_due() } else { s.board.next_due() }
+    }
 
     fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         s.both.panel.room = size.w - s.sidebar.s.wide()
@@ -346,7 +361,7 @@ impl shell.App<Win, Msg> for Scenes {
 pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> Scenes needs { std.sys.Fs } fails { NoData } {
     let name = measured ?? picked ?? ""
     let scene = scene_named(name)
-    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat, spinner, sidebar, both, bridge, settings, board-settings and missions" } }
+    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat, spinner, sidebar, both, bridge, settings, board-settings, missions and canvases" } }
     if measured is .None { return Scenes.new(scene, few_columns(), true) }
     let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
     if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, false) }
