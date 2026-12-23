@@ -7,18 +7,14 @@ layer OwnAccounts(folder: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, s
     needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, outside.Linear, std.sys.Net, std.sys.Random, std.sys.Clock } {
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
         hide(secrets, key.expose())
-        match name {
-            data.LINEAR_KEY => linear.try_key(key)?
-            data.GRAFANA_TOKEN => {
-                let organisation: str = github.organisation_by(address, key)?
-                "$organisation${told_sources(try github.sources_by(address, key))}"
-            }
-            _ => fail outside.Failed { fault: .Refused, why: "That token isn't typed in. Connect to T3 Code in Settings instead." }
-        }
+        if name == data.LINEAR_KEY { return linear.try_key(key)? }
+        if name != data.GRAFANA_TOKEN { fail outside.Failed { fault: .Refused, why: "That token isn't typed in. Connect to T3 Code in Settings instead." } }
+        let organisation: str = github.organisation_by(address, key)?
+        "$organisation${told_sources(try github.sources_by(address, key))}"
     }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } {
         let mine: u64 = Shared.with_mutex(signing_in) { mut s => s.last }
-        let (keep, name): (outside.Secret, str) = linear.sign_in({ Shared.with_mutex(signing_in) { mut s => s.last == mine } })?
+        let (keep, name): (outside.Secret, str) = linear.sign_in({ => is_last(signing_in, mine) })?
         hide(secrets, keep.expose())
         outside.SignedIn { keep: move keep, name }
     }
@@ -37,8 +33,8 @@ layer OwnAccounts(folder: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, s
                 let lacks: str = rex.lacks(secrets)
                 if lacks.is_empty() { (.Works, "Connected") } else { (.NeedsSetup, lacks) }
             }
-            .Linear => said_by([data.LINEAR_SIGN_IN, data.LINEAR_KEY], { try outside.Linear.who() })
-            .Grafana => said_by([data.GRAFANA_TOKEN], { try grafana() })
+            .Linear => if without([data.LINEAR_SIGN_IN, data.LINEAR_KEY]) is .Some(off) { off } else { by_whom(try outside.Linear.who()) }
+            .Grafana => if without([data.GRAFANA_TOKEN]) is .Some(off) { off } else { by_whom(try grafana()) }
         }
         data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }
     }
@@ -46,6 +42,9 @@ layer OwnAccounts(folder: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, s
 }
 
 priv fn is_found(app: data.Runtime) -> bool needs { outside.Programs } { outside.Programs.find(if app == .Rex { "rex" } else { "t3" }).is_some() }
+
+/// Whether the user still waits for sign-in number `mine`.
+priv fn is_last(signing_in: Shared<std.sync.Mutex<engine.SignIns>>, mine: u64) -> bool { Shared.with_mutex(signing_in) { mut s => s.last == mine } }
 
 priv fn hide(secrets: Shared<std.sync.Mutex<keys.Redactor>>, key: str) { Shared.with_mutex(secrets) { mut r => r.register(key) } }
 
@@ -57,12 +56,14 @@ priv fn told_sources(count: Result<u32, outside.Failed>) -> str {
     match count { .Ok(0) => ": no data sources", .Ok(1) => ": 1 data source for canvases", .Ok(n) => ": $n data sources for canvases", .Err(_) => ". Its data sources couldn't be read" }
 }
 
-/// How a service stands by whose the key for it is, one of `names`. Without any it is only off.
-priv fn said_by(names: Vec<str>, whose: || -> Result<str, outside.Failed>) -> (data.ServiceState, str) needs { outside.Secrets } {
-    let has: bool = false
-    for name in names { match (try outside.Secrets.get(name)) { .Ok(kept) => { has = has || kept.is_some() }, .Err(why) => return (.Unreadable, why.why.clone()) } }
-    if !has { return (.Off, "Not set up") }
-    match whose() {
+/// How a service stands without a key: when none of `names` is kept, or that can't be told.
+priv fn without(names: Vec<str>) -> Option<(data.ServiceState, str)> needs { outside.Secrets } {
+    for name in names { match (try outside.Secrets.get(name)) { .Ok(.Some(_)) => return .None, .Ok(.None) => {}, .Err(why) => return .Some((.Unreadable, why.why.clone())) } }
+    .Some((.Off, "Not set up"))
+}
+
+priv fn by_whom(whose: Result<str, outside.Failed>) -> (data.ServiceState, str) {
+    match whose {
         .Ok(who) => (.Works, "Connected as $who.")
         .Err(why) => (if why.fault == .NotReady { .NeedsSetup } else { .Refused }, why.why.clone())
     }
