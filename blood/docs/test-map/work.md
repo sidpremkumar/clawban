@@ -7,7 +7,7 @@ The 29 tests of `rust/crates/clawban-integrations/src/process`, the 5 of `git`, 
 | `clawban-integrations/src/process/tests.rs` `accepts_root_owned_git_and_a_trusted_link` | `work/programs_tests.blood` "a program is trusted only where nobody else could have put or changed it" |
 | `clawban-integrations/src/process/tests.rs` `rejects_a_relative_path_and_a_writable_file_or_folder` | `work/programs_tests.blood` "a program is trusted only where nobody else could have put or changed it" |
 | `clawban-integrations/src/process/tests.rs` `rejects_a_file_someone_else_owns` | `work/programs_tests.blood` "a program is trusted only where nobody else could have put or changed it" |
-| `clawban-integrations/src/process/tests.rs` `reads_versions_and_enforces_the_minimum` | later: step 6: Rex's version is read by the package `rex`, Clove's by `outside.Repos` in `work` |
+| `clawban-integrations/src/process/tests.rs` `reads_versions_and_enforces_the_minimum` | later: step 8: Rex's version is read by the package `rex` in step 6, Clove's by the readiness list in Settings, the only place Rust asks for it, over `outside.Programs` |
 | `clawban-integrations/src/process/tests.rs` `rex_is_found_in_its_app_when_it_is_not_linked` | `work/programs_tests.blood` "a tool is found in its own folders, and one that is nowhere isn't installed" |
 | `clawban-integrations/src/process/tests.rs` `runs_with_its_arguments_folder_stdin_and_status` | `work/programs_tests.blood` "a program gets its words, folder and input, and no shell reads them" |
 | `clawban-integrations/src/process/tests.rs` `the_environment_is_the_allow_list_and_what_the_call_adds` | `work/programs_tests.blood` "a program finds only the variables it may, with ours over them, and no token of ours" |
