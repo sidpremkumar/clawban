@@ -42,10 +42,10 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/acts.rs` `a_thread_is_settled_once_for_each_stay_in_done` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_card_that_moved_to_done_by_itself_is_settled` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `cards_that_were_in_done_all_along_are_settled_once_even_after_a_launch` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_captains_thread_is_never_settled_for_a_card` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_captains_thread_is_never_settled_for_a_card` | `monitor/settling_tests.blood` "a coordinator's thread is never settled for a card, whichever board it is the coordinator of" |
 | `clawban-engine/src/monitor/tests/acts.rs` `an_agent_at_work_is_settled_once_it_is_done` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `settling_waits_for_a_connection_to_t3` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_board_can_keep_its_threads` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_board_can_keep_its_threads` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_failed_settling_waits_and_is_given_up_after_three` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_second_try_can_work` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_hands_off_card_in_done_is_left_alone_in_t3_and_in_rex` | later: step 6: what follows from a look |
@@ -151,10 +151,10 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/automation/log.rs` `every_move_gets_a_line_in_the_data_folders_own_log` | later: step 6: the loop guard and labels |
 | `clawban-engine/src/automation/tests.rs` `cards_only_go_forward` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
 | `clawban-engine/src/automation/tests.rs` `a_board_without_a_column_for_it_leaves_the_card_where_it_is` | `rules/noticed_tests.blood` "a moved card comes first in its column, and a board without that column leaves it", `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
-| `clawban-engine/src/automation/tests.rs` `a_board_saved_before_the_setting_settles_threads` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `three_failed_tries_are_enough` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `a_missing_pane_is_not_settled` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `a_waiting_thread_is_not_settled_until_it_ends` | later: step 6: the loop guard and labels |
+| `clawban-engine/src/automation/tests.rs` `a_board_saved_before_the_setting_settles_threads` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
+| `clawban-engine/src/automation/tests.rs` `three_failed_tries_are_enough` | `monitor/settling_tests.blood` "one that failed is tried again after three minutes, and given up after three times" |
+| `clawban-engine/src/automation/tests.rs` `a_missing_pane_is_not_settled` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
+| `clawban-engine/src/automation/tests.rs` `a_waiting_thread_is_not_settled_until_it_ends` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
 | `clawban-engine/src/automation/tests.rs` `a_label_is_worked_on_once_at_a_time_and_goes_again_after_a_failure` | later: step 6: the loop guard and labels |
 | `clawban-engine/src/notify/tests/agents.rs` `only_a_request_for_the_user_notifies_them_and_only_once` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/agents.rs` `a_request_for_approval_is_named_on_the_card_and_in_the_notification` | later: step 6: telling coordinators and the user |

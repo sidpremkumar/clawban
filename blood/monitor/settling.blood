@@ -1,0 +1,54 @@
+/// Which threads are settled because their cards are in Done, once for each stay there, and when one that failed is tried again.
+/// Pure: whoever asks carries it out.
+namespace monitor
+
+const SETTLE_AGAIN: base.Span = base.Span { ms: 180_000 }
+const SETTLE_TRIES: u32 = 3
+
+/// What to do about a card's thread.
+@derive(Copy, Eq, Show) pub enum Verdict {
+    /// Nothing, for now or for good.
+    Leave
+    /// The card left Done. The next time it is there counts anew.
+    LeftDone
+    /// It would be settled, but the user looks after this card.
+    HandsOff
+    /// It is settled already, which only has to be noted.
+    IsSettled
+    Settle
+}
+
+/// The threads of captains and minions, which outlive any card.
+fn coordinators(boards: data.Workspace) -> std.Set<str> {
+    let out: std.Set<str> = std.Set.new()
+    for board in boards.boards {
+        if board.value.captain is .Some(one) { let _ = out.insert(one.value.thread_id.text.clone()) }
+        if board.value.minion is .Some(one) { let _ = out.insert(one.value.thread_id.text.clone()) }
+    }
+    out
+}
+
+pub fn verdict(card: data.Card, board: data.Board, coordinators: std.Set<str>) -> Verdict {
+    let .Some(kept) = card.agent else { return .Leave }
+    let agent: view data.Agent = kept.value
+    let handled: bool = agent.done_settle_handled ?? false
+    if !(board.columns.any { c => c.value.id == card.column_id && c.value.role == .Done }) { return if handled { .LeftDone } else { .Leave } }
+    if handled || coordinators.contains(agent.thread_id.text) || !(board.auto_settle_on_done ?? true) { return .Leave }
+    if card.hands_off ?? false { return .HandsOff }
+    if agent.settled ?? false { return .IsSettled }
+    let is_busy: bool = stand(agent) is .Queued | .Running | .Asks | .Background
+    // Closing its window would close the others in it.
+    let shares: bool = if is_rex(agent) && agent.rex is .Some(pane) { (pane.value.pane_count ?? 1) > 1 } else { false }
+    if is_busy || agent.status == .Missing || shares { .Leave } else { .Settle }
+}
+
+/// How often settling one thread failed, and when it last did.
+@derive(Copy, Eq) pub struct Tries { pub count: u32 = 0, pub last: Option<base.Moment> = .None }
+
+/// When it may be tried. `.None`: given up until the card comes back to Done, or the engine starts anew.
+pub fn Tries.next(t: Tries) -> Option<base.Moment> {
+    if t.count >= SETTLE_TRIES { return .None }
+    .Some(if t.last is .Some(at) { at.plus(SETTLE_AGAIN) } else { base.Moment { ms: 0 } })
+}
+
+pub fn Tries.failed(t: Tries, now: base.Moment) -> Tries { Tries { count: std.num.min<u32>(t.count + 1, SETTLE_TRIES), last: .Some(now) } }
