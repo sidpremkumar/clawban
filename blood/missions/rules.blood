@@ -456,8 +456,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             else { step.answer.notes.push("That question already waits on the user.") }
         }
         .Submit { plan, stages, edits, .. } => {
-            // Empty for a board without a repo. Then globs are compared as patterns.
-            submit(mut m, plan, stages, edits, step.now.seen.repo_files()?, step.now.seen.at)?
+            submit(mut m, plan, stages, edits, step.now.seen)?
             step.ask_review(m)
             step.answer.notes.push(submitted(m, step.board.minion.is_some()))
         }
