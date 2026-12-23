@@ -3,12 +3,21 @@
 namespace outside
 
 @derive(std.Json, Eq) pub enum AgentAct {
+    /// An agent in Rex that waits takes the words as its answer. So unless they are `by_user` this fails as `Busy` there while it
+    /// waits, has failed or hasn't said how it is doing, and with Antigravity while it works, too.
     Send { text: str, deliver: data.Deliver }
     Unsend { message: str }
+    /// A message that waits already goes into the running turn, or in its place. Rex keeps none waiting.
+    Push { message: str, deliver: data.Deliver }
     Answer { request: str, picked: Vec<str>, text: Option<str> }
     Stop
     SetModel(data.T3Model)
+    /// In Rex `true` closes the pane, and comes back once it is gone; if it isn't in time, that fails as `TimedOut` and the worktree
+    /// has to stay. So the engine asks `Repos.can_remove` first, then settles, then calls `Repos.remove`. It made the pane's token
+    /// and ends it here and at `LetGo`.
     Settle(bool)
+    /// Clawban forgets about it, and it goes on without Clawban.
+    LetGo
     /// `.None` lets the agent's app make one up.
     Rename(Option<str>)
     /// So that a new version of Clawban's tools reaches it.
@@ -30,8 +39,10 @@ pub struct Launch {
 
 pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str>, owner: PaneOwner } }
 
-/// Who runs in a pane, which decides what it may do in Clawban.
-@derive(Copy, Eq) pub enum PaneRole { Card, Captain, Minion }
+/// Who runs in a pane, which decides what it may do in Clawban. A mission's mate may do more than a card's agent and less than a
+/// captain. The Rust app gives its token the captain's role and finds the mission by the pane at each call; here it is said.
+/// `CLAWBAN_ROLE` in the pane is `mate` for both, as in Rust.
+@derive(Copy, Eq) pub enum PaneRole { Card(base.Id<base.of.Card>), Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
 
 /// Whom a new pane is for. The engine makes the id and the token first. The token does nothing until `start` has given the pane.
 @derive(Eq) pub struct PaneOwner {
@@ -40,19 +51,28 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub token_file: str
     pub board: base.Id<base.of.Board>
     pub board_name: str
-    /// The board's session in Rex, if it has one already. A new window goes there.
+    /// The name the user gave the board's session in Rex. `.None` makes one from the board's name.
     pub session: Option<str> = .None
-    /// Of a card's agent.
-    pub card: Option<base.Id<base.of.Card>> = .None
     pub seat: PaneRole
+}
+
+@derive(Eq) pub enum Sight {
+    /// Only what the agent's app knows is filled in.
+    Seen(data.Agent)
+    Gone
+    /// It couldn't be read now. That says nothing about the others, it isn't gone, and nothing changes on its card.
+    Unread(Failed)
 }
 
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
-    /// What can be seen of each now; `.None` for one that is gone. Only what the agent's app knows is filled in.
-    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { Failed };
+    /// What can be seen of each now, in the same order. Fails as a whole only when the agents' app isn't there at all.
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Sight> fails { Failed };
     fn start(launch: Launch) -> data.Agent fails { Failed };
-    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct) fails { Failed };
+    /// `by_user` only for what the user did in the app: false for an agent's tool, a mate, a rule and the monitor, and for whatever is
+    /// sent again later, when the agent may ask something else. The engine knows it from who called, never from what a caller
+    /// says. In T3 Code an act without it fails as `NotReady` when Clawban isn't connected, and asks for no token.
+    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
     /// Projects, models and skills. `Source` says what there is to list, here and in the other services.
@@ -66,15 +86,16 @@ pub shareable service RexHooks {
     fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
 }
 
-@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { overdue: bool } }
+/// `One` goes by an identifier or an id. `Due` is of the user's own open issues, `day` such as `2026-03-14` as the Mac has it.
+@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { day: str, overdue: bool } }
 
 pub shareable service Linear {
     /// Teams, projects, states and milestones.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// All of them or a failure, never a part: a missing issue would take its card away.
     fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed };
-    /// `.None` makes a new one.
-    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.IssueLink fails { Failed };
+    /// `.None` makes a new one. After `Fault.TimedOut` nobody knows whether it was saved.
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed };
     fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed };
     fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed };
     fn new_project(name: str, teams: Vec<str>) -> data.Named fails { Failed };
@@ -97,13 +118,53 @@ pub shareable service Grafana {
     fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { Failed };
 }
 
+/// How a repository's `t3.json` has T3 Code make worktrees: in its own way, with Clove, or with a command of the user's, which
+/// Clawban leaves alone. `Broken`: the file can't be read.
+@derive(Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
+
+/// `path` is its top folder, with all links followed. `in_clove`: `clove init` has been run in it.
+@derive(Eq) pub struct Repo { pub path: str, pub default_branch: Option<str>, pub layout: Layout, pub in_clove: bool }
+
+/// `branch` has a suffix when the name was taken, and `kind` is `Git` when Clove isn't installed.
+@derive(Eq) pub struct Made { pub path: str, pub branch: str, pub kind: data.WorktreeKind }
+
+/// Why a worktree goes, which decides what has to be true of it.
+pub enum Going {
+    /// One of these pull requests was merged with exactly the commit it is at, and nothing changed in it since. Refused when none
+    /// has its branch. Whatever Clawban does by itself says this one.
+    Merged(Vec<data.Pull>)
+    /// The user gives it up by their own hand, or the agent it was just made for didn't start. All its commits have to be on a
+    /// remote.
+    GivenUp
+}
+
+@derive(Eq) pub struct Worktree {
+    pub path: str, pub branch: Option<str>, pub head: Option<str>, pub kind: data.WorktreeKind
+    /// How much room it takes, when that can be told quickly.
+    pub bytes: Option<u64> = .None
+    /// Why it has to stay, a few words each. It may go when there are none, and nobody uses it.
+    pub why_not: Vec<str> = []
+    /// The program that has something in it open.
+    pub used_by: Option<str> = .None
+}
+
 /// Git and Clove on this Mac.
 pub shareable service Repos {
-    /// Repositories, branches and files.
+    /// The repositories Clove knows; a repository's branches, the newest first; the files it tracks.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
-    /// The path of a new worktree for the branch.
-    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind) -> str fails { Failed };
-    /// Refuses one with work in it that is nowhere else.
-    fn remove(worktree: str) fails { Failed };
+    /// The repository a folder is in.
+    fn repo(folder: str) -> Repo fails { Failed };
+    /// A new worktree on a new branch. `steps` lets Clove run the commands that stand in the repository's own files. True only when
+    /// the user has approved them for this repository, never by default, and never for an agent or for Clawban itself.
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> Made fails { Failed };
+    /// All worktrees of the repository, and whether a sweep may take them. For the pull requests of their branches, ask first
+    /// with none: the branches are in the answer.
+    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed };
+    /// Fails with what would be lost, or why else it has to stay. A program that runs in there doesn't count: ask this before an
+    /// agent's pane is closed, so that work which isn't saved doesn't cost the user the agent.
+    fn can_remove(worktree: str, why: Going) fails { Failed };
+    /// Makes the same checks once more, and refuses one that anything still uses as well. There is no way past that. `steps` as for
+    /// `make`, for what Clove does at the end.
+    fn remove(worktree: str, why: Going, steps: bool) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };
 }

@@ -1,0 +1,212 @@
+/// What an agent may not do to the boards, and that the user may.
+namespace rules
+
+const ONLY_FOLDER: str = "Only the user can say whether agents work in the project's own folder."
+
+priv fn agents() -> Vec<data.Caller> {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    [.Agent, .Captain { board }, .MissionMate { board, mission: n<base.of.Mission>(1) }, .Minion { board }, .CardAgent { board, card: c(9) }]
+}
+
+/// The user's card 1 with an agent and a pull request, and card 2 for agents, on the garden's board.
+priv fn shared_garden() -> data.Workspace {
+    let w: data.Workspace = world()
+    for card in [1u64, 2] {
+        let i: u64 = with_card(mut w, card, GARDEN, 0, if card == 1 { "Mine" } else { "Theirs" })
+        let agent: data.Agent = an_agent("t-$card", .Idle)
+        agent.pull_requests = [json.keep(data.PullRequest { number: card, url: "https://github.com/acme/garden/pull/$card" })]
+        w.cards[i].value.agent = .Some(json.keep(agent))
+    }
+    w.cards[0].value.hands_off = .Some(true)
+    w
+}
+
+/// Everything that names a card, its thread or its pull request.
+priv fn about(card: u64) -> Vec<data.Command> {
+    let id: base.Id<base.of.Card> = c(card)
+    let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t-$card" }
+    let other: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "other" }
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let nothing: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    [
+        .Card(.Edit { card: id, edits: [.Title("New")] }), .Card(.Move { card: id, column: col(GARDEN, 1), before: .None })
+        .Card(.MoveToBoard { card: id, board: n<base.of.Board>(HOUSE) }), .Card(.Delete { card: id }), .Card(.CreateTicket { card: id })
+        .Card(.LinkIssue { card: id, issue: "ENG-1", take_title: false, board: .None }), .Card(.SetParent { card: id, parent: .None })
+        .Card(.SetAutoMove { card: id, on: false }), .Card(.SetHandsOff { card: id, on: false }), .Card(.DismissTurn { card: id, dismissed: true })
+        .Card(.MarkRead { card: .Some(id) }), .Agent(.Start { card: id, how: nothing }), .Agent(.Settle { card: id, settled: true, remove_worktree: false })
+        .Agent(.Detach { card: id }), .Agent(.Import { board, thread: thread.clone(), card: .Some(id), column: .None, ticket: .None, hands_off: false })
+        .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), .Agent(.Unsend { thread: thread.clone(), message: "m-1" }), .Agent(.Push { thread: thread.clone(), message: "m-1", deliver: .Interrupt })
+        .Agent(.Answer { thread: thread.clone(), request: "r-1", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() })
+        .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" } })
+        .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/$card/files", thread: other.clone(), why: .None })
+        // The same thread and the same pull request by their other names.
+        .Agent(.Send { thread: base.TextId<base.of.Thread> { text: "mcp:T-$card" }, text: "Go on", deliver: .Steer }), .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: "T-$card" } })
+        .Agent(.Import { board, thread: base.TextId<base.of.Thread> { text: "mcp:t-$card" }, card: .None, column: .None, ticket: .None, hands_off: false })
+        .Pull(.Watch { board, pull: "github.com/Acme/Garden/pull/$card", thread: other, why: .None }), .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/77", thread, why: .None })
+        .Pull(.Unwatch { board, pull: "HTTPS://GitHub.com/ACME/garden/pull/$card?diff=split" }), .Pull(.Act { pull: "https://github.com/acme/garden/pull/$card", act: .RerunFailed })
+        .Canvas(.Draw { board, canvas: canvas_id("plan"), path: .None, width: 800, scale: 1, pull: .Some("https://github.com/acme/garden/pull/$card") })
+        .Crew(.Seat { board, seat: .Captain, thread: .Some(base.TextId<base.of.Thread> { text: "mcp:t-$card" }) })
+        .Card(.PushIssue(data.IssuePush { board: n<base.of.Board>(ENG), card: id, sent: data.AgreedIssue { title: "t" } }))
+    ]
+}
+
+test "agents leave a card alone that the user handles, whatever they would do to it" {
+    let refused: str = "The user handles this card themselves, so no agent may touch it. Leave it alone, and tell the user if it needs attention. [Mine]"
+    let (mine, theirs): (Vec<data.Command>, Vec<data.Command>) = (about(1), about(2))
+    for i in 0..mine.len() {
+        for by in agents() {
+            let w: data.Workspace = shared_garden()
+            if !(by is .CardAgent { .. } && mine[i] is .Card(.SetAutoMove { .. })) { assert "$i ${run(mut w, mine[i], by)}" == "$i $refused" }
+            assert "$i ${run(mut w, theirs[i], by)}" != "$i $refused"
+        }
+        // The user and Clawban do as before.
+        for by in [data.Caller.User, .Clawban] {
+            let w: data.Workspace = shared_garden()
+            assert run(mut w, mine[i], by) != refused
+        }
+    }
+    for i in [0u64, 1, 6, 7, 8, 9, 10] {
+        let w: data.Workspace = shared_garden()
+        assert "$i ${run(mut w, mine[i], .User)}" == "$i "
+    }
+}
+
+test "a card's own agent can't say whether the card moves by itself" {
+    for by in agents() {
+        let w: data.Workspace = shared_garden()
+        let said: str = if by is .CardAgent { .. } { "A card's agent can't say whether the card moves by itself." } else { "" }
+        assert run(mut w, .Card(.SetAutoMove { card: c(2), on: false }), by) == said
+    }
+}
+
+test "in Rex an id is compared as it is" {
+    let w: data.Workspace = shared_garden()
+    if w.cards[0].value.agent.clone() is .Some(agent) {
+        agent.value.runtime = .Some(.Rex)
+        w.cards[0].value.agent = .Some(agent)
+    }
+    for (text, is_its) in [("t-1", true), ("mcp:t-1", false), ("T-1", false)] {
+        assert is_about(w.cards[0].value, .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: text.clone() } })) == is_its
+    }
+}
+
+priv fn a_folder(name: str, on: bool) -> data.T3Workspace {
+    let place: data.T3Workspace = a_place(name)
+    place.project_folder = flag(on)
+    place
+}
+
+priv fn a_rex_folder(name: str, on: bool) -> data.RexWorkspace { data.RexWorkspace { repo_path: "/now/$name", repo_title: name.clone(), project_folder: flag(on) } }
+
+test "only the user lets agents work in the project's own folder" {
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    // What the board has, what is asked for, and whether an agent may: for the board itself, a card there, and a new board.
+    let cases: Vec<(bool, str, bool, bool, bool, bool)> = [
+        (false, "trail", false, true, true, true), (false, "trail", true, false, false, false)
+        (true, "trail", true, true, true, false), (true, "trail", false, false, true, true)
+        (true, "other", true, true, false, false), (true, "other", false, false, true, true)
+    ]
+    for (has, name, asks, on_board, on_card, on_new) in cases {
+        let edit: data.T3Workspace = a_folder(name, asks)
+        let rex: data.RexWorkspace = a_rex_folder(name, asks)
+        let commands: Vec<(data.Command, bool)> = [
+            (.Board(.Edit { board: garden, edits: [.T3(.Some(edit.clone()))] }), on_board)
+            (.Card(.Edit { card: c(2), edits: [.T3(.Some(edit.clone()))] }), on_card)
+            (.Card(.Add { board: garden, cards: [data.CardDraft { title: "New", column: .None, local_only: false, edits: [.T3(.Some(edit.clone()))] }] }), on_card)
+            (.Board(.Create { name: "New", columns: [], edits: [.T3(.Some(edit.clone()))] }), on_new)
+            (.Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.T3(.Some(edit))] }), on_new)
+            (.Board(.Edit { board: garden, edits: [.Rex(.Some(rex.clone()))] }), on_board)
+            (.Card(.Edit { card: c(2), edits: [.Rex(.Some(rex.clone()))] }), on_card)
+            (.Card(.Add { board: garden, cards: [data.CardDraft { title: "New", column: .None, local_only: false, edits: [.Rex(.Some(rex.clone()))] }] }), on_card)
+            (.Board(.Create { name: "New", columns: [], edits: [.Rex(.Some(rex.clone()))] }), on_new)
+            (.Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.Rex(.Some(rex))] }), on_new)
+        ]
+        for (command, may) in commands {
+            let w: data.Workspace = shared_garden()
+            w.boards[0].value.t3 = .Some(json.keep(a_folder("trail", has)))
+            w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", has)))
+            let other: data.Workspace = w.clone()
+            assert (run(mut w, command, .Minion { board: garden }) != ONLY_FOLDER) == may
+            assert run(mut other, command, .User) != ONLY_FOLDER
+        }
+    }
+}
+
+test "an agent starts without a worktree only where the user chose the project's folder" {
+    // Whether the card's own T3 project, the board's, the card's own repo and the board's are in the folder, if there is one;
+    // which runtime is asked for; and whether an agent may.
+    let cases: Vec<(Option<bool>, Option<bool>, Option<bool>, Option<bool>, Option<data.Runtime>, bool)> = [
+        (.None, .Some(false), .None, .None, .None, false), (.None, .Some(true), .None, .None, .None, true), (.Some(false), .Some(true), .None, .None, .None, false)
+        (.Some(true), .Some(false), .None, .None, .None, true), (.None, .None, .None, .Some(false), .None, false), (.None, .None, .None, .Some(true), .None, true)
+        (.None, .None, .Some(false), .Some(true), .None, false), (.None, .None, .Some(true), .Some(false), .None, true)
+        // With both, the one it runs in counts.
+        (.None, .Some(true), .None, .Some(false), .Some(.Rex), false), (.None, .Some(true), .None, .Some(false), .Some(.T3), true)
+        (.None, .Some(false), .None, .Some(true), .None, true), (.None, .Some(true), .None, .None, .Some(.Rex), true)
+    ]
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    for (card_t3, board_t3, card_rex, board_rex, runtime, may) in cases {
+        let w: data.Workspace = shared_garden()
+        w.cards[1].value.agent = .None
+        if card_t3 is .Some(on) { w.cards[1].value.t3 = .Some(json.keep(a_folder("trail", on))) }
+        if board_t3 is .Some(on) { w.boards[0].value.t3 = .Some(json.keep(a_folder("trail", on))) }
+        if card_rex is .Some(on) { w.cards[1].value.rex = .Some(json.keep(a_rex_folder("trail", on))) }
+        if board_rex is .Some(on) { w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", on))) }
+        for worktree in [Option<bool>.Some(false), .Some(true), .None] {
+            let how: data.Start = NOTHING_CHOSEN.clone()
+            how.prompt = .Some("Water")
+            how.runtime = runtime
+            how.worktree = worktree
+            let start: data.Command = .Agent(.Start { card: c(2), how: how.clone() })
+            let quick: data.Command = .Agent(.QuickTask { board: garden, column: .None, ticket: .None, hands_off: false, how })
+            let is_fine: bool = may || worktree != .Some(false)
+            for by in agents() {
+                let one: data.Workspace = w.clone()
+                assert (run(mut one, start, by) != ONLY_FOLDER) == is_fine
+                // A quick task has no card yet, so its board counts.
+                if card_t3.is_none() && card_rex.is_none() { assert (run(mut one, quick, by) != ONLY_FOLDER) == is_fine }
+            }
+            let own: data.Workspace = w.clone()
+            assert run(mut own, start, .User) != ONLY_FOLDER && run(mut own, quick, .User) != ONLY_FOLDER
+        }
+    }
+}
+
+test "an agent deletes no board with a card on it that the user handles" {
+    let w: data.Workspace = shared_garden()
+    // Nobody works there, so nothing else keeps the board.
+    for card in mut w.cards { card.value.agent = .None }
+    let command: data.Command = .Board(.Delete { board: n<base.of.Board>(GARDEN) })
+    for by in agents() { assert run(mut w, command, by).ends_with("[Mine]") && w.boards.len() == 5 }
+    let other: data.Workspace = w.clone()
+    assert run(mut other, .Board(.Delete { board: n<base.of.Board>(HOUSE) }), .Agent) == "" && run(mut w, command, .User) == ""
+}
+
+test "an agent deletes only a board of the user's own where no agent is at work" {
+    let busy: str = "An agent is still at work on a card of that board. Stop it before you delete the board. [Theirs]"
+    let states: Vec<(data.AgentStatus, u32, str)> = [
+        (.Idle, 0, ""), (.Completed, 0, ""), (.Failed, 0, ""), (.Completed, 1, busy.clone()), (.Preparing, 0, busy.clone()), (.Queued, 0, busy.clone())
+        (.Starting, 0, busy.clone()), (.Running, 0, busy.clone()), (.Waiting, 0, busy)
+    ]
+    for (status, asks, said) in states {
+        let w: data.Workspace = shared_garden()
+        w.cards[0].value.hands_off = .None
+        if w.cards[1].value.agent.clone() is .Some(agent) {
+            agent.value.status = status
+            agent.value.pending_request_count = asks
+            w.cards[1].value.agent = .Some(agent)
+        }
+        let other: data.Workspace = w.clone()
+        let command: data.Command = .Board(.Delete { board: n<base.of.Board>(GARDEN) })
+        assert run(mut w, command, .Agent) == said && w.boards.len() == (if said.is_empty() { 4 } else { 5 })
+        assert run(mut other, command, .User) == "" && other.boards.len() == 4
+    }
+    let w: data.Workspace = world()
+    let linear: data.Command = .Board(.Delete { board: n<base.of.Board>(ENG) })
+    assert run(mut w, linear, .Captain { board: n<base.of.Board>(ENG) }) == "That board follows Linear, so only the user can delete it, in the app. [Eng]"
+    assert run(mut w, linear, .User) == ""
+    // One that is being started has no agent on the card yet.
+    let _ = with_card(mut w, 5, HOUSE, 0, "Soon")
+    let at: data.Now = now()
+    at.seen.starting = [c(5)]
+    try { check_agent(w, .Board(.Delete { board: n<base.of.Board>(HOUSE) }), .Agent, at.seen)?; assert false } catch { data.Refused { quoted, .. } => { assert quoted == "Soon" } }
+}

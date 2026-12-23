@@ -31,6 +31,9 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   strictly and once into the records, so look there first. `scripts/store/check.sh` ends with both times, no window, about 3 minutes.
 - **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
   The script is `scripts/engine/measure.py` on the branch of 6c. Every save copies, compares and writes all boards: see what that takes.
+- **6a, the pages with 5,000 cards:** `Read.Boards` and `Read.Board` with 5,000 cards on 50 boards, and a search at each key press.
+  Suspects in `rules`: `board_row` goes through all cards for each board, `is_heard` copies the board's missions for each card, and
+  `pull_row` goes through all pull requests for each one. 6c's script can take it; no script of its own.
 
 **CPU only on a calm Mac:** the rest of the Mac under 150% of a core on average, and never over 200%. This comes on top of the limits
 in the scripts. Memory and frames at rest can be taken on a busy Mac, with `measure.sh --memory`.
