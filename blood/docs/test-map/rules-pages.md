@@ -121,7 +121,7 @@
 | `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | later: step 8: the pickers of labels, where nothing but commas is typed. The rest is in `rules/cards_tests.blood` "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" |
 | `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't", `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" |
+| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't", `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over", `monitor/carried_tests.blood` "a card's own labels, once they change, go to its open pull requests that never got any" |
 | `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" with drafts |
 | `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 8: the pickers of labels |

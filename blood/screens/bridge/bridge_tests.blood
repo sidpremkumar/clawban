@@ -110,7 +110,7 @@ test "what waits is listed as the engine orders it, with its sort and how long i
 
 test "by board, each board's items stand together, and the window keeps the order" {
     let r = rig(one_of_each(), 1000.0)
-    r.click(r.a.s.at.child("header").child("order").child("by").child("Board"))
+    r.click(r.a.s.at.child("header").child("parts").child("order").child("by").child("Board"))
     assert r.titles() == "HRB-4 Moor the ferry; Renew the permit; Light the lamps; How deep?; Fence; Weed the path"
     assert r.says().contains("HARBOUR") && r.says().contains("Fence, Continue Wave 2") && r.asked() == "keep"
 }
@@ -220,4 +220,19 @@ test "a redraw or an arrow lists nothing again, and a card is the user's once it
     // The sidebar and the Dock count with this.
     assert data.count_waiting(r.a.s.rows, base.Moment { ms: NOW + 1000 }) == 5 && data.count_waiting(r.a.s.rows, r.a.s.now) == r.a.s.keys.len()
     assert r.a.s.keys.len() == 6 && r.on() == "How deep?" && r.a.s.next_look() == .Some(base.Moment { ms: NOW + 61_001 })
+}
+
+test "how much waits and the order share the bar at the usual size, and in large text the order goes under it" {
+    for (width, device, text, under) in [(1000.0f32, kit.Device.Mac, 1.0f32, false), (375.0f32, .IPhone, 1.0f32, false), (375.0f32, .IPhone, 3.1f32, true)] {
+        let r = rig(one_of_each(), width)
+        r.a.t = kit.Theme.new(.Dark, device, kit.Zoom.of_phone(text))
+        r.settle()
+        let bar = r.a.s.at.child("header")
+        let parts = bar.child("parts")
+        let all = r.w.rect_of(bar) ?? ui.Rect.zero()
+        let waits = r.w.rect_of((if under { parts.child("line").index(0) } else { parts }).child("waits")) ?? ui.Rect.zero()
+        let order = r.w.rect_of((if under { parts.child("line").index(1) } else { parts }).child("order")) ?? ui.Rect.zero()
+        assert waits.h > 0.0 && order.w > 0.0 && order.x + order.w <= width && order.y + order.h <= all.y + all.h
+        if under { assert order.y >= waits.y + waits.h } else { assert order.x >= waits.x + waits.w && order.x + order.w == width - kit.SPACE_LG && all.h == (if device is .IPhone { 52.0 } else { 36.0 }) }
+    }
 }
