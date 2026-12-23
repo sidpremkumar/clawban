@@ -3,6 +3,15 @@
 The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` and `poller`. Those of `services` are in
 `engine.md`. A row that waits is filled by the pull request that brings what it tests.
 
+Stricter than Rust: when T3 knows none of several threads, as with a new database, their agents are gone only when it still says so
+five minutes later. `monitor/watcher_tests.blood` has the cases.
+
+The thread of a captain, a minion or an open mission's mate isn't settled for a card in Done, neither when that is decided nor right
+before it happens. The cases are in `monitor/settling_tests.blood` and `rules/noticed_tests.blood`.
+
+Other than Rust: the first message the user types to an agent themselves is news when T3 said before that there was none yet. Rust
+only notes it, as it can't tell that from a message it couldn't read before.
+
 | Rust test | Blood |
 | --- | --- |
 | `clawban-engine/src/monitor/real_eyes.rs` `a_folders_repo_is_known_for_a_while_and_then_goes` | later: step 6: what follows from a look |
@@ -39,16 +48,16 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/start/tests/titles.rs` `once_the_run_is_over_the_title_it_has_will_do` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/titles.rs` `a_rename_that_failed_is_tried_a_minute_later_and_not_without_leave` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/titles.rs` `a_card_the_user_renamed_keeps_its_name` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_thread_is_settled_once_for_each_stay_in_done` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_thread_is_settled_once_for_each_stay_in_done` | `monitor/carried_tests.blood` "each stay in Done counts anew, also after it was given up"; `rules/noticed_tests.blood` "a thread is settled for one stay in Done, and leaving Done unsettles nothing" |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_card_that_moved_to_done_by_itself_is_settled` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `cards_that_were_in_done_all_along_are_settled_once_even_after_a_launch` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_captains_thread_is_never_settled_for_a_card` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `an_agent_at_work_is_settled_once_it_is_done` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `settling_waits_for_a_connection_to_t3` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_board_can_keep_its_threads` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_failed_settling_waits_and_is_given_up_after_three` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_second_try_can_work` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/acts.rs` `a_hands_off_card_in_done_is_left_alone_in_t3_and_in_rex` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/acts.rs` `cards_that_were_in_done_all_along_are_settled_once_even_after_a_launch` | `monitor/carried_tests.blood` "a finished thread in Done is settled once, in T3 and in Rex, and failures are tried three times"; that a noted stay is left alone, also after a start, is in `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_captains_thread_is_never_settled_for_a_card` | `monitor/settling_tests.blood` "a coordinator's thread is never settled for a card, whichever board it is the coordinator of" |
+| `clawban-engine/src/monitor/tests/acts.rs` `an_agent_at_work_is_settled_once_it_is_done` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
+| `clawban-engine/src/monitor/tests/acts.rs` `settling_waits_for_a_connection_to_t3` | `monitor/carried_tests.blood` "a finished thread in Done is settled once, in T3 and in Rex, and failures are tried three times" |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_board_can_keep_its_threads` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_failed_settling_waits_and_is_given_up_after_three` | `monitor/carried_tests.blood` "a finished thread in Done is settled once, in T3 and in Rex, and failures are tried three times" |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_second_try_can_work` | `monitor/carried_tests.blood` "a finished thread in Done is settled once, in T3 and in Rex, and failures are tried three times" |
+| `clawban-engine/src/monitor/tests/acts.rs` `a_hands_off_card_in_done_is_left_alone_in_t3_and_in_rex` | `monitor/carried_tests.blood` "a hands-off card in Done is left alone, which is said once, and one that went hands-off meanwhile too"; `rules/noticed_tests.blood` "the log says once told that a hands-off card in Done was left alone, and nothing is noted on it" |
 | `clawban-engine/src/monitor/tests/acts.rs` `completing_a_board_settles_what_is_finished` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_board_is_completed_although_a_thread_could_not_be_settled` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `completing_a_board_connects_to_t3_first` | later: step 6: what follows from a look |
@@ -108,8 +117,8 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/pulls.rs` `passing_checks_reset_the_guard_on_drafts_and_approved_ones_too` | `rules/noticed_tests.blood` "passing checks free a card, unless another pull request of it fails" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `nothing_is_counted_on_a_hands_off_card` | `rules/noticed_tests.blood` "a hands-off card stays put, nothing is counted on it, and the log says what did not happen" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_paused_card_taken_over_by_hand_is_freed_when_its_pull_request_recovers` | `rules/noticed_tests.blood` "a hands-off card stays put, nothing is counted on it, and the log says what did not happen" |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_failed_run_without_a_time_counts_once_and_later_ones_go_on_from_there` | later: step 6: the user's reset; the counting is in `rules/noticed_tests.blood` |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_message_from_clawban_resets_the_guard` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_failed_run_without_a_time_counts_once_and_later_ones_go_on_from_there` | `rules/noticed_tests.blood` "a failed run without a time counts once, and later ones go on from there", `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_message_from_clawban_resets_the_guard` | `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_merge_on_github_moves_a_card_in_rex_to_done` | `rules/noticed_tests.blood` "a pull request that merged on GitHub moves a card of Rex, and T3 speaks for its own" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_pull_request_on_the_branch_of_a_pane_is_found_read_and_labelled` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/pulls.rs` `open_pull_requests_are_read_first_and_each_once` | `monitor/watcher_tests.blood` "open pull requests are read first and each once" |
@@ -141,21 +150,21 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/telling.rs` `a_missing_and_a_signed_out_gh_are_told_apart_and_each_once` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/telling.rs` `a_runtime_that_stops_answering_is_told_once` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/telling.rs` `a_start_is_told_when_it_begins_and_when_it_ends_however_it_does` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `how_a_threads_run_stood_goes_with_its_card` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `when_a_card_was_looked_at_goes_with_it` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `how_settling_went_goes_with_its_card` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `that_a_card_is_left_alone_goes_with_it` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/tidy.rs` `how_a_threads_run_stood_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes". A run has no signature of its own here: T3's news says that one began |
+| `clawban-engine/src/monitor/tests/tidy.rs` `when_a_card_was_looked_at_goes_with_it` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
+| `clawban-engine/src/monitor/tests/tidy.rs` `how_settling_went_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
+| `clawban-engine/src/monitor/tests/tidy.rs` `that_a_card_is_left_alone_goes_with_it` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
 | `clawban-engine/src/monitor/tests/tidy.rs` `when_a_thread_was_renamed_goes_with_its_card` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/tidy.rs` `a_label_that_failed_goes_with_its_card_and_one_under_way_when_it_ends` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/tidy.rs` `a_label_that_failed_goes_with_its_card_and_one_under_way_when_it_ends` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes". One at a time is under way, and the loop waits for its end |
 | `clawban-engine/src/monitor/tests/tidy.rs` `a_folder_is_known_until_it_may_be_searched_again` | later: step 6: what follows from a look |
 | `clawban-engine/src/automation/log.rs` `every_move_gets_a_line_in_the_data_folders_own_log` | later: step 6: the loop guard and labels |
 | `clawban-engine/src/automation/tests.rs` `cards_only_go_forward` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
 | `clawban-engine/src/automation/tests.rs` `a_board_without_a_column_for_it_leaves_the_card_where_it_is` | `rules/noticed_tests.blood` "a moved card comes first in its column, and a board without that column leaves it", `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
-| `clawban-engine/src/automation/tests.rs` `a_board_saved_before_the_setting_settles_threads` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `three_failed_tries_are_enough` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `a_missing_pane_is_not_settled` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `a_waiting_thread_is_not_settled_until_it_ends` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `a_label_is_worked_on_once_at_a_time_and_goes_again_after_a_failure` | later: step 6: the loop guard and labels |
+| `clawban-engine/src/automation/tests.rs` `a_board_saved_before_the_setting_settles_threads` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
+| `clawban-engine/src/automation/tests.rs` `three_failed_tries_are_enough` | `monitor/settling_tests.blood` "one that failed is tried again after three minutes, and given up after three times" |
+| `clawban-engine/src/automation/tests.rs` `a_missing_pane_is_not_settled` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
+| `clawban-engine/src/automation/tests.rs` `a_waiting_thread_is_not_settled_until_it_ends` | `monitor/settling_tests.blood` "a finished thread in Done is settled, and each reason to leave one alone holds" |
+| `clawban-engine/src/automation/tests.rs` `a_label_is_worked_on_once_at_a_time_and_goes_again_after_a_failure` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't" |
 | `clawban-engine/src/notify/tests/agents.rs` `only_a_request_for_the_user_notifies_them_and_only_once` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/agents.rs` `a_request_for_approval_is_named_on_the_card_and_in_the_notification` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/agents.rs` `a_hands_off_agent_can_ask_its_user_but_nothing_reaches_a_coordinator` | later: step 6: telling coordinators and the user |
@@ -320,7 +329,7 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/crew/errands/tests.rs` `a_request_for_a_review_is_repeated_while_the_plan_waits_for_one` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `a_message_that_panics_is_due_again_and_the_next_one_goes_out` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `an_agent_whose_start_panics_is_said_to_have_failed` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/errands/tests.rs` `the_user_hears_of_a_question_with_a_way_to_the_mission` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/errands/tests.rs` `the_user_hears_of_a_question_with_a_way_to_the_mission` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/crew/errands/tests.rs` `taking_a_card_from_its_coordinators_takes_back_what_waits_about_it` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `an_agent_that_cant_start_is_reported` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `quitting_leaves_what_nobody_was_told_in_the_outbox` | later: step 6: starting and keeping coordinators |

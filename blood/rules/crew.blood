@@ -109,11 +109,11 @@ fn take_seat(mut board: data.Board, seat: data.Seat, new: data.Coordinator, hand
 priv fn hand_watches(mut board: data.Board, old: base.TextId<base.of.Thread>, new: base.TextId<base.of.Thread>) {
     let kept: Vec<json.Kept<data.PrWatch>> = []
     let has: std.Set<str> = std.Set.new()
-    for watch in board.watched_prs { if data.same_thread(watch.value.thread_id, new) { let _ = has.insert(pull_key(watch.value.url)) } }
+    for watch in board.watched_prs { if data.same_thread(watch.value.thread_id, new) { let _ = has.insert(data.pull_key(watch.value.url)) } }
     for watch in board.watched_prs {
         let own: json.Kept<data.PrWatch> = watch.clone()
         if data.same_thread(own.value.thread_id, old) {
-            if !has.insert(pull_key(own.value.url)) { continue }
+            if !has.insert(data.pull_key(own.value.url)) { continue }
             own.value.thread_id = new.clone()
         }
         kept.push(own)

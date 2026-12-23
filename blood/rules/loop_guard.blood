@@ -50,7 +50,8 @@ priv fn after_checks(mut agent: data.Agent, card: data.Card, mut board: data.Boa
     if pull.state != .Open { return }
     if pull.checks == .Passing {
         for other in agent.pull_requests {
-            if other.value.url != pull.url && known.any({ p => p.url == other.value.url && p.state == .Open && p.checks == .Failing }) { return }
+            let key: str = data.pull_key(other.value.url)
+            if key != data.pull_key(pull.url) && known.any({ p => data.pull_key(p.url) == key && p.state == .Open && p.checks == .Failing }) { return }
         }
         forgive(mut agent, mut board, "PR #${pull.number} checks passing", at)
     } else if pull.checks == .Failing {

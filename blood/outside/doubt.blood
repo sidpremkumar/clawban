@@ -1,0 +1,47 @@
+/// Whether T3 can be believed when it says that threads are gone. A database that is new, or is being replaced, knows no thread at
+/// all, and that would take the agents off every card and the coordinators from their seats. So while T3 knows none of the threads,
+/// each has to be gone twice, five minutes apart. When it knows one of them, the others are gone at once. Pure: whoever looks keeps
+/// a `Doubt` from look to look. Rex's panes are never doubted.
+namespace outside
+
+const EMPTY_FOR: base.Span = base.Span { ms: 300_000 }
+
+pub struct Doubt {
+    /// How many threads it takes to doubt that all of them are gone.
+    priv least: u64
+    /// Since when each has been gone, while T3 knew none. One that is asked for only later has five minutes of its own.
+    priv since: Map<str, base.Moment> = Map.new()
+}
+
+pub fn Doubt.new(least: u64) -> Doubt { Doubt { least } }
+
+/// `seen` as far as it can be believed: what is doubted is `Unread`. `all` is every thread that the asker knows of, and `asked` those
+/// that `seen` answers for, in the same order. `.None`: look at `all` once, and have that judged. An `Unread` in `seen` stays one, and
+/// neither starts a thread's five minutes nor ends them.
+pub fn Doubt.judge(
+    mut d: Doubt, all: Vec<base.TextId<base.of.Thread>>, asked: Vec<base.TextId<base.of.Thread>>, seen: Vec<Sight>, now: base.Moment
+) -> Option<Vec<Sight>> {
+    // A clock that was set back starts them over.
+    d.since.retain { _, at => at.ms <= now.ms }
+    if seen.any({ s => s is .Seen(_) }) { d.since = Map.new() }
+    if seen.any({ s => s is .Seen(_) }) || is_few(all, d.least) { return .Some(seen.clone()) }
+    let out: Vec<Sight> = []
+    let is_ripe: bool = false
+    for i in 0..std.num.min<u64>(asked.len(), seen.len()) {
+        if !(seen[i] is .Gone) { out.push(seen[i].clone()); continue }
+        let since: Option<base.Moment> = d.since.lookup(data.thread_key(asked[i]))
+        let is_over: bool = if since is .Some(at) { now.since(at).ms >= EMPTY_FOR.ms } else { false }
+        is_ripe = is_ripe || is_over || since.is_none()
+        out.push(if is_over { .Gone } else { .Unread(Failed { fault: .Unreadable, why: "T3 knows none of the threads. Its database may be new." }) })
+    }
+    if is_ripe && asked.len() < all.len() { return .None }
+    for i in 0..out.len() { if seen[i] is .Gone { let _ = d.since.ensure(data.thread_key(asked[i]), now) } }
+    .Some(out)
+}
+
+/// Whether there are fewer than `least` of them. Two cards may have the same thread.
+priv fn is_few(all: Vec<base.TextId<base.of.Thread>>, least: u64) -> bool {
+    let known: std.Set<str> = std.Set.new()
+    for one in all { let _ = known.insert(data.thread_key(one)) }
+    known.len() < least
+}

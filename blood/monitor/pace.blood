@@ -45,11 +45,6 @@ pub fn is_rex(agent: data.Agent) -> bool { agent.runs_in() == .Rex }
 
 fn is_over(pull: data.PullRequest) -> bool { pull.state is .Some(.Merged | .Closed) }
 
-/// One merged, and none is open.
-fn is_all_merged(agent: data.Agent) -> bool {
-    agent.pull_requests.any { p => p.value.state == .Some(.Merged) } && !agent.pull_requests.any { p => !is_over(p.value) }
-}
-
 pub fn stand(agent: data.Agent) -> Stand {
     let settled: bool = agent.settled ?? false
     if settled && is_rex(agent) { return .Settled }
@@ -79,7 +74,7 @@ pub fn next_look(agent: data.Agent, last: Option<base.Moment>, in_front: bool) -
     if is_live(now_is) {
         return .Some(at.plus(if in_front { LIVE } else { IN_BACKGROUND }))
     }
-    if !is_all_merged(agent) { return .Some(at.plus(FINISHED)) }
+    if !agent.is_all_merged() { return .Some(at.plus(FINISHED)) }
     let ran_since: bool = if agent.last_finished_at is .Some(end) { end.ms > at.ms } else { false }
     .Some(if ran_since { at } else { at.plus(MERGED) })
 }

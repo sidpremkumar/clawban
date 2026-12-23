@@ -96,6 +96,21 @@ pub shareable service Agents {
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
     /// Projects, models and skills. `Source` says what there is to list, here and in the other services.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+    // The next three answer for each thread in the same order. `.None` is "can't say", for that thread alone. They fail as a whole
+    // only when the app isn't there. The limits are those of `look`.
+    /// What the user typed last, in T3 Code; messages from Clawban, a coordinator or another thread don't count. `Nothing` only when
+    /// that is sure. Rex always says `.None`.
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { Failed };
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { Failed };
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { Failed };
+}
+
+/// Which coordinators' sessions Clawban restarted, and when, so that it doesn't do so again and again. The engine keeps the file.
+pub shareable service Restarts {
+    /// An empty one for a thread that never was. Fails while the file can't be read, and then no session is restarted.
+    fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { Failed };
+    /// Puts this in the place of what was known of the thread. When it fails it wasn't saved, but `of` gives it until Clawban quits.
+    fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { Failed };
 }
 
 /// Clawban's hook in the settings of the agents' command lines.
@@ -122,15 +137,27 @@ pub shareable service Linear {
     fn who() -> str fails { Failed };
 }
 
+/// A PNG. `name` is for its file, `alt` stands in where it can't be seen, and `caption` is a line above it.
+@derive(Eq) pub struct Picture { pub png: Vec<u8>, pub name: str, pub alt: str, pub caption: Option<str> = .None }
+
 /// Pull requests go by their address.
 pub shareable service GitHub {
-    /// At most 30 seconds for each question to GitHub, here and in `search`.
+    /// One that can't be read isn't among them. Fails only when none was read, and at once while GitHub's limit is used up.
+    /// At most 30 seconds for each question to GitHub here, and 90 in `search`.
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed };
     /// Those of these branches of the repository in `folder`. At most 15 seconds.
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
     fn search(query: str) -> Vec<data.Pull> fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };
+    /// `Run` isn't for here: the engine looks that command up and calls `run`.
+    /// `Labels` that the repository doesn't have fail as `NotFound`, with their names in `quoted`, one on each line.
     fn act(pull: str, what: data.PullAct) fails { Failed };
+    /// Runs a command of the user's own in their shell, as it stands in their settings, with the pull request in the places it names.
+    /// Gives its last lines, or fails with them. They may hold a secret, so they are shown and never logged.
+    fn run(pull: str, command: str) -> str fails { Failed };
+    /// Puts a picture on it, in a comment or at the end of its description, and gives the Markdown that shows it.
+    fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed };
+    /// Labels, and who can be asked for a review.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
 }
 
