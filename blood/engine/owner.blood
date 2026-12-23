@@ -31,6 +31,8 @@ pub struct Owner {
     dry_run: Option<base.Moment> = .None
     /// No message goes before this, since the last one couldn't be noted.
     not_before: base.Moment = base.Moment { ms: 0 }
+    /// Captains, minions and mates that are being started, or couldn't be.
+    starts: Vec<Begun> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -87,7 +89,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         if next == o.boards {
             // What a rule left out it says also when that was all.
             let _ = moves.write(o.home)
-            return Done { answers, after }
+            return Done { answers, after: o.begin(move after, asks, at) }
         }
         let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
         if failed is .Some(why) {
@@ -97,7 +99,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             return Done { answers: none, after: [] }
         }
         let _ = moves.write(o.home)
-        return Done { answers, after }
+        return Done { answers, after: o.begin(move after, asks, at) }
     }
 }
 

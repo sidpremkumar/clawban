@@ -1,0 +1,44 @@
+/// Starting captains, minions and missions' mates: one start at a time for a seat, and after a failure a while without.
+///
+/// The rules can't see either. They ask for a mission's mate whenever it has none, so planning and the tab opened right after it
+/// would start two. As in the Rust app this is only in memory: the engine that dies takes its starts along.
+namespace engine
+
+/// How long after a failure a rule's next wish for the same seat is dropped. Whoever asks for the start itself, such as with the
+/// button, gets it at once.
+const RETRY_AFTER: base.Span = base.Span { ms: 300_000 }
+
+/// A seat somebody is being started for. With `failed_at` nobody is any more.
+@derive(Copy) struct Begun { board: base.Id<base.of.Board>, seat: data.Seat, failed_at: Option<base.Moment> = .None }
+
+priv fn seat_for(command: data.Command) -> Option<(base.Id<base.of.Board>, data.Seat)> {
+    match command {
+        .Crew(.Start { board, seat, .. } | .Replace { board, seat }) => .Some((board, seat))
+        _ => .None
+    }
+}
+
+/// `errands` without the starts that aren't to be made now. Those that stay are under way from here on.
+fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, at: base.Moment) -> Vec<Errand> {
+    let out: Vec<Errand> = []
+    for errand in errands {
+        if seat_for(errand.command) is .Some((board, seat)) {
+            if o.starts.find_index({ s => s.board == board && s.seat == seat }) is .Some(i) {
+                let .Some(failed_at) = o.starts[i].failed_at else { continue }
+                let is_asked: bool = asks.any({ ask => seat_for(ask.command) == .Some((board, seat)) })
+                if !is_asked && at.since(failed_at).ms < RETRY_AFTER.ms { continue }
+                o.starts[i].failed_at = .None
+            } else { o.starts.push(Begun { board, seat }) }
+        }
+        out.push(errand.clone())
+    }
+    out
+}
+
+/// Whoever carries out a `Crew.Start` or a `Crew.Replace` calls this once it is over, also after a time limit or a trap: until then
+/// nobody else is started for that seat. First the engine has to hear of it as `Noticed.Crew` or `Noticed.MateFailed`, or a
+/// rule would see the seat empty and ask again.
+pub fn Owner.start_ended(mut o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, has_failed: bool, at: base.Moment) {
+    o.starts.retain({ s => s.board != board || s.seat != seat })
+    if has_failed { o.starts.push(Begun { board, seat, failed_at: .Some(at) }) }
+}

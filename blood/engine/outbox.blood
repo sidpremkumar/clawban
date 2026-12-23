@@ -209,7 +209,7 @@ pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Erra
     // When this can't be saved the message is asked for once more, as one that may be there.
     if o.commit(next, at) is .Some(_) { return [] }
     let _ = moves.write(o.home)
-    after
+    o.begin(move after, [], at)
 }
 
 /// The user sends again what was given up on a board. They go before newer ones, and those that may be there say so.
