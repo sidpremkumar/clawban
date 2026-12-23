@@ -63,14 +63,21 @@ fn Finder.find(f: Finder) -> Option<Server> needs { std.sys.Fs } fails { Trouble
     let text: str = read(f.folder, f.name, MOST_FILE) ?? return .None
     let said: Address = std.json.decode<Address>(text) catch { std.json.Bad { .. } => return .None }
     // The one installed before this app was written in Blood may still run there. It takes no agent of ours.
-    if said.port == 0 || said.token.is_empty() || said.token.contains("\r") || said.token.contains("\n") { .None } else { .Some(Server { port: said.port, own: said.token.clone(), shown: own ?? said.token.clone() }) }
+    if said.port == 0 || said.token.is_empty() || !fits_header(said.token) { .None } else { .Some(Server { port: said.port, own: said.token.clone(), shown: own ?? said.token.clone() }) }
 }
 
 priv fn own_token(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
     if path.trim().is_empty() { fail no("CLAWBAN_TOKEN_FILE is set but empty; refusing fallback to mcp.json.") }
     let text: str = read(std.path.parent(path) ?? "", std.path.file_name(path) ?? "", MOST_TOKEN) ?? fail no("Scoped token file missing, non-regular, or unreadable; refusing fallback to mcp.json.")
     if text.trim().is_empty() { fail no("Scoped token file is empty; refusing fallback to mcp.json.") }
+    if !fits_header(text.trim()) { fail no("Scoped token file holds more than a token: there is a line break or another control character in it. Refusing fallback to mcp.json.") }
     text.trim().clone()
+}
+
+/// A token goes into the head of a request as it is, where a line break would begin another line.
+priv fn fits_header(token: str) -> bool {
+    for c in token.chars() { if c < 32 || c >= 0x7F && c <= 0x9F { return false } }
+    true
 }
 
 /// An ordinary file. A link isn't followed, and no folder is made.
