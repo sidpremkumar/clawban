@@ -1,0 +1,15 @@
+/// T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here.
+Package {
+    name: "t3", caps: [], test_caps: [.Env, .Fs]
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [] }
+    ]
+    // `sqlite3_*` is for the tests, which write a made-up database. What ships goes through `native/db.c`, which can't write.
+    ffi: Ffi {
+        symbols: ["t3_*", "sqlite3_open", "sqlite3_exec", "sqlite3_close"]
+        macos: Link { c_sources: ["native/db.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"], libs: ["sqlite3"] }
+    }
+}
