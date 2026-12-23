@@ -13,7 +13,8 @@ line here is open**, that is until every line says "merged".
 | --- | --- | --- | --- | --- |
 | The pull requests of agents that work in Rex | 6 | 6d | merged | 220 / 130, with the next four |
 | The board's mark on a T3 thread | 6 | 6d | merged |  |
-| Rex's events | 6 | 6d | being built | |
+| Rex's events | 6 | 6d | merged | |
+| After a restart of the engine, the panes of Rex on cards and in coordinators' seats are known before the first look | 6 | 6d | being built | |
 | A board that comes to the front is looked at right away | 6 | 6d | merged |  |
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
