@@ -61,7 +61,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | --- | --- |
 | `mac/src/screens/captain/goldens.rs` `a_board_without_a_captain` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/goldens.rs` `an_agent_that_failed` | later: step 8: needs the engine and its threads |
-| `mac/src/screens/captain/goldens.rs` `a_conversation` | `scripts/drive/cases/chat/select.txt` |
+| `mac/src/screens/captain/goldens.rs` `a_conversation` | `scripts/drive/cases/chat/select.txt`, `scripts/drive/cases/chat/looks.txt` |
 | `mac/src/screens/captain/goldens.rs` `a_chat_loading` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/goldens.rs` `a_chat_without_messages` | `chat/chat_tests.blood` "a chat without messages says so" |
 | `mac/src/screens/captain/goldens.rs` `a_thread_that_is_gone` | later: step 8: needs the engine and its threads |
@@ -69,7 +69,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/goldens.rs` `a_message_not_sent` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/goldens.rs` `messages_in_the_queue` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/goldens.rs` `a_mistake_with_a_way_out` | later: step 8: needs the engine and its threads |
-| `mac/src/screens/captain/goldens.rs` `a_question` | `scripts/drive/cases/chat/select.txt` |
+| `mac/src/screens/captain/goldens.rs` `a_question` | `scripts/drive/cases/chat/looks.txt` |
 | `mac/src/screens/captain/goldens.rs` `an_approval` | later: step 8: approvals |
 | `mac/src/screens/captain/goldens.rs` `a_secret` | later: step 8: secrets |
 | `mac/src/screens/captain/goldens.rs` `a_question_set_aside` | `chat/chat_tests.blood` "a question is answered with a choice, with words of one's own, or set aside" |
