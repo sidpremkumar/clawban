@@ -67,7 +67,7 @@ pub fn few_columns() -> Vec<board.Column> {
     let start: board.Agent = .None { can_start: true }
     [
         board.Column { id: "backlog", title: "Backlog", color: kit.parse_hex("#5E5E63") ?? kit.white(0.4), cards: [
-            board.Card { priority: .Low, labels: ["pier"], agent: start, ..card(11, "Share a crossing by read-only link") }
+            board.Card { priority: .Low, labels: ["pier"], who: .Some(board.Person { name: "Wren Hollis" }), agent: start, ..card(11, "Share a crossing by read-only link") }
             board.Card { priority: .Medium, labels: ["pier", "large"], subtasks: .Some(board.Subtasks { all: 3, done: 1 }), agent: .None { can_start: true }, ..card(12, "Keep the charts when the harbour is out of reach") }
             board.Card { parent: "HRB-12", hands_off: true, ..card(13, "Write the harbour guide") }
         ] }
@@ -76,7 +76,7 @@ pub fn few_columns() -> Vec<board.Column> {
             board.Card { priority: .Urgent, due: .Some(board.Due { text: "yesterday", late: true }), ..card(10, "Import a fleet and match its berths to columns, keeping the order people gave them, and say which boats could not be placed because their berth is gone") }
         ] }
         board.Column { id: "doing", title: "In progress", color: kit.parse_hex("#B27AFA") ?? kit.white(0.6), cards: [
-            board.Card { priority: .Medium, labels: ["lamps"], agent: .Working { since: "4m" }, ..card(7, "Tide forecast for the crossing dates") }
+            board.Card { priority: .Medium, labels: ["lamps"], who: .Some(board.Person { name: "Marlo Finch", you: true }), agent: .Working { since: "4m" }, ..card(7, "Tide forecast for the crossing dates") }
             board.Card { labels: ["pier", "small"], agent: .Waiting { asks: "Needs an answer from you", detail: "Should the rope ladder be longer?" }
                 pulls: [board.Pull { number: 21 }, board.Pull { number: 22 }], ..card(14, "Ask before a berth is deleted") }
             board.Card { agent: .Starting, ..card(16, "Rename a berth in place") }
@@ -89,6 +89,7 @@ pub fn few_columns() -> Vec<board.Column> {
         ] }
         board.Column { id: "done", title: "Done", color: kit.parse_hex("#4DCC85") ?? kit.white(0.6), done: true, cards: [
             board.Card { agent: .Quiet { says: "Agent finished 2 hours ago" }, pulls: [board.Pull { number: 18, state: .Merged }], ..card(2, "Close the chart on Escape") }
+            board.Card { agent: .Holding { says: "Waiting for a build" }, ..card(3, "Paint the buoys") }
         ] }
         board.Column { id: "later", title: "Later", color: kit.parse_hex("#26B5CE") ?? kit.white(0.6) }
     ]

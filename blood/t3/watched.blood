@@ -130,7 +130,7 @@ priv fn Measured.add(mut m: Measured, row: Row) -> bool {
     let at = row.number(1) ?? 0
     let kind = row.text(2) ?? ""
     let raw = row.text(5) ?? ""
-    let payload = parsed(raw)
+    let payload = json.parsed(raw)
     let compacts = kind is "compaction" | "context_reset" | "session_reset"
     let starts_over = compacts && went_well(row.text(3) ?? "", payload)
     let bytes: u64 = 0

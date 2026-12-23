@@ -38,7 +38,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: AgreedIssue { title: "Water" } }))
     // A call, and whether it may come from the app and from the MCP server.
     let cases: Vec<(Call, bool, bool)> = [
-        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
+        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false), (.Read(.Pushes { board: board() }), false, false), (.Read(.Looking), false, true), (.Read(.Cards { board: board() }), false, true),
         (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
         (.Read(.Who { token: .Some("a"), block: .None, thread: .None }), false, true), (.Denied(Denial { by: .Agent, reason: "r", tool: "t" }), false, true),
         (asks(.User, approve), true, false), (asks(.Agent, approve), false, false),
@@ -62,9 +62,11 @@ test "an agent gets only what a tool does" {
         new_board(.Rex(.Some(rex(false, false)))), due_today(.Name("Garden")),
         board_edit(.PrLabels(["a"])), .Board(.Delete { board: board() }),
         new_card(.Notes("n")), .Card(.Move { card: card(), column: column(), before: .None }),
+        .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Move { card: card(), column: column(), before: .None }])),
+        .Board(.CreateForProject { project: NewProject { name: "Beds" }, name: "Garden", columns: [], edits: [.Name("n")] }),
         .Card(.SetParent { card: card(), parent: .None }), .Card(.SetAutoMove { card: card(), on: true }),
         .Card(.ImportIssue { board: board(), issue: "GAR-1", column: .None }),
-        .Agent(.Settle { card: card(), settled: true, remove_worktree: false }),
+        .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }),
         .Agent(.Import { board: board(), thread: thread(), card: .None, column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
         .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
@@ -75,13 +77,19 @@ test "an agent gets only what a tool does" {
     ]
     for command in open { assert command.has_tool() }
 
-    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .None })
+    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [] })
     assert told.has_tool()
 
     let refused: Vec<Command> = [
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), plan_revision: .Some(1), skip_review: true }])),
         .Mission(.Together([.Together([])])),
-        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(Owed { mission: mission(), note: .AllMerged }) }),
+        // What only the user does, after something an agent may.
+        .Card(.Together([.Move { card: card(), column: column(), before: .None }, .SetHandsOff { card: card(), on: false }])),
+        .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Delete { card: card() }])),
+        .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Edit { card: card(), edits: [.PrLabels(.Some(["a"]))] }])),
+        .Card(.Together([.Together([])])),
+        .Board(.CreateForProject { project: NewProject { name: "Beds" }, name: "Garden", columns: [], edits: [.Rex(.Some(rex(true, false)))] }),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [.Mission { mission: mission(), note: .AllMerged }] }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
         card_edit(.Mission(.Some(mission()))), card_edit(.Mission(.None)), due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
@@ -118,6 +126,7 @@ test "an agent gets only what a tool does" {
         card_edit(.Rex(.None)),
         card_edit(.TitleFollowsThread(true)),
         .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() }),
+        .Agent(.Send { thread: thread(), text: "t", deliver: .Steer, pictures: ["/work/garden/plan.png"] }),
         .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }),
         .Agent(.Stop { thread: thread() }), .Agent(.ResetLoop { card: card() }),
         .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" }, options: [ModelOption { id: "effort", value: "high" }] }),
@@ -125,7 +134,7 @@ test "an agent gets only what a tool does" {
         .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .MissionMate(mission()), how: start() }),
         .Crew(.Seat { board: board(), seat: .Minion, thread: .None }),
-        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }), .Crew(.Replace { board: board(), seat: .Captain }), .Crew(.SendAgain { board: board() }),
+        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }), .Crew(.Replace { board: board(), seat: .Captain }), .Crew(.Replace { board: board(), seat: .Captain, without_handoff: true }), .Crew(.SendAgain { board: board() }), .Crew(.SendInbox { board: board() }),
         .Mission(.Plan { mission: mission(), autonomy: .RunToEnd }),
         .Mission(.ShowLive { board: board(), mission: .None }),
         .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: false }),

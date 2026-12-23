@@ -209,7 +209,7 @@ fn cancel(mut m: data.Mission, site: Site, delete_unstarted: bool, now: base.Mom
         if delete_unstarted && site.is_unstarted(card) { next.push(.Card(.Delete { card: card.id })); deleted += 1 }
         let .Some(kept_agent) = card.agent else { continue }
         let agent: view data.Agent = kept_agent.value
-        if !(agent.settled ?? false) && (is_live(agent) || agent.background_work.is_some()) { running.push("\"${card.title}\"") }
+        if !(agent.settled ?? false) && agent.is_live() { running.push("\"${card.title}\"") }
     }
     let was: str = phase_name(if m.phase == .Build && !m.questions.is_empty() { .Planning } else { m.phase })
     let s: str = "[Clawban] The user cancelled mission \"${m.title}\" (it was in $was). Stop work on it: start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no longer part of any mission."

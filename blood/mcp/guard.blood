@@ -1,9 +1,6 @@
 /// Whether a caller may use a tool at all. On which board and card is each tool's own to check.
 namespace mcp
 
-/// Only the user's own agents, whatever program the others run in.
-const USERS_ALONE: [str; 3] = ["delete_board", "import_rex_session", "set_mate"]
-
 /// `reason` is a word for the log. Without one nothing is written there. With `Fine` it is a tool's answer, else the server's.
 @derive(Eq) pub struct Denied { pub why: str, pub reason: str = "", pub status: Status = .Fine }
 
@@ -19,9 +16,10 @@ pub fn may_use(known: data.Known, has_pane_token: bool, asked: Request, tools: V
         fail Denied { reason: "rex_block_mismatch", why: "Access denied: REX_BLOCK (${if asked.block is .Some(id) { id.text } else { "missing" }}) does not match this token's bound block." }
     }
     let name: str = if asked.tool.starts_with("clawban_") { asked.tool[8..].clone() } else { "" }
-    if by != .Agent && USERS_ALONE[..].any({ own => own == name }) { fail Denied { reason: "interactive_only", why: "`${asked.tool}` is restricted to interactive callers." } }
     let tool: Option<tables.Tool> = tools.find({ t => t.name == name })
-    let (role, may): (str, bool) = role_of(by, if tool is .Some(row) { row.who } else { tables.Who {} })
+    let who: tables.Who = if tool is .Some(row) { row.who } else { tables.Who {} }
+    if by != .Agent && who.interactive_only { fail Denied { reason: "interactive_only", why: "`${asked.tool}` is restricted to interactive callers." } }
+    let (role, may): (str, bool) = role_of(by, who)
     if is_confined && !may { fail Denied { reason: "role_allowlist", why: "Tool \"${asked.tool}\" is not allowed for role \"$role\"." } }
     if tool.is_none() { fail Denied { why: "Unknown tool \"${asked.tool}\". Call tools/list to see the clawban_* tools." } }
     Caller { by, is_confined }
