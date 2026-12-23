@@ -28,8 +28,12 @@ priv fn board_command(mut boards: data.Workspace, settings: data.Settings, comma
         }
         .Complete { board, done } => {
             let b: u64 = board_at(boards, board)?
+            let was: bool = boards.boards[b].value.completed_at.is_some()
             // The first time counts.
             boards.boards[b].value.completed_at = if done { .Some(boards.boards[b].value.completed_at ?? now.seen.at) } else { .None }
+            if done || was { next = [.Crew(.Settle { board, seat, settled: done }) for seat in t3_seats(boards, board)] }
+            // Reopening leaves the cards' agents settled.
+            if done { for card in finished_on(boards, board) { next.push(.Agent(.Settle { card, settled: true, remove_worktree: false })) } }
         }
         .Delete { board } => {
             let b: u64 = board_at(boards, board)?
@@ -285,4 +289,28 @@ priv fn edit_review(mut review: data.ReviewConfig, edit: data.ReviewEdit, at: ba
         }
         .Seen { pull } => { review.seen.insert(pull.clone(), at) }
     }
+}
+
+/// The seats of a board whose coordinator is a T3 thread: captain, minion, and the mates of missions that are open.
+priv fn t3_seats(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<data.Seat> {
+    let seats: Vec<data.Seat> = [.Captain, .Minion]
+    for mission in boards.missions.lookup(id.text()) ?? [] { if is_open(mission.value) { seats.push(.MissionMate(mission.value.id)) } }
+    seats.retain({ seat => if sits(boards, id, seat) is .Some(one) { one.runs_in() == .T3 } else { false } })
+    seats
+}
+
+/// The board's cards whose agent is done: nothing runs or waits, and no pull request of it is open or was never read.
+priv fn finished_on(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<base.Id<base.of.Card>> {
+    let crew: Vec<(str, data.Coordinator)> = coordinators(boards)
+    let done: Vec<base.Id<base.of.Card>> = []
+    for card in boards.cards {
+        if card.value.board_id != id || card.value.pending_archive { continue }
+        let .Some(kept) = card.value.agent.clone() else { continue }
+        let agent: data.Agent = kept.value
+        if (agent.settled ?? false) || !(agent.status is .Completed | .Idle) || agent.background_work.is_some() || needs_input(agent) { continue }
+        if agent.pull_requests.any({ pull => !(pull.value.state is .Some(.Merged) | .Some(.Closed)) }) { continue }
+        if crew.any({ one => one.1.runs_in() == agent.runs_in() && data.same_thread(one.1.thread_id, agent.thread_id) }) { continue }
+        done.push(card.value.id)
+    }
+    done
 }

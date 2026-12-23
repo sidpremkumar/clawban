@@ -40,7 +40,8 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
         std.sys.Clock.sleep(std.time.Duration { ns: sleeps * 1_000_000 })
         let then: i64 = moment().ms
         Shared.with_mutex(night) { mut n =>
-            if then >= n.ends_s * 1000 { fail data.Gone { may_have_acted: false } }
+            // A watcher that comes late still has its first round.
+            if then >= n.ends_s * 1000 && !engine.is_empty() { fail data.Gone { may_have_acted: false } }
             if !engine.is_empty() { n.wakes += 1 }
             let is_time: bool = if n.later.get_view(0) is .Some(next) { next.0 * 1000 <= then } else { false }
             if is_time && n.later.try_remove(0) is .Some((_, boards, event)) {
