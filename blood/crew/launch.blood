@@ -153,13 +153,18 @@ priv fn issue_of(card: data.Card) -> Option<data.IssueLink> {
 fn marked(title: str, board: str) -> str {
     let words: Vec<str> = []
     for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") { if !word.trim().is_empty() { words.push(word.trim().clone()) } }
+    "$CARD_MARK ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] ${unmarked(title)}"
+}
+
+/// The title without any board's name before it.
+fn unmarked(title: str) -> str {
     let rest: str = title.trim()
     while rest.starts_with(CARD_MARK) {
         let at: Option<u64> = try rest.find("]")
         let .Some(end) = at else { break }
         rest = rest[end + 1..].trim()
     }
-    "$CARD_MARK ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] $rest"
+    rest
 }
 
 /// The card's own branch. Linear links a branch to its issue when the name has the issue's id in it.
