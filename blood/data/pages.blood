@@ -188,7 +188,15 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 
 @derive(std.Json, Eq) pub struct SearchPage { pub boards: Vec<BoardRow> = [], pub cards: Vec<CardRow> = [] }
 
+/// `Outdated`: it isn't in every place, or would write to another folder; putting it in again mends it. `Untrusted`: Codex runs a
+/// hook only once the user has trusted it.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum HookState { Missing, Outdated, Installed, Untrusted }
+
+/// Clawban's hook in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
+@derive(std.Json, Eq) pub struct HookRow { pub cli: RexCli, pub state: Option<HookState> = .None, pub trouble: Option<str> = .None }
+
 @derive(std.Json, Eq) pub struct SettingsPage {
+    pub hooks: Vec<HookRow> = []
     /// By service, tool or secret: whether it is there. Never a secret's value.
     pub ready: Map<str, bool> = Map.new(), pub settings: Settings
     /// The theme in use, hex colours by the name of the kit's tone.

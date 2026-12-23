@@ -13,6 +13,8 @@ namespace outside
     Rename(Option<str>)
     /// So that a new version of Clawban's tools reaches it.
     Restart
+    /// Brings it to the front in its own app.
+    Show
 }
 
 /// All is decided here: nothing is left to a default but `model`.
@@ -26,7 +28,24 @@ pub struct Launch {
     pub worktree: data.WorktreeKind
 }
 
-pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str> } }
+pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str>, owner: PaneOwner } }
+
+/// Who runs in a pane, which decides what it may do in Clawban.
+@derive(Copy, Eq) pub enum PaneRole { Card, Captain, Minion }
+
+/// Whom a new pane is for. The engine makes the id and the token first. The token does nothing until `start` has given the pane.
+@derive(Eq) pub struct PaneOwner {
+    pub agent: base.TextId<base.of.Agent>
+    /// The file with its token. The token itself is in no command, log or failure.
+    pub token_file: str
+    pub board: base.Id<base.of.Board>
+    pub board_name: str
+    /// The board's session in Rex, if it has one already. A new window goes there.
+    pub session: Option<str> = .None
+    /// Of a card's agent.
+    pub card: Option<base.Id<base.of.Card>> = .None
+    pub seat: PaneRole
+}
 
 /// What T3 has written since a mark it gave.
 @derive(Eq) pub struct AgentNews {
@@ -49,6 +68,13 @@ pub shareable service Agents {
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
     /// Projects, models and skills. `Source` says what there is to list, here and in the other services.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+}
+
+/// Clawban's hook in the settings of the agents' command lines.
+pub shareable service RexHooks {
+    fn hook(cli: data.RexCli) -> data.HookState fails { Failed };
+    /// Changes nothing else in the file. Taking it out leaves each byte as it was before.
+    fn set_hook(cli: data.RexCli, on: bool) fails { Failed };
 }
 
 @derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { overdue: bool } }
