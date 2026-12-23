@@ -148,8 +148,7 @@ test "no part of a message breaks it" {
     let text = "# T\n- a\n  1) b\n```py\nx = 1\n```\n> q\n---\n**x**\n![Shot](/tmp/a.png)\n<img src=\"/tmp/b.png\" alt=\"B\">\n| é | b |\n|--|:-|\n| 1 | 2\n<video src='/tmp/é.mp4'></video> [é](/tmp/c.mov \"t\") \\"
     for at in 0..=text.len() {
         if !text.is_char_boundary(at) { continue }
-        let _ = parse_blocks(text[..at])
-        let _ = parse_blocks(text[at..])
+        assert parse_blocks(text[..at]).len() <= 12 && parse_blocks(text[at..]).len() <= 12
     }
 }
 

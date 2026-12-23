@@ -55,7 +55,7 @@ test "no part of a line breaks it" {
     let index = LinkIndex.new([LinkedCard { issue: "PLA-1", issue_url: "https://linear.app/x/issue/PLA-1" }], Map.new())
     for at in 0..=source.len() {
         if !source.is_char_boundary(at) { continue }
-        let _ = Inline.parse(source[..at], index)
+        assert Inline.parse(source[..at], index).text().len() <= at
         let _ = Inline.parse(source[at..], index)
     }
 }
