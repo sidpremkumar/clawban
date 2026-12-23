@@ -69,7 +69,7 @@ priv fn cards_pulls(boards: data.Workspace) -> Vec<(str, base.Id<base.of.Card>)>
 fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } {
     let i: u64 = o.lists.find_index({ l => l.what == what })?
     let page: data.PullsPage = o.lists[i].page.clone()
-    if what is .Pulls(_) { return data.BoardRules.page(o.boards.value, o.settings, what, data.Seen { pulls: [row.pull.clone() for row in page.rest], ..o.seen.clone() }) }
+    if what is .Pulls(_) { return data.BoardRules.page(o.boards.value, o.settings.value, what, data.Seen { pulls: [row.pull.clone() for row in page.rest], ..o.seen.clone() }) }
     let cards: Map<str, base.Id<base.of.Card>> = Map.new()
     for (url, card) in cards_pulls(o.boards.value) { cards.insert(data.pull_key(url), card) }
     for r in 0..page.repos.len() { for p in 0..page.repos[r].pulls.len() { page.repos[r].pulls[p].card = cards.lookup(data.pull_key(page.repos[r].pulls[p].pull.url)) } }
@@ -80,7 +80,7 @@ fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } 
 /// Keeps a list, with what couldn't be read again as it was before.
 fn Owner.list(mut o: Owner, what: data.Read, wants: Needed, move page: data.PullsPage, at: base.Moment) {
     if o.lists.find_index({ l => l.what == what }) is .Some(i) {
-        let old: Listed = o.lists.remove(i)
+        let old: Listed = o.lists.try_remove(i) ?? return
         if page.trouble.is_some() {
             let known: Set<str> = Set.new()
             for repo in old.page.repos { if !page.repos.any({ r => r.repo == repo.repo }) { page.repos.push(repo.clone()) } }
@@ -127,20 +127,24 @@ fn Server.reads(mut s: Server, mut hub: Hub, id: u64, what: data.Read) -> bool n
 /// Answers those who asked before it began, and has it read anew for the others.
 fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) needs { Serves } {
     let i: u64 = s.reading.find_index({ r => r.what == what }) ?? return
-    let Reading { guests, later, .. } = s.reading.remove(i)
-    let reply: data.Reply = try {
-        let page: data.Page = came?
-        if page is .AllPulls(list) {
-            s.owner.list(what, wants, list.clone(), today())
-            // A board's rows have no place for it.
-            if what is .Pulls(_) && list.trouble is .Some(why) && list.rest.is_empty() { fail data.Refused { why } }
-            .Page(s.owner.read(what)?)
-        } else { .Page(page) }
-    } catch { why => .Refused(why) }
+    let Reading { guests, later, .. } = s.reading.try_remove(i) ?? return
+    let reply: data.Reply = match (try s.keeps_far(what, wants, came)) { .Ok(page) => .Page(page), .Err(why) => .Refused(why) }
     s.answer(mut hub, guests, reply)
     for id in later {
         if s.guests.lookup(id) is .Some(guest) && guest.waits_late && !s.reads(mut hub, id, what) { s.answer(mut hub, [id], reply) }
     }
+}
+
+/// Keeps it if it is a list, and gives the page for whoever asked.
+priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) -> data.Page needs { Serves } fails { data.Refused } {
+    let page: data.Page = came.clone()?
+    let .AllPulls(list) = page.clone() else { return page }
+    // A board's rows have no place for it.
+    let nothing: bool = what is .Pulls(_) && list.rest.is_empty()
+    let why: Option<str> = list.trouble.clone()
+    s.owner.list(what, wants, list, today())
+    if nothing && why is .Some(why) { fail data.Refused { why: why.clone() } }
+    s.owner.read(what)?
 }
 
 /// On a worker's thread. A review board's list comes as a `PullsPage`, too.

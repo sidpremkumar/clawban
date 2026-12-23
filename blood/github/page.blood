@@ -132,7 +132,7 @@ fn read_names(held: Shared<std.sync.Mutex<Held>>, what: data.Source) -> Vec<data
         .Labels { .. } | .PullLabels { .. } => {
             let (args, folder): (Vec<str>, Option<str>) = (["label", "list", "--json", "name,color,description", "--limit", "500"], .None)
             if what is .PullLabels { pull } {
-                let id = if base.web_address(pull).is_some() { PullId.parse(pull) } else { .None }
+                let id = if base.web_address(pull).is_some() { PullId.parse(pull) } else { Option<PullId>.None }
                 for word in ["--repo", (id ?? fail refused("That isn't the address of a pull request.")).repo.text()] { args.push(word.clone()) }
             } else if what is .Labels { folder: at } { folder = .Some(at.clone()) }
             let list = printed(held, gh(args, true, LABELS_MS, "", folder))?

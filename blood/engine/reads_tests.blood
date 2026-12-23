@@ -113,7 +113,7 @@ test "each list to choose from comes from the service that has it" {
     }
     let threads: Vec<data.Thread> = [data.Thread { id: text_id("$n"), runtime: if n == 0 { .T3 } else { .Rex }, status: .Running, title: "$n" } for n in 0..2]
     for (source, title) in [(data.Source.Threads { project: .None }, "0"), (.Panes, "1")] {
-        assert far(.Sources(source), Needed {}, outside.Known { threads: threads.clone() }).0 is .Ok(.Threads(all)) && all.len() == 1 && all[0].title == title
+        assert far(.Sources(source.clone()), Needed {}, outside.Known { threads: threads.clone() }).0 is .Ok(.Threads(all)) && all.len() == 1 && all[0].title == title
     }
     let (due, asked) = far(.Sources(.DueIssues { overdue: false }), Needed { from: ["2026-03-14"] }, outside.Known {})
     assert due is .Ok(.Issues(_)) && asked.len() == 1 && asked[0].contains("2026-03-14")
@@ -123,7 +123,7 @@ test "each list to choose from comes from the service that has it" {
     assert came is .Err(why) && why.fault == .NotReady && asked.is_empty()
     // Skills are files on this Mac: the user's own, then those of the project.
     for (folder, names) in [(Option<str>.None, ["tidy"].to_vec()), (.Some("/w"), ["tidy", "mend"].to_vec())] {
-        let (came, asked) = far(.Sources(.Skills { folder, runtime: .T3 }), Needed {}, outside.Known {})
+        let (came, asked) = far(.Sources(.Skills { folder: folder.clone(), runtime: .T3 }), Needed {}, outside.Known {})
         assert came is .Ok(.Named(all)) && [one.name.clone() for one in all] == names && asked.is_empty()
     }
 }
@@ -136,7 +136,7 @@ test "the open pull requests are read by repository, then those of cards, and no
     assert came is .Ok(.AllPulls(page)) && page.repos == [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(pull_at(7))] }] && page.trouble.is_none() && page.rest.len() == 2
     assert asked == ["github.repo /garden", "$search/garden is:pr is:open sort:created-desc", "github.repo /garden", "github.repo /shed", "github.search https://github.com/acme/barn/pull/1"]
     // What fails, how many searches there were, and whether it says until when.
-    for (fault, count, is_paused) in [(outside.Fault.Busy { until: .Some(AT) }, 1, true), (.NotReady, 1, false), (.Unreachable, 1, false), (.TimedOut, 1, false), (.Refused, 3, false), (.Unreadable, 3, false)] {
+    for (fault, count, is_paused) in [(outside.Fault.Busy { until: .Some(AT) }, 1u64, true), (.NotReady, 1, false), (.Unreachable, 1, false), (.TimedOut, 1, false), (.Refused, 3, false), (.Unreadable, 3, false)] {
         let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { fails: [("github.search", failed(fault, "No, xoxb-1."))] })
         assert came is .Ok(.AllPulls(page)) && page.trouble == .Some("No, ….") && page.paused_until == (if is_paused { Option<base.Moment>.Some(AT) } else { .None }) && page.repos.is_empty()
         assert asked.filter({ line => line.starts_with("github.search") }).len() == count

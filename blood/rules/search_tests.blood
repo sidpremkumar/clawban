@@ -84,7 +84,7 @@ test "a board lists its cards' pull requests once, and a review board what was f
     assert pulls_of(w, GARDEN, read) == "#8,#7P7" && pulls_of(w, HOUSE, read) == "" && pulls_of(w, 9, read) == "NO PAGE"
 
     let config: data.ReviewConfig = data.ReviewConfig { repo_order: ["zeta/first"], hidden_repos: ["acme/gone"], hidden: [json.keep(data.ReviewPr { number: 5, repo: "acme/api" })] }
-    w.boards[1].value.review = .Some(json.keep(config))
+    w.boards[1].value.review = .Some(json.keep(config.clone()))
     let draft: data.Pull = found_pull("acme/api", 1, .None)
     draft.draft = true
     let merged: data.Pull = found_pull("acme/api", 9, .None)
