@@ -1,0 +1,101 @@
+namespace engine
+
+// Real programs of macOS stand in here: one of them is "the app", and Perl is whatever else runs on the Mac.
+
+/// Connects, then goes on as its last word says. `hello` and `claim` are lines in the folder it is started in.
+const PERL: str = r#"use IO::Socket::UNIX; $^F = 99; $| = 1;
+sub text { local $/; open(my $f, '<', $_[0]); <$f> }
+my $s = IO::Socket::UNIX->new(Peer => 'engine.sock') or die; $s->autoflush(1);
+sub becomes { exec('/bin/sleep', '3') }
+if ($ARGV[0] eq 'claims') { <$s>; print $s text('hello'); open(my $o, '>', 'heard'); print $o scalar(<$s>); close($o); print $s text('claim'); sleep 1 }
+if ($ARGV[0] eq 'becomes') { print $s text('hello'), text('claim'); becomes() }
+if ($ARGV[0] eq 'shares') { if (fork) { becomes() } sleep 1; <$s>; print $s text('hello'); open(my $o, '>', 'heard'); print $o scalar(<$s>); close($o); print $s text('claim') }
+"#
+
+fn started(dir: str, program: str, args: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let command: std.sys.Command = std.sys.command(program)
+    command.cwd = dir.clone()
+    for arg in args { std.sys.arg(mut command, arg) }
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: ms * 1_000_000 }) }
+
+/// An engine for which `app` is the app's program, with the two lines a caller needs in its folder.
+fn guarded(dir: str, listener: std.os.Fd) -> Bench needs { Serves, std.sys.Fs } fails { std.sys.IoError, files.Failed, std.json.Bad } {
+    let b: Bench = bench(dir, listener)?
+    for (name, call) in [("hello", data.Call.Hello { build: "7" }), ("claim", .Act(asking("a", "Taken")))] {
+        std.sys.write_text(std.path.join(dir, name), "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+    }
+    b
+}
+
+/// Takes turns for a second and a half, which is longer than any of the programs talks.
+fn Bench.go_on(mut b: Bench, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {
+    let end: u64 = std.sys.Clock.now() + 1_500 * MS
+    while std.sys.Clock.now() < end { b.server.turn(mut b.hub, listener, end)? }
+}
+
+test "the app's own program is let in by its code, and may speak for the user" {
+    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.read("/usr/bin/nc", "/bin/cat")) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = guarded(dir.path(), listener)?
+        let talk: str = "(sleep .4; cat hello; sleep .4; cat claim; sleep .4) | /usr/bin/nc -U engine.sock > heard"
+        let app: std.sys.IoChild = started(dir.path(), "/bin/sh", ["-c", talk])?
+        defer std.sys.IoChild.abort(move app)
+        b.go_on(listener)?
+        assert titles(b.server.owner)[0] == "Taken" && std.sys.Fs.read_text(dir.join("heard")?)?.contains("\"Did\"")
+    } }
+}
+
+test "a program that claims to be the user is told no" {
+    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.read("/bin/sleep", "/bin/cat")) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = guarded(dir.path(), listener)?
+        let liar: std.sys.IoChild = started(dir.path(), "/usr/bin/perl", ["-e", PERL, "claims"])?
+        defer std.sys.IoChild.abort(move liar)
+        b.go_on(listener)?
+        assert titles(b.server.owner) == ["Water", "Weed"]
+        assert std.sys.Fs.read_text(dir.join("heard")?)?.contains("doesn't take that from this program")
+    } }
+}
+
+test "one that becomes the app's program, or leaves it the connection, gets nothing for what it said" {
+    provide { std.sys.Host, Codes, Titles, Quiet } { provide { Callers(Own.read("/bin/sleep", "/bin/cat")) } {
+        for how in ["becomes", "shares"] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+            defer std.sys.Net.close_quiet(move listener)
+            let b: Bench = guarded(dir.path(), listener)?
+            // First only a look: to macOS it is the app's program by now, so its name alone would let it in.
+            let first: std.sys.IoChild = started(dir.path(), "/usr/bin/perl", ["-e", PERL, how.clone()])?
+            defer std.sys.IoChild.abort(move first)
+            wait(700)
+            let fd: std.os.Fd = std.sys.Unix.accept(listener)?
+            let seen: Option<Peer> = Who.is_there(fd.borrow())
+            std.sys.Net.close_quiet(move fd)
+            assert seen is .Some(peer) && peer.program == .Some(.App)
+            let second: std.sys.IoChild = started(dir.path(), "/usr/bin/perl", ["-e", PERL, how.clone()])?
+            defer std.sys.IoChild.abort(move second)
+            wait(700)
+            b.go_on(listener)?
+            assert titles(b.server.owner) == ["Water", "Weed"] && b.server.owner.last() == 0
+            if how == "shares" { assert std.sys.Fs.read_text(dir.join("heard")?)?.contains("Another program uses this connection now.") }
+        }
+    } }
+}
+
+test "what isn't there or isn't a program has no code" {
+    provide { Codes } {
+        let own: Own = Own.read("/nowhere", "/etc/hosts")
+        assert own.app.is_none() && own.server.is_none() && Own.read("/bin/cat", "/bin/sleep").app.is_some()
+        assert Own.read("/bin/cat", "").app != Own.read("/bin/sleep", "").app
+    }
+}

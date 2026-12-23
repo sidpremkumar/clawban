@@ -101,6 +101,20 @@ pub fn Hub.add(mut h: Hub, move fd: std.os.Fd, most: u64) -> Option<u64> needs {
     .Some(id)
 }
 
+/// Whether something came already, or the other side is gone.
+pub fn Hub.has_spoken(mut h: Hub, id: u64) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let .Some(i) = h.at(id) else { return true }
+    h.conns[i].receive().is_some()
+}
+
+pub fn Hub.is_still(h: Hub, id: u64, peer: Peer) -> bool needs { Who } {
+    let .Some(i) = h.at(id) else { return false }
+    let fd: std.os.Fd = std.os.from_raw(h.conns[i].fd)
+    let is_it: bool = Who.is_still(fd.borrow(), peer)
+    let _ = std.os.into_raw(move fd)
+    is_it
+}
+
 /// Hangs up, and there is no `Gone` for it. Nothing happens when it is closed already.
 pub fn Hub.drop(mut h: Hub, id: u64) needs { std.sys.Net, std.sys.Poll } {
     let .Some(i) = h.at(id) else { return }

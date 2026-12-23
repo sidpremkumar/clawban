@@ -270,13 +270,15 @@ shows. Nothing is lost by a slow or dead listener, and none can hold up the engi
 **Over the socket.** `engine.sock` lies in the app's folder (0700, the socket 0600), and each side checks the other's user
 with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` with a `data.Call`, and the answer
 `{"v":1,"reply":…}` with a `data.Reply`, one connection for each call after
-`Hello`; the app keeps one open for `News`. A line is at most 32 MB. Another `v` is answered with `Refused`, and
+`Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
+other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`; it belongs to the engine's
 card. Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
-`by: User`. So before the first line the engine asks macOS which program is at the other end (`LOCAL_PEERPID` and the path of
-its executable) and compares that with the two in its own bundle. `Call.may_come_from` is the rule:
+`by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
+program's code, and compares that with the two in its own bundle, read at the start. Every signature has the hash, also the
+ones without a certificate our own builds have. A path or a pid could be another program's by then. `Call.may_come_from` is the rule:
 
 | Program | May |
 | --- | --- |
@@ -300,9 +302,12 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
   `T3` edit by an agent that changes the board's `project_folder`.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
-- `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
-  tests one that opens the socket, keeps a copy, and then becomes the app's program: a path looked up late would be fooled.
-- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app.
+- macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
+  speaks first, and why the token has to be the same after every line. The app and the MCP server do their part: they never
+  use a socket they were started with, not even as their output.
+- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app. Nor does it against one
+  that starts the app's program with a library of its own in it (`DYLD_INSERT_LIBRARIES`), for as long as the app isn't
+  signed with the hardened runtime. Step 10 decides on that; the check is the same with and without.
 
 **When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
