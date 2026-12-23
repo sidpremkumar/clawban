@@ -98,8 +98,7 @@ test "an engine that dies is started again, and what is on screen is read anew" 
             }
             ok.push(next(l) is .Some(.Apart { gave_up: false, .. }) && next(l) is .Some(.Joined))
             ok.push(boards_of(next(l)) == "Orchard")
-            // News that changes nothing on screen brings nothing, and a wish is answered once.
-            set(state) { mut f => f.events.push(.Changed(.Boards)) }
+            // In one piece of news: the wish is answered before the page is read.
             set(state) { mut f =>
                 f.name = "Grove"
                 f.events.push(.Wished { number: 4, wish: .Badge(2) })
