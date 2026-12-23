@@ -50,7 +50,7 @@ priv fn stuck_on(boards: data.Workspace, board: data.Board) -> Vec<data.Stuck> {
     items.sort_by { a, b => a.created_at.ms.cmp(b.created_at.ms) }
     let out: Vec<data.Stuck> = []
     for l in letters { out.push(.Letter { id: l.id.clone(), seat: l.seat, parts: l.lines.len().to_u32(), tries: l.tries, why: l.given_up.clone() ?? "", since: l.at }) }
-    for item in items { out.push(.Item { item: item.id.clone(), was_sent: item.digested_at.is_some(), since: item.digested_at ?? item.created_at }) }
+    for item in items { out.push(.Item { item: item.id.clone(), summary: item.summary.clone(), was_sent: item.digested_at.is_some(), since: item.digested_at ?? item.created_at }) }
     out
 }
 

@@ -57,7 +57,7 @@ fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>, 
     let input = object([("query", quoted(query)), ("variables", object(values))])
     let ran = run_gh(held, gh(["api", "graphql", "-X", "POST", "--input", "-"], reads, timeout_ms, input))?
     // `gh` fails when any part of it did, and prints the rest all the same.
-    let answer = std.json.Value.parse(ran.output) ?? std.json.Value.Null
+    let answer = json.parsed(ran.output)
     let errors = json.objects_in(answer, "errors") ?? []
     // What isn't there says the least of all that went wrong.
     let first = errors.find({ e => json.text_in(e, "type") != .Some("NOT_FOUND") }) ?? if errors.is_empty() { std.json.Value.Null } else { errors[0].clone() }
