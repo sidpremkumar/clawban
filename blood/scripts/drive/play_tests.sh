@@ -1,16 +1,18 @@
 #!/bin/bash
-# Plays play.sh --takes-focus with made-up facts and a script in the app's place, after usage_tests.py. No window, no focus.
+# Plays play.sh with made-up facts and a script in the app's place, after usage_tests.py. No window, no focus.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if ! why="$(scripts/facts.py busy)"; then echo "OK: not played, $why"; exit 0; fi
 place="$(mktemp -d)" long="63.$$"
 trap 'rm -rf "${place:?}"' EXIT
 export MEASURE_FAKE="$place/facts"
-# play CODE WORDS FACTS PROGRAM  plays it, and wants that exit code and those words
+# play CODE WORDS FACTS PROGRAM [PACKAGE CASE]  plays it, and wants that exit code and those words. Without a case it is accent, with the focus
 play() {
-    local code=0
+    local code=0 what=("${@:5}")
+    [ $# -gt 4 ] || what=(mac accent)
     echo "$3" > "$MEASURE_FAKE"
-    DRIVE_BIN="$4" scripts/drive/play.sh mac accent "$place/out" --takes-focus > "$place/said" 2>&1 || code=$?
+    # shellcheck disable=SC2046 # one word or none
+    DRIVE_BIN="$4" scripts/drive/play.sh "${what[@]}" "$place/out" $([ $# -gt 4 ] || echo --takes-focus) > "$place/said" 2>&1 || code=$?
     if [ "$code" != "$1" ] || ! grep -q "$2" "$place/said"; then echo "FAIL  $3: $code"; cat "$place/said"; exit 1; fi
 }
 printf '#!/bin/bash\necho started\n' > "$place/short"
@@ -30,8 +32,14 @@ fake "echo watching; until pgrep -qf '^/bin/sleep $long\$'; do sleep 0.05; done;
 play 7 "didn't start or died (137)" "idle 400" "$place/long"
 if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind without a watch"; exit 1; fi
 unset MEASURE_USAGE
-# The touch comes once the app has started something itself.
-(for _ in {1..400}; do ! pgrep -qf "^/bin/sleep $long$" || break; sleep 0.05; done; echo "idle 0" > "$MEASURE_FAKE") &
-play 3 "stopped: someone used this Mac" "idle 400" "$place/long"
-if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind"; exit 1; fi
-echo "OK: --takes-focus refused, ended at a touch or without its watch with nothing left, and passed; no real app on made-up facts"
+# The touch comes once the app has started something itself. "parts" would start it five times.
+sed -i '' "s|^wait|echo started >> '$place/starts'; wait|" "$place/long"
+for case in "" "windows parts"; do
+    (for _ in {1..400}; do ! pgrep -qf "^/bin/sleep $long$" || break; sleep 0.05; done; echo "idle 0" > "$MEASURE_FAKE") &
+    # shellcheck disable=SC2086 # two words or none
+    play 3 "stopped: someone used this Mac" "idle 400" "$place/long" $case
+    if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind"; exit 1; fi
+done
+play 3 "refused parts: someone used this Mac" "idle 299" "$place/long" windows parts
+[ "$(wc -l < "$place/starts")" -eq 2 ] || { echo "FAIL  it started the app again after the touch"; exit 1; }
+echo "OK: refused, ended at a touch or without its watch with nothing left, and passed; no real app on made-up facts"

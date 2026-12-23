@@ -221,8 +221,9 @@ priv fn check_briefs(stages: Vec<data.StageDraft>) fails { data.Refused } {
     if !unproven.is_empty() { fail no("These briefs have no **Proof** section: ${tags(unproven)}. $PROOF_SECTION $PROOF_IN_PR", "") }
 }
 
-/// Puts a plan up for the user's approval in place of the one before. The first problem found refuses it.
-fn submit(mut m: data.Mission, plan: str, stages: Vec<data.StageDraft>, edits: Vec<data.MissionEdit>, files: Vec<str>, now: base.Moment) fails { data.Refused } {
+/// Puts a plan up for the user's approval in place of the one before. The first problem found refuses it, and what needs the
+/// repository's files comes last. Those are empty for a board without a repo: then globs are compared as patterns.
+fn submit(mut m: data.Mission, plan: str, stages: Vec<data.StageDraft>, edits: Vec<data.MissionEdit>, seen: data.Seen) fails { data.Refused } {
     if m.phase == .Proposed { fail no("The user hasn't started planning this mission yet.", m.title) }
     if m.phase != .Planning && m.phase != .Approve {
         fail no("This mission is past approval (${m.phase.label()}); its cards already exist.", m.title)
@@ -231,24 +232,24 @@ fn submit(mut m: data.Mission, plan: str, stages: Vec<data.StageDraft>, edits: V
     if !m.questions.is_empty() { fail no("${m.questions.len()} decision(s) still wait on the user. Submit the plan once they've answered.", "") }
     let .Some(summary) = filled(.Some(plan.clone())) else { fail no("Missing `summary`.", "") }
     check_briefs(stages)?
-    m.stages = checked_stages(stages, files)?
     let has_criteria: bool = false
     for change in edits {
         match change {
             .AgentDefaults(all) => { m.agent_defaults = defaults(all) }
             .Scoping(all) => { m.scoping = checked_scoping(all)? }
-            .Acceptance(all) => { m.acceptance = checked_criteria(all, .Some(m.stages.len()))?; has_criteria = true }
+            .Acceptance(all) => { m.acceptance = checked_criteria(all, .Some(stages.len()))?; has_criteria = true }
             _ => fail no("A plan brings agent defaults, scoping and acceptance criteria. Change the rest with `clawban_update_mission`.", "")
         }
     }
     // Those it had have to fit the new stages.
-    if !has_criteria { for kept in m.acceptance { let _ = stage_tag(kept.value.stage_tag, .Some(m.stages.len()))? } }
+    if !has_criteria { for kept in m.acceptance { let _ = stage_tag(kept.value.stage_tag, .Some(stages.len()))? } }
+    m.stages = checked_stages(stages, seen.repo_files()?)?
     m.plan = .Some(first(summary, 2000))
     m.plan_revision = .Some((m.plan_revision ?? 0) + 1)
     m.phase = .Approve
     m.review = .None
     m.review_requested_at = .None
-    m.updated_at = now
+    m.updated_at = seen.at
 }
 
 /// Back to planning. The stages stay, to be revised.
