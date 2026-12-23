@@ -7,7 +7,7 @@ const MOST_DOWN: u32 = 10_000
 const MOST_PNG: u64 = 104_857_600
 priv const PNG_SIGN: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
 
-bundle Draws = { outside.Desktop, outside.Others, outside.GitHub, std.sys.Fs, std.sys.Random }
+bundle Draws = { Keeper, outside.Desktop, outside.Others, outside.GitHub, std.sys.Fs, std.sys.Random }
 
 /// Carries out a `Draw` that the rules let through. `home` is the data folder. Without a `path` the picture stays among ours.
 pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand) -> data.Drawn needs { Draws } fails { outside.Failed } {
@@ -17,9 +17,9 @@ pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand)
     let id: std.Uuid = std.Uuid.v4() catch { _ => fail undrawn("macOS gave no random numbers for a new file.") }
     let name: str = "canvas-${id.text()}.png"
     let (folder, file): (files.Folder, str) = try {
-        let folder: files.Folder = files.Folder.open("$home/renders")?.unlinked()?
+        let folder: files.Folder = Keeper.folder(home, .Renders)?
         (folder.clone(), folder.path_of(name)?)
-    } catch { files.Failed { .. } => fail undrawn("Clawban's folder for pictures can't be used.") }
+    } catch { data.Refused { why, .. } => fail undrawn(why), files.Failed { .. } => fail undrawn("Clawban's folder for pictures can't be used.") }
     let drawn: Result<(data.Drawn, Vec<u8>), outside.Failed> = try {
         if !outside.Desktop.grant(.Draw { html: html.clone(), path: file.clone(), width, scale, theme, part: part.clone() })? { fail undrawn("The canvas couldn't be drawn.") }
         let png: Vec<u8> = folder.load(name, MOST_PNG) catch { files.Failed { .. } => fail undrawn("The picture can't be read.") } ?? fail undrawn("The canvas couldn't be drawn.")

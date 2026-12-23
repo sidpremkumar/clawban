@@ -22,6 +22,13 @@ priv struct Came { drawn: Option<data.Drawn>, why: str, wishes: Vec<data.Wish>, 
 priv struct Play {
     to: Option<str> = .None, bytes: Vec<u8>, late: bool = false, was: Option<Vec<u8>> = .None, links: Vec<str> = []
     pull: Option<str> = .None, fails: Vec<(str, outside.Failed)> = [], in_home: str = "", at: str = TO
+    /// The data folder was moved, or another one is in its place.
+    is_gone: bool = false
+}
+
+layer Moved: Keeper {
+    fn save(_home: str, _boards: json.Kept<data.Workspace>) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn folder(_home: str, _which: Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "Gone." } }
 }
 
 priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
@@ -41,7 +48,9 @@ priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails {
     let canvas: data.Canvas = data.Canvas { id: base.TextId<base.of.Canvas> { text: "plan" }, title: "Plan", updated_at: AT }
     let what: data.CanvasCommand = .Draw { board: HOME, canvas: canvas.id.clone(), path, width: 800, scale: 2, pull: play.pull.clone(), part: .Some(PART), theme: .Light }
     let came: Result<data.Drawn, outside.Failed> = provide { outside.FakeSystem(system), outside.FakeGitHub(known) } {
-        provide { DrawsIt(play.bytes.clone(), play.late, wishes) } { try draw(home, canvas, "<p>", what) }
+        provide { DrawsIt(play.bytes.clone(), play.late, wishes) } {
+            if play.is_gone { provide { Moved } { try draw(home, canvas, "<p>", what) } } else { provide { Plain } { try draw(home, canvas, "<p>", what) } }
+        }
     }
     let (drawn, why): (Option<data.Drawn>, str) = match came { .Ok(made) => (.Some(made.clone()), ""), .Err(e) => (.None, in_words(e)) }
     Came {
@@ -120,5 +129,7 @@ test "after a drawing that failed nothing is left, and nothing is put anywhere" 
                 assert came.why == why && came.left == 0 && came.file.is_none() && came.github.is_empty()
             }
         }
+        let gone: Came = drawing(Play { bytes: DRAWN[..].to_vec(), is_gone: true })?
+        assert gone.why == "Gone." && gone.wishes.is_empty() && gone.left == 0
     }
 }
