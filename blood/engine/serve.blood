@@ -43,7 +43,7 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
-priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment { ms: std.sys.Clock.wall().ns / 1_000_000 } }
+priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {

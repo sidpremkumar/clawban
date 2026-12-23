@@ -18,12 +18,17 @@ test "a card tells of itself, its board and the card above it, wherever it was o
     assert changed(old, fewer) == [.Card(FIRST), .Board(HOME)] && changed(fewer, old) == changed(old, fewer)
 }
 
-test "a board tells of itself, and is gone with one word" {
+test "a board tells of itself, and with it comes and goes what is on it" {
     let (old, new): (data.Workspace, data.Workspace) = (boards()?, boards()?)
     new.boards[0].value.name = "Orchard"
     assert changed(old, new) == [.Board(HOME)]
-    new.boards.clear()
-    assert changed(old, new) == [.Board(HOME)]
+    let empty: data.Workspace = old.clone()
+    empty.boards.clear()
+    assert changed(old, empty) == [.Board(HOME)]
+    old.boards[0].value.inbox.push(json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Decision, summary: "Ship?" }))
+    old.boards[0].value.crew_messages.push(json.keep(data.CrewMessage { created_at: AT, from: "user", id: base.Id<base.of.Message> { uuid: std.Uuid { hi: 9, lo: 1 } }, text: "Hi" }))
+    old.boards[0].value.watched_prs.push(json.keep(data.PrWatch { number: 7, since: AT, thread_id: base.TextId<base.of.Thread> { text: "t" }, url: "https://example.com/pull/7" }))
+    assert changed(old, empty) == [.Board(HOME), .Inbox(HOME), .Missions(HOME), .Pulls(HOME)] && changed(empty, old) == changed(old, empty)
 }
 
 test "a canvas and a pull request tell only of what changed in them, never of a card that moves" {
