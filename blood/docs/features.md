@@ -41,7 +41,7 @@ line here is open**, that is until every line says "merged".
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
-| Settings: asking Claude, the last part | 8 | 6e | in PR #642 | – |
+| Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
@@ -88,8 +88,13 @@ line here is open**, that is until every line says "merged".
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
+<<<<<<< HEAD
 | The Getting Started tour, and Diagnostics | 8 | 6e | in PR #633 | 748 / 165 |
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | being built | 277 / 162 |
+=======
+| The Getting Started tour, and Diagnostics | 8 | 6e | in PR #644 | 748 / 165 |
+| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 2 | 6e | not begun | 180 / 60 |
+>>>>>>> clawban/blood-6e-tour
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
