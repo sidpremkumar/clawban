@@ -1,7 +1,8 @@
 // Runs one scene of one app and reads CPU and memory from outside it. measure.sh calls it:
 //   usage check                 what is compiling now, one a line
 //   usage may                   0: nobody is at the Mac and a window may open. 1: not now, and one line says why
-//   usage touched PID           0: someone touched the Mac, at once if that was under 5 minutes ago. 1: process PID ended before that
+//   usage touched PID           waits. 0: someone touched the Mac, or another reason not to run came up. 1: process PID ended before that
+//   usage end PID               the same, and it ends PID and all that PID started, children first
 // 2 is a failure, or a call that isn't one of these.
 //   usage run|try SHARED SAMPLES LOG SETTLE SECONDS ACTION SHOT -- BINARY ARGS..
 // Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
@@ -25,6 +26,8 @@ let disclaim = symbol("responsibility_spawnattrs_setdisclaim", Disclaim.self)
 let responsible = symbol("responsibility_get_pid_responsible_for_pid", Responsible.self)
 // Private too: AppKit takes a posted event's place in its window from here.
 let setPlace = symbol("CGEventSetWindowLocation", (@convention(c) (CGEvent, CGPoint) -> Void).self)
+let connection = symbol("CGSMainConnectionID", (@convention(c) () -> Int32).self)
+let spaces = symbol("CGSCopyManagedDisplaySpaces", (@convention(c) (Int32) -> Unmanaged<CFArray>).self)
 var base = mach_timebase_info_data_t()
 mach_timebase_info(&base)
 let a = CommandLine.arguments
@@ -91,15 +94,10 @@ func isSo(_ fact: String, _ real: @autoclosure () -> Bool) -> Bool { faked(fact)
 func untouched() -> Double {
     faked("idle").map { Double($0)! } ?? (1..<32).map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: $0)!) }.min()!
 }
-/// Another app's ordinary window over a whole screen, but for the strip beside a notch.
+/// An app is in full screen, on any screen: macOS gives it a space of its own, of kind 4. A window that is only as large isn't.
 func filled() -> Bool {
-    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    let frames = list.filter { $0["kCGWindowLayer"] as? Int == 0 }.compactMap { CGRect(dictionaryRepresentation: $0["kCGWindowBounds"] as! CFDictionary) }
-    return NSScreen.screens.contains { screen in
-        var all = CGDisplayBounds(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID)
-        (all.origin.y, all.size.height) = (all.minY + screen.safeAreaInsets.top, all.height - screen.safeAreaInsets.top)
-        return frames.contains { $0.contains(all) }
-    }
+    let screens = spaces(connection()).takeRetainedValue() as? [[String: Any]] ?? []
+    return screens.isEmpty || screens.contains { ($0["Current Space"] as? [String: Any])?["type"] as? Int != 0 }
 }
 /// Some app listens to a microphone. Yes when it can't be told.
 func listening() -> Bool {
@@ -128,9 +126,18 @@ func mayNot() -> String? {
     if isSo("locked", session?["CGSSessionScreenIsLocked"] as? Bool ?? (session == nil)) { return "the screen is locked" }
     if isSo("asleep", CGDisplayIsAsleep(CGMainDisplayID()) != 0) { return "the display sleeps" }
     if untouched() < 300 { return "someone used this Mac \(Int(untouched())) s ago, not 5 minutes" }
-    if isSo("filled", filled()) { return "an app fills a screen" }
+    if isSo("filled", filled()) { return "an app is in full screen" }
     if isSo("mic", listening()) { return "a microphone is in use" }
     if let who = faked("playing").map({ $0 == "0" ? nil : $0 }) ?? playing() { return "\(who) keeps the display awake" }
+    return nil
+}
+/// Waits for a reason to stop, or for the end of `pid`: a touch is seen at once, the rest within a second.
+func waitToStop(_ pid: pid_t = getpid()) -> String? {
+    for i in 0... {
+        if let why = i % 50 == 0 || untouched() < 300 ? mayNot() : nil { return why }
+        if kill(pid, 0) != 0 { return nil }
+        pause(0.02)
+    }
     return nil
 }
 if a.count == 2, a[1] == "may" {
@@ -138,10 +145,11 @@ if a.count == 2, a[1] == "may" {
     if let why { print(why) }
     exit(why == nil ? 0 : 1)
 }
-if a.count == 3, a[1] == "touched", let pid = pid_t(a[2]) {
-    while untouched() >= 300 { if kill(pid, 0) != 0 { print("process \(pid) ended"); exit(1) }; pause(0.02) }
-    print("someone touched this Mac")
-    exit(0)
+if a.count == 3, a[1] == "touched" || a[1] == "end", let pid = pid_t(a[2]), pid > 1 {
+    let why = waitToStop(pid)
+    if why != nil, a[1] == "end" { (below(pid) + [pid]).forEach { kill($0, SIGKILL) } }
+    print(why ?? "process \(pid) ended")
+    exit(why == nil ? 1 : 0)
 }
 guard a.count > 9, a[1] == "run" || a[1] == "try", let dashes = a.firstIndex(of: "--") else { fail("see the top of usage.swift") }
 let settle = Double(a[5])!, seconds = Int(a[6])!, action = a[7], command = Array(a[(dashes + 1)...])
@@ -241,7 +249,7 @@ func act(on pid: pid_t) {
 var spoiled = Set(busy().map { "\($0) ran" })
 if ProcessInfo.processInfo.environment["MEASURE_USED"] == nil {
     Thread.detachNewThread {
-        while untouched() >= 300 { pause(0.02) }
+        _ = waitToStop()
         gate.lock()
         // The app, and whoever takes its picture.
         below(getpid()).forEach { kill($0, SIGKILL) }

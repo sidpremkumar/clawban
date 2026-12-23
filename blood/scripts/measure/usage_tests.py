@@ -9,7 +9,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 USAGE = HERE.parent.parent / "build/usage"
 MAY = [("idle 300", 0, ""), ("idle 299", 1, "someone used this Mac 299 s ago"), ("idle 400 locked 1", 1, "the screen is locked"),
-       ("idle 400 asleep 1", 1, "the display sleeps"), ("idle 400 filled 1", 1, "an app fills a screen"),
+       ("idle 400 asleep 1", 1, "the display sleeps"), ("idle 400 filled 1", 1, "an app is in full screen"),
        ("idle 400 mic 1", 1, "a microphone is in use"), ("idle 400 playing Films", 1, "Films keeps the display awake")]
 RUNS = [("before its window", "", "none"), ("at rest", "window 1", "none"), ("while events are sent", "window 1", "roll:400,400")]
 
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as place:
     for facts, code, words in MAY:
         ended(usage(facts, "may")[1], code, words)
     ended(usage("idle 400", "touched", "nobody")[1], 2, "usage: ")
-    ended(usage("idle 0", "touched", os.getpid())[1], 0, "someone touched this Mac")
+    ended(usage("idle 0", "touched", os.getpid())[1], 0, "someone used this Mac")
     gone = subprocess.Popen(["true"])
     gone.wait()
     ended(usage("idle 400", "touched", gone.pid)[1], 1, "ended")
@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as place:
     time.sleep(0.3)
     assert waits.poll() is None, "it didn't wait for a touch"
     file.write_text("idle 0")
-    ended(waits, 0, "someone touched this Mac")
+    ended(waits, 0, "someone used this Mac")
     for number, (when, facts, action) in enumerate(RUNS):
         # An app without a window, which has started something itself. The odd number of seconds tells it from others, and ends it if this test fails.
         seconds = f"61.{os.getpid()}{number}"
@@ -69,4 +69,11 @@ with tempfile.TemporaryDirectory() as place:
         slowest = max(slowest, time.monotonic() - touched)
         assert not alive(seconds), f"{when}: left 5 s after the touch: {alive(seconds)}"
         ended(run, 0, "thrown away")
-print(f"OK: {len(MAY)} answers to may, 4 to touched, and a touch at {len(RUNS)} moments of a run, all gone after {slowest:.2f} s at most")
+    app = subprocess.Popen(["/bin/bash", "-c", f"/bin/sleep 62.{os.getpid()} & wait"])
+    file, guard = usage("idle 400", "end", app.pid)
+    time.sleep(0.3)
+    assert app.poll() is None and guard.poll() is None, "it didn't wait for a reason"
+    file.write_text("idle 400 locked 1")
+    ended(guard, 0, "the screen is locked")
+    assert app.wait(5) == -9 and not alive(f"62.{os.getpid()}"), "usage end left something"
+print(f"OK: {len(MAY)} answers to may, 4 to touched, 1 to end, and a touch at {len(RUNS)} moments of a run, all gone after {slowest:.2f} s at most")

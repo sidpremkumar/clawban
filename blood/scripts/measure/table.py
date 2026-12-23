@@ -42,7 +42,7 @@ def main(path):
             spoiled += r["spoiled"] != "thrown away"
             thrown += r["spoiled"] == "thrown away"
     print(f"CPU in % of one core, memory in MB, time in ms, frames a second. {spoiled} spoiled runs are left out, "
-          f"and {thrown} thrown away because someone touched the Mac.")
+          f"and {thrown} thrown away because the Mac was in use.")
     for (app, source, focus), rows in sorted(kept.items()):
         print(f"\n**{NAMES[app]}**, {source}. The focus was {'' if focus == '1' else 'not '}taken, in any scene. "
               f"Processes counted: {', '.join(sorted({p for r in rows for p in r['processes'].split('+')}))}.\n")
