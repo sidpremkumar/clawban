@@ -35,7 +35,7 @@ priv fn reply_in(line: str) -> Option<data.Reply> {
 test "whoever asks for a picture is answered once it is there, and nobody else waits for it" {
     let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
     defer Shared.release_mutex<Vec<Errand>>(move state)
-    provide { std.sys.Host, Titles, Stranger, Collects(state) } { provide { std.sys.Clock.Test } {
+    provide { std.sys.Host, Titles, Stranger, Collects(state), NoBearers } { provide { std.sys.Clock.Test } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -119,7 +119,7 @@ test "the page is read when it is its turn, and what is gone by then is said" {
         defer Shared.release_mutex<outside.System>(move system)
         let known = Shared.new_mutex<outside.Known>(outside.Known {})
         defer Shared.release_mutex<outside.Known>(move known)
-        provide { std.sys.Host, Titles, From(.Some(.App)), Collects(state), std.tasks.PoolTasks, outside.FakeSystem(system), outside.FakeGitHub(known) } {
+        provide { std.sys.Host, Titles, From(.Some(.App)), Collects(state), NoBearers, std.tasks.PoolTasks, outside.FakeSystem(system), outside.FakeGitHub(known) } {
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
