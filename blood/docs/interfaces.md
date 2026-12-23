@@ -84,14 +84,14 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 634 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 216 |
-| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say | `json`, `data`, `prompts` | 6 | 5,000 | 2,400 |
-| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside`, `prompts` | 6 | 4,900 | 2,380 |
-| `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share | | 6 | 100 | 20 |
+| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 5,000 | 2,400 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `prompts` | 6 | 4,900 | 2,380 |
+| `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they name | | 6 | 100 | 20 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,000 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,300 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
 | `themes` | T3 Code's theme as our tones | `json`, `data`, `outside`, `files` | 6 | 500 | 200 |
@@ -123,6 +123,10 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
   engine lends them the boards. What follows from a command (a mission's step that makes cards, an agent to start) comes back
   as commands in `Outcome.next`: the engine runs changes to boards in the same save, and the rest after it.
+- **A picture from a file on this Mac**: the rules say who may ask, and give `.Board(.Edit { board, edits: [.IconFrom { path }] })` back
+  in `next`, alone in its `Edit`. The engine keeps that one to itself: it reads the file, puts it into `icons` under a new name, and has
+  the rules set `Icon` instead, in the same save. If the picture can't be read, is over 5 MB or is no PNG, JPEG, GIF or WebP, the whole
+  command is refused and nothing is written. The path is a whole one: whoever takes a `~/` from the user writes it out.
 - **What was seen outside comes in as `data.Seen`**, to `page` and, in `Now`, to `apply`: the moment, the time zone, issues,
   threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
   - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no
@@ -134,18 +138,25 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   - `files` is the repo's when a plan is submitted (`Submit`). For a board without a repo the engine passes `.Some([])`: with
     `.None` every plan is refused, as nobody can tell whether two stages would write the same file.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
-- **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues`, `Noticed.IssuePushed` and
-  `CardCommand.PushIssue`. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
+- **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues` and
+  `Noticed.IssuePushed`; `Noticed.Synced` is `BoardRules`'. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
   - A pass reads Linear first, then says `Issues` once. What has to be sent comes back in `Outcome.next` as a `PushIssue` for each
     card, and is sent after the save, one after the other. How each went comes back as `IssuePushed`.
   - After `Went.Refused` the next one still goes. After `NotSent` or `Unknown` the rest isn't sent: each comes back as `NotSent`.
-  - `PushIssue` comes only from `Outcome.next`, like `MoveIssue`.
+  - `PushIssue` comes only from `Outcome.next`, like `MoveIssue`. The engine sends it after the save, with `outside.Linear`; all
+    rules refuse it, whoever gives it.
+  - What `outside.Linear` fails with says how it went: `Refused` and `NotFound` are `Went.Refused`; `Busy`, `NotReady` and `DryRun`
+    are `NotSent`; all else is `Unknown`, since the request may have got there.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
-- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with a `MissionNote`, and again at every
-  `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
+  What follows from a command isn't asked about: the rules made that themselves.
+- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with an `Owed`, which has the mission and the note, and
+  again at every `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
   through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
-  send a note, so it can't make one count as told.
+  send a note, so it can't make one count as told. A note goes in a message of its own, and a card that goes hands-off doesn't
+  take it back. While nobody has the seat none is sent. After five tries it is given up and shown like any other, and goes again
+  when it is still owed an hour later.
+- **`MissionRules.reminders` go behind the user's own words** when they send to a coordinator's thread, never behind an agent's.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
     move to another board isn't logged, as in the Rust app. Linking an issue may take the card to the column of its state: that
@@ -188,7 +199,19 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `std.json` turns half a surrogate pair into U+FFFD unless told otherwise. `store` parses with
   `std.json.ParseOptions { surrogates: .Reject }`, so it refuses such a file, and has no scanner of its own.
 - Keys are written in the order of their names, indented by two, as the Rust app does, so either app can read the other's
-  file. The Rust app keeps `changes` as an unknown key of the file.
+  file. The Rust app keeps `changes` and `outbox` as unknown keys of the file.
+- **Messages to captains, minions and mission mates** are `outbox` in `workspace.json`, saved with the change they come from.
+  After a spell with the Rust app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
+  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age
+  is its own `since`, never the file's.
+- **The Rust app's unsent messages**, in its `outbox.json`, are taken over once, at the engine's start: for each captain, minion and
+  mission mate they are shown as from before the change, and go out only if the user sends them again. Then the file goes. Left
+  there, the Rust app would send them by itself after a change back, a second time if they went out here. So the Rust app
+  doesn't know of them any more, and they wait in `workspace.json`. A file that can't be read stays, and Clawban says so.
+  All of them go out as ones that may be there already: the Rust app saves only after a send.
+  One for a thread that no board has any more is left out, with a line in `moves.log`; the file goes only once that line is there.
+- **No answer to a secret request is in `workspace.json`.** It is handed to the agent's app and forgotten; if it doesn't arrive, the
+  request is still open and asks again. The hash in `changes` leaves out the text of an answer and the value of a key.
 - Ids and time come from `base`. An id Clawban makes is a `base.Id`; one from elsewhere is a `base.TextId`.
 
 - **JSON is derived; only three things are written by hand.** Blood's derive reads and writes every record here, so no record has
@@ -263,6 +286,12 @@ What a command starts outside, such as an agent or an issue in Linear, comes aft
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
 The three commands that must tell the caller how it went (`Start`, `Draw`, `CreateTicket`) answer when it is done.
 
+**From inside.** What runs beside the engine in its process, such as `monitor`, has `data.Engine` too: `engine.Inside`. It asks from
+its own thread and gets the answer without JSON. Only `by: .Clawban` comes this way. When the engine ends it hears `Gone`.
+
+**The end.** After `Quit` the engine finishes the save it is at, answers, takes its socket away and ends the process. It doesn't
+wait for anything beside it: a service that never answers can't hold it up.
+
 **A page.** `read(Read)` gives a `Page` from memory. Pages that need the network say so in `Read`; the engine may answer with
 what it had, and says `Changed` when it has newer.
 
@@ -273,13 +302,15 @@ shows. Nothing is lost by a slow or dead listener, and none can hold up the engi
 **Over the socket.** `engine.sock` lies in the app's folder (0700, the socket 0600), and each side checks the other's user
 with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` with a `data.Call`, and the answer
 `{"v":1,"reply":…}` with a `data.Reply`, one connection for each call after
-`Hello`; the app keeps one open for `News`. A line is at most 32 MB. Another `v` is answered with `Refused`, and
+`Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
+other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`; it belongs to the engine's
 card. Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
-`by: User`. So before the first line the engine asks macOS which program is at the other end (`LOCAL_PEERPID` and the path of
-its executable) and compares that with the two in its own bundle. `Call.may_come_from` is the rule:
+`by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
+program's code, and compares that with the two in its own bundle, read at the start. Every signature has the hash, also the
+ones without a certificate our own builds have. A path or a pid could be another program's by then. `Call.may_come_from` is the rule:
 
 | Program | May |
 | --- | --- |
@@ -289,15 +320,19 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
-  too, and so is the user's word inside a record. What an agent hands in comes as `StageDraft`, `AmendmentDraft`, `InboxDraft` or
-  `CanvasDraft`, which have no room for it or for what became of it. On the Bridge, screens show the rows of which
+  too, and so is the user's word inside a record. What an agent hands in comes as a draft, such as `StageDraft`,
+  `AcceptanceDraft`, `ReviewDraft`, `InboxDraft` or `CanvasDraft`, which has no room for it, for who sent it, or for what became
+  of it. A tool that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which
   `BridgeRow.waits(at)` is true. The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
   without a card reads by the same.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
   `Decision.answered_by` and `Stage.continued_by` say whose word it was, by who asked and never by what they claim. Missing is
   "not known". `Approve`, `SendBack`, `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
-- **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
+  The engine refuses all of these when they follow from another command, whatever the rules say, and the user's alone from any other
+  caller. It looks inside a `Together` too, however deep. Until `missions` is plugged in, `Answer` and `Continue` are the user's alone.
+  `Approve` and `SendBack` name the plan's revision that was on screen, so a plan handed in just before the click isn't meant.
+- **`Together` is one tool call that changes several things of a mission**, its `Cards` included, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` or `Rex` edit by an agent that changes the board's `project_folder`.
@@ -305,11 +340,16 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
   user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
+- `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
+  boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read.
 - `Wish.Show` with an empty `what` and an `app` brings only that app to the front; with neither it is refused.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
-- `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
-  tests one that opens the socket, keeps a copy, and then becomes the app's program: a path looked up late would be fooled.
-- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app.
+- macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
+  speaks first, and why the token has to be the same after every line. The app and the MCP server do their part: they never
+  use a socket they were started with, not even as their output.
+- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app. Nor does it against one
+  that starts the app's program with a library of its own in it (`DYLD_INSERT_LIBRARIES`), for as long as the app isn't
+  signed with the hardened runtime. Step 10 decides on that; the check is the same with and without.
 
 **When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
@@ -331,7 +371,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Other programs' files: `t3.json`, the command lines' hooks and tools | `outside.Others` | `work` | `FakeSystem` |
 | Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
-| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
+| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes. `missions.Hashes` is the same for that package alone; the entry passes it on to this one | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
@@ -434,7 +474,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `import_linear_issue` | `CardCommand.ImportIssue` |
 | `import_t3_thread`, `import_rex_session` | `AgentCommand.Import`, always onto a new card; only here may an agent say hands-off |
 | `set_pr_labels` | `BoardCommand.Edit` |
-| `watch_pr` | `PullCommand.Watch`, `Unwatch`; without `pr`, `Read.Board` |
+| `watch_pr` | `PullCommand.Watch`, `Unwatch`, whose is decided by the seat; `thread` only from the user; without `pr`, `Read.Board` |
 | `start_agent`, `send_to_agent`, `answer_agent` | `AgentCommand.Start`, `Send`, `Answer` |
 | `read_agent` | `Read.Chat` |
 | `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle`, which keeps the worktree |
@@ -445,7 +485,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
 | `start_mission` | `MissionCommand.Propose` |
 | `mission_ask` | `MissionCommand.Ask` |
-| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
+| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`, and `Cards`, in one `Together`; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
 | `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
 | `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
 | `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |

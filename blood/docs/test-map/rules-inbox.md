@@ -29,8 +29,8 @@
 | `clawban-domain/src/coordinator/tests.rs` `nudges_start_after_ten_minutes_and_stop_at_three` | later: step 6: `rules`, or `monitor` for reminders |
 | `clawban-domain/src/coordinator/tests.rs` `obligations_are_dead_letters_then_stalled_items` | later: step 6: `rules`, or `monitor` for reminders |
 | `clawban-domain/src/coordinator/tests.rs` `captain_mission_mate_and_minion_keep_their_own_threads` | later: step 6: `rules`, or `monitor` for reminders |
-| `clawban-domain/src/coordinator/tests.rs` `standing_instructions_combine_every_boards_and_its_own` | later: step 6: `rules`, or `monitor` for reminders |
-| `clawban-domain/src/coordinator/tests.rs` `a_prompt_carries_the_standing_instructions` | later: step 6: `rules`, or `monitor` for reminders |
+| `clawban-domain/src/coordinator/tests.rs` `standing_instructions_combine_every_boards_and_its_own` | `prompts/sections_tests.blood` "the user's instructions come last, every board's first" |
+| `clawban-domain/src/coordinator/tests.rs` `a_prompt_carries_the_standing_instructions` | `prompts/sections_tests.blood` "the user's instructions come last, every board's first" |
 | `clawban-domain/src/coordinator/tests.rs` `version_19_tells_every_role_about_canvases_as_pictures` | later: step 6: `rules`, or `monitor` for reminders |
 | `clawban-domain/src/coordinator/tests.rs` `a_question_and_its_answer_are_each_told_once` | later: step 6: `rules`, or `monitor` for reminders |
 | `clawban-domain/src/coordinator/tests.rs` `a_merge_is_told_once_and_a_failure_is_left_to_whoever_knows_why` | later: step 6: `rules`, or `monitor` for reminders |
@@ -49,7 +49,7 @@
 | `clawban-engine/src/command/tests/canvases.rs` `a_bad_id_and_a_huge_page_are_refused` | `rules/canvases_tests.blood` "a refused canvas command says why and changes nothing" |
 | `clawban-engine/src/command/tests/canvases.rs` `no_canvas_takes_the_page_of_another` | `rules/canvases_tests.blood` "a refused canvas command says why and changes nothing" |
 | `clawban-engine/src/command/tests/canvases.rs` `a_studio_page_is_linked_once` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/coordinators.rs` `a_new_link_keeps_the_instructions_version_and_a_new_thread_does_not` | later: step 6: `rules` |
+| `clawban-engine/src/command/tests/coordinators.rs` `a_new_link_keeps_the_instructions_version_and_a_new_thread_does_not` | `rules/crew_tests.blood` "a thread takes a seat, and leaves it with the digest for the next" |
 | `clawban-engine/src/command/tests/coordinators.rs` `a_thread_that_got_new_instructions_is_stamped_wherever_it_sits` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/coordinators.rs` `a_seat_is_emptied_and_leaves_a_digest_for_the_next` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/coordinators.rs` `a_message_is_posted_to_the_board` | later: step 6: `rules` |
+| `clawban-engine/src/command/tests/coordinators.rs` `a_seat_is_emptied_and_leaves_a_digest_for_the_next` | `rules/crew_tests.blood` "a thread takes a seat, and leaves it with the digest for the next" |
+| `clawban-engine/src/command/tests/coordinators.rs` `a_message_is_posted_to_the_board` | `rules/crew_tests.blood` "a note says who left it, and the captain hears what a mission's mate posts". Wanted difference: a message to the minion says who wrote it. One from a card's agent, or from an agent of the user on no board, comes as that agent's, fenced and as no order, and settles no inbox item; the Rust app says it is from the captain |

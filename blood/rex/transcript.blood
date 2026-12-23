@@ -63,7 +63,7 @@ priv fn Tail.take(mut tail: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>
         if new[i] != '\n' { continue }
         if !tail.skips && i - start <= LONGEST_ENTRY {
             tail.lines += 1
-            tail.items.append_move(items(secrets, std.text.from_utf8_lossy(new[start..i]), tail.lines))
+            take_line(secrets, std.text.from_utf8_lossy(new[start..i]), tail.lines, mut tail.items)
         }
         tail.skips = false
         start = i + 1
@@ -79,18 +79,17 @@ priv fn Tail.take(mut tail: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>
     if tail.before.len() > COMPARED { tail.before = tail.before[tail.before.len() - COMPARED..].to_vec() }
 }
 
-/// What one line of a transcript says. The tools' answers come as if the user had said them.
-fn items(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: u64) -> Vec<data.ChatItem> {
-    let out: Vec<data.ChatItem> = []
-    let .Some(all) = object(line) else { return out }
-    let .Some(message) = part(all, "message") else { return out }
+/// Adds what one line of a transcript says. The tools' answers come as if the user had said them; each goes to its call.
+fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: u64, mut out: Vec<data.ChatItem>) {
+    let .Some(all) = object(line) else { return }
+    let .Some(message) = part(all, "message") else { return }
     let id = text_in(all, "uuid") ?? "line-$number"
     let at = base.Moment.parse(text_in(all, "timestamp") ?? "")
     let by: data.Speaker = if (text_in(message, "role") ?? text_in(all, "type") ?? "") == "user" { .User } else { .Agent }
     if text_in(message, "content") is .Some(said) {
         let text = shown(secrets, said)
         if !text.is_empty() { out.push(data.ChatItem { at, by, id: "$id-0", text }) }
-        return out
+        return
     }
     let blocks = objects_in(message, "content") ?? []
     for i in 0..blocks.len() {
@@ -102,22 +101,55 @@ fn items(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: u64)
                 item.text = shown(secrets, text_in(block, "text") ?? "")
             }
             "thinking" => {
-                item.tool = .Some("Thinking")
+                item.body = .Thought
                 item.text = shown(secrets, text_in(block, "thinking") ?? "")
             }
             "tool_use" => {
-                let input = if block.get_view("input") is .Some(input) { if input.is_object() || input.is_array() { std.json.encode<std.json.Value>(input.to_owned()) } else { "" } } else { "" }
-                item.tool = .Some(shown(secrets, "${text_in(block, "name") ?? "tool"} $input"))
+                let input = if part(block, "input") is .Some(given) { given } else { std.json.Value.Null }
+                let (tool, text) = call(text_in(block, "name") ?? "tool", input)
+                // By its own id, which its result names.
+                item.id = text_in(block, "id") ?? item.id.clone()
+                item.state = .Running
+                item.text = shown(secrets, text)
+                item.body = .Call { tool, input: if input.is_null() { "" } else { shown(secrets, std.json.encode<std.json.Value>(input)) }, output: "", drawn: .None }
             }
             "tool_result" => {
-                item.tool = .Some("Tool result")
-                item.text = shown(secrets, text_in(block, "content") ?? std.text.join([text_in(one, "text") ?? "" for one in objects_in(block, "content") ?? []], "\n"))
+                let output = shown(secrets, text_in(block, "content") ?? std.text.join([text_in(one, "text") ?? "" for one in objects_in(block, "content") ?? []], "\n"))
+                let has_failed = if block.get_view("is_error") is .Some(flag) { flag.as_bool() ?? false } else { false }
+                let state: data.ChatState = if has_failed { .Failed } else { .Done }
+                let of = text_in(block, "tool_use_id") ?? ""
+                let found = false
+                for other in mut out {
+                    if other.id == of && other.body is .Call { tool, input, .. } {
+                        other.body = .Call { tool, input: input.clone(), output: output.clone(), drawn: .None }
+                        other.state = state
+                        found = true
+                    }
+                }
+                if found || output.is_empty() { continue }
+                // Its call was too long ago, or too long.
+                item.text = "Tool result"
+                item.state = state
+                item.body = .Call { tool: .Other, input: "", output, drawn: .None }
             }
             _ => { continue }
         }
-        if !item.text.is_empty() || text_in(block, "type") == .Some("tool_use") { out.push(item) }
+        if !item.text.is_empty() { out.push(item) }
     }
-    out
+}
+
+/// What a tool of Claude Code's does, and in a line of Markdown what it was called for.
+priv fn call(name: str, input: std.json.Value) -> (data.ChatTool, str) {
+    let (tool, did, key): (data.ChatTool, str, str) = match name {
+        "Edit" | "MultiEdit" | "Write" => (.Edit, "Edited", "file_path"), "NotebookEdit" => (.Edit, "Edited", "notebook_path")
+        "Bash" => (.Command, "Ran", "command"), "Read" => (.Search, "Read", "file_path"), "Grep" | "Glob" => (.Search, "Searched for", "pattern")
+        "WebFetch" => (.Web, "Opened", "url"), "WebSearch" => (.Web, "Searched the web for", "query")
+        "Task" | "Agent" => (.Subagent, "Asked a subagent:", "description"),
+        _ => (if name.starts_with("mcp__") { .Mcp } else { .Other }, "Used", ""),
+    }
+    // A mark of Markdown in the agent's words would end the quote.
+    let what = one_line(if key.is_empty() { name.clone() } else { text_in(input, key) ?? name.clone() }, 200).replace("`", "'")
+    (tool, "$did `$what`")
 }
 
 /// Without secrets, and not longer than a reader wants it.

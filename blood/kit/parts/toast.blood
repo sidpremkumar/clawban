@@ -177,7 +177,7 @@ pub fn toasts<Msg>(mut v: ui.View<Msg>, ts: Toasts, t: Theme, send: |ToastIn| ->
                 v.stack_ix(s.id, ui.Box { style: own }) { mut v =>
                     // Holding it under the pointer makes a toast a stop for Tab, so there Escape dismisses it.
                     v.on_key(.Escape, ui.Mods {}, send(.Dismiss { id: s.id }))
-                    card(mut v, s, t, send)
+                    raised(mut v, .Fill, RADIUS_LG, t) { mut v => card(mut v, s, t, send) }
                 }
                 v.on_input { move e => match e.kind {
                     .Move => if s.over { .Pass } else { .Send(send(.Over { id: s.id, on: true })) }

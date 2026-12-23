@@ -10,7 +10,7 @@ const MOST_CHATS: u64 = 8
 /// What was read for an agent's chat.
 struct Chat { tail: Tail = Tail {}, captured_at: Option<u64> = .None, screen: str = "" }
 
-/// The newest `most` entries, or those before the one with the id `before`. Rex can say nothing of messages that wait, and what an
+/// The newest `most` entries, or those before the one with the id `before`: none once that one is gone. Rex can say nothing of messages that wait, and what an
 /// agent asks is answered in Rex. The thread's status is only what the hook said and events told: [[look]] asks Rex.
 fn chat(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, most: u32, before: Option<str>)
     -> data.ChatPage needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
@@ -25,9 +25,14 @@ fn chat(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<key
     }
     let all = got?
     let end = all.len()
-    if before is .Some(first) { for i in 0..all.len() { if all[i].id == first { end = i } } }
+    if before is .Some(first) {
+        end = 0
+        for i in 0..all.len() { if all[i].id == first { end = i } }
+    }
     let start = end - std.num.min<u64>(end, most.to_u64())
     let agent = if end_of(state, pane.block_id.text) is .Some(e) { ended(pane, e) } else { going(pane, last, false, base.Moment.at(std.sys.Clock.wall())) }
+    // Its result won't come any more.
+    if agent.status is .Completed | .Failed { for item in mut all { if item.state == .Running { item.state = .Stopped } } }
     data.ChatPage {
         items: all[start..end].to_vec(), more: start > 0
         thread: data.Thread { folder: if folder.is_empty() { .None } else { .Some(folder) }, id, pane: .Some(pane.clone()), runtime: .Rex, status: agent.status, title: "", updated_at: agent.updated_at }

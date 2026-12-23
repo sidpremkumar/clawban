@@ -32,7 +32,7 @@ pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mut
             .Settle(true) => settle(state, secrets, places, pane)?,
             .LetGo => clean_up(state, secrets, places, pane, "detach"),
             .Show => show(secrets, pane)?,
-            .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop | .SetModel(_) | .Settle(false) | .Rename(_) | .Restart => { fail refused("Rex can't do that.") }
+            .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop | .SetModel { .. } | .Settle(false) | .Rename(_) | .Restart => { fail refused("Rex can't do that.") }
         }
     }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } {

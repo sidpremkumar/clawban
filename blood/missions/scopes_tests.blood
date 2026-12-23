@@ -1,0 +1,57 @@
+/// Which files two stages could both write.
+namespace missions
+
+priv fn problems(stages: Vec<data.StageDraft>, files: Vec<str>) -> str {
+    let got: Result<Vec<json.Kept<data.Stage>>, data.Refused> = try checked_stages(stages, files)
+    if got is .Err(refused) { refused.quoted.clone() } else { "" }
+}
+
+priv fn meets(a: str, b: str, files: Vec<str>) -> str { problems([staged(0, [], [a.clone()]), staged(1, [], [b.clone()])], files) }
+
+test "an entry has to be a path in the repository" {
+    let long: str = std.text.repeat("a", SCOPE_MOST + 1)
+    for bad in ["", long, "/etc/passwd", "~/code/foo.swift", "./Sources/Foo.swift", "Sources/../Secrets.swift", "Sources//Foo.swift", "Sources/Foo/", "Sources/[unclosed.swift", "a\\b", "new: ", "new: Sources/*.swift", "new: /abs/path.swift", "new: Sources/../escape.swift"] {
+        assert problems([data.StageDraft { write_scopes: .Some([bad.clone()]), ..plain(0) }], []).starts_with("PKT-SCOPE-001: Stage S1 ")
+    }
+    let nested: data.StageDraft = data.StageDraft { write_scopes: .Some(["new: Sources/Foo", "new: Sources/Foo/bar.swift"]), ..plain(0) }
+    assert problems([nested], []).contains("conflicting new: paths \"new: Sources/Foo\" and \"new: Sources/Foo/bar.swift\"")
+}
+
+test "globs that match the same tracked file overlap, and the file is named" {
+    let files: Vec<str> = ["Sources/Models/Missions.swift", "Sources/Views/MissionViews.swift", "Sources/Tools.swift", "Tests/MissionTests.swift"]
+    let overlap: str = meets("Sources/Models/*.swift", "Sources/**/*.swift", files)
+    assert overlap.starts_with("PKT-SCOPE-002: ")
+    assert overlap.contains("on \"Sources/Models/Missions.swift\" (S1: \"Sources/Models/*.swift\", S2: \"Sources/**/*.swift\")")
+    assert meets("Sources/Models/*.swift", "Sources/Views/*.swift", files) == ""
+    // One matches files and the other none: they don't meet.
+    assert meets("Sources/**/*.swift", "Sources/**/Nowhere/*.swift", files) == ""
+    // One after the other, two stages may write the same file.
+    assert problems([staged(0, [], ["Sources/Tools.swift"]), staged(1, [0], ["Sources/Tools.swift"])], files) == ""
+    // Over a new folder there is no file to go by.
+    assert meets("Sources/New/**", "Sources/New/Models/*.swift", files).contains("\"Sources/New/**\" intersects \"Sources/New/Models/*.swift\"")
+    assert meets("Sources/NewA/**", "Sources/NewB/**", files) == ""
+}
+
+test "a new path meets what is in it and the globs that reach it" {
+    let files: Vec<str> = ["Sources/Export/GPXWriter.swift"]
+    assert meets("new: Sources/Foo", "new: Sources/Foo/bar.swift", files).contains("Sources/Foo")
+    assert meets("new: Sources/Foo", "new: Sources/FooBar/bar.swift", files) == ""
+    assert meets("new: Sources/Export/Zip.swift", "Sources/Export/*.swift", files).contains("on \"Sources/Export/Zip.swift\"")
+    assert meets("Sources/Foo/*.swift", "new: Sources/Foo", files) != ""
+}
+
+test "without a list of files globs are compared as patterns" {
+    for (a, b, wanted) in [
+        ("Sources/Models/*.swift", "Sources/**/Missions.swift", true)
+        ("Sources/Foo*.swift", "Sources/*Bar.swift", true)
+        ("Sources/Foo*.swift", "Sources/Bar*.swift", false)
+        ("Sources/[a-c]*.swift", "Sources/[d-f]*.swift", false)
+        ("Sources/[a-d]*.swift", "Sources/[d-f]*.swift", true)
+        ("Sources/[!a]*.swift", "Sources/a*.swift", false)
+        ("Sources/A?.swift", "Sources/Ab.swift", true)
+    ] {
+        assert (meets(a, b, []) != "") == wanted
+        assert (conflict([a.clone()], "S1", [b.clone()], "S2").is_some()) == wanted
+    }
+    assert conflict(["a//b"], "S1", ["c"], "S2") == .Some("S1 has an invalid write_scope \"a//b\".")
+}
