@@ -70,7 +70,8 @@ pub struct Bridge {
     /// The boards' icons, as the sidebar has them.
     pub icons: Vec<(base.Id<base.of.Board>, kit.BoardIcon)> = []
     pub outs: Vec<Out> = []
-    rows: Vec<data.BridgeRow> = []
+    /// What waits, also what a coordinator still has. The window counts these for the sidebar, so that it has no copy of its own.
+    pub rows: Vec<data.BridgeRow> = []
     lines: Vec<Line> = []
     /// The items in the order of `lines`, by their keys.
     keys: Vec<str> = []
@@ -288,7 +289,10 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
         .Go { key } => s.go_on(key)
-        .Show(place) => if !(place is .Page { url }) || base.is_web(url) { s.outs.push(.Show(place.clone())) }
+        .Show(place) => {
+            let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
+            if opens { s.outs.push(.Show(place.clone())) }
+        }
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
         .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
