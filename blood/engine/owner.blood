@@ -157,6 +157,8 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
             // Until then they are the user's alone, whatever stands in for those rules.
             if ask.by != .User { fail data.Refused { why: "Only the user says that about a mission." } }
         }
+        // Whatever the rules say to it, and whoever asks, also Clawban itself.
+        if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
         if command is .Crew(.SendAgain { board }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }

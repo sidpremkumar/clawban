@@ -163,9 +163,13 @@ test "what a sync says of issues goes to its own rules, and what it has to send 
         let .Card(.PushIssue(push)) = done.after[0] else { assert false; return }
         let _ = o.act(noticing(.IssuePushed { push: push.clone(), went: .Unknown }), AT)?
         assert titles(opened("three")?)[0] == "\"Unknown\""
-        // Nobody else sends one.
-        for by in [data.Caller.User, .Agent] {
-            assert why(try o.act(data.Ask { change: "p", by, command: .Card(.PushIssue(push.clone())) }, AT)) == "Only Clawban sends a card to Linear."
+        // Nobody asks for one, not even Clawban: it only follows.
+        let move_it: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+        for by in [data.Caller.User, .Agent, .Clawban] {
+            for command in [data.Command.Card(.PushIssue(push.clone())), move_it.clone()] {
+                let done: Done = o.act_all([data.Ask { change: "p", by, command: command.clone() }], AT)
+                assert why(done.answers[0]) == "Only what a rule planned goes to Linear." && done.after.is_empty()
+            }
         }
     }
 }
