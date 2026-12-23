@@ -40,16 +40,7 @@ fn Rig.news(mut r: Rig) {
     r.settle()
 }
 
-fn Rig.settle(mut r: Rig) {
-    let shell = ui.FakeShell {}
-    r.w.invalidate()
-    for _ in 0..6 {
-        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w, 0) { return }
-        r.w.invalidate()
-    }
-    assert false
-}
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, 0) }) }
 
 priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     a.s.on(move m, mut cmds)
@@ -65,31 +56,16 @@ fn Rig.input(mut r: Rig, ev: ui.Input) {
 fn Rig.tell(mut r: Rig, move what: In) {
     let cmds = hear(mut r.a, move what, ui.Cmds.new<In>())
     r.settle()
-    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
+    for key in hands.focuses(mut cmds) { r.input(.Focus { id: key }) }
 }
 
-/// What is read aloud, a line each, then the names alone: `speak` doesn't keep letters like “ and … whole.
-fn Rig.says(r: Rig) -> str {
-    let (out, names) = ("", "")
-    for n in r.w.a11y.curr.nodes {
-        out.push("${r.w.a11y.speak(n.id)}\n")
-        names.push("${std.text.from_utf8_lossy(r.w.a11y.curr.bytes[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()])}\n")
-    }
-    "$out$names"
-}
+/// Whether a screen reader finds these words.
+fn Rig.reads(r: Rig, words: str) -> bool { "${hands.says(r.w)}\n".contains(hands.spoken(words)) }
 
 /// Whether the tab of a canvas shows and is the chosen one.
 fn Rig.is_on(r: Rig, id: str) -> bool { r.w.a11y.speak(r.a.s.tab_id(cv(id))).ends_with(", selected") }
 
-fn Rig.press(mut r: Rig, name: str) {
-    let at = ui.Id.none()
-    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with("$name, button") { at = n.id } }
-    let .Some(q) = r.w.rect_of(at) else { assert false; return }
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    r.input(.Move { x, y })
-    r.input(.Down { x, y })
-    r.input(.Up { x, y })
-}
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, "$name, button") { r.input(ev) } }
 
 fn Rig.menu(r: Rig, of: Of) -> str { r.a.s.menu(of, { _what => 0u8 }).lines() }
 
@@ -109,6 +85,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Tell { slot, name, json } => out.push("tell $slot $name $json\n")
             .Again(id) => out.push("again ${id.text}\n")
             .Copy { text } => out.push("copy $text\n")
+            .Ask { query, minutes } => out.push("ask ${query.expr ?? "-"} $minutes\n")
             .Menu { of, x, y } => out.push(match of { .Tab(id) => "menu ${id.text} ${x > 0.0 && y > 0.0}\n", .Options => "options ${x > 0.0 && y > 0.0}\n" })
         }
     }
@@ -117,11 +94,11 @@ fn Rig.outs(mut r: Rig) -> str {
 
 test "a tab shows its canvas and the app keeps the pick" {
     let r = rig()
-    assert r.a.s.on_show() == .Some(cv("status")) && r.is_on("status") && r.says().contains("Status, favorite, button") && !r.says().contains("\nWhat is left")
+    assert r.a.s.on_show() == .Some(cv("status")) && r.is_on("status") && r.reads("Status, favorite, button") && !r.reads("\nWhat is left")
     r.press("Trail plan")
-    assert r.outs() == "keep plan\n" && r.a.s.on_show() == .Some(cv("plan")) && r.says().contains("\nWhat is left of the trail")
+    assert r.outs() == "keep plan\n" && r.a.s.on_show() == .Some(cv("plan")) && r.reads("\nWhat is left of the trail")
     // One that is far along is brought into sight, and one that is gone gives way to the first.
-    assert !r.says().contains("Another canvas 9")
+    assert !r.reads("Another canvas 9")
     r.a.s.picked = .Some(cv("more-9"))
     r.page.canvases.push(a_canvas("late", "Late"))
     r.news()
@@ -152,12 +129,12 @@ test "the yard keeps its pick until another canvas is the main one, and a missio
     assert r.a.s.on_show() == .Some(cv("more-1"))
     r.page.canvases = [a_canvas("status", "Status")]
     r.news()
-    assert r.a.s.on_show() == .Some(cv("status")) && !r.says().contains("Canvas options")
+    assert r.a.s.on_show() == .Some(cv("status")) && !r.reads("Canvas options")
     let own = rig(.Mission(cv("plan")))
-    assert own.a.s.on_show() == .Some(cv("plan")) && !own.says().contains("Canvas options") && !own.says().contains("Status")
+    assert own.a.s.on_show() == .Some(cv("plan")) && !own.reads("Canvas options") && !own.reads("Status")
     own.page.canvases = [a_canvas("status", "Status"), a_canvas("more-1", "More")]
     own.news()
-    assert own.a.s.on_show() == .Some(cv("status")) && own.says().contains("Canvas options")
+    assert own.a.s.on_show() == .Some(cv("status")) && own.reads("Canvas options")
 }
 
 test "a tab is named in the chat with ⌘ held, and its menu opens by right click and by ⇧F10" {
@@ -185,10 +162,10 @@ test "a canvas goes only after the user said so" {
     for (press, outs) in [("Keep Canvas", ""), ("Delete Canvas", "delete status true\n")] {
         r.tell(.Delete(cv("status")))
         assert r.outs() == ""
-        assert r.says().contains("Delete “Status”?")
+        assert r.reads("Delete “Status”?")
         assert r.w.a11y.speak(r.w.focused()).starts_with("Keep Canvas")
         r.press(press)
-        assert r.outs() == outs && !r.says().contains("Delete “Status”?")
+        assert r.outs() == outs && !r.reads("Delete “Status”?")
     }
     r.tell(.Delete(cv("status")))
     r.input(.Key { key: .Escape })
@@ -206,13 +183,13 @@ test "a page elsewhere is linked, renamed and unlinked" {
     let r = rig()
     let wrong: str = "That isn't a Studio canvas link or id."
     r.tell(.Link { address: "", title: "" })
-    assert !r.says().contains(wrong)
+    assert !r.reads(wrong)
     r.input(.Commit { text: "https://example.com/board" })
     r.input(.Key { key: .Enter })
-    assert r.says().contains(wrong) && r.outs() == ""
+    assert r.reads(wrong) && r.outs() == ""
     r.input(.Key { key: .Char { ch: 97 }, mods: ui.Mods { cmd: true } })
     r.input(.Commit { text: "https://studio.vitalize.build/c/roadmap-1" })
-    assert !r.says().contains(wrong)
+    assert !r.reads(wrong)
     r.input(.Key { key: .Enter })
     assert r.outs() == "link roadmap-1 -\n" && r.a.s.asking is .None
     r.board.board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: cv("roadmap-1"), title: "Canvas" })]
@@ -238,7 +215,7 @@ test "without a canvas it says who draws one, and every control is reached with 
     none.page.canvases = []
     none.board.main_canvas = .None
     none.news()
-    assert none.says().contains("No canvas yet") && none.says().contains("Link Canvas…") && !none.says().contains("Canvas options")
+    assert none.reads("No canvas yet") && none.reads("Link Canvas…") && !none.reads("Canvas options")
     let linking = rig()
     linking.board = r.board.clone()
     linking.news()
