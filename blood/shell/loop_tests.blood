@@ -80,3 +80,10 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
         }
     }
 }
+
+test "each bit of the system's state is one setting" {
+    let cases: [(u64, System); 5] = [
+        (0, System {}), (1, System { dark: true }), (2, System { contrast: true }), (4, System { less_motion: true }), (8, System { bars: .Always })
+    ]
+    for (bits, is) in cases { assert system_of(bits) == is }
+}

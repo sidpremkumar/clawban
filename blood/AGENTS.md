@@ -63,6 +63,13 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
 | `kit.Look`, `kit.LookMode` | Dark or Light; and what Settings holds: System, Dark, Light |
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's |
+| `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
+| `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
+| `kit.Layers`, with `sheet`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
+| `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
+| `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
+
+`mac parts` shows them all and `kit/parts/scenes.blood` is the example for each.
 
 Put a new colour or size in those tables, never in a screen.
 
@@ -119,6 +126,9 @@ answer is exit 0, or exit 1 with the reason:
 
 ## Limits of Blood 0.0.19 that cost the trials time
 
+- `describe`, `decorative` and `on_key` go to the node declared last, which after a closed container is its last descendant:
+  write them as the first lines inside it. `on_input` does go to the container just closed, and makes it a stop for Tab.
+- A box with the `overlay` style takes the pointer and keys from whatever it covers, also from the box around it.
 - `[T; N]` takes a number, not a named constant. A labelled argument can't skip one with a default before it.
 - No `Copy` over 64 bytes: `lint` counts it as a finding. Parameters borrow anyway.
 - `ui.app.Runner` draws before the app can place a native view, so it trails by a frame: hence our loop in `shell`.

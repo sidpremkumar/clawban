@@ -164,10 +164,15 @@ priv fn Pane.rest<Win, Msg>(mut p: Pane<Win, Msg>) needs { ui.WindowHost } {
     p.ticking = false
 }
 
+/// Reads the bits of `read_system` in `native/app.m`.
+priv fn system_of(bits: u64) -> System {
+    System { dark: (bits & 1) != 0, contrast: (bits & 2) != 0, less_motion: (bits & 4) != 0, bars: if (bits & 8) != 0 { .Always } else { .WhenScrolling } }
+}
+
 /// Tells the app what changed around it.
 priv fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     let bits = Native.system()
-    let is = System { dark: (bits & 1) != 0, contrast: (bits & 2) != 0, less_motion: (bits & 4) != 0 }
+    let is = system_of(bits)
     if l.system is .None || l.system is .Some(was) && was != is {
         l.system = .Some(is)
         for p in mut l.panes { p.scene.prefer(motion_of(is)) }
@@ -218,7 +223,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
-            .Say { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, true) }
+            .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
         }
     }
 }
