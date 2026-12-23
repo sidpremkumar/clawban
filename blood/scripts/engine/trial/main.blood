@@ -85,18 +85,10 @@ priv fn begin() -> u8 needs { Needs } {
         } }
         provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoLinear, NoRepos, NoWeb, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
             provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-                scope {
-                    let server = fork { with_server(b.place) }
-                    engine.main.run(mut b)
-                    std.tasks.Task.join_ok(move server)
-                }
+                engine.main.run(mut b, if std.sys.Env.var("WITH_SERVER").is_some() { std.sys.Env.var("HOME") } else { .None })
             }
         }
         b.release()
     }
     0
-}
-
-priv fn with_server(place: store.Place) needs { std.sys.Env, engine.Codes, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
-    if std.sys.Env.var("WITH_SERVER").is_some() { engine.keep_server(place, std.sys.Env.var("HOME") ?? "") }
 }

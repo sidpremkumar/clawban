@@ -67,7 +67,7 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
 }
 
 /// What `run` does beside serving.
-pub bundle Runs = { engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.Jobs }
+pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.Jobs }
 
 /// For the watchers, on their own thread.
 pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
@@ -75,12 +75,16 @@ pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
 }
 
 /// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
-pub fn run(mut b: Begun) needs { Runs, std.tasks.Tasks, std.os.Libc } {
+/// With `home`, the user's, it keeps the MCP server running beside it. So far only a trial does.
+pub fn run(mut b: Begun, home: Option<str> = .None) needs { Runs, std.tasks.Tasks, std.os.Libc } {
+    let place: store.Place = b.place.clone()
     scope {
+        let server = fork { if home is .Some(user) { engine.keep_server(place, user) } }
         let watchers = fork { monitor.watch() }
         let workers = fork { engine.work_off() }
         let crew = fork { tend() }
         b.server.run(mut b.hub, b.listener, b.desk)
+        std.tasks.Task.join_ok(move server)
         std.tasks.Task.join_ok(move watchers)
         std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move crew)
