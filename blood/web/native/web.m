@@ -442,9 +442,11 @@ uint64_t WEB(connect)(const uint8_t *url, size_t url_len, const uint8_t *headers
         if (!request) return refuse(WEB_E_ADDRESS);
         Exchange *exchange = [Exchange new];
         if (!exchange) return 0;
-        NSURLSessionWebSocketTask *task = [session() webSocketTaskWithRequest:request];
+        NSURLSession *own = session();
+        NSURLSessionWebSocketTask *task = [own webSocketTaskWithRequest:request];
         task.maximumMessageSize = (NSInteger)MIN(max_bytes, (uint64_t)NSIntegerMax);
         [exchange start:task within:timeout_ms];
+        [own finishTasksAndInvalidate];
         return keep(exchange);
     }
 }
