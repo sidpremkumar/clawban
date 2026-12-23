@@ -1,0 +1,78 @@
+/// Each test starts its own server. None of them leaves this machine.
+namespace https_trial
+
+/// Compares with the name in front, so a failure says which case it was.
+priv fn check_all(cases: Vec<Case>) needs { std.test.Asserts } {
+    for case in cases {
+        assert "${case.name}: ${case.actual}" == "${case.name}: ${case.expected}"
+    }
+}
+
+test "requests" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all(request_cases(ports)) }? }
+}
+
+test "streams, size limits and timeouts" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all(stream_cases(ports)) }? }
+}
+
+test "cancelling" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all(cancel_cases(ports)) }? }
+}
+
+test "servers that fail" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all(failure_cases(ports)) }? }
+}
+
+test "redirects" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all(redirect_cases(ports)) }? }
+}
+
+test "certificates, by a client that trusts the run's CA" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all(certificate_cases(ports)) }? }
+}
+
+test "WebSockets" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all(socket_cases(ports)) }? }
+}
+
+test "guarded downloads" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all(guarded_cases(ports)) }? }
+}
+
+test "a thousand requests with random cancels leave nothing behind" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, httpskit.Sys,
+        https.Native.TestBuild, https.Https.Live, https.Sockets.Live, https.Names.Live,
+    } { httpskit.with_server<std.tasks.NoError> { ports => check_all([thousand(ports)]) }? }
+}
+
+test "the normal client refuses every bad certificate" {
+    provide { std.sys.Host, httpskit.Sys, https.Sys, https.Native.Live, https.Https.Live } {
+        httpskit.with_server<std.tasks.NoError> { ports => check_all(normal_refusals(ports)) }?
+    }
+}
