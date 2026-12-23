@@ -24,8 +24,11 @@ pub struct Window {
     chats: Chats
     /// The board whose captain's chat is open.
     on: Option<base.Id<base.of.Board>> = .None
+    /// What that board uses, once its page is there, and how the services stand.
+    uses: Uses = Uses {}
+    services: data.Connections = data.Connections {}
     /// The pages on screen, as they were asked for last.
-    reads: Vec<data.Read> = [.Boards, .Bridge]
+    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections]
     stand: Stand = .Starting
     orders: Vec<ToLink> = []
     /// How many frames gave orders.
@@ -53,7 +56,7 @@ pub struct Window {
 
 fn Window.new() -> Window {
     let screens = ui.key("mac").child("screens")
-    Window { side: sidebar.Sidebar.new(screens.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(screens.child("rest").child("middle").child("talk")), orders: [.Show([.Boards, .Bridge])] }
+    Window { side: sidebar.Sidebar.new(screens.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(screens.child("rest").child("middle").child("talk")), orders: [.Show([.Boards, .Bridge, .Connections])] }
 }
 
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
@@ -100,7 +103,15 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
             }
-            .Board(page) => if w.side.on == .Board(page.board.id) { w.chats.go(captain_of(page.board), "Captain", "The captain") }
+            .Board(page) => if w.side.on == .Board(page.board.id) {
+                w.chats.go(captain_of(page.board), "Captain", "The captain")
+                w.uses = uses_of(page.board)
+            }
+            .Connections(known) => {
+                w.services = known.clone()
+                w.side.services = known.rows.clone()
+                w.side.offers_rex = known.offers_rex
+            }
             .Chat(page) => w.chats.page(it.read, page)
             .Bridge(rows) => w.side.waiting = rows.len()
             _ => ()
@@ -128,11 +139,12 @@ priv fn captain_of(board: data.Board) -> Option<base.TextId<base.of.Thread>> { i
 
 /// After each message and each frame: the engine's pages for what is on screen now.
 fn Window.read(mut w: Window) {
-    let reads: Vec<data.Read> = [.Boards, .Bridge]
+    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections]
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     // Nobody writes to the last board's captain under the name of the next.
     if on != w.on {
         w.on = on
+        w.uses = Uses {}
         w.chats.go(.None, "", "")
     }
     if on is .Some(board) { reads.push(.Board(board)) }
@@ -249,6 +261,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         v.col("rest", ui.Box.fill()) { mut v =>
             draw_bar(w, t, mut v)
             draw_line(w, t, mut v)
+            draw_banners(w, t, mut v)
             draw_middle(w, t, mut v)
         }
     }

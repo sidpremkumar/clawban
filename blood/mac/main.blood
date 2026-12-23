@@ -10,6 +10,8 @@ pub enum Msg {
     Side { what: sidebar.In }
     /// A line of the item in the menu bar.
     Tray { what: TrayIn }
+    /// A button over the board.
+    Banner { does: BannerDo }
     Chat { it: chat.In }
     /// The engine's threads brought something.
     Came { it: Came }
@@ -167,6 +169,10 @@ impl shell.App<Win, Msg> for Mac {
             }
             .Side { what } => a.on_side(what.clone(), mut cmds)
             .Tray { what } => a.on_tray(what, mut cmds)
+            .Banner { does } => {
+                let later = a.window.heed_banner(does)
+                if later != "" { a.not_yet(later, mut cmds) }
+            }
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
                 a.window.stand = .Starting
