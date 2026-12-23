@@ -63,7 +63,7 @@ fn approve(mut m: data.Mission, board: data.Board, skip_review: bool, now: data.
 }
 
 /// What GitHub says of a pull request, else its agent's app: `open`, `draft`, `merged`, `closed` or `unknown`.
-priv fn Site.state_word(s: Site, pull: data.PullRequest) -> str {
+fn Site.state_word(s: Site, pull: data.PullRequest) -> str {
     let details: Option<data.Pull> = s.pull(pull.url)
     let state: Option<data.PrState> = if details is .Some(d) { .Some(d.state) } else { pull.state }
     if state == .Some(.Open) && details is .Some(d) && d.draft { return "draft" }

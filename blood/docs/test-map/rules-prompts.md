@@ -31,10 +31,10 @@
 | `clawban-engine/src/crew/tests.rs` `a_rex_captain_is_let_go_of_only_once_its_successor_runs` | later: step 6: starting and settling coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_captain_can_start_in_another_cli_than_the_boards` | later: step 6: starting and settling coordinators |
 | `clawban-engine/src/crew/tests.rs` `an_emptied_seat_lets_go_of_its_rex_pane_and_leaves_a_t3_thread` | later: step 6: starting and settling coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_mission_handed_over_is_announced` | later: step 6: `missions` |
+| `clawban-engine/src/crew/tests.rs` `a_mission_handed_over_is_announced` | `missions/seats_tests.blood` "a mission that was under way is handed to its mate, and the captain hears so" |
 | `clawban-engine/src/crew/tests.rs` `each_coordinator_gets_the_model_the_board_has_for_it` | later: step 6: starting and settling coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_board_keeps_the_minion_it_has` | later: step 6: starting and settling coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_minion_stays_when_the_captain_cant_start` | later: step 6: starting and settling coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_mission_mate_is_told_of_its_own_mission_and_no_other` | later: step 6: `missions` |
-| `clawban-engine/src/crew/tests.rs` `a_mate_that_takes_over_is_told_where_the_mission_stands` | later: step 6: `missions` |
+| `clawban-engine/src/crew/tests.rs` `a_mission_mate_is_told_of_its_own_mission_and_no_other` | `missions/mate_tests.blood` "a mission mate is told of its own mission and no other" |
+| `clawban-engine/src/crew/tests.rs` `a_mate_that_takes_over_is_told_where_the_mission_stands` | `missions/mate_tests.blood` "a mate that takes over is told where the mission stands" |
 | `clawban-engine/src/crew/tests.rs` `a_mission_that_is_gone_gets_no_mate` | later: step 6: `missions` |
