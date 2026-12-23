@@ -23,7 +23,7 @@ pub struct BadgeLook {
 
 pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, text: str, b: BadgeLook, t: Theme) {
     let dark = t.look is .Dark
-    let (base, ink) = match b.tint { .Some(c) => (c, c.color()), .None => (t.ink(), t.color(.TextDim)) }
+    let (base, ink) = match b.tint { .Some(c) => (c, t.written(c)), .None => (t.ink(), t.color(.TextDim)) }
     let role: TextRole = match b.as_ { .Mono => .Mono, .Chip => .Meta, .Pill => .Micro }
     // How strong the fill and the edge are.
     let (fill, edge): (f64, f64) = match b.tint {

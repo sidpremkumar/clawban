@@ -29,17 +29,12 @@ pub enum Msg {
     Show { scene: Option<Scene> }
     Look { is: kit.Look }
     Zoom { to: kit.Zoom }
-    Wheel { rows: u64, dy: f32 }
     Board { what: board.In }
+    Chat { it: chat.In }
+    /// The next word of the made-up answer.
+    Tell
+    Bars { bars: kit.Bars }
     Quit
-}
-
-/// The wheel over the list at this place in `Scenes.rows`.
-pub fn wheel(e: ui.InputEvent, rows: u64) -> ui.Reply<Msg> {
-    match e.kind {
-        .Wheel { dy, .. } => .Send(Msg.Wheel { rows, dy })
-        _ => .Pass
-    }
 }
 
 pub struct Scenes {
@@ -48,23 +43,36 @@ pub struct Scenes {
     /// Whether it may show another scene. A measured one only read its own data.
     picks: bool = true
     board: board.Board
-    chat: ChatData
-    /// The lists of the scene that shows: one a column, or the chat's.
-    rows: Vec<Rows> = []
+    /// The chat while it shows, and what its made-up agent is at.
+    chat: Vec<chat.Screen> = []
+    answer: Option<chat.Answer> = .None
+    turns: u64 = 0
+    /// An answer was begun, and its first word needs a timer.
+    starts: bool = false
+    /// How many times older messages were loaded.
+    pages: u64 = 0
+    bars: kit.Bars = .WhenScrolling
+    asks: Vec<shell.Ask<Win, Msg>> = []
 }
 
-pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, move chat: ChatData, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), chat: move chat, picks }
+pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), picks }
     s.show(scene)
     s
 }
 
 priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
     s.scene = scene
-    s.rows = match scene {
-        .None | .Some(.Board) => []
-        .Some(_) => chat_rows(s.chat)
-    }
+    if s.chat.len() > 0 { for slot in s.chat[0].slots() { s.asks.push(.Box { win: .Main, slot, order: .Close }) } }
+    s.chat = []
+    s.answer = .None
+    s.pages = 0
+    if s.picks && scene is .Some(.Chat | .Spinner) { s.put_chat(made_up_chat(scene is .Some(.Spinner))) }
+}
+
+fn Scenes.put_chat(mut s: Scenes, move c: chat.Screen) {
+    c.set_bars(s.bars)
+    s.chat.push(move c)
 }
 
 priv fn draw_list(t: kit.Theme, mut v: ui.View<Msg>) {
@@ -111,7 +119,7 @@ impl shell.App<Win, Msg> for Scenes {
             match s.scene {
                 .None => draw_list(s.theme, mut v)
                 .Some(.Board) => draw_board(s.theme, s.board, mut v)
-                .Some(scene) => draw_chat(s.theme, s.chat, s.rows[0], scene is .Spinner, mut v)
+                .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v) })
             }
         }
     }
@@ -121,36 +129,62 @@ impl shell.App<Win, Msg> for Scenes {
             .Show { scene } => s.show(scene)
             .Look { is } => s.theme = kit.Theme.new(is, .Mac, s.theme.zoom)
             .Zoom { to } => s.theme = kit.Theme.new(s.theme.look, .Mac, to)
-            .Wheel { rows, dy } => if rows < s.rows.len() { s.rows[rows].scroll(true, dy) }
             .Board { what } => {
                 let asked = ui.Cmds.new<board.In>()
                 s.board.on(what.clone(), mut asked)
                 asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Board { what: move what } })) })
                 board_outs(mut s.board)
             }
+            // The scene may have been left since.
+            .Chat { it } => if s.chat.len() > 0 {
+                let mine = ui.Cmds.new<chat.In>()
+                s.chat[0].update(it.clone(), mut mine)
+                chat.hand_on(move mine, mut cmds, { move it => .Chat { it } })
+            }
+            .Tell => if std.mem.replace(mut s.answer, .None) is .Some(a) {
+                if a.next(mut s.chat[0]) {
+                    s.answer = .Some(move a)
+                    cmds.after(std.time.millis(40), .Tell)
+                }
+            }
+            .Bars { bars } => {
+                s.bars = bars
+                if s.chat.len() > 0 { s.chat[0].set_bars(bars) }
+            }
             .Quit => cmds.quit()
         }
+        let _ = s.heed()
+        if std.mem.replace(mut s.starts, false) { cmds.after(std.time.millis(700), .Tell) }
     }
 
     fn hear(_s: Self, event: shell.Event<Win>) -> Option<Msg> {
-        if event is .QuitAsked | .CloseAsked { .. } { .Some(.Quit) } else { .None }
+        match event {
+            .QuitAsked | .CloseAsked { .. } => .Some(.Quit)
+            .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
+            .System { is } => .Some(.Bars { bars: is.bars })
+            .Reopened => .None
+        }
     }
 
-    fn asks(mut s: Self) -> Vec<shell.Ask<Win, Msg>> { board_asks(mut s.board) }
+    fn asks(mut s: Self) -> Vec<shell.Ask<Win, Msg>> {
+        let _ = s.heed()
+        let asks = std.mem.replace(mut s.asks, [])
+        asks.append_move(board_asks(mut s.board))
+        asks
+    }
 
     fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
         let again = s.scene is .Some(.Board) && s.board.measured(scene, now_ns)
-        for one in mut s.rows {
-            if one.laid_out(scene, messages_id()) { again = true }
-        }
-        again
+        if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }
+        s.heed() || again
     }
 
     fn due(s: Self) -> Option<u64> { s.board.next_due() }
 
-    // No text to lay out before a frame, and no box to write in.
-    fn prepare(mut _a: Self, _win: Win, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
-    fn typed(_a: Self, _win: Win, _slot: u32, move _heard: kit.composer.Heard) -> Option<Msg> { .None }
+    fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+        if s.chat.len() > 0 { s.chat[0].prepare(size.w, s.theme, measure, stops) }
+    }
+    fn typed(_s: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
 }
 
 /// Only what a measured scene shows is read, as that screen would be on its own.
@@ -158,10 +192,12 @@ pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> 
     let name = measured ?? picked ?? ""
     let scene = scene_named(name)
     if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat and spinner" } }
-    if measured is .None { return Scenes.new(scene, few_columns(), few_messages(), true) }
+    if measured is .None { return Scenes.new(scene, few_columns(), true) }
     let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
-    if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, ChatData {}, false) }
-    Scenes.new(scene, [], read_chat(from)?, false)
+    if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, false) }
+    let s = Scenes.new(scene, [], false)
+    s.put_chat(measured_chat(read_chat(from)?, scene is .Some(.Spinner)))
+    s
 }
 
 extern service Live {

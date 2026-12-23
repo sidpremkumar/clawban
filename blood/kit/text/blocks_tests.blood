@@ -127,11 +127,15 @@ test "other files, code and escaped marks stay text" {
 }
 
 test "which files are pictures and videos" {
-    let cases: [(str, str); 9] = [
+    let cases: [(str, str); 19] = [
         ("/tmp/a.mp4", "video"), ("/tmp/a.mpg", "video"), ("</tmp/My Clip.mov> \"title\"", "video"), ("/tmp/a.png", "image"),
         ("/tmp/a.mp3", ""), ("relative/a.mp4", ""),
         // From the web, only the common videos; anything that isn't known to be something else may be a picture.
         ("https://example.com/a.mpg", "image"), ("https://example.com/a.mp4", "video"), ("https://example.com/a.pdf", ""),
+        // A file on this Mac only, which the Rust app doesn't check, and nothing that ends before its extension.
+        ("file:///tmp/a.png", "image"), ("FILE://LocalHost/tmp/a.png", "image"), ("file://harbour/tmp/a.png", ""), ("file://harbour/tmp/a.mp4", ""),
+        ("file://localhost.harbour/tmp/a.png", ""), ("file://~/a.png", ""), ("/tmp/a%2Epng", "image"), ("/tmp/a.png%2Fnotes", ""),
+        ("/etc/passwd%00.png", ""), ("file:///etc/passwd%00.png", ""),
     ]
     for c in cases {
         let kind = if media_at(c.0, "") is .Some(m) { if m.kind is .Image { "image" } else { "video" } } else { "" }

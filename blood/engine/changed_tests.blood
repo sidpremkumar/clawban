@@ -1,0 +1,54 @@
+namespace engine
+
+fn boards() -> data.Workspace fails { std.json.Bad } { std.json.decode<json.Kept<data.Workspace>>(START)?.value }
+
+test "a card tells of itself, its board and the card above it, wherever it was or is" {
+    let (old, new): (data.Workspace, data.Workspace) = (boards()?, boards()?)
+    assert changed(old, new).is_empty()
+    new.cards[1].value.parent_card_id = .Some(FIRST)
+    assert changed(old, new) == [.Card(SECOND), .Board(HOME), .Card(FIRST)] && changed(new, old) == changed(old, new)
+    // To another board: both show something else.
+    let away: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }
+    let moved: data.Workspace = boards()?
+    moved.cards[1].value.board_id = away
+    assert changed(old, moved) == [.Card(SECOND), .Board(HOME), .Board(away)]
+    // One that is gone, while the other takes its place in the list.
+    let fewer: data.Workspace = boards()?
+    let _ = fewer.cards.remove(0)?
+    assert changed(old, fewer) == [.Card(FIRST), .Board(HOME)] && changed(fewer, old) == changed(old, fewer)
+}
+
+test "a board tells of itself, and with it comes and goes what is on it" {
+    let (old, new): (data.Workspace, data.Workspace) = (boards()?, boards()?)
+    new.boards[0].value.name = "Orchard"
+    assert changed(old, new) == [.Board(HOME)]
+    let empty: data.Workspace = old.clone()
+    empty.boards.clear()
+    assert changed(old, empty) == [.Board(HOME)]
+    old.boards[0].value.inbox.push(json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Decision, summary: "Ship?" }))
+    old.boards[0].value.crew_messages.push(json.keep(data.CrewMessage { created_at: AT, from: "user", id: base.Id<base.of.Message> { uuid: std.Uuid { hi: 9, lo: 1 } }, text: "Hi" }))
+    old.boards[0].value.watched_prs.push(json.keep(data.PrWatch { number: 7, since: AT, thread_id: base.TextId<base.of.Thread> { text: "t" }, url: "https://example.com/pull/7" }))
+    assert changed(old, empty) == [.Board(HOME), .Inbox(HOME), .Missions(HOME), .Pulls(HOME)] && changed(empty, old) == changed(old, empty)
+    // So the inbox of all boards is read again when one with an open item is deleted.
+    assert changed(old, empty).any({ t => data.Read.Inbox(.None).shows(t) })
+}
+
+test "a canvas and a pull request tell only of what changed in them, never of a card that moves" {
+    let old: data.Workspace = boards()?
+    let canvas: data.Canvas = data.Canvas { id: base.TextId<base.of.Canvas> { text: "beds" }, title: "Beds", updated_at: AT }
+    let pull: data.PullRequest = data.PullRequest { number: 7, url: "https://example.com/pull/7" }
+    let agent: data.Agent = data.Agent { started_at: AT, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "thread" }, pull_requests: [json.keep(pull)] }
+    old.boards[0].value.canvases.push(json.keep(canvas))
+    old.cards[0].value.agent = .Some(json.keep(agent.clone()))
+    let moved: data.Workspace = old.clone()
+    moved.cards[0].value.column_id = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 2 } }
+    assert changed(old, moved) == [.Card(FIRST), .Board(HOME), .Chat(base.TextId<base.of.Thread> { text: "thread" })]
+    let drawn: data.Workspace = old.clone()
+    drawn.boards[0].value.canvases[0].value.version = 2
+    assert changed(old, drawn) == [.Board(HOME), .Canvas(base.TextId<base.of.Canvas> { text: "beds" })]
+    let merged: data.Workspace = old.clone()
+    agent.pull_requests[0].value.state = .Some(.Merged)
+    merged.cards[0].value.agent = .Some(json.keep(agent.clone()))
+    let told: Vec<data.Topic> = changed(old, merged)
+    assert told.contains(.Pulls(HOME)) && told.contains(.Pull("https://example.com/pull/7")) && !told.contains(.Canvas(base.TextId<base.of.Canvas> { text: "beds" }))
+}

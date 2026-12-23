@@ -9,14 +9,14 @@ test "a measured scene reads its own file and no other" {
         std.sys.Fs.make_dir_all("/data")?
         std.sys.write_text("/data/board.json", BOARD)?
         let board = open(.Some("board"), .Some("/data"), .None)?
-        assert board.scene is .Some(.Board) && !board.picks && board.board.cols.len() == 1 && board.chat.messages.len() == 0
+        assert board.scene is .Some(.Board) && !board.picks && board.board.cols.len() == 1 && board.chat.len() == 0
         assert board.board.cols[0].cards.len() == 2 && board.board.cols[0].cards[0].title == "Rename a berth 港"
         // The board's folder has no chat yet, and then one.
         assert why_not(.Some("spinner"), .Some("/data"), .None) == "can't read /data/chat.json"
         std.sys.write_text("/data/chat.json", CHAT)?
         let chat = open(.Some("spinner"), .Some("/data"), .Some("board"))?
         assert chat.scene is .Some(.Spinner) && chat.board.cols.len() == 0
-        assert chat.chat.messages[0].output == .Some("ladder\nrope") && chat.chat.messages[1].text == "All green 🎉"
+        assert chat.chat.len() == 1 && chat.chat[0].talks[0].len() == 2 && chat.chat[0].talks[0].running
         std.sys.write_text("/data/chat.json", "{\"messages\": [{}]}")?
         assert why_not(.Some("chat"), .Some("/data"), .None) == "chat.json isn't as data.py writes it"
     }
@@ -54,6 +54,7 @@ impl ui.App<Msg> for Seat {
 /// Lays out until every height is known, as the loop does. True when it settled in as many passes as the loop has.
 priv fn settle(mut a: Seat, mut scene: ui.Scene<Msg>, mut sh: ui.Window) -> bool {
     for _ in 0..4 {
+        shell.App.prepare(mut a.s, Win.Main, ui.Size { w: WIDTH, h: HEIGHT }, { text, _ => text.char_count().to_f32() * 7.0 }, { text, _, at => [text[..b].char_count().to_f32() * 7.0 for b in at] })
         scene.invalidate()
         let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
         if !shell.App.laid_out(mut a.s, Win.Main, scene, 0) { return true }
@@ -74,7 +75,7 @@ priv fn column(name: str, count: u64) -> board.Column {
 test "what the measuring script points at is where the Rust app has it" {
     let sh = ui.Window.headless(.Dark)
     let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
-    let a = Seat { s: Scenes.new(.Some(.Board), [column("a", 12), column("b", 1968), column("c", 6)], ChatData {}, false) }
+    let a = Seat { s: Scenes.new(.Some(.Board), [column("a", 12), column("b", 1968), column("c", 6)], false) }
     assert settle(mut a, mut scene, mut sh)
     // It scrolls and drags in the second column at x = 400, and drops in the third at 640. The columns stand 16 points lower
     // than the Rust app's, clear of the window's buttons.
@@ -98,16 +99,17 @@ test "what the measuring script points at is where the Rust app has it" {
     scene.input(mut a, .Up { x: 640.0, y: 300.0 })
     assert a.s.board.cols[2].cards.len() == 7 && a.s.board.cols[1].cards.len() == 1967
 
-    let words: Vec<Message> = [Message { who: "captain", text: "Nothing else is waiting on you.", output: .None } for _ in 0..2000]
-    a = Seat { s: Scenes.new(.Some(.Spinner), [], ChatData { messages: move words }, false) }
+    let words: Vec<chat.Line> = [chat.Line { id: "m$i", who: "captain", text: "Nothing else is waiting on you.", output: .None } for i in 0..2000]
+    a = Seat { s: Scenes.new(.Some(.Spinner), [], false) }
+    a.s.put_chat(measured_chat(chat.Lines { messages: move words }, true))
     scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
     assert settle(mut a, mut scene, mut sh)
-    let spinner = place(scene, ui.key("window").child("chat").child("line").child("works"))
+    let spinner = place(scene, chat_id().child("chat").child("line").child("works"))
     assert spinner.x == 16.0 && spinner.w == 10.5 && (spinner.y - 771.75).abs() <= 0.5
     // The chat opens at its end, and stays where it was scrolled to.
-    assert a.s.rows[0].list.shown().end == 2000 && a.s.rows[0].sticks
+    assert a.s.chat[0].place().1
     scene.input(mut a, .Wheel { x: 700.0, y: 400.0, dy: -600.0 })
-    assert settle(mut a, mut scene, mut sh) && !a.s.rows[0].sticks
+    assert settle(mut a, mut scene, mut sh) && !a.s.chat[0].place().1
     scene.input(mut a, .Wheel { x: 700.0, y: 400.0, dy: 9000.0 })
-    assert a.s.rows[0].sticks
+    assert a.s.chat[0].place().1
 }

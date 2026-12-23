@@ -1,0 +1,39 @@
+namespace store
+
+/// The case's name, to compare: `Place` is only made by `Place.new`.
+priv fn refused(path: str) -> str needs { std.sys.Fs } {
+    try { let _ = Place.new(path)?; "taken" } catch { BadPlace.NotAbsolute => "not absolute", BadPlace.InstalledApp => "installed", BadPlace.Disk { .. } => "disk" }
+}
+
+test "the installed app's folder is refused however it is written" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let installed = dir.join("Library/Application Support/Clawban")?
+        std.sys.Fs.make_dir_all(installed)?
+        let link = dir.join("elsewhere")?
+        std.sys.Fs.symlink(installed, link)?
+        let dangling = dir.join("dangling")?
+        std.sys.Fs.symlink("$installed/later", dangling)?
+        let other_case = dir.join("Library/application support/CLAWBAN/new")?
+        for path in [installed.clone(), "$installed/", "$installed/canvases", other_case, link.clone(), "$link/deeper/still"] {
+            assert refused(path) == "installed"
+        }
+        assert refused(dangling) != "taken"
+        for path in ["$installed/../Clawban", "data", "", "/", "/a\0b"] { assert refused(path) == "not absolute" }
+        assert refused("$installed-Dev") == "taken"
+        assert std.sys.Fs.list(installed)?.is_empty()
+    }
+}
+
+test "a development build has its own folder unless told otherwise, and only the installed app gets the installed one" {
+    provide { std.sys.MemFs } {
+        let own = "/Users/example/Library/Application Support/Clawban-BloodDev"
+        assert Place.for_development(.None, "/Users/example")?.path() == own
+        assert Place.for_development(.Some(""), "/Users/example")?.path() == own
+        assert Place.for_development(.Some("/tmp//claw/./"), "/Users/example")?.path() == "/tmp/claw"
+        assert (try Place.for_development(.Some("/Users/example/Library/Application Support/Clawban"), "/Users/example")).is_err()
+        assert Place.of_the_installed_app("/Users/example")?.path() == "/Users/example/Library/Application Support/Clawban"
+        assert (try Place.of_the_installed_app("")).is_err() && (try Place.of_the_installed_app("home")).is_err()
+    }
+}
