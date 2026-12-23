@@ -7,7 +7,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Import, t: kit.Theme) {
     let look = kit.SheetLook { title, icon, subtitle, w: 600.0, h: 520.0 }
     kit.sheet(mut v, key, look, t, .Close, { mut v =>
         // For who uses both.
-        if s.has_choice() && s.uses_rex && !s.is_first {
+        if s.has_choice() && s.uses_rex && !s.has_own_board() {
             v.stack("from", ui.Box.hug()) { mut v =>
                 kit.segmented(mut v, "which", "Import from", ["T3 Code", "Rex"], if s.from == .Rex { 1 } else { 0 }, t, { pick => In.Switch { from: if pick.ix == 1 { .Rex } else { .T3 } } })
             }
@@ -27,7 +27,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Import, t: kit.Theme) {
             }
             if s.from != .Due { draw_field(mut v, s, t) }
             v.col("found", ui.Box.fill()) { mut v => draw_found(mut v, s, t) }
-            if s.has_choice() && !s.is_first && s.board.board.linear.is_some() {
+            if s.has_choice() && !s.has_own_board() && s.board is .Some(page) && page.board.linear.is_some() {
                 kit.toggle(mut v, "ticket", "Create Linear ticket", kit.ToggleLook { on: s.makes_ticket() }, t, .Ticket)
             }
             if s.trouble != "" { v.text_box("trouble", s.trouble, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
@@ -45,7 +45,7 @@ priv fn Import.head(s: Import) -> (str, str, str) {
         .T3 => ("Import T3 Session", "bolt.fill", "Add a thread you started in T3 Code to this board as a card. Clawban tracks it and notifies you, but the captain leaves it alone.")
         .Rex => if s.is_first {
             ("Use Rex Runtime", "terminal", "Enable Rex Runtime to launch and track Claude Code, Codex, and Antigravity panes. Import any active Rex panes below as hands-off cards.")
-        } else { ("Import Rex Session", "terminal", "Import an active Rex pane as a hands-off card so you can track its status and PRs on this board.") }
+        } else { ("Import Rex Session", "terminal", "Import an active Rex pane as a hands-off card so you can track its status and PRs on ${if s.board.is_none() { "a board of its own" } else { "this board" }}.") }
         .Due => ("Resync Due Tickets", "arrow.triangle.2.circlepath", "Tickets due on this board's day that aren't on it. New ones show up on their own every few minutes; ones you deleted stay off until you add them back here.")
     }
 }
@@ -62,7 +62,8 @@ fn Import.verb(s: Import) -> str {
 
 /// Where it goes, and what becomes of it there.
 fn Import.foot(s: Import) -> str {
-    let board = s.board.board.clone()
+    let .Some(page) = s.board.clone() else { return "↑/↓ select · ↩ import · esc close" }
+    let board = page.board
     let place: str = ""
     for column in board.columns { if s.column == .Some(column.value.id) { place = " · ${column.value.name}" } }
     match s.from {

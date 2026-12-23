@@ -7,8 +7,6 @@ priv const PAUSE_MS: i64 = 350
 priv const SHORTEST: u64 = 2
 /// What a row may be high; the layout finds out how high it is.
 priv const GUESS: f32 = 44.0
-/// Where panes go when Rex was turned on here.
-priv const REX_BOARD: str = "Rex Sessions"
 
 @derive(Copy, Eq) pub enum From { Linear, T3, Rex, Due }
 
@@ -51,8 +49,8 @@ enum Found { Looking, Failed { why: str }, Here }
 pub struct Import {
     pub at: ui.Id
     pub bars: kit.Bars = .WhenScrolling
-    /// The board it was opened on, as it is now.
-    pub board: data.BoardPage
+    /// The board it was opened on, as it is now. Without one it is for panes only, which then have a board of their own among `boards`.
+    pub board: Option<data.BoardPage>
     pub boards: Vec<data.BoardRow> = []
     pub linear: data.ServiceState = .Works
     pub now: base.Moment
@@ -79,7 +77,7 @@ pub struct Import {
 }
 
 /// `at` is where the window draws it. Without `column` the engine takes one that fits.
-pub fn Import.new(at: ui.Id, from: From, board: data.BoardPage, column: Option<base.Id<base.of.Column>>, uses_rex: bool, now: base.Moment) -> Import {
+pub fn Import.new(at: ui.Id, from: From, board: Option<data.BoardPage>, column: Option<base.Id<base.of.Column>>, uses_rex: bool, now: base.Moment) -> Import {
     let s = Import { at, board: board.clone(), now, from, column, uses_rex, is_first: from == .Rex && !uses_rex, rows: screens.pick.Rows.new() }
     s.look()
     s
@@ -90,7 +88,7 @@ pub fn Import.has_draft(s: Import) -> bool { s.field.value.trim() != "" }
 
 /// What is on show, as the engine is asked for it.
 priv fn Import.wants(s: Import) -> Option<data.Read> {
-    let board = s.board.board.id
+    let board: Option<base.Id<base.of.Board>> = if s.board is .Some(page) { .Some(page.board.id) } else { .None }
     match s.from {
         .Linear => if s.asked == "" { .None } else { .Some(.SearchIssues(s.asked.clone())) }
         .T3 => .Some(.Importable { from: .Threads { project: .None }, board })
@@ -192,7 +190,7 @@ fn Import.named(s: Import) -> Option<str> { data.issue_named(s.field.value) }
 fn Import.is_search(s: Import) -> bool { s.named().is_none() && s.field.value.trim().len() >= SHORTEST }
 
 /// The board has a card for that issue.
-fn Import.has_issue(s: Import, issue: data.Issue) -> bool { s.board.cards.any({ card => card.issue == .Some(issue.link.identifier.clone()) }) }
+fn Import.has_issue(s: Import, issue: data.Issue) -> bool { if s.board is .Some(page) { page.cards.any({ card => card.issue == .Some(issue.link.identifier.clone()) }) } else { false } }
 
 /// Whether the main button does anything.
 fn Import.can_go(s: Import) -> bool {
@@ -207,7 +205,10 @@ fn Import.can_go(s: Import) -> bool {
 /// How many tickets are ticked.
 fn Import.count(s: Import) -> u64 { s.all.count { one => s.ticked.contains(key_of(one)) } }
 
-fn Import.makes_ticket(s: Import) -> bool { s.ticket ?? (s.board.board.create_ticket_for_sessions != .Some(false)) }
+fn Import.makes_ticket(s: Import) -> bool { s.ticket ?? (if s.board is .Some(page) { page.board.create_ticket_for_sessions != .Some(false) } else { true }) }
+
+/// Panes go to the board of their own: Rex was turned on here, or there is no other.
+fn Import.has_own_board(s: Import) -> bool { s.is_first || s.board.is_none() }
 
 fn Import.field_id(s: Import) -> ui.Id { s.body_id().child("ask").child("field").child("text") }
 fn Import.body_id(s: Import) -> ui.Id { s.at.child("place").child("raised").child("panel").child("body").child("all") }
@@ -232,13 +233,16 @@ priv fn Import.go(mut s: Import) {
         .Due => {
             let issues: Vec<str> = []
             for one in s.all { if one.what is .Issue(issue) && s.ticked.contains(key_of(one)) { issues.push(issue.link.identifier.clone()) } }
-            let day: Option<str> = if s.board.board.due_today is .Some(due) { .Some(due.value.day.clone()) } else { .None }
+            let day: Option<str> = if s.board is .Some(page) && page.board.due_today is .Some(due) { .Some(due.value.day.clone()) } else { .None }
             s.send(.Import, .Board(.DueToday { day, include_overdue: .None, issues, start_captain: false, edits: [] }))
         }
     }
 }
 
-priv fn Import.bring(mut s: Import, issue: str) { s.send(.Import, .Card(.ImportIssue { board: s.board.board.id, issue: issue.clone(), column: s.column })) }
+priv fn Import.bring(mut s: Import, issue: str) {
+    let .Some(page) = s.board.clone() else { return }
+    s.send(.Import, .Card(.ImportIssue { board: page.board.id, issue: issue.clone(), column: s.column }))
+}
 
 priv fn Import.pick(mut s: Import, i: u64) {
     let .Thread(thread) = s.all[i].what else { return }
@@ -248,15 +252,17 @@ priv fn Import.pick(mut s: Import, i: u64) {
         return
     }
     let id = thread.id.clone()
-    if !s.is_first { return s.import_to(s.board.board.id, id) }
-    for board in s.boards { if board.name == REX_BOARD && !board.completed { return s.import_to(board.id, id) } }
-    s.send(.Board { thread: id }, .Board(.Create { name: REX_BOARD, columns: [], edits: [] }))
+    if !s.has_own_board() && s.board is .Some(page) { return s.import_to(page.board.id, id) }
+    match data.board_for_panes(s.boards) {
+        .Ok(board) => s.import_to(board, id)
+        .Err(create) => s.send(.Board { thread: id }, .Board(create))
+    }
 }
 
 /// The user started it, so Clawban's coordinators leave its card alone.
 priv fn Import.import_to(mut s: Import, board: base.Id<base.of.Board>, thread: base.TextId<base.of.Thread>) {
-    let column: Option<base.Id<base.of.Column>> = if s.is_first { .None } else { s.column }
-    s.send(.Import, .Agent(.Import { board, thread: thread.clone(), card: .None, column, ticket: if s.is_first { .None } else { s.ticket }, hands_off: true }))
+    let column: Option<base.Id<base.of.Column>> = if s.has_own_board() { .None } else { s.column }
+    s.send(.Import, .Agent(.Import { board, thread: thread.clone(), card: .None, column, ticket: if s.has_own_board() { .None } else { s.ticket }, hands_off: true }))
 }
 
 priv fn Import.leave(mut s: Import, card: Option<base.Id<base.of.Card>>) {
@@ -286,13 +292,13 @@ pub fn Import.went(mut s: Import, n: u64, came: Result<data.Answer, data.Refused
         }
         .Import => {
             // The next import starts from what was chosen here.
-            if !s.is_first && s.has_choice() && s.ticket is .Some(on) {
+            if !s.has_own_board() && s.has_choice() && s.ticket is .Some(on) && s.board is .Some(page) {
                 s.n += 1
-                s.outs.push(.Do { n: s.n, command: .Board(.Edit { board: s.board.board.id, edits: [.CreateTicketForSessions(on)] }) })
+                s.outs.push(.Do { n: s.n, command: .Board(.Edit { board: page.board.id, edits: [.CreateTicketForSessions(on)] }) })
             }
             let old: Option<base.Id<base.of.Card>> = .None
-            if s.from == .Linear {
-                for place in answer.made { if place is .Card(card) && s.board.cards.any({ one => one.id == card }) { old = .Some(card) } }
+            if s.from == .Linear && s.board is .Some(page) {
+                for place in answer.made { if place is .Card(card) && page.cards.any({ one => one.id == card }) { old = .Some(card) } }
             }
             s.leave(old)
         }

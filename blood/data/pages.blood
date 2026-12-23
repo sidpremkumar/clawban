@@ -205,6 +205,13 @@ pub fn CardRow.has_group(row: CardRow) -> bool {
     pub trouble: Option<str> = .None
 }
 
+/// Where a pane from Rex goes when nothing says which board: one that Clawban keeps for them, else what makes it.
+pub fn board_for_panes(boards: Vec<BoardRow>) -> Result<base.Id<base.of.Board>, BoardCommand> {
+    let name: str = "Rex Sessions"
+    for row in boards { if row.name == name && !row.completed { return .Ok(row.id) } }
+    .Err(.Create { name, columns: [], edits: [] })
+}
+
 /// How much waits on the user at that moment.
 pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     let count: u32 = row.needs_user

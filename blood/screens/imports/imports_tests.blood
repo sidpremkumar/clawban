@@ -51,7 +51,8 @@ priv fn answer_to(read: data.Read) -> Result<data.Page, str> {
     }
 }
 
-priv fn rig(from: From, page: data.BoardPage, uses_rex: bool = true) -> Rig {
+priv fn rig(from: From, page: data.BoardPage, uses_rex: bool = true) -> Rig { opened(from, .Some(page.clone()), uses_rex) }
+priv fn opened(from: From, page: Option<data.BoardPage>, uses_rex: bool) -> Rig {
     let s = Import.new(ui.key("window").child("import"), from, page, .None, uses_rex, NOW)
     let r = Rig { a: Shown { s, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 1000.0, 700.0) }
     r.w.prefer(.Instant)
@@ -224,12 +225,27 @@ test "the first import from Rex turns it on and makes its board, and turning it 
     assert next.went(made([])) == [an_import(31, "rex:p1", .None)]
 }
 
+test "without any board a pane goes to one of its own, made once, and a failed import says only that" {
+    let r = opened(.Rex, .None, true)
+    assert r.says("Import Rex Session") && !r.says("Import from") && r.says("Fix the map cache")
+    r.does(.Go)
+    assert r.went(.Err(data.Refused { why: "The boards can't be saved." })) == [data.Command.Board(.Create { name: "Rex Sessions", columns: [], edits: [] })]
+    assert r.says("The boards can't be saved.") && r.a.s.outs.is_empty()
+    r.does(.Go)
+    let _ = r.went(made([.Board(id(30))]))
+    // The board is there by the next press, and the reason before it is gone.
+    r.a.s.boards = [data.BoardRow { id: id(30), name: "Rex Sessions", symbol: "terminal" }]
+    assert r.went(.Err(data.Refused { why: "Rex has closed that pane." })) == [an_import(30, "rex:p1", .None)] && r.says("Rex has closed that pane.") && !r.says("The boards can't be saved.")
+    r.does(.Go)
+    assert r.went(made([.Card(id(20))])) == [an_import(30, "rex:p1", .None)] && r.a.s.outs == [Out.Close]
+}
+
 test "a pane is put on one board only, and who uses Rex can change between the two apps" {
     let r = rig(.T3, chores())
     assert r.says("Import T3 Session")
     r.does(.Switch { from: .Rex })
     // What T3 answers now is late.
-    r.a.s.take(.Importable { from: .Threads { project: .None }, board: id(1) }, answer_to(.Importable { from: .Threads { project: .None }, board: id(1) }))
+    r.a.s.take(.Importable { from: .Threads { project: .None }, board: .Some(id(1)) }, answer_to(.Importable { from: .Threads { project: .None }, board: .Some(id(1)) }))
     assert r.a.s.all.is_empty()
     r.answer()
     assert r.says("Import Rex Session") && r.says("New footer, Antigravity, session Website, On Chores")
@@ -255,7 +271,7 @@ test "resync offers what is due, adds what is ticked, and one that was deleted n
 
 test "a list that couldn't be read says why and is read again, and isn't shown as empty" {
     let r = rig(.Due, chores())
-    let read = data.Read.Importable { from: .DueIssues { overdue: false }, board: id(1) }
+    let read = data.Read.Importable { from: .DueIssues { overdue: false }, board: .Some(id(1)) }
     r.a.s.take(read, .Err("This board isn't a Due Today board."))
     r.settle()
     assert r.says("This board isn't a Due Today board.") && !r.says("Up to date.")
