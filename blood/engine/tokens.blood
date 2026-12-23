@@ -50,14 +50,17 @@ priv fn token_file(agent: base.TextId<base.of.Agent>) -> str fails { data.Refuse
     "$id.token"
 }
 
+priv fn listed(folder: files.Folder) -> Vec<json.Kept<PaneToken>> needs { std.sys.Fs } fails { data.Refused } {
+    let bytes: Vec<u8> = (folder.load(LIST, MOST_BYTES) catch { e => fail refused(e) }) ?? return []
+    std.json.decode<Vec<json.Kept<PaneToken>>>(std.text.from_utf8_lossy(bytes)) catch {
+        _ => fail data.Refused { why: "The list of the agents' tokens can't be read, so agents in Rex can't use Clawban's tools." }
+    }
+}
+
 /// Reads what is there. Tokens whose pane never started end. A list that can't be read is left alone, and then no token works until
 /// the engine is started again with a good one. `troubles` says so.
 pub fn Tokens.open(folder: files.Folder, mut redactor: keys.Redactor) -> Tokens needs { std.sys.Fs, std.sys.Random } {
-    let bytes: Option<Vec<u8>> = folder.load(LIST, MOST_BYTES) catch { e => return Tokens { folder: folder.clone(), broken: .Some(refused(e)) } }
-    let text: str = std.text.from_utf8_lossy(bytes ?? std.bytes.of_str("[]"))
-    let panes: Vec<json.Kept<PaneToken>> = std.json.decode<Vec<json.Kept<PaneToken>>>(text) catch {
-        _ => return Tokens { folder: folder.clone(), broken: .Some(data.Refused { why: "The list of the agents' tokens can't be read, so agents in Rex can't use Clawban's tools." }) }
-    }
+    let panes: Vec<json.Kept<PaneToken>> = listed(folder) catch { why => return Tokens { folder: folder.clone(), broken: .Some(why) } }
     let t: Tokens = Tokens { folder: folder.clone(), panes }
     let ended: Vec<base.TextId<base.of.Agent>> = []
     for one in t.panes {

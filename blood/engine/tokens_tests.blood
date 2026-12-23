@@ -73,7 +73,7 @@ test "tokens of panes that never started, are gone or were on a board that ends,
     }
 }
 
-test "an id that leads out of the folder is no agent's, and a list that can't be read is left alone and stops nothing else" {
+test "an id that leads out of the folder is no agent's, and a list that can't be read is left alone" {
     provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
         for id in ["cb_../../x", "x", "cb_a.b", "cb_${std.text.repeat("a", 62)}"] { assert (try token_file(base.TextId<base.of.Agent> { text: id.clone() })).is_err() }
         let folder: files.Folder = files.Folder.open("/boards/tokens")?
