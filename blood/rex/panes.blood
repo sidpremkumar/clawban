@@ -75,7 +75,7 @@ fn Program.is(p: Program, cli: data.RexCli) -> bool {
     if p.exit.is_some() { return false }
     for said in [p.name.clone(), last_part(p.argv0), last_part(p.path)] {
         let lower = std.text.lower(said)
-        for name in if cli == .Agy { ["agy", "antigravity"] } else { [tool_of(cli)] } { if lower == name || lower.starts_with("$name-") { return true } }
+        for name in [tool_of(cli), if cli == .Agy { "antigravity" } else { tool_of(cli) }] { if lower == name || lower.starts_with("$name-") { return true } }
     }
     // Claude's own installer names the program after its version: `…/claude/versions/2.1.0`.
     cli == .Claude && [p.path.clone(), p.argv0.clone(), p.child.clone()].any({ path => std.text.lower(path).contains("/claude/versions/") })

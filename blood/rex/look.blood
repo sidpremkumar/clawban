@@ -12,7 +12,7 @@ pub fn look(
     let seen: Map<str, Option<Vec<Window>>> = Map.new()
     let out: Vec<Option<data.Agent>> = []
     for thread in threads {
-        let .Some(pane) = pane_of(state, thread) else { fail outside.Failed { fault: .NotReady, why: "Clawban hasn't read that pane.", quoted: thread.text.clone() } }
+        let .Some(pane) = pane_of(state, thread) else { fail unread(thread) }
         let session = pane.session_id.text.clone()
         if end_of(state, pane.block_id.text).is_none() && !seen.contains(session) {
             seen.insert(session.clone(), inspect(secrets, session, until)?)
@@ -21,6 +21,8 @@ pub fn look(
     }
     out
 }
+
+fn unread(thread: base.TextId<base.of.Thread>) -> outside.Failed { outside.Failed { fault: .NotReady, why: "Clawban hasn't read that pane.", quoted: thread.text.clone() } }
 
 priv fn inspect(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, until: u64) -> Option<Vec<Window>>
     needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {

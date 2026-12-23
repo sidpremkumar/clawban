@@ -8,9 +8,10 @@ fn tool_of(cli: data.RexCli) -> str { match cli { .Claude => "claude", .Codex =>
 
 /// Whether it can be passed as a model's name.
 pub fn is_model(name: str) -> bool {
-    name.len() <= 80 && name.len() > 0 && std.text.is_alphanumeric(name.byte(0).to_u32())
-        && name.skip_bytes(0) { c => std.text.is_alphanumeric(c.to_u32()) || c == '.' || c == '_' || c == ':' || c == '/' || c == '-' } == name.len()
+    name.len() > 0 && name.len() <= 80 && is_plain(name.byte(0)) && name.skip_bytes(0) { c => is_plain(c) || "._:/-".contains_byte(c) } == name.len()
 }
+
+priv fn is_plain(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }
 
 /// The program, then its arguments. The prompt comes last, and never where it could be taken for an option.
 fn command(cli: data.RexCli, program: str, model: str, args: Vec<str>, prompt: str) -> Vec<str> {
