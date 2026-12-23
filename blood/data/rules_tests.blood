@@ -1,0 +1,50 @@
+namespace data
+
+const START: i64 = 1_772_400_000_000
+
+priv fn after(ms: i64) -> base.Moment { base.Moment { ms: START + ms } }
+priv fn some_id<K>() -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 1, lo: 2 } } }
+
+priv fn some_issue(identifier: str) -> Issue {
+    let link: IssueLink = IssueLink { identifier: identifier.clone(), issue_id: base.TextId<base.of.LinearIssue> { text: "issue" }, url: "https://example.com/issue" }
+    Issue { link, state: base.TextId<base.of.LinearState> { text: "state" }, team: base.TextId<base.of.LinearTeam> { text: "team" }, title: "Water the garden" }
+}
+
+test "what nobody looked up is refused, and never taken for nothing" {
+    let nothing: Seen = Seen { at: after(0), zone_minutes: 60 }
+    let one: Seen = Seen { at: after(0), zone_minutes: 60, issues: [some_issue("ENG-5")], files: .Some([]) }
+    let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "thread" }
+
+    assert (try nothing.issue("ENG-5")).is_err() && (try nothing.all_due()).is_err() && (try nothing.thread(thread)).is_err()
+    assert (try nothing.pull("https://example.com/pull/7")).is_err() && (try nothing.repo_files()).is_err()
+
+    // One issue that was read says nothing of another, nor of what is due today.
+    assert one.issue("ENG-5")?.title == "Water the garden"
+    assert (try one.issue("ENG-6")).is_err() && (try one.all_due()).is_err()
+    // A repo without files was looked at.
+    assert one.repo_files()?.is_empty()
+    let whole: Seen = Seen { at: after(0), zone_minutes: 60, due: .Some([]) }
+    assert whole.all_due()?.is_empty()
+    // One that is due but wasn't read is half a record.
+    let half: Seen = Seen { at: after(0), zone_minutes: 60, issues: [some_issue("ENG-5")], due: .Some(["ENG-5", "ENG-6"]) }
+    assert (try half.all_due()).is_err()
+}
+
+test "a card with a coordinator asks the user once its time is over, and the page stays as it is" {
+    let until: i64 = base.Span.days(3).ms
+    let row: CardRow = CardRow {
+        board: some_id<base.of.Board>(), column: some_id<base.of.Column>(), finished_at: .Some(after(0)), held_until: .Some(after(until))
+        id: some_id<base.of.Card>(), needs: .Some(.Look), order: json.Order { value: 1.0 }, title: "Water"
+    }
+    let board: BoardRow = BoardRow { held: [after(until), after(until + 5)], id: some_id<base.of.Board>(), name: "Garden", needs_user: 1, symbol: "leaf" }
+    // When, whether a coordinator has it, whether its end is news, and what the board counts.
+    let cases: Vec<(i64, bool, bool, u32)> = [
+        (0, true, true, 1), (UNREAD_FINISH_MS - 1, true, true, 1), (UNREAD_FINISH_MS, true, false, 1)
+        (until, true, false, 1), (until + 1, false, false, 2), (until + 6, false, false, 3)
+    ]
+    for (ms, is_held, is_news, count) in cases {
+        let at: base.Moment = after(ms)
+        assert row.is_held(at) == is_held && row.asks(at).is_none() == is_held
+        assert row.has_news(at) == is_news && board.waiting(at) == count
+    }
+}

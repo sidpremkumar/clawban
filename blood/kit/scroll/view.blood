@@ -28,7 +28,9 @@ pub fn scroll<Msg: std.Clone>(
 ) {
     let (all, rows, strip) = open_scroll(mut v, key, label, s)
     let at = s.shown()
-    for i in at.first..at.end { row(mut v, i) }
+    // One more turn for the kept row.
+    let more: u64 = if s.stray() is .Some(_) { 1 } else { 0 }
+    for i in at.first..at.end + more { row(mut v, if i < at.end { i } else { s.stray() ?? i }) }
     v.end(move strip)
     v.end(move rows)
     close_scroll(mut v, move all, s, look, t, { what => send(what) })
@@ -47,7 +49,9 @@ fn open_scroll<Msg>(mut v: ui.View<Msg>, key: str, label: str, s: Scroll) -> (ui
     let across = ui.Box { w: pt(std.num.max(from + wide - s.offset() - pull, 0.0)), h: .Fill, justify: .End }
     let down = s.way is .Down
     let rows = v.open_row("rows", if down { ui.Box.fill() } else { across })
-    let strip = if down { v.open_list("strip", ui.Box.fill(), ui.ListAt { top: at.top - pull, ..at }) } else { v.open_row("strip", ui.Box { w: pt(wide), h: .Fill }) }
+    // Blood's lists have a last row out of the order of the rest, meant for a pinned header.
+    let last: Option<ui.Sticky> = if s.stray() is .Some(row) { .Some(ui.Sticky { row, y: 0.0 }) } else { .None }
+    let strip = if down { v.open_list("strip", ui.Box.fill(), ui.ListAt { top: at.top - pull, sticky: last, ..at }) } else { v.open_row("strip", ui.Box { w: pt(wide), h: .Fill }) }
     (move all, move rows, move strip)
 }
 
@@ -162,9 +166,10 @@ pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool 
 
 priv fn Scroll.measured_across(mut s: Scroll, decl: ui.engine.Decl, laid: ui.engine.Laid, strip: u64) -> bool {
     let changed = false
-    let row = s.shown().first
+    let at = s.shown()
+    let row = at.first
     let j = strip + 1
-    while j < decl.end[strip].to_u64() && row < s.len() {
+    while j < decl.end[strip].to_u64() && row < at.end {
         if s.list.resize(row, laid.target[j].w) { changed = true }
         j = decl.end[j].to_u64()
         row += 1

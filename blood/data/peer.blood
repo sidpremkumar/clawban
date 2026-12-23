@@ -12,7 +12,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Read(what) => !(what is .Everything)
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
-            .App => ask.by == .User && !(ask.command is .Noticed(_))
+            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. }))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
         }
     }
@@ -26,7 +26,8 @@ pub fn Command.has_tool(command: Command) -> bool {
         .Board(what) => match what {
             .Create { edits, .. } => !edits.any({ e => !e.has_tool(true) })
             .Edit { edits, .. } => !edits.any({ e => !e.has_tool(false) })
-            .DueToday { .. } | .Delete { .. } => true
+            .DueToday { edits, .. } => !edits.any({ e => !e.has_tool(true) })
+            .Delete { .. } => true
             _ => false
         }
         .Card(what) => match what {
@@ -58,7 +59,7 @@ pub fn Command.has_tool(command: Command) -> bool {
             _ => false
         }
         .Inbox(what) => match what {
-            .Add { item, .. } => item.user_spoke_at.is_none() && item.resolution.is_none()
+            .Add { item, .. } => item.user_spoke_at.is_none() && item.resolution.is_none() && item.resolved_by.is_none() && item.resolved_on_own.is_none()
             .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } => true
             .Discuss { on, .. } => on
         }
