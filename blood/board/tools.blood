@@ -103,11 +103,9 @@ pub fn narrowed(cols: [Column], text: str) -> Vec<Column> {
     [if wanted == "" { c.clone() } else { Column { cards: [card.clone() for card in c.cards if card.found(wanted)], ..c.clone() } } for c in cols]
 }
 
-/// The strip, `wide` points wide. `key` is the last part of `b.at`.
+/// The strip, `wide` points wide, beside the window's own buttons if those are over it. `key` is the last part of `b.at`.
 pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: kit.Theme) {
-    // Without the sidebar the window's own buttons are over it.
-    let pad = ui.Insets { left: if b.sidebar_hidden { kit.LIGHTS_ROOM } else { kit.SPACE_LG }, right: kit.SPACE_LG }
-    v.row(key, ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), gap: 8.0, align: .Center, pad, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
         v.describe(0, "Toolbar")
         let (name, tip) = if b.sidebar_hidden { ("Show Sidebar", "Show the sidebar (⌘B)") } else { ("Hide Sidebar", "Hide the sidebar (⌘B)") }
         kit.icon_button(mut v, "sidebar", name, "rectangle.split.2x1", kit.ButtonLook { tip }, t, .Press { what: .Sidebar })
@@ -118,7 +116,7 @@ pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: 
         }
         if b.tools is .Some(tools) {
             let needs = ROOMY + (if tools.review { ROOMY_MORE } else { 0.0 }) + (if tools.yard is .Some(_) { ROOMY_MORE } else { 0.0 })
-            draw_tools(mut v, b, tools, wide - pad.left >= t.scaled(needs), t)
+            draw_tools(mut v, b, tools, wide >= t.scaled(needs), t)
         }
         kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", kit.ButtonLook { tip: "Find an agent (⌘K)" }, t, .Press { what: .FindAgent })
     }
