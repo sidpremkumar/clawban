@@ -35,7 +35,7 @@ test "a thread has what the database says of it" {
         assert maps.branch == .Some("sample/offline-maps") && maps.worktree_path == .Some("/Users/sample/code/trailhead-offline-maps")
         assert maps.updated_at == base.Moment.parse("2026-12-07T17:02:00Z")
         // In the order asked, with a gap for one that isn't there or was deleted.
-        let found = db.agents([thread(id) for id in ["nope", "thread-sharing", "thread-deleted"]])?
+        let found = look(mut db, ["nope", "thread-sharing", "thread-deleted"])?
         assert [a.is_some() for a in found] == [false, true, false]
         // Without the pull request that was dismissed.
         let url = "https://github.com/example/trailhead/pull/42"
@@ -44,7 +44,7 @@ test "a thread has what the database says of it" {
         assert sharing.pull_requests == [json.keep(open)] && sharing.pending_request_count == 0
         assert agent(mut db, "thread-captain-cookbook")?.settled == .Some(true)
         assert title(mut db, "thread-captain-cookbook")? == .Some("[⚓ captain]: Cookbook")
-        assert db.agents([])?.is_empty()
+        assert look(mut db, [])?.is_empty()
         db.close()
     }
 }

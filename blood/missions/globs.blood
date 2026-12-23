@@ -1,0 +1,120 @@
+/// Globs: `*` and `?` within a part of a path, `[a-z]` for one character, `**` for any number of parts.
+namespace missions
+
+/// A piece of a part's pattern. `Deep` stands alone, for `**`.
+enum Mark {
+    Deep
+    Star
+    Any
+    One(std.text.Char)
+    /// Single characters are ranges of one.
+    Class { negated: bool, ranges: Vec<(std.text.Char, std.text.Char)> }
+}
+
+/// A part's pattern; `.None` when a class of characters in it is malformed.
+fn marks(part: str) -> Option<Vec<Mark>> {
+    if part == "**" { return .Some([.Deep]) }
+    let chars: Vec<std.text.Char> = []
+    for c in part.chars() { chars.push(c) }
+    let out: Vec<Mark> = []
+    let at: u64 = 0
+    while at < chars.len() {
+        let c: std.text.Char = chars[at]
+        at += 1
+        if c == '*' {
+            if out.is_empty() || !(out[out.len() - 1] is .Star) { out.push(.Star) }
+        } else if c == '?' {
+            out.push(.Any)
+        } else if c == '[' {
+            let negated: bool = at < chars.len() && (chars[at] == '!' || chars[at] == '^')
+            if negated { at += 1 }
+            let ranges: Vec<(std.text.Char, std.text.Char)> = []
+            loop {
+                if at >= chars.len() { return .None }
+                if chars[at] == ']' && !ranges.is_empty() { break }
+                let is_range: bool = at + 2 < chars.len() && chars[at + 1] == '-' && chars[at + 2] != ']'
+                let end: std.text.Char = if is_range { chars[at + 2] } else { chars[at] }
+                if chars[at] > end { return .None }
+                ranges.push((chars[at], end))
+                at += if is_range { 3 } else { 1 }
+            }
+            at += 1
+            out.push(.Class { negated, ranges })
+        } else {
+            out.push(.One(c))
+        }
+    }
+    .Some(out)
+}
+
+/// The patterns of a path's parts, which were checked before.
+fn patterns(parts: Vec<str>) -> Vec<Vec<Mark>> { parts.map { part => marks(part) ?? [] } }
+
+priv fn allows(negated: bool, ranges: Vec<(std.text.Char, std.text.Char)>, c: std.text.Char) -> bool {
+    c != '/' && ranges.any { r => r.0 <= c && c <= r.1 } != negated
+}
+
+/// Whether some character fits both.
+priv fn Mark.meets(a: Mark, b: Mark) -> bool {
+    match a {
+        .One(x) => match b {
+            .One(y) => x == y
+            .Class { negated, ranges } => allows(negated, ranges, x)
+            _ => true
+        }
+        .Class { negated, ranges } => match b {
+            .One(y) => allows(negated, ranges, y)
+            .Class { negated: other_negated, ranges: other } => {
+                // The ends of the ranges are enough, and where both are negated any character that can be typed.
+                let tried: Vec<std.text.Char> = []
+                for r in ranges { tried.push(r.0); tried.push(r.1) }
+                for r in other { tried.push(r.0); tried.push(r.1) }
+                for c in 32u32..127 { tried.push(std.text.Char(c)) }
+                tried.any { c => allows(negated, ranges, c) && allows(other_negated, other, c) }
+            }
+            _ => true
+        }
+        _ => true
+    }
+}
+
+/// Whether `m` things and `n` others can stand for the same. A star stands for any number of the other side's; any other
+/// two have to fit each other.
+priv fn align(m: u64, n: u64, left_star: |u64| -> bool, right_star: |u64| -> bool, fit: |u64, u64| -> bool) -> bool {
+    // What is left of the first from `i` and of the second from `k` can: `can[i * (n + 1) + k]`.
+    let wide: u64 = n + 1
+    let can: Vec<bool> = Vec.filled((m + 1) * wide, false)
+    for down in 0..=m {
+        for back in 0..=n {
+            let i: u64 = m - down
+            let k: u64 = n - back
+            let at: u64 = i * wide + k
+            can[at] = if i == m && k == n { true }
+                else if i < m && left_star(i) { can[at + wide] || (k < n && can[at + 1]) }
+                else if k < n && right_star(k) { can[at + 1] || (i < m && can[at + wide]) }
+                else { i < m && k < n && can[at + wide + 1] && fit(i, k) }
+        }
+    }
+    can[0]
+}
+
+priv fn parts_meet(a: Vec<Mark>, b: Vec<Mark>) -> bool {
+    align(a.len(), b.len(), { i => a[i] is .Star }, { k => b[k] is .Star }, { i, k => a[i].meets(b[k]) })
+}
+
+/// Whether some path matches both.
+fn meet(a: Vec<Vec<Mark>>, b: Vec<Vec<Mark>>) -> bool {
+    align(a.len(), b.len(), { i => is_deep(a[i]) }, { k => is_deep(b[k]) }, { i, k => parts_meet(a[i], b[k]) })
+}
+
+priv fn is_deep(part: Vec<Mark>) -> bool { part.len() == 1 && part[0] is .Deep }
+
+/// Whether a path matches: its parts are only text, whatever is in them.
+fn matches(glob: Vec<Vec<Mark>>, path: Vec<str>) -> bool {
+    let texts: Vec<Vec<Mark>> = path.map { part =>
+        let out: Vec<Mark> = []
+        for c in part.chars() { out.push(.One(c)) }
+        out
+    }
+    meet(glob, texts)
+}

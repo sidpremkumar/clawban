@@ -283,8 +283,8 @@ test "a popover stands by its control, and a press outside closes it" {
     r.key(.Enter)
     let _ = r.walk(false)
     let at = r.rect(press_id(8, "popover"))
-    let panel = r.rect(ui.key("scenes").child("about").child("place").child("panel"))
-    assert panel.x == at.x && (panel.y == at.y + at.h + BELOW || panel.y + panel.h == at.y - BELOW)
+    let panel = r.rect(ui.key("scenes").child("about").child("place").child("raised").child("panel"))
+    assert r.rect(ui.key("scenes").child("about").child("place").child("raised").child("shadow")) == panel && panel.x == at.x && (panel.y == at.y + at.h + BELOW || panel.y + panel.h == at.y - BELOW)
     r.tap(990.0, 690.0)
     assert r.s.layers.open.len() == 0
     let window = ui.Size { w: 1000.0, h: 700.0 }
@@ -327,7 +327,7 @@ test "the colour popover by keyboard" {
     let all = r.all_says()
     for name in ["Slate, button", "Indigo, button", "Hex color, text field", "Saturation and brightness, button", "Hue, button", "Close, button"] { assert all.contains(name) }
     assert !all.contains("Reset to Linear")
-    let body = ui.key("scenes").child("colours").child("place").child("panel").child("colour")
+    let body = ui.key("scenes").child("colours").child("place").child("raised").child("panel").child("colour")
     r.input(.Focus { id: body.child("presets").index(1).child("Red").child("press") })
     r.key(.Space)
     assert (r.s.custom ?? white(0.0)).hex() == "#EB5757" && r.s.colour.hex.value == "#EB5757"
@@ -345,7 +345,7 @@ test "a drag in the colour square shows, and picks when it ends" {
     let r = rig()
     r.go(13, "colour")
     r.key(.Space)
-    let at = r.rect(ui.key("scenes").child("colours").child("place").child("panel").child("colour").child("square").child("press"))
+    let at = r.rect(ui.key("scenes").child("colours").child("place").child("raised").child("panel").child("colour").child("square").child("press"))
     r.input(.Move { x: at.x + 5.0, y: at.y + 5.0 })
     r.input(.Down { x: at.x + 5.0, y: at.y + 5.0 })
     r.input(.Move { x: at.x + at.w - 0.5, y: at.y + 0.5 })
@@ -360,7 +360,7 @@ test "a drag taken away in the colour square or the hue puts back what showed be
         r.go(13, "colour")
         r.key(.Space)
         let (hex, was) = (r.s.colour.hex.value.clone(), r.s.colour.at)
-        let at = r.rect(ui.key("scenes").child("colours").child("place").child("panel").child("colour").child(slider).child("press"))
+        let at = r.rect(ui.key("scenes").child("colours").child("place").child("raised").child("panel").child("colour").child(slider).child("press"))
         r.input(.Move { x: at.x + 5.0, y: at.y + 5.0 })
         r.input(.Down { x: at.x + 5.0, y: at.y + 5.0 })
         r.input(.Move { x: at.x + 30.0, y: at.y + 6.0 })
@@ -424,7 +424,7 @@ test "sizes on a Mac are the Rust app's, and on an iPhone everything pressed is 
     r.key(.Space)
     r.all_tappable()
     // A tap just inside a corner counts.
-    let panel = ui.key("scenes").child("colours").child("place").child("panel").child("colour")
+    let panel = ui.key("scenes").child("colours").child("place").child("raised").child("panel").child("colour")
     let slate = r.rect(panel.child("presets").index(0).child(swatches()[0].name).child("press"))
     for corner in [(1.0f32, 1.0f32), (slate.w - 1.0, 1.0f32), (1.0f32, slate.h - 1.0), (slate.w - 1.0, slate.h - 1.0)] {
         r.s.custom = .None
@@ -506,7 +506,7 @@ test "a toast's buttons work, a second press is ignored, and Escape on it dismis
     r.go(9, "error")
     r.key(.Space)
     let card = ui.key("scenes").child("toasts").child("stack").index(1)
-    let foot = card.child("card").child("foot")
+    let foot = card.child("raised").child("card").child("foot")
     assert r.all_says().contains("Couldn't merge. Checks failed.")
     r.click(foot.child("copy").child("press"))
     assert r.s.said.starts_with("Copied: Checks failed.\n2 of 14")

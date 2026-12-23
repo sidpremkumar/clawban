@@ -7,12 +7,6 @@ const NOTES_LIMIT: u64 = 4000
 /// What a tool or the user gives as an issue, as Linear writes it.
 priv fn asked_issue(now: data.Now, identifier: str) -> data.Issue fails { data.Refused } { now.seen.issue(std.text.ascii_upper_str(identifier.trim()))? }
 
-priv fn link_to(issue: data.Issue) -> Option<json.Kept<data.IssueLink>> {
-    let link: data.IssueLink = issue.link.clone()
-    if link.assignee.is_none() && issue.assignee is .Some(person) { link.assignee = .Some(json.keep(person.clone())) }
-    .Some(json.keep(link))
-}
-
 /// Noon of a day such as `2026-03-14` on this Mac, so that it stays that day when the clocks change.
 priv fn noon(day: Option<str>, seen: data.Seen) -> Option<base.Moment> {
     let .Some(at) = base.Moment.of_day(day ?? "") else { return .None }
@@ -72,10 +66,10 @@ priv fn card_of_issue(
     if board.linear.is_some() {
         // All of it: a later push sends the notes back.
         card.notes = issue.description.clone()
-        card.linear = link_to(issue)
+        card.linear = .Some(issue.to_link())
     } else {
         card.notes = short_notes(issue.description, issue.link.url)
-        card.imported_from = link_to(issue)
+        card.imported_from = .Some(issue.to_link())
     }
     take_details(mut card, issue, seen)
     card
@@ -155,7 +149,7 @@ priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, issue:
     }
     card.updated_at = seen.at
     if !is_linear {
-        card.imported_from = link_to(issue)
+        card.imported_from = .Some(issue.to_link())
         if issue.parent.is_some() {
             card.parent_identifier = issue.parent.clone()
             card.parent_card_id = .None
@@ -163,7 +157,7 @@ priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, issue:
         boards.cards[i].value = card
         return
     }
-    card.linear = link_to(issue)
+    card.linear = .Some(issue.to_link())
     card.local_only = .None
     card.notes = issue.description.clone()
     card.parent_card_id = .None

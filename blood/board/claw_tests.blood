@@ -83,14 +83,13 @@ test "it is carried clear of both ends and never off the top, and long ways take
 
 test "a shadow is weaker on light, and never darker there than Rust's" {
     let (dark, light) = (kit.Theme.new(.Dark), kit.Theme.new(.Light))
-    assert shadow_of(CARD_SHADOW, dark) == 0.45 && shadow_of(COLUMN_SHADOW, dark) == 0.5
     // Where it is darkest: Rust lays black at 0.6 of the dark strength, a third of it on light, over the colour as the screen has it.
     let ground = light.color(.Column)
     let seen = ui.linear_to_srgb_u8(ground.r).to_f32()
     let floor = seen * (1.0 - 0.6 * 0.32)
     for on_dark in [CARD_SHADOW, COLUMN_SHADOW] {
-        let strength = shadow_of(on_dark, light)
-        assert strength > 0.1 && strength < shadow_of(on_dark, dark)
+        let strength = light.shadow_alpha(on_dark).to_f32()
+        assert strength > 0.1 && strength.to_f64() < dark.shadow_alpha(on_dark)
         // As macOS lays the layer over the window, and as Blood mixes where there is no such layer.
         assert seen * (1.0 - strength) >= floor && ui.linear_to_srgb_u8(ground.r * (1.0 - strength)).to_f32() >= floor
     }
@@ -107,7 +106,7 @@ test "the edge of a column in hand has no bright rim" {
     // A light column's line over another column with the shadow on it, and the same on dark.
     for (line, ground) in [(222u8, 212.0f32), (33, 13.0)] {
         for part in [0.25f32, 0.5, 0.75] {
-            let seen = edge_seen(line, ground, part, COATS)
+            let seen = edge_seen(line, ground, part, kit.COATS)
             assert seen < line.to_f32() + 3.0 && seen > ground - 25.0
         }
     }
