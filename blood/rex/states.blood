@@ -84,7 +84,7 @@ pub struct Known {
 pub fn Known.new() -> Known { Known {} }
 
 /// Tells of a pane that is on a card or in a coordinator's seat, and of the folder its agent works in: its worktree, or the board's
-/// repository. Without that its transcript isn't read. The engine does so at its start for all in the boards.
+/// repository. Without that its transcript isn't read. The engine does so before it first asks about one.
 pub fn know(state: Shared<std.sync.Mutex<Known>>, pane: data.RexPane, folder: str) {
     let thread = thread_of(pane.block_id).text
     Shared.with_mutex(state) { mut known =>
