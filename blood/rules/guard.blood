@@ -12,6 +12,11 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
         }
     }
     match command {
+        .Board(.Together(_)) => fail no(ONLY_THE_USER)
+        .Board(.Edit { edits, .. } | .Create { edits, .. } | .CreateForProject { edits, .. } | .DueToday { edits, .. }) => if edits.any({ edit => edit is .Review(_) }) { fail no(ONLY_THE_USER) }
+        _ => {}
+    }
+    match command {
         .Card(.Edit { card, edits }) => {
             let old: view data.Card = boards.cards[card_at(boards, card)?].value
             let board: view data.Board = boards.boards[board_at(boards, old.board_id)?].value
