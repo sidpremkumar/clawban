@@ -258,7 +258,7 @@ test "a session that lost its tools is started anew and told, but not in the mid
 /// From when on each of them is said to be gone.
 priv fn gone_since(e: Evening) -> Vec<(i64, str)> {
     let out: Vec<(i64, str)> = []
-    for (at, all) in e.house.saw { for one in all { if one.gone && !(out.any { o => o.1 == one.thread.text }) { out.push((at, one.thread.text.clone())) } } }
+    for (at, all) in e.house.saw { for one in all { if one.status == .Some(.Missing) && !(out.any { o => o.1 == one.thread.text }) { out.push((at, one.thread.text.clone())) } } }
     out
 }
 
@@ -339,8 +339,10 @@ test "the mate of a finished mission goes after ten minutes, once it is done, an
 test "a mission's own mate hears of new instructions, and coordinators in Rex are only measured" {
     let w: data.Workspace = at_rest()
     let mission: data.Mission = data.Mission { goal: "Sow", id: id_of<base.of.Mission>(7), phase: .Build, title: "Sow", mate: knows("mm", .Some(17)) }
-    w.missions = by_key([(w.boards[0].value.id.text(), [json.keep(mission)])])
-    let agents: Vec<data.Agent> = [thread("cap", .Idle), thread("min", .Idle), thread("mm", .Idle)]
+    // One that was settled has left its mission, though that is open.
+    let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "old" } }
+    w.missions = by_key([(w.boards[0].value.id.text(), [json.keep(data.Mission { id: id_of<base.of.Mission>(8), mate: .Some(json.keep(left)), ..mission.clone() }), json.keep(mission)])])
+    let agents: Vec<data.Agent> = [thread("cap", .Idle), thread("min", .Idle), thread("mm", .Idle), thread("old", .Idle)]
     assert (provide { std.sys.Clock.Test } { live(House { boards: w, ends_s: 50 }, outside.Known { agents }, current()) }).house.did == ["0 tell mm all", "0 knows mm"]
     let rex: data.Workspace = crewed(.None, .None)
     rex.boards[0].value.minion = .None

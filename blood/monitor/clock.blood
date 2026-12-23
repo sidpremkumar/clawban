@@ -22,7 +22,7 @@ fn may_tell(board: data.Board, look: data.InboxLook) -> bool {
         else if both && item.digested_at.is_none() { true }
         else if item.discussed_at.is_some() { false }
         else if !both { may_notify }
-        else { item.reviewed_at.is_none() || may_notify || (item.kind != .Fyi && item.presented_at.is_none() && look.open.is_some() && look.open == item.card_id) }
+        else { item.reviewed_at.is_none() || may_notify || (item.kind != .Fyi && item.presented_at.is_none() && look.in_view.is_some() && look.open.is_some() && look.open == item.card_id) }
     }
 }
 
@@ -39,11 +39,20 @@ fn may_remind(board: data.Board, card: data.Card, now: base.Moment) -> bool {
     now.since(since).ms <= TOO_OLD.ms
 }
 
+/// The board as the user has it before them: its card that is open, and since when its captain's chat is in view.
+fn look_of(board: data.Board, shown: data.Page) -> data.InboxLook {
+    let look: data.InboxLook = data.InboxLook { board: board.id }
+    let .Looking { at, board: on, chat, since } = shown else { return look }
+    if at is .Some(.Card(id)) && on == .Some(board.id) { look.open = .Some(id) }
+    if chat is .Some(thread) && board.captain is .Some(captain) && data.same_thread(thread, captain.value.thread_id) { look.in_view = since }
+    look
+}
+
 /// The Inboxes that somebody may have to hear of. An app that can't say how a captain's run stands holds up no other board.
-priv fn looks_at(boards: Vec<data.Board>) -> Vec<data.InboxLook> needs { outside.Agents } {
+priv fn looks_at(boards: Vec<data.Board>, shown: data.Page) -> Vec<data.InboxLook> needs { outside.Agents } {
     let out: Vec<data.InboxLook> = []
     for board in boards {
-        let look: data.InboxLook = data.InboxLook { board: board.id }
+        let look: data.InboxLook = look_of(board, shown)
         if has_both(board) && board.captain is .Some(captain) {
             let runs: Vec<Option<data.Run>> = outside.Agents.runs([captain.value.thread_id.clone()]) ?? []
             if runs.get_view(0) is .Some(run) { look.run = run.to_owned() }
@@ -54,9 +63,8 @@ priv fn looks_at(boards: Vec<data.Board>) -> Vec<data.InboxLook> needs { outside
 }
 
 /// One round at `now`, the last one having been at `last`: tells the rules when it is time, and says when the next is.
-fn clock_round(boards: data.Workspace, mut last: Option<base.Moment>, now: base.Moment) -> Option<base.Moment> needs { data.Engine, outside.Agents } fails { data.Gone } {
-    // Until the engine says what the user looks at, no card counts as open.
-    let telling: Vec<data.Board> = [b.value.clone() for b in boards.boards if may_tell(b.value, data.InboxLook { board: b.value.id })]
+fn clock_round(boards: data.Workspace, shown: data.Page, mut last: Option<base.Moment>, now: base.Moment) -> Option<base.Moment> needs { data.Engine, outside.Agents } fails { data.Gone } {
+    let telling: Vec<data.Board> = [b.value.clone() for b in boards.boards if may_tell(b.value, look_of(b.value, shown))]
     let reminds: bool = boards.cards.any { card => boards.boards.any { b => b.value.id == card.value.board_id && may_remind(b.value, card.value, now) } }
     if telling.is_empty() && !reminds { return .None }
     let every: base.Span = if telling.any({ board => has_both(board) }) { TRIAGE_EVERY } else { REMIND_EVERY }
@@ -64,17 +72,21 @@ fn clock_round(boards: data.Workspace, mut last: Option<base.Moment>, now: base.
     let due: base.Moment = if last is .Some(at) { at.plus(every) } else { now }
     if due.ms > now.ms { return .Some(due) }
     last = .Some(now)
-    let _ = tell_engine("", .Clock { looks: looks_at(telling) })?
+    let _ = tell_engine("", .Clock { looks: looks_at(telling, shown) })?
     .Some(now.plus(every))
 }
 
+/// What the user has before them. What nobody can say counts as not looking.
+fn shown() -> data.Page needs { data.Engine } fails { data.Gone } { try { data.Engine.read(.Looking)? } catch { data.Refused { .. } => data.Page.Health([]), _ => ? } }
+
 /// Goes on until the engine is gone.
 fn run_clock() needs { data.Engine, outside.Agents, std.sys.Clock } fails { data.Gone } {
-    let (ear, last): (Ear, Option<base.Moment>) = (Ear.open()?, .None)
+    let (ear, last, owed): (Ear, Option<base.Moment>, Owed) = (Ear.open()?, .None, Owed {})
     while true {
         let next: Option<base.Moment> = .Some(moment().plus(REMIND_EVERY))
-        if everything()? is .Some(boards) { next = clock_round(boards, mut last, moment())? }
-        ear.sleep(next)?
+        let there: data.Page = shown()?
+        if everything()? is .Some(boards) { next = sooner(clock_round(boards, there, mut last, moment())?, owed.round(boards, moment())?) }
+        owed.hear(ear.sleep(next, { e => is_of_boards(e) || e is .Changed(.Looking | .Missions(_)) })?)
     }
 }
 

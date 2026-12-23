@@ -38,7 +38,20 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             check_start(.None, there, how)?
         }
         .Agent(.ResetLoop { .. }) => fail no(ONLY_THE_USER)
-        .Agent(.Send { thread, reset_loop, .. }) => check_loop(boards, thread, reset_loop, by)?
+        // Which kind it is only `t3` knows for sure, and it asks once more: of an approval, a sign-in or a secret it takes the user's word alone.
+        .Agent(.Answer { thread, .. }) => {
+            if by is .Minion { .. } | .CardAgent { .. } { fail no("Only the captain, a mission's mate or the user's own agent passes on what the user answered.") }
+            for card in boards.cards[..] {
+                if has_thread(card.value, thread) && card.value.agent is .Some(agent) && agent.value.waiting_kind is .Some(kind) && kind != .Question {
+                    fail no_for("Only the user answers that, in Clawban or T3.", card.value.title)
+                }
+            }
+        }
+        .Agent(.Send { thread, reset_loop, .. }) => {
+            check_loop(boards, thread, reset_loop, by)?
+            check_asks_nothing(boards, thread)?
+        }
+        .Agent(.Push { thread, .. }) => check_asks_nothing(boards, thread)?
         .Canvas(.Delete { board, canvas, with_favorite }) => {
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             check_delete(boards.missions.lookup(board.text()) ?? [], there.canvases[canvas_at(there, canvas)?].value, with_favorite, by)?
@@ -132,17 +145,15 @@ priv fn check_start(card: Option<data.Card>, board: data.Board, how: data.Start)
     if how.replace { fail no(ONLY_THE_USER) }
     if how.worktree != .Some(false) { return }
     let (t3, rex): (Option<json.Kept<data.T3Workspace>>, Option<json.Kept<data.RexWorkspace>>) = (.None, .None)
-    let runtime: Option<data.Runtime> = how.runtime
+    let runtime: data.Runtime = how.runtime ?? (if board.rex.is_some() { .Rex } else { .T3 })
     if card is .Some(own) {
         t3 = own.t3.clone()
         rex = own.rex.clone()
-        if runtime.is_none() { if own.agent is .Some(agent) { runtime = .Some(agent.value.runs_in()) } }
-        if runtime.is_none() && own.rex.is_some() { runtime = .Some(.Rex) }
-        if runtime.is_none() && own.t3.is_some() { runtime = .Some(.T3) }
+        runtime = how.runtime ?? own.runs_in(board)
     }
     if t3.is_none() { t3 = board.t3.clone() }
     if rex.is_none() { rex = board.rex.clone() }
-    let in_rex: bool = rex.is_some() && (runtime ?? (if board.rex.is_some() { .Rex } else { .T3 })) == .Rex
+    let in_rex: bool = rex.is_some() && runtime == .Rex
     for spot in spots(if in_rex { .None } else { t3 }, if in_rex { rex } else { .None }) { if !spot.in_folder { fail only_folder() } }
 }
 
@@ -162,5 +173,16 @@ priv fn check_loop(boards: data.Workspace, thread: base.TextId<base.of.Thread>, 
             "Automated steering is paused for this card (${paused_words(agent.value)}). Resolve the underlying blocker first, or pass `reset_loop: true` to clear the circuit breaker and resume (or the user clicks Reset Loop & Resume on the card)."
             if failed.is_empty() { kept.value.title.clone() } else { "${kept.value.title}: $failed" }
         )
+    }
+}
+
+/// An agent that waits for the user's answer gets no message from anybody else, in whatever way: it could take it for the answer.
+priv fn check_asks_nothing(boards: data.Workspace, thread: base.TextId<base.of.Thread>) fails { data.Refused } {
+    for kept in boards.cards[..] {
+        let .Some(agent) = kept.value.agent.clone() else { continue }
+        if !agent.value.needs_input() || !has_thread(kept.value, thread) { continue }
+        fail no_for(if agent.value.runs_in() == .Rex { "The Rex agent on that card is waiting for the user's answer in Rex. Don't answer or steer it." } else {
+            "The agent on that card is waiting for the user's answer to its question, so it can't take messages now. Read the question with clawban_read_agent, ask the user it with your question tool (same questions and options), then pass on exactly what they answer with clawban_answer_agent. Never answer it yourself."
+        }, kept.value.title)
     }
 }

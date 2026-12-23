@@ -35,11 +35,6 @@ priv fn bottom(boards: data.Workspace, column: base.Id<base.of.Column>) -> json.
 /// Linear and the card are kept the same.
 priv fn syncs(card: data.Card, board: data.Board) -> bool { board.linear.is_some() && !(card.local_only ?? false) }
 
-/// The issue a card is about: the one it syncs with, else the one it was copied from.
-priv fn issue_of(card: data.Card) -> Option<json.Kept<data.IssueLink>> {
-    if card.linear.is_some() { card.linear.clone() } else { card.imported_from.clone() }
-}
-
 /// Moves card `i` within its board and notes who did it. `by` is what the card shows: "you", "Clawban", "the captain".
 /// On a board that isn't Linear's, the issue a card refers to follows it to another column: that is the command. Linear's
 /// state for that column may be the one the issue has already, and then the engine sends nothing.
@@ -124,7 +119,7 @@ priv fn move_to_board(mut boards: data.Workspace, id: base.Id<base.of.Card>, tar
     if from == to { return }
     let card: data.Card = boards.cards[i].value.clone()
     if card.pending_archive { fail no("That card is being deleted.") }
-    let issue: Option<json.Kept<data.IssueLink>> = issue_of(card)
+    let issue: Option<json.Kept<data.IssueLink>> = data.issue_of(card)
     if issue is .Some(link) && boards.boards[to].value.linear.is_some() {
         if syncing(boards, link.value.issue_id, id) is .Some(other) {
             fail no_for("Its issue already syncs on another board.", "${link.value.identifier}, card \"${boards.cards[other].value.title}\"")

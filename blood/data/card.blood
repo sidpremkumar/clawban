@@ -173,13 +173,36 @@ pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.
 
 /// Where it runs. An older file says so only by the pane.
 pub fn Agent.runs_in(agent: Agent) -> Runtime { agent.runtime ?? (if agent.rex.is_some() { .Rex } else { .T3 }) }
+/// Clawban began its thread in T3. One that the user began and put on a card stays theirs. Before that was written down, only a title
+/// that Clawban changed says so.
+pub fn Agent.is_ours_in_t3(agent: Agent) -> bool { agent.runs_in() == .T3 && (agent.launched_by_clawban ?? agent.title_prefixed.is_some()) }
+/// Its thread can be shown as a chat. A pane in Rex that was let go of, or that it no longer has, can't.
+pub fn Agent.can_chat(agent: Agent) -> bool {
+    agent.status != .Missing && !agent.thread_id.text.is_empty() && (agent.runs_in() == .T3 || (agent.rex.is_some() && !(agent.settled ?? false)))
+}
 pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who.rex.is_some() { .Rex } else { .T3 }) }
+/// Where the next agent on it runs: as the last one did, else where the card itself says, else as its board. Without a repo for
+/// Rex on either it goes on in T3.
+pub fn Card.runs_in(card: Card, board: Board) -> Runtime {
+    if card.rex.is_none() && board.rex.is_none() { return .T3 }
+    if card.agent is .Some(agent) { return agent.value.runs_in() }
+    if card.rex.is_some() || card.t3.is_none() { .Rex } else { .T3 }
+}
 
 /// Its run goes on, or is about to.
 pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
 
 /// What an agent of T3 has as its failure when T3 gave no reason. A card doesn't repeat it.
 pub const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."
+
+/// What to do about its failure.
+pub fn Agent.suggested_fix(agent: Agent) -> str {
+    let (why, name): (str, str) = (std.text.lower(agent.failure ?? ""), if agent.branch is .Some(branch) { " ($branch)" } else { "" })
+    if why.contains("branch_already_exists") { return "A git branch with this name$name already exists, often from an earlier attempt on this card. Check nothing still needs it, delete or rename it, then Retry in T3" }
+    if why.contains("worktreelayout in t3.json") && why.contains("approved") { return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, Worktree layout), then Retry in T3" }
+    if why.contains("worktree layout command") { return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is installed and `clove init` has run in the repo, then Retry in T3" }
+    "Check the error, then Retry in T3"
+}
 
 /// It can't go on until the user answers. A T3 agent that waits without a request watches something, such as its checks.
 pub fn Agent.needs_input(agent: Agent) -> bool {
@@ -322,6 +345,25 @@ pub fn pull_parts(url: str) -> Option<(str, u64)> {
     .Some(("${parts[2]}/${parts[3]}", known))
 }
 
+/// Whether a text is the name of a Linear issue, such as `ENG-123`. An underscore may be in it, as in Linear's own search.
+/// Never loosen it: `linear.donzo_task` puts such a name into the text of an SQL question, and nothing else keeps a quote out of that.
+pub fn is_issue_name(text: str) -> bool {
+    let parts: Vec<str> = text.split("-")
+    if parts.len() != 2 || parts[0].is_empty() || parts[0].len() > 10 || parts[1].is_empty() || !std.text.is_ascii_alpha(parts[0].byte(0)) { return false }
+    std.bytes.of_str(parts[0]).all({ b => std.text.is_ascii_alnum(b) || b == '_' }) && std.bytes.of_str(parts[1]).all({ b => std.text.is_ascii_digit(b) })
+}
+
+/// The name of a Linear issue in capitals, from that name in any case or from the issue's address, whatever follows it there.
+pub fn issue_named(text: str) -> Option<str> {
+    let name: str = text.trim().clone()
+    if name.contains("/") {
+        let parts: Vec<str> = [part.clone() for part in with_scheme(name).split("?")[0].split("#")[0].split("/") if !part.is_empty()]
+        if parts.len() < 5 || !(std.text.lower(parts[1]) is "linear.app" | "www.linear.app") || parts[3] != "issue" { return .None }
+        name = parts[4].clone()
+    }
+    if is_issue_name(name) { .Some(std.text.upper(name)) } else { .None }
+}
+
 /// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.
 pub fn is_repo_part(text: str) -> bool {
     let only_dots: bool = true
@@ -347,4 +389,25 @@ pub fn without_mark(title: str) -> str {
     let bare: str = rest.clone()
     while bare.starts_with("#") { bare = bare[1..].clone() }
     if bare.len() < rest.len() && bare.trim_start().len() < bare.len() { bare.trim() } else { rest }
+}
+
+/// The issue a card is about: the one it syncs with, else the one it was copied from.
+pub fn issue_of(card: Card) -> Option<json.Kept<IssueLink>> {
+    if card.linear.is_some() { card.linear.clone() } else { card.imported_from.clone() }
+}
+
+/// The card on the board that `card` is a part of: the one it names by id, else the one with the issue it names.
+pub fn parent_of(boards: Workspace, card: Card) -> Option<u64> {
+    if card.parent_card_id.is_none() && card.parent_identifier.is_none() { return .None }
+    let named: Option<u64> = .None
+    for i in 0..boards.cards.len() {
+        let other: view Card = boards.cards[i].value
+        if other.board_id != card.board_id || other.pending_archive { continue }
+        if card.parent_card_id == .Some(other.id) { return if other.id == card.id { .None } else { .Some(i) } }
+        if named.is_none() && card.parent_identifier is .Some(name) {
+            if issue_of(other) is .Some(link) { if std.text.upper(link.value.identifier) == std.text.upper(name) { named = .Some(i) } }
+        }
+    }
+    if named is .Some(i) { if boards.cards[i].value.id == card.id { return .None } }
+    named
 }

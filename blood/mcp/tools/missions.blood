@@ -65,7 +65,7 @@ fn start_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused,
     with_mission(words, board, row)?
 }
 
-@derive(std.Json) struct AskedInfo { mission: str, question: str }
+@derive(std.Json) struct QuestionCard { mission: str, question: str }
 
 fn mission_ask(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let page: data.BoardPage = call.runs_missions_on()?
@@ -76,7 +76,7 @@ fn mission_ask(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
     if !answer.notes.is_empty() { return with_mission("The user already has that question to answer.", page.board.id, row)? }
     let last: u32 = 0
     for d in row.mission.decisions { last = std.num.max(last, d.value.number) }
-    said("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D${last + 1}\" message. Don't continue past it on a guess.", AskedInfo { mission: row.mission.title.clone(), question })?
+    said("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D${last + 1}\" message. Don't continue past it on a guess.", QuestionCard { mission: row.mission.title.clone(), question })?
 }
 
 /// What the planning looked at, as an agent sends it.

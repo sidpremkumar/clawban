@@ -23,7 +23,7 @@ fn tell_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused, dat
         html = .Some(page)
     }
     let card: Option<base.Id<base.of.Card>> = if call.words("card")? is .Some(named) { .Some(find_card(named, .Some(page.clone()))?.id) } else { .None }
-    let id: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: "ib-${base.Id<base.of.Card> { uuid: call.made_id("item") }.text()[30..]}" }
+    let id: base.TextId<base.of.InboxItem> = base.inbox_item_id(call.made_id("item"))
     let item: data.InboxDraft = data.InboxDraft { card, detail, html, id: id.clone(), kind, options, pick, summary: call.or_blank("summary")? }
     let _ = call.act("add", .Inbox(.Add { board: page.board.id, item }))?
     let words: str = "Added ${id.text} (${std.json.encode<data.InboxKind>(kind).replace("\"", "")}) to the user's inbox on \"$name\". Their answer comes back as a [User] Re: … message; carry on with other work meanwhile."
@@ -43,23 +43,22 @@ priv fn Call.options(call: Call) -> Vec<data.InboxOption> fails { data.Refused }
             label = one.words("label")?
             detail = one.words("detail")?
         }
-        let line: str = one_line(label ?? "")
+        let line: str = base.one_line(label ?? "")
         if line.is_empty() { fail refused("Each of `options` needs a `label`.") }
         out.push(data.InboxOption { label: line, detail })
     }
     out
 }
 
-priv fn one_line(text: str) -> str { std.text.join([word.clone() for word in text.replace("\n", " ").replace("\t", " ").split(" ") if !word.trim().is_empty()], " ") }
-
 /// The option the minion would take, by its place from 0 or its label.
 priv fn Call.pick(call: Call, options: Vec<data.InboxOption>) -> Option<u32> fails { data.Refused } {
     let .Some(given) = call.given("pick") else { return .None }
     if options.is_empty() { fail refused("`pick` needs `options` to pick from.") }
-    let text: str = given.as_str() ?? given.encode()
-    let place: Option<u64> = try std.text.parse_u64(text.trim())
-    if place.is_none() { place = options.find_index({ option => is_same(option.label, text.trim()) }) }
-    if place is .Some(at) && at < options.len() { return .Some(at.to_u32()) }
+    let name: str = (given.as_str() ?? "").trim()
+    let place: Option<i64> = whole(given)
+    if place.is_none() { place = try std.text.parse_i64(name) }
+    for i in 0..options.len() { if place.is_none() && is_same(options[i].label, name) { place = .Some(i.to_i64()) } }
+    if place is .Some(at) && at >= 0 && at < options.len().to_i64() { return .Some(at.to_u32()) }
     fail refused("`pick` must be an option's 0-based index (0…${options.len() - 1}) or its exact label.")
 }
 
@@ -101,7 +100,7 @@ fn inbox_resolve(call: Call) -> Said needs { data.Engine } fails { data.Refused,
         let how: str = row.item.resolution ?? ""
         fail refused("${item.text} is already resolved${if how.is_empty() { "" } else { " (${call.fence.inline(how)})" }}.")
     }
-    let answer: str = one_line(call.or_blank("answer")?)
+    let answer: str = base.one_line(call.or_blank("answer")?)
     let (by, holds): (Option<str>, bool) = (call.words("by")?, call.flag("hold")? ?? false)
     if by is .Some(who) && !["user", "captain", "mate"].any({ known => is_same(known, who) }) { fail call.wrong("by", "one of user, captain") }
     if call.by is .Minion { .. } {

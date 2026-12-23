@@ -168,17 +168,10 @@ priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<data
     .None
 }
 
-pub fn priority_name(priority: u8) -> str { match priority { 1 => "urgent", 2 => "high", 3 => "medium", 4 => "low", _ => "none" } }
+/// Whether its column is one where work ends.
+pub fn is_over(board: data.Board, card: data.Card) -> bool { if column_at(board, card.column_id) is .Some(column) { column.role is .Done | .Canceled } else { false } }
 
-/// Names of labels, also when one text has several with commas: each once, whatever its case.
-pub fn labels_in(texts: Vec<str>) -> Vec<str> {
-    let (out, seen): (Vec<str>, std.Set<str>) = ([], std.Set.new())
-    for text in texts { for part in text.split(",") {
-        let name: str = part.trim()
-        if !name.is_empty() && seen.insert(std.text.lower(name)) { out.push(name) }
-    } }
-    out
-}
+pub fn priority_name(priority: u8) -> str { match priority { 1 => "urgent", 2 => "high", 3 => "medium", 4 => "low", _ => "none" } }
 
 /// A board in short, as `list_boards` has it.
 fn board_info(page: data.BoardPage) -> BoardInfo {
@@ -261,10 +254,10 @@ fn Call.card_info(call: Call, card: data.Card, board: data.Board, among: Vec<dat
         if syncs && !local { info.linear = value_of("pending sync") }
         if card.imported_from is .Some(link) { info.imported_from = .Some(IssueInfo { syncs: .Some(false), ..issue_info(link.value) }) }
     }
-    if card.pr_label_override is .Some(own) { info.pr_labels = .Some(labels_in(own)) } else if !card.pr_labels.is_empty() {
+    if card.pr_label_override is .Some(own) { info.pr_labels = .Some(data.tidy_labels(own)) } else if !card.pr_labels.is_empty() {
         let both: Vec<str> = board.pr_labels.clone()
         for one in card.pr_labels { both.push(one.clone()) }
-        info.pr_labels = .Some(labels_in(both))
+        info.pr_labels = .Some(data.tidy_labels(both))
     }
     if card.due_date is .Some(due) { info.due_date = .Some(call.day(due)) }
     if hands_off { info.hands_off_note = .Some("$HANDS_OFF No agent details are shown.") } else if card.agent is .Some(agent) {
@@ -304,7 +297,7 @@ fn Call.agent_info(call: Call, agent: data.Agent) -> AgentInfo {
         idle_reason: idle_reason(agent), t3_link: agent.link.clone(), failure: agent.failure.clone()
         pull_requests: [pull_info(pull.value) for pull in agent.pull_requests]
     }
-    if agent.failure is .Some(why) { info.suggested_fix = .Some(suggested_fix(why, agent.branch)) }
+    if agent.failure.is_some() { info.suggested_fix = .Some("${agent.suggested_fix()}.") }
     if agent.runs_in() == .Rex {
         info.runtime = .Some(.Rex)
         if agent.rex is .Some(kept) {
@@ -329,22 +322,6 @@ fn Call.agent_info(call: Call, agent: data.Agent) -> AgentInfo {
 /// As its runtime told it.
 fn pull_info(pull: data.PullRequest) -> PullInfo {
     PullInfo { number: pull.number, url: pull.url.clone(), state: match pull.state { .Some(.Open) => "open", .Some(.Merged) => "merged", .Some(.Closed) => "closed", .None => "unknown" } }
-}
-
-/// What to do about a failure of an agent.
-pub fn suggested_fix(failure: str, branch: Option<str>) -> str {
-    let lower: str = std.text.lower(failure)
-    if lower.contains("branch_already_exists") {
-        let name: str = if branch is .Some(known) { " ($known)" } else { "" }
-        return "A git branch with this name$name already exists, often from an earlier attempt on this card. Check nothing still needs it, delete or rename it, then Retry in T3."
-    }
-    if lower.contains("worktreelayout in t3.json") && lower.contains("approved") {
-        return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, Worktree layout), then Retry in T3."
-    }
-    if lower.contains("worktree layout command") {
-        return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is installed and `clove init` has run in the repo, then Retry in T3."
-    }
-    "Check the error, then Retry in T3."
 }
 
 /// The card it is a part of: the one it names, else the one with the issue it names. Never itself.

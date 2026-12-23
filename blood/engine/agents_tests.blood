@@ -1,0 +1,156 @@
+/// A start on a card, with the engine itself and the real rules, and nothing real outside.
+namespace engine
+
+/// What runs beside the engine asks the same `Owner`, as over the desk.
+layer Its(owner: Shared<std.sync.Mutex<Owner>>): data.Engine needs { Rules, Saves } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { Shared.with_mutex(owner) { mut o => o.act(ask, AT)? } }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { Shared.with_mutex(owner) { mut o => o.read(what)? } }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { Shared.with_mutex(owner) { mut o => o.news(engine, after, true) } }
+}
+/// What becomes of the card: `Linked` before the start is made ready, and `Deleted` after it.
+enum Meanwhile { Nothing, Linked(Option<data.IssueLink>), Deleted }
+layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Chairs needs { Rules, Saves } {
+    fn chair(command: data.Command) -> Chair fails { outside.Failed } { fail failed(.NotFound, "No seat.") }
+    fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) {}
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } {
+        Shared.with_mutex(owner) { mut o =>
+            if meanwhile is .Linked(now) { o.boards.value.cards[0].value.linear = if now is .Some(link) { .Some(json.keep(link.clone())) } else { .None } }
+            let answer: Granted = o.grant(.Card { card, how: how.clone(), by_user, ticket: ticket.clone() }, AT)
+            if meanwhile is .Deleted { o.boards.value.cards = o.boards.value.cards.slice(1, 2) }
+            match answer { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
+        }
+    }
+    fn acted(on: data.Topic) {}
+    fn sent(turn: u64) {}
+    fn left(why: str) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.Failed(why.clone()), AT) } }
+    fn card_ended(card: base.Id<base.of.Card>) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.CardEnded(card), AT) } }
+}
+
+fn how(from_ticket: bool = false) -> data.Start { data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None, from_ticket } }
+fn link(id: str) -> data.IssueLink { data.IssueLink { identifier: "ENG-$id", issue_id: base.TextId<base.of.LinearIssue> { text: "i$id" }, url: "https://linear.app/x/$id" } }
+fn issue(id: str) -> data.Issue { data.Issue { link: link(id), description: "Dig it as in issue $id.", state: base.TextId<base.of.LinearState> { text: "s" }, team: base.TextId<base.of.LinearTeam> { text: "t" }, title: "Pond" } }
+
+/// What was asked outside, what failed, and the owner's boards after it, with the card's agent.
+struct Ran { asked: Vec<str>, failed: Vec<outside.Failed>, agent: Option<data.Agent>, inbox: Vec<data.InboxItem>, starting: u64, left: Vec<str> }
+
+/// The user starts an agent on the first card, on a board of T3 Code or of Rex. The card is about the issue `ENG-7`.
+fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")]) -> Ran
+    needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, files.Failed, std.json.Bad, data.Refused, data.Gone } {
+    provide { rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        // Else the same change was made before.
+        std.sys.Fs.make_dir_all(FOLDER)?
+        std.sys.Fs.remove_tree(FOLDER)?
+        let o: Owner = opened("one")?
+        in_t3(mut o)
+        let known: outside.Known = outside.Known { issues: issues.clone(), made: [outside.Made { path: MADE, branch: "pond", kind: .Git }] }
+        if with_agent(in_rex)? is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) {
+            let new: data.Agent = agent.value.clone()
+            new.thread_id = text_id(if in_rex { "rex:block:b" } else { "new" })
+            known.started = [new]
+            if in_rex { o.boards.value.boards[0].value.rex = boards.boards[0].value.rex.clone() }
+        }
+        o.boards.value.cards[0].value.linear = .Some(json.keep(link("7")))
+        if old is .Some(agent) { o.boards.value.cards[0].value.agent = .Some(json.keep(agent.clone())) }
+        for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
+        let Done { answers, after } = o.act_all([data.Ask { change: "go", by: .User, command: .Agent(.Start { card: FIRST, how: wanted.clone() }) }], AT)
+        if answers[0] is .Err(why) { fail why.clone() }
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+        defer Shared.release_mutex<outside.Known>(move state)
+        let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(move o)
+        defer Shared.release_mutex<Owner>(move owner)
+        provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket, NobodyWaits, Notes(state) } {
+            let went: Vec<(u64, outside.Failed)> = carry_out(after)?
+            Shared.with_mutex(owner) { mut now =>
+                let agent: Option<json.Kept<data.Agent>> = now.boards.value.cards[0].value.agent.clone()
+                Ran {
+                    asked: Shared.with_mutex(state) { mut k => k.asked.clone() }, failed: went.map({ f => f.1.clone() })
+                    agent: if agent is .Some(one) { .Some(one.value.clone()) } else { .None }
+                    inbox: now.boards.value.boards[0].value.inbox.map({ i => i.value.clone() }), starting: now.seen.starting.len(), left: [t.text.clone() for t in now.undone]
+                }
+            }
+        }
+    }
+}
+
+test "an agent that runs is on its card, and the one before is let go of only then" {
+    provide { files.Fake } {
+        let old: data.Agent = data.Agent { started_at: AT, status: .Completed, thread_id: text_id("old") }
+        let in_t3: Ran = starts_on(false, how(), [], .Some(old.clone()))?
+        assert in_t3.asked == ["agents.start in T3"] && in_t3.failed.is_empty() && in_t3.starting == 0 && in_t3.inbox.is_empty()
+        assert in_t3.agent is .Some(agent) && agent.thread_id.text == "new" && agent.launched_by_clawban == .Some(true)
+        if with_agent(true)? is .Everything(boards) && boards.cards[0].value.agent is .Some(pane) { old.rex = pane.value.rex.clone() }
+        let made: Vec<str> = ["repos.make /work/garden clawban/eng-7-water main", "passes.issue", "agents.start $MADE pond $TOKEN", "passes.activate cb_new b"]
+        let in_rex: Ran = starts_on(true, how(), [], .Some(old.clone()))?
+        assert in_rex.asked.slice(0, 4) == made && in_rex.asked.slice(4, in_rex.asked.len()) == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] && in_rex.agent is .Some(now) && now.rex is .Some(own) && own.value.agent_id.text == "cb_new" && in_rex.left.is_empty()
+        // The new one is on the card, so only this says that the one before is still there.
+        let both: Ran = starts_on(true, how(), [("agents.act old", .Refused)], .Some(old))?
+        assert both.agent.is_some() && both.left.len() == 1 && both.left[0].contains("couldn't let go")
+    }
+}
+
+test "an agent that can't start leaves the card as it was, and says so in the inbox" {
+    provide { files.Fake } {
+        for (fault, said) in [(outside.Fault.NotReady, "It didn't work."), (.DryRun, "It didn't work."), (.TimedOut, "may have happened")] {
+            let came: Ran = starts_on(false, how(), [("agents.start", fault)])?
+            assert came.agent.is_none() && came.starting == 0 && came.failed.len() == 1 && came.inbox.len() == 1 && came.inbox[0].detail.contains(said)
+        }
+    }
+}
+
+test "from its ticket an agent starts only when that is still the card's issue" {
+    provide { files.Fake } {
+        let read: str = "linear.issues {\"One\":{\"0\":\"i7\"}}"
+        let same: Ran = starts_on(false, how(true), [])?
+        assert same.asked == [read.clone(), "agents.start in T3"] && same.agent.is_some()
+        // While it was read the user links the card to another issue, or to none.
+        for now in [Option<data.IssueLink>.Some(link("8")), .None] {
+            let other: Ran = starts_on(false, how(true), [], .None, .Linked(now.clone()))?
+            assert other.asked == [read.clone()] && other.agent.is_none() && other.starting == 0 && other.failed.len() == 1 && other.failed[0].why.contains("isn't about ENG-7 any more")
+        }
+        // Linear answers with another one than was asked for.
+        assert starts_on(false, how(true), [], .None, .Nothing, [issue("8")])?.asked == [read.clone()]
+        for (fault, said) in [(outside.Fault.NotReady, "Connect Linear in Settings to fetch the ticket."), (.Unreachable, "Couldn't fetch ENG-7: It didn't work.")] {
+            let none: Ran = starts_on(false, how(true), [("linear.issues", fault)])?
+            assert none.asked == [read.clone()] && none.failed[0].why == said && none.inbox[0].detail == said && none.starting == 0
+        }
+        assert starts_on(false, how(true), [], .None, .Nothing, [])?.failed[0].why.contains("doesn't have it any more")
+    }
+}
+
+test "an agent whose card is gone by the time it runs is stopped, with its token and its worktree" {
+    provide { files.Fake } {
+        let gone: Ran = starts_on(true, how(), [], .None, .Deleted)?
+        assert gone.asked.slice(4, gone.asked.len()) == ["agents.act rex:block:b {\"Settle\":{\"0\":true}}", "passes.revoke cb_new", "repos.remove $MADE given up"]
+        assert gone.failed.len() == 1 && gone.starting == 0 && gone.inbox.is_empty() && gone.left.is_empty()
+        let runs: Ran = starts_on(true, how(), [("agents.act", .TimedOut)], .None, .Deleted)?
+        assert still_there(.Some("https://t3/new")).ends_with("couldn't be stopped: https://t3/new") && runs.failed[0].why.ends_with(still_there(.None)) && runs.left == [runs.failed[0].why.clone()] && !runs.asked.any({ line => line.starts_with("repos.remove") })
+    }
+}
+
+/// Lets nobody start while another one is starting, as for stages that share a folder.
+layer Alone: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "Not for missions." } }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
+        if command is .Agent(.Start { card, .. }) && seen.starting.any({ one => one != card }) { fail data.Refused { why: "Another one is starting." } }
+    }
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+fn start_of(change: str, card: base.Id<base.of.Card>) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Agent(.Start { card, how: how() }) } }
+
+test "one agent starts at a time on a card, and the rules see the others that are starting, also in one save" {
+    provide { files.Fake, PassesOn, Alone, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        for is_later in [false, true] {
+            let Done { answers, after } = o.act_all([start_of("a $is_later", FIRST), start_of("b $is_later", FIRST), start_of("c $is_later", SECOND)], AT)
+            assert after.len() == (if is_later { 0 } else { 1 }) && answers[2] is .Err(why) && why.why == "Another one is starting."
+            assert answers[1] is .Ok(said) && said.notes == ["That card's agent is being started already."] && answers[0] is .Ok(first) && first.notes.is_empty() != is_later
+        }
+        let before: u64 = o.last()
+        o.end_card(FIRST)
+        assert o.news("one", before).events == [data.Event.Changed(.Card(FIRST)), .Changed(.Board(HOME))]
+        assert o.act_all([start_of("d", SECOND)], AT).after.len() == 1
+    }
+}

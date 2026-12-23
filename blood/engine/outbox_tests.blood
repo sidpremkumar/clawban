@@ -105,6 +105,30 @@ test "messages for one seat go in their order, and those that wait go together" 
     }
 }
 
+priv fn tells(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .Agent, command: .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: change.clone(), notes: [] }) } }
+
+test "whoever tells a coordinator something hears why it waits, and nothing when it goes at once" {
+    for (how, start) in [(Sent.Arrived, ""), (.NotNow, "It isn't there yet: that agent couldn't take"), (.Failed { why: "" }, "It isn't there yet: an earlier message")] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            assert o.act(tells("a"), AT)?.notes.is_empty()
+            let first: Vec<Message> = o.due(AT)
+            // Nobody knows yet how that one goes.
+            assert o.act(tells("b"), AT)?.notes.is_empty()
+            let _ = o.sent(first[0].id, how, AT)
+            let notes: Vec<str> = o.act(tells("c"), AT)?.notes
+            assert notes.len() == (if start.is_empty() { 0 } else { 1 }) && notes.all({ note => note.starts_with(start) })
+            // The same once more hears the same, though all of it went meanwhile.
+            for _ in 0..2u64 { for m in o.due(later(60)) { let _ = o.sent(m.id, .Arrived, later(60)) } }
+            assert letters(o).is_empty() && o.act(tells("c"), later(60))?.notes == notes
+            // What Clawban noticed waits a moment for more of its kind, which is no reason.
+            let _ = o.act(data.Ask { change: "", by: .Clawban, command: titled(FIRST, "tell one") }, later(60))?
+            assert letters(o)[0].at == later(65) && o.act(tells("d"), later(60))?.notes.is_empty()
+        }
+    }
+}
+
 test "a message goes to whoever has the seat then, and is given up when nobody has it" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
@@ -272,7 +296,7 @@ test "in a dry run a message isn't tried again, and the user is told once" {
             let _ = o.act(asking(text, text), AT)?
             o.sent(o.due(AT)[0].id, .DryRun, AT)
             assert letters(opened("two")?).is_empty() && o.due(later(9_999)).is_empty() && o.next_due().is_none()
-            assert troubles(o)?.len() == 1 && troubles(o)?[0].starts_with("Nothing was changed, this is a dry run")
+            assert troubles(o)?.len() == 1 && troubles(o)?[0].starts_with("Nothing is done outside, this is a dry run")
         }
     }
 }

@@ -18,11 +18,16 @@ FROM orchestration_v2_projection_threads t
 LEFT JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
 WHERE t.thread_id = ?1 AND t.deleted_at IS NULL"
 
+/// What T3 holds for a session until the user has answered, whatever it asks. `OPEN` has those that the chat shows.
+const HELD: str = "SELECT request_id FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ?1 AND status = 'pending'"
+
 /// One action on one thread. The database is its own, so one that takes long keeps nobody from looking.
 struct Errand {
     folder: str, thread: str, db: Db, due: Due
     /// Whether it may ask T3 for a token when Clawban has none. Without that it fails as `NotReady`.
     connects: bool
+    /// It is the user's own doing, not an agent's.
+    by_user: bool
 }
 
 /// Does it, within 75 seconds. **When it fails as `TimedOut` it may have happened all the same**: then look at the thread again,
@@ -31,7 +36,7 @@ struct Errand {
 pub fn act(folder: str, thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool)
     needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let connects = by_user && !(what is .Rename(_) | .Restart)
-    let e = Errand { folder: folder.clone(), thread: thread.text.clone(), db: Db.at("$folder/userdata/statev2.sqlite"), due: Due.within(ACT_MS), connects }
+    let e = Errand { folder: folder.clone(), thread: thread.text.clone(), db: Db.at("$folder/userdata/statev2.sqlite"), due: Due.within(ACT_MS), connects, by_user }
     let done = try e.do_it(what)
     e.db.close()
     done?
@@ -39,8 +44,10 @@ pub fn act(folder: str, thread: base.TextId<base.of.Thread>, what: outside.Agent
 
 priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
     needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    // Either would end the question. When T3's database can't be read, both fail further down.
+    if what is .Stop | .Restart && e.is_asking() == .Some(true) { fail asks_user() }
     match what {
-        .Send { text, deliver } => match deliver {
+        .Send { text, deliver } => match e.allowed(deliver)? {
             .AfterTurn => e.say(text)?,
             .Steer => e.steer(text)?,
             .Interrupt => e.interrupt(text)?,
@@ -94,6 +101,24 @@ priv fn Errand.show(e: Errand) needs { outside.Programs, outside.Desktop, std.sy
     if !base.is_web(link) { fail failed(.Refused, "T3 gave no web address for this thread, so Clawban didn't open it.") }
     if outside.Desktop.grant(.HasApp(APP))? { if outside.Desktop.grant(.Show { what: link.clone(), app: .Some(APP) })? { return } }
     if !outside.Desktop.grant(.Show { what: link, app: .None })? { fail failed(.NotReady, "No app opens that link.") }
+}
+
+priv fn asks_user() -> outside.Failed { failed(.NotReady, "The agent waits for the user's answer, so nothing else reaches it until then.") }
+
+/// Whether it waits for the user while somebody else acts. `.None` when T3's database can't be read.
+priv fn Errand.is_asking(mut e: Errand) -> Option<bool> needs { Sqlite, std.sys.Clock } {
+    if e.by_user { return .Some(false) }
+    if !(try e.rows(HELD)).ok()?.is_empty() { return .Some(true) }
+    .Some((try e.rows(OPEN)).ok()?.any({ row => still_waits(json.parsed(row.text(2) ?? "")) }))
+}
+
+/// How a message may go. **While the agent waits for the user, nobody else's reaches it**: it could take that for the answer. It
+/// waits in T3's queue for the end of the turn. With no turn it would begin one, ahead of the answer, so it isn't sent.
+priv fn Errand.allowed(mut e: Errand, deliver: data.Deliver) -> data.Deliver needs { Sqlite, std.sys.Clock } fails { outside.Failed } {
+    let asking = e.is_asking()
+    if asking == .Some(false) { return deliver }
+    if asking == .Some(true) && ((try e.queue()).ok() ?? Queue {}).active.is_none() { fail asks_user() }
+    .AfterTurn
 }
 
 /// Sends a command of `kind` for the thread, with a new id that T3 knows it by.
@@ -177,6 +202,8 @@ priv fn Errand.put_first(mut e: Errand, text: str)
         queue = e.queue()?
         run = queue.newest_with(text)
     }
+    // It may have asked meanwhile. Then the message stays in the queue.
+    if e.is_asking() != .Some(false) { return }
     let began = false
     e.go_next(queue, run ?? "", mut began)?
 }
@@ -189,7 +216,7 @@ priv fn Errand.push(mut e: Errand, run: str, deliver: data.Deliver)
     let queue = e.queue()?
     if !queue.holds(run) { fail picked_up() }
     // It waits for the end of the turn already.
-    if deliver == .AfterTurn { return }
+    if deliver == .AfterTurn || e.is_asking() != .Some(false) { return }
     if queue.active is .Some(active) {
         if deliver == .Steer { return e.tell("queued-message.promote-to-steer", [("queuedRunId", quoted(run)), ("targetRunId", quoted(active))])? }
     }

@@ -76,7 +76,7 @@ const LOST_MOST: u64 = 4000
 /// The milestone in Linear as it was last written or read. A name or a description that changed there is taken over, unless
 /// the mission changed it too. Then the mission's goes to Linear, and what it replaces there comes back as lines for the log.
 fn milestone_saved(mut m: data.Mission, board: data.Board, linear: data.MissionLinear) -> Vec<str> {
-    if !m.sync_to_linear || !is_linked(board, linear.project_id) { return [] }
+    if !m.is_synced() || !is_linked(board, linear.project_id) { return [] }
     let is_known: bool = if m.linear is .Some(old) { old.value.milestone_id == linear.milestone_id } else { false }
     // Not under the user's eyes while they read a plan. What was last written stays as it is too, so the change still counts
     // as one made there, and the next look at Linear after the approval brings it again.
@@ -98,10 +98,11 @@ fn milestone_saved(mut m: data.Mission, board: data.Board, linear: data.MissionL
 
 priv fn is_linked(board: data.Board, project: base.TextId<base.of.LinearProject>) -> bool { if board.linear is .Some(link) { link.value.project_id == .Some(project.clone()) } else { false } }
 
+/// It may come late, as `milestone_saved` may. While the user reads a plan it waits: the next look after that finds it gone again.
 /// `project` is the one that was read. The user may have linked the board to another meanwhile, and the milestone isn't missed there.
 fn milestone_gone(mut m: data.Mission, board: data.Board, milestone: base.TextId<base.of.LinearMilestone>, project: base.TextId<base.of.LinearProject>) {
     let is_its_own: bool = if m.linear is .Some(to) { to.value.milestone_id == milestone } else { false }
-    if !is_linked(board, project) || !is_its_own { return }
+    if !m.is_synced() || m.is_being_read() || !is_linked(board, project) || !is_its_own { return }
     m.linear = .None
     m.sync_to_linear = false
     m.linear_note = .Some("The Linear milestone was deleted, so sync was turned off.")
