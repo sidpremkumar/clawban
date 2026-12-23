@@ -606,6 +606,21 @@ test "a thread is settled for one stay in Done, and leaving Done unsettles nothi
     }
 }
 
+test "an agent that was let go of leaves its card, and one that took its place stays" {
+    for agent in [pane_agent(.Running), in_t3(.Running, [.Open])] {
+        // The thread that was let go of, and whether the card has an agent after it.
+        for (thread, stays) in [("t-1", false), ("t-old", true)] {
+            let w: data.Workspace = followed(agent, 1)
+            let left: data.Workspace = w.clone()
+            if !stays { left.cards[0].value.agent = .None }
+            let gone: data.Noticed = .Detached { card: c(1), thread: text_of(thread) }
+            assert run(mut w, .Noticed(gone.clone()), .User) != "" && w.cards[0].value.agent.is_some()
+            // Said twice it changes nothing more.
+            for minutes in [1i64, 2] { assert says_at(mut w, minutes, gone)?.next.is_empty() && w == left }
+        }
+    }
+}
+
 test "a labelled pull request is noted once, and the board says which labels GitHub doesn't have" {
     let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 2)
     w.boards[0].value.pr_labels = ["Bug", "agent"]
