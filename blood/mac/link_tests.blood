@@ -19,7 +19,8 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         // The first message takes its time to get to T3 Code, and the first key to be tried.
         if ask.command is .Agent(.Send { text: "one", .. }) || ask.command == key(.Some("k-one")) { for _ in 0..50 { moment() } }
         Shared.with_mutex(state) { mut f => f.asks.push(ask.command.clone()) }
-        if ask.command is .App(.SetSecret { .. }) || ask.command is .Agent(.Answer { .. }) { fail data.Refused { why: "Linear doesn't take that key.", quoted: "bad key: k-123" } }
+        let is_late = ask.command is .App(.Set { key: "late", .. })
+        if is_late || ask.command is .App(.SetSecret { .. }) || ask.command is .Agent(.Answer { .. }) { fail data.Refused { why: "Linear doesn't take that key.", quoted: "bad key: k-123", may_have_happened: is_late } }
         if ask.command is .App(.Set { key: "lost", .. }) { fail data.Gone { may_have_acted: true } }
         data.Answer { made: [], notes: [] }
     }
@@ -179,6 +180,20 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
             set(state) { mut f => f.may_go_on = true }
             ok.push(next(l) is .Some(.Ended { n: 1, how: .Did(_) }))
             set(state) { mut f => ok.push(f.asks.len() == 5) }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "a refusal of what may have happened all the same says so, whether it hides a secret or not" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        let held = with_link(Far {}) { l, _state =>
+            let ok: Vec<bool> = [next(l) is .Some(.Joined)]
+            for (n, command, hides, quoted) in [(0u64, data.Command.App(.Set { key: "late", value: "1" }), false, "bad key: k-123"), (1, .App(.Set { key: "late", value: "1" }), true, ""), (2, key(.None), false, "")] {
+                l.act(n, command, hides)
+                ok.push(next(l) is .Some(.Ended { n: at, how: .Refused(why) }) && at == n && why.may_have_happened == (n < 2) && why.quoted == quoted)
+            }
             ok
         }
         assert !held.contains(false)

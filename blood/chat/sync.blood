@@ -53,7 +53,7 @@ priv fn Talk.as_answered(c: Talk, item: Item) -> Item {
 }
 
 /// Takes other items. Where they begin alike only the rest is looked at, so that an answer that grows costs what its end does.
-priv fn Talk.take_items(mut c: Talk, move list: Vec<Item>) {
+fn Talk.take_items(mut c: Talk, move list: Vec<Item>) {
     let same: u64 = 0
     while same < c.items.len() && same < list.len() && c.items[same].id == list[same].id { same += 1 }
     if same == c.items.len() {
@@ -99,6 +99,7 @@ pub fn Screen.unsent(s: Screen) -> Vec<Unsent> {
             if m.was_taken { continue }
             if c.find(m.id) is .Some(at) && c.items[at].body is .Words { text, pictures, .. } { one.sent.push(Message { text: text.clone(), pictures: pictures.clone(), after: m.after.clone() }) }
         }
+        for a in c.asking { if a.what is .TakeBack { one.sent.push(Message { text: a.text.clone(), after: a.after.clone() }) } }
         if !one.draft.trim_view().is_empty() || !one.pictures.is_empty() || !one.sent.is_empty() { out.push(move one) }
     }
     out
@@ -113,13 +114,7 @@ pub fn Screen.bring_back(mut s: Screen, all: [Unsent]) {
         c.draft.pictures = one.pictures.clone()
         // There is no box yet. It gets the words once it is there.
         let _ = c.draft.take_orders()
-        for m in one.sent {
-            c.count += 1
-            let id = "sent-${c.count}"
-            c.sent.push(Sent { id: id.clone(), after: m.after.clone() })
-            c.put(Item { id: id.clone(), body: .Words { who: .You, text: m.text.clone(), pictures: m.pictures.clone() } })
-            c.doubt(id)
-        }
+        for m in one.sent { c.keep_unsure(m.text, m.pictures.clone(), m.after) }
         s.talks.push(move c)
     }
 }
@@ -141,10 +136,24 @@ fn Talk.take_back(mut c: Talk, id: str) {
     let .Words { text, pictures, .. } = c.items[at].body.clone() else { return }
     c.sent.retain { m => m.id != id }
     c.take_items([i.clone() for i in c.items if i.id != id])
+    c.give_back(text, move pictures)
+}
+
+/// Into the box, before what was typed since.
+fn Talk.give_back(mut c: Talk, text: str, move pictures: Vec<str>) {
     let typed = c.draft.markdown()
-    c.draft.set(if typed.trim_view().is_empty() { text } else { "$text\n\n$typed" })
+    c.draft.set(if typed.trim_view().is_empty() { text.clone() } else { "$text\n\n$typed" })
     pictures.append_move(c.draft.take_pictures())
     c.draft.pictures = move pictures
+}
+
+/// A message below the entry `after` that may be there or not.
+fn Talk.keep_unsure(mut c: Talk, text: str, move pictures: Vec<str>, after: str) {
+    c.count += 1
+    let id = "sent-${c.count}"
+    c.sent.push(Sent { id: id.clone(), after: after.clone() })
+    c.put(Item { id: id.clone(), body: .Words { who: .You, text: text.clone(), pictures: move pictures } })
+    c.doubt(id)
 }
 
 /// Nobody knows whether message `id` got through. It stays and says so until a page has it: only the user sends it again.
