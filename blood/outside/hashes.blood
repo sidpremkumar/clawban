@@ -15,6 +15,10 @@ priv fn hashed(bytes: [u8], mut out: [u8]) needs { CommonCrypto } requires bytes
     let _ = CommonCrypto.sha256(bytes, bytes.len.to_u32(), mut out)
 }
 
+/// How the MCP server proves that it is the one that wrote `mcp.json`, before the bridge shows it any token: `asked` is new each time, and
+/// with the port nobody can pass on what another server says.
+pub fn server_proof(token: str, asked: str, port: u16) -> str needs { Hashes } { std.text.to_hex(Hashes.sha256(std.bytes.of_str("$token\n$asked\n$port"))) }
+
 /// The real one, for the engine and for tests: it needs no fake.
 pub layer AppleHashes: Hashes needs { CommonCrypto } {
     fn sha256(bytes: Vec<u8>) -> Vec<u8> {
