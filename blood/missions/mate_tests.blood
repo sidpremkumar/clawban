@@ -32,10 +32,10 @@ test "a mission mate is told of its own mission and no other" {
         // Nothing of another mission, of taking over, or left unfilled.
         for other in ["Faster trail search", "taking this mission over", "{{", "Stages:"] { assert !told.contains(other) }
         assert told.contains("Rex terminal panes") == is_rex
-        // Every tool it names is on the list. "clawban_*" is none.
+        // Every tool it names is on the list.
         let known: Vec<str> = prompts.tools()
-        let named: Vec<str> = [p[..p.skip_bytes(0, { b => b == '_' || (b >= 'a' && b <= 'z') })].clone() for p in told.split("clawban_")]
-        assert named.len() > 20 && [name.clone() for name in named[1..] if !name.is_empty() && !known.contains(name)] == []
+        let named: Vec<str> = prompts.tools_in(told)
+        assert named.len() > 20 && [name.clone() for name in named if !known.contains(name)] == []
     }
 }
 

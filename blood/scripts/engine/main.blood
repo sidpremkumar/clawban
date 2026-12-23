@@ -53,7 +53,7 @@ layer NothingOutside: engine.Outside {
 priv fn serve(place: store.Place) needs { Needs } fails { Stop } {
     let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine) catch { e => fail Stop { why: e.refusal(place).why } })
     defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
-    provide { rules.Rules, Nobody, NoSync, NothingOutside, engine.OnThisMac, engine.InStore(place, held), engine.Callers(engine.Own.read()) } {
+    provide { rules.Rules, Nobody, NoSync, NothingOutside, engine.OnThisMac, engine.NoBearers, engine.InStore(place, held), engine.Callers(engine.Own.read()) } {
         try {
             let owner = engine.Owner.start("${std.os.current_pid()}", place, held, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
             let listener = engine.listen(place, owner.folder)?

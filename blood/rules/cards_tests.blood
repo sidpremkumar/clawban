@@ -42,6 +42,29 @@ test "a refused card command says why and changes nothing" {
     for (command, why) in cases { assert does(mut w, command) == why }
 }
 
+test "several things done to one card are done all, in their order, or none" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, GARDEN, 0, "Water")
+    let _ = with_card(mut w, 2, GARDEN, 0, "Weed")
+    let (notes, move_on): (data.CardCommand, data.CardCommand) = (.Edit { card: c(1), edits: [.Notes("Deep")] }, .Move { card: c(1), column: col(GARDEN, 1), before: .None })
+    assert does(mut w, .Together([notes.clone(), move_on.clone(), .SetParent { card: c(1), parent: .Some(c(2).text()) }])) == ""
+    let card: view data.Card = w.cards[0].value
+    assert card.notes == "Deep" && card.column_id == col(GARDEN, 1) && card.parent_card_id == .Some(c(2))
+    let one_card: str = "A command that does several things does them to one card."
+    // The first part would go through each time, and nothing of it stays.
+    let again: data.CardCommand = .Edit { card: c(1), edits: [.Notes("Again")] }
+    let cases: Vec<(Vec<data.CardCommand>, str)> = [
+        ([], "That changes nothing."), ([again.clone(), .Edit { card: c(1), edits: [.Title(" ")] }], "Give it a title.")
+        ([again.clone(), .Edit { card: c(2), edits: [.Notes("x")] }], one_card.clone()), ([again.clone(), .Together([move_on])], one_card.clone())
+        ([again.clone(), .MarkRead { card: .None }], one_card.clone()), ([again.clone(), .ImportIssue { board: n<base.of.Board>(ENG), issue: "ENG-1", column: .None }], one_card)
+        ([again, .Delete { card: c(1) }, notes], "That card no longer exists.")
+    ]
+    for (all, why) in cases {
+        let before: data.Workspace = w.clone()
+        assert does(mut w, .Together(all.clone())) == why && w == before
+    }
+}
+
 test "cards are added at the bottom, in the usual column when none is named" {
     let w: data.Workspace = world()
     let _ = with_card(mut w, 1, GARDEN, 0, "Water")

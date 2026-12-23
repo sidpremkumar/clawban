@@ -1,0 +1,34 @@
+/// What `rules` and `monitor` both ask about a pull request that a coordinator watches. When they differed, news would be lost or told twice.
+namespace data
+
+/// The parts of a pull request a watcher hears about. While GitHub works out whether it conflicts, it doesn't.
+pub fn Pull.stands(pull: Pull) -> PrSeen {
+    PrSeen {
+        checks: pull.checks, conflicting: pull.conflicts ?? false, in_merge_queue: pull.queued, is_draft: pull.draft, review: pull.review, state: pull.state
+    }
+}
+
+/// Somebody can press merge: approved or without a need for it, its checks passed or there are none.
+pub fn PrSeen.can_merge(now: PrSeen) -> bool {
+    now.state == .Open && !now.is_draft && now.review is .Approved | .None && now.checks is .Passing | .None && !now.conflicting && !now.in_merge_queue
+}
+
+/// What is news to somebody who was last told `last`. Whoever was told nothing yet, or that it was closed, hears what needs somebody
+/// to act, and not that it still waits. `monitor` asks here too: what is no news is noted at once.
+pub fn PrSeen.news_since(now: PrSeen, last: Option<PrSeen>) -> Vec<str> {
+    if now.state != .Open {
+        if last is .Some(was) && was.state == now.state { return [] }
+        return [if now.state == .Merged { "merged" } else { "closed without merging" }]
+    }
+    let (was, is_first): (PrSeen, bool) = if last is .Some(old) && old.state == .Open { (old, false) } else { (NOTHING_YET, true) }
+    if is_first && now.can_merge() { return ["ready to merge"] }
+    let steps: Vec<(bool, str)> = [
+        (now.review == .Approved && was.review != .Approved && !is_first, "approved"), (now.review == .ChangesRequested && was.review != .ChangesRequested, "changes requested")
+        (now.checks == .Passing && was.checks != .Passing && !is_first, "checks passing"), (now.checks == .Failing && was.checks != .Failing, "checks failing")
+        (now.conflicting && !was.conflicting, "merge conflicts"), (now.in_merge_queue && !was.in_merge_queue, "entered the merge queue")
+        (now.can_merge() && !was.can_merge(), "ready to merge")
+    ]
+    [text.clone() for (is_new, text) in steps if is_new]
+}
+
+const NOTHING_YET: PrSeen = PrSeen { checks: .Pending, conflicting: false, in_merge_queue: false, is_draft: true, review: .None, state: .Open }

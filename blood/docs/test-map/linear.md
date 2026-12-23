@@ -141,6 +141,9 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
 - A name changed on both sides: the mission's title wins.
 - `MilestoneGone` names the project that was read. It changes nothing when the board is linked to another one or to none by now, or the
   mission has another milestone: `missions/seats_tests.blood`.
+- `MilestoneSaved` changes nothing when the board is linked to another project or to none by now, or the mission's sync is off. While a
+  plan or an amendment waits only a milestone the mission doesn't have yet is noted, so that it gets no second one, and its title and
+  goal stay: `missions/seats_tests.blood`.
 - A milestone just like the mission that no mission has is taken instead of a second one: it was made by an earlier try whose answer
   got lost.
 - One that isn't in the list counts as deleted only when the list was read to its end, page by page, by the key as by the tools.

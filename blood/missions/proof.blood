@@ -43,18 +43,27 @@ fn Site.open_head(s: Site, stage: data.Stage) -> Option<str> {
     if pull.state == .Open { pull.head.clone() } else { .None }
 }
 
-/// The stage's proof and the passing criteria that no longer fit the head of its pull request, as words for the user.
-fn Site.stale(s: Site, m: data.Mission, at: u64) -> Option<str> {
-    let stage: view data.Stage = m.stages[at].value
-    let head: Option<str> = s.open_head(stage)
-    let out: Vec<str> = []
-    if shown_proof(stage).is_some() && moved_on(stage.proof_head_sha, head) is .Some(diff) { out.push("Proof ($diff)") }
+/// How far the head of a stage's pull request has moved past the one its proof is from.
+fn moved_past(stage: data.Stage, head: Option<str>) -> Option<str> { if shown_proof(stage).is_some() { moved_on(stage.proof_head_sha, head) } else { .None } }
+
+/// The same for each passing criterion of the stage, by its id.
+fn stale_criteria(m: data.Mission, at: u64, head: Option<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
     for kept in m.acceptance {
         let c: view data.Acceptance = kept.value
         if c.status != .Passing || !same(c.stage_tag, tag(at)) { continue }
-        let diff: Option<str> = if filled(c.proof_head_sha) is .Some(own) { moved_on(.Some(own), head) } else { moved_on(stage.proof_head_sha, head) }
-        if diff is .Some(diff) { out.push("${c.id} ($diff)") }
+        let diff: Option<str> = if filled(c.proof_head_sha).is_some() { moved_on(c.proof_head_sha, head) } else { moved_on(m.stages[at].value.proof_head_sha, head) }
+        if diff is .Some(diff) { out.push((c.id.clone(), diff)) }
     }
+    out
+}
+
+/// The stage's proof and the passing criteria that no longer fit the head of its pull request, as words for the user.
+fn Site.stale(s: Site, m: data.Mission, at: u64) -> Option<str> {
+    let head: Option<str> = s.open_head(m.stages[at].value)
+    let out: Vec<str> = []
+    if moved_past(m.stages[at].value, head) is .Some(diff) { out.push("Proof ($diff)") }
+    for (id, diff) in stale_criteria(m, at, head) { out.push("$id ($diff)") }
     if out.is_empty() { .None } else { .Some(std.text.join(out, ", ")) }
 }
 
