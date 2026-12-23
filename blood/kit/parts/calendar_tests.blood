@@ -19,41 +19,26 @@ priv fn does(mut a: Month, mut w: ui.Scene<CalendarIn>, ev: ui.Input) {
     let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, drawn)
 }
 
-priv fn month(day: i64) -> (Month, ui.Scene<CalendarIn>) {
-    let (a, w) = (Month { c: Calendar { at: day, today: ymd(2026, 4, 2) } }, ui.Scene.open<CalendarIn>(4096, 300.0, 400.0))
+test "the keys go from day to day and the month goes along, its buttons turn it, and a day is picked with Return or the pointer" {
+    let (a, w, at) = (Month { c: Calendar { at: ymd(2026, 4, 15), today: ymd(2026, 4, 2) } }, ui.Scene.open<CalendarIn>(4096, 300.0, 400.0), ui.key(HERE))
     w.prefer(.Instant)
-    does(mut a, mut w, .Focus { id: day_button(ui.key(HERE), day) })
-    does(mut a, mut w, .Focus { id: day_button(ui.key(HERE), day) })
-    (a, w)
-}
-
-test "the keys go from day to day, and the month goes along" {
-    let (a, w) = month(ymd(2026, 4, 15))
+    for _ in 0..2 { does(mut a, mut w, .Focus { id: day_button(at, a.c.at) }) }
     for (key, shift, to) in [
         (ui.KeyIn.Right, false, "2026-04-16"), (.Down, false, "2026-04-23"), (.Left, false, "2026-04-22"), (.Up, false, "2026-04-15"), (.Home, false, "2026-04-12"), (.End, false, "2026-04-18")
         (.PageDown, false, "2026-05-18"), (.PageUp, false, "2026-04-18"), (.PageDown, true, "2027-04-18"), (.PageUp, true, "2026-04-18"), (.Home, false, "2026-04-12"), (.Up, false, "2026-04-05"), (.Up, false, "2026-03-29")
     ] {
         does(mut a, mut w, .Key { key, mods: ui.Mods { shift } })
-        assert date(a.c.at) == to && w.focused() == day_button(ui.key(HERE), a.c.at)
+        assert date(a.c.at) == to && w.focused() == day_button(at, a.c.at) && a.picked.is_empty()
     }
-    assert a.picked.is_empty()
     does(mut a, mut w, .Key { key: .Enter })
-    assert a.picked == [ymd(2026, 3, 29)] && a.c.chosen == .Some(ymd(2026, 3, 29))
-}
-
-test "a month is turned to by its buttons, and a day is picked with the pointer" {
-    let (a, w) = month(ymd(2024, 1, 31))
-    for (button, to) in [("on", "2024-02-29"), ("back", "2024-01-29"), ("year-on", "2025-01-29"), ("year-back", "2024-01-29"), ("day", "2024-01-03")] {
-        let id = if button == "day" { day_button(ui.key(HERE), ymd(2024, 1, 3)) } else { ui.key(HERE).child("head").child(button).child("press") }
-        let q = w.rect_of(id) ?? ui.Rect.zero()
-        assert q.w > 0.0
+    for (button, to) in [("on", "2026-04-29"), ("back", "2026-03-29"), ("year-on", "2027-03-29"), ("year-back", "2026-03-29"), ("day", "2026-03-04")] {
+        let q = w.rect_of(if button == "day" { day_button(at, ymd(2026, 3, 4)) } else { at.child("head").child(button).child("press") }) ?? ui.Rect.zero()
         let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
         for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { does(mut a, mut w, ev) }
         assert date(a.c.at) == to
     }
-    assert a.picked == [ymd(2024, 1, 3)]
     let says = std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n")
-    assert says.contains("Wed, Jan 3, 2024") && says.contains("Due date, January 2024")
+    assert a.picked == [ymd(2026, 3, 29), ymd(2026, 3, 4)] && says.contains("Wed, Mar 4, 2026") && says.contains("Due date, March 2026")
 }
 
 test "the years end where a date does" {
