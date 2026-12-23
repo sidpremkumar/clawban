@@ -44,6 +44,10 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { fail not_that("Not here.") }
     fn remove(worktree: str, why: outside.Going, steps: bool) fails { outside.Failed } { fail not_that("Not here.") }
     fn set_clove(folder: str, on: bool) fails { outside.Failed } { fail not_that("Not here.") }
+    fn needs() -> outside.Needs {
+        Shared.with_mutex(ring) { mut d => d.asked.push("look at what Rex needs") }
+        outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works }, rows: [data.NeedRow { name: "Rex CLI", state: .Works, says: "v1" }] }
+    }
     fn is_here(app: data.Runtime) -> bool { Shared.with_mutex(ring) { mut d => d.here.contains(app) } }
     fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } { Shared.with_mutex(ring) { mut d => d.secrets.lookup(name).map({ move text => outside.Secret.new(text) }) } }
     fn may_set() fails { outside.Failed } { Shared.with_mutex(ring) { mut d => if d.cant_keep is .Some(why) { fail why.clone() } } }
@@ -166,8 +170,8 @@ test "with two sign-ins only the later one is kept, and giving up without one do
 
 test "looking again asks every service, and T3 Code is asked once it is connected" {
     let (came, ring) = at_ring([.Recheck, .ConnectT3], KeyRing {})
-    assert ring.asked == ["look \"t3\"", "look \"rex\"", "look \"linear\"", "look \"grafana\"", "repo /w/atlas", "connect", "look \"t3\""]
-    assert if came[0] is .Ok(done) { done.services.len() == 4 && done.clove.lookup("/w/atlas") == .Some(true) && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len() + 1) } else { false }
+    assert ring.asked == ["look at what Rex needs", "look \"t3\"", "look \"linear\"", "look \"grafana\"", "repo /w/atlas", "connect", "look \"t3\""]
+    assert if came[0] is .Ok(done) { done.services.len() == 4 && done.services.any({ row => row.service == .Rex && row.state is .Works }) && done.needs.len() == 1 && done.clove.lookup("/w/atlas") == .Some(true) && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len() + 1) } else { false }
     let cases: Vec<(Vec<data.Runtime>, bool)> = [([data.Runtime.T3, .Rex], false), ([.Rex], true), ([.T3], false), ([], false)]
     for (here, only) in cases {
         let (came, _) = at_ring([.Recheck], KeyRing { here: here.clone() })
@@ -246,6 +250,7 @@ layer Browser(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync
     }
     fn connect_t3() fails { outside.Failed } {}
     fn stands(service: data.Service) -> data.ServiceRow { data.ServiceRow { service, state: .Unchecked } }
+    fn needs() -> outside.Needs { outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Unchecked } } }
     fn is_here(app: data.Runtime) -> bool { true }
 }
 

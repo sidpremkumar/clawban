@@ -5,6 +5,8 @@ namespace t3
 enum Play {
     Does
     Refuses(str)
+    /// Refuses, as this statement on the database came before.
+    Overtaken(str)
     /// Answers after fourteen seconds.
     Late
     /// Takes the request and says nothing.
@@ -58,6 +60,7 @@ priv fn write_quietly(path: str, sql: str) needs { Writer } {
     }
 }
 
+const REFUSED: str = "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"message\":\"no such turn\"}}]}}"
 const DONE: str = "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\"}}"
 
 layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Programs, std.sys.Clock needs { Writer } {
@@ -89,6 +92,10 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
             match w.play {
                 .Does => return .Some("[{\"_tag\":\"Pong\"},$DONE]"),
                 .Refuses(why) => return .Some("{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"message\":${quoted(why)}}}]}}"),
+                .Overtaken(sql) => {
+                    write_quietly(w.path, sql)
+                    return .Some(REFUSED.clone())
+                }
                 .Late => {
                     if w.late_ms <= wait_ms {
                         w.now += w.late_ms * 1_000_000
