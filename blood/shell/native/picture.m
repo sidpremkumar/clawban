@@ -116,7 +116,7 @@ void shell_pictures_drop(uint64_t host) {
 void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint64_t most_w, uint64_t most_h) {
     static dispatch_queue_t queue;
     if (!queue) {
-        queue = dispatch_queue_create("pictures", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+        queue = dispatch_queue_create("pictures", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_DEFAULT, 0));
         g_all = [NSMutableArray new], g_done = [NSMutableArray new], g_room = dispatch_semaphore_create(WAITING);
     }
     for (ShellPicture *old in g_all.copy) if (old.host == host && old.number == number && !old.image) drop(old);

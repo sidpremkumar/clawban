@@ -56,3 +56,14 @@ under 5 minutes ago, so ask `may` first. Give `end` the app, not your script, wh
 - **The whole app's spinner scene has two spinners**, over the chat and in it, both drawn by Rune. Its other scenes have none.
 - **The whole app isn't live:** its home and data folder are temporary, so it has no T3 or Linear. `probe.m` makes it 1400 x 900.
 - **Start** ends with the window on screen. macOS's first check of a new app isn't in it, as the app has been opened before.
+
+## Kept for the end: what the chat's parts cost
+Asked for while they were built, and measured with everything else at the end. No figure below is a result yet.
+
+- **Pictures** (`Ask.Picture`). An app with one window shows a 760 x 460 picture at 2x (1520 x 920 pixels), drops it, does that 30 times
+  more, shows ten and drops them. Then the same steps with a file that isn't there. The difference is what pictures cost.
+  `vmmap -summary` says before the first, after the 30 and at the end what the memory is. **Open:** in one run on 2026-12-22 a picture
+  took 5.7 MB and dropping gave it back, but the app stayed about 50 MB over where it began. It rises once:
+  50 rounds without a window stayed level from the 20th on.
+- **Selecting text** in a chat. CPU of a frame while selecting and while scrolling, with 2,000 messages and with 10, and the memory of
+  both.
