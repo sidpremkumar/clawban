@@ -59,10 +59,10 @@ The last two columns are filled in as each step closes.
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
 | [2 Window](#2-window) | 15,000 | 6,500 | | |
-| [3 Board and chat](#3-board-and-chat) | 10,000 | 3,610 | | |
+| [3 Board and chat](#3-board-and-chat) | 10,000 | 3,530 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 450 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,450 | 3,720 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 25,550 | 19,890 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,450 | 3,720 | up to 5,750 | up to 3,850 |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 25,550 | 19,970 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 4,742 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
@@ -77,11 +77,11 @@ script is written when the figures are taken. What serves only the verdict goes 
 Step 5 got 140 more from there, for a test of each thing an agent may not ask for, and then 218. The captain added 162
 to the total for it, so its tests had 3,520, and have 3,720 since the captain's last move below.
 
-The captain also agreed that step 5 may end at up to 5,750 lines of product and 3,850 of tests. The PR that takes it over 5,450 or
-3,720 adds the line to `blood/scripts/budget.txt`; the plan's total stays. This is step 5's last raise.
+The captain also agreed that step 5 may end at up to 5,750 lines of product and 3,850 of tests. The line in
+`blood/scripts/budget.txt` says what took it over 5,450; the plan's total stays. This is step 5's last raise.
 
 The captain moved 4,500 lines from product to tests: step 6 gave 4,950 of product, 450 of them to step 5's product. The sum of both totals
-stays 135,212. Step 6's 19,890 for tests is a ceiling and its last move. Lines of product it doesn't use are saved, not handed to a later step.
+stays 135,212. Step 6's 19,970 for tests is a ceiling and its last move. Lines of product it doesn't use are saved, not handed to a later step.
 
 Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays.
 
@@ -155,7 +155,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 10,000 lines, 3,610 of tests.*
+*Budget: 10,000 lines, 3,530 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 
@@ -199,7 +199,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 25,550 lines, 19,890 of tests.*
+*Budget: 25,550 lines, 19,970 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
