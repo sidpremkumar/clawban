@@ -13,8 +13,10 @@ test "a board gets a captain and a minion, but not a second crew" {
     w.boards[0].minion = .None
     assert start(w).why.starts_with("Board \"Garden\" has no T3 project.") && does(w, "start_mate", "{}").why.starts_with("Missing `board`.")
     w.boards[0].t3 = .Some(json.keep(t3_place("g")))
-    assert start(w).commands() == [crew_start(.Captain), crew_start(.Minion)] && start(w).words().contains("\"Garden\": A captain and a minion are starting.")
+    // The captain that is there stays.
+    assert start(w).commands() == [crew_start(.Minion)] && start(w).words().contains("\"Garden\": A minion is starting.")
     w.boards[0].captain = .None
+    assert start(w).commands() == [crew_start(.Captain), crew_start(.Minion)] && start(w).words().contains("\"Garden\": A captain and a minion are starting.")
     w.boards[0].minion = a_seat("t-minion")
     assert start(w).commands() == [crew_start(.Captain)]
 }
