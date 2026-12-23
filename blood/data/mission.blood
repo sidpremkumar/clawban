@@ -204,7 +204,16 @@ pub fn CheckKind.means(kind: CheckKind) -> str {
 /// What a whole review of a plan covers, in this order.
 pub const LENSES: [Lens; 5] = [.Product, .Architecture, .Design, .Devex, .Security]
 
+pub fn Lens.label(lens: Lens) -> str { match lens { .Product => "Product", .Architecture => "Arch", .Design => "Design", .Devex => "DevEx", .Security => "Security" } }
+
 pub fn Verdict.label(verdict: Verdict) -> str { match verdict { .Pass => "PASS", .NeedsWork => "NEEDS WORK", .Blocked => "BLOCKED" } }
+
+pub fn Autonomy.label(autonomy: Autonomy) -> str { if autonomy == .RunToEnd { "Run to the end" } else { "Pause after each stage" } }
+
+pub fn Phase.is_open(phase: Phase) -> bool { !(phase is .Done | .Cancelled) }
+
+/// The phase as the user sees it: a build whose mate asks something is planned again.
+pub fn Mission.phase_label(m: Mission) -> str { (if m.phase == .Build && !m.questions.is_empty() { Phase.Planning } else { m.phase }).label() }
 
 /// Whether the user is reading its plan, or the new one of an amendment. Nothing may change under their eyes then.
 pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amendments.any { a => a.value.status == .Pending } }
