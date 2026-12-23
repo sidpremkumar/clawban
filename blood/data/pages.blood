@@ -30,6 +30,8 @@ namespace data
     /// One of Grafana's sources, asked once.
     Query { query: CanvasQuery, minutes: u32 }
     Health
+    /// How the services do that this Mac has or uses, in the order of [[Service]].
+    Connections
     /// All the boards. Only within the engine's process, for the watchers.
     Everything
     /// The cards of a board of which something is on its way to Linear and has no answer yet: a pass of the sync is over once there
@@ -55,7 +57,7 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Vec<base.Id<base.of.Card>>)
+    Pushes(Vec<base.Id<base.of.Card>>), Connections(Vec<ServiceRow>)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
 }
@@ -247,6 +249,15 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
     /// The theme in use, hex colours by the name of the kit's tone.
     pub theme: Map<str, str> = Map.new()
 }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Service { T3, Rex, Linear, Grafana }
+
+/// `Off`: nobody needs it, and it isn't set up. `Unchecked`: nobody asked it yet, or it is at it right now, such as a sync. `Refused`: it
+/// doesn't answer, or says no. `Unreadable`: Clawban's own file of keys can't be read.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ServiceState { Off, Unchecked, Works, NeedsSetup, Refused, Unreadable }
+
+/// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
+@derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.
