@@ -6,6 +6,9 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 Stricter than Rust: when T3 knows none of several threads, as with a new database, their agents are gone only when it still says so
 five minutes later. `monitor/watcher_tests.blood` has the cases.
 
+Stricter than Rust too: the thread of an open mission's mate isn't settled for a card in Done. Rust spares only captains and minions
+there. The case is in `monitor/settling_tests.blood`.
+
 Other than Rust: the first message the user types to an agent themselves is news when T3 said before that there was none yet. Rust
 only notes it, as it can't tell that from a message it couldn't read before.
 

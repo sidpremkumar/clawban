@@ -20,12 +20,16 @@ const SETTLE_TRIES: u32 = 3
     Settle
 }
 
-/// The threads of captains and minions, which outlive any card.
+/// The threads of captains, minions and the mates of open missions, which outlive any card.
 fn coordinators(boards: data.Workspace) -> Vec<base.TextId<base.of.Thread>> {
     let out: Vec<base.TextId<base.of.Thread>> = []
     for board in boards.boards {
         if board.value.captain is .Some(one) { out.push(one.value.thread_id.clone()) }
         if board.value.minion is .Some(one) { out.push(one.value.thread_id.clone()) }
+        for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
+            let is_open: bool = !(mission.value.phase is .Done | .Cancelled)
+            if is_open && mission.value.mate is .Some(mate) { out.push(mate.value.thread_id.clone()) }
+        }
     }
     out
 }
