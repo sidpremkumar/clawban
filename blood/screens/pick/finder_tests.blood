@@ -14,7 +14,7 @@ fn draw_shown(a: Shown, mut v: ui.View<Msg>) {
             v.col("all", ui.Box.fill()) { mut v =>
                 keys(mut v, finds)
                 ask(mut v, "Find a board", "Its name", a.f, a.t, finds) { mut _v => }
-                found(mut v, "Boards", a.f.rows, a.found, a.t, finds) { mut v, i =>
+                results(mut v, "Boards", a.f.rows, a.found, a.t, finds) { mut v, i =>
                     let name: str = NAMES[i].clone()
                     if a.ticks { return tick(mut v, name, name, a.f, a.t, finds) { mut _v => } }
                     line(mut v, Line { key: name.clone(), title: name, under: if i == 1 { "" } else { "$i cards" }, at_once: a.at_once }, a.f.rows, a.t, finds, { mut _v => }, { mut v => v.text("after", "$i", ui.StyleId.none()) })

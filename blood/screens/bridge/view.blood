@@ -103,18 +103,13 @@ priv fn draw_row(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Them
             kit.dot(mut v, "dot", 7.0, t.color(if has_failed(row) { .Red } else { .Amber }))
             v.col("words", ui.Box { gap: 2.0 }) { mut v =>
                 v.row("first", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                    draw_cut(mut v, "title", title_of(row), if key_of(row) == s.picked { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
+                    kit.one_line(mut v, "title", title_of(row), if key_of(row) == s.picked { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
                     v.text("waited", s.waited(row), t.words(mut v, .Micro, .TextFaint))
                 }
-                draw_cut(mut v, "under", s.line_under(row), t.words(mut v, .Meta, .TextDim))
+                kit.one_line(mut v, "under", s.line_under(row), t.words(mut v, .Meta, .TextDim))
             }
         }
     }
-}
-
-/// One line, cut off where the room ends.
-priv fn draw_cut(mut v: ui.View<In>, key: str, text: str, style: ui.StyleId) {
-    v.row(key, ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", text, style) }
 }
 
 // What an item says.
@@ -203,9 +198,9 @@ priv fn draw_card(mut v: ui.View<In>, s: Bridge, key: str, card: data.CardRow, t
         v.row("buttons", ui.Box { gap: SIDE }) { mut v =>
             kit.button(mut v, "main", if card.can_chat { "Open Chat" } else { "Open Card" }, kit.ButtonLook { kind: .Primary }, t, .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) }))
             if card.can_chat { kit.button(mut v, "card", "Open Card", kit.ButtonLook {}, t, .Show(.Card(card.id))) }
-            if !failed { kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { busy: s.is_sent(key), tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
+            if !failed { kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { busy: s.sent.is_busy(key), tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
         }
-        if s.trouble is .Some(it) && it.key == key {
+        if s.sent.trouble_of(key) is .Some(it) {
             v.text("trouble", it.why, t.words(mut v, .Meta, .RedText))
             if it.quoted != "" { v.text("quoted", it.quoted, t.words(mut v, .Meta, .TextDim)) }
         }
