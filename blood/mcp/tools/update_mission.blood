@@ -1,0 +1,133 @@
+/// Changes to a mission: its words, its cards, what the user decided in the chat, and what the build turned up. Either all of a
+/// call holds or none of it does.
+namespace mcp.tools
+
+/// What only the user does, in the app, and what Clawban itself writes. An agent that tries is told so.
+priv const USERS: [str; 4] = ["approve_amendment", "resolve_amendment", "amendment_approval", "amendments"]
+priv const CLAWBANS: [str; 3] = ["original_plan_digest", "effective_plan_digest", "frozen_at"]
+
+fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.runs_missions_on()?
+    let row: data.MissionRow = call.picked(page.board)?
+    let id: base.Id<base.of.Mission> = row.mission.id
+    if USERS.any({ name => call.given(name).is_some() }) { fail refused("Plan amendments can only be approved or rejected by the user in the Clawban UI, never via MCP.") }
+    if CLAWBANS.any({ name => call.given(name).is_some() }) { fail refused("Plan digests and freeze timestamps are managed exclusively by Clawban upon human approval.") }
+
+    let all: Vec<data.MissionCommand> = []
+    // It goes first: an answer or a new card doesn't change which wave the user said to go on to.
+    let goes_on: Option<str> = call.words("continue")?
+    if goes_on.is_some() { all.push(.Continue { mission: id, stage: goes_on.clone() }) }
+    let edits: Vec<data.MissionEdit> = call.edits()?
+    if !edits.is_empty() { all.push(.Edit { mission: id, edits }) }
+    // The rules say of each of these two what came of it.
+    let told: u64 = 0
+    if call.record("pending_amendment")? is .Some(given) { all.push(.Amend { mission: id, amendment: given.amendment()? }); told += 1 }
+    let escapes: Vec<data.EscapeDraft> = call.escapes()?
+    if !escapes.is_empty() { all.push(.Escaped { mission: id, escapes }); told += 1 }
+    for (question, answer) in call.decided(row.mission)? { all.push(.Answer { mission: id, question, answer: answer.clone() }) }
+    let (add, remove): (Vec<base.Id<base.of.Card>>, Vec<base.Id<base.of.Card>>) = (call.cards_in("add_cards", page)?, call.cards_in("remove_cards", page)?)
+    if !add.is_empty() || !remove.is_empty() { all.push(.Cards { mission: id, add, remove }) }
+    if all.is_empty() { return with_mission("Mission \"${row.mission.title}\".", page.board.id, row)? }
+
+    let answer: data.Answer = call.act("update", .Mission(.Together(all)))?
+    let now: data.MissionRow = mission_row(page.board.id, id)?
+    let words: str = "Updated mission \"${now.mission.title}\"."
+    let made: Vec<str> = []
+    for d in now.mission.decisions {
+        if row.mission.decisions.any({ old => old.value.number == d.value.number }) { continue }
+        made.push("D${d.value.number} (${call.fence.inline("${d.value.question} -> ${d.value.answer}")})")
+    }
+    if !made.is_empty() { words.push(" Recorded ${listed(made)}; their cards are gone.") }
+    let hears: Hears = call.who_hears(now.mission)
+    let is_dry: bool = answer.dry_run == .Some(true)
+    // What a Continue means comes first, when the caller is who starts the wave.
+    let from: u64 = if goes_on.is_some() && hears == .Caller { 1 } else { 0 }
+    for note in answer.notes.slice(std.num.min(from, answer.notes.len()), std.num.min(from + told, answer.notes.len())) { words.push(" $note") }
+    let who: str = if hears == .Mate { "the mission's mate" } else { "the board's captain" }
+    if !made.is_empty() && !is_dry && hears != .Caller { words.push(" Passed on to $who.") }
+    if goes_on is .Some(asked) {
+        let label: str = asked.clone()
+        for press in row.next { if press is .Continue { wave, stages, .. } { label = if stages.len() > 1 { "Wave $wave (${listed(stages)})" } else { listed(stages) } } }
+        words.push(" Pressed Continue to $label")
+        words.push(if hears == .Caller { ". ${answer.notes.get_cloned(0) ?? ""}" } else if is_dry { "." } else { "; $who has been told to start it." })
+    }
+    if is_dry && hears != .Caller && (!made.is_empty() || goes_on.is_some()) { words.push(" This is a dry run, so nobody was told.") }
+    with_mission(words, page.board.id, now)?
+}
+
+/// Who hears what the user decided: whoever recorded it needs no message.
+@derive(Copy, Eq) enum Hears { Caller, Mate, Captain }
+
+fn Call.who_hears(call: Call, m: data.Mission) -> Hears {
+    let has_mate: bool = m.has_mate()
+    match call.by {
+        .MissionMate { .. } if has_mate => .Caller
+        .Captain { .. } if !has_mate => .Caller
+        _ => if has_mate { .Mate } else { .Captain }
+    }
+}
+
+/// Its own words, and before the approval what was looked at and the criteria.
+fn Call.edits(call: Call) -> Vec<data.MissionEdit> fails { data.Refused } {
+    let out: Vec<data.MissionEdit> = []
+    if call.text("title")? is .Some(text) { out.push(.Title(text)) }
+    if call.text("goal")? is .Some(text) { out.push(.Goal(text)) }
+    if call.text("notes")? is .Some(text) { out.push(.Notes(text)) }
+    if call.texts("agent_defaults")? is .Some(all) { out.push(.AgentDefaults(all)) }
+    if call.text("base_branch")? is .Some(text) { out.push(.BaseBranch(text)) }
+    if call.scoping()? is .Some(edit) { out.push(edit) }
+    if call.acceptance()? is .Some(edit) { out.push(edit) }
+    out
+}
+
+fn Call.amendment(call: Call) -> data.AmendmentDraft fails { data.Refused } {
+    let out: data.AmendmentDraft = data.AmendmentDraft { reason: call.or_blank("reason")?, summary: call.or_blank("summary")?, affected_stages: call.texts("affected_stages")? ?? [] }
+    for one in call.records("supersedes_ac")? ?? [] {
+        out.supersedes.push(data.Supersession {
+            id: one.or_blank("id")?, replacement_id: one.or_blank("replacement_id")?, replacement_text: one.or_blank("replacement_text")?
+            stage_tag: one.or_blank("stage_tag")?, proof_signal: one.or_blank("proof_signal")?
+        })
+    }
+    for one in call.records("updated_briefs")? ?? [] { out.updated_briefs.push(data.StageBrief { stage_tag: one.or_blank("stage")?, brief: one.or_blank("brief")? }) }
+    out
+}
+
+fn Call.escapes(call: Call) -> Vec<data.EscapeDraft> fails { data.Refused } {
+    let out: Vec<data.EscapeDraft> = []
+    for one in call.records("escapes")? ?? [] {
+        out.push(data.EscapeDraft { kind: one.chosen("kind", [data.EscapeKind.Scope, .Design, .Plan])?, stage_tag: one.or_blank("stage")?, description: one.or_blank("description")? })
+    }
+    out
+}
+
+/// The questions the user answered in the chat. Each names one that waits: by its place, "Q2" or 2, its id or its text. Of two
+/// answers to one question the first counts.
+fn Call.decided(call: Call, m: data.Mission) -> Vec<(base.Id<base.of.Question>, str)> fails { data.Refused } {
+    let out: Vec<(base.Id<base.of.Question>, str)> = []
+    for one in call.records("decided")? ?? [] {
+        let number: Option<i64> = if one.given("question") is .Some(value) { whole(value) } else { .None }
+        let name: str = if number is .Some(n) { "Q$n" } else { one.or_blank("question")?.trim() }
+        let .Some(id) = question_named(name, m) else {
+            if m.questions.is_empty() { fail refused("No question cards wait on the user for \"${m.title}\".") }
+            let waiting: Vec<str> = ["Q${i + 1} ${call.fence.inline(m.questions[i].value.question)}" for i in 0..m.questions.len()]
+            fail refused("No waiting question \"$name\". Waiting: ${listed(waiting)}.")
+        }
+        let answer: str = one.words("answer")? ?? { fail refused("Each of `decided` needs the user's `answer`.") }
+        if !out.any({ had => had.0 == id }) { out.push((id, answer)) }
+    }
+    out
+}
+
+priv fn question_named(name: str, m: data.Mission) -> Option<base.Id<base.of.Question>> {
+    for i in 0..m.questions.len() { if is_same("Q${i + 1}", name) { return .Some(m.questions[i].value.id) } }
+    let (id, key): (Option<base.Id<base.of.Question>>, str) = (base.Id.parse<base.of.Question>(name), letters_of(name))
+    for kept in m.questions { if id == .Some(kept.value.id) || (!key.is_empty() && letters_of(kept.value.question) == key) { return .Some(kept.value.id) } }
+    .None
+}
+
+/// The cards on the board that an argument names.
+fn Call.cards_in(call: Call, name: str, page: data.BoardPage) -> Vec<base.Id<base.of.Card>> needs { data.Engine } fails { data.Refused, data.Gone } {
+    let out: Vec<base.Id<base.of.Card>> = []
+    for one in call.texts(name)? ?? [] { if !one.trim().is_empty() { out.push(find_card(one.trim(), .Some(page.clone()))?.id) } }
+    out
+}

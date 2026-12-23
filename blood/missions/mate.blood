@@ -35,7 +35,7 @@ fn mate_prompt(m: data.Mission, site: Site, everywhere: str, takes_over: bool) -
 /// The mission in full, for somebody who knows nothing of it.
 fn brief(m: data.Mission, site: Site) -> str {
     let again: str = if m.phase == .Build && !m.questions.is_empty() { " (re-planning: a new decision is open)" } else { "" }
-    let parts: Vec<str> = ["**${m.title}** (id ${m.id.text()}, link clawban://mission/${m.id.text()})\nGoal: ${m.goal}\nPhase: ${phase_name(m.phase)}$again. Autonomy: ${autonomy_name(m.autonomy)}."]
+    let parts: Vec<str> = ["**${m.title}** (id ${m.id.text()}, link clawban://mission/${m.id.text()})\nGoal: ${m.goal}\nPhase: ${m.phase.label()}$again. Autonomy: ${autonomy_name(m.autonomy)}."]
     if m.milestone is .Some(name) && !name.is_empty() { parts.push("Milestone: $name") }
     let decided: Vec<str> = m.decisions.map { d => "D${d.value.number} ${d.value.question} -> ${d.value.answer}" }
     parts.push(listed("Decisions (the user's words)", decided))
