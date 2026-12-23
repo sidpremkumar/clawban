@@ -145,8 +145,13 @@ test "only the last five missions that were finished are listed" {
 test "on the user's turn, the cards of missions come first, then the longest wait" {
     let look: Option<data.Needs> = .Some(.Look)
     let cards = [card(4, "Late", agent: .Completed, needs: look, hours: 2), card(5, "Later", agent: .Completed, needs: look, hours: 30), card(6, "Second", agent: .Completed, needs: look, of: .Some(21), hours: 1), card(7, "First", agent: .Completed, needs: look, of: .Some(20), hours: 1)]
-    let r = rig([mission(20, "Wall", phase: .Proposed), mission(21, "Pier", phase: .Proposed)], cards)
+    cards[3].says = .Some("Tar the rope")
+    let wall = mission(20, "Wall", phase: .Proposed)
+    wall.stages = [data.StageRow { card: .Some(cards[3].clone()), stage: data.Stage { brief: "", id: id(60), title: "Tar" }, tag: "S1", unblocked: true }]
+    let r = rig([wall, mission(21, "Pier", phase: .Proposed)], cards)
     assert_eq(r.titles(), "First, Second, Later, Late")
+    // The stage, what the user is to do, and how long it has waited.
+    assert r.has("First, S1 · Tar the rope · 1h")
 }
 
 test "a row asks for its chat, and with ⌘ to be named in the chat" {
@@ -189,13 +194,20 @@ test "the list follows its page: a card that got an agent, another title, anothe
     assert !r.has("Offline mode") && !r.has("Zeppelin")
 }
 
-test "tab and the arrows reach every row, and Return presses it" {
+test "tab reaches every row, and Return presses it" {
     let r = rig([mission(20, "Harbour wall")], cards: [card(5, "Broke", agent: .Failed, needs: .Some(.Failed))])
     let met: Vec<str> = []
+    let asked = ""
     for _ in 0..12 {
         r.key(.Tab)
-        met.push(r.w.a11y.speak(r.w.focused()))
+        let on = r.w.a11y.speak(r.w.focused())
+        if on.starts_with("Harbour wall") && asked == "" {
+            r.key(.Enter)
+            asked = r.asked()
+        }
+        met.push(on)
     }
+    assert_eq(asked, "show mission 20")
     let all = std.text.join(met, "\n")
     for name in ["Board chat", "Crew", "Harbour wall", "Failed", "Broke", "Show board"] { assert_eq("$name ${all.contains(name)} in $all", "$name true in $all") }
 }

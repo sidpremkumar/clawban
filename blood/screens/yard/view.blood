@@ -83,9 +83,11 @@ priv fn draw_line(mut v: ui.View<In>, s: Yard, page: data.BoardPage, line: Line,
         .Fold { part, count, open } => kit.fold(mut v, "line", title_of(part), open, t, .Fold { group: part.group }) { mut v => v.text("count", "$count", t.words(mut v, .Micro, .TextFaint)) }
         .Agent { at, group } => {
             let card = page.cards[at].clone()
-            let waited = if group is .YourTurn && card.waiting_since is .Some(since) { s.now.since(since).compact() } else { "" }
-            let about = if group is .YourTurn && card.says is .Some(says) { says.clone() } else { card.issue.clone() ?? "" }
-            let under = if about == "" || waited == "" { "$about$waited" } else { "$about · $waited" }
+            let under = card.issue.clone() ?? ""
+            if group is .YourTurn {
+                let waited = if card.waiting_since is .Some(since) { s.now.since(since).compact() } else { "" }
+                under = std.text.join([one.clone() for one in [s.stage_of(card), card.says.clone() ?? under, waited] if one != ""], " · ")
+            }
             let (badge, broken): (str, bool) = if card.stuck is .Some(loop_) { (loop_.badge(), loop_.paused_at.is_some()) } else { ("", false) }
             draw_chat(mut v, s, .Agent(card.id), Face { title: card.title.clone(), under, dot: tone_of(group), badge, broken }, t)
         }

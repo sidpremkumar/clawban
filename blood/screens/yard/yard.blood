@@ -128,6 +128,12 @@ priv fn Yard.turn_of(s: Yard, card: data.CardRow) -> i64 {
     (place ?? 1_000).to_i64() * 100_000_000_000 - (if card.waiting_since is .Some(since) { s.now.since(since).ms } else { 0 })
 }
 
+/// The stage of its mission that a card is, such as `S1`.
+fn Yard.stage_of(s: Yard, card: data.CardRow) -> str {
+    for row in s.missions { for stage in row.stages { if stage.card is .Some(its) && its.id == card.id { return stage.tag.clone() } } }
+    ""
+}
+
 pub fn Yard.on(mut s: Yard, move what: In, mut cmds: ui.Cmds<In>) {
     match move what {
         .Take { step } => s.outs.push(match step {
