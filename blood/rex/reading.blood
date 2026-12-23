@@ -1,0 +1,29 @@
+/// Reading what Rex and its hook write, a field at a time: versions differ, so a field that is missing or of another type is
+/// `.None` and never loses the rest.
+namespace rex
+
+/// The object in `text`, or `.None` when it is anything else.
+priv fn object(text: str) -> Option<std.json.Value> {
+    let value = std.json.Value.parse(text) ?? return .None
+    if value.is_object() { .Some(value) } else { .None }
+}
+
+priv fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
+
+/// An id Rex gave, if it has the form of one.
+priv fn id_in(from: std.json.Value, key: str, fits: str -> bool) -> Option<str> {
+    let id = text_in(from, key)?
+    if fits(id) { .Some(id) } else { .None }
+}
+
+/// The objects in the list `key`. `.None` without a list.
+priv fn objects_in(from: std.json.Value, key: str) -> Option<Vec<std.json.Value>> {
+    let list = from.get_view(key)?
+    if !list.is_array() { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.is_object() { out.push(item.to_owned()) } } }
+    .Some(out)
+}
+
+/// A whole number as an exit status; one out of range becomes the nearest.
+priv fn status_in(from: std.json.Value) -> Option<i32> { .Some(std.num.clamp<i64>(from.as_i64()?, -2_147_483_648, 2_147_483_647).to_i32()) }

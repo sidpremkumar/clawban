@@ -1,0 +1,74 @@
+namespace engine
+
+/// Waits for the engine's lines and says these two, as the app does when it quits.
+fn quit(path: str) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let app: std.os.Fd = std.sys.Unix.connect(path)?
+    defer std.sys.Net.close_quiet(move app)
+    for call in [data.Call.Hello { build: "7" }, .Quit] {
+        let input: std.bytes.Bytes = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(app, mut input, 65_536)?
+        send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+    }
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(app, mut input, 65_536)?
+}
+
+/// What a watcher does, from its own thread: 0, or the step that went wrong.
+fn watched(path: str) -> u64 needs { data.Engine, std.sys.Unix, std.sys.Net } {
+    try {
+        let start: data.News = data.Engine.news("", 0, 0)?
+        let seen: data.Ask = data.Ask { change: "", by: .Clawban, command: titled(FIRST, "Prune") }
+        if data.Engine.act(seen)?.notes != ["Prune"] { return 1 }
+        // Only what Clawban noticed comes this way, and the rules' refusals come back.
+        for (ask, why) in [(asking("a", "Mow"), "Only what Clawban noticed"), (data.Ask { change: "", by: .Clawban, command: titled(FIRST, "") }, "A card needs")] {
+            let said: str = try { data.Engine.act(ask)?.notes[0].clone() } catch { data.Refused { why: no, .. } => no, data.Gone { .. } => "gone" }
+            if !said.starts_with(why) { return 2 }
+        }
+        if data.Engine.news(start.engine, start.last, 60_000)?.events != [.Changed(.Card(FIRST)), .Changed(.Board(HOME))] { return 3 }
+        // Nothing new comes, so it hears so when the time is up.
+        if !data.Engine.news(start.engine, start.last + 2, 50)?.events.is_empty() { return 4 }
+        if !(data.Engine.read(.Boards)? is .Boards(_)) { return 5 }
+        quit(path)?
+        // The engine ends while this waits, or before it asks.
+        if (try data.Engine.news(start.engine, start.last + 2, 3_600_000)) is .Err(_) { 0 } else { 6 }
+    } catch { data.Refused { .. } => 7, data.Gone { .. } => 8, std.sys.IoError { .. } => 9 }
+}
+
+test "what runs beside the engine asks it from its own thread, and hears when the engine is gone" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        provide { Inside(desk.door, desk.bell) } {
+            scope {
+                let path: str = b.path.clone()
+                let watcher = fork { watched(path) }
+                let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                assert std.tasks.Task.join_ok(move watcher) == 0 && is_good
+            }
+        }
+        assert titles(b.server.owner)[0] == "Prune" && std.sys.Fs.read_text(dir.join(FILE)?)?.contains("\"Prune\"")
+    }
+}
+
+test "the socket is the user's alone, takes the place of an old one, and a path that is too long is said" {
+    provide { std.sys.Host, Limits } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.path())?
+        std.sys.write_text(dir.join(SOCKET)?, "left behind")?
+        let listener: std.os.Fd = listen(place, files.Folder.open(dir.path())?)?
+        defer std.sys.Net.close_quiet(move listener)
+        assert std.sys.Fs.lstat(dir.join(SOCKET)?)?.mode.to_u32() % 512 == 384
+        let long: str = "/tmp/${std.text.repeat("x", 100)}"
+        match move (try listen(store.Place.new(long)?, files.Folder.open(dir.path())?)) {
+            .Ok(other) => { std.sys.Net.close_quiet(move other); assert false }
+            .Err(no) => { assert no.why.contains("too long") }
+        }
+    }
+}

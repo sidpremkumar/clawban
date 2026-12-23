@@ -1,0 +1,82 @@
+namespace t3
+
+priv fn answer(request: str, picked: Vec<str>, text: Option<str>) -> outside.AgentAct { .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() } }
+
+const ONE_QUESTION: str = "INSERT INTO orchestration_v2_projection_turn_items VALUES ('q', 't', 'r', 1, 'user_input_request', 'waiting', '',
+  '{\"requestId\":\"req-q\",\"questions\":[{\"id\":\"q1\",\"question\":\"Deploy to which env?\",\"options\":[{\"label\":\"dev\",\"description\":\"dev\"},{\"label\":\"prod\",\"description\":\"For all\"}]}]}'),
+  ('old', 't', 'r', 2, 'secret_request', 'waiting', '', '{\"secretStatus\":\"answered\"}'), ('link', 't', 'r', 3, 'link_request', 'waiting', '', '{\"requestId\":\"l\"}'),
+  ('bare', 't', 'r', 4, 'approval_request', 'waiting', '', '{\"prompt\":\"ls\"}');"
+
+test "each answer goes to its own call" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        for (id, what, want) in [
+            ("thread-cleanup", answer("item-cleanup-1", ["Approve once"], .Some("only said when it is declined")), "\"decision\":\"accept\",\"requestId\":\"request-cleanup-1\""),
+            ("thread-cleanup", answer("item-cleanup-1", ["Decline"], .Some("  too broad  ")), "\"decision\":\"decline\",\"feedback\":\"too broad\",\"requestId\":\"request-cleanup-1\""),
+            ("thread-cleanup", answer("item-cleanup-1", ["Decline"], .Some(" ")), "\"decision\":\"decline\",\"requestId\":\"request-cleanup-1\""),
+            ("t", answer("q", ["dev"], .None), "\"answers\":{\"q1\":\"dev\"},\"requestId\":\"req-q\""),
+            ("t", answer("q", [], .Some("staging")), "\"answers\":{\"q1\":\"staging\"},\"requestId\":\"req-q\""),
+            ("thread-maps", answer("item-maps-8", ["1. 2 GB", "2. On Wi-Fi", "2. While charging"], .None), "\"answers\":{\"limit\":\"2 GB\",\"when\":[\"On Wi-Fi\",\"While charging\"]},\"requestId\":\"request-maps-1\""),
+            ("thread-maps", answer("item-maps-8", ["1. 2 GB"], .Some("At night")), "\"answers\":{\"limit\":\"2 GB\",\"when\":[\"At night\"]},\"requestId\":\"request-maps-1\""),
+        ] {
+            let it = went(World {}, ONE_QUESTION, id, what)?
+            assert it.failed.is_none()
+            assert commands(it) == ["$want,\"threadId\":\"$id\",\"type\":\"runtime-request.respond\""]
+        }
+        for (text, want) in [(Option<str>.Some("  s3cr3t\n"), "{\"secret\":\"s3cr3t\",\"type\":\"save\"}"), (.None, "{\"type\":\"decline\"}")] {
+            let it = went(World {}, "", "thread-weather", answer("item-weather-1", [], text))?
+            assert it.failed.is_none()
+            assert it.said == ["{\"_tag\":\"Request\",\"headers\":[],\"id\":\"1\",\"payload\":{\"answer\":$want,\"threadId\":\"thread-weather\",\"turnItemId\":\"item-weather-1\"},\"tag\":\"secrets.answerRequest\"}"]
+        }
+    }
+}
+
+test "an answer that doesn't fit is refused and not sent" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        for (id, what, why) in [
+            ("thread-weather", answer("item-weather-1", [], .Some("   ")), "Enter the secret first."),
+            ("thread-weather", answer("item-weather-1", ["dev"], .None), "That isn't one of the choices any more."),
+            ("thread-cleanup", answer("item-cleanup-1", [], .Some("yes")), "Pick one of the choices."),
+            ("thread-maps", answer("item-maps-8", ["1. 2 GB"], .None), "Answer every question first."),
+            ("t", answer("q", ["dev", "prod"], .None), "Pick only one answer to \"Deploy to which env?\"."),
+            ("t", answer("link", [], .Some("x")), "This request can only be answered in T3."),
+            ("t", answer("bare", ["Approve"], .None), "This request can only be answered in T3."),
+            ("t", answer("old", [], .Some("x")), "That question isn't open any more."),
+        ] {
+            let it = went(World {}, ONE_QUESTION, id, what)?
+            std.test.assert_eq(why, failure_of(it).why, why.clone())
+            assert it.said.is_empty()
+        }
+    }
+}
+
+test "an answer goes as a message when T3 has closed the session that asked, and only then" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let gone = Play.Refuses("Provider session provider-session:x:1 was not found.")
+        let one = went(World { plays: [gone.clone()] }, ONE_QUESTION, "t", answer("q", ["dev"], .None))?
+        assert one.failed.is_none() && one.said.len() == 2
+        assert commands(one)[1].contains("\"text\":\"My answer to your question \\\"Deploy to which env?\\\": dev\"")
+        let two = went(World { plays: [gone] }, "", "thread-maps", answer("item-maps-8", ["1. 2 GB", "2. On Wi-Fi"], .None))?
+        assert commands(two)[1].contains(quoted("My answers to your questions:\n\nQ: How much space may offline maps use?\nA: 2 GB\n\nQ: When may it download?\nA: On Wi-Fi"))
+        for play in [Play.Refuses("Thread x was not found."), .Shut(.Unreachable), .Silent] {
+            let other = went(World { plays: [play.clone()] }, ONE_QUESTION, "t", answer("q", ["dev"], .None))?
+            assert other.failed.is_some() && other.said.len() <= 1
+        }
+    }
+}
+
+test "an error never repeats the secret" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let it = went(World { plays: [.Refuses("bad token s3cr3t here")] }, "", "thread-weather", answer("item-weather-1", [], .Some("s3cr3t")))?
+        assert failure_of(it) == outside.Failed { fault: .Refused, why: "T3 Code refused it.", quoted: "bad token ••• here" }
+        let declined = went(World { plays: [.Refuses("This secret was already answered.")] }, "", "thread-weather", answer("item-weather-1", [], .None))?
+        assert failure_of(declined).quoted == "This secret was already answered."
+    }
+}
+
+test "what can be picked, with those that accept first" {
+    let approval = parsed("{\"options\":[{\"decision\":\"cancel\"},{\"decision\":\"accept\",\"label\":\"Approve once\",\"warning\":\"Runs as you\"},{\"decision\":\"\"}]}")
+    assert choices(.Approval, approval) == [Choice { label: "Approve once", detail: .Some("Runs as you"), says: "accept" }, Choice { label: "cancel", says: "cancel" }]
+    assert [c.label.clone() for c in choices(.Approval, parsed("{}"))] == ["Approve", "Decline"]
+    let question = parsed("{\"questions\":[{\"options\":[{\"label\":\"dev\",\"description\":\"dev\"},{\"label\":\"prod\",\"description\":\"For all\"}]}]}")
+    assert choices(.Question, question) == [Choice { label: "dev", says: "dev" }, Choice { label: "prod", detail: .Some("For all"), says: "prod" }]
+}

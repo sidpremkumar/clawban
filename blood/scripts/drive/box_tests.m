@@ -6,7 +6,7 @@
 #import <objc/runtime.h>
 
 enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE };
-void shell_start(void), shell_watch(uint64_t), shell_listen(void);
+void shell_start(void), shell_watch(uint64_t), shell_lights(uint64_t, float, float), shell_listen(void);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
 void shell_composer_look(uint64_t, uint32_t, float, const float *, size_t), shell_composer_looks(uint64_t, uint32_t, const uint32_t *, size_t);
@@ -224,6 +224,11 @@ int main(void) {
         bool heard = shell_composer_heard(1, 1) == TEXT;
         check("another theme and zoom reach a half-written draft, and its height is told",
             [NSString stringWithFormat:@"ink %.0f, higher %d, told %d", ink(), shell_composer_height(1, 1) > low, heard], @"ink 1, higher 1, told 1");
+        g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:15 backing:NSBackingStoreBuffered defer:NO];
+        shell_watch(2), shell_lights(2, 14, 15), [g_win setContentSize:NSMakeSize(700, 500)];
+        NSView *red = [g_win standardWindowButton:NSWindowCloseButton], *green = [g_win standardWindowButton:NSWindowZoomButton];
+        check("the window's buttons stay where the app has them as its size changes", [NSString stringWithFormat:@"%.0f %.0f %d", NSMinX(red.frame),
+            NSHeight(g_win.frame) - NSMaxY([red convertRect:red.bounds toView:nil]), NSMinX(green.frame) > NSMaxX(red.frame) + 14], @"14 15 1");
         [g_board releaseGlobally];
     }
     if (g_failed) printf("%d failed\n", g_failed);

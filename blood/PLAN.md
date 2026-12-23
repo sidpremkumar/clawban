@@ -62,13 +62,13 @@ The last two columns are filled in as each step closes.
 | [3 Board and chat](#3-board-and-chat) | 10,000 | 4,000 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 1,000 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,000 | 3,520 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 32,000 | 14,000 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 30,500 | 15,500 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 5,392 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 1,000 | 0 | | |
-| **Total** | **94,000** | **41,212** | | |
+| **Total** | **92,500** | **42,712** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -80,7 +80,9 @@ to the total for it, so its tests have 3,520.
 The captain also agreed that step 5 may end at up to 5,282 lines of product. The PR that takes it over 5,000 adds the line to
 `blood/scripts/budget.txt`; the plan's total stays. Its tests may end at up to 3,650, by the line there: the PR with `files.Folder.append` took them over 3,520.
 
-Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays 94,000.
+The captain moved 1,500 lines of step 6 from product to tests. The sum of both totals stays 135,212.
+
+Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays 92,500.
 
 - Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
   which step 12 removes.
@@ -196,7 +198,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 32,000 lines, 14,000 of tests.*
+*Budget: 30,500 lines, 15,500 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.

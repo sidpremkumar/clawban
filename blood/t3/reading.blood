@@ -5,6 +5,11 @@ namespace t3
 fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
 
 fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
+/// Its text without the space around it, unless that is empty.
+fn filled(from: std.json.Value, key: str) -> Option<str> {
+    let text = text_in(from, key)?
+    if text.trim() == "" { .None } else { .Some(text.trim().clone()) }
+}
 fn number_in(from: std.json.Value, key: str) -> Option<u64> { from.get_view(key)?.as_u64() }
 fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(text_in(from, key)?) }
 
@@ -36,3 +41,12 @@ fn pull_of(pull: std.json.Value, state: Option<str>) -> Option<data.PullRequest>
     }
     .Some(data.PullRequest { number: number_in(pull, "number")?, repository: text_in(pull, "repository"), state: known, url: text_in(pull, "url")? })
 }
+
+fn flag_in(from: std.json.Value, key: str) -> bool { if from.get_view(key) is .Some(said) { said.as_bool() == .Some(true) } else { false } }
+
+/// Writing it: an object of keys and values, each value already JSON.
+fn object(fields: Vec<(str, str)>) -> str {
+    let parts = [json.Extra { key: key.clone(), raw: raw.clone() } for (key, raw) in fields]
+    json.object(mut parts)
+}
+fn quoted(text: str) -> str { std.json.encode<str>(text) }

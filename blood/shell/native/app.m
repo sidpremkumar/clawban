@@ -1,9 +1,11 @@
 // The app and its windows as AppKit has them: whether anyone can see a window, what the system looks like, right clicks,
 // and how to end the loop's wait.
 #import "shell.h"
+#import <objc/runtime.h>
 
 enum { MAX_WINDOWS = 16 };
-static struct { uint64_t host; __weak NSWindow *window; } g_windows[MAX_WINDOWS];
+// `lights` is where the buttons begin, or zero for where macOS has them.
+static struct { uint64_t host; __weak NSWindow *window; NSPoint lights; } g_windows[MAX_WINDOWS];
 
 NSWindow *shell_window(uint64_t host) {
     for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) return g_windows[i].window;
@@ -139,8 +141,52 @@ void shell_watch(uint64_t host) {
     if (free == MAX_WINDOWS) { fprintf(stderr, "shell: more than %d windows\n", MAX_WINDOWS); return; }
     g_windows[free].host = host;
     g_windows[free].window = window;
+    g_windows[free].lights = NSZeroPoint;
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:nil
         usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
+}
+
+// The red, yellow and green button from the window's `lights` on, and the box round them as much higher.
+static void place_lights(NSWindow *window) {
+    static bool placing;
+    int at = 0;
+    while (at < MAX_WINDOWS && (!window || g_windows[at].window != window)) at++;
+    // In full screen they are in a window of AppKit's own.
+    if (placing || at == MAX_WINDOWS || !g_windows[at].lights.y || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+    NSView *close = [window standardWindowButton:NSWindowCloseButton], *mini = [window standardWindowButton:NSWindowMiniaturizeButton];
+    NSView *zoom = [window standardWindowButton:NSWindowZoomButton], *box = close.superview.superview;
+    if (!box || !mini || !zoom) return;
+    placing = true;
+    CGFloat x = g_windows[at].lights.x, y = g_windows[at].lights.y;
+    CGFloat step = NSMinX(mini.frame) - NSMinX(close.frame), high = NSHeight(close.frame) + 2 * y;
+    box.frame = NSMakeRect(NSMinX(box.frame), NSHeight(window.frame) - high, NSWidth(box.frame), high);
+    [close setFrameOrigin:NSMakePoint(x, y)];
+    [mini setFrameOrigin:NSMakePoint(x + step, y)];
+    [zoom setFrameOrigin:NSMakePoint(x + 2 * step, y)];
+    placing = false;
+}
+
+// AppKit puts them back whenever it lays the title bar out, not only as the window changes its size, and says so nowhere. So they
+// are placed again right after each such layout, as Rune does it.
+static void place_after_layout(NSView *view) {
+    static NSMutableSet<Class> *done;
+    if (!done) done = [NSMutableSet new];
+    Class of = object_getClass(view);
+    // What AppKit observes has a class of its own over the real one.
+    while ([NSStringFromClass(of) hasPrefix:@"NSKVONotifying_"]) of = class_getSuperclass(of);
+    if ([done containsObject:of]) return;
+    [done addObject:of];
+    void (*layout)(NSView *, SEL) = (void (*)(NSView *, SEL))class_getMethodImplementation(of, @selector(layout));
+    class_replaceMethod(of, @selector(layout), imp_implementationWithBlock(^(NSView *it) { layout(it, @selector(layout)), place_lights(it.window); }), "v@:");
+}
+
+void shell_lights(uint64_t host, float x, float y) {
+    NSWindow *window = shell_window(host);
+    NSView *bar = [window standardWindowButton:NSWindowCloseButton].superview;
+    if (!bar.superview) return;
+    for (int i = 0; i < MAX_WINDOWS; i++) if (g_windows[i].window == window) g_windows[i].lights = NSMakePoint(x, y);
+    place_after_layout(bar), place_after_layout(bar.superview);
+    place_lights(window);
 }
 
 // 1 while someone can see the window. The window in front counts, whatever AppKit says of it.

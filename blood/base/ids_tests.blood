@@ -20,8 +20,9 @@ test "ids are JSON text" {
 
 test "new ids come from the random bytes passed in" {
     assert inbox_item_id([1, 0xAB, 9]).text == "ib-01ab09"
-    assert canvas_id([7, 7, 7, 7, 7]).text == "0707070707"
-    assert names_a_canvas(canvas_id([7, 7, 7, 7, 7]).text) && names_a_canvas("plän-2")
+    let random: std.Uuid = std.Uuid { hi: 0, lo: 0x0123_4567_89AB_CDEF }
+    assert canvas_id(random).text == "6789abcdef"
+    assert names_a_canvas(canvas_id(random).text) && names_a_canvas("plän-2")
     for bad in ["", "a b", "a/b", "12345678901234567890123456789012345678901"] { assert !names_a_canvas(bad) }
 }
 
