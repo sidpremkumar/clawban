@@ -11,12 +11,13 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
     let wanted: str = bare(if query.starts_with("#") { query[1..] } else { query })
     let by_words: bool = !wanted.is_empty() && !is_address(query)
 
+    let (cards, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (cards_by_board(boards), known_pulls(seen))
     let names: Vec<(i64, data.BoardRow)> = []
     let found: Vec<(i64, u8, i64, data.CardRow)> = []
     for kept in boards.boards {
         let board: view data.Board = kept.value
         let named_so: Option<i64> = if by_words { score(wanted, bare(board.name)) } else { .None }
-        if named_so is .Some(points) { names.push((points, board_row(boards, board))) }
+        if named_so is .Some(points) { names.push((points, board_row(boards, board, turns_on(boards, board, cards.lookup(board.id.text()) ?? [])))) }
         let family: Family = family_of(boards, board)
         for i in 0..boards.cards.len() {
             let card: view data.Card = boards.cards[i].value
@@ -32,7 +33,7 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
                 }
                 if best == 0 { continue }
             }
-            let row: data.CardRow = card_row(boards, board, i, family, seen)
+            let row: data.CardRow = card_row(boards, board, i, family, known)
             let place: u8 = match row.needs { .Some(.Failed) => 0, .Some(.Answer) => 1, .Some(_) => 2, .None => if agent.value.is_working() { 3 } else { 4 } }
             found.push((best, place, (agent.value.updated_at ?? agent.value.started_at).ms, row))
         }
@@ -156,13 +157,14 @@ priv fn pull_rows(boards: data.Workspace, board: data.Board, seen: data.Seen) ->
     if board.review is .Some(review) { return review_rows(review.value, seen.pulls) }
     let cards: Vec<data.Card> = [card.value.clone() for card in boards.cards if card.value.board_id == board.id && !card.value.pending_archive]
     cards.sort_by { a, b => b.updated_at.ms.cmp(a.updated_at.ms) }
+    let known: Map<str, data.Pull> = known_pulls(seen)
     let names: std.Set<str> = std.Set.new()
     let rows: Vec<data.PullRow> = []
     for card in cards {
         let .Some(agent) = card.agent.clone() else { continue }
         for pull in agent.value.pull_requests {
-            let .Some(known) = pull_row(pull.value, seen) else { continue }
-            if names.insert(data.pull_key(pull.value.url)) { rows.push(data.PullRow { card: .Some(card.id), pull: known }) }
+            let .Some(one) = pull_row(pull.value, known) else { continue }
+            if names.insert(data.pull_key(pull.value.url)) { rows.push(data.PullRow { card: .Some(card.id), pull: one }) }
         }
     }
     rows

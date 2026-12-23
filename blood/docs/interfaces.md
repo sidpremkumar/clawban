@@ -177,8 +177,8 @@ budget in `scripts/budget.txt`.
   none, as when the app goes to the back or ends. The same `Look` again says nothing, and over the socket nobody hears of it.
 - **A thread gets one thing at a time**, whether from the outbox, from somebody's `Agent.Send` or from `crew`. The rest waits in its order, in
   memory, and other threads wait for none of it. `crew` gets at a thread only through `crew.Keeps`, which `engine.InKeeps` fills in: it fails
-  as `NotFound` when the thread has lost its seat, and as `Busy` while something else is done with it. Whoever carries out an
-  `Agent.Send` calls `Owner.send_ended`; without that the thread is free again after three minutes. A mate that was let go of gets
+  as `NotFound` when the thread has lost its seat, and as `Busy` while something else is done with it. `carry_out` says with
+  `Chairs.sent` that an `Agent.Send` is over; without that, as after a trap, the thread is free again after three minutes. A mate that was let go of gets
   nothing more until `crew` has reported it as settled.
 - **A coordinator starts** from the boards as they are when it is its turn: whoever carries out a `Crew.Start` or a `Crew.Replace` asks
   `Chairs` for the start, and says there when it is over. Nobody else is started for the seat meanwhile. Whoever sits there keeps the seat
