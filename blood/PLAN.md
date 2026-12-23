@@ -58,17 +58,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 15,000 | 6,500 | | |
-| [3 Board and chat](#3-board-and-chat) | 10,000 | 3,610 | | |
+| [2 Window](#2-window) | 14,000 | 6,930 | | |
+| [3 Board and chat](#3-board-and-chat) | 10,000 | 4,070 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 450 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,450 | 3,720 | up to 5,750 | up to 3,850 |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 24,100 | 21,340 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 4,742 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 4,852 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 1,000 | 0 | | |
-| **Total** | **86,550** | **48,662** | | |
+| **Total** | **85,550** | **49,662** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -85,6 +85,9 @@ went the same way inside step 6, so the plan's product is 1,450 lower for good a
 135,212. This is step 6's last raise: 21,340 for tests is a ceiling, and what a package needs more comes from another of its rows. Lines of
 product it doesn't use are saved, not handed to a later step.
 
+The captain also turned 1,000 lines of product that step 2 doesn't use into tests: 430 for step 2, 460 for step 3 and 110 for step 8. The
+sum of both totals, 135,212, is a ceiling that doesn't go up.
+
 Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays.
 
 - Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
@@ -98,7 +101,7 @@ Step 4 went over its budget because it is three proofs instead of one app; step 
 - Lines are saved by design: not by dense code, dropped features, or less safety and error handling.
 - **The target is not proven.** The one part that all three have says Blood isn't shorter by itself: the bridge is 428 lines in Swift,
   818 in Rust and 752 in the Blood trial. SwiftUI also gave the Swift app its text, lists and menus, which Blood needs from us; that is
-  why step 2 has 15,000. Steps 2 and 3 show whether the target holds, and the checkpoint reports it with figures. Going on past it is not
+  why step 2 has 14,000. Steps 2 and 3 show whether the target holds, and the checkpoint reports it with figures. Going on past it is not
   a claim that it holds.
 
 **How the size is kept down**
@@ -144,7 +147,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 15,000 lines, 6,500 of tests.*
+*Budget: 14,000 lines, 6,930 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -157,7 +160,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 10,000 lines, 3,610 of tests.*
+*Budget: 10,000 lines, 4,070 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 
@@ -222,7 +225,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 16,000 lines, 4,742 of tests.*
+*Budget: 16,000 lines, 4,852 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
