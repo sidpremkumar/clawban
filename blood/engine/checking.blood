@@ -1,0 +1,101 @@
+/// Keys and sign-ins, for the settings. Each of these may take minutes, so it runs on a thread of its own, and is answered when it
+/// is done. No key is in an answer, a failure or a log.
+namespace engine
+
+/// The sign-ins so far, by number. Only the last one keeps what it brings, and `accounts.blood` stops waiting for any other.
+@derive(Copy) pub struct SignIns { pub last: u64 = 0 }
+
+/// What came of it. `ready` is `.None` when nothing about the secrets can have changed.
+pub struct SetUp { pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None }
+
+pub bundle SetsUp = { outside.Accounts, outside.Secrets }
+
+const SECRETS: [str; 4] = [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]
+/// Longer than any key, and short enough for a header.
+const LONGEST_KEY: u64 = 4_096
+
+/// Whether it is for `set_up` and not for `carry_out`.
+pub fn takes_long(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 }
+
+/// Does one of the commands that `takes_long` names, which only the user may ask for: `Owner` saw to that. `EndSignIn` must not wait
+/// behind a `SignIn`. What it gives goes to `Owner.has_set_up`.
+pub fn set_up(what: data.AppCommand, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
+    match what {
+        .SetSecret { name, value } => {
+            if !SECRETS[..].any({ known => known == name }) { fail not_that("Clawban keeps no secret of that name.") }
+            if value is .Some(key) { try_and_keep(name, key.trim())? } else { taken_away(name)? }
+        }
+        .SignIn => sign_in(signing_in)?
+        .EndSignIn => {
+            Shared.with_mutex(signing_in) { mut s => s.last += 1 }
+            SetUp { answer: told_of([]) }
+        }
+        .ConnectT3 => {
+            outside.Accounts.connect_t3()?
+            SetUp { answer: told_of(["Connected to T3 Code."]), services: [outside.Accounts.stands(.T3)], ready: ready() }
+        }
+        .Recheck => SetUp { answer: told_of([]), services: [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]], ready: ready() }
+        _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+    }
+}
+
+priv fn not_that(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
+priv fn told_of(notes: Vec<str>) -> data.Answer { data.Answer { made: [], notes: notes.clone() } }
+
+/// Which secrets there are. `.None` while the file can't be read: then the services say so.
+priv fn ready() -> Option<Map<str, bool>> needs { outside.Secrets } {
+    let out: Map<str, bool> = Map.new()
+    for name in SECRETS { out.insert(name.clone(), ((try outside.Secrets.get(name)).ok()?).is_some()) }
+    .Some(out)
+}
+
+priv fn service_of(name: str) -> data.Service { if name == data.GRAFANA_TOKEN { .Grafana } else if name == data.T3_TOKEN { .T3 } else { .Linear } }
+
+priv fn try_and_keep(name: str, key: str) -> SetUp needs { SetsUp } fails { outside.Failed } {
+    if name == data.LINEAR_SIGN_IN { fail not_that("Only signing in to Linear makes that one.") }
+    if key.is_empty() { fail not_that("That key is empty.") }
+    // It goes into a header, where a line's end would begin another one.
+    if key.len() > LONGEST_KEY || std.bytes.of_str(key).any({ c => c <= ' ' || c > '~' }) { fail not_that("That is no key: it is too long, or has spaces or special characters in it.") }
+    outside.Secrets.may_set()?
+    let service: data.Service = service_of(name)
+    let whose: Result<str, outside.Failed> = try outside.Accounts.whose(name, outside.Secret.new(key))
+    let (says, state): (str, data.ServiceState) = match whose {
+        .Ok(who) => ("Connected as ${without(key, who)}.", .Works)
+        .Err(why) => match why.fault {
+            .Unreachable | .TimedOut | .Busy { .. } => ("The key is saved, but couldn't be tried now: ${without(key, why.why)}", .Unchecked)
+            _ => fail outside.Failed { fault: why.fault, why: without(key, why.why), quoted: without(key, why.quoted) }
+        }
+    }
+    outside.Secrets.set(name, .Some(outside.Secret.new(key)))?
+    SetUp { answer: told_of([says.clone()]), services: [data.ServiceRow { service, state, says }], ready: ready() }
+}
+
+/// Whoever failed shouldn't have quoted the key. If one did, it ends here.
+priv fn without(key: str, text: str) -> str { text.replace(key, "…") }
+
+priv fn taken_away(name: str) -> SetUp needs { SetsUp } fails { outside.Failed } {
+    outside.Secrets.set(name, .None)?
+    SetUp { answer: told_of([]), services: [outside.Accounts.stands(service_of(name))], ready: ready() }
+}
+
+priv fn sign_in(signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
+    // Said before the user goes through it.
+    outside.Secrets.may_set()?
+    let mine: u64 = Shared.with_mutex(signing_in) { mut s =>
+        s.last += 1
+        s.last
+    }
+    let came: Result<outside.SignedIn, outside.Failed> = try outside.Accounts.sign_in()
+    // Under the lock, so that it can't be given up between the look and the save.
+    let name: Option<str> = Shared.with_mutex(signing_in) { mut s =>
+        if s.last != mine { Option<str>.None } else {
+            if came is .Ok(signed) {
+                outside.Secrets.set(data.LINEAR_SIGN_IN, .Some(outside.Secret.new(signed.keep.expose())))?
+                .Some(signed.name.clone())
+            } else if came is .Err(why) { fail why.clone() } else { .None }
+        }
+    }
+    let .Some(who) = name else { return SetUp { answer: told_of([]) } }
+    let says: str = "Signed in as $who."
+    SetUp { answer: told_of([says.clone()]), services: [data.ServiceRow { service: .Linear, state: .Works, says }], ready: ready() }
+}

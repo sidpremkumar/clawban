@@ -26,7 +26,7 @@ priv fn first<T>(mut from: Vec<T>, what: str) -> T fails { Failed } {
 }
 
 /// The test keeps `state`, made with `Shared.new_mutex<System>(…)`, and looks at it with `asked`.
-pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Programs, Others, Secrets, Desktop {
+pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Programs, Others, Secrets, Desktop, Accounts {
     fn ask(request: Request) -> Response fails { Failed } {
         Shared.with_mutex(state) { mut s =>
             let guard: str = if request.guarded is .Some(kind) { " guarded $kind" } else { "" }
@@ -85,6 +85,19 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
     fn grant(wish: data.Wish) -> bool fails { Failed } {
         let _ = note(state, "wish ${std.json.encode<data.Wish>(wish)}")
         if wish is .HasApp(app) { Shared.with_mutex(state) { mut s => s.apps.contains(app) } } else { true }
+    }
+    fn whose(name: str, key: Secret) -> str fails { Failed } {
+        let _ = note(state, "try $name")
+        "Ada"
+    }
+    fn sign_in() -> SignedIn fails { Failed } {
+        let _ = note(state, "sign in")
+        SignedIn { keep: Secret.new("made-up"), name: "Ada" }
+    }
+    fn connect_t3() fails { Failed } { let _ = note(state, "connect T3") }
+    fn stands(service: data.Service) -> data.ServiceRow {
+        let _ = note(state, "look at ${std.json.encode(service)}")
+        data.ServiceRow { service, state: .Works }
     }
 }
 

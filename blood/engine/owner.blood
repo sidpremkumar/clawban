@@ -40,6 +40,8 @@ pub struct Owner {
     starts: Vec<Begun> = []
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
+    /// How the services stood when somebody asked them last, and which secrets there are. In memory only.
+    stood: Vec<data.ServiceRow> = [], ready: Map<str, bool> = Map.new()
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
     /// Why the Rust app's unsent messages couldn't be taken over.
@@ -181,7 +183,10 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
             if !is_built(what) { fail data.Refused { why: NOT_YET } }
             if ask.by != .User { fail data.Refused { why: "Only the user changes how Clawban is set up." } }
             // The rules have no say in it, and the boards don't change.
+            let is_slow: bool = takes_long(what)
             after.push(Errand { command, by_user: true })
+            // It is answered when it is done, so nothing is remembered as done here.
+            if is_slow { return answer }
             break
         }
         if command is .Mission(what) && is_the_users(what, i > 0) {

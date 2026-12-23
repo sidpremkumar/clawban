@@ -5,7 +5,7 @@ priv fn stopped(what: str) -> Failed { Failed { fault: .DryRun, why: "This is a 
 
 /// Lies over the real services. It lets through a `GET`, `HasApp`, reading a file or a key, and what says that it only `reads`; all
 /// else fails with `Fault.DryRun`. So whoever forgets to say it is held back as well, and nothing slips out.
-pub layer DryRun: Web, Sockets, Programs, Others, Secrets, Desktop needs { Web, Sockets, Programs, Others, Secrets, Desktop } {
+pub layer DryRun: Web, Sockets, Programs, Others, Secrets, Desktop, Accounts needs { Web, Sockets, Programs, Others, Secrets, Desktop, Accounts } {
     fn ask(request: Request) -> Response fails { Failed } {
         if request.method != "GET" && !request.reads { fail stopped("send a request") }
         Web.ask(request)?
@@ -40,4 +40,8 @@ pub layer DryRun: Web, Sockets, Programs, Others, Secrets, Desktop needs { Web, 
         if !(wish is .HasApp(_)) { fail stopped("ask the Mac for that") }
         Desktop.grant(wish)?
     }
+    fn whose(name: str, key: Secret) -> str fails { Failed } { fail stopped("try a key") }
+    fn sign_in() -> SignedIn fails { Failed } { fail stopped("sign in") }
+    fn connect_t3() fails { Failed } { fail stopped("connect to T3 Code") }
+    fn stands(service: data.Service) -> data.ServiceRow { Accounts.stands(service) }
 }

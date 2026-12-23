@@ -10,6 +10,8 @@ const NOT_YET: str = "Clawban's engine can't do that yet."
 fn Owner.choose(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Map<u64, Result<data.Answer, data.Refused>> needs { data.BoardRules, Keeper } {
     let out: Map<u64, Result<data.Answer, data.Refused>> = Map.new()
     for i in 0..asks.len() {
+        // Before anything can fail over it, so that no log ever has it.
+        if asks[i].by == .User && asks[i].command is .App(.SetSecret { value: .Some(key), .. }) { o.redactor.register(key) }
         if asks[i].command is .App(.Set { key, value }) {
             let came: Result<(), data.Refused> = if asks[i].by == .User { try o.set(key, value, at) } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
             out.insert(i, match came { .Ok(_) => .Ok(data.Answer { made: [], notes: [] }), .Err(why) => .Err(why.clone()) })
@@ -28,6 +30,9 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
         fail why
     }
     o.settings = next
+    // What a service said was about the settings before.
+    if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
+    if key.starts_with("rex.") { o.stood.retain({ row => row.service != .Rex }) }
     o.tell([.Settings])
     if o.settings_trouble.take().is_some() { o.tell([.Health]) }
     if o.is_sidebar_new() { o.tell([.Boards]) }
@@ -57,18 +62,36 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
 }
 
 /// The page of the settings. No key or token is in it, not even a part of one.
-fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { services: o.services(), settings: o.settings.value.clone() } }
+fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { services: o.services(), board_actions: o.board_actions(), ready: o.ready.clone(), settings: o.settings.value.clone() } }
 
-/// Nobody has asked a service yet. A read never waits for one, so more is known only once somebody did.
+/// Those of the first board with its own, until the user set a list for all.
+priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
+    if o.settings.value.review.value.actions.is_some() { return [] }
+    for b in o.boards.value.boards { if b.value.review is .Some(review) && !review.value.actions.is_empty() { return review.value.actions.clone() } }
+    []
+}
+
+/// A read never waits for a service, so more than the settings say is known only once somebody asked it.
 fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
     let rex: data.ServiceState = if o.settings.value.rex.value.enabled { .Unchecked } else { .Off }
     let grafana: data.ServiceState = if o.settings.value.grafana.value.url.is_empty() { .Off } else { .Unchecked }
     let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana)]
-    [data.ServiceRow { service, state } for (service, state) in states]
+    [if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
+}
+
+/// Takes what `set_up` found out. Whoever ran it says so here, before the answer goes out.
+pub fn Owner.has_set_up(mut o: Owner, came: SetUp) {
+    let (rows, ready): (Vec<data.ServiceRow>, Map<str, bool>) = (o.services(), o.ready.clone())
+    for row in came.services {
+        o.stood.retain({ old => old.service != row.service })
+        o.stood.push(row.clone())
+    }
+    if came.ready is .Some(now) { o.ready = now.clone() }
+    if o.services() != rows || o.ready != ready { o.tell([.Settings]) }
 }
 
 /// Which of these `app_done` can do. By name, so that a new one is refused until somebody builds it.
-fn is_built(what: data.AppCommand) -> bool { what is .RexHook { .. } || what is .Clove { .. } }
+fn is_built(what: data.AppCommand) -> bool { takes_long(what) || what is .RexHook { .. } || what is .Clove { .. } }
 
 /// What of the app's own commands happens outside.
 fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fails { outside.Failed } {
