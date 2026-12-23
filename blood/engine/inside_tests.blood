@@ -118,3 +118,101 @@ test "the socket is the user's alone, takes the place of an old one, and a path 
         }
     }
 }
+
+/// The engine's next line to the app. `.None` when it hung up.
+fn heard_by(app: std.os.Fd) -> Option<data.Reply> needs { std.sys.Net } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    while input.is_empty() || input.view_of()[input.len() - 1] != '\n' { if (std.sys.Net.recv_upto(app, mut input, 65_536) ?? 0) == 0 { return .None } }
+    try { .Some(std.json.decode<Says>(std.text.from_utf8_lossy(input))?.reply) } catch { std.json.Bad { .. } => .None }
+}
+fn call(app: std.os.Fd, move what: data.Call) -> Option<data.Reply> needs { std.sys.Net } {
+    if (try send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: what })}\n")).is_err() { return .None }
+    heard_by(app)
+}
+fn wished_for(wish: data.Wish) -> str needs { outside.Desktop } {
+    match (try outside.Desktop.grant(wish)) { .Ok(granted) => "$granted", .Err(why) => if why.fault == .TimedOut { "nobody knows" } else { why.why.clone() } }
+}
+
+/// The app does what it is asked by another thread, a wish at a time, and is gone at the last. "" when each got its answer.
+fn granted_all(path: str) -> str needs { outside.Desktop, std.tasks.Tasks, std.sys.Unix, std.sys.Net } {
+    try {
+        if wished_for(.Badge(9)) != "false" { return "there was no app" }
+        let app: std.os.Fd = std.sys.Unix.connect(path)?
+        let wrong: str = if heard_by(app).is_some() && call(app, .Hello { build: "7" }).is_some() { "" } else { "no hello" }
+        for (n, granted, why, wanted) in [(1u64, true, "", "true"), (2, false, "", "false"), (3, false, "You don't let Clawban notify you.", "You don't let Clawban notify you.")] {
+            let got: str = scope {
+                let asker = fork { wished_for(.Badge(n.to_u32())) }
+                let news: Option<data.Reply> = call(app, .News { engine: "one", after: n - 1, wait_ms: 20_000 })
+                if !(news is .Some(.News(came)) && came.events == [.Wished { number: n, wish: .Badge(n.to_u32()) }]) { wrong = "$wrong no wish $n" }
+                // What nobody asked for is no answer to anything.
+                let _ = call(app, .Granted { number: n + 70, granted: !granted, why: "" })
+                let _ = call(app, .Granted { number: n, granted, why: why.clone() })
+                std.tasks.Task.join_ok(move asker)
+            }
+            if got != wanted { wrong = "$wrong $n: $got" }
+        }
+        let last: str = scope {
+            let asker = fork { wished_for(.Badge(4)) }
+            let _ = call(app, .News { engine: "one", after: 3, wait_ms: 20_000 })
+            std.sys.Net.close_quiet(move app)
+            std.tasks.Task.join_ok(move asker)
+        }
+        quit(path)?
+        if last == "nobody knows" { wrong } else { "$wrong gone: $last" }
+    } catch { std.sys.IoError { kind, .. } => kind.message() }
+}
+
+test "the app does what it is wished for once and says how that went, and when it quits before that nobody knows" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        provide { InApp(desk.door, desk.bell) } {
+            scope {
+                let path: str = b.path.clone()
+                let app = fork { granted_all(path) }
+                let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                std.test.assert_eq("went wrong", std.tasks.Task.join_ok(move app), "")
+                assert is_good && wished_for(.Badge(1)) == "Clawban's engine is gone."
+            }
+        }
+    }
+}
+
+test "a wish the app says nothing to is given up after half a minute, and no other program hears of one" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let (app, server): (Guest, Guest) = (Guest { peer: Peer { program: .Some(.App), token: Token {} } }, Guest { peer: Peer { program: .Some(.Server), token: Token {} } })
+        b.server.guests.insert(1, app)
+        provide { InApp(desk.door, desk.bell) } {
+            scope {
+                let asker = fork { wished_for(.Badge(1)) }
+                let waits: Vec<Waiting> = []
+                while waits.is_empty() { b.server.hear(mut b.hub, desk, mut waits) }
+                assert b.server.news(app, "one", 0).events.len() == 1 && b.server.news(server, "one", 0).events.is_empty() && b.server.news(server, "one", 0).last == 1
+                let sent: u64 = std.sys.Clock.now()
+                provide { std.sys.Clock.Test } {
+                    std.sys.Clock.sleep(std.time.Duration { ns: (sent + (WISH_MS - 1_000) * MS).to_i64() })
+                    b.server.hear(mut b.hub, desk, mut waits)
+                    assert waits.len() == 1
+                    std.sys.Clock.sleep(std.time.Duration { ns: (1_000 * MS).to_i64() })
+                    b.server.hear(mut b.hub, desk, mut waits)
+                    assert waits.is_empty()
+                }
+                for w in move waits { gone(move w) }
+                assert std.tasks.Task.join_ok(move asker) == "nobody knows"
+            }
+        }
+    }
+}

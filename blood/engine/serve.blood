@@ -45,6 +45,8 @@ pub struct Server {
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
     priv has_quit: bool
+    /// How many wishes the app was sent, and what it said to them since `hear` looked last.
+    priv wishes: u64 = 0, priv granted: Vec<(u64, Result<bool, outside.Failed>)> = []
 }
 
 pub bundle Serves = { Rules, Saves, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Zone }
@@ -175,13 +177,16 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, page, false)
         }
         .News { engine, after, wait_ms } => {
-            let news: data.News = s.owner.news(engine, after)
+            let news: data.News = s.news(guest, engine, after)
             if news.missed || !news.events.is_empty() || wait_ms == 0 { return say(mut hub, id, .News(news), false) }
             guest.waits_after = .Some(after)
             s.guests.insert(id, guest)
             hub.keep(id, std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS)
         }
-        .Granted { .. } => say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        .Granted { number, granted, why } => {
+            s.granted.push((number, if granted || why.is_empty() { .Ok(granted) } else { .Err(failed(.Refused, why)) }))
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
     }
 }
 
@@ -205,13 +210,20 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
     if !after.is_empty() { Outside.after(after) }
 }
 
+/// What is wished of the app is said to nobody else.
+fn Server.news(s: Server, guest: Guest, engine: str, after: u64) -> data.News {
+    let news: data.News = s.owner.news(engine, after)
+    if guest.peer.program != .Some(.App) { news.events = news.events.filter { e => !(e is .Wished { .. }) } }
+    news
+}
+
 /// Everybody who waited for something new.
 fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
     let late: Vec<u64> = []
     for id in s.guests.keys_view() {
         let guest: Guest = s.guests.lookup(id) ?? continue
         let after: u64 = guest.waits_after ?? continue
-        let news: data.News = s.owner.news(s.owner.name, after)
+        let news: data.News = s.news(guest, s.owner.name, after)
         // Something may be new that is for nobody out there.
         if news.missed || !news.events.is_empty() { late.push(id) }
     }
@@ -224,7 +236,7 @@ priv fn Server.tell_news(mut s: Server, mut hub: Hub, id: u64) needs { Serves } 
     let after: u64 = guest.waits_after ?? return
     guest.waits_after = .None
     s.guests.insert(id, guest)
-    say(mut hub, id, .News(s.owner.news(s.owner.name, after)), false)
+    say(mut hub, id, .News(s.news(guest, s.owner.name, after)), false)
 }
 
 priv fn refuse(mut hub: Hub, id: u64, why: str) needs { Serves } { say(mut hub, id, .Refused(data.Refused { why: why.clone() }), true) }
