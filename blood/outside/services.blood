@@ -129,15 +129,54 @@ pub shareable service Grafana {
     fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { Failed };
 }
 
+/// How a repository's `t3.json` has T3 Code make worktrees: in its own way, with Clove, or with a command of the user's, which
+/// Clawban leaves alone. `Broken`: the file can't be read.
+@derive(Copy, Eq) pub enum Layout { Plain, Clove, Other, Broken }
+
+/// `path` is its top folder, with all links followed. `in_clove`: `clove init` has been run in it.
+@derive(Eq) pub struct Repo { pub path: str, pub default_branch: Option<str>, pub layout: Layout, pub in_clove: bool }
+
+/// `branch` has a suffix when the name was taken, and `kind` is `Git` when Clove isn't installed.
+@derive(Eq) pub struct Made { pub path: str, pub branch: str, pub kind: data.WorktreeKind }
+
+/// Why a worktree goes, which decides what has to be true of it.
+pub enum Going {
+    /// One of these pull requests was merged with exactly the commit it is at, and nothing changed in it since. Refused when none
+    /// has its branch. Whatever Clawban does by itself says this one, except as below.
+    Merged(Vec<data.Pull>)
+    /// The user gives it up by their own hand. All its commits have to be on a remote. Clawban says this by itself in one case only:
+    /// within the same start, for the path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may
+    /// be running in there, so the worktree stays.
+    GivenUp
+}
+
+@derive(Eq) pub struct Worktree {
+    pub path: str, pub branch: Option<str>, pub head: Option<str>, pub kind: data.WorktreeKind
+    /// How much room it takes, when that can be told quickly.
+    pub bytes: Option<u64> = .None
+    /// Why it has to stay, a few words each. It may go when there are none, and nobody uses it.
+    pub why_not: Vec<str> = []
+    /// The program that has something in it open.
+    pub used_by: Option<str> = .None
+}
+
 /// Git and Clove on this Mac.
 pub shareable service Repos {
-    /// Repositories, branches and files.
+    /// The repositories Clove knows; a repository's branches, the newest first; the files it tracks.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
-    /// The path of a new worktree for the branch.
-    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind) -> str fails { Failed };
-    /// Fails with what is in it that would be lost. The agent itself, still in there, doesn't count.
-    fn can_remove(worktree: str) fails { Failed };
-    /// Refuses one with work in it that is nowhere else.
-    fn remove(worktree: str) fails { Failed };
+    /// The repository a folder is in.
+    fn repo(folder: str) -> Repo fails { Failed };
+    /// A new worktree on a new branch. `steps` lets Clove run the commands that stand in the repository's own files. True only when
+    /// the user has approved them for this repository, never by default, and never for an agent or for Clawban itself.
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> Made fails { Failed };
+    /// All worktrees of the repository, and whether a sweep may take them. For the pull requests of their branches, ask first
+    /// with none: the branches are in the answer.
+    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed };
+    /// Fails with what would be lost, or why else it has to stay. A program that runs in there doesn't count: ask this before an
+    /// agent's pane is closed, so that work which isn't saved doesn't cost the user the agent.
+    fn can_remove(worktree: str, why: Going) fails { Failed };
+    /// Makes the same checks once more, and refuses one that anything still uses as well. There is no way past that. `steps` as for
+    /// `make`, for what Clove does at the end.
+    fn remove(worktree: str, why: Going, steps: bool) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };
 }
