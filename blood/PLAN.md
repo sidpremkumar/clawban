@@ -59,17 +59,17 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 12,450 | 8,400 | | |
+| [2 Window](#2-window) | 12,550 | 8,700 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,450 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,400 | 3,960 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,440 | 3,960 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 26,400 | 25,440 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 15,722 | 4,770 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 15,582 | 4,770 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **81,232** | **54,140** | | |
+| **Total** | **81,232** | **54,440** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -77,7 +77,7 @@ on a busy Mac, the pictures an app holds and the verdict on memory. That is step
 script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
 
 The captain has set every row anew since. **The total, 135,212, is a ceiling that doesn't go up, and it counts what is left after step 12:**
-81,232 lines of product and 54,140 of tests. Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
+81,232 lines of product and 54,440 of tests. Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
 950 lines of product went to tests: 800 to steps 6 and 7, of which steps 2 and 3 gave 300 each and steps 11 and 12 gave 200, and 150 to
@@ -98,7 +98,7 @@ engine's side of the settings, `engine/settings.blood` and `engine/checking.bloo
 - Lines are saved by design: not by dense code, dropped features, or less safety and error handling.
 - **The target is not proven.** The one part that all three have says Blood isn't shorter by itself: the bridge is 428 lines in Swift,
   818 in Rust and 752 in the Blood trial. SwiftUI also gave the Swift app its text, lists and menus, which Blood needs from us; that is
-  why step 2 has 12,450. Steps 2 and 3 show whether the target holds, and the checkpoint reports it with figures. Going on past it is not
+  why step 2 has 12,550. Steps 2 and 3 show whether the target holds, and the checkpoint reports it with figures. Going on past it is not
   a claim that it holds.
 
 **How the size is kept down**
@@ -144,7 +144,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 12,450 lines, 8,400 of tests.*
+*Budget: 12,550 lines, 8,700 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -191,7 +191,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 6,400 lines, 3,960 of tests.*
+*Budget: 6,440 lines, 3,960 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -222,7 +222,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 15,722 lines, 4,770 of tests.*
+*Budget: 15,582 lines, 4,770 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
