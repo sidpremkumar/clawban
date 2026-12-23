@@ -29,15 +29,7 @@ priv fn rig(p: data.BoardPage) -> Rig {
     r
 }
 
-priv fn Rig.settle(mut r: Rig) {
-    let shell = ui.FakeShell {}
-    for _ in 0..6 {
-        r.w.invalidate()
-        let _ = r.w.step_with(r.s, mut shell, ui.OutlineText {}, draw_all)
-        if !r.s.measured(r.w, 0) { return }
-    }
-    assert false
-}
+priv fn Rig.settle(mut r: Rig) { hands.settle(mut r.s, mut r.w, { s, mut v => draw_all(s, mut v) }, { mut s, w => s.measured(w, 0) }) }
 
 /// The engine has another page.
 priv fn Rig.news(mut r: Rig) {
@@ -52,9 +44,7 @@ priv fn hear(mut s: Screen, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
 }
 
 priv fn Rig.click(mut r: Rig, id: ui.Id) {
-    let .Some(q) = r.w.rect_of(id) else { assert false; return }
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
+    for ev in hands.click(r.w, id) {
         r.w.input_with(mut r.s, ev, draw_all, hear)
         r.settle()
     }
