@@ -41,7 +41,7 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
     let lines: Vec<(data.Seat, str)> = []
     for one in what {
         if of_pull(one) is .Some(url) && watches(boards, board, hears, url) { continue }
-        if one is .PullChanged { pull, .. } && agent_watches(agent, pull) { continue }
+        if one is .PullChanged { pull, .. } && data.pull_parts(pull) is .Some((_, number)) && agent.watches_pull(number) { continue }
         if one == .Asks { lines.push((talks, card_line(card, said_of(agent, one, fence)))); continue }
         let text: str = said_of(agent, one, fence)
         if one is .Answered { .. } | .UserWrote { .. } { text.push(open_asks(mut boards.boards[b].value, card.id, now.seen.at)) }
@@ -167,12 +167,6 @@ priv fn watches(boards: data.Workspace, board: base.Id<base.of.Board>, seat: dat
     let .Some(who) = sits(boards, board, seat) else { return false }
     let key: str = data.pull_key(url)
     boards.boards.any({ on => on.value.id == board && on.value.watched_prs.any({ watch => data.pull_key(watch.value.url) == key && data.same_thread(watch.value.thread_id, who.thread_id) }) })
-}
-
-/// Its own thread sees everything but the merge itself, as in "Watching PR #12".
-priv fn agent_watches(agent: data.Agent, url: str) -> bool {
-    let .Some(work) = agent.background_work else { return false }
-    work.starts_with("Watching PR") && [word.clone() for word in work.replace(",", " ").split(" ")].contains("#${number_of(url)}")
 }
 
 /// What the Inbox still asks about the card, for the end of a line with the user's words: they may have answered it.
