@@ -1,0 +1,186 @@
+// Runs one scene of one app and reads CPU and memory from outside it. measure.sh calls it:
+//   usage check                                           what is compiling or measuring now, one a line; how long the user is idle
+//   usage run|try SHARED SAMPLES LOG SETTLE SECONDS ACTION SHOT -- BINARY ARGS..
+// Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
+// frames, the processes, what everything else on the Mac used (% of one core), and why the run is spoiled ("-" when it isn't). SAMPLES gets one line a second.
+// ACTION: none | hide | roll:X,Y (the wheel, 40 points 120 times a second, two seconds down and two up) | drag:X,Y,TOX (takes
+// the card at X,Y and sweeps it up and down the column at TOX, 120 moves a second). X and Y count from the window's top left.
+// The events go to the app's own window, never through the real pointer. From blood/spikes/board/scripts/usage.swift.
+import AppKit
+import CoreGraphics
+import Foundation
+
+typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+typealias Responsible = @convention(c) (pid_t) -> pid_t
+func symbol<T>(_ name: String, _: T.Type) -> T { unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)!, to: T.self) }
+// Private, for this script only: the app answers for its own helpers, WebKit's too, so they can be told from others.
+let disclaim = symbol("responsibility_spawnattrs_setdisclaim", Disclaim.self)
+let responsible = symbol("responsibility_get_pid_responsible_for_pid", Responsible.self)
+// Private too: AppKit takes a posted event's place in its window from here.
+let setPlace = symbol("CGEventSetWindowLocation", (@convention(c) (CGEvent, CGPoint) -> Void).self)
+var base = mach_timebase_info_data_t()
+mach_timebase_info(&base)
+let a = CommandLine.arguments
+func fail(_ why: String) -> Never { FileHandle.standardError.write(Data("usage: \(why)\n".utf8)); exit(1) }
+func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
+func pause(_ seconds: Double) { if seconds > 0 { usleep(UInt32(seconds * 1e6)) } }
+
+func allPids() -> [pid_t] {
+    var pids = [pid_t](repeating: 0, count: 16384)
+    let n = Int(proc_listallpids(&pids, Int32(pids.count * 4)))
+    return pids.prefix(n).filter { $0 > 0 }
+}
+func path(_ pid: pid_t) -> String {
+    var b = [CChar](repeating: 0, count: 4096)
+    return proc_pidpath(pid, &b, 4096) > 0 ? String(cString: b) : ""
+}
+/// What would spoil a measurement: compilers, and other measurements.
+func busy() -> Set<String> {
+    let builders: Set = ["rustc", "cargo", "cargo-clippy", "clippy-driver", "clang", "ld", "swift-frontend", "swiftc", "xcodebuild", "usage"]
+    let names = allPids().filter { $0 != getpid() }.map(path).filter {
+        builders.contains(($0 as NSString).lastPathComponent) || $0.contains("/.blood/toolchains/")
+    }
+    return Set(names.map { ($0 as NSString).lastPathComponent })
+}
+/// Seconds of CPU the whole Mac has used, all cores together.
+func wholeMac() -> Double {
+    var load = host_cpu_load_info(), count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / 4)
+    _ = withUnsafeMutablePointer(to: &load) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) }
+    }
+    return Double(load.cpu_ticks.0 + load.cpu_ticks.1 + load.cpu_ticks.3) / Double(sysconf(_SC_CLK_TCK))
+}
+if a.count > 1, a[1] == "check" {
+    busy().sorted().forEach { print($0) }
+    print("idle", Int(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)))
+    exit(0)
+}
+guard a.count > 9, a[1] == "run" || a[1] == "try", let dashes = a.firstIndex(of: "--") else { fail("see the top of usage.swift") }
+let settle = Double(a[5])!, seconds = Int(a[6])!, action = a[7], command = Array(a[(dashes + 1)...])
+
+struct Shared { var frames: UInt64 = 0, active: UInt64 = 0, covered: UInt64 = 0, changes: UInt64 = 0 }
+FileManager.default.createFile(atPath: a[2], contents: Data(count: 4096))
+let file = open(a[2], O_RDWR)
+let shared = mmap(nil, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0)!.assumingMemoryBound(to: Shared.self)
+
+func start() -> pid_t {
+    var attr: posix_spawnattr_t?, files: posix_spawn_file_actions_t?, pid: pid_t = 0
+    posix_spawnattr_init(&attr)
+    _ = disclaim(&attr, 1)
+    posix_spawn_file_actions_init(&files)
+    for fd: Int32 in [1, 2] { posix_spawn_file_actions_addopen(&files, fd, a[4], O_WRONLY | O_CREAT | O_APPEND, 0o644) }
+    var args = command.map { strdup($0) } + [nil]
+    // Only here, so that nothing else this starts gets it.
+    setenv("DYLD_INSERT_LIBRARIES", getenv("MEASURE_PROBE"), 1)
+    defer { unsetenv("DYLD_INSERT_LIBRARIES") }
+    guard posix_spawn(&pid, command[0], &files, &attr, &args, environ) == 0 else { fail("could not start \(command[0])") }
+    return pid
+}
+
+struct Use { var cpu = 0.0, memory = 0.0 }
+func use(_ pid: pid_t) -> Use? {
+    var info = rusage_info_v4()
+    let ok = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+    }
+    guard ok == 0 else { return nil }
+    let ticks = Double(info.ri_user_time + info.ri_system_time)
+    return Use(cpu: ticks * Double(base.numer) / Double(base.denom) / 1e9, memory: Double(info.ri_phys_footprint) / 1_048_576)
+}
+
+/// The app's window on screen: its number and frame, y down.
+func window(of pid: pid_t) -> (id: CGWindowID, frame: CGRect)? {
+    let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]]
+    for w in list where w["kCGWindowOwnerPID"] as? pid_t == pid {
+        let frame = CGRect(dictionaryRepresentation: w["kCGWindowBounds"] as! CFDictionary)!
+        if frame.width > 600 { return (w["kCGWindowNumber"] as! CGWindowID, frame) }
+    }
+    return nil
+}
+
+func act(on pid: pid_t) {
+    let name = action.prefix { $0 != ":" }, n = action.dropFirst(name.count + 1).split(separator: ",").map { Double($0) ?? 0 }
+    if name == "none" { return }
+    if name == "hide" { NSRunningApplication(processIdentifier: pid)?.hide(); return }
+    guard let (id, frame) = window(of: pid) else { fail("the window went away") }
+    let post = { (e: CGEvent, x: Double, y: Double) in
+        e.location = CGPoint(x: frame.minX + x, y: frame.minY + y)
+        // The window the event is for; AppKit reads it from these.
+        for field in [51, 91, 92] { e.setIntegerValueField(CGEventField(rawValue: UInt32(field))!, value: Int64(id)) }
+        setPlace(e, CGPoint(x: x, y: y))
+        e.postToPid(pid)
+    }
+    let mouse = { (kind: CGEventType, x: Double, y: Double) in
+        let e = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: .zero, mouseButton: .left)!
+        e.setIntegerValueField(.mouseEventClickState, value: kind == .mouseMoved ? 0 : 1)
+        post(e, x, y)
+    }
+    Thread.detachNewThread {
+        mouse(.mouseMoved, n[0], n[1])
+        pause(0.1)
+        if name == "drag" { mouse(.leftMouseDown, n[0], n[1]); pause(0.1) }
+        let from = now()
+        for i in 1... {
+            let t = Double(i) / 120
+            if name == "drag" {
+                // The Rune trial's own sweep: across to the column, then up and down it, over both scrolling edges.
+                mouse(.leftMouseDragged, n[2] - (n[2] - n[0]) * exp(-t * 8) + 60 * sin(t * 5), 510 - 369 * cos(t * 1.5))
+            } else {
+                let down = i / 240 % 2 == (n.count > 2 ? 1 : 0)
+                post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: down ? -40 : 40, wheel2: 0, wheel3: 0)!, n[0], n[1])
+            }
+            pause(from + t - now())
+        }
+    }
+}
+
+let began = now(), pid = start()
+while window(of: pid) == nil {
+    if now() - began > 20 { kill(pid, SIGKILL); fail("no window in 20 s; see \(a[4])") }
+    usleep(1000)
+}
+let took = (now() - began) * 1000
+pause(1)
+act(on: pid)
+pause(settle - 1)
+
+var spoiled = Set<String>(), names = Set<String>(), first: [pid_t: Double] = [:], last: [pid_t: Double] = [:]
+var samples: [(at: Double, cpu: Double, memory: Double, frames: UInt64)] = []
+let before = shared.pointee, macBefore = wholeMac(), from = now()
+for i in 0...seconds {
+    pause(from + Double(i) - now())
+    guard use(pid) != nil else { fail("the app ended early; see \(a[4])") }
+    // The app and everything it answers for. Helpers come and go, so each one's CPU counts from when it was first seen.
+    var memory = 0.0
+    for each in allPids() where each == pid || responsible(each) == pid {
+        guard let u = use(each) else { continue }
+        first[each] = first[each] ?? u.cpu
+        last[each] = u.cpu
+        names.insert((path(each) as NSString).lastPathComponent)
+        memory += u.memory
+    }
+    samples.append((now(), last.reduce(0) { $0 + $1.value - first[$1.key]! }, memory, shared.pointee.frames))
+    busy().forEach { spoiled.insert("\($0) ran") }
+}
+let after = shared.pointee
+let others = max(0, (wholeMac() - macBefore - samples.last!.cpu) / max(now() - from, 0.001) * 100)
+if seconds > 0 && others > 200 { spoiled.insert("a busy Mac") }
+if after.changes != before.changes { spoiled.insert("focus or cover changed") }
+if after.covered != 0 && action != "hide" { spoiled.insert("covered") }
+if after.active != (ProcessInfo.processInfo.environment["MEASURE_FOCUS"] == nil ? 0 : 1) && action != "hide" { spoiled.insert("wrong focus") }
+if a[1] == "try" { spoiled.insert("a try") }
+if a[8] != "-" {
+    // shot.swift, built beside this.
+    let shot = try Process.run(URL(fileURLWithPath: a[0]).deletingLastPathComponent().appendingPathComponent("shot"), arguments: [String(pid), a[8]])
+    shot.waitUntilExit()
+}
+kill(pid, SIGTERM)
+for _ in 0..<30 where waitpid(pid, nil, WNOHANG) == 0 { pause(0.1) }
+kill(pid, SIGKILL)
+
+let steps = zip(samples, samples.dropFirst()).map { (($1.cpu - $0.cpu) / ($1.at - $0.at) * 100, $1.memory, $1.frames - $0.frames) }
+try steps.map { String(format: "%.3f\t%.1f\t%d", $0.0, $0.1, $0.2) }.joined(separator: "\n").write(toFile: a[3], atomically: true, encoding: .utf8)
+let s = samples.first!, e = samples.last!, memory = samples.map(\.memory), span = max(e.at - s.at, 0.001)
+print(String(format: "%.0f\t%.3f\t%.3f\t%.1f\t%.1f\t%d", took, (e.cpu - s.cpu) / span * 100, steps.map(\.0).max() ?? 0,
+             memory.reduce(0, +) / Double(memory.count), memory.max()!, e.frames - s.frames),
+      names.sorted().joined(separator: "+"), String(format: "%.0f", others), spoiled.isEmpty ? "-" : spoiled.sorted().joined(separator: ", "), separator: "\t")

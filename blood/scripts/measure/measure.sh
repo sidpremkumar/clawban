@@ -1,0 +1,144 @@
+#!/bin/bash
+# CPU, memory, frames and start time of one app, scene after scene, in a table.
+#
+#   data.py and prepare-rust.sh make what is measured; this measures it:
+#   measure.sh --app APP [--scene A,B] [--rounds N] [--out DIR]
+#
+#   --app APP       the .app, or the program in it. Its id has to begin with dev.clawban.blood
+#   --as KIND       whole for Clawban as a whole, screens for an app of the two screens. Told from the id when left out
+#   --scene LIST    from: start idle hidden spinner scroll drag chat chat-scroll (all of them when left out), and long
+#   --rounds N      5 when left out
+#   --seconds N     how long each scene is measured, instead of its own time
+#   --long          the 30 minutes in view, once, and nothing else
+#   --takes-focus   the app gets the keyboard, as it would when someone uses it. Refused until the user has been idle for 5
+#                   minutes. Without it no scene takes the focus or moves the pointer
+#   --try           measures although the Mac is busy, to try the script. Its runs are marked spoiled and stop no build
+#   --out DIR       where results.tsv, the samples and the pictures go; more runs are added to the same table
+#   --table         only prints the table of --out
+#
+# Both sides get a 1400 x 900 window that floats over the others, and get the same events from usage.swift, sent to that
+# window. probe.m counts frames in both alike: the drawables the app takes from its Metal layer. A spinner that Core
+# Animation turns takes none, and what the window server does for it is in no figure.
+# Memory is phys_footprint, CPU user and system time, both of the app and every process it answers for.
+# It doesn't start while something compiles or uses over one core, and it records what the rest of the Mac used during each run.
+# A run is spoiled when something compiles, the rest of the Mac uses over 2 cores, the window is covered, or the focus changes; it is run again, once.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
+for each in "$@"; do
+    # The builds' check looks for measure.sh and "usage run" among the processes, and waits. A try is no reason to.
+    if [ "$each" = --try ] && [ -z "${MEASURE_TRY:-}" ]; then MEASURE_TRY=1 exec -a measure-try /bin/bash "$0" "$@"; fi
+done
+die() { echo "measure.sh: $*" >&2; exit 1; }
+
+app="" kind="" scenes="start,idle,hidden,spinner,scroll,drag,chat,chat-scroll" rounds=5 fixed="" out=/tmp/measure focus="" trying="" only_table=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --help|-h) usage ;;
+        --app|--as|--scene|--rounds|--seconds|--out)
+            [ $# -gt 1 ] || die "$1 needs a value"
+            case "$1" in --app) app="$2" ;; --as) kind="$2" ;; --scene) scenes="$2" ;; --rounds) rounds="$2" ;; --seconds) fixed="$2" ;; --out) out="$2" ;; esac
+            shift ;;
+        --long) scenes=long rounds=1 ;;
+        --takes-focus) focus=1 ;;
+        --try) trying=1 ;;
+        --table) only_table=1 ;;
+        *) die "what is $1? See --help" ;;
+    esac
+    shift
+done
+[[ "$rounds" =~ ^[1-9][0-9]*$ && "$fixed" =~ ^[0-9]*$ ]] || die "--rounds and --seconds are whole numbers"
+mkdir -p "$out/samples" "$out/bin" && out="$(cd "$out" && pwd)" results="$out/results.tsv"
+if [ -n "$only_table" ]; then exec python3 "$here/table.py" "$results"; fi
+
+# Which app it is. The installed Clawban's id is refused, as is every other that isn't ours.
+[ -n "$app" ] || usage 1
+case "$app" in *.app|*.app/) app="${app%/}" ;; */Contents/MacOS/*) app="${app%/Contents/MacOS/*}" ;; *) die "$app isn't in an .app, so it has no id" ;; esac
+key() { plutil -extract "$1" raw "$app/Contents/Info.plist" 2>/dev/null; }
+id="$(key CFBundleIdentifier)" || die "no app at $app"
+[[ "$id" == dev.clawban.blood* ]] || die "$id isn't a measuring build's id (dev.clawban.blood...)"
+app="$(cd "$app" && pwd)" program="$app/Contents/MacOS/$(key CFBundleExecutable)" source="$(key MeasuredSource || echo unknown)"
+[ -n "$kind" ] || { [[ "$id" == *whole ]] && kind=whole || kind=screens; }
+[[ "$kind" == whole || "$kind" == screens ]] || die "--as is whole or screens"
+
+# seconds, the screen, and what happens to it
+scene() {
+    local wheel_board=roll:400,400 hand=drag:400,141,640 wheel_chat=roll:700,400,up
+    [ "$kind" = whole ] && wheel_board=roll:640,450 hand=drag:640,200,880 wheel_chat=roll:1170,450,up
+    case "$1" in
+        start) echo 0 board none ;; idle) echo 20 board none ;; hidden) echo 20 board hide ;; spinner) echo 15 spinner none ;;
+        scroll) echo 12 board "$wheel_board" ;; drag) echo 12 board "$hand" ;; chat) echo 15 chat none ;;
+        chat-scroll) echo 12 chat "$wheel_chat" ;; long) echo 1800 board none ;;
+        *) die "no scene $1; see --help" ;;
+    esac
+}
+settle=6 total=0
+IFS=, read -ra list <<< "$scenes"
+for each in "${list[@]}"; do
+    read -r seconds _ <<< "$(scene "$each")" && [ -n "$seconds" ] || exit 1
+    if [ "$each" = start ]; then total=$((total + 9)); else total=$((total + ${fixed:-$seconds} + settle + 3)); fi
+done
+
+# One measurement at a time on this Mac.
+lock=/tmp/clawban-measure.lock
+if ! mkdir "$lock" 2>/dev/null; then
+    held="$(cat "$lock/pid" 2>/dev/null || echo none)"
+    if kill -0 "$held" 2>/dev/null; then die "another measurement runs (process $held)"; fi
+fi
+echo $$ > "$lock/pid"
+place="$(mktemp -d /tmp/clawban-measure.XXXXXX)"
+caffeinate -d -w $$ &
+trap 'rm -f "$lock/pid"; rmdir "$lock"; rm -rf "${place:?}"' EXIT
+trap 'exit 1' INT TERM
+
+# Looked at before this builds its own tools, which takes a few seconds the first time.
+usage="$out/bin/usage" stamp="$(cat "$here"/{usage,shot}.swift "$here/probe.m" | shasum | cut -c1-12)"
+if [ "$(cat "$out/bin/stamp" 2>/dev/null)" != "$stamp" ]; then
+    if pgrep -xq 'rustc|cargo|swift-frontend|clang|xcodebuild|usage' && [ -z "$trying" ]; then die "something compiles or measures; wait for it, or --try"; fi
+    for tool in usage shot; do swiftc -O "$here/$tool.swift" -o "$out/bin/$tool"; done
+    clang -O2 -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore "$here/probe.m" -o "$out/bin/probe.dylib"
+    echo "$stamp" > "$out/bin/stamp"
+fi
+[ -f "$out/data/chat.json" ] || python3 "$here/data.py" "$out/data"
+checked="$("$usage" check)" idle="${checked##*idle }" others="$(sed '/^idle/d' <<< "$checked" | paste -sd' ' -)"
+# Whatever else keeps the Mac busy: a leftover screen recorder, a search, macOS going through its photos. The window server always works.
+others+="$(ps -Aceo pcpu=,comm= | awk '$1 > 100 && $2 != "WindowServer" || $1 > 20 && /replayd|shot$/ { load = $1; $1 = ""; printf "%s (%d%% of a core) ", $0, load }')"
+if [ -n "$others" ] && [ -z "$trying" ]; then die "$others runs; wait for it, or --try"; fi
+if [ -n "$focus" ]; then
+    [ "$idle" -ge 300 ] || die "--takes-focus needs a user who has been idle for 5 minutes; it is $idle s"
+    export MEASURE_FOCUS=1
+fi
+
+# one SCENE ROUND: a fresh start of the app, on a fresh copy of its data
+one() {
+    local seconds screen action line wait=$settle picture="$out/$kind-$1.png" name="$kind-$1-$2-$(date +%H%M%S)"
+    read -r seconds screen action <<< "$(scene "$1")"
+    if [ "$1" = start ]; then wait=1; else seconds="${fixed:-$seconds}"; fi
+    # A picture leaves macOS's own recorder busy for a while, so there is one a scene.
+    if [ "$1" = hidden ] || [ "$1" = start ] || [ "$2" != 1 ]; then picture=-; fi
+    local own="$(mktemp -d "$place/run.XXXXXX")"
+    local with=(MEASURE_SCENE="$screen" MEASURE_DATA="$out/data") command=("$program")
+    if [ "$kind" = whole ]; then
+        cp -R "$out/data/whole/$screen/" "$own/"
+        with=(HOME="$own/home" CLAWBAN_HOME="$own/clawban")
+    fi
+    line="$(env "${with[@]}" MEASURE_SHARED="$own/shared" MEASURE_PROBE="$out/bin/probe.dylib" "$usage" "$([ -n "$trying" ] && echo try || echo run)" "$own/shared" \
+        "$out/samples/$name.tsv" "$out/samples/$name.log" "$wait" "$seconds" "$action" "$picture" -- "${command[@]}")" || { echo "$1 round $2 failed; see $out/samples/$name.log" >&2; return 1; }
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F' '%T)" "$kind" "$source" "$1" "$2" "$seconds" "${focus:-0}" "$line" >> "$results"
+    printf '%-12s round %s  %s\n' "$1" "$2" "$line" | expand -t 10
+    [ "${line##*$'\t'}" = - ]
+}
+
+[ -f "$results" ] || printf 'when\tapp\tsource\tscene\tround\tseconds\tfocus\tstart\tcpu\tcpu_peak\tmemory\tmemory_peak\tframes\tprocesses\tothers\tspoiled\n' > "$results"
+echo "$(key CFBundleName) ($source); $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(date +%F)" | tee -a "$out/runs.txt"
+echo "$rounds rounds of ${list[*]}: about $(((total * rounds + 59) / 60)) minutes"
+for ((round = 1; round <= rounds; round++)); do
+    for each in "${list[@]}"; do
+        times=1
+        [ "$each" != start ] || times=3
+        for ((i = 0; i < times; i++)); do
+            one "$each" "$round" || [ -n "$trying" ] || { echo "again:"; one "$each" "$round" || true; }
+        done
+    done
+done
+python3 "$here/table.py" "$results"
