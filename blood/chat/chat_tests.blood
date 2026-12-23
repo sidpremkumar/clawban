@@ -530,7 +530,7 @@ test "Return sends, a line break doesn't, and each conversation keeps its own dr
     // What is heard after the user went to another conversation is still for the first.
     a.s.show(1)
     heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
-    assert a.outs.any({ o => o is .Send { chat, text, pictures } && chat == "captain" && text == "First line" && pictures.len() == 1 })
+    assert a.outs.any({ o => o is .Send { chat, text, pictures, .. } && chat == "captain" && text == "First line" && pictures.len() == 1 })
     same(a.s.talks[1].draft.markdown(), "For the other")
     assert a.s.now == 1 && a.s.talks[1].len() == 1
     a.s.show(0)

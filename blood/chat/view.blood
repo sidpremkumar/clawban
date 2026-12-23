@@ -262,7 +262,7 @@ priv fn Screen.draw_names(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
 priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     let .Some(ix) = c.waiting() else { return }
-    let .Question { text, choices, .. } = c.items[ix].body else { return }
+    let .Question { text, choices, secret, .. } = c.items[ix].body else { return }
     let fill = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.06)) })
     v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.5)) }) })
     v.decorative()
@@ -291,7 +291,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                     }
                 }
             }
-            kit.field(mut v, "own", "Your own answer", c.own, kit.FieldLook { hint: "Or type your own answer" }, t, { move what => .Own { what: move what } })
+            kit.field(mut v, "own", "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what } })
             v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare }, t, .Aside { on: true })
                 v.space()
