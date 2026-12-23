@@ -168,6 +168,9 @@ priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<data
     .None
 }
 
+/// Whether its column is one where work ends.
+pub fn is_over(board: data.Board, card: data.Card) -> bool { if column_at(board, card.column_id) is .Some(column) { column.role is .Done | .Canceled } else { false } }
+
 pub fn priority_name(priority: u8) -> str { match priority { 1 => "urgent", 2 => "high", 3 => "medium", 4 => "low", _ => "none" } }
 
 /// Names of labels, also when one text has several with commas: each once, whatever its case.
@@ -222,8 +225,7 @@ fn board_info(page: data.BoardPage) -> BoardInfo {
     if board.captain is .Some(who) { info.mate = .Some(thread_info(who.value, board.notify_captain ?? true)) }
     if board.minion is .Some(who) { info.minion = .Some(thread_info(who.value, true)) }
     for canvas in board.linked_canvases {
-        let id: str = canvas.value.id.text.clone()
-        info.canvases.push(LinkedInfo { id, title: canvas.value.title.clone(), link: "https://studio.vitalize.build/c/$id" })
+        info.canvases.push(LinkedInfo { id: canvas.value.id.text.clone(), title: canvas.value.title.clone(), link: canvas_link(canvas.value.id) })
     }
     if board.icon is .Some(icon) {
         if icon.value.emoji is .Some(emoji) { info.icon.insert("emoji", emoji.clone()) }
