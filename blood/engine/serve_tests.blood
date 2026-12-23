@@ -29,10 +29,10 @@ fn Bench.joined(mut b: Bench, listener: std.os.Fd, program: Option<data.Program>
     errdefer std.sys.Net.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?
     provide { From(program) } { b.server.turn(mut b.hub, listener)? }
-    let hello: str = b.line(listener, fd)?
-    assert hello.contains("Hello")
+    is_greeted(b.line(listener, fd)?)
     fd
 }
+fn is_greeted(line: str) { assert line.contains("Hello") }
 
 fn send(fd: std.os.Fd, text: str) needs { std.sys.Net } fails { std.sys.IoError } {
     let (out, sent): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
@@ -108,6 +108,21 @@ test "nobody but the app speaks for the user, whatever it says it is" {
         b.server.turn(mut b.hub, listener)?
         let input: std.bytes.Bytes = std.bytes.Bytes.new()
         assert std.sys.Net.recv_upto(stranger, mut input, 64)? == 0
+    }
+}
+
+test "who speaks before the engine did is hung up on without a word" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let fd: std.os.Fd = std.sys.Unix.connect(b.path)?
+        defer std.sys.Net.close_quiet(move fd)
+        send(fd, "{")?
+        b.server.turn(mut b.hub, listener)?
+        assert b.end(fd)? == 0
     }
 }
 
