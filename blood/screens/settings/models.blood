@@ -4,7 +4,7 @@ namespace screens.settings
 /// How the menu of a model is called, before whose it is.
 const MODEL_OF: str = "model of "
 priv const DEFAULT: str = "default"
-priv const KINDS: [(str, str); 4] = [(DEFAULT, "Default"), ("captain", "Captain"), ("minion", "Minion"), ("agent", "Agents")]
+priv const THREADS: [(str, str); 4] = [(DEFAULT, "Default"), ("captain", "Captain"), ("minion", "Minion"), ("agent", "Agents")]
 const MODEL: str = "t3.model"
 const PROVIDER: str = "t3.provider"
 const MODELS: str = "t3.models"
@@ -56,12 +56,12 @@ fn Screen.models_menu(s: Screen, kind: str) -> Menu {
         choices.push((row.id.clone(), if row.under == "" { row.words.clone() } else { "${row.words} · ${row.under}" }))
     }
     let title = ""
-    for (id, name) in KINDS { if id == kind { title = "$name model" } }
+    for (id, name) in THREADS { if id == kind { title = "$name model" } }
     Menu { title, choices, now }
 }
 
 fn draw_models(mut v: ui.View<In>, s: Screen, width: f32, t: kit.Theme) {
-    for (kind, name) in KINDS {
+    for (kind, name) in THREADS {
         let menu = s.models_menu(kind)
         let shown = ""
         for (id, words) in menu.choices { if id == menu.now { shown = words.clone() } }
