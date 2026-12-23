@@ -1,14 +1,6 @@
 /// Reading T3's JSON a field at a time. One that is missing or of another type is `.None`, so an odd field never loses the rest.
 namespace t3
 
-/// What `text` holds, or a null when it isn't JSON.
-fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
-
-/// Its text without the space around it, unless that is empty.
-fn filled(from: std.json.Value, key: str) -> Option<str> {
-    let text = json.text_in(from, key)?
-    if text.trim() == "" { .None } else { .Some(text.trim().clone()) }
-}
 fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(json.text_in(from, key)?) }
 
 /// The status T3 calls `word`.
@@ -41,9 +33,6 @@ fn texts_in(from: std.json.Value, key: str) -> Vec<str> {
 }
 
 fn flag_in(from: std.json.Value, key: str) -> bool { if from.get_view(key) is .Some(said) { said.as_bool() == .Some(true) } else { false } }
-
-/// The keys of an object; one that is there twice has none.
-fn keys_in(from: std.json.Value) -> Vec<str> { [part.key.clone() for part in (try json.members(from.encode())).ok() ?? []] }
 
 /// Writing it: an object of keys and values, each value already JSON.
 fn object(fields: Vec<(str, str)>) -> str {

@@ -8,8 +8,19 @@ pub fn object_of(text: str) -> Option<std.json.Value> {
     if value.is_object() { .Some(value) } else { .None }
 }
 
+/// What `text` holds, or a null when it isn't JSON.
+pub fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
 pub fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
+/// Its text without the space around it, unless that is empty.
+pub fn filled(from: std.json.Value, key: str) -> Option<str> {
+    let text = text_in(from, key)?
+    if text.trim() == "" { .None } else { .Some(text.trim().clone()) }
+}
 pub fn number_in(from: std.json.Value, key: str) -> Option<u64> { from.get_view(key)?.as_u64() }
+
+/// The keys of an object; one with a key that is there twice has none, and so has anything else.
+pub fn keys_in(from: std.json.Value) -> Vec<str> { [part.key.clone() for part in (try members(from.encode())).ok() ?? []] }
 
 pub fn object_in(from: std.json.Value, key: str) -> Option<std.json.Value> {
     let found = from.get_view(key)?

@@ -74,9 +74,9 @@ test "an error never repeats the secret" {
 }
 
 test "what can be picked, with those that accept first" {
-    let approval = parsed("{\"options\":[{\"decision\":\"cancel\"},{\"decision\":\"accept\",\"label\":\"Approve once\",\"warning\":\"Runs as you\"},{\"decision\":\"\"}]}")
+    let approval = json.parsed("{\"options\":[{\"decision\":\"cancel\"},{\"decision\":\"accept\",\"label\":\"Approve once\",\"warning\":\"Runs as you\"},{\"decision\":\"\"}]}")
     assert choices(.Approval, approval) == [Choice { label: "Approve once", detail: .Some("Runs as you"), says: "accept" }, Choice { label: "cancel", says: "cancel" }]
-    assert [c.label.clone() for c in choices(.Approval, parsed("{}"))] == ["Approve", "Decline"]
-    let question = parsed("{\"questions\":[{\"options\":[{\"label\":\"dev\",\"description\":\"dev\"},{\"label\":\"prod\",\"description\":\"For all\"}]}]}")
+    assert [c.label.clone() for c in choices(.Approval, json.parsed("{}"))] == ["Approve", "Decline"]
+    let question = json.parsed("{\"questions\":[{\"options\":[{\"label\":\"dev\",\"description\":\"dev\"},{\"label\":\"prod\",\"description\":\"For all\"}]}]}")
     assert choices(.Question, question) == [Choice { label: "dev", says: "dev" }, Choice { label: "prod", detail: .Some("For all"), says: "prod" }]
 }

@@ -28,17 +28,24 @@ fn presses(m: data.Mission, board: data.Board, next: Option<Next>) -> Vec<str> {
 
 /// The cards themselves are of `rules`, so the engine puts each stage's in.
 fn row(m: data.Mission, site: Site) -> data.MissionRow {
-    let stands: Vec<Stand> = site.stands(m)
+    let stands: Vec<data.Stand> = site.stands(m)
+    let waves: Vec<u64> = wave_numbers(m.stages)
     let stages: Vec<data.StageRow> = []
+    let stale: Map<str, str> = Map.new()
     for i in 0..m.stages.len() {
+        let head: Option<str> = site.open_head(m.stages[i].value)
+        for (id, diff) in stale_criteria(m, i, head) { stale.insert(id.clone(), diff.clone()) }
         let unblocked: bool = prerequisites(m.stages, i).all { p => stands[p] == .Merged }
-        stages.push(data.StageRow { stage: m.stages[i].value.clone(), stale: site.stale(m, i), tag: tag(i), unblocked })
+        stages.push(data.StageRow {
+            head, stage: m.stages[i].value.clone(), stale: site.stale(m, i), stale_proof: moved_past(m.stages[i].value, head).is_some()
+            stands: stands[i], tag: tag(i), unblocked, wave: waves[i].to_u32()
+        })
     }
     let done: u32 = 0
     for kept in site.cards[..] {
         if kept.value.mission_id == .Some(m.id) && !kept.value.pending_archive && site.is_done(kept.value) { done += 1 }
     }
-    data.MissionRow { done, mission: m.clone(), next: presses(m, site.board, waiting_wave(m, stands)), stages }
+    data.MissionRow { done, mission: m.clone(), next: presses(m, site.board, waiting_wave(m, stands)), stages, stale, verdict: if m.review is .Some(review) { .Some(effective(review.value)) } else { .None } }
 }
 
 fn page_of(missions: Vec<json.Kept<data.Mission>>, site: Site) -> data.MissionsPage {
