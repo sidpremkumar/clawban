@@ -21,6 +21,7 @@ test "no rule starts somebody beside a coordinator who was starting when an engi
     provide { files.Fake, PassesOn, Wants, Syncs, Plain, OnThisMac } {
         let seats: Vec<data.Seat> = [.MissionMate(MISSION), .Captain]
         let o: Owner = opened("one")?
+        o.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, title: "Grow" })])
         assert o.act_all([plan("a"), press("b", .Captain)], AT).after.len() == 2
         // Also the engine after the next one knows, and no other rule's wish ends it, nor the same command from anybody but the user.
         for name in ["two", "three"] {
@@ -34,5 +35,10 @@ test "no rule starts somebody beside a coordinator who was starting when an engi
         assert o.act_all([open_tab("e")], later(300)).after.len() == 1 && underway(o.boards).all({ u => !u.is_left })
         for seat in seats { o.start_ended(HOME, seat, .None, later(301)) }
         assert underway(opened("four")?.boards).is_empty()
+        // Of a mission that is gone by the next start nothing stays.
+        let last: Owner = opened("four")?
+        assert last.act_all([plan("f")], later(302)).after.len() == 1
+        last.boards.value.missions = Map.new()
+        assert last.say_left(later(303)).is_empty() && underway(last.boards).is_empty() && last.starts.view_of().all({ one => one.ended.is_none() })
     }
 }

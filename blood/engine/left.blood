@@ -5,7 +5,7 @@ const STARTS: str = "starts"
 const LEFT: str = "Clawban ended while the agent was starting. It may be running all the same, so look before you start another."
 
 @derive(std.Json, Eq, Copy) enum Starting { Card(base.Id<base.of.Card>), Seat { board: base.Id<base.of.Board>, seat: data.Seat } }
-@derive(std.Json, Eq) struct Underway { what: Starting, since: base.Moment, is_left: bool = false }
+@derive(std.Json, Eq, Copy) struct Underway { what: Starting, since: base.Moment, is_left: bool = false }
 
 fn underway(boards: json.Kept<data.Workspace>) -> Vec<Underway> {
     for extra in boards.extras { if extra.key == STARTS { return std.json.decode<Vec<Underway>>(extra.raw) catch { std.json.Bad { .. } => [] } } }
@@ -47,10 +47,10 @@ fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, S
                 if !came { says.push(.StartFailed { card, why: LEFT }) }
             }
             .Seat { board, seat } => {
-                let sits: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
-                if (sits is .Some(who) && who.started_at.ms >= u.since.ms) || !o.boards.value.boards.any({ b => b.value.id == board }) { continue }
+                let (sits, is_there): (Option<data.Coordinator>, bool) = seated(o.boards.value, board, seat)
+                if (sits is .Some(who) && who.started_at.ms >= u.since.ms) || !is_there { continue }
                 o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: LEFT }) })
-                list.push(Underway { is_left: true, ..u.clone() })
+                list.push(Underway { is_left: true, ..u })
                 if !u.is_left && sits.is_none() && seat is .MissionMate(mission) { says.push(.MateFailed { mission, why: LEFT }) }
             }
         }
