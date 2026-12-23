@@ -52,8 +52,8 @@ test "one picture that isn't a file of ours refuses the whole message" {
         std.sys.Fs.make_dir_all("$home/attachments/${named("6")}/image.png")?
         let (never, gone, unread): (str, str, str) = ("That is no picture of a message.", "The picture isn't there any more.", "The picture can't be read.")
         for (name, says) in [
-            (named("1"), "The picture is over 5 MB."), (named("2"), "The picture is no PNG."), (named("3"), "The picture is empty."), (named("4"), unread), (named("5"), gone), (named("6"), unread), (named("7"), gone)
-            ("", never), ("..", never), ("$PASTED/", never), ("$home/attachments/$PASTED/image.png", never), (PASTED.replace("a", "A"), never), ("../${PASTED[0..29]}", never)
+            (named("1"), "The picture is over 5 MB."), (named("2"), "The picture is no PNG."), (named("3"), "The picture is empty."), (named("4"), unread.clone()), (named("5"), gone.clone()), (named("6"), unread.clone()), (named("7"), gone.clone())
+            ("", never.clone()), ("..", never.clone()), ("$PASTED/", never.clone()), ("$home/attachments/$PASTED/image.png", never.clone()), (PASTED.replace("a", "A"), never.clone()), ("../${PASTED[0..29]}", never.clone())
         ] {
             let came: Done = o.act_all([pasting("a", .User, [PASTED, name.clone()])], AT)
             assert came.after.is_empty() && came.answers[0] is .Err(why) && why.why == "$says Nothing was sent."
