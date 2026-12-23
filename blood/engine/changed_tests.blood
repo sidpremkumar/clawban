@@ -18,6 +18,20 @@ test "a card tells of itself, its board and the card above it, wherever it was o
     assert changed(old, fewer) == [.Card(FIRST), .Board(HOME)] && changed(fewer, old) == changed(old, fewer)
 }
 
+test "a part that knows the card above it only by its issue tells of that card, too, also with news of its pull request" {
+    let old: data.Workspace = boards()?
+    old.cards[0].value.linear = .Some(json.keep(link("5")))
+    old.cards[1].value.parent_identifier = .Some("eng-5")
+    let pull: data.PullRequest = data.PullRequest { number: 7, url: "https://example.com/pull/7" }
+    old.cards[1].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: thread_id("t"), pull_requests: [json.keep(pull.clone())] }))
+    let new: data.Workspace = old.clone()
+    new.cards[1].value.title = "Weed twice"
+    assert changed(old, new).contains(.Card(FIRST)) && changed(new, old).contains(.Card(FIRST))
+    let news: Set<str> = Set.new()
+    let _ = news.insert(data.pull_key(pull.url))
+    assert shown_with(old, news).0.contains(.Card(FIRST))
+}
+
 test "a board tells of itself, and with it comes and goes what is on it" {
     let (old, new): (data.Workspace, data.Workspace) = (boards()?, boards()?)
     new.boards[0].value.name = "Orchard"
@@ -51,6 +65,16 @@ test "a canvas and a pull request tell only of what changed in them, never of a 
     merged.cards[0].value.agent = .Some(json.keep(agent.clone()))
     let told: Vec<data.Topic> = changed(old, merged)
     assert told.contains(.Pulls(HOME)) && told.contains(.Pull("https://example.com/pull/7")) && !told.contains(.Canvas(base.TextId<base.of.Canvas> { text: "beds" }))
+}
+
+test "a board tells when a message to its coordinators was given up, goes again or is forgotten, and not of one on its way" {
+    let (old, new): (data.Workspace, data.Workspace) = (boards()?, boards()?)
+    let letter: data.Letter = data.Letter { at: AT, board: HOME, id: "m", lines: [json.keep(data.LetterLine { text: "Hi" })], seat: .Captain, since: AT }
+    new.outbox = [json.keep(letter.clone())]
+    assert changed(old, new).is_empty()
+    let left: data.Workspace = boards()?
+    left.outbox = [json.keep(data.Letter { given_up: .Some("it was tried 5 times."), ..letter })]
+    for other in [old, new] { assert changed(other, left) == [.Board(HOME)] && changed(left, other) == [.Board(HOME)] }
 }
 
 test "a mission's mate that is settled, replaced or gone renews its board's page, which shows the seats" {

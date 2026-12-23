@@ -47,6 +47,11 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
         answers[i] = .Ok(answer)
     }
     for errand in errands {
+        // The loop that syncs does it, and says itself how it went.
+        if errand.command is .Board(.Sync { board }) {
+            o.say(.SyncNow { board })
+            continue
+        }
         if seat_for(errand.command) is .Some((board, seat)) {
             if o.is_starting(board, seat) { continue }
             let is_asked: bool = asked.contains((board, seat))
@@ -57,14 +62,14 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
         }
         if errand.command is .Agent(.Start { card, .. }) && !o.begin_card(card) { continue }
         // The minion first, so that a captain who starts along with it hears of it.
-        if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) { out.push(errand.clone()) }
+        if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) is .Some(own) { out.push(own) }
     }
-    for ask in asks {
-        if ask.command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.send_ended(now.thread_id) }
-        // Whoever sits down by hand ends the trouble with the start.
-        if ask.command is .Crew(.Seat { board, seat, .. }) { o.starts.retain({ s => s.board != board || s.seat != seat || s.ended.is_none() }) }
+    for i in 0..asks.len() {
+        if asks[i].command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.let_loose(now.thread_id) }
+        // Whoever sits down by hand ends the trouble with the start. Nobody does when it was refused.
+        if answers[i].is_ok() && asks[i].command is .Crew(.Seat { board, seat, .. }) { o.starts.retain({ s => s.board != board || s.seat != seat || s.ended.is_none() }) }
     }
-    o.follow_pushes(asks, out)
+    o.follow_pushes(asks, answers, out)
     for one in out { minions.push(one.clone()) }
     minions
 }
@@ -124,8 +129,12 @@ pub shareable service Chairs {
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed };
     /// It is over, also after a time limit or a trap: until then no other agent starts on the card.
     fn card_ended(card: base.Id<base.of.Card>);
-    /// An `Agent.Send` is over, however it went, so the next message can go to its thread.
-    fn sent(thread: base.TextId<base.of.Thread>);
+    /// Clawban did something there, so whoever watches it looks now: `Topic.LookAtPull` or `.LookAtThread`.
+    fn acted(on: data.Topic);
+    /// The `Agent.Send` with that `Errand.turn` is over, however it went, so the next message can go to its thread.
+    fn sent(turn: u64);
+    /// What the user has to know of a start and neither the seat, the mission nor the card says. It goes to Health.
+    fn left(why: str);
 }
 
 pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
@@ -137,7 +146,9 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
         match wished(desk, bell, .Card { card, how: how.clone(), by_user, ticket: ticket.clone() })? { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
     }
     fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
-    fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try wished(desk, bell, .SendEnded(thread.clone()))).is_ok() }
+    fn acted(on: data.Topic) { let _ = (try wished(desk, bell, .Acted(on.clone()))).is_ok() }
+    fn sent(turn: u64) { let _ = (try wished(desk, bell, .SendEnded(turn))).is_ok() }
+    fn left(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
 }
 
 fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {
