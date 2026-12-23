@@ -119,7 +119,7 @@ test "a card gets a project of T3's before its agent starts" {
         r.press("Choose T3 Code project")
         r.hears(.Projects, came)
         let seen = [if one.disabled { "(${one.label})" } else { one.label.clone() } for (one, _) in r.a.s.menu]
-        assert seen == [says]
+        assert seen == [says.clone()]
         if says != "Docks" { r.key(.Escape) }
     }
     r.press("Docks, button")
@@ -130,7 +130,7 @@ test "a card gets a project of T3's before its agent starts" {
     assert r.outs() == ""
     r.hears(.Branches { folder: "/made-up/docks" }, .Ok([named("trunk", "trunk", "default"), named("b", "b")]))
     let at = data.T3Workspace { project_id: base.TextId { text: "p7" }, project_title: "Docks", workspace_root: "/made-up/docks", base_branch: "trunk" }
-    assert r.outs() == edit(.T3(.Some(at)))
+    assert r.outs() == edit(.T3(.Some(at.clone())))
     r.page.card.t3 = .Some(json.keep(at))
     r.news()
     // The keyboard is at the main button then.
@@ -165,13 +165,13 @@ test "a card goes to Rex or T3 as the user picks, and a folder becomes a reposit
         if page_first { r.a.s.knows(settings(true, both(), [tap()])) }
         assert r.outs() == "" && !r.went(.Done)
         if !page_first { r.a.s.knows(settings(true, both(), [tap()])) }
-        assert r.outs() == edit(.Rex(.Some(at)))
+        assert r.outs() == edit(.Rex(.Some(at.clone())))
         r.settle()
     }
     // The next card finds it in the menu.
     r.press("Choose Rex repository")
     r.press("tap, button")
-    assert r.outs() == edit(.Rex(.Some(at)))
+    assert r.outs() == edit(.Rex(.Some(at.clone())))
     r.page.card.rex = .Some(json.keep(at))
     r.news()
     assert !r.says().contains("Agent runtime")
