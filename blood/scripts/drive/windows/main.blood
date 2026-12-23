@@ -5,12 +5,14 @@ pub enum Win { First, Second }
 
 priv fn name(win: Win) -> str { if win is .First { "First" } else { "Second" } }
 
-@derive(Copy)
 pub enum Msg {
     Count { win: Win }
     Close { first: bool, second: bool }
     Ask { open: bool }
     Turn
+    Boxes { it: BoxesMsg }
+    /// What someone did in a box to write in.
+    Typed { slot: u32, heard: kit.composer.Heard }
     Quit
 }
 
@@ -23,12 +25,15 @@ pub struct Both {
     /// Whether Blood itself draws something that keeps moving.
     turning: bool = false
     asks: Vec<shell.Ask<Win, Msg>> = []
+    /// `windows boxes` shows this instead, in one window.
+    shows_boxes: bool = false
+    boxes: Boxes
 }
 
 /// A line to click, 60 points high.
-priv fn line(t: kit.Theme, mut v: ui.View<Msg>, key: str, says: str, msg: Msg) {
+priv fn line(t: kit.Theme, mut v: ui.View<Msg>, key: str, says: str, move msg: Msg) {
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 60.0 }, gap: 12.0, align: .Center }) { mut v =>
-        v.on_click(msg)
+        v.on_click(move msg)
         kit.spinner(mut v, "turns", .Text, 16.0)
         v.text("says", says, v.style(ui.Style { font: t.font(.Title), color: .Some(t.color(.Text)) }))
         // Where the dialog comes to lie over it.
@@ -42,6 +47,7 @@ impl shell.App<Win, Msg> for Both {
     fn windows(a: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win, title: name(win), w: 500.0, h: 500.0 } for win in a.open] }
 
     fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
+        if a.shows_boxes { return a.boxes.draw(a.theme, mut v) }
         let clicks = if win is .First { a.first } else { a.second }
         let back = v.style(ui.Style { bg: .Some(a.theme.color(.Canvas)), pad: ui.Insets { top: 40.0, left: 20.0 } })
         v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -62,7 +68,9 @@ impl shell.App<Win, Msg> for Both {
     }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
-        match msg {
+        match move msg.clone() {
+            .Boxes { it } => a.boxes.update(it, mut cmds)
+            .Typed { slot, heard } => a.boxes.typed(slot, move heard, mut cmds)
             .Count { win } => if win is .First { a.first += 1 } else { a.second += 1 }
             .Close { first, second } => {
                 a.open = [win for win in a.open if !(if win is .First { first } else { second })]
@@ -82,11 +90,11 @@ impl shell.App<Win, Msg> for Both {
         }
     }
 
-    fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> { std.mem.replace(mut a.asks, []) }
-    fn laid_out(mut _a: Self, _win: Win, _scene: ui.Scene<Msg>, _now_ns: u64) -> bool { false }
+    fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> { if a.shows_boxes { a.boxes.asks() } else { std.mem.replace(mut a.asks, []) } }
+    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool { a.shows_boxes && a.boxes.laid_out(scene) }
     fn due(_a: Self) -> Option<u64> { .None }
     fn prepare(mut _a: Self, _win: Win, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
-    fn typed(_a: Self, _win: Win, _slot: u32, move _heard: kit.composer.Heard) -> Option<Msg> { .None }
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Typed { slot, heard: move heard }) }
 }
 
 extern service Live {
@@ -101,7 +109,12 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Composers, Live } {
-        let l = shell.Loop.open<Both, Win, Msg>(Both { theme: kit.Theme.new(.Dark), open: [.First, .Second] }, Live.frame())
+        let a = Both { theme: kit.Theme.new(.Dark), open: [.First, .Second], boxes: Boxes.new(kit.Theme.new(.Dark)) }
+        if std.sys.Env.arg(0) is .Some(what) && what == "boxes" {
+            a.open = [.First]
+            a.shows_boxes = true
+        }
+        let l = shell.Loop.open<Both, Win, Msg>(move a, Live.frame())
         while l.turn() {}
         0
     }

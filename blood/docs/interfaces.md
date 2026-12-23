@@ -71,7 +71,7 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5's product: 5,122 lines, 122
+budget in `scripts/budget.txt`, but for step 5's product: 5,187 lines, 187
 over, if every package there fills its share. The captain accepted up to 5,282. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
@@ -81,11 +81,11 @@ over, if every package there fills its share. The captain accepted up to 5,282. 
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
-| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 650 |
+| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 634 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
-| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 200 | 200 |
+| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 216 |
 | `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say | `json`, `data`, `prompts` | 6 | 5,000 | 2,400 |
-| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside`, `prompts` | 6 | 4,900 | 2,380 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `prompts` | 6 | 4,900 | 2,380 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share | | 6 | 100 | 20 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
@@ -141,12 +141,11 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
   What follows from a command isn't asked about: the rules made that themselves.
-- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with a `MissionNote`, and again at every
-  `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
+- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with an `Owed`, which has the mission and the note, and
+  again at every `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
   through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
-  send a note, so it can't make one count as told. `Owed` has the mission with it, for the captain and the minion hear those of
-  several. A note goes in a message of its own, and a card that goes hands-off doesn't take it back. While nobody has the seat none is
-  sent. After five tries it is given up and shown like any other, and goes again when it is still owed an hour later.
+  send a note, so it can't make one count as told. A note goes in a message of its own, and a card that goes hands-off doesn't
+  take it back. While nobody has the seat none is sent. After five tries it is given up and shown like any other, and goes again when it is still owed an hour later.
 - **`MissionRules.reminders` go behind the user's own words** when they send to a coordinator's thread, never behind an agent's.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
@@ -286,15 +285,16 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
-  too, and so is the user's word inside a record. What an agent hands in comes as `StageDraft`, `AmendmentDraft` or `InboxDraft`,
-  which have no room for it or for what became of it. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
+  too, and so is the user's word inside a record. What an agent hands in comes as a draft, such as `StageDraft`,
+  `AcceptanceDraft`, `ReviewDraft` or `InboxDraft`, which has no room for it, for who sent it, or for what became of it. A tool
+  that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
   `Decision.answered_by` and `Stage.continued_by` say whose word it was, by who asked and never by what they claim. Missing is
   "not known". `Approve`, `SendBack`, `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
   The engine refuses all of these when they follow from another command, whatever the rules say, and the user's alone from any other
   caller. It looks inside a `Together` too, however deep. Until `missions` is plugged in, `Answer` and `Continue` are the user's alone.
-- **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
+- **`Together` is one tool call that changes several things of a mission**, its `Cards` included, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` edit by an agent that changes the board's `project_folder`.
@@ -324,7 +324,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Other programs' files: `t3.json`, the command lines' hooks and tools | `outside.Others` | `work` | `FakeSystem` |
 | Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
-| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
+| SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes. `missions.Hashes` is the same for that package alone; the entry passes it on to this one | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
 | GitHub | `outside.GitHub` | `github` | `FakeGitHub` |
@@ -388,6 +388,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
   update is ready. The app then ends the engine, which answers what it has saved and refuses the rest, and starts both anew.
 - Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
+- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own. **Pictures pasted into
+  that text don't come back yet**: the chat screen saves them too in step 8.
 
 ## The iPhone
 
@@ -427,7 +429,7 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
 | `start_mission` | `MissionCommand.Propose` |
 | `mission_ask` | `MissionCommand.Ask` |
-| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
+| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`, and `Cards`, in one `Together`; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
 | `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
 | `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
 | `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |
