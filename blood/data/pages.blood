@@ -160,6 +160,17 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub status: Option<AgentStatus> = .None
 }
 
+/// What got stuck on its way to a coordinator of the board.
+@derive(std.Json, Eq) pub enum Stuck {
+    /// A message of that many parts that was given up. `CrewCommand.SendAgain` sends it.
+    Letter { id: str, seat: Seat, parts: u32, tries: u32, why: str, since: base.Moment }
+    /// An inbox item the captain hasn't finished reviewing. `CrewCommand.SendInbox` sends it.
+    Item { item: base.TextId<base.of.InboxItem>, was_sent: bool, since: base.Moment }
+}
+
+/// Whether it is worth showing at that moment: a captain has ten minutes for an item.
+pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { since, .. } { at.since(since).ms >= 600_000 } else { true } }
+
 /// The board without what other pages have: inbox, canvases' pages, crew messages.
 @derive(std.Json, Eq) pub struct BoardPage {
     pub board: Board, pub cards: Vec<CardRow> = []
@@ -169,8 +180,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub seats: Vec<SeatRow> = []
     /// Cards whose agent is being started.
     pub starting: Vec<base.Id<base.of.Card>> = []
-    /// Seats whose thread is gone. Only the user puts somebody new there.
-    pub lost: Vec<Seat> = []
+    /// The messages first, each kind with the oldest first. Screens ask `Stuck.shows`.
+    pub stuck: Vec<Stuck> = []
 }
 
 @derive(std.Json, Eq) pub struct CardPage {

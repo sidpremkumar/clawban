@@ -34,7 +34,7 @@ priv fn pane_agent(status: data.AgentStatus) -> data.Agent {
 priv fn says_at(mut w: data.Workspace, minutes: i64, what: data.Noticed) -> data.Outcome fails { data.Refused } {
     let then: data.Now = now()
     then.seen.at = at_minute(minutes)
-    noticed(mut w, what, then)?
+    noticed(mut w, data.Settings {}, what, then)?
 }
 priv fn sees(mut w: data.Workspace, agent: data.Agent) -> data.Outcome fails { data.Refused } { says_at(mut w, 1, .Agent { card: c(1), agent: .Some(agent.clone()), happened: [] })? }
 priv fn agent_in(w: data.Workspace) -> data.Agent { if w.cards[0].value.agent is .Some(agent) { agent.value.clone() } else { an_agent("NONE", .Unknown) } }
@@ -451,7 +451,7 @@ test "passing checks free a card, unless another pull request of it fails" {
         let then: data.Now = now()
         then.seen.pulls = [other.clone()]
         let held: data.Workspace = w.clone()
-        let _ = noticed(mut held, .Pulls { pulls: [well.clone()], happened: [] }, then)?
+        let _ = noticed(mut held, data.Settings {}, .Pulls { pulls: [well.clone()], happened: [] }, then)?
         assert is_paused(agent_in(held)) && asks_open(held) == 1
         let _ = says_at(mut w, 5, .Pulls { pulls: [well], happened: [] })?
         assert agent_in(w).loop_guard.is_none() && asks_open(w) == 0
@@ -775,7 +775,7 @@ test "one thread is the same by each of its spellings, and in Rex an id is compa
             // A captain doesn't hear of its own thread's card.
             let captain: data.Coordinator = data.Coordinator { runtime: .Some(app), started_at: NOW, thread_id: text_of(other) }
             w.boards[0].value.captain = .Some(json.keep(captain))
-            assert is_heard(w, w.boards[0].value, w.cards[0].value, old) == !in_t3
+            assert heard_by(w, w.boards[0].value, w.cards[0].value, old).is_some() == !in_t3
         }
     }
 }

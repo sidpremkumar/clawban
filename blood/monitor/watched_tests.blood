@@ -1,0 +1,89 @@
+/// When a coordinator is told of a pull request it watches, on a made-up clock.
+namespace monitor
+
+priv fn how(checks: data.PrChecks) -> data.Pull { a_pull(7, .Open, checks).pull }
+priv fn over() -> data.Pull { a_pull(7, .Merged, .Passing).pull }
+
+/// Board 1 with one watch, of pull request 7. `like` says who watches, and what else is so.
+priv fn watching(like: str, last: Option<data.Pull>) -> data.Workspace {
+    let w: data.Workspace = boards([with_pull(an_agent("t-1", .Completed), 7, .Open)])
+    let who: data.Coordinator = data.Coordinator { started_at: at(0), thread_id: base.TextId<base.of.Thread> { text: "c" }, runtime: if like.contains("Rex") { .Some(.Rex) } else { .None } }
+    let seat: data.Seat = if like.contains("mate") { .MissionMate(n<base.of.Mission>(1)) } else if like.contains("minion") { .Minion } else { .Captain }
+    match seat {
+        .Captain => { w.boards[0].value.captain = .Some(json.keep(who)) }
+        .Minion => { w.boards[0].value.minion = .Some(json.keep(who)) }
+        .MissionMate(id) => { let _ = w.missions.put(n<base.of.Board>(1).text(), [json.keep(data.Mission { goal: "Grow", id, mate: .Some(json.keep(who)), title: "Grow" })]) }
+    }
+    let told: Option<json.Kept<data.PrSeen>> = if last is .Some(pull) { .Some(json.keep(pull.stands())) } else { .None }
+    w.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: at(0), thread_id: base.TextId<base.of.Thread> { text: "c" }, url: "U/7", last_reported: told })]
+    if like.contains("second card") { w.cards.push(json.keep(data.Card { id: n<base.of.Card>(2), ..w.cards[0].value.clone() })) }
+    if like.contains("hands-off") { w.cards[w.cards.len() - 1].value.hands_off = .Some(true) }
+    if like.contains("on its way") {
+        let line: data.LetterLine = data.LetterLine { text: "PR #7", notes: [.Pull { url: "u/7", seen: how(.Failing).stands() }] }
+        w.outbox = [json.keep(data.Letter { at: at(0), board: n<base.of.Board>(1), id: "l", lines: [json.keep(line)], seat, since: at(0) })]
+    }
+    w
+}
+
+test "a watcher is told of a merge at once, of anything else once it lasted, and at a lull if it talks with the user" {
+    let (green, red, runs): (data.Pull, data.Pull, data.Pull) = (how(.Passing), how(.Failing), how(.Pending))
+    // Who watches, what it was told last, how the pull request stands from which second on, when its chat is quiet, and the seconds at
+    // which it is offered. It begins at 900, with the state it was told last.
+    let cases: Vec<(str, Option<data.Pull>, Vec<(i64, data.Pull)>, i64, Vec<i64>)> = [
+        ("a minion", .Some(runs.clone()), [(1000, over())], 9999, [1000]), ("a minion", .Some(runs.clone()), [(1000, green.clone())], 9999, [1090])
+        ("the captain", .Some(runs.clone()), [(1000, green.clone())], 0, [1090]), ("the captain", .Some(runs.clone()), [(1000, green.clone())], 9999, [1600])
+        ("the captain", .Some(runs.clone()), [(1000, green.clone())], 1200, [1225]), ("the captain", .Some(runs.clone()), [(1000, over())], 1020, [1045])
+        ("a mate", .Some(runs.clone()), [(1000, green.clone())], 9999, [1600]), ("the captain in Rex", .Some(runs.clone()), [(1000, green.clone())], 9999, [1090])
+        // It only began to watch, and nothing changed since.
+        ("the captain", .None, [], 0, [900]), ("a minion", .Some(runs.clone()), [], 0, [])
+        // Back to what it was told last, and checks that fail again within the time.
+        ("a minion", .Some(runs.clone()), [(1000, green.clone()), (1030, runs.clone())], 0, []), ("a minion", .Some(red.clone()), [(1000, runs.clone()), (1050, red.clone())], 0, [1000])
+        // No news is noted at once, also of a busy captain: checks that are gone, a review that was taken back, a conflict that is over, a
+        // queue that was left, and a first read with nothing to do.
+        ("the captain", .Some(data.Pull { review: .ReviewRequired, ..red.clone() }), [(1000, data.Pull { review: .ReviewRequired, ..how(.None) })], 9999, [1000])
+        ("the captain", .Some(data.Pull { review: .ChangesRequested, ..red.clone() }), [(1000, red.clone())], 9999, [1000])
+        ("the captain", .Some(data.Pull { conflicts: .Some(true), ..red.clone() }), [(1000, red.clone())], 9999, [1000])
+        ("the captain", .Some(data.Pull { queued: true, ..red.clone() }), [(1000, red.clone())], 9999, [1000]), ("the captain", .None, [(1000, runs.clone())], 9999, [900, 1000])
+        // Nothing was noted, as in a dry run, and it is read again the same: it isn't said again.
+        ("a minion", .Some(runs.clone()), [(1000, over()), (2000, over())], 0, [1000])
+        // Refused, and offered once more after two minutes.
+        ("a minion, refused", .Some(runs.clone()), [(1000, over())], 0, [1000, 1120])
+        ("a minion, hands-off", .Some(runs.clone()), [(1000, over())], 0, []), ("a minion, on its way", .Some(runs.clone()), [(1000, over())], 0, [])
+        // One hands-off card that has it is enough, and it isn't lost: the user gives the card back at 2000.
+        ("a minion, a second card hands-off", .Some(runs.clone()), [(1000, over()), (2000, over())], 0, [2000])
+    ]
+    for (like, last, steps, quiet, want) in cases {
+        let there: data.Workspace = watching(like, last)
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: there.clone(), ends_s: 9999, refuses: like.contains("refused") })
+        defer Shared.release_mutex<Night>(move night)
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+        defer Shared.release_mutex<outside.Known>(move known)
+        provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known) } {
+            let w: Watcher = Watcher.new(true, [.GitHub])
+            let _ = w.reads.put(data.pull_key("u/7"), Read { pull: .Some(last.clone() ?? how(.Passing)) })
+            let (now, offered, rounds): (i64, Vec<i64>, u64) = (900, [], 0)
+            loop {
+                if now == 2000 { there.cards[there.cards.len() - 1].value.hands_off = .None }
+                for (from, pull) in steps { if from == now { let _ = w.reads.put(data.pull_key("u/7"), Read { pull: .Some(pull.clone()), changed_at: .Some(at(now)) }) } }
+                Shared.with_mutex(known) { mut k => let _ = k.runs.put("c", if now < quiet { data.Run.Active } else { .Over { at: .Some(at(quiet)), cleanly: true } }) }
+                let next: Option<base.Moment> = w.tell_watched(there, at(now))?
+                let count: u64 = Shared.with_mutex(night) { mut n =>
+                    // It refuses once.
+                    if !n.asks.is_empty() { n.refuses = false }
+                    n.asks.len()
+                }
+                if count > offered.len() { offered.push(now) }
+                rounds += 1
+                let then: Option<base.Moment> = next
+                for (from, _) in steps { if from > now { then = sooner(then, .Some(at(from))) } }
+                let .Some(due) = then else { break }
+                assert due.ms > now * 1000 && rounds < 60
+                now = due.ms / 1000
+            }
+            std.test.assert_eq("$like, quiet from $quiet", std.json.encode(offered), std.json.encode(want))
+            // Only of a chat with the user is it asked, and only while something waits for a lull.
+            let asked: u64 = Shared.with_mutex(known) { mut k => k.asked.len() }
+            assert if like.contains("minion") || like.contains("Rex") { asked == 0 } else { asked <= 36 }
+        } }
+    }
+}

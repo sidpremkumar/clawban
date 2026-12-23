@@ -196,7 +196,7 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
         // Only a Linear board remembers it.
         .CreateTicketForSessions(on) => { if board.linear.is_some() { board.create_ticket_for_sessions = unless_off(on) } }
         .PrLabels(labels) => {
-            let tidy: Vec<str> = tidy_labels(labels)
+            let tidy: Vec<str> = data.tidy_labels(labels)
             // Other labels are given another try.
             if tidy != board.pr_labels { board.pr_label_error = .None }
             board.pr_labels = tidy
@@ -282,10 +282,7 @@ priv fn edit_review(mut review: data.ReviewConfig, edit: data.ReviewEdit, at: ba
 
 /// The seats of a board whose coordinator is a T3 thread: captain, minion, and the mates of missions that are open.
 priv fn t3_seats(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<data.Seat> {
-    let seats: Vec<data.Seat> = [.Captain, .Minion]
-    for mission in boards.missions.lookup(id.text()) ?? [] { if is_open(mission.value) { seats.push(.MissionMate(mission.value.id)) } }
-    seats.retain({ seat => if sits(boards, id, seat) is .Some(one) { one.runs_in() == .T3 } else { false } })
-    seats
+    [seat for (seat, who) in boards.seats_on(id) if who.runs_in() == .T3]
 }
 
 /// The board's cards whose agent is done: nothing runs or waits, and no pull request of it is open or was never read.
