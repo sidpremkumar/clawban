@@ -98,7 +98,7 @@ pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
     }
     fn who() -> str fails { Failed } { if told(state, "linear.who")?.asked.is_empty() { "" } else { "Ada" } }
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { Failed } {
-        let _ = told(state, "linear.new_project $name")?
+        let _ = told(state, "linear.new_project $name in ${std.text.join(teams, " ")}: ${text ?? "-"}")?
         data.Named { id: "p-new", name: name.clone() }
     }
 }
