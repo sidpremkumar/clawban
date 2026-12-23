@@ -153,6 +153,14 @@ fn World.read_pr(mut w: World, at: u64, text: str, head: Option<str>) {
     w.pulls.push(data.Pull { checks: .None, head: head.clone(), number: 40 + at, review: .None, state: .Open, text: .Some(text.clone()), title: "Stage ${at + 1}", url: url(at) })
 }
 
+/// The same, but its agent and GitHub each write its address another way. The agent has a newer one, `#99`, which GitHub says is closed.
+fn World.respelt(w: World, state: data.PrState) -> World {
+    let out: World = w.clone()
+    if out.boards.cards[0].value.agent.clone() is .Some(kept) { out.boards.cards[0].value.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(data.PullRequest { number: 40, state: .Some(.Open), url: "${url(0)}/files" }), json.keep(data.PullRequest { number: 99, state: .Some(.Open), url: url(59) })], ..kept.value })) }
+    out.pulls = [data.Pull { state, url: "https://GitHub.com/Demo/Trailhead/pull/40", ..w.pulls[0].clone() }, data.Pull { number: 99, state: .Closed, url: url(59), ..w.pulls[0].clone() }]
+    out
+}
+
 fn World.finish(mut w: World, at: u64) {
     if w.boards.boards[0].value.columns.find_index({ c => c.value.role == .Done }) is .Some(i) { w.boards.cards[at].value.column_id = w.boards.boards[0].value.columns[i].value.id }
 }

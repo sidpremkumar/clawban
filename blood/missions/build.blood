@@ -30,9 +30,10 @@ fn Site.card(s: Site, id: Option<base.Id<base.of.Card>>) -> Option<data.Card> {
     .None
 }
 
-/// What GitHub last said about a pull request.
+/// What GitHub last said about a pull request, however its address is written.
 fn Site.pull(s: Site, url: str) -> Option<data.Pull> {
-    for pull in s.pulls[..] { if pull.url == url { return .Some(pull.clone()) } }
+    let key: str = data.pull_key(url)
+    for pull in s.pulls[..] { if data.pull_key(pull.url) == key { return .Some(pull.clone()) } }
     .None
 }
 

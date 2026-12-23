@@ -12,10 +12,7 @@ priv fn World.sha(w: World, at: u64) -> str { w.m().stages[at].value.proof_head_
 priv fn said(id: str, evidence: Option<str>) -> data.PassingDraft { data.PassingDraft { evidence: evidence.clone(), id: id.clone() } }
 priv fn three() -> World fails { std.json.Bad } { World.building(numbered(3), .PauseEachStage, [])? }
 
-priv fn World.stale(w: World) -> Option<str> {
-    let seen: data.Seen = w.seen()
-    site_of(w.boards, 0, w.settings, seen).stale(w.m(), 0)
-}
+priv fn World.stale(w: World) -> Option<str> { let seen: data.Seen = w.seen(); site_of(w.boards, 0, w.settings, seen).stale(w.m(), 0) }
 
 test "the proof section is the one under a heading that names proof" {
     for (body, want) in [
@@ -94,7 +91,8 @@ test "proof stays with the commit it was seen on, and goes stale when that moves
     assert w.sha(0) == SHA1 && w.m().stages[0].value.proof_pr_url == .Some(url(0))
     w.read_pr(0, "## Proof\nSaw it.", .Some(SHA2))
     let _ = w.looks()
-    assert w.sha(0) == SHA1 && w.stale() == .Some("Proof (abc1234 → def5678)")
+    let old: Option<str> = .Some("Proof (abc1234 → def5678)")
+    assert w.sha(0) == SHA1 && w.stale() == old && w.respelt(.Open).stale() == old
     w.pr(0, .Merged)
     assert w.stale().is_none()
     for (a, b, want) in [(SHA1, SHA1, ""), (SHA1, "ABC1234", ""), ("abc123", SHA1, "abc123 → abc1234"), ("", SHA2, ""), (SHA1, " ", ""), (SHA1, SHA2, "abc1234 → def5678")] {

@@ -37,7 +37,7 @@ fn is_from_pull(stage: data.Stage) -> bool { shown_proof(stage).is_some() && sta
 fn Site.open_head(s: Site, stage: data.Stage) -> Option<str> {
     let card: Option<data.Card> = s.card(stage.card_id)
     let url: Option<str> = if shown_pull(card) is .Some(pull) { .Some(pull.url.clone()) } else { stage.proof_pr_url.clone() }
-    if stage.proof_pr_url is .Some(proved) && pulls_of(card).any({ p => p.url == proved }) { url = .Some(proved.clone()) }
+    if stage.proof_pr_url is .Some(proved) && pulls_of(card).any({ p => data.pull_key(p.url) == data.pull_key(proved) }) { url = .Some(proved.clone()) }
     let .Some(at) = url else { return .None }
     let .Some(pull) = s.pull(at) else { return .None }
     if pull.state == .Open { pull.head.clone() } else { .None }
