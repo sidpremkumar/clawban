@@ -113,18 +113,18 @@ class Deps(unittest.TestCase):
 
 
 class Chosen(unittest.TestCase):
-    # `a` is what the engine's program is built from, `b` the server's, and `shell` has native code, as has `a.c`.
-    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"])}
+    # `a` is what the engine's program is built from, `b` what the server's and the app are, and `shell` has native code, as has `a.c`.
+    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"]), "mac": ("mac", False, ["b", "shell"])}
     ALL = {"asan", "ubsan", "build", "engine", "mcp", *facts.ABOUT}
 
     def test_a_change_runs_what_it_can_have_broken(self):
-        native = {"asan", "ubsan", "build"}
+        native = {"asan", "ubsan"}
         for files, steps, names in (
             (["docs/a.md"], set(), []),
-            (["b/b.blood"], {"mcp"}, []),
-            (["a/x.blood"], {"engine", "mcp"}, []),
+            (["b/b.blood"], {"build", "mcp"}, []),
+            (["a/x.blood"], {"build", "engine", "mcp"}, []),
             (["a/c/x.blood"], native, ["a.c"]),
-            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box", "mcp"}, ["a.c", "shell"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box", "build", "mcp"}, ["a.c", "shell"]),
             (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
             (["scripts/bar_test.sh"], {"bar"}, []),
             (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
