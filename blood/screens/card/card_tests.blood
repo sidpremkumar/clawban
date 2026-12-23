@@ -42,9 +42,9 @@ priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
 
 priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     a.s.on(move m, mut cmds)
-    let rest = ui.Cmds.new<In>()
-    while cmds.pop() is .Some(effect) { match move effect { .After { msg, .. } => a.timers.push(move msg), other => rest.push(move other) } }
-    rest
+    let (due, rest) = hands.timers(mut cmds)
+    for one in due { a.timers.push(one.clone()) }
+    move rest
 }
 
 /// The page of the made-up card, with what `change` makes of it.
@@ -66,15 +66,7 @@ priv fn shown(move all: Made) -> Rig {
     r
 }
 
-fn Rig.settle(mut r: Rig) {
-    r.w.invalidate()
-    for _ in 0..6 {
-        let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w, 0) { return }
-        r.w.invalidate()
-    }
-    assert false
-}
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, 0) }) }
 
 fn Rig.input(mut r: Rig, ev: ui.Input) {
     r.w.input_with(mut r.a, ev, draw_shown, hear)
@@ -85,7 +77,7 @@ fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key }) }
 /// The keyboard goes where `cmds` ask.
 fn Rig.follows(mut r: Rig, move cmds: ui.Cmds<In>) {
     r.settle()
-    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
+    for id in hands.focuses(mut cmds) { r.input(.Focus { id }) }
 }
 /// What no pointer or key brings in the test: a timer, or something done in the native box.
 fn Rig.tell(mut r: Rig, move what: In) { r.follows(hear(mut r.a, move what, ui.Cmds.new<In>())) }
@@ -100,17 +92,10 @@ fn Rig.news(mut r: Rig) {
     r.follows(move cmds)
 }
 
-/// All a screen reader finds, a line each.
-fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 
 /// Presses what a screen reader calls `name`.
-fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
-    let at = ui.Id.none()
-    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
-    let .Some(q) = r.w.rect_of(at) else { std.test.assert_eq("$name in ${r.says()}", true, false); return }
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
-}
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
 /// The notes are `text` now.
 fn Rig.writes(mut r: Rig, text: str) { r.tell(.Typed { heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
@@ -335,7 +320,7 @@ test "the menu offers what fits the card" {
         m.board.board.t3 = .None
     })
     assert r.offers("Card actions") == "Refresh status, Reveal worktree, Settle pane, Settle pane & remove worktree, Detach pane, -, Hands-off: the captain leaves this card alone, PR labels…, -, Delete card (archives the Linear issue)"
-    for (entry, out) in [("Refresh status", "Wish.Look"), ("Reveal worktree", "reveal /made-up/tree"), ("PR labels", "Wish.Labels")] {
+    for (entry, out) in [("Refresh status", "Wish.Look"), ("Reveal worktree", "reveal /made-up/tree"), ("PR labels…", "Wish.Labels")] {
         r.press("Card actions")
         r.press(entry)
         assert r.outs() == out
