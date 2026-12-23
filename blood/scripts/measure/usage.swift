@@ -2,7 +2,7 @@
 //   usage check                 what is compiling now, one a line
 //   usage may                   0: nobody is at the Mac and a window may open. 1: not now, and one line says why
 //   usage touched PID           waits. 0: someone touched the Mac, or another reason not to run came up. 1: process PID ended before that
-//   usage end PID               the same, and it ends PID and all that PID started, children first
+//   usage end PID               the same, and it ends PID and all that PID started, children first. Says "watching" once it runs
 // 2 is a failure, or a call that isn't one of these.
 //   usage run|try SHARED SAMPLES LOG SETTLE SECONDS ACTION SHOT -- BINARY ARGS..
 // Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
@@ -147,6 +147,7 @@ if a.count == 2, a[1] == "may" {
     exit(why == nil ? 0 : 1)
 }
 if a.count == 3, a[1] == "touched" || a[1] == "end", let pid = pid_t(a[2]), pid > 1 {
+    if a[1] == "end" { FileHandle.standardOutput.write(Data("watching\n".utf8)) }
     let why = waitToStop(pid)
     if why != nil, a[1] == "end" { (below(pid) + [pid]).forEach { kill($0, SIGKILL) } }
     print(why ?? "process \(pid) ended")

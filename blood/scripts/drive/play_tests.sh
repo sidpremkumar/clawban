@@ -20,8 +20,18 @@ play 3 "refused --takes-focus: someone used this Mac" "idle 299" "$place/short"
 if grep -q started "$place/said"; then echo "FAIL  it started the app all the same"; exit 1; fi
 play 2 "not for an app" "idle 400" /usr/bin/true
 play 0 "passed" "idle 400" "$place/short"
+# A stand-in for `usage` whose watch can't start, and one whose watch dies once the app has started something itself.
+export MEASURE_USAGE="$place/usage"
+fake() { printf '#!/bin/bash\n[ "$1" = end ] || exit 0\n%s\n' "$1" > "$MEASURE_USAGE"; chmod +x "$MEASURE_USAGE"; }
+fake 'exit 126'
+play 7 "didn't start or died (126)" "idle 400" "$place/short"
+if grep -q started "$place/said"; then echo "FAIL  it started the app without a watch"; exit 1; fi
+fake "echo watching; until pgrep -qf '^/bin/sleep $long\$'; do sleep 0.05; done; kill -9 \$\$"
+play 7 "didn't start or died (137)" "idle 400" "$place/long"
+if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind without a watch"; exit 1; fi
+unset MEASURE_USAGE
 # The touch comes once the app has started something itself.
 (for _ in {1..400}; do ! pgrep -qf "^/bin/sleep $long$" || break; sleep 0.05; done; echo "idle 0" > "$MEASURE_FAKE") &
 play 3 "stopped: someone used this Mac" "idle 400" "$place/long"
 if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind"; exit 1; fi
-echo "OK: --takes-focus refused, ended at a touch with nothing left, and passed; no real app on made-up facts"
+echo "OK: --takes-focus refused, ended at a touch or without its watch with nothing left, and passed; no real app on made-up facts"
