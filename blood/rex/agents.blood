@@ -171,7 +171,8 @@ fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<key
     entry.note(state, secrets, places.logs)
 }
 
-/// Closes the pane, and comes back once it is gone. Nothing happens when there are other panes in its window: they would lose
+/// Closes the pane, and comes back once it is gone. `Unreachable` says that Rex doesn't run: nothing was closed, and nobody knows
+/// whether the program is still there. Nothing happens when there are other panes in its window: they would lose
 /// their place, and may be the user's.
 fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane)
     needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
@@ -181,7 +182,7 @@ fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<k
         let trouble = outside.Failed { fault: .TimedOut, why: "Rex closes the pane, but it isn't gone yet. Try again in a moment." }
         let _ = change_rex(secrets, ["--autostart=false", "block", "close", "-s", pane.session_id.text.clone(), pane.block_id.text.clone()], "", "closed the pane") catch {
             // It may be gone all the same, which the looks tell.
-            e => if e.fault is .NotFound | .Unreachable { trouble = e; "" } else { fail e }
+            e => if e.fault is .NotFound | .Unreachable { trouble.why = e.why.clone(); trouble.quoted = e.quoted.clone(); "" } else { fail e }
         }
         let looks: u32 = 0
         while beside(secrets, pane)? > 0 {
@@ -193,13 +194,16 @@ fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<k
     clean_up(state, secrets, places, pane, "settle")
 }
 
-/// How many panes there are in the window of this one, with it; 0 when it is gone. It is, too, when Rex doesn't run, which is so
-/// only when it doesn't even list its sessions: any other trouble says nothing about the pane.
+/// How many panes there are in the window of this one, with it; 0 when Rex says that it is gone. `Unreachable` only when Rex doesn't
+/// run, which is so when it doesn't even list its sessions.
 priv fn beside(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) -> u64 needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let until = std.sys.Clock.now() + LOOK_MS * MS
     let windows = inspect(secrets, pane.session_id.text, true, until) catch { e => {
-        let is_down = if (try read_rex(secrets, ["ls", "--json"], until)) is .Err(why) { why.fault == .Unreachable } else { false }
-        if e.fault == .Unreachable && is_down { [] } else { fail e }
+        if e.fault != .Unreachable { fail e }
+        if (try read_rex(secrets, ["ls", "--json"], until)) is .Err(why) && why.fault == .Unreachable {
+            fail outside.Failed { fault: .Unreachable, why: "Rex isn't running, so nobody knows whether the agent's program has gone. Try again once it runs.", quoted: e.quoted.clone() }
+        }
+        fail outside.Failed { fault: .Unreadable, why: e.why.clone(), quoted: e.quoted.clone() }
     } }
     for window in windows { if window.has(pane.block_id.text) { return window.blocks.len() } }
     0

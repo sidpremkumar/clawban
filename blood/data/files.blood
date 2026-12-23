@@ -51,10 +51,12 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub id: str
 }
 
-/// `card` is what the line is about: one that goes hands-off takes back its own lines.
+/// `card` is what the line is about: one that goes hands-off takes back its own lines. `by_user`: it comes from something the user
+/// did, so it may reach a pane in Rex that is at work.
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct LetterLine {
+    @std.Json(omit_empty: true) pub by_user: Option<bool> = .None
     @std.Json(omit_empty: true) pub card: Option<base.Id<base.of.Card>> = .None
-    @std.Json(omit_empty: true) pub note: Option<Owed> = .None
+    @std.Json(omit_empty: true) pub notes: Vec<Owed> = []
     pub text: str
 }
 
@@ -76,7 +78,14 @@ pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
     pub tries: u32 = 0
 }
 
+/// A coordinator that wrote to the agent of a card and waits for its answer, while the card's news goes to somebody else.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Asked {
+    pub at: base.Moment, pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub seat: Seat, pub thread: base.TextId<base.of.Thread>
+}
+
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Workspace {
+    /// One for a card at most.
+    @std.Json(omit_empty: true) pub asked: Vec<json.Kept<Asked>> = []
     pub boards: Vec<json.Kept<Board>> = []
     pub cards: Vec<json.Kept<Card>> = []
     @std.Json(omit_empty: true) pub changes: Vec<json.Kept<Done>> = []
@@ -135,3 +144,33 @@ pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Optio
 
 /// `session-restarts.json`, by the thread's id. Another `version` is refused, and nothing is written over it.
 @derive(std.Json, Eq) pub struct SessionRestarts { pub threads: Map<str, json.Kept<Restarted>> = Map.new(), pub version: u32 }
+
+/// Everybody with a seat on the board: its captain, its minion, and the mates of the missions that are open. One that is filed away has none.
+pub fn Workspace.seats_on(w: Workspace, id: base.Id<base.of.Board>) -> Vec<(Seat, Coordinator)> {
+    let out: Vec<(Seat, Coordinator)> = []
+    for board in w.boards {
+        if board.value.id != id { continue }
+        if board.value.captain is .Some(one) { out.push((.Captain, one.value.clone())) }
+        if board.value.minion is .Some(one) { out.push((.Minion, one.value.clone())) }
+    }
+    for mission in w.missions.lookup(id.text()) ?? [] {
+        if mission.value.phase is .Done | .Cancelled { continue }
+        if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) { out.push((.MissionMate(mission.value.id), mate.value.clone())) }
+    }
+    out
+}
+
+/// The pull request's card is the user's own: the one that the watch names, else any card that has it.
+pub fn Workspace.is_left_alone(w: Workspace, watch: PrWatch) -> bool {
+    let key: str = pull_key(watch.url)
+    w.cards.any({ card => (card.value.hands_off ?? false) && (if watch.card_id is .Some(id) { card.value.id == id }
+        else if card.value.agent is .Some(agent) { agent.value.pull_requests.any({ pull => pull_key(pull.value.url) == key }) } else { false }) })
+}
+
+/// A message to that seat about the pull request hasn't got through yet. One that was given up is on its way no more.
+pub fn Workspace.is_on_its_way(w: Workspace, board: base.Id<base.of.Board>, seat: Seat, url: str) -> bool {
+    let key: str = pull_key(url)
+    w.outbox.any({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() && l.value.lines.any({ line =>
+        line.value.notes.any({ note => if note is .Pull { url: told, .. } { pull_key(told) == key } else { false } })
+    }) })
+}

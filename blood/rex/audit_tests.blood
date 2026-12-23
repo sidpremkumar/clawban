@@ -25,6 +25,24 @@ test "an entry is one line in the Rust app's words, without secrets, and a full 
     }
 }
 
+test "a refusal says who, as far as it is known, and what a caller put into it is cleaned and cut" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        Shared.with_mutex(w.secrets) { mut redactor => redactor.register("a-registered-secret") }
+        let (long, logs) = ("é".repeat(100_000), w.places.logs.clone())
+        provide { std.sys.Clock.Test } {
+            let full = data.Denial { agent: .Some(base.TextId<base.of.Agent> { text: "cb_1" }), block: .Some(base.TextId<base.of.RexBlock> { text: long.clone() }), by: .CardAgent { board: id<base.of.Board>(1), card: id<base.of.Card>(2) }, reason: long.clone(), tool: "${"x".repeat(MOST_SAID - 9)}a-registered-secret" }
+            for what in [full, data.Denial { by: .Agent, reason: "interactive_only", tool: "delete_board" }] { note_denied(what, w.known, w.secrets, logs) }
+            let cut = "é".repeat(MOST_SAID)
+            let (board, card) = (id<base.of.Board>(1).text(), id<base.of.Card>(2).text())
+            std.test.assert_eq("log", w.log(), "{\"agent_id\":\"cb_1\",\"block_id\":\"$cut\",\"board_id\":\"$board\",\"card_id\":\"$card\",\"event\":\"auth_deny\",\"reason\":\"$cut\",\"role\":\"card\",\"tool\":\"${"x".repeat(MOST_SAID - 9)}[REDACTED\",\"ts\":\"1970-01-01T00:00:00Z\"}
+{\"event\":\"auth_deny\",\"reason\":\"interactive_only\",\"role\":\"interactive\",\"tool\":\"delete_board\",\"ts\":\"1970-01-01T00:00:00Z\"}
+")
+        }
+    }
+}
+
 /// Takes a moment between finding where the log ends and writing there, so that two without a lock do write over each other.
 layer Slow: std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
     fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } {

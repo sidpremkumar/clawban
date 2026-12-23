@@ -18,3 +18,14 @@ test "an agent and a coordinator with a pane run in Rex, unless their record say
         assert Coordinator { rex, runtime, started_at: at, thread_id: id.clone() }.runs_in() == is_in
     }
 }
+
+test "T3's names for a thread are one thread, and Rex's ids are each their own" {
+    for (one, other, are_one) in [
+        ("t-1", "mcp:T-1", true), ("t-1", "t-2", false), ("rex:a:1", "rex:a:1", true), ("rex:a:1", "rex:b:1", false), ("rex:p-1", "rex:P-1", false),
+        ("rex:p-1", "p-1", false), ("rex:p-1", "mcp:rex:p-1", false)
+    ] {
+        let first: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: one.clone() }
+        let second: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: other.clone() }
+        assert same_thread(first, second) == are_one && (thread_key(first) == thread_key(second)) == are_one
+    }
+}

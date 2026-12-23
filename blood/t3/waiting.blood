@@ -24,14 +24,14 @@ fn still_waits(request: std.json.Value) -> bool {
 
 /// One line for the card, such as `Approve: rm -rf build`. `mask` takes secrets out, before anything is cut short.
 fn request_title(kind: data.RequestKind, request: std.json.Value, mask: |str| -> str) -> str {
-    let said: Option<str> = if filled(request, "title") is .Some(named) { .Some(mask(named)) } else { .None }
+    let said: Option<str> = if json.filled(request, "title") is .Some(named) { .Some(mask(named)) } else { .None }
     let line: str = said ?? match kind {
-        .Approval => if filled(request, "prompt") is .Some(what) { "Approve: ${first_line(mask(what), 120)}" } else { "Approval needed" },
+        .Approval => if json.filled(request, "prompt") is .Some(what) { "Approve: ${first_line(mask(what), 120)}" } else { "Approval needed" },
         .Question => if asked(request) is .Some(what) { first_line(mask(what), 160) } else { "Question for you" },
-        .Secret => if filled(request, "label") is .Some(what) { first_line(mask(what), 160) } else { "Secret" },
-        .Link => if filled(request, "label") is .Some(what) { "Link: ${mask(what)}" }
-            else if filled(request, "url") is .Some(what) { "Link: ${mask(what)}" }
-            else if filled(request, "reason") is .Some(why) { first_line(mask(why), 160) } else { "Link needed" },
+        .Secret => if json.filled(request, "label") is .Some(what) { first_line(mask(what), 160) } else { "Secret" },
+        .Link => if json.filled(request, "label") is .Some(what) { "Link: ${mask(what)}" }
+            else if json.filled(request, "url") is .Some(what) { "Link: ${mask(what)}" }
+            else if json.filled(request, "reason") is .Some(why) { first_line(mask(why), 160) } else { "Link needed" },
     }
     if kind == .Secret { line = first_line(line, 160) }
     base.first_chars(line, LONGEST)
@@ -40,7 +40,7 @@ fn request_title(kind: data.RequestKind, request: std.json.Value, mask: |str| ->
 priv fn asked(request: std.json.Value) -> Option<str> {
     let questions = json.objects_in(request, "questions") ?? []
     if questions.is_empty() { return .None }
-    for key in ["header", "question", "id"] { if filled(questions[0], key) is .Some(text) { return .Some(text) } }
+    for key in ["header", "question", "id"] { if json.filled(questions[0], key) is .Some(text) { return .Some(text) } }
     .None
 }
 
@@ -74,7 +74,7 @@ fn background_work(thread: std.json.Value, subagents: Vec<str>, tasks: Vec<std.j
         let kind = json.text_in(task, "kind") ?? ""
         let awaited: bool = if task.get_view("awaited") is .Some(said) { said.as_bool() == .Some(true) } else { false }
         if !awaited && (kind == "command" || kind == "monitor") { continue }
-        return .Some(filled(task, "description") ?? if kind == "subagent" { "Subagent running" } else { "Background task running" })
+        return .Some(json.filled(task, "description") ?? if kind == "subagent" { "Subagent running" } else { "Background task running" })
     }
     .None
 }
