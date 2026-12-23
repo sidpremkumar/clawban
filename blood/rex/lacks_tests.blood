@@ -95,3 +95,24 @@ test "the command and the server have a row each, and without the command nothin
         }
     }
 }
+
+test "in a dry run Rex isn't asked anything, and each row says so" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        Shared.with_mutex(w.system) { mut s => s.tools.insert("rex", "/opt/homebrew/bin/rex") }
+        provide { outside.FakeSystem(w.system) } {
+            let calls: Vec<Vec<str>> = [["version", "--json"], ["ls", "--json"], ["client", "ls", "--json"]]
+            let until = std.sys.Clock.now() + LACKS_MS * MS
+            provide { outside.DryRun } {
+                assert needs(w.secrets).map({ row => row.says.clone() }) == ["Not looked at in a dry run.", "Not looked at in a dry run."]
+                for args in calls { assert if (try ask_app(w.secrets, args, until)) is .Err(why) { why.fault == .DryRun } else { false } }
+            }
+            assert outside.asked(w.system).is_empty()
+            // The same three go out when it is no dry run.
+            w.answers([ok("1"), ok("2"), ok("3")])
+            for args in calls { let _ = ask_app(w.secrets, args, until)? }
+            assert outside.asked(w.system) == ["run rex --autostart=false version --json", "run rex --autostart=false ls --json", "run rex --autostart=false client ls --json"]
+        }
+    }
+}

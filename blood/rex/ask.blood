@@ -10,13 +10,14 @@ const MOST_WORDS: u64 = 500
 const MS: u64 = 1_000_000
 
 /// Asks something that changes nothing and doesn't start Rex, before `until` on the clock. `args` come after the program's name.
-fn read_rex(secrets: Shared<std.sync.Mutex<keys.Redactor>>, args: Vec<str>, until: u64) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+/// Without `reads` a dry run holds it back.
+fn read_rex(secrets: Shared<std.sync.Mutex<keys.Redactor>>, args: Vec<str>, until: u64, reads: bool = true) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let now = std.sys.Clock.now()
     if now >= until { fail outside.Failed { fault: .TimedOut, why: "Rex took too long to answer." } }
     let all: Vec<str> = ["--autostart=false"]
     for arg in args { all.push(arg.clone()) }
     let timeout_ms = std.num.min<u64>(COMMAND_MS, (until - now) / MS + 1)
-    let ran = outside.Programs.run(outside.Run { tool: "rex", args: all, timeout_ms, reads: true })?
+    let ran = outside.Programs.run(outside.Run { tool: "rex", args: all, timeout_ms, reads })?
     if ran.status != 0 { fail refusal(secrets, ran) }
     ran.output
 }
