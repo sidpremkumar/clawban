@@ -430,7 +430,7 @@ been out for a while.
 - [ ] The 55 tools answer as Rust's do
 - [ ] Data goes from Rust to Blood and back with nothing lost
 - [ ] The whole app passes the rule above against Rust 0.1.514, or the user has seen the misses and decided
-- [ ] A QA round finds nothing serious, and `carry-over.md` has no open row
+- [ ] A QA round finds nothing serious, `carry-over.md` has no open row, and every line of `features.md` says "merged"
 - [ ] `blood/docs/sign-off.md` says all this, with what was not proven
 
 **Verify:** `blood/scripts/check.sh`, the measuring script against Rust 0.1.514, and the lab update run. The captain reruns them.
