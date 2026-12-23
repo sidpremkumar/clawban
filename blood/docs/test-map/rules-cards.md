@@ -118,14 +118,14 @@
 | `clawban-integrations/src/linear/import_tests.rs` `search_hit_scope` | later: step 6: `linear` |
 | `clawban-integrations/src/linear/import_tests.rs` `a_saved_card_without_an_import_still_decodes` | later: step 6: `rules` |
 | `clawban-integrations/src/linear/import_tests.rs` `an_imported_sub_issue_names_its_parent` | `rules/issues_tests.blood` "an issue becomes a card that syncs on its team's board and refers to it elsewhere" |
-| `clawban-integrations/src/linear/due_today_tests.rs` `new_board_copies_linear_states_and_places_cards_by_state` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `no_states_keeps_personal_columns` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `a_deleted_ticket_stays_off_top_ups_and_resync_brings_it_back` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `builds_a_board_most_urgent_first_then_tops_up_without_duplicates` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `nothing_due_makes_no_board` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `a_captain_starts_only_for_a_new_board_with_instructions_and_a_project` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `no_instructions_means_no_captain` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `a_new_day_inherits_models_and_keeps_the_picked_ones` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `a_new_day_makes_a_new_board` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `a_due_day_board_can_be_named_and_given_another_day` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-integrations/src/linear/due_today_tests.rs` `a_new_day_board_is_named_for_its_day_with_the_calendar_emoji` | later: step 6: `rules`, written and in one of its next PRs |
+| `clawban-integrations/src/linear/due_today_tests.rs` `new_board_copies_linear_states_and_places_cards_by_state` | `rules/due_today_tests.blood` "today's board has the states as columns, and needs to know what is due" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `no_states_keeps_personal_columns` | `rules/due_today_tests.blood` "today's board is made once, the most urgent first, and then filled up" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `a_deleted_ticket_stays_off_top_ups_and_resync_brings_it_back` | `rules/due_today_tests.blood` "today's board is made once, the most urgent first, and then filled up" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `builds_a_board_most_urgent_first_then_tops_up_without_duplicates` | `rules/due_today_tests.blood` "today's board is made once, the most urgent first, and then filled up" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `nothing_due_makes_no_board` | `rules/due_today_tests.blood` "today's board has the states as columns, and needs to know what is due" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `a_captain_starts_only_for_a_new_board_with_instructions_and_a_project` | `rules/due_today_tests.blood` "a captain starts only for a new board with instructions and a place to work" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `no_instructions_means_no_captain` | `rules/due_today_tests.blood` "a captain starts only for a new board with instructions and a place to work" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `a_new_day_inherits_models_and_keeps_the_picked_ones` | `rules/due_today_tests.blood` "a board for another day takes what was asked for over the last such board" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `a_new_day_makes_a_new_board` | `rules/due_today_tests.blood` "a board for another day takes what was asked for over the last such board" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `a_due_day_board_can_be_named_and_given_another_day` | `rules/due_today_tests.blood` "a board for another day takes what was asked for over the last such board" |
+| `clawban-integrations/src/linear/due_today_tests.rs` `a_new_day_board_is_named_for_its_day_with_the_calendar_emoji` | `rules/due_today_tests.blood` "today's board is made once, the most urgent first, and then filled up" |
