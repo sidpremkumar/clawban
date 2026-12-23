@@ -103,7 +103,7 @@ test "the engine leaves the boards alone until all is there, and then saves boar
         let before: data.Workspace = o.boards.value.clone()
         let what: data.BoardCommand = .Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: SITE }] }
         let done: Done = o.act_all([data.Ask { change: "a", by: .Captain { board: HOME }, command: .Board(what.clone()) }], AT)
-        assert done.answers[0].is_ok() && done.after == [Errand { command: .Board(what), by_user: false, asked_by: .Some((HOME, .Captain)) }] && o.boards.value.boards == before.boards
+        assert done.answers[0].is_ok() && done.after == [Errand { command: .Board(what), by_user: false, asked_by: .Some((HOME, .Captain)), change: "a" }] && o.boards.value.boards == before.boards
         let name: str = Pocket.put(PNG[..].to_vec())
         let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: name.clone() }] }) }, AT)?
         assert o.boards.value.boards[0].value.name == "Meadow" && icons(home) == [icon(o)] && std.sys.Fs.read("$home/icons/${icon(o)}")? == PNG[..].to_vec()

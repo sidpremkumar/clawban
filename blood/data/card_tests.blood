@@ -29,3 +29,20 @@ test "T3's names for a thread are one thread, and Rex's ids are each their own" 
         assert same_thread(first, second) == are_one && (thread_key(first) == thread_key(second)) == are_one
     }
 }
+
+test "an agent in T3 is ours when Clawban began it, or changed its title before that was written down" {
+    let plain: Agent = Agent { pull_requests: [], started_at: base.Moment { ms: 0 }, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "t-1" } }
+    let cases: Vec<(Option<bool>, Option<bool>, Option<Runtime>, bool)> = [
+        (.None, .None, .None, false), (.Some(true), .None, .None, true), (.Some(false), .Some(true), .None, false), (.None, .Some(false), .None, true), (.Some(true), .Some(true), .Some(.Rex), false)
+    ]
+    for (launched_by_clawban, title_prefixed, runtime, is_ours) in cases { assert Agent { launched_by_clawban, title_prefixed, runtime, ..plain.clone() }.is_ours_in_t3() == is_ours }
+}
+
+test "an issue is named by its name in any case, or by its address at Linear and nowhere else" {
+    for (text, name) in [
+        (" eng-123 ", "ENG-123"), ("abc_d-10", "ABC_D-10"), ("http://linear.app/acme/issue/eng-1?a=b#c", "ENG-1"), ("WWW.Linear.app/acme/issue/ENG-1/a-title", "ENG-1")
+        ("ENG", ""), ("9-ENG", ""), ("ENG-", ""), ("ENG-1-2", ""), ("ENG-1x", ""), ("ABCDEFGHIJK-1", ""), ("x' OR 1-1", ""), ("é-1", ""), ("E%-1", ""), ("", "")
+        ("linear.app.evil.example/acme/issue/ENG-1", ""), ("mcp.linear.app/acme/issue/ENG-1", ""), ("https://user:pass@linear.app/acme/issue/ENG-1", ""), ("linear://linear.app/acme/issue/ENG-1", "")
+        ("https://linear.app/acme/team/ENG-1", ""), ("https://linear.app/issue/ENG-1", ""), ("https://example.com/acme/issue/ENG-1", "")
+    ] { std.test.assert_eq(text, issue_named(text) ?? "", name.clone()) }
+}

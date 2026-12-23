@@ -5,11 +5,15 @@ namespace engine
 /// So many answers are kept for whoever asks again.
 const MOST_LATE: u64 = 64
 
-struct Late { change: str, hash: u64, guests: Vec<u64> = [], reply: Option<data.Reply> = .None }
+/// `saved` is what the change itself was answered. What came of it outside is added to that.
+/// `ask` is there while something is read outside for it, and nothing is saved yet.
+struct Late { change: str, hash: u64, saved: data.Answer, guests: Vec<u64> = [], reply: Option<data.Reply> = .None, ask: Option<data.Ask> = .None }
 
 /// Lets the connection `id` wait for what comes of `ask`. True when it is to be begun now, and only then: later
 /// `Lates.over` has to say what came of it, also after a trap or a time limit.
-fn Server.waits(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask) -> bool needs { Serves } {
+///
+/// Nobody is judged here: whoever begins a command that the rules don't see has to look at who asks before this.
+fn Server.waits(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, saved: data.Answer = data.Answer { made: [], notes: [] }) -> bool needs { Serves } {
     let guest: Guest = s.guests.lookup(id) ?? return false
     let hash: u64 = ask.hash()
     let i: Option<u64> = s.late.find_index({ l => l.change == ask.change })
@@ -25,13 +29,14 @@ fn Server.waits(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask) -> bool nee
     guest.waits_late = true
     s.guests.insert(id, guest)
     hub.keep(id, FOREVER)
-    if i is .Some(n) { s.late[n].guests.push(id) } else { s.late.push(Late { change: ask.change.clone(), hash, guests: [id] }) }
+    if i is .Some(n) { s.late[n].guests.push(id) } else { s.late.push(Late { change: ask.change.clone(), hash, saved: saved.clone(), guests: [id] }) }
     i.is_none()
 }
 
 /// Tells everybody who still waits for it.
-fn Server.over(mut s: Server, mut hub: Hub, change: str, reply: data.Reply) needs { Serves } {
+fn Server.over(mut s: Server, mut hub: Hub, change: str, came: data.Reply) needs { Serves } {
     let .Some(i) = s.late.find_index({ l => l.change == change && l.reply.is_none() }) else { return }
+    let reply: data.Reply = if came is .Did(more) { .Did(added(s.late[i].saved, more)) } else { came.clone() }
     s.late[i].reply = .Some(reply.clone())
     for id in s.late[i].guests.clone() {
         let guest: Guest = s.guests.lookup(id) ?? continue
@@ -49,10 +54,21 @@ fn Server.over(mut s: Server, mut hub: Hub, change: str, reply: data.Reply) need
     }
 }
 
-/// For the thread that did it: says what came of the command that `change` names.
-pub shareable service Lates { fn over(change: str, reply: data.Reply); }
+priv fn added(saved: data.Answer, more: data.Answer) -> data.Answer {
+    let all: data.Answer = data.Answer { drawn: more.drawn.clone(), ..saved.clone() }
+    for place in more.made { all.made.push(place.clone()) }
+    for note in more.notes { all.notes.push(note.clone()) }
+    all
+}
+
+/// Whether that change is answered here: it is under way, or it is over and its answer still known.
+fn Server.is_late(s: Server, change: str) -> bool { !change.is_empty() && s.late.any({ l => l.change == change }) }
+
+/// For the thread that did it: says what came of the command that `change` names, or what was read for it.
+pub shareable service Lates { fn over(change: str, reply: data.Reply); fn found(change: str, seen: data.Seen); }
 
 /// An engine that is gone needs no word of it.
 pub layer InLates(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Lates {
     fn over(change: str, reply: data.Reply) { let _ = (try asked_of(desk, bell, .Late { change: change.clone(), reply: reply.clone() })).is_ok() }
+    fn found(change: str, seen: data.Seen) { let _ = (try asked_of(desk, bell, .Found { change: change.clone(), seen: seen.clone() })).is_ok() }
 }

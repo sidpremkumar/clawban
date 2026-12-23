@@ -6,9 +6,12 @@ namespace engine
 const MOST_HELD: base.Span = base.Span.minutes(3)
 /// How long nothing goes to a thread that was let go of, until `crew` has told so.
 const LEAVING: base.Span = base.Span.minutes(1)
+/// How long the user is told what couldn't be done outside, and how much of it.
+const SAID_FOR: base.Span = base.Span.hours(1)
+const MOST_SAID: u64 = 20
 
-/// A thread that somebody does something with.
-struct Hold { thread: base.TextId<base.of.Thread>, until: base.Moment }
+/// A thread that somebody does something with. `turn` is 0 for one that is lent to `crew`, and else the message's own number.
+struct Hold { thread: base.TextId<base.of.Thread>, until: base.Moment, turn: u64 }
 
 /// What `Keeps` asks on the engine's own thread.
 pub enum Wish {
@@ -23,7 +26,9 @@ pub enum Wish {
     Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
     CardEnded(base.Id<base.of.Card>)
     Acted(data.Topic)
-    SendEnded(base.TextId<base.of.Thread>)
+    SendEnded(u64)
+    /// For `InPosts`: something couldn't be done outside.
+    Failed(str), HeldBack
 }
 
 pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Done, Not(outside.Failed) }
@@ -47,39 +52,44 @@ fn Owner.free_at(o: Owner, thread: base.TextId<base.of.Thread>, at: base.Moment)
     .None
 }
 
-priv fn Owner.hold(mut o: Owner, thread: base.TextId<base.of.Thread>, until: base.Moment) {
-    o.let_loose(thread)
-    o.holds.push(Hold { thread: thread.clone(), until })
-}
-
-priv fn Owner.let_loose(mut o: Owner, thread: base.TextId<base.of.Thread>) {
+priv fn Owner.hold(mut o: Owner, thread: base.TextId<base.of.Thread>, until: base.Moment, turn: u64 = 0) {
     o.holds.retain({ h => !data.same_thread(h.thread, thread) })
+    o.holds.push(Hold { thread: thread.clone(), until, turn })
 }
 
-/// Whether the message can go now. Else it waits for its thread behind those that came before it, and `next_sends` gives it.
-fn Owner.may_send(mut o: Owner, errand: Errand, at: base.Moment) -> bool {
-    let .Agent(.Send { thread, .. }) = errand.command else { return true }
+/// `crew` is done with it. A message that has the thread by now keeps it.
+fn Owner.let_loose(mut o: Owner, thread: base.TextId<base.of.Thread>) {
+    o.holds.retain({ h => h.turn != 0 || !data.same_thread(h.thread, thread) })
+}
+
+/// The errand if it can go now. Else a message waits for its thread behind those that came before it, and `next_sends` gives it.
+fn Owner.may_send(mut o: Owner, errand: Errand, at: base.Moment) -> Option<Errand> {
+    let .Agent(.Send { thread, .. }) = errand.command else { return .Some(errand.clone()) }
     if o.is_busy(thread, at) || waits(o.waiting, thread) {
         o.waiting.push(errand.clone())
-        return false
+        return .None
     }
-    o.hold(thread, at.plus(MOST_HELD))
-    true
+    o.turns += 1
+    o.hold(thread, at.plus(MOST_HELD), o.turns)
+    .Some(Errand { turn: o.turns, ..errand.clone() })
 }
 
 priv fn waits(errands: Vec<Errand>, thread: base.TextId<base.of.Thread>) -> bool {
     errands.any({ e => e.command is .Agent(.Send { thread: other, .. }) && data.same_thread(other, thread) })
 }
 
-/// An `Agent.Send` is over, however it went. `carry_out` says so with `Chairs.sent`, and whoever runs it after a trap or a time limit.
-pub fn Owner.send_ended(mut o: Owner, thread: base.TextId<base.of.Thread>) { o.let_loose(thread) }
+/// The `Agent.Send` with that `Errand.turn` is over, however it went. `carry_out` says so with `Chairs.sent`. One that took longer than
+/// its hold frees nobody else's.
+pub fn Owner.send_ended(mut o: Owner, turn: u64) { o.holds.retain({ h => h.turn != turn }) }
 
 /// The messages that waited for a thread which is free now, one for each.
 pub fn Owner.next_sends(mut o: Owner, at: base.Moment) -> Vec<Errand> {
     o.holds.retain({ h => h.until.ms > at.ms })
     let waiting: Vec<Errand> = []
     std.mem.swap(mut waiting, mut o.waiting)
-    [e.clone() for e in waiting if o.may_send(e, at)]
+    let out: Vec<Errand> = []
+    for e in waiting { if o.may_send(e, at) is .Some(own) { out.push(own) } }
+    out
 }
 
 /// When the first message that waits can go at the latest.
@@ -146,9 +156,25 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Card { card, how, by_user, ticket } => match (try o.ready(card, how, by_user, ticket)) { .Ok(ready) => .Ready(ready.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
         .CardEnded(card) => { o.end_card(card); .Done }
         .Acted(on) => { o.tell([on.clone()]); .Done }
-        .SendEnded(thread) => { o.send_ended(thread); .Done }
+        .SendEnded(turn) => { o.send_ended(turn); .Done }
+        .Failed(why) => { o.failed(why, at); .Done }
+        .HeldBack => { o.held_back(at); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
     }
+}
+
+fn Owner.held_back(mut o: Owner, at: base.Moment) {
+    if o.dry_run is .None { o.dry_run = .Some(at) }
+    o.tell([.Health])
+}
+
+/// The same again is said once, as of now.
+priv fn Owner.failed(mut o: Owner, why: str, at: base.Moment) {
+    o.seen.at = at
+    o.undone.retain({ t => t.text != why && at.since(t.since).ms <= SAID_FOR.ms })
+    o.undone.push(data.Trouble { since: at, text: why.clone() })
+    if o.undone.len() > MOST_SAID { let _ = o.undone.try_remove(0) }
+    o.tell([.Health])
 }
 
 /// `crew.Keeps` for real, on the thread of whoever asks. The engine lends it the thread and waits for nothing outside.

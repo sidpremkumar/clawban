@@ -29,14 +29,13 @@ pub shareable service Who {
     waits_late: bool = false
 }
 
-/// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. How a message went it says
-/// with `Owner.sent`.
+/// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. For real that is `InWorks`. How a
+/// message went it says with `Owner.sent`.
 pub shareable service Outside {
-    /// `carry_out` says itself when an `Agent.Send` is over. After a trap or a time limit whoever runs it calls `Owner.send_ended`: until
-    /// then nothing else goes to its thread.
+    /// `carry_out` says itself when an `Agent.Send` is over. Until then nothing else goes to its thread.
     fn after(errands: Vec<Errand>);
-    /// Every one of these gets its `Owner.sent`, also when it ran into its time limit or the sending trapped (`.Failed`). One
-    /// that doesn't is on its way for good: neither it nor what waits behind it goes out before the next engine.
+    /// Every one of these gets its `Owner.sent`, also when it ran into its time limit (`.Failed`). One that doesn't is on its way for
+    /// good: neither it nor what waits behind it goes out before the next engine.
     fn send(messages: Vec<Message>);
 }
 
@@ -60,15 +59,16 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
 fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
-/// For the rules. The user may have come to another zone since the last time.
-fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone } {
+/// For the rules and the log. The user may have come to another zone since the last time, or added a key.
+fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers } {
+    s.owner.redactor = Bearers.secrets()
     s.owner.seen.zone_minutes = Zone.minutes()
     today()
 }
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
-    s.owner.take_rusts(today())
+    s.owner.take_rusts(s.now())
     let waits: Vec<Waiting> = []
     let came: Result<(), std.sys.IoError> = try {
         while !s.is_over() {
@@ -173,6 +173,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
         }
         .Act(ask) => {
+            if s.is_late(ask.change) {
+                let _ = s.waits(mut hub, id, ask)
+                return
+            }
             let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
             // Only the app gets here with it, and nothing of it is saved.
             s.owner.look(at, chat, today())
@@ -198,25 +202,40 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
     }
 }
 
+fn version(line: str) -> u64 fails { std.json.Bad } { std.json.Cursor.new(line).field("v")?.as_u64()? }
+fn updated() -> data.Refused { data.Refused { why: "Clawban was updated. Restart it, and whatever talks to it." } }
+
 /// `v` is looked at first: from another version nothing else is read.
 priv fn heard(line: str) -> data.Call fails { data.Refused } {
-    let v: u64 = try { std.json.Cursor.new(line).field("v")?.as_u64()? } catch { _ => fail data.Refused { why: "That is no call." } }
-    if v != data.WIRE.to_u64() { fail data.Refused { why: "Clawban was updated. Restart it, and whatever talks to it." } }
+    let v: u64 = version(line) catch { _ => fail data.Refused { why: "That is no call." } }
+    if v != data.WIRE.to_u64() { fail updated() }
     let asks: Asks = std.json.decode<Asks>(line) catch { _ => fail data.Refused { why: "Clawban's engine doesn't know that call." } }
     asks.call
 }
 
-priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) needs { Serves } {
+priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) needs { Serves } {
+    if came.is_empty() { return }
+    let at: base.Moment = s.now()
+    let acts: Vec<(u64, data.Ask)> = []
+    for (id, ask) in came { if !s.looks_first(mut hub, id, ask, at) { acts.push((id, ask.clone())) } }
     if acts.is_empty() { return }
     let asks: Vec<data.Ask> = []
     for (_, ask) in acts { asks.push(ask.clone()) }
-    let Done { answers, after } = s.owner.act_all(asks, s.now())
+    let Done { answers, after } = s.owner.act_all(asks, at)
     for i in 0..acts.len() {
+        let ask: data.Ask = asks[i].clone()
+        if answers[i] is .Ok(saved) && !ask.change.is_empty() && s.goes_on(after, ask.change) {
+            let _ = s.waits(mut hub, acts[i].0, ask, saved)
+            continue
+        }
         let reply: data.Reply = match answers[i] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
         say(mut hub, acts[i].0, reply, false)
     }
     if !after.is_empty() { Outside.after(after) }
 }
+
+/// Whether something is still done outside for that change, whose answer waits for it.
+fn Server.goes_on(s: Server, after: Vec<Errand>, change: str) -> bool { after.any({ e => e.change == change }) || s.owner.waiting.any({ e => e.change == change }) }
 
 /// Everybody who waited for something new.
 fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
