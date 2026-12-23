@@ -53,7 +53,9 @@ pub enum Ask<Win, Msg> {
     /// Has VoiceOver say something: when it is done with what it says now, or at once if it is urgent.
     Say { text: str, urgent: bool = false }
     /// Reads and decodes a picture beside the main thread, to at most this many pixels and 4,096 a side, and never larger than it is.
-    /// One `Picture` or `NoPicture` answers it, unless it is dropped first. `path` may start with `~/`. The app picks `id`.
+    /// One `Picture` or `NoPicture` answers it, unless it is dropped first. The app picks `id`.
+    /// `path` is a plain one, or starts with `~/`. The shell opens whatever it names, and only checks that the file is a regular one, not
+    /// too large, and a picture. So whoever takes a path from a message first checks that such a message may name it.
     Picture { win: Win, id: u64, path: str, most_w: u32, most_h: u32 }
     /// Gives a picture's memory back. A window that closes drops its own.
     DropPicture { win: Win, id: u64 }

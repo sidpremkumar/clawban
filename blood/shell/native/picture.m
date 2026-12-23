@@ -45,8 +45,18 @@ static NSData *contents(const char *path) {
     return all;
 }
 
+// What a picture's sides are multiplied with, so that it fits.
+static double fit(double w, double h, double most_w, double most_h) { return fmin(1, fmin(most_w / w, most_h / h)); }
+
+// ImageIO doesn't know SVG, but AppKit does. Given as data, it has no folder in which it could look for other files.
+static NSImage *drawing(NSData *file) {
+    NSData *mark = [@"<svg" dataUsingEncoding:NSASCIIStringEncoding];
+    NSImage *is = file && [file rangeOfData:mark options:0 range:NSMakeRange(0, file.length)].length ? [[NSImage alloc] initWithData:file] : nil;
+    return is.size.width >= 1 && is.size.height >= 1 && is.size.width * is.size.height <= MOST_PIXELS ? is : nil;
+}
+
 // Leaves `p` without pixels when there is nothing to show.
-static void decode(ShellPicture *p, NSData *file, double most_w, double most_h) {
+static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, double most_h) {
     CGImageSourceRef source = file.length ? CGImageSourceCreateWithData((__bridge CFDataRef)file, NULL) : NULL;
     if (!source) return;
     NSDictionary *is = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
@@ -55,18 +65,27 @@ static void decode(ShellPicture *p, NSData *file, double most_w, double most_h) 
     if (w >= 1 && h >= 1 && w * h <= MOST_PIXELS) {
         // From 5 on, the camera lay on its side.
         if ([is[(id)kCGImagePropertyOrientation] intValue] >= 5) { double was = w; w = h, h = was; }
-        double side = fmax(1, floor(fmax(w, h) * fmin(1, fmin(most_w / w, most_h / h))));
+        double side = fmax(1, floor(fmax(w, h) * fit(w, h, most_w, most_h)));
         image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)@{ (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
             (id)kCGImageSourceCreateThumbnailWithTransform: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @(side), (id)kCGImageSourceShouldCache: @NO });
     }
     CFRelease(source);
-    if (!image) return;
-    p.w = CGImageGetWidth(image), p.h = CGImageGetHeight(image);
+    NSImage *drawn = !image && svg ? drawing(file) : nil;
+    if (!image && !drawn) return;
+    double by = drawn ? fit(drawn.size.width, drawn.size.height, most_w, most_h) : 0;
+    p.w = drawn ? (size_t)fmax(1, floor(drawn.size.width * by)) : CGImageGetWidth(image);
+    p.h = drawn ? (size_t)fmax(1, floor(drawn.size.height * by)) : CGImageGetHeight(image);
     NSMutableData *pixels = [NSMutableData dataWithLength:p.w * p.h * 4];
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef to = CGBitmapContextCreate(pixels.mutableBytes, p.w, p.h, 8, p.w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     if (to) {
-        CGContextDrawImage(to, CGRectMake(0, 0, p.w, p.h), image);
+        if (drawn) {
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:to flipped:NO];
+            [drawn drawInRect:NSMakeRect(0, 0, p.w, p.h)];
+            NSGraphicsContext.currentContext = nil;
+        } else {
+            CGContextDrawImage(to, CGRectMake(0, 0, p.w, p.h), image);
+        }
         // Blood wants the colours as they are without their alpha.
         vImage_Buffer all = { pixels.mutableBytes, p.h, p.w, p.w * 4 };
         vImageUnpremultiplyData_RGBA8888(&all, &all, kvImageNoFlags);
@@ -92,6 +111,7 @@ void shell_pictures_drop(uint64_t host) {
     for (ShellPicture *p in g_all.copy) if (p.host == host) drop(p);
 }
 
+// Which paths a message may name is checked before this, by the screen: see `Ask.Picture`.
 // Asked again under the same number, the new one takes the place of the old, which stays until then.
 void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint64_t most_w, uint64_t most_h) {
     static dispatch_queue_t queue;
@@ -108,7 +128,7 @@ void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size
     dispatch_async(queue, ^{
         dispatch_semaphore_wait(g_room, DISPATCH_TIME_FOREVER);
         // What was scrolled away before its turn came isn't read at all.
-        @autoreleasepool { if (!p.dropped) decode(p, contents(at.UTF8String), fmin(most_w, MOST_SIDE), fmin(most_h, MOST_SIDE)); }
+        @autoreleasepool { if (!p.dropped) decode(p, contents(at.UTF8String), [at.pathExtension.lowercaseString isEqual:@"svg"], fmin(most_w, MOST_SIDE), fmin(most_h, MOST_SIDE)); }
         @synchronized(g_room) { [g_done addObject:p]; }
         shell_wake();
     });

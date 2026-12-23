@@ -1,6 +1,10 @@
 // Pictures from good and bad files, with Blood played here: no window, no GPU. scripts/drive/box_tests.sh builds and runs it.
 #import "../../shell/native/shell.h"
 #import <ImageIO/ImageIO.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <stdatomic.h>
 #include <zlib.h>
@@ -92,6 +96,27 @@ int main(void) {
         g_full = true, ask(1, at(@"good"), 50, 50);
         check("Blood has no room for another", answer(5), @"1 -");
         g_full = false;
+
+        // SVG: the first pixel of a green drawing, of one that has nothing but a picture from elsewhere, and of broken ones.
+        [picture(9, 9, false) writeToFile:at(@"red.png") atomically:NO];
+        int web = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in here = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+        socklen_t size = sizeof here;
+        bind(web, (struct sockaddr *)&here, size), listen(web, 9), getsockname(web, (struct sockaddr *)&here, &size), fcntl(web, F_SETFL, O_NONBLOCK);
+        NSString *address = [NSString stringWithFormat:@"http://127.0.0.1:%d/red.png", ntohs(here.sin_port)], *own = @"<svg xmlns='http://www.w3.org/2000/svg' width='400' height='200'>";
+        NSString *(^from)(NSString *) = ^(NSString *place) { return [NSString stringWithFormat:@"%@<style>@import url('%@');</style><image href='%@' width='400' height='200'/></svg>", own, place, place]; };
+        NSArray<NSArray<NSString *> *> *drawings = @[ @[@"green", [own stringByAppendingString:@"<rect width='400' height='200' fill='#0f0'/></svg>"], @"5 100x50, green"],
+            @[@"a file beside it", from(@"red.png"), @"5 100x50, clear"], @[@"a whole path", from([NSURL fileURLWithPath:at(@"red.png")].absoluteString), @"5 100x50, clear"],
+            @[@"the web", from(address), @"5 100x50, clear"], @[@"a broken one", @"<svg", @"5 -"], @[@"not a drawing", @"words", @"5 -"],
+            @[@"a vast one", @"<svg xmlns='http://www.w3.org/2000/svg' width='90000' height='90000'/>", @"5 -"] ];
+        for (NSArray<NSString *> *d in drawings) {
+            [d[1] writeToFile:at(@"a.svg") atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+            memset(g_pixel, 0, 4), ask(5, at(@"a.svg"), 100, 100);
+            NSString *got = answer(5), *colour = g_pixel[3] == 0 ? @"clear" : g_pixel[1] > 200 && g_pixel[0] < 90 ? @"green" : @"other";
+            check([@"SVG: " stringByAppendingString:d[0]].UTF8String, [got hasSuffix:@"-"] ? got : [NSString stringWithFormat:@"%@, %@", got, colour], d[2]);
+        }
+        check("no SVG asked the web", accept(web, NULL, NULL) < 0 && errno == EAGAIN ? @"none" : @"asked", @"none");
+        close(web), shell_picture_drop(1, 5);
 
         // A file that gets shorter and longer all the while.
         __block atomic_bool stop = false;
