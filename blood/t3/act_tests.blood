@@ -140,6 +140,25 @@ test "while an agent waits for the user, nobody else's words get past the queue"
         }
         // What would end the question is the user's alone meanwhile.
         for what in [outside.AgentAct.Stop, .Restart] { assert failure_of(went(World { by_user: false }, open[0], "t", what)?).fault == .NotReady }
+        // So it is with no turn running, when T3 itself would settle the thread or change its model.
+        let ends: Vec<(outside.AgentAct, str)> = [
+            (.Settle(true), "thread.settle"), (.SetModel { model: data.T3Model { model: "gpt-6", provider: "codex" }, options: [] }, "provider.switch"),
+            (.SetModel { model: data.T3Model { model: "claude-haiku-5-5", provider: "claudeAgent" }, options: [] }, "thread.model-selection.set"),
+        ]
+        let rests = "UPDATE orchestration_v2_projection_runs SET status = 'completed'; UPDATE orchestration_v2_projection_threads SET payload_json = '{\"modelSelection\":{\"instanceId\":\"claudeAgent\"}}' WHERE thread_id = 't';"
+        for (what, kind) in ends {
+            for sql in open {
+                let it = went(World { by_user: false }, "$sql$rests", "t", what)?
+                assert failure_of(it).fault == .NotReady && it.said.is_empty()
+                assert kinds(went(World { by_user: true }, "$sql$rests", "t", what)?) == [kind.clone()]
+            }
+            assert kinds(went(World { by_user: false }, "${answered[0]}$rests", "t", what)?) == [kind.clone()]
+            // Nobody can say whether it asks.
+            let blind = went(World { by_user: false }, "$BUSY$rests DROP TABLE orchestration_v2_projection_runtime_requests;", "t", what)?
+            assert blind.failed.is_some() && blind.said.is_empty()
+        }
+        // These end no question.
+        for what in [outside.AgentAct.Settle(false), .Rename(.Some("Maps")), .Unsend { message: "r3" }] { assert went(World { by_user: false }, open[0], "t", what)?.failed.is_none() }
         assert kinds(went(World { by_user: true }, open[0], "t", .Stop)?) == ["run.interrupt"] && kinds(went(World { by_user: false }, answered[0], "t", .Stop)?) == ["run.interrupt"]
     }
 }
