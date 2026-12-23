@@ -547,10 +547,10 @@ test "why an agent didn't start is in the inbox once, until a later start works"
 test "one thread is the same by each of its spellings, and in Rex an id is compared as it is" {
     for app in [data.Runtime.T3, .Rex] {
         let in_t3: bool = app == .T3
-        for other in ["mcp:t-1", "T-1", "mcp:T-1"] {
-            assert same_thread(text_of("t-1"), text_of(other), app) == in_t3 && same_thread(text_of(other), text_of("t-1"), app) == in_t3
+        let (first, others): (str, Vec<str>) = if in_t3 { ("t-1", ["mcp:t-1", "T-1", "mcp:T-1"]) } else { ("rex:p-1", ["p-1", "rex:P-1", "mcp:rex:p-1"]) }
+        for other in others {
             // What was seen of it is taken.
-            let old: data.Agent = an_agent("t-1", .Running)
+            let old: data.Agent = an_agent(first.clone(), .Running)
             old.runtime = .Some(app)
             let w: data.Workspace = followed(old, 1)
             let seen: data.Agent = data.Agent { status: .Completed, thread_id: text_of(other), ..old.clone() }

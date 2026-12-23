@@ -122,7 +122,7 @@ priv fn card_row(boards: data.Workspace, board: data.Board, i: u64, family: Fami
     if card.agent.clone() is .Some(kept) {
         let agent: data.Agent = kept.value
         row.agent = .Some(agent.status)
-        row.runtime = .Some(runtime_of(agent))
+        row.runtime = .Some(agent.runs_in())
         row.background = agent.is_working() && !agent.status.is_active()
         row.to_review = agent.pull_requests.any({ pull => pull.value.state == .Some(.Open) }) && !agent.is_working() && !agent.needs_input()
             && !(agent.settled ?? false) && !is_closed(board, card.column_id)
@@ -182,7 +182,7 @@ priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) 
         .Completed | .Idle => "Finished"
         .Failed => "Failed"
         .Interrupted | .Cancelled | .RolledBack => "Stopped"
-        .Missing => if runtime_of(agent) == .Rex { "Pane missing" } else { "Thread missing" }
+        .Missing => if agent.runs_in() == .Rex { "Pane missing" } else { "Thread missing" }
         .Waiting => "Waiting"
         _ => "Unknown"
     }

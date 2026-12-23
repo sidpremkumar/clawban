@@ -194,3 +194,14 @@ pub fn Agent.gave_back(agent: Agent) -> bool {
     if (agent.settled ?? false) || (agent.turn_dismissed ?? false) { return false }
     !agent.pull_requests.any({ pull => pull.value.state != .Some(.Closed) })
 }
+
+/// Whether both name one thread. T3's go by more than one name; Rex's ids are its own.
+pub fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.Thread>) -> bool {
+    one == other || (!one.text.starts_with("rex:") && !other.text.starts_with("rex:") && thread_key(one) == thread_key(other))
+}
+
+/// A T3 thread's id without what is before the last colon in some, and in lowercase.
+pub fn thread_key(id: base.TextId<base.of.Thread>) -> str {
+    let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
+    std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
+}

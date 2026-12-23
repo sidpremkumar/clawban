@@ -8,7 +8,7 @@ const NO_REASON: str = "The agent's run failed in T3 (no error details)."
 /// `.None` when its thread is gone, and the card has no agent any more. A pane that is gone leaves its branch, its worktree and
 /// its pull requests behind, so its agent stays.
 priv fn after_look(old: data.Agent, seen: Option<data.Agent>, at: base.Moment) -> Option<data.Agent> {
-    let is_rex: bool = runtime_of(old) == .Rex
+    let is_rex: bool = old.runs_in() == .Rex
     if is_rex && (old.settled ?? false) { return .Some(old.clone()) }
     let new: data.Agent = old.clone()
     let is_gone: bool = if seen is .Some(there) { there.status == .Missing } else { true }
@@ -39,13 +39,13 @@ priv fn take_status(mut new: data.Agent, old: data.Agent, seen: data.Agent, at: 
     new.waiting_kind = if seen.waiting_request.is_some() { seen.waiting_kind } else { .None }
     // Only an agent whose run ended is held for work in the background.
     new.background_work = if seen.status.is_active() { .None } else { seen.background_work.clone() }
-    if runtime_of(old) == .Rex && seen.status == .Completed && old.status != .Completed { new.last_finished_at = .Some(seen.last_finished_at ?? at) }
+    if old.runs_in() == .Rex && seen.status == .Completed && old.status != .Completed { new.last_finished_at = .Some(seen.last_finished_at ?? at) }
     if seen.status != .Failed {
         new.failure = .None
         new.failed_at = .None
         return
     }
-    let is_rex: bool = runtime_of(old) == .Rex
+    let is_rex: bool = old.runs_in() == .Rex
     let known: Option<str> = if is_rex { old.failure.clone() } else { .None }
     let why: Option<str> = if seen.failure.is_some() { seen.failure.clone() } else { known }
     new.failure = .Some(if why is .Some(text) { text.clone() } else if is_rex { "Rex agent failed." } else { NO_REASON.clone() })
@@ -62,7 +62,7 @@ priv fn learn_details(mut agent: data.Agent, seen: data.Agent) {
     learn(mut agent.updated_at, seen.updated_at)
     learn(mut agent.last_visited_at, seen.last_visited_at)
     if seen.settled is .Some(on) { agent.settled = flag(on) }
-    if runtime_of(agent) == .Rex {
+    if agent.runs_in() == .Rex {
         if seen.rex.clone() is .Some(pane) { put(mut agent.rex, .Some(pane.value.clone())) }
         // Rex knows nothing of pull requests. Those that come with a look were found on the branch.
         for pull in seen.pull_requests { if !(agent.pull_requests.any { old => old.value.url == pull.value.url }) { agent.pull_requests.push(pull.clone()) } }

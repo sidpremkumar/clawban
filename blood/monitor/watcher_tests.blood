@@ -201,7 +201,7 @@ test "an agent at work is looked at once a minute while T3 is quiet" {
 
 test "news of one thread has that one looked at, and not knowing since when has all looked at once" {
     let agents: Vec<data.Agent> = [an_agent("t-1", .Completed), an_agent("t-2", .Completed)]
-    let one: outside.AgentNews = outside.AgentNews { stamp: "x", threads: .Some([base.TextId<base.of.Thread> { text: "t-2" }]) }
+    let one: outside.AgentNews = outside.AgentNews { stamp: "x", threads: .Some([base.TextId<base.of.Thread> { text: "mcp:T-2" }]) }
     let lost: outside.AgentNews = outside.AgentNews { stamp: "y", threads: .None }
     let news: Vec<outside.AgentNews> = [quiet(1, [])[0].clone(), one, lost]
     for left in quiet(9, []) { news.push(left.clone()) }
@@ -219,6 +219,21 @@ test "a look that failed is made again although T3 is quiet" {
     provide { std.sys.Clock.Test } {
         let m: Morning = sleep_through(Night { boards: boards([an_agent("t-1", .Running)]), ends_s: 20 }, known, true)
         assert m.count("agents.look") == 4 && m.asks.is_empty()
+    }
+}
+
+test "an agent that can't be read is asked again at its turn or when T3 has news of it, and the other one goes on" {
+    let (works, done): (data.Agent, data.Agent) = (an_agent("t-1", .Running), an_agent("t-2", .Completed))
+    let news_at_10: Vec<outside.AgentNews> = [quiet(1, [])[0].clone(), quiet(1, [])[0].clone(), outside.AgentNews { stamp: "x", threads: .Some([done.thread_id.clone()]) }]
+    for left in quiet(99, []) { news_at_10.push(left.clone()) }
+    for (news, looks) in [(quiet(99, []), 1u64), (news_at_10, 2)] {
+        let known: outside.Known = outside.Known { agents: [works.clone(), done.clone()], news }
+        for _ in 0..9 { known.fails.push(("agents.sees t-2", outside.Failed { fault: .Unreadable, why: "T3's row is cut short." })) }
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(Night { boards: boards([works.clone(), done.clone()]), ends_s: 25 }, known, true)
+            assert m.count("agents.look") == looks
+            assert noticed(m) == [.Agent { card: n<base.of.Card>(1), agent: .Some(works.clone()) }]
+        }
     }
 }
 

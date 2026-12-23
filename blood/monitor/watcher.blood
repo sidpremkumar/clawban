@@ -14,6 +14,8 @@ struct Look {
     at: Option<base.Moment> = .None
     /// When it was last seen. `.None` when that is no longer all there is to know: T3 wrote something since, or a look failed.
     seen_at: Option<base.Moment> = .None
+    /// The last look at it failed, and T3 has no news of it since: it is asked again at its next turn, not with every round.
+    unread: bool = false
     /// What was said last, and the card's agent then. The same again isn't said.
     said: Option<(Option<data.Agent>, data.Agent)> = .None
 }
@@ -141,14 +143,20 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
     // One that failed has had its turn too, and is tried again when the next one is due.
     for on in due {
         let i: u64 = w.looks.ensure(on.card.text(), Look {})
-        w.looks.with_value_mut(i, { mut look => look.at = .Some(now) })
+        w.looks.with_value_mut(i, { mut look =>
+            look.at = .Some(now)
+            look.unread = true
+        })
     }
     let .Some(found) = seen else { return }
     let news: Vec<(OnCard, Option<data.Agent>)> = []
     for i in 0..std.num.min<u64>(due.len(), found.len()) {
         // One that couldn't be read isn't gone: nothing is said of it, as when the whole look fails.
         let agent: Option<data.Agent> = match found[i] { .Seen(agent) => .Some(agent.clone()), .Gone => .None, .Unread(_) => { continue } }
-        let _ = w.looks.modify(due[i].card.text(), { mut look => look.seen_at = .Some(now) })
+        let _ = w.looks.modify(due[i].card.text(), { mut look =>
+            look.seen_at = .Some(now)
+            look.unread = false
+        })
         if w.is_news(due[i], agent) { news.push((due[i].clone(), agent)) }
     }
     if news.is_empty() { return }
@@ -179,8 +187,13 @@ fn Watcher.hear_news(mut w: Watcher, agents: Vec<OnCard>, due: Vec<OnCard>) need
     }
     w.stamp = news.stamp.clone()
     for on in agents {
-        let is_new: bool = if news.threads is .Some(threads) { threads.contains(on.agent.thread_id) } else { true }
-        if is_new { let _ = w.looks.modify(on.card.text(), { mut look => look.seen_at = .None }) }
+        let is_new: bool = if news.threads is .Some(threads) { threads.any { one => data.same_thread(one, on.agent.thread_id) } } else { true }
+        if is_new {
+            let _ = w.looks.modify(on.card.text(), { mut look =>
+                look.seen_at = .None
+                look.unread = false
+            })
+        }
     }
 }
 
@@ -195,6 +208,7 @@ fn Watcher.worth_it(mut w: Watcher, agents: Vec<OnCard>, due: Vec<OnCard>, now: 
         if is_rex(on.agent) || next_look(on.agent, .None, w.in_front).is_none() { continue }
         let i: u64 = w.looks.ensure(key.clone(), Look {})
         if turns.contains(key) { w.looks.with_value_mut(i, { mut look => look.at = .Some(now) }) }
+        if w.looks.values_view()[i].unread && !turns.contains(key) { continue }
         let known: Option<base.Moment> = w.looks.values_view()[i].seen_at
         let is_known: bool = if known is .Some(at) { !turns.contains(key) || holds(on.agent, at, now) } else { false }
         if !is_known { out.push(on.clone()) }

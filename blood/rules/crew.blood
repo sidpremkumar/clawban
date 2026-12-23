@@ -86,7 +86,7 @@ fn take_seat(mut board: data.Board, seat: data.Seat, new: data.Coordinator, hand
     let held: Option<json.Kept<data.Coordinator>> = if seat == .Minion { board.minion.clone() } else { board.captain.clone() }
     let taken: json.Kept<data.Coordinator> = json.keep(new.clone())
     if held.clone() is .Some(old) {
-        if old.value.thread_id == new.thread_id {
+        if old.value.runs_in() == new.runs_in() && data.same_thread(old.value.thread_id, new.thread_id) {
             // It still knows what it was told.
             taken.value.instructions_version = if new.instructions_version.is_some() { new.instructions_version } else { old.value.instructions_version }
             taken.value.link = if new.link.is_some() { new.link.clone() } else { old.value.link.clone() }
@@ -109,11 +109,11 @@ fn take_seat(mut board: data.Board, seat: data.Seat, new: data.Coordinator, hand
 priv fn hand_watches(mut board: data.Board, old: base.TextId<base.of.Thread>, new: base.TextId<base.of.Thread>) {
     let kept: Vec<json.Kept<data.PrWatch>> = []
     let has: std.Set<str> = std.Set.new()
-    for watch in board.watched_prs { if watch.value.thread_id == new { let _ = has.insert(watch.value.url.clone()) } }
+    for watch in board.watched_prs { if data.same_thread(watch.value.thread_id, new) { let _ = has.insert(pull_key(watch.value.url)) } }
     for watch in board.watched_prs {
         let own: json.Kept<data.PrWatch> = watch.clone()
-        if own.value.thread_id == old {
-            if !has.insert(own.value.url.clone()) { continue }
+        if data.same_thread(own.value.thread_id, old) {
+            if !has.insert(pull_key(own.value.url)) { continue }
             own.value.thread_id = new.clone()
         }
         kept.push(own)
