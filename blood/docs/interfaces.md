@@ -72,7 +72,7 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
 budget in `scripts/budget.txt`, but for step 5's product: 5,032 lines, 32
-over, if every package there fills its share. The captain accepted up to 5,169. The PR that goes over says so.
+over, if every package there fills its share. The captain accepted up to 5,170. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
@@ -98,7 +98,7 @@ over, if every package there fills its share. The captain accepted up to 5,169. 
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,514 |
+| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,513 |
 | `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 823 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,011 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 597 |
