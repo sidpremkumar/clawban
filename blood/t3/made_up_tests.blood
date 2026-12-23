@@ -5,6 +5,8 @@ namespace t3
 enum Play {
     Does
     Refuses(str)
+    /// Answers after fourteen seconds.
+    Late
     /// Takes the request and says nothing.
     Silent
     /// Says other things every second, never the answer.
@@ -38,6 +40,7 @@ struct World {
     asked: Vec<str> = []
     open: u64 = 0
     heard: u64 = 0
+    late_ms: u64 = 0
 }
 
 /// A layer can't assert, and a statement that fails shows in what comes after.
@@ -59,6 +62,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
             w.asked.push("$url ${headers[0].name}: ${headers[0].value.expose()}")
             w.play = w.plays.remove(0) ?? Play.Does
             w.heard = 0
+            w.late_ms = 14_000
             if w.play is .Shut(fault) {
                 if fault == .TimedOut { w.now += 5_000_000_000 }
                 fail failed(fault, "It didn't open.")
@@ -81,6 +85,13 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
             match w.play {
                 .Does => return .Some("[{\"_tag\":\"Pong\"},$DONE]"),
                 .Refuses(why) => return .Some("{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"message\":${quoted(why)}}}]}}"),
+                .Late => {
+                    if w.late_ms <= wait_ms {
+                        w.now += w.late_ms * 1_000_000
+                        return .Some(DONE.clone())
+                    }
+                    w.late_ms -= wait_ms
+                }
                 .HangsUp => fail failed(.Unreachable, "The connection was closed."),
                 .Chats => {
                     w.now += 1_000_000_000

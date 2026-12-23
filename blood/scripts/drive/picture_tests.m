@@ -1,0 +1,172 @@
+// Pictures from good and bad files, with Blood played here: no window, no GPU. scripts/drive/box_tests.sh builds and runs it.
+#import "../../shell/native/shell.h"
+#import <ImageIO/ImageIO.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <mach/mach.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <stdatomic.h>
+#include <zlib.h>
+
+void shell_picture_ask(uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t), shell_picture_drop(uint64_t, uint64_t), shell_pictures_drop(uint64_t);
+uint64_t shell_picture_next(uint64_t *, size_t);
+
+// Blood's pictures: which are held, and the first pixel and a sum of all of the newest.
+static NSMutableIndexSet *g_held;
+static uint8_t g_pixel[4];
+static uint64_t g_sum;
+static bool g_full;
+static int g_failed;
+uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, size_t len, uint64_t w, uint64_t h) {
+    (void)host, (void)image;
+    if (g_full || len != w * h * 4) return 0;
+    memcpy(g_pixel, rgba, 4), g_sum = crc32(0, rgba, (uInt)len);
+    static uint64_t last;
+    [g_held addIndex:++last];
+    return last;
+}
+uint64_t blood_ui_image_release(uint64_t host, uint64_t image) { (void)host; [g_held removeIndex:image]; return 1; }
+void shell_wake(void) {}
+
+static void check(const char *name, NSString *have, NSString *want) {
+    bool ok = [have isEqual:want];
+    g_failed += !ok;
+    printf("%s %s%s\n", ok ? "ok  " : "FAIL", name, ok ? "" : [NSString stringWithFormat:@": %@, wanted %@", have, want].UTF8String);
+}
+
+static NSString *g_dir;
+static NSString *at(NSString *name) { return [g_dir stringByAppendingPathComponent:name]; }
+static void ask(uint64_t number, NSString *path, uint64_t w, uint64_t h) {
+    NSData *d = [path dataUsingEncoding:NSUTF8StringEncoding];
+    shell_picture_ask(1, number, d.bytes, d.length, w, h);
+}
+// The next answer within 5 seconds, as "number width x height", with "-" for a picture that can't be shown.
+static NSString *answer(double seconds) {
+    uint64_t is[5];
+    for (double end = CACurrentMediaTime() + seconds; CACurrentMediaTime() < end; usleep(1000))
+        if (shell_picture_next(is, 5)) return is[2] ? [NSString stringWithFormat:@"%llu %llux%llu", is[1], is[3], is[4]] : [NSString stringWithFormat:@"%llu -", is[1]];
+    return @"nothing";
+}
+
+// A half see-through red picture; `turned` as a phone writes one that it held upright.
+static NSData *picture(size_t w, size_t h, bool turned) {
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(NULL, w, h, 8, 0, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextSetRGBFillColor(c, 1, 0, 0, 0.5), CGContextFillRect(c, CGRectMake(0, 0, w, h));
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    NSMutableData *out = [NSMutableData new];
+    CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, CFSTR("public.png"), 1, NULL);
+    CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)@{ (id)kCGImagePropertyOrientation: turned ? @6 : @1 });
+    CGImageDestinationFinalize(to);
+    CFRelease(to), CGImageRelease(image), CGContextRelease(c), CGColorSpaceRelease(srgb);
+    return out;
+}
+
+// What the process has in memory, as Activity Monitor counts it.
+static double megabytes(void) {
+    task_vm_info_data_t is;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&is, &n) ? NAN : is.phys_footprint / 1048576.0;
+}
+
+int main(void) {
+    @autoreleasepool {
+        g_held = [NSMutableIndexSet new];
+        g_dir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        [NSFileManager.defaultManager createDirectoryAtPath:g_dir withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSData *good = picture(400, 200, false);
+        // It says 60,000 by 60,000 in its first lines, and has almost nothing after them.
+        NSMutableData *huge = [good mutableCopy];
+        uint32_t side = htonl(60000), sum;
+        [huge replaceBytesInRange:NSMakeRange(16, 4) withBytes:&side], [huge replaceBytesInRange:NSMakeRange(20, 4) withBytes:&side];
+        sum = htonl((uint32_t)crc32(0, (const Bytef *)huge.bytes + 12, 17)), [huge replaceBytesInRange:NSMakeRange(29, 4) withBytes:&sum];
+        NSDictionary<NSString *, NSData *> *files = @{ @"good": good, @"turned": picture(400, 200, true), @"line": picture(5000, 1, false), @"huge": huge, @"empty": NSData.data,
+            @"text": [@"not a picture" dataUsingEncoding:NSUTF8StringEncoding], @"head": [good subdataWithRange:NSMakeRange(0, 40)] };
+        for (NSString *name in files) [files[name] writeToFile:at(name) atomically:NO];
+        mkfifo(at(@"pipe").UTF8String, 0600);
+        truncate(at(@"big").UTF8String, 0), [NSData.data writeToFile:at(@"big") atomically:NO], truncate(at(@"big").UTF8String, 1ll << 40);
+
+        struct { NSString *name; uint64_t w, h; NSString *want; } cases[] = {
+            { @"good", 100, 100, @"7 100x50" }, { @"good", 1000, 50, @"7 100x50" }, { @"good", 1000, 1000, @"7 400x200" }, { @"good", 0, 0, @"7 1x1" },
+            { @"turned", 100, 100, @"7 50x100" }, { @"line", UINT32_MAX, UINT32_MAX, @"7 4096x1" }, { @"huge", 100, 100, @"7 -" }, { @"empty", 9, 9, @"7 -" }, { @"text", 9, 9, @"7 -" },
+            { @"head", 9, 9, @"7 -" }, { @"pipe", 9, 9, @"7 -" }, { @"big", 9, 9, @"7 -" }, { @"missing", 9, 9, @"7 -" }, { @".", 9, 9, @"7 -" }, { @"/dev/zero", 9, 9, @"7 -" },
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+            ask(7, [cases[i].name hasPrefix:@"/"] ? cases[i].name : at(cases[i].name), cases[i].w, cases[i].h);
+            NSString *got = answer(5);
+            // Each takes the place of the one before, and a failure leaves none.
+            check(cases[i].name.UTF8String, [NSString stringWithFormat:@"%@, %lu held", got, g_held.count], [NSString stringWithFormat:@"%@, %d held", cases[i].want, ![cases[i].want hasSuffix:@"-"]]);
+        }
+        ask(1, at(@"good"), 50, 50), answer(5);
+        check("the colour is told without its alpha", [NSString stringWithFormat:@"%d %d %d", g_pixel[0] > 250, g_pixel[1] < 5, abs(g_pixel[3] - 128) < 3], @"1 1 1");
+        shell_picture_drop(1, 1);
+        g_full = true, ask(1, at(@"good"), 50, 50);
+        check("Blood has no room for another", answer(5), @"1 -");
+        g_full = false;
+
+        // SVG. Where a picture can't be loaded AppKit draws a mark, the same as for one without an address. One within the file is drawn.
+        NSData *red = picture(9, 9, false);
+        [red writeToFile:at(@"red.png") atomically:NO];
+        int web = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in here = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+        socklen_t size = sizeof here;
+        bind(web, (struct sockaddr *)&here, size), listen(web, 9), getsockname(web, (struct sockaddr *)&here, &size), fcntl(web, F_SETFL, O_NONBLOCK);
+        NSString *own = @"<svg xmlns='http://www.w3.org/2000/svg' width='400' height='200'>";
+        NSString *(^from)(NSString *) = ^(NSString *place) { return [NSString stringWithFormat:@"%@<style>@import url('%@');</style><image href='%@' width='400' height='200'/></svg>", own, place, place]; };
+        NSArray<NSArray<NSString *> *> *drawings = @[ @[@"no address", from(@""), @"5 100x50, mark"],
+            @[@"a picture within", from([@"data:image/png;base64," stringByAppendingString:[red base64EncodedStringWithOptions:0]]), @"5 100x50, other"],
+            @[@"a file beside it", from(@"red.png"), @"5 100x50, mark"], @[@"a whole path", from(at(@"red.png")), @"5 100x50, mark"],
+            @[@"a file's address", from([NSURL fileURLWithPath:at(@"red.png")].absoluteString), @"5 100x50, mark"],
+            @[@"the web", from([NSString stringWithFormat:@"http://127.0.0.1:%d/red.png", ntohs(here.sin_port)]), @"5 100x50, mark"],
+            @[@"a broken one", @"<svg", @"5 -"], @[@"not a drawing", @"words", @"5 -"], @[@"a vast one", @"<svg xmlns='http://www.w3.org/2000/svg' width='90000' height='90000'/>", @"5 -"] ];
+        uint64_t mark = 0;
+        for (NSArray<NSString *> *d in drawings) {
+            [d[1] writeToFile:at(@"a.svg") atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+            ask(5, at(@"a.svg"), 100, 100);
+            NSString *got = answer(5);
+            if (!mark) mark = g_sum;
+            check([@"SVG: " stringByAppendingString:d[0]].UTF8String, [got hasSuffix:@"-"] ? got : [NSString stringWithFormat:@"%@, %@", got, g_sum == mark ? @"mark" : @"other"], d[2]);
+        }
+        [[own stringByAppendingString:@"<rect width='400' height='200' fill='#0f0'/></svg>"] writeToFile:at(@"a.svg") atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+        ask(5, at(@"a.svg"), 100, 100), answer(5);
+        check("SVG: its colour", [NSString stringWithFormat:@"%d %d %d", g_pixel[0] < 90, g_pixel[1] > 200, g_pixel[3]], @"1 1 255");
+        check("no SVG asked the web", accept(web, NULL, NULL) < 0 && errno == EAGAIN ? @"none" : @"asked", @"none");
+        close(web), shell_picture_drop(1, 5);
+
+        // A file that gets shorter and longer all the while.
+        __block atomic_bool stop = false;
+        dispatch_semaphore_t ended = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            while (!stop) truncate(at(@"good").UTF8String, 30), [good writeToFile:at(@"good") atomically:NO];
+            dispatch_semaphore_signal(ended);
+        });
+        int answers = 0;
+        for (int i = 0; i < 300; i++) ask(3, at(@"good"), 90, 90), answers += ![answer(5) isEqual:@"nothing"];
+        stop = true, dispatch_semaphore_wait(ended, DISPATCH_TIME_FOREVER);
+        check("a file that changes meanwhile", [NSString stringWithFormat:@"%d", answers], @"300");
+        shell_picture_drop(1, 3);
+
+        double began = CACurrentMediaTime();
+        for (uint64_t i = 0; i < 500; i++) ask(i, at(@"turned"), 90, 90);
+        bool quick = CACurrentMediaTime() - began < 0.5;
+        for (uint64_t i = 0; i < 500; i += 2) shell_picture_drop(1, i);
+        ask(1, at(@"turned"), 40, 40);
+        int got = 0;
+        while (![answer(got < 250 ? 5 : 0.05) isEqual:@"nothing"]) got++;
+        check("500 at once don't hold up the main thread, and those dropped or asked again meanwhile aren't answered", [NSString stringWithFormat:@"%d %d %lu", quick, got, g_held.count], @"1 250 250");
+        shell_pictures_drop(1);
+        check("a window that closes drops its own", [NSString stringWithFormat:@"%lu", g_held.count], @"0");
+
+        // Each is 11 MB decoded. Through malloc, 16 of them stayed for good.
+        [picture(2000, 1400, false) writeToFile:at(@"large") atomically:NO];
+        double before = megabytes();
+        for (int i = 0; i < 20; i++) @autoreleasepool { ask(1, at(@"large"), 2000, 1400), answer(5), shell_picture_drop(1, 1); }
+        double more = megabytes() - before;
+        check("20 large pictures, each dropped, leave less than 60 MB", more < 60 ? @"less" : [NSString stringWithFormat:@"%.0f MB", more], @"less");
+        [NSFileManager.defaultManager removeItemAtPath:g_dir error:NULL];
+    }
+    if (g_failed) printf("%d failed\n", g_failed);
+    return g_failed > 0;
+}

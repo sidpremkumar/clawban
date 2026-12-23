@@ -75,10 +75,8 @@ priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -
     let runs = db.runs(ids)?
     let subagents: Map<str, Vec<str>> = Map.new()
     for row in db.rows(SUBAGENTS, [ids.clone(), now.minus(ABANDONED).text()])? {
-        let of = row.text(0) ?? ""
-        let list = subagents.lookup(of) ?? []
-        list.push(row.text(1) ?? "")
-        subagents.insert(of, list)
+        let at = subagents.ensure(row.text(0) ?? "", [])
+        subagents.push_at(at, row.text(1) ?? "")
     }
     let providers = db.rows(PROVIDERS, [ids.clone()])?
     for row in db.rows(THREADS, [ids.clone()])? {

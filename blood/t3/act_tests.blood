@@ -130,11 +130,16 @@ test "T3's command comes back in time and says what to do" {
 
 test "an action with many steps ends within 75 seconds and begins none it can't end" {
     provide { std.sys.Host, Sqlite, Writer } {
-        // The command takes 60 s of them, so the turn is asked to stop but its answer isn't waited for in full.
-        let slow = World { plays: [.Shut(.TimedOut), .Silent], ran: [outside.Ran { status: 0, output: "", errors: "" }] }
-        assert went(slow, BUSY, "t", send("second", .Interrupt))?.took_ms <= 75_000
+        // Eight sessions, and each answer takes fourteen seconds: five end, and the sixth gets only what is left.
+        let eight = "INSERT INTO orchestration_v2_projection_provider_sessions VALUES ${std.text.join(["('s$i', 't', 'ready')" for i in 0..8], ", ")}"
+        let slow = went(World { plays: [Play.Late for i in 0..8] }, "${BUSY}$eight", "t", .Restart)?
+        assert slow.took_ms == 75_000 && slow.said.len() == 6 && failure_of(slow).fault == .TimedOut
         let sessions = "INSERT INTO orchestration_v2_projection_provider_sessions VALUES ('a', 't', 'ready'), ('b', 't', 'ready')"
         let two = went(World {}, "${BUSY}$sessions", "t", .Restart)?
         assert two.failed.is_none() && two.said.len() == 2
+        // One has ended, so it isn't as if nothing had happened.
+        let half = went(World { plays: [.Does, .Refuses("no")] }, "${BUSY}$sessions", "t", .Restart)?
+        assert failure_of(half).fault == .TimedOut && failure_of(half).quoted == "no"
+        assert failure_of(went(World { plays: [.Refuses("no")] }, "${BUSY}$sessions", "t", .Restart)?).fault == .Refused
     }
 }

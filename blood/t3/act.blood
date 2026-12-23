@@ -47,9 +47,9 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
         .Stop => if e.queue()?.active is .Some(run) { e.stop(run, "Stopped by the user", true)? },
         .SetModel(model) => {
             let rows = e.rows(PROVIDER)?
-            let now: Option<str> = if rows.is_empty() { .None } else { rows[0].text(0) }
+            let now: str = if rows.is_empty() { "" } else { rows[0].text(0) ?? "" }
             let choice = object([("instanceId", quoted(model.provider)), ("model", quoted(model.model))])
-            let same = now.is_none() || now == .Some(model.provider)
+            let same = now == "" || now == model.provider
             e.tell(if same { "thread.model-selection.set" } else { "provider.switch" }, [("modelSelection", choice)])?
         }
         .Settle(true) => {
@@ -59,9 +59,16 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
         .Settle(false) => e.tell("thread.unsettle", [("reason", quoted("user"))])?,
         .Rename(.Some(title)) => e.tell("thread.metadata.update", [("title", quoted(title))])?,
         .Rename(.None) => e.tell("thread.metadata.update", [("regenerateTitle", "true")])?,
-        .Restart => for row in e.rows(SESSIONS)? {
-            e.tell("provider-session.detach", [("providerSessionId", quoted(row.text(0) ?? "")), ("reason", quoted("client-requested"))])?
-        },
+        .Restart => {
+            let ended: u64 = 0
+            for row in e.rows(SESSIONS)? {
+                e.tell("provider-session.detach", [("providerSessionId", quoted(row.text(0) ?? "")), ("reason", quoted("client-requested"))]) catch { why => {
+                    if ended == 0 { fail why.clone() }
+                    fail outside.Failed { fault: .TimedOut, why: "Only some of the agent's sessions were ended. ${why.why}", quoted: why.quoted.clone() }
+                } }
+                ended += 1
+            }
+        }
     }
 }
 

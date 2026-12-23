@@ -67,13 +67,13 @@ fn run_status(all: Vec<Run>) -> data.AgentStatus {
 fn Db.runs(mut db: Db, ids: str) -> Map<str, Vec<Run>> needs { Sqlite } fails { outside.Failed } {
     let runs: Map<str, Vec<Run>> = Map.new()
     for row in db.rows(RUNS, [ids.clone()])? {
-        let of = row.text(0) ?? ""
-        let list = runs.lookup(of) ?? []
-        list.push(Run {
+        let run = Run {
             ordinal: row.number(1) ?? 0, status: status_of(row.text(2) ?? ""), held: row.text(3) is .Some("1" | "true"), started: row.flag(4),
             completed_at: row.time(5), silent: row.flag(6),
-        })
-        runs.insert(of, list)
+        }
+        // In place: a copy of the list for each run would cost the square of the runs.
+        let at = runs.ensure(row.text(0) ?? "", [])
+        runs.push_at(at, run)
     }
     runs
 }
