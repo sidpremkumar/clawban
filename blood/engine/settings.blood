@@ -62,7 +62,7 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
 }
 
 /// The page of the settings. No key or token is in it, not even a part of one.
-fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { services: o.services(), board_actions: o.board_actions(), ready: o.ready.clone(), settings: o.settings.value.clone() } }
+fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready.clone(), settings: o.settings.value.clone() } }
 
 /// Those of the first board with its own, until the user set a list for all.
 priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
@@ -84,14 +84,18 @@ fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: o.
 
 /// Takes what `set_up` found out. Whoever ran it says so here, before the answer goes out.
 pub fn Owner.has_set_up(mut o: Owner, came: SetUp) {
-    let (rows, ready): (data.Connections, Map<str, bool>) = (o.connections(), o.ready.clone())
+    let (rows, ready, hooks, tools): (data.Connections, Map<str, bool>, Vec<data.HookRow>, Vec<data.ToolsRow>) = (o.connections(), o.ready.clone(), o.hooks.clone(), o.tools.clone())
     for row in came.services {
         o.stood.retain({ old => old.service != row.service })
         o.stood.push(row.clone())
     }
     if came.ready is .Some(now) { o.ready = now.clone() }
+    if !came.hooks.is_empty() { o.hooks = came.hooks.clone() }
+    if came.tools.len() == 1 && !o.tools.is_empty() {
+        for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli { o.tools[i] = came.tools[0].clone() } }
+    } else if !came.tools.is_empty() { o.tools = came.tools.clone() }
     if came.only_rex is .Some(is) { o.only_rex = is }
-    if o.connections() != rows || o.ready != ready { o.tell([.Settings]) }
+    if o.connections() != rows || o.ready != ready || o.hooks != hooks || o.tools != tools { o.tell([.Settings]) }
 }
 
 /// Which of these `app_done` can do. By name, so that a new one is refused until somebody builds it.

@@ -85,7 +85,7 @@ test "only the user has Clawban set up outside, no rule is asked, and what nobod
             let refused: Done = o.act_all([data.Ask { change: "b", by, command: hook.clone() }], AT)
             assert why(refused.answers[0]) == "Only the user changes how Clawban is set up." && refused.after.is_empty()
         }
-        assert why(try o.act(data.Ask { change: "c", by: .User, command: .App(.Tools { cli: .Codex, on: true }) }, AT)) == NOT_YET
+        assert why(try o.act(data.Ask { change: "c", by: .User, command: .App(.Open { at: .Board(HOME) }) }, AT)) == NOT_YET
     }
 }
 
@@ -93,7 +93,7 @@ test "what takes long is only for the user, is left to others and not remembered
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
         let secret: data.Command = .App(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some("made-up-key") })
-        for command in [secret.clone(), .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.ConnectT3)] {
+        for command in [secret.clone(), .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.ConnectT3), .App(.Tools { cli: .Claude, on: true })] {
             for by in agents() {
                 let refused: Done = o.act_all([data.Ask { change: "b", by, command: command.clone() }], AT)
                 assert why(refused.answers[0]) == "Only the user changes how Clawban is set up." && refused.after.is_empty()
@@ -120,6 +120,10 @@ test "what a service said stands until another setting of it, and is told once" 
         assert page.services == rows && page.ready == ready && o.last() == before + 1
         o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, only_rex: .Some(true) })
         assert !o.connections().offers_rex && o.last() == before + 1
+        // One command line alone changes its own row.
+        let looks: Vec<Vec<data.ToolsRow>> = [[stands(.Claude, .Missing), stands(.Codex, .Missing)], [stands(.Codex, .Installed)]]
+        for tools in looks { o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, tools: tools.clone() }) }
+        assert o.settings_page().tools == [stands(.Claude, .Missing), stands(.Codex, .Installed)] && o.last() == before + 3
         let _ = o.act_all([setting("rex.enabled", "false"), setting("grafana.url", "\"https://other.example\"")], AT)
         assert o.services().map({ row => row.state }) == [.Works, .Off, .Works, .Unchecked]
         // Rex is here, off and alone.
@@ -152,3 +156,5 @@ test "the review buttons of a board are on the page until the user sets a list, 
         assert set.board_actions.is_empty() && set.settings.review.value.actions == .Some([])
     }
 }
+
+priv fn stands(cli: data.RexCli, state: data.ToolsState) -> data.ToolsRow { data.ToolsRow { cli, state: .Some(state) } }

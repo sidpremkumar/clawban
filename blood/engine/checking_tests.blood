@@ -11,7 +11,7 @@ struct KeyRing {
     meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
 }
 
-layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Secrets {
+layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools {
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
         told_ring(ring, "try $name$address")?
         "Ada"
@@ -27,6 +27,10 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
         Shared.with_mutex(ring) { mut d => d.asked.push("look ${std.json.encode(service)}") }
         data.ServiceRow { service, state: .NeedsSetup }
     }
+    fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Unreadable, why: "Not JSON." } } else { .Missing } }
+    fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "hook")? }
+    fn tools(cli: data.RexCli) -> data.ToolsState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Refused, why: "Only the installed Clawban." } } else { .Installed } }
+    fn set_tools(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "tools ${std.json.encode(cli)} $on")? }
     fn is_here(app: data.Runtime) -> bool { Shared.with_mutex(ring) { mut d => d.here.contains(app) } }
     fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } { Shared.with_mutex(ring) { mut d => d.secrets.lookup(name).map({ move text => outside.Secret.new(text) }) } }
     fn may_set() fails { outside.Failed } { Shared.with_mutex(ring) { mut d => if d.cant_keep is .Some(why) { fail why.clone() } } }
@@ -156,4 +160,15 @@ test "looking again asks every service, and T3 Code is asked once it is connecte
     }
     let (refused, ring) = at_ring([.ConnectT3], KeyRing { fails: unwell(.NotReady) })
     assert fault_of(refused[0]) == .Some(.NotReady) && ring.asked == ["connect"]
+}
+
+test "how the command lines stand is looked at again, and after a change that one alone" {
+    let (came, ring) = at_ring([.Recheck, .Tools { cli: .Codex, on: true }], KeyRing {})
+    let .Ok(all) = came[0] else { assert false; return }
+    let .Ok(one) = came[1] else { assert false; return }
+    assert all.hooks.map({ row => row.state }) == [.Some(.Missing), .Some(.Missing), .None] && all.hooks[2].trouble == .Some("Not JSON.")
+    assert all.tools.map({ row => row.state }) == [.Some(.Installed), .Some(.Installed), .None] && all.tools[2].trouble == .Some("Only the installed Clawban.")
+    assert one.tools == [data.ToolsRow { cli: .Codex, state: .Some(.Installed) }] && ring.asked[4] == "tools \"codex\" true"
+    let (failed, ring) = at_ring([.Tools { cli: .Claude, on: false }], KeyRing { fails: unwell(.TimedOut) })
+    assert fault_of(failed[0]) == .Some(.TimedOut) && ring.asked.len() == 1
 }

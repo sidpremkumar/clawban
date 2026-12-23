@@ -1,4 +1,4 @@
-/// Keys and sign-ins, for the settings. Each of these may take minutes, so it runs on a thread of its own, and is answered when it
+/// Keys, sign-ins and the agents' command lines, for the settings. Each of these may take minutes, so it runs on a thread of its own, and is answered when it
 /// is done. No key is in an answer, a failure or a log.
 namespace engine
 
@@ -7,16 +7,19 @@ namespace engine
 
 /// What came of it. `ready` is `.None` when nothing about the secrets can have changed. `only_rex`: Rex is
 /// on this Mac and T3 Code isn't, `.None` when nobody looked.
-pub struct SetUp { pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None, pub only_rex: Option<bool> = .None }
+pub struct SetUp {
+    pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None, pub only_rex: Option<bool> = .None
+    pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = []
+}
 
-pub bundle SetsUp = { outside.Accounts, outside.Secrets }
+pub bundle SetsUp = { outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools }
 
 const SECRETS: [str; 4] = [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]
 /// Longer than any key, and short enough for a header.
 const LONGEST_KEY: u64 = 4_096
 
 /// Whether it is for `set_up` and not for `carry_out`.
-pub fn takes_long(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 }
+pub fn takes_long(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 || what is .Tools { .. } }
 
 /// Does one of the commands that `takes_long` names, which only the user may ask for: `Owner` saw to that. `EndSignIn` must not wait
 /// behind a `SignIn`. What it gives goes to `Owner.has_set_up`. `grafana` is the
@@ -37,9 +40,25 @@ pub fn set_up(what: data.AppCommand, grafana: str, signing_in: Shared<std.sync.M
             outside.Accounts.connect_t3()?
             SetUp { answer: told_of(["Connected to T3 Code."]), services: [outside.Accounts.stands(.T3)], ready: ready() }
         }
-        .Recheck => SetUp { answer: told_of([]), services: [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]], ready: ready(), only_rex: .Some(outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3)) }
+        .Recheck => SetUp {
+            answer: told_of([]), services: [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]], ready: ready(), only_rex: .Some(outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3))
+            hooks: [hook_row(cli) for cli in CLIS], tools: [tools_row(cli) for cli in CLIS]
+        }
+        .Tools { cli, on } => {
+            outside.AgentTools.set_tools(cli, on)?
+            SetUp { answer: told_of([]), tools: [tools_row(cli)] }
+        }
         _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
+}
+
+const CLIS: [data.RexCli; 3] = [.Claude, .Codex, .Agy]
+
+priv fn tools_row(cli: data.RexCli) -> data.ToolsRow needs { outside.AgentTools } {
+    match (try outside.AgentTools.tools(cli)) { .Ok(state) => data.ToolsRow { cli, state: .Some(state) }, .Err(why) => data.ToolsRow { cli, trouble: .Some(why.why.clone()) } }
+}
+priv fn hook_row(cli: data.RexCli) -> data.HookRow needs { outside.RexHooks } {
+    match (try outside.RexHooks.hook(cli)) { .Ok(state) => data.HookRow { cli, state: .Some(state) }, .Err(why) => data.HookRow { cli, trouble: .Some(why.why.clone()) } }
 }
 
 priv fn not_that(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }

@@ -338,6 +338,11 @@ pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
 /// Clawban's hook in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
 @derive(std.Json, Eq) pub struct HookRow { pub cli: RexCli, pub state: Option<HookState> = .None, pub trouble: Option<str> = .None }
 
+/// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
+/// Clawban's tools in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
+@derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None }
+
 // The secrets, by their names in `SettingsPage.ready`, `AppCommand.SetSecret` and the file of keys; the first three are the Rust app's.
 pub const LINEAR_KEY: str = "linear-api-key"
 /// The tokens of the sign-in, as JSON.
@@ -346,7 +351,9 @@ pub const GRAFANA_TOKEN: str = "grafana-api-key"
 pub const T3_TOKEN: str = "t3-token"
 
 @derive(std.Json, Eq) pub struct SettingsPage {
-    pub hooks: Vec<HookRow> = [], pub services: Vec<ServiceRow> = []
+    pub hooks: Vec<HookRow> = [], pub tools: Vec<ToolsRow> = [], pub services: Vec<ServiceRow> = []
+    /// The whole path of the bridge that agents' command lines start, for one that Clawban can't tell itself.
+    pub bridge: str = ""
     /// The review buttons of the first board with its own, for as long as `review.actions` was never set. The first change saves the
     /// whole list.
     pub board_actions: Vec<json.Kept<ReviewAction>> = []
