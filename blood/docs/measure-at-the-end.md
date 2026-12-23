@@ -19,10 +19,18 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   `clawban/blood-build-2d-scrolling-and-the-basic-s-71c4`, which adds only `spikes/list-sweep/`, with a README on how to run it.
 - **2e, the web view for canvases:** five rounds of memory, with the web view's own processes counted, on both sides.
   The branch of 2e has the view (`shell/page.blood`); no script for this is on it yet.
+- **3b, a table that is still being written:** it is laid out whole for each word that comes in. One more word cost 0.3 ms at 50 rows of
+  four cells, 0.9 ms at 200 and 1.7 to 1.9 ms at 400 (release, the whole frame without a window, on a busy Mac, 24 words each).
+  To see at the end: whether a frame drops while a table of 200 rows is written in a window.
+- **3b, the last step of a drag over text:** at a load of 47 it was missing 0.1 s after the drag, and there 1.5 s after it without another
+  event. To take on a calm Mac: the case `chat drag` of [`scripts/drive`](../scripts/drive/cases/chat/drag.txt) (a release build, pictures
+  after about 0.1, 0.4 and 0.8 s), and the same drag in 2c's text window, without the chat.
 - **4a, engine and MCP server:** `quick`, `extra` and `idle`, three rounds, 75 seconds to 2.5 minutes, no window. At 200% of a core or more
   for the rest of the Mac a case is spoiled and repeated once. How: [the proof's README](../proofs/engine-mcp/README.md#still-to-measure).
+- **5b, opening the boards:** loading a file of 5,000 cards took 112 ms on a quiet Mac, Rust 33 ms; saving 37 and 33. `store` parses it twice, once
+  strictly and once into the records, so look there first. `scripts/store/check.sh` ends with both times, no window, about 3 minutes.
 - **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
-  The script is `scripts/engine/measure.py` on the branch of 6c.
+  The script is `scripts/engine/measure.py` on the branch of 6c. Every save copies, compares and writes all boards: see what that takes.
 
 **CPU only on a calm Mac:** the rest of the Mac under 150% of a core on average, and never over 200%. This comes on top of the limits
 in the scripts. Memory and frames at rest can be taken on a busy Mac, with `measure.sh --memory`.
