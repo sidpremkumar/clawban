@@ -1,0 +1,51 @@
+namespace outside
+
+priv fn fake() -> Shared<std.sync.Mutex<System>> {
+    let page: Response = Response { status: 200, headers: Map.new(), body: [] }
+    let ran: Ran = Ran { status: 0, output: "", errors: "" }
+    Shared.new_mutex<System>(System { web: [page.clone(), page.clone(), page], ran: [ran.clone(), ran], lines: ["hi"] })
+}
+
+test "in a dry run a request passes when it is a GET or says that it reads" {
+    let state: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move state)
+    provide { FakeSystem(state) } { provide { DryRun } {
+        assert Web.ask(Request { url: "a" })?.status == 200 && Web.ask(Request { method: "POST", url: "b", reads: true })?.status == 200
+        for method in ["POST", "PUT", "PATCH", "DELETE", "get"] { assert (try Web.ask(Request { method: method.clone(), url: "c" })).is_err() }
+    } }
+    assert asked(state) == ["GET a", "POST b"]
+}
+
+test "in a dry run a socket opens and hears, and says only what reads" {
+    let state: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move state)
+    provide { FakeSystem(state) } { provide { DryRun } {
+        let socket: u64 = Sockets.open("ws", [])?
+        Sockets.send(socket, "list", true)?
+        assert (try Sockets.send(socket, "start", false)).is_err() && Sockets.next(socket, 0)? == .Some("hi")
+        Sockets.close(socket)
+    } }
+    assert asked(state) == ["connect ws", "say list", "hang up"]
+}
+
+test "in a dry run only a program that reads is run or started" {
+    let state: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move state)
+    provide { FakeSystem(state) } { provide { DryRun } {
+        assert Programs.run(Run { tool: "git", args: ["status"], reads: true })?.status == 0
+        let _ = Programs.follow(Run { tool: "rex", args: ["events"], reads: true })?
+        assert (try Programs.run(Run { tool: "git", args: ["push"] })).is_err()
+        assert (try Programs.follow(Run { tool: "rex", args: ["new"] })).is_err()
+    } }
+    assert asked(state) == ["run git status", "follow rex events"]
+}
+
+test "in a dry run the Mac is only asked whether an app is there" {
+    let state: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move state)
+    provide { FakeSystem(state) } { provide { DryRun } {
+        assert !Desktop.grant(.HasApp("app"))?
+        for wish in [data.Wish.Badge(1), data.Wish.Show { what: "https://example.com", app: .None }] { assert (try Desktop.grant(wish)).is_err() }
+    } }
+    assert asked(state).len() == 1
+}
