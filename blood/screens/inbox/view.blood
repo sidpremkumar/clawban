@@ -2,8 +2,9 @@
 namespace screens.inbox
 
 /// The most room a line takes.
-priv const READABLE: f32 = 720.0
-priv const SIDE: f32 = 14.0
+const READABLE: f32 = 720.0
+const SIDE: f32 = 14.0
+const TRAY_SIDE: f32 = 10.0
 priv const GAP: f32 = 8.0
 /// How tall the tray's bar is, and the least its open list gets.
 const BAR: f32 = 28.0
@@ -69,7 +70,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
 
 priv fn draw_line(mut v: ui.View<In>, s: Inbox, in_tray: bool, i: u64, t: kit.Theme) {
     let (line, shown) = if in_tray { (s.tray.lines[i], s.tray.scroll.shown()) } else { (s.tab.lines[i], s.tab.scroll.shown()) }
-    let side: f32 = if in_tray { 10.0 } else { SIDE }
+    let side: f32 = if in_tray { TRAY_SIDE } else { SIDE }
     let key = match line { .Heading { of, .. } => match of { .Agents => "heading-agents", .Minion => "heading-minion", .Review => "heading-review" }, .Nothing => "nothing", .Fold { .. } => "fold", .Settled { at } => "settled-${item_key(s.rows[at])}", _ => s.key_at(line) }
     // The form that is used is drawn out of sight too, for the keyboard, and has no room there.
     let away = i < shown.first || i >= shown.end
@@ -79,7 +80,7 @@ priv fn draw_line(mut v: ui.View<In>, s: Inbox, in_tray: bool, i: u64, t: kit.Th
             match line {
                 .Heading { of, count } => draw_heading(mut v, s, of, count, t)
                 .Agent { at } => draw_agent(mut v, s, s.agents[at], t)
-                .Item { at } => draw_item(mut v, s, s.rows[at], t)
+                .Item { at } => draw_item(mut v, s, s.rows[at], in_tray, t)
                 .Nothing => v.col("empty", ui.Box { pad: ui.Insets { top: 40.0 } }) { mut v => kit.empty_state(mut v, "zero", .Empty, "tray", "Inbox zero", "Nothing is waiting on you. Decisions and actions the minion brings, and agents blocked on an answer, show up here.", t) { _ => } }
                 .Fold { count } => kit.fold(mut v, "resolved", if !in_tray { "Resolved, $count" } else if s.settled { "Hide resolved" } else { "Show resolved" }, s.settled, t, .Settled) { _ => }
                 .Settled { at } => draw_settled(mut v, s.rows[at].item, t)
@@ -145,14 +146,12 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, t: kit.Them
 }
 
 /// Something the minion raised: what it is about, its options, a reply, and what else can be done with it.
-priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, t: kit.Theme) {
+priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: bool, t: kit.Theme) {
     let (key, item) = (item_key(row), row.item.clone())
     let .Some(ask) = s.ask(key) else { return }
     let (icon, kind) = match item.kind { .Decision => ("arrow.triangle.branch", "Decision"), .Action => ("hand.raised", "Action"), .Fyi => ("info.circle", "FYI") }
     let summary: str = data.without_tag(item.summary)
-    let detail: str = item.detail.trim().clone()
-    let has_more = detail != "" && detail != item.summary && detail != summary
-    let is_open = has_more && s.sent.draft(key, ask.id) is .Some(it) && it.more
+    let (has_more, is_open) = (detail_of(item) != "", s.is_open(row))
     let card: Option<data.CardRow> = if row.card is .Some(id) { s.cards.find { one => one.id == id } } else { .None }
     let look = kit.ButtonLook { disabled: s.sent.is_busy(key) }
     draw_well(mut v, is_held(row) || row.in_review, t) { mut v =>
@@ -168,7 +167,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, t: kit.Theme
             if card is .Some(it) { kit.button(mut v, "card", if it.issue is .Some(issue) { "$issue ${it.title}" } else { it.title }, kit.ButtonLook { kind: .Bare, icon: "square.stack", tip: "Open the card" }, t, .Show(.Card(it.id))) }
             if has_more { kit.button(mut v, "more", if is_open { "Hide message" } else { "Full message" }, kit.ButtonLook { kind: .Bare }, t, .More { key: key.clone() }) }
         } }
-        if is_open { v.text_box("detail", detail, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+        if is_open { draw_told(mut v, s, key, in_tray, t) }
         draw_form(mut v, s, key, ask, "Reply to the minion", t)
         v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
             kit.button(mut v, "dismiss", "Dismiss", look, t, .Dismiss { key: key.clone() })

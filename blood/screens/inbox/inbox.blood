@@ -17,6 +17,8 @@ const SETTLED_IN_TRAY: u64 = 10
     App { card: base.Id<base.of.Card>, is_rex: bool }
     /// A page that an agent asks the user to open, always an `http` or `https` address.
     Page { url: str }
+    /// A `clawban://` link in what the minion wrote. The window looks up whether there is such a thing.
+    Link { url: str }
 }
 
 pub enum Out {
@@ -27,6 +29,8 @@ pub enum Out {
     Show(Place)
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
+    /// Code out of a message, for the clipboard.
+    Copy { text: str }
     /// What to do to the box a message is written in.
     Box { slot: u32, order: kit.composer.Order }
 }
@@ -36,6 +40,8 @@ pub enum In {
     Form { key: str, ask: str, what: kit.FormIn }
     /// All of an item's message, or only what it is about.
     More { key: str }
+    /// Something in an item's full message.
+    Told { key: str, in_tray: bool, what: ToldIn }
     Dismiss { key: str }
     /// The captain takes it up with the user.
     Discuss { key: str }
@@ -84,6 +90,8 @@ pub struct Inbox {
     sent: screens.sent.Sent = screens.sent.Sent.new()
     /// The tab shows the message board.
     has_crew: bool = false
+    told: Vec<Told> = []
+    sizes: kit.text.Sizes = kit.text.Sizes {}
     crew: Crew
 }
 
@@ -275,6 +283,7 @@ pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
             let i = s.sent.typing(key, row.item.id.text)
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
+        .Told { key, in_tray, what } => s.on_told(key, in_tray, what)
         .Dismiss { key } => if s.item(key) is .Some(row) { s.asks_for(key, .Inbox(.Dismiss { board: row.board, item: row.item.id.clone(), on_own: false })) }
         .Discuss { key } => if s.item(key) is .Some(row) { s.asks_for(key, .Inbox(.Discuss { board: row.board, item: row.item.id.clone(), on: true })) }
         .Show(place) => if !(place is .Page { url }) || base.is_web(url) { s.outs.push(.Show(place.clone())) }

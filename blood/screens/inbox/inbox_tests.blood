@@ -38,7 +38,12 @@ fn request(kind: data.RequestKind, choices: Vec<str> = [], url: Option<str> = .N
     data.Request { choices: choices.map({ label => data.InboxOption { label: label.clone() } }), id: "r-1", kind, text: "What the agent wants", url: url.clone() }
 }
 
-fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w, 0) }) }
+fn prepared(mut a: Shown) { a.s.prepare(760.0, 400.0, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }) }
+fn Rig.settle(mut r: Rig) {
+    // The window does this before it draws.
+    prepared(mut r.a)
+    hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w, 0) })
+}
 fn Rig.takes(mut r: Rig, page: data.Page) { r.a.s.take(page); r.settle() }
 fn Rig.board(mut r: Rig, cards: Vec<data.CardRow>) { r.takes(.Board(data.BoardPage { board: data.Board { created_at: ago(99), id: id(1), name: "Harbour", sort_order: json.Order { value: 1.0 } }, cards: cards.clone() })) }
 fn Rig.asks(mut r: Rig, card: data.CardRow, one: data.Request) { r.takes(.Card(data.CardPage { card: data.Card { board_id: id(1), column_id: id(50), created_at: ago(9), updated_at: ago(9), id: card.id, sort_order: json.Order { value: 1.0 }, title: card.title.clone() }, requests: [one.clone()], row: card.clone() })) }
@@ -160,6 +165,27 @@ test "an item can be talked over with the captain, its message unfolds, and its 
     r.press("Discuss with captain")
     r.press("Discuss with captain")
     assert r.sent() == [(.Inbox(.Discuss { board: id(1), item: base.TextId { text: "ib-1" }, on: true }), false)]
+}
+
+test "an item's full message is drawn as Markdown, and its links and its code are of use" {
+    let card = "4000AAAA-0000-0000-8000-000000000001"
+    let words = "# Plan\n\n- [the page](https://example.com/plan)\n- [the card](clawban://card/$card)\n- [a file](file:///etc)\n\n```\nlet lamp = 1\n```"
+    let r = rig([item(1, 3, "[fyi] Lamps", .Fyi, [], words)])
+    assert r.a.s.told.is_empty()
+    r.press("Full message")
+    let key = item_key(r.a.s.rows[0])
+    assert r.a.s.told.len() == 2 && r.a.s.told[0].wide > r.a.s.told[1].wide && r.says().contains("Plan") && !r.says().contains("](")
+    let links = r.a.s.told[0].laid.links.len()
+    for link in 0..links.to_u32() + 2 { r.a.s.on(.Told { key: key.clone(), in_tray: false, what: .Link { link } }, mut ui.Cmds.new<In>()) }
+    assert r.shown() == [Place.Page { url: "https://example.com/plan" }, .Link { url: "clawban://card/$card" }]
+    for pane in 0..3u32 { r.a.s.on(.Told { key: key.clone(), in_tray: true, what: .Copy { pane } }, mut ui.Cmds.new<In>()) }
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Copy { text } && text.trim() == "let lamp = 1"
+    // Another zoom lays it out again, and a message that is closed or answered is laid out no more.
+    r.a.t = kit.Theme.new(.Light, .Mac, kit.Zoom.nearest(1.5))
+    r.settle()
+    assert r.a.s.told[0].zoom == 1.5
+    r.takes(.Inbox([]))
+    assert r.a.s.told.is_empty()
 }
 
 test "an agent is answered in place once its question is here, and else in its app" {

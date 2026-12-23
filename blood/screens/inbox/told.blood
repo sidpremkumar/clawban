@@ -1,0 +1,82 @@
+/// An item's full message: its Markdown laid out for the tab and for the tray, and what is done in it.
+namespace screens.inbox
+
+/// What is around the words of an item, on both sides together: the well's room and its border.
+priv const AROUND: f32 = 22.0
+priv const NARROWEST: f32 = 80.0
+
+/// One that is open, as wide as it is there.
+struct Told { key: str, in_tray: bool, text: str, wide: f32, zoom: f32, laid: kit.text.Laid }
+
+pub enum ToldIn {
+    /// Links and code count from 1.
+    Link { link: u32 }
+    Copy { pane: u32 }
+    /// Code that is wider than its room.
+    Slide { x: f32, y: f32, by: f32 }
+}
+
+/// What there is to read beside the summary, if anything.
+fn detail_of(item: data.InboxItem) -> str {
+    let detail: str = item.detail.trim().clone()
+    if detail == item.summary || detail == data.without_tag(item.summary) { "" } else { detail }
+}
+
+fn Inbox.is_open(s: Inbox, row: data.InboxRow) -> bool { detail_of(row.item) != "" && s.sent.draft(item_key(row), row.item.id.text) is .Some(it) && it.more }
+
+/// Lays out the messages that are open, once for each width. The window calls it before it draws, with the width of the tab and of the
+/// tray, or 0 for the one that isn't on show.
+pub fn Inbox.prepare(mut s: Inbox, tab: f32, tray: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    let (zoom, out): (f32, Vec<Told>) = (t.zoom.factor(), [])
+    let open: Vec<(str, str)> = [(item_key(row), detail_of(row.item)) for row in s.rows if row.item.resolved_at.is_none() && s.is_open(row)]
+    for (key, text) in open {
+        for (in_tray, room, side) in [(false, tab, SIDE), (true, tray, TRAY_SIDE)] {
+            if room <= 0.0 { continue }
+            let wide = std.num.max(std.num.min(room - 2.0 * side, READABLE) - AROUND, NARROWEST)
+            if s.told.view_of().find_index({ it => it.key == key && it.in_tray == in_tray && it.text == text && it.wide == wide && it.zoom == zoom }) is .Some(i) {
+                if s.told.try_remove(i) is .Some(it) { out.push(move it) }
+                continue
+            }
+            let laid = kit.text.lay_message(kit.text.parse_blocks(text), wide, zoom, kit.text.LinkIndex {}, { words, font => s.sizes.of(words, font, measure) })
+            out.push(Told { key: key.clone(), in_tray, text: text.clone(), wide, zoom, laid: move laid })
+        }
+    }
+    s.told = move out
+}
+
+/// A link goes to a page of the web or to a place in the app, and nowhere else.
+priv fn place_of(url: str) -> Option<Place> {
+    if base.is_web(url) { .Some(.Page { url: url.clone() }) } else if kit.text.AppLink.parse(url) is .Some(_) { .Some(.Link { url: url.clone() }) } else { .None }
+}
+
+fn Inbox.on_told(mut s: Inbox, key: str, in_tray: bool, what: ToldIn) {
+    let .Some(i) = s.told.view_of().find_index({ it => it.key == key && it.in_tray == in_tray }) else { return }
+    match what {
+        .Link { link } => if link > 0 && link.to_u64() <= s.told[i].laid.links.len() {
+            if place_of(s.told[i].laid.links[link.to_u64() - 1]) is .Some(place) { s.outs.push(.Show(place)) }
+        }
+        .Copy { pane } => if pane > 0 && pane.to_u64() <= s.told[i].laid.panes.len() {
+            if s.told[i].laid.panes[pane.to_u64() - 1].code is .Some(r) { s.outs.push(.Copy { text: s.told[i].laid.text[r.from..r.to].clone() }) }
+        }
+        .Slide { x, y, by } => { let _ = s.told[i].laid.slide(x, y, by) }
+    }
+}
+
+fn draw_told(mut v: ui.View<In>, s: Inbox, key: str, in_tray: bool, t: kit.Theme) {
+    let .Some(i) = s.told.view_of().find_index({ it => it.key == key && it.in_tray == in_tray }) else { return }
+    let one: view Told = s.told[i]
+    let paint = kit.text.Paint { bands: [], top: 0.0, bottom: one.laid.h }
+    one.laid.draw(paint, t, one.wide, mut v, { act => In.Told { key: key.clone(), in_tray, what: match act { .Open { link } => .Link { link }, .CopyCode { pane } => .Copy { pane } } } }, { move e => hears(one.laid, key, in_tray, e) })
+}
+
+/// A press on a link opens it. A wheel that moves code sideways moves it, and else the list.
+priv fn hears(l: kit.text.Laid, key: str, in_tray: bool, e: ui.InputEvent) -> ui.Reply<In> {
+    match e.kind {
+        .Down { button: .Left, .. } => { let link = l.link_under(e.x, e.y); if link > 0 { .Send(.Told { key: key.clone(), in_tray, what: .Link { link } }) } else { .Pass } }
+        .Wheel { dx, dy, precise } => {
+            let what = kit.ScrollIn.Wheel { by: dy, t_ns: e.time_ns, precise }
+            if dx.abs() > dy.abs() { .Send(.Told { key: key.clone(), in_tray, what: .Slide { x: e.x, y: e.y, by: dx } }) } else if in_tray { .Send(.TrayList { what }) } else { .Send(.List { what }) }
+        }
+        _ => .Pass
+    }
+}
