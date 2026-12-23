@@ -17,7 +17,7 @@ line here is open**, that is until every line says "merged".
 | A board that comes to the front is looked at right away | 6 | 6d | merged |  |
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
-| A notification is taken back once it no longer holds | 6 | 6c | in PR #N | – |
+| A notification is taken back once it no longer holds | 6 | 6c | in PR #619 | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
@@ -75,7 +75,7 @@ line here is open**, that is until every line says "merged".
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
-| Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | in PR #N | 250 / 80 |
+| Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | in PR #619 | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
