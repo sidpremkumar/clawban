@@ -617,7 +617,8 @@ agent can start that program too; the engine decides what they may do. Neither t
 
 ## The settings
 
-A row in `tables/settings.blood` has a setting's key, kind, first value, title and words. `blood run tables.make.main` writes
+A row in `tables/settings.blood` has a setting's key, kind, first value, title and words, the section of the Settings window it
+is in (none when it is set elsewhere) and what its menu offers. The sections stand there too. `blood run tables.make.main` writes
 `data/generated/settings.blood` from it, and the docs. Of the 57 keys in `rust/docs/settings-keys.md`
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;

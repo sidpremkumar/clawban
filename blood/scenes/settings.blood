@@ -1,0 +1,34 @@
+/// Settings on made-up values. What is set stays while the scene shows; nothing is saved, asked of macOS or updated.
+namespace scenes
+
+/// The slots of its boxes, away from the chat's.
+const SETTINGS_SLOT: u32 = 100
+
+fn made_up_settings(t: kit.Theme) -> screens.settings.Screen {
+    let s = screens.settings.Screen.new(ui.key("window").child("scene").child("all").child("settings"), SETTINGS_SLOT, t)
+    s.around = screens.settings.Around { version: "1.4 (210)", updates: .Some(screens.settings.Updates { says: "Up to date." }), alerts: .NotAsked }
+    let all = data.Settings {}
+    all.captain.value.instructions = "Tie up every open thread before you sail."
+    s.show(data.SettingsPage { settings: all }, 1)
+    s
+}
+
+fn draw_settings(t: kit.Theme, s: screens.settings.Screen, mut v: ui.View<Msg>) {
+    v.scope("scene", { move what: screens.settings.In => Msg.Settings { what: move what } }) { mut v =>
+        v.stack("all", ui.Box.fill()) { mut v =>
+            screens.settings.draw(mut v, "settings", s, t)
+            screens.settings.draw_over(mut v, "above", s, t)
+        }
+    }
+}
+
+/// The boxes' orders go to the shell. Every setting is taken, and what only an app or an engine can do isn't done.
+fn settings_outs(mut s: screens.settings.Screen, mut asks: Vec<shell.Ask<Win, Msg>>) {
+    for one in std.mem.replace(mut s.outs, []) {
+        match one {
+            .Box { slot, order } => asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .Do(.App(.Set { key, .. })) => s.answered(key, "")
+            _ => ()
+        }
+    }
+}
