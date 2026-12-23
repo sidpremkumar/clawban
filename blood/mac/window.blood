@@ -166,6 +166,17 @@ fn Window.to_save(mut w: Window) -> Option<json.Kept<Left>> {
     .Some(w.left.clone())
 }
 
+/// Saves it if it is time, and gives why it couldn't. Then the next change or the quit saves it, and nothing tries before.
+fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str needs { std.sys.Fs, std.sys.Random } {
+    let .Some(left) = w.to_save() else { return "" }
+    let now = prefs.clone()
+    now.file = left.clone()
+    try { held.save_prefs<Left>(now)?; "" } catch { why => {
+        w.saved = std.u64.MAX
+        why.text()
+    } }
+}
+
 /// The page with it may come before the answer that names it, or after.
 priv fn Window.go_to_made(mut w: Window) {
     let .Some(id) = w.made else { return }
