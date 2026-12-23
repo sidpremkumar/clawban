@@ -67,3 +67,13 @@ test "a stranger gets nothing, and a tool must have a name we know" {
         assert no(is_by(.Minion { board: id_of() }, true), false, wants(name, "")).starts_with("200 role_allowlist: ")
     }
 }
+
+test "the user and Clawban itself are refused every tool, confined or not" {
+    for by in [data.Caller.User, .Clawban] {
+        for (is_confined, has_pane_token) in [(false, false), (false, true), (true, false), (true, true)] {
+            for tool in tables.tools() {
+                std.test.assert_eq(tool.name, no(is_by(by, is_confined), has_pane_token, wants("clawban_${tool.name}", "b-1")), "401 not_an_agent: Missing or wrong bearer token.")
+            }
+        }
+    }
+}
