@@ -45,8 +45,24 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
     match errand.command {
         .Agent(.Settle { card, settled, remove_worktree }) => settle(card, settled, remove_worktree, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
+        .Agent(.Send { thread, reset_loop, .. }) => send_on(errand, thread, reset_loop)?
         _ => try simply(errand)
     }
+}
+
+/// A message that is to reset a paused loop does so once it got through, and not when nobody knows whether it did. For the user's
+/// own, whoever sees that they wrote says so, never this.
+priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, reset_loop: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    if (try simply(errand)) is .Err(why) { return .Err(why.clone()) }
+    if reset_loop && !errand.by_user && boards_now()? is .Some(boards) {
+        for c in boards.cards {
+            if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) {
+                tell(.LoopReset { card: c.value.id })?
+                break
+            }
+        }
+    }
+    .Ok(())
 }
 
 /// What needs nothing but the command.
@@ -66,10 +82,14 @@ priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
     }
 }
 
+priv fn boards_now() -> Option<data.Workspace> needs { data.Engine } fails { data.Gone } {
+    let page: Option<data.Page> = try { .Some(data.Engine.read(.Everything)?) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    if page is .Some(.Everything(boards)) { .Some(boards.clone()) } else { .None }
+}
+
 /// The card's agent as the engine has it now, and the Rex workspace of the card, else of its board.
 priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data.RexWorkspace>), outside.Failed> needs { data.Engine } fails { data.Gone } {
-    let page: Option<data.Page> = try { .Some(data.Engine.read(.Everything)?) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
-    if page is .Some(.Everything(boards)) {
+    if boards_now()? is .Some(boards) {
         for c in boards.cards {
             if c.value.id != card { continue }
             let .Some(agent) = c.value.agent.clone() else { break }

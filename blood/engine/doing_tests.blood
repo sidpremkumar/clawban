@@ -129,6 +129,20 @@ test "taking the agent off a card lets go of a pane and leaves a thread be" {
     assert nobody.asked.is_empty() && nobody.failed[0].1.fault == .NotFound
 }
 
+test "a message that is to reset a paused loop does so once it got through, for the card of its thread" {
+    // Whether it says so, whether the user sent it, to which thread, what goes wrong, and whether the loop is reset.
+    let cases: Vec<(bool, bool, str, Option<outside.Fault>, bool)> = [
+        (true, false, "t", .None, true), (false, false, "t", .None, false), (true, true, "t", .None, false), (true, false, "nobody's", .None, false)
+        (true, false, "t", .Some(.Refused), false), (true, false, "t", .Some(.TimedOut), false)
+    ]
+    for (reset_loop, by_user, thread, fault, is_reset) in cases {
+        let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go on.", deliver: .Steer, reset_loop })
+        let came: Seen = does([Errand { command: send, by_user }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
+        assert came.asked.len() == 1 && came.failed.is_empty() == fault.is_none()
+        assert came.told == (if is_reset { [data.Noticed.LoopReset { card: FIRST }] } else { [] })
+    }
+}
+
 test "an act says whether the user did it, and none is done again by itself" {
     let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t" }
     let acts: Vec<data.AgentCommand> = [
