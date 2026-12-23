@@ -53,8 +53,10 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
    trap takes about 0.1 s. Nobody has to call at intervals, so both sleep while nothing happens.
 3. **When the engine dies, the app starts it again** and reads all it shows anew (`News.missed`). An `Answer` comes only
    after the save, so nothing confirmed is lost; what wasn't confirmed is asked again with the same `change`.
-4. **Both say their build first**, with `Hello`. The app ends an engine of any other build, older or newer, and starts its
-   own. The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
+4. **Both say their build first**, with `Hello`. The app asks nothing of an engine of any other build, older or
+   newer, but to `Quit`. An engine takes that only from the app it lies beside, whose code it read at its start. So one that an
+   update left behind refuses it, and ends by itself 30 seconds after its own app is gone. The app waits for that, and then starts
+   its own. The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
    isn't running.
 5. **One engine for a data folder**, whichever copy of the app starts it. It takes the folder's lock (`store`) before it reads
    anything, and ends at once when another has it. The app then talks to that one, if it is of its build.
