@@ -24,6 +24,9 @@ line here is open**, that is until every line says "merged".
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | being built | – |
 | The card's page says which card its own is part of | 6 | 3c | being built | – |
 | The settings say which model a project starts with | 6 | 6e | being built | – |
+| Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
+| The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
+| Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, pasted pictures, and links that open | 8 | 3b | being built | 400 / 150 |
@@ -33,37 +36,40 @@ line here is open**, that is until every line says "merged".
 | Settings: the models, and the last part | 8 | 6e | being built | – |
 | Missions, with their questions | 8 | 6b | being built | – |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
-| The claw that carries an answer to a mission's mate | 8 | open | not begun | 250 / 60 |
-| The Shipping Yard | 8 | open | not begun | 700 / 200 |
+| The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
+| The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
 | Canvases | 8 | 6h | being built | – |
-| The canvas beside a mission's decisions | 8 | open | not begun | 150 / 50 |
+| The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page, and the calendar for its due date | 8 | 3c | being built | 1,965 / 550, and 170 / 40 in step 2 |
-| The rows to pick a model from, for every screen that asks for one | 8 | 3c | in PR #585 | – |
+| The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a repository or labels from | 8 | 6g | not begun | – |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 6a | being built | – |
-| The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | open | not begun | – |
-| Why a card stays in its column, and where it goes next | 8 | open | not begun | 90 / – |
+| The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built | – |
+| Why a card stays in its column, and where it goes next | 8 | 3c | not begun | 90 / – |
 | Days in words, such as "tomorrow" and "3 days ago" | 8 | 3c | being built | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
-| What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | open | not begun | 50 / – |
-| Why GitHub is silent, in the list of pull requests | 8 | open | not begun | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | open | not begun | 40 / – |
-| Times on screen are renewed every minute, but not in a hidden window | 8 | open | not begun | 15 / – |
-| The captain's panel comes back as it was left, and what closes or covers it | 8 | open | not begun | 150 / – |
-| `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | open | not begun | 136 / – |
+| What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | not begun | 50 / – |
+| Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | not begun | 40 / – |
+| Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
+| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | not begun | 150 / – |
+| `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
-| The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | open | not begun | 105 / 40 |
-| Pull requests: their pages and lists | 8 | open | not begun | 3,000 / 889 |
+| The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
+| Pull requests: their pages and lists | 8 | 6d | not begun | 3,000 / 889 |
 | Quick task, search and import | 8 | 6e, 6f | being built | 1,200 / 343 |
+| New Session: its window | 8 | 6a | not begun | 750 / 350 |
+| New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
+| Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | being built | 180 / 50 |
-| Where a `clawban://` link and Back and Forward lead | 8 | open | not begun | 120 / 40 |
-| The length and the still picture of a video in a chat | 8 | open | not begun | 80 / 25 |
-| The texts for a bug report and for a chat's debug text | 8 | open | not begun | 100 / 30 |
-| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | open | not begun | 60 / 20 |
-| The Getting Started tour, and Diagnostics | 8 | open | not begun | 500 / 167 |
-| The iPhone app | 9 | open | not begun | 3,000 / 1,000 |
-| Updates, signing, and the switch to the new app | 10 | open | not begun | 2,000 / 1,000 |
+| Where a `clawban://` link and Back and Forward lead | 8 | 6c | not begun | 120 / 40 |
+| The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
+| The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
+| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
+| The Getting Started tour, and Diagnostics | 8 | 6e | not begun | 500 / 167 |
+| The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
+| Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |
