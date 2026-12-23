@@ -240,7 +240,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 2,000 lines, 700 of tests.*
+*Budget: 2,000 lines, 440 of tests. Step 6 owes this step 560 more lines of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 
