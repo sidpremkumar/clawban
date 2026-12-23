@@ -60,9 +60,9 @@ The last two columns are filled in as each step closes.
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
 | [2 Window](#2-window) | 12,550 | 8,700 | | |
-| [3 Board and chat](#3-board-and-chat) | 8,450 | 4,330 | | |
+| [3 Board and chat](#3-board-and-chat) | 8,390 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,470 | 3,960 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,530 | 3,960 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 26,700 | 26,000 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 23,330 | 12,600 | | |
@@ -159,7 +159,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 8,450 lines, 4,330 of tests.*
+*Budget: 8,390 lines, 4,330 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 
@@ -193,7 +193,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 6,470 lines, 3,960 of tests.*
+*Budget: 6,530 lines, 3,960 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 

@@ -25,7 +25,7 @@ priv fn Owner.tell_card(mut o: Owner, card: base.Id<base.of.Card>) {
 /// `ticket` is the card's issue as it was read for `how.from_ticket`. The card may be about another one by now, and an agent isn't
 /// told of an issue that isn't its card's.
 fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready needs { std.sys.Random } fails { data.Refused } {
-    let .Some(at) = o.boards.value.cards.find_index({ c => c.value.id == card }) else { fail data.Refused { why: "That card no longer exists." } }
+    let .Some(at) = o.boards.value.cards.find_index({ c => c.value.id == card }) else { fail data.Refused { why: data.CARD_GONE } }
     let there: data.Card = o.boards.value.cards[at].value.clone()
     if how.from_ticket && ticket is .Some(read) {
         if !(crew.issue_of(there) is .Some(issue) && issue.issue_id == read.link.issue_id) { fail data.Refused { why: "The card isn't about ${read.link.identifier} any more. Nothing was started." } }
@@ -109,6 +109,6 @@ priv fn stop(agent: data.Agent, steps: bool) -> Option<str> needs { outside.Agen
     let is_stopped: bool = (try outside.Agents.act(agent.thread_id, .Settle(true), false)).is_ok()
     if agent.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
     if !is_stopped { return .Some(still_there(agent.link)) }
-    if own_worktree(agent) is .Some(path) && (try outside.Repos.remove(path, .GivenUp, steps)).is_err() { return .Some("Its worktree is still there.") }
+    if agent.own_worktree() is .Some(path) && (try outside.Repos.remove(path, .GivenUp, steps)).is_err() { return .Some("Its worktree is still there.") }
     .None
 }
