@@ -68,6 +68,7 @@ fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
+    Outside.after(s.owner.say_left(s.now()))
     s.owner.take_rusts(s.now())
     let waits: Vec<Waiting> = []
     let came: Result<(), std.sys.IoError> = try {

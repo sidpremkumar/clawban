@@ -1,0 +1,38 @@
+namespace engine
+
+fn said_left(o: Owner) -> Vec<str> { [i.value.detail.clone() for i in o.boards.value.boards[0].value.inbox if i.value.detail.starts_with("Clawban ended while the agent was starting.")] }
+
+test "a card whose agent was starting when the engine ended says so once, and not when the start was over" {
+    for (is_over, came) in [(false, false), (false, true), (true, false)] {
+        provide { Real } {
+            let o: Owner = opened("one")?
+            in_t3(mut o)
+            assert o.act_all([data.Ask { change: "a", by: .User, command: .Agent(.Start { card: FIRST, how: how() }) }], AT).after.len() == 1 && underway(opened("two")?.boards).len() == 1
+            if is_over { o.end_card(FIRST) }
+            let next: Owner = opened("two")?
+            if came { next.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("t") })) }
+            let _ = next.say_left(AT)
+            assert said_left(next).len() == (if is_over || came { 0 } else { 1 }) && underway(opened("three")?.boards).is_empty()
+        }
+    }
+}
+
+test "no rule starts somebody beside a coordinator who was starting when an engine ended, until the user asks" {
+    provide { files.Fake, PassesOn, Wants, Syncs, Plain, OnThisMac } {
+        let seats: Vec<data.Seat> = [.MissionMate(MISSION), .Captain]
+        let o: Owner = opened("one")?
+        assert o.act_all([plan("a"), press("b", .Captain)], AT).after.len() == 2
+        // Also the engine after the next one knows, and no other rule's wish ends it, nor the same command from anybody but the user.
+        for name in ["two", "three"] {
+            o = opened(name)?
+            assert o.say_left(AT).is_empty()
+            assert underway(o.boards).map({ u => u.is_left }) == [true, true]
+            for ask in [plan("$name plan"), data.Ask { change: "$name agent", by: .Agent, ..open_tab("") }, data.Ask { change: "", by: .Clawban, ..open_tab("") }] { assert o.act_all([ask.clone()], later(100_000)).after.is_empty() }
+        }
+        // By opening the mission's tab, though not within five minutes, or with the button.
+        assert o.act_all([open_tab("c")], later(299)).after.is_empty() && o.act_all([press("d", .Captain)], later(299)).after.len() == 1
+        assert o.act_all([open_tab("e")], later(300)).after.len() == 1 && underway(o.boards).all({ u => !u.is_left })
+        for seat in seats { o.start_ended(HOME, seat, .None, later(301)) }
+        assert underway(opened("four")?.boards).is_empty()
+    }
+}

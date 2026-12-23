@@ -28,6 +28,14 @@ fn seat_for(command: data.Command) -> Option<(base.Id<base.of.Board>, data.Seat)
 
 fn Owner.is_starting(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> bool { o.starts.any({ s => s.board == board && s.seat == seat && s.ended.is_none() }) }
 
+/// A rule's wish waits a while after a failure, and beside somebody who may be running until the user asks, if only by opening the mission's tab.
+fn Owner.holds_off(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, asks: Vec<data.Ask>, at: base.Moment) -> bool {
+    if asks.any({ a => seat_for(a.command) == .Some((board, seat)) }) { return false }
+    let opens: bool = seat is .MissionMate(id) && asks.any({ a => a.by == .User && a.command is .Mission(.ShowLive { mission, .. }) && mission == .Some(id) })
+    (!opens && underway(o.boards).any({ u => u.is_left && u.what == .Seat { board, seat } }))
+        || o.starts.any({ s => s.board == board && s.seat == seat && s.ended is .Some(why) && at.since(why.since).ms < RETRY_AFTER.ms })
+}
+
 /// `errands` without the starts that aren't to be made now. Those that stay are under way from here on. Who asked for one that is
 /// under way already reads so in the answer.
 fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut answers: Vec<Result<data.Answer, data.Refused>>, at: base.Moment) -> Vec<Errand> {
@@ -55,7 +63,7 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
         if seat_for(errand.command) is .Some((board, seat)) {
             if o.is_starting(board, seat) { continue }
             let is_asked: bool = asked.contains((board, seat))
-            if !is_asked && o.starts.any({ s => s.board == board && s.seat == seat && s.ended is .Some(why) && at.since(why.since).ms < RETRY_AFTER.ms }) { continue }
+            if o.holds_off(board, seat, asks, at) { continue }
             o.starts.retain({ s => s.board != board || s.seat != seat })
             o.starts.push(Begun { board, seat, is_asked })
             o.tell([.Board(board), .Health])
@@ -77,7 +85,8 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
 /// Whoever carries out a `Crew.Start` or a `Crew.Replace` calls this once it is over, also after a time limit or a trap: until then
 /// nobody else is started for that seat. First the engine has to hear of it as `Noticed.Crew` or `Noticed.MateFailed`, or a
 /// rule would see the seat empty and ask again. `trouble` is why nobody new sits there.
-pub fn Owner.start_ended(mut o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>, at: base.Moment) {
+pub fn Owner.start_ended(mut o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>, at: base.Moment) needs { Rules, Saves } {
+    o.start_over(.Seat { board, seat }, at)
     o.starts.retain({ s => s.board != board || s.seat != seat })
     if trouble is .Some(text) { o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: text.clone() }) }) }
     o.tell([.Board(board), .Health])

@@ -41,6 +41,7 @@ test "what runs beside the engine asks it from its own thread, and hears when th
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
         defer std.sys.Net.close_quiet(move listener)
         let b: Bench = bench(dir.path(), listener)?
+        set_underway(mut b.server.owner.boards, [Underway { what: .Card(FIRST), since: AT }])
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
         provide { Inside(desk.door, desk.bell) } {
@@ -52,7 +53,7 @@ test "what runs beside the engine asks it from its own thread, and hears when th
                 assert std.tasks.Task.join_ok(move watcher) == 0 && is_good
             }
         }
-        assert titles(b.server.owner)[0] == "Prune" && std.sys.Fs.read_text(dir.join(FILE)?)?.contains("\"Prune\"")
+        assert underway(b.server.owner.boards).is_empty() && titles(b.server.owner)[0] == "Prune" && std.sys.Fs.read_text(dir.join(FILE)?)?.contains("\"Prune\"")
     }
 }
 
