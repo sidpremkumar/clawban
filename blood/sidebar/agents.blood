@@ -83,9 +83,8 @@ pub fn Sidebar.next_look(s: Sidebar) -> Option<base.Moment> {
 
 /// "web-app #42", from the address of a pull request.
 fn pull_name(p: data.Pull) -> str {
-    let parts: Vec<str> = p.url.split("/")
-    for i in 2..parts.len() { if parts[i] == "pull" { return "${parts[i - 1]} #${p.number}" } }
-    "#${p.number}"
+    let .Some((repo, number)) = data.pull_parts(p.url) else { return "#${p.number}" }
+    "${repo.split("/")[1]} #$number"
 }
 
 /// Whole minutes: "<1m", "12m", "2h 5m".

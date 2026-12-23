@@ -643,6 +643,8 @@ test "an agent with work to review opens its pull request, and of several the us
     assert r.outs()[0] is .Menu { of: .Reviews(card), y, .. } && card == id(32) && y > 0.0
     let (two, one) = (r.a.s.menu(.Reviews(id(32)), { what => what.clone() }).lines(), r.a.s.menu(.Agent(id(31)), { what => what.clone() }).lines())
     assert two.contains("widgets #42") && two.contains("widgets #43") && one.contains("Open PR on GitHub") && one.contains("Open Chat") && !one.contains("Mark as Read")
+    // Also of a repository with the name of a part of the address.
+    assert pull_name(data.Pull { url: "https://github.com/acme/pull/pull/7", ..pull(7) }) == "pull #7" && pull_name(data.Pull { url: "", ..pull(7) }) == "#7"
 }
 
 priv fn of(service: data.Service, state: data.ServiceState) -> data.ServiceRow { data.ServiceRow { service, state } }
