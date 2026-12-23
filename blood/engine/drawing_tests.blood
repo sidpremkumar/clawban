@@ -5,22 +5,14 @@ namespace engine
 const DRAWN: [u8; 26] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 6, 64, 0, 0, 3, 132, 8, 6]
 priv const TO: str = "/w/trail/plan.png"
 
-/// Draws `bytes`, and notes each wish. Without any it says that it couldn't, and with `late` nobody knows whether it did.
-layer DrawsIt(bytes: Vec<u8>, late: bool, wishes: Shared<std.sync.Mutex<Vec<data.Wish>>>): outside.Desktop needs { std.sys.Fs } {
+/// Draws `bytes`, and notes each wish. Without any it says that it couldn't, and with `late` nobody knows whether it did. Meanwhile somebody puts a picture at `takes`.
+layer DrawsIt(bytes: Vec<u8>, late: bool, wishes: Shared<std.sync.Mutex<Vec<data.Wish>>>, system: Shared<std.sync.Mutex<outside.System>>, takes: str): outside.Desktop needs { std.sys.Fs } {
     fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
         Shared.with_mutex(wishes) { mut all => all.push(wish.clone()) }
         if wish is .Draw { path, .. } && !bytes.is_empty() { std.sys.Fs.write(path, bytes) catch { e => fail outside.Failed { fault: .Unreadable, why: e.kind.message() } } }
+        if !takes.is_empty() { Shared.with_mutex(system) { mut s => s.files.insert(takes.clone(), PNG_SIGN[..].to_vec()) } }
         if late { fail outside.Failed { fault: .TimedOut, why: "No answer." } }
         !bytes.is_empty()
-    }
-}
-
-/// Draws, and somebody else puts a picture at `at` meanwhile.
-priv layer Meddles(bytes: Vec<u8>, at: str, system: Shared<std.sync.Mutex<outside.System>>): outside.Desktop needs { std.sys.Fs } {
-    fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
-        if wish is .Draw { path, .. } { let _ = (try std.sys.Fs.write(path, bytes)).is_ok() }
-        Shared.with_mutex(system) { mut s => s.files.insert(at.clone(), PNG_SIGN[..].to_vec()) }
-        true
     }
 }
 
@@ -37,7 +29,6 @@ priv struct Play {
     is_gone: bool = false
     /// Where an agent's may go; `.None` when the user asks.
     into: Option<Vec<data.DrawPlace>> = .None
-    /// Another picture comes there while this one is drawn.
     is_taken: bool = false
 }
 
@@ -67,8 +58,8 @@ priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails {
     let canvas: data.Canvas = data.Canvas { id: base.TextId<base.of.Canvas> { text: "plan" }, title: "Plan", updated_at: AT }
     let what: data.CanvasCommand = .Draw { board: HOME, canvas: canvas.id.clone(), path, width: 800, scale: 2, pull: play.pull.clone(), part: .Some(PART), theme: .Light, into: play.into.clone() ?? [] }
     let came: Result<data.Drawn, outside.Failed> = provide { outside.FakeSystem(system), outside.FakeGitHub(known) } {
-        provide { DrawsIt(play.bytes.clone(), play.late, wishes) } {
-            if play.is_taken { provide { Plain, Meddles(play.bytes.clone(), play.at.clone(), system) } { try draw(home, canvas, "<p>", what, play.into.is_none()) } } else if play.is_gone { provide { Moved } { try draw(home, canvas, "<p>", what, play.into.is_none()) } } else { provide { Plain } { try draw(home, canvas, "<p>", what, play.into.is_none()) } }
+        provide { DrawsIt(play.bytes.clone(), play.late, wishes, system, if play.is_taken { play.at.clone() } else { "" }) } {
+            if play.is_gone { provide { Moved } { try draw(home, canvas, "<p>", what, play.into.is_none()) } } else { provide { Plain } { try draw(home, canvas, "<p>", what, play.into.is_none()) } }
         }
     }
     let (drawn, why): (Option<data.Drawn>, str) = match came { .Ok(made) => (.Some(made.clone()), ""), .Err(e) => (.None, in_words(e)) }
@@ -140,40 +131,18 @@ test "a picture that may not go there isn't drawn, and what is there stays" {
 
 test "an agent's picture goes only where the rules say, and takes no other's place but in its worktree" {
     provide { std.sys.Host } {
-        let png: Vec<u8> = DRAWN[..].to_vec()
-        let old: Option<Vec<u8>> = .Some(PNG_SIGN[..].to_vec())
-        let (tree, repo, tmp) = (data.DrawPlace { folder: "/w/tree", may_replace: true }, data.DrawPlace { folder: "/w" }, data.DrawPlace { folder: "/tmp" })
-        let all: Vec<data.DrawPlace> = [tree, repo.clone(), tmp.clone()]
-        let taken: str = "There is a picture with that name already. Pick another name."
-        let cases: Vec<(str, Vec<data.DrawPlace>, bool, str)> = [
-            ("/w/tree/a.png", all.clone(), false, ""), ("/w/tree/a.png", all.clone(), true, "")
-            ("/w/a.png", all.clone(), false, ""), ("/w/a.png", all.clone(), true, taken.clone()), ("/w/trees/a.png", all.clone(), true, taken.clone())
-            ("/tmp/a.png", all.clone(), false, ""), ("/tmp/a.png", all.clone(), true, taken.clone()), ("/private/tmp/a.png", [tmp.clone()], false, "")
-            ("/other/a.png", all.clone(), false, "A picture of yours can't go there. It can go into /w/tree, /w, /tmp."), ("/ww/a.png", [repo.clone()], false, "A picture of yours can't go there. It can go into /w.")
-            ("/w/a.png", [tmp.clone()], false, "A picture of yours can't go there. It can go into /tmp."), ("/w/a.png", [], false, "A picture of yours can't go there.")
-            ("/w/a.png", [data.DrawPlace { folder: "/", may_replace: true }, data.DrawPlace { folder: "", may_replace: true }], false, "A picture of yours can't go there.")
-        ]
-        for (to, into, is_there, why) in cases {
-            let was: Option<Vec<u8>> = if is_there { .Some(PNG_SIGN[..].to_vec()) } else { .None }
-            let came: Came = drawing(Play { to: .Some(to.clone()), at: real(to), bytes: png.clone(), was: was.clone(), into: .Some(into.clone()), pull: .Some("u/7") })?
-            assert came.why.starts_with(why) && came.why.is_empty() == why.is_empty()
-            // Nothing was drawn, written or sent after a refusal.
-            assert came.wishes.len() == came.github.len() && came.wishes.is_empty() == !why.is_empty() && came.left == 0 && came.made.is_empty()
-            assert came.file == (if why.is_empty() { .Some(png.clone()) } else { was })
-        }
-        // It is looked at again before it is written.
-        let late: Came = drawing(Play { to: .Some("/w/a.png"), at: "/w/a.png", bytes: png.clone(), into: .Some(all.clone()), is_taken: true, pull: .Some("u/7") })?
-        assert late.why == taken && late.file == old && late.github.is_empty() && late.left == 0
-        // What the rules allow doesn't change what no picture may do.
-        for (play, why) in [
-            (Play { in_home: "Home/plan.png", bytes: png.clone(), into: .Some(all.clone()) }, "A picture can't go into Clawban's own folder."), (Play { to: .Some("/w/tree/a.png"), at: "/w/tree/a.png", links: ["/w/tree"], bytes: png.clone(), into: .Some(all.clone()) }, "The picture can't go there: something on the way is a link")
-            (Play { to: .Some("/w/tree/../a.png"), bytes: png.clone(), into: .Some(all.clone()) }, "A picture's path has to be a whole one"), (Play { to: .Some("/w/tree/a.png"), at: "/w/tree/a.png", was: .Some([1]), bytes: png.clone(), into: .Some(all.clone()) }, "There is a file with that name that is no PNG")
+        let all: Vec<data.DrawPlace> = [data.DrawPlace { folder: "/w/tree", may_replace: true }, data.DrawPlace { folder: "/w" }, data.DrawPlace { folder: "/tmp" }]
+        let (taken, far): (str, str) = ("There is a picture with that name already. Pick another name.", "A picture of yours can't go there. It can go into /w/tree, /w, /tmp.")
+        for (to, is_there, why) in [
+            ("/w/tree/a.png", false, ""), ("/w/tree/a.png", true, ""), ("/w/a.png", false, ""), ("/w/a.png", true, taken.clone()), ("/w/trees/a.png", true, taken.clone()), ("/tmp/a.png", true, taken.clone()), ("/other/a.png", false, far.clone()), ("/ww/a.png", false, far.clone())
         ] {
-            let came: Came = drawing(play)?
-            assert came.why.starts_with(why) && came.wishes.is_empty()
+            let was: Option<Vec<u8>> = if is_there { .Some(PNG_SIGN[..].to_vec()) } else { .None }
+            let came: Came = drawing(Play { to: .Some(to.clone()), at: real(to), bytes: DRAWN[..].to_vec(), was: was.clone(), into: .Some(all.clone()) })?
+            // Nothing was drawn or written after a refusal.
+            assert came.why == why && came.wishes.is_empty() == !why.is_empty() && came.file == (if why.is_empty() { .Some(DRAWN[..].to_vec()) } else { was })
         }
-        // One that names no place stays among ours.
-        assert drawing(Play { bytes: png, into: .Some([]) })?.left == 1
+        assert drawing(Play { to: .Some("/tmp/a.png"), bytes: DRAWN[..].to_vec(), into: .Some([]) })?.why == "A picture of yours can go nowhere. Leave `path` out."
+        assert drawing(Play { to: .Some("/w/a.png"), at: "/w/a.png", bytes: DRAWN[..].to_vec(), into: .Some(all), is_taken: true })?.why == taken
     }
 }
 

@@ -96,6 +96,7 @@ priv fn room_for(home: str, asked: str) -> Option<Vec<u8>> needs { outside.Other
 /// Refused unless the user picked the place, or one of `into` is above it that takes the picture. [[room_for]] comes first.
 priv fn allow(asked: str, is_there: bool, into: Vec<data.DrawPlace>, by_user: bool) needs { std.sys.Fs } fails { outside.Failed } {
     if by_user { return }
+    if into.is_empty() { fail undrawn("A picture of yours can go nowhere. Leave `path` out.") }
     let above: Vec<data.DrawPlace> = [place.clone() for place in into if place.folder.len() > 1 && is_in(real(asked), real(place.folder))]
     if above.is_empty() { fail undrawn("A picture of yours can't go there. It can go into ${std.text.join(into.map({ place => place.folder.clone() }), ", ")}.") }
     if is_there && !above.any({ place => place.may_replace }) { fail undrawn("There is a picture with that name already. Pick another name.") }
