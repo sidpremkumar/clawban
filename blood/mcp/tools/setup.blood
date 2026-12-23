@@ -137,7 +137,7 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     let starts: bool = call.flag("start_mate")? ?? false
     if starts && !has_place { fail refused("`start_mate: true` requires `t3_project`.") }
     if call.text("mate_instructions")? is .Some(text) { edits.push(.CaptainInstructions(.Some(text))) }
-    if call.texts("pr_labels")? is .Some(labels) { edits.push(.PrLabels(labels_in(labels))) }
+    if call.texts("pr_labels")? is .Some(labels) { edits.push(.PrLabels(data.tidy_labels(labels))) }
     let seats: bool = !starts && (call.flag("make_me_mate")? ?? true)
     let given: Option<str> = call.words("mate_thread_id")?
     // On a Rex board a new session takes the seat, so the calling thread can't.

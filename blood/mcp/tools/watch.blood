@@ -38,8 +38,8 @@ priv fn Call.watcher(call: Call, board: data.Board) -> base.TextId<base.of.Threa
     fail refused("Only \"${board.name}\"'s captain or minion can watch PRs (Clawban messages the thread that asked).")
 }
 
-/// One that was settled has no seat any more.
-priv fn mate_of(m: data.Mission) -> Option<base.TextId<base.of.Thread>> { if m.has_mate() { thread_of(m.mate) } else { .None } }
+/// One that was settled has no seat any more, and a mission that is over has none.
+priv fn mate_of(m: data.Mission) -> Option<base.TextId<base.of.Thread>> { if m.has_mate() && !(m.phase is .Done | .Cancelled) { thread_of(m.mate) } else { .None } }
 priv fn thread_of(who: Option<json.Kept<data.Coordinator>>) -> Option<base.TextId<base.of.Thread>> { if who is .Some(one) { .Some(one.value.thread_id.clone()) } else { .None } }
 
 /// The address of the pull request in `pr`: a link, `owner/repo#12`, or a number in `repo`, else of the one with it on the board.

@@ -118,7 +118,7 @@ priv fn update_card(call: Call) -> Said needs { data.Engine } fails { data.Refus
 
 priv fn set_pr_labels(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let board: data.Board = call.board_or_own()?.board
-    let labels: Vec<str> = labels_in(call.texts("labels")? ?? { fail refused("Missing `labels`. Pass an array of label names, or [] to turn labelling off.") })
+    let labels: Vec<str> = data.tidy_labels(call.texts("labels")? ?? { fail refused("Missing `labels`. Pass an array of label names, or [] to turn labelling off.") })
     let _ = call.act("labels", .Board(.Edit { board: board.id, edits: [.PrLabels(labels.clone())] }))?
     let words: str = if labels.is_empty() { "PRs on \"${board.name}\" won't be labelled any more." } else {
         "New agent PRs on \"${board.name}\" will be labelled ${listed(labels)}. PRs already open keep their labels; the user can label them with Label existing PRs in Board Settings."
