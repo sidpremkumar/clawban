@@ -8,6 +8,8 @@ namespace outside
     NotFound
     /// Refused for good: asking again changes nothing.
     Refused
+    /// Held back by `DryRun`: nothing went wrong, and it isn't tried again.
+    DryRun
     /// Too many requests; `until` when it says so.
     Busy { until: Option<base.Moment> }
     TimedOut
@@ -36,6 +38,13 @@ pub struct Request {
     pub body: Vec<u8> = []
     pub timeout_ms: u64 = 30_000
     pub max_bytes: u64 = 33_554_432
+    /// How many redirects it may follow: `https` to `https` only, and without `headers`.
+    pub redirects: u32 = 0
+    /// For an address that isn't ours, such as a board's icon: the start of the content type it takes, `image/`. Then only
+    /// `https` on port 443 will do, and only a host whose every address anybody can reach, also after each redirect.
+    pub guarded: Option<str> = .None
+    /// It changes nothing though it isn't a `GET`, such as a GraphQL query. In a dry run anything else is refused.
+    pub reads: bool = false
 }
 
 @derive(Eq) pub struct Response {
@@ -51,7 +60,8 @@ pub shareable service Web { fn ask(request: Request) -> Response fails { Failed 
 /// WebSockets, by the number `open` gives.
 pub shareable service Sockets {
     fn open(url: str, headers: Vec<Header>) -> u64 fails { Failed };
-    fn send(socket: u64, text: str) fails { Failed };
+    /// `reads`: the message changes nothing at the other end.
+    fn send(socket: u64, text: str, reads: bool) fails { Failed };
     /// `.None` when nothing came in `wait_ms`.
     fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed };
     fn close(socket: u64);
@@ -65,6 +75,8 @@ pub shareable service Sockets {
     pub env: Vec<(str, str)> = []
     pub input: str = ""
     pub timeout_ms: u64 = 5_000
+    /// It changes nothing, such as `git status`.
+    pub reads: bool = false
 }
 
 @derive(Eq) pub struct Ran { pub status: i32, pub output: str, pub errors: str }
@@ -76,6 +88,16 @@ pub shareable service Programs {
     fn follow(what: Run) -> u64 fails { Failed };
     fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed };
     fn stop(program: u64);
+}
+
+/// Files of other programs, by their whole path: `t3.json` in a repository, and where the agents' command lines keep their hooks
+/// and tools. Whatever Clawban writes outside its own folder and its worktrees goes through here.
+pub shareable service Others {
+    /// `.None` when there is no such file.
+    fn load(path: str) -> Option<Vec<u8>> fails { Failed };
+    /// Whole or not at all, and only over what `load` gave: `was`, where `.None` says there was no file. When the file has changed
+    /// or appeared since, it fails and overwrites nothing.
+    fn save(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed };
 }
 
 pub shareable service Secrets {
