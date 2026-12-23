@@ -20,13 +20,23 @@ func read() -> (at: Double, cpu: Double, mb: Double, wakes: UInt64) {
 }
 
 let first = read()
-var last = first, peak = 0.0, memory = [first.mb]
+var last = first, peak = 0.0, memory = [first.mb], told = false
 for i in 1...seconds {
     Thread.sleep(forTimeInterval: first.at + Double(i) - ProcessInfo.processInfo.systemUptime)
     let now = read()
     peak = max(peak, (now.cpu - last.cpu) / (now.at - last.at) * 100)
     memory.append(now.mb)
     last = now
+    // Says what the memory is, the first time there is far more of it than this app ever needed.
+    if now.mb > 120 && !told {
+        told = true
+        print(String(format: "%.1f MB at second %d:", now.mb, i))
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
+        tool.arguments = ["-p", String(pid)]
+        try? tool.run()
+        tool.waitUntilExit()
+    }
 }
 let took = last.at - first.at
 print(String(format: "%.0f s: CPU average %.2f%%, busiest second %.2f%%; memory average %.1f MB, peak %.1f MB; %.1f wakeups a second",

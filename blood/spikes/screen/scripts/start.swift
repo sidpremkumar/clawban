@@ -1,4 +1,5 @@
 // Milliseconds from starting the program to its window being on screen: start PROGRAM [TIMES, 5]
+// The program itself says when it handed over its first frame.
 import CoreGraphics
 import Foundation
 
@@ -7,6 +8,7 @@ for _ in 0..<(args.count > 2 ? Int(args[2])! : 5) {
     let app = Process()
     app.executableURL = URL(fileURLWithPath: args[1])
     app.arguments = ["chat"]
+    app.environment = ProcessInfo.processInfo.environment.merging(["SCREEN_DRIVE": "/dev/null"]) { $1 }
     let from = ProcessInfo.processInfo.systemUptime
     try app.run()
     var shown = false

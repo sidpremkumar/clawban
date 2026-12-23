@@ -9,6 +9,8 @@
 //   contrast on|off (pretends) · frames FILE (once to start, again to write) · shot NAME · ax NAME · press LABEL · hide (⌘H) · quit
 #import "screen.h"
 #include <pthread.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
 #include <time.h>
 
 static NSWindow *g_win;
@@ -216,9 +218,21 @@ static void run_line(char *line) {
     });
 }
 
+// Since the system started this program. The main loop calls the driver right after it hands over the first frame.
+static double ms_since_launch(void) {
+    struct kinfo_proc me;
+    size_t size = sizeof me;
+    int which[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
+    struct timeval now;
+    if (sysctl(which, 4, &me, &size, NULL, 0) != 0 || gettimeofday(&now, NULL) != 0) return -1;
+    struct timeval then = me.kp_proc.p_starttime;
+    return (now.tv_sec - then.tv_sec) * 1e3 + (now.tv_usec - then.tv_usec) / 1e3;
+}
+
 void screen_drive(uint64_t host) {
     const char *path = getenv("SCREEN_DRIVE");
     if (!path) return;
+    fprintf(stderr, "drive: first frame handed to macOS %.0f ms after launch\n", ms_since_launch());
     g_host = host;
     g_win = (__bridge NSWindow *)blood_mac_nswindow(host);
     // The window server stops sending it the real pointer. Events posted here still arrive.
