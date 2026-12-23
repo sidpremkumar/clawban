@@ -125,8 +125,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/desk_tests.rs` `a_runtime_that_does_not_answer_is_named_over_the_board` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `the_pull_requests_say_why_github_is_silent` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `the_pull_request_screens_read_github_with_the_monitors_client` | later: step 6: agents, GitHub and triage |
-| `mac/src/screens/board/desk_tests.rs` `a_pasted_pull_request_names_its_card_once_github_answers` | later: step 6: agents, GitHub and triage |
-| `mac/src/screens/board/desk_tests.rs` `a_pull_request_pasted_in_the_menu_bar_names_its_card_too` | later: step 6: agents, GitHub and triage |
+| `mac/src/screens/board/desk_tests.rs` `a_pasted_pull_request_names_its_card_once_github_answers` | later: step 8: the window calls `names_after` and `named` after a card is added on the board. What both use is in `screens/board/page_tests.blood` "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" |
+| `mac/src/screens/board/desk_tests.rs` `a_pull_request_pasted_in_the_menu_bar_names_its_card_too` | later: step 8: the window calls `names_after` and `named` after the quick add too. What both use is in `screens/board/page_tests.blood` "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" |
 | `mac/src/screens/board/desk_tests.rs` `a_rex_that_is_not_running_can_be_started_from_the_banner` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/pull_tests.rs` `the_boards_pull_requests_are_these_in_this_order` | `board/lists_tests.blood` "pull requests are by card, the most urgent first, and one of two cards is there for each" |
 | `mac/src/screens/board/pull_tests.rs` `a_redraw_lists_no_pull_requests_again` | not covered: drawing lists nothing: the rows are made in `List.show` and when a tab is picked |
@@ -137,8 +137,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/goldens.rs` `a_column_held_past_the_next` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `an_empty_column` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_board_still_loading` | later: step 8: the states of a board that is being read |
-| `mac/src/screens/board/goldens.rs` `a_board_linear_isnt_connected_for` | later: step 8: the banner over the board |
-| `mac/src/screens/board/goldens.rs` `a_board_that_failed_to_sync` | later: step 8: the banner over the board |
+| `mac/src/screens/board/goldens.rs` `a_board_linear_isnt_connected_for` | `mac/banners_tests.blood` "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" |
+| `mac/src/screens/board/goldens.rs` `a_board_that_failed_to_sync` | `mac/banners_tests.blood` "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" |
 | `mac/src/screens/board/goldens.rs` `a_card_whose_thread_is_missing` | not covered: it is the failed state of an agent, which `scripts/drive/cases/board/drag.txt` shows |
 | `mac/src/screens/board/goldens.rs` `an_agent_being_started` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_columns_color` | not covered: the colours are entries of the column's menu, `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
@@ -174,7 +174,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `a_header_dragged_past_the_next_column_changes_their_order` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands"; played in `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/tests.rs` `a_click_opens_a_card_and_a_click_beside_the_columns_closes_it` | later: step 8: the click beside the columns, with the card's screen. The other is in `board/board_tests.blood` "a click opens a card and moves nothing, and a pointer that barely moves is a click" |
 | `mac/src/screens/board/tests.rs` `a_new_card_is_typed_into_the_to_do_column` | later: step 8: the New Card command. Typing one is in `board/board_tests.blood` "new cards are typed one after another" |
-| `mac/src/screens/board/tests.rs` `a_pasted_pull_request_names_the_card_after_itself` | later: step 8: the search, the new-card sheet, the counts and the demo |
+| `mac/src/screens/board/tests.rs` `a_pasted_pull_request_names_the_card_after_itself` | `screens/board/page_tests.blood` "a new card takes what was typed, and a pasted pull request names it" |
 | `mac/src/screens/board/tests.rs` `the_search_narrows_the_board_and_showing_a_card_clears_it` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it", and `board/bars_tests.blood` "the filter finds cards by title, issue and label, and Escape clears it" |
 | `mac/src/screens/board/tests.rs` `every_entry_of_a_cards_menu_does_something` | later: step 8: the entries for other boards, hands-off, moving by itself and settling. Those there are, are in `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
 | `mac/src/screens/board/tests.rs` `a_cards_menu_changes_the_card_through_the_engine` | later: step 6: the engine. What the board asks for is in `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |

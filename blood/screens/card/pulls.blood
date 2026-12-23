@@ -131,7 +131,7 @@ fn draw_pulls(mut v: ui.View<In>, p: Pulls, t: kit.Theme) {
     let several = p.all.any({ one => screens.pick.repository(one) != screens.pick.repository(p.all[0]) })
     let tall = std.num.min(p.list.total(), t.scaled(if p.wide { MOST_WIDE } else { MOST }))
     v.stack("place", ui.Box { h: kit.pt(tall) }) { mut v =>
-        kit.scroll(mut v, "list", "Pull requests", p.list, kit.ScrollLook { inside: true }, t, { what => In.Pulls { what: .List { what } } }) { mut v, i => draw_pull(mut v, p.found[i], several, t) }
+        kit.scroll(mut v, "list", "Pull requests", p.list, kit.ScrollLook { inside: p.list.can_move() }, t, { what => In.Pulls { what: .List { what } } }) { mut v, i => draw_pull(mut v, p.found[i], several, t) }
     }
 }
 
