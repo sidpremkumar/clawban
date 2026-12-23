@@ -204,6 +204,10 @@ where its packages' rows add up to more.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
     20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
+  - `Event.SyncNow` starts a pass of that board, also when Linear asked for a pause or nobody was signed in. What Linear refused is said in
+    `Synced.trouble`, before what is wrong with a mission; when only `unsure` is set, nothing is said and the next pass finds out.
+  - After `Topic.LookAtPull` and `Topic.LookAtThread` it looks within a second at just those, once for acts close together. The usual turns
+    stay as they are, and make up for a look that fails.
 - **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
   coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
   only while its chat is open, and nobody is notified of what they see. Only the app says it. The watchers within the engine's process
@@ -547,7 +551,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
   the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
-  refuses one in our own folder, behind a link, or in the place of what is no PNG.
+  refuses one in our own folder, behind a link, or where a file is already: a picture is always a new file. An agent's goes into its
+  own worktree, its board's repo or `/tmp`.
 - **Such a file is read through `Others` too, but for a chat's pictures**, which `shell/native/picture.m` reads itself. Their paths come
   from anyone and lie anywhere, so it tells a network's disk before it touches the path, and checks and reads through one open file.
   `Others` knows no disks, and its `part` needs a folder that the file has to be in. Take this as no pattern. Beside it only

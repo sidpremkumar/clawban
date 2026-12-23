@@ -100,6 +100,11 @@ test "a captain whose chat the user watches raises what waits about the open car
         std.test.assert_eq(like, words.starts_with("captain: [Clawban] The user has your chat open, and 1 Inbox item is still waiting on them:\n- ib-1"), raised)
         assert item_in(w, 0).presented_at.is_some() == raised && (!raised || arrives(mut w, look, seconds + 100).is_empty())
     }
+    // What is new goes in the same message.
+    let w: data.Workspace = crewed([left, data.InboxItem { card_id: .Some(c(1)), ..an_item("ib-2", .Decision) }])
+    let words: str = arrives(mut w, data.InboxLook { open: .Some(c(1)), in_view: .Some(NOW), ..a_look(over(-700, true)) }, 20)
+    assert words.starts_with("captain: [Clawban] Inbox triage: 1 new item") && words.contains("1 Inbox item is still waiting") && !words.contains("\ncaptain:")
+    assert item_in(w, 0).presented_at == at(20) && item_in(w, 1).digested_at == at(20) && item_in(w, 1).presented_at.is_none()
 }
 
 test "without a captain and a minion the user hears of an item after ten minutes, and later when they just spoke" {
