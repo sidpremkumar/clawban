@@ -1,0 +1,50 @@
+/// Every key here is made up, or the example of its service's documentation. A test that fails names the row, never the text.
+namespace keys
+
+test "secrets, keys, logins and terminal codes go, and the name of a value stays" {
+    let scoped = "f4e3d2c1b0a9f8e7d6c5b4a39281706f"
+    let redactor = Redactor {}
+    for secret in ["lin-secret-1", scoped, "lin-secret-1-long", "short"] { redactor.register(secret) }
+    let e = "\u{1b}"
+    let wrong: Vec<u64> = []
+    // The tokens are in two parts, so that no scanner of the repository takes them for real ones.
+    for (row, (text, wanted)) in [
+        ("$e[32mToken:$e[0m $scoped", "Token: [REDACTED]"), ("AWS=$e[31mAKIA${"IOSFODNN7EXAMPLE"}$e[0m", "AWS=[REDACTED]")
+        ("f4e3d2c1$e[1mb0a9f8e7d6c5b4a39281706f", "[REDACTED]"), ("x lin-secret-1-long y lin-secret-1", "x [REDACTED] y [REDACTED]")
+        ("GH=ghp_${"1234567890abcdefghijklmnopQRSTUV"}\nend", "GH=[REDACTED]\nend"), ("ANT=sk-ant-${"api03-abcdefghijklmnopqrstuvwx123456"}", "ANT=[REDACTED]")
+        ("GOOGLE=AIza${"SyA1234567890123456789012345678901-"}", "GOOGLE=[REDACTED]"), ("“lin_api_${"abcdefghijklmnopqrstuv"}” xoxb-${"1234567890-ab"}", "“[REDACTED]” [REDACTED]")
+        ("glsa_${"abcdefghijklmnopqrst_12"} lin_oauth_${"abcdefghijklmnopqrstuv"}", "[REDACTED] [REDACTED]")
+        ("URL=HTTPS://alice:s3cr3tpass@db.example.com/path", "URL=HTTPS://[REDACTED]@db.example.com/path")
+        ("-----BEGIN RSA PRIVATE KEY-----\nbody\n-----END RSA PRIVATE KEY-----\nend", "[REDACTED PEM PRIVATE KEY]\nend")
+        ("a $e]0;title\u{7}b$e]8;;x$e\\c -----BEGIN PRIVATE KEY-----\nabc", "a bc [REDACTED PEM PRIVATE KEY]")
+        ("AWS_SECRET_ACCESS_KEY = \"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\"", "AWS_SECRET_ACCESS_KEY = \"[REDACTED]\"")
+        ("authorization: Bearer abcdefghijklmnop.1", "authorization: Bearer [REDACTED]")
+    ].enumerate() { if redactor.clean(text) != wanted { wrong.push(row) } }
+    assert wrong == []
+    redactor.forget(scoped)
+    let is_forgotten = redactor.clean(scoped) == scoped
+    assert is_forgotten
+}
+
+test "what only looks like a secret stays" {
+    let redactor = Redactor {}
+    redactor.register("short")
+    let wrong: Vec<u64> = []
+    for (row, text) in [
+        "a short word", "task-force and risk-abcdefghijklmnopqrstuvwxyz", "AKIAIOSFODNN7EXAMPLE1", "xAKIAIOSFODNN7EXAMPLE", "https://example.com:443/a@b"
+        "https://user@example.com", "bearer of news", "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----", "é 🦞 ghp_short", "\u{1b}[", "\u{1b}]0;open"
+        "-----BEGIN -----", "-----END ", "https://", "aws_secret_access_key=", "bearer ", ""
+    ].enumerate() { if redactor.clean(text) != text { wrong.push(row) } }
+    assert wrong == []
+}
+
+test "any text is fine, and what stays of it is still text" (mut t: std.Tape) {
+    let parts = [
+        "\u{1b}", "[", "]", "-----BEGIN ", "-----END ", "PRIVATE KEY", "-----", "https://", "@", ":", "bearer ", "é", "🦞", "aws_secret_access_key", "=", "\""
+        "sk-", "abcdefghijklmnopqrstuvwxyz", "\u{7}"
+    ]
+    let text = ""
+    for _ in 0..t.pick(40) { text.push(parts[t.pick(parts.len())]) }
+    let is_whole = !Redactor {}.clean(text).contains("\u{fffd}")
+    assert is_whole
+}

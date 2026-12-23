@@ -1,0 +1,172 @@
+/// Takes secrets and terminal codes out of text before it is logged, kept or shown, by the rules of the Rust app.
+namespace keys
+
+const GONE: str = "[REDACTED]"
+/// Anything shorter would take ordinary words out too.
+const SHORTEST: u64 = 8
+
+/// Knows the secrets in use, and what the well-known kinds of token look like. It can't be printed.
+pub struct Redactor { priv known: Vec<str> = [] }
+
+/// Takes `secret` out of everything from now on, and of a sign-in kept as JSON also the tokens in it.
+pub fn Redactor.register(mut r: Redactor, secret: str) {
+    let secret = secret.trim().to_owned()
+    if secret.len() >= SHORTEST && !r.known.contains(secret) {
+        r.known.push(secret.clone())
+        // A long one first, or one that is part of it would leave the rest behind.
+        r.known.sort_by { a, b => b.len().cmp(a.len()) }
+    }
+    let inside = std.json.Doc.parse(secret) catch { std.json.Bad { .. } => return }
+    let fields = inside.root().fields()
+    while fields.next(inside.root()) is .Some(field) {
+        if std.text.lower(field.key_str()).contains("token") && field.value.as_str() is .Some(token) { r.register(token) }
+    }
+}
+
+/// `secret` is no longer one.
+pub fn Redactor.forget(mut r: Redactor, secret: str) { r.known.retain { k => k != secret.trim() } }
+
+/// `text` with a placeholder for each secret, and without terminal codes.
+pub fn Redactor.clean(r: Redactor, text: str) -> str {
+    let out = without_codes(text)
+    for secret in r.known { out = out.replace(secret, GONE) }
+    out = rewrite(out) { t, at => private_key(t, at) }
+    out = rewrite(out) { t, at => login(t, at) }
+    out = rewrite(out) { t, at => aws_secret(t, at) }
+    out = rewrite(out) { t, at => token(t, at) }
+    rewrite(out) { t, at => bearer(t, at) }
+}
+
+/// `text` without colours, cursor movements and window titles, which could split a secret in two.
+pub fn without_codes(text: str) -> str { rewrite(rewrite(text) { t, at => control(t, at) }) { t, at => command(t, at) } }
+
+/// Something found at a position: the text up to `keep` stays, and `with` stands for the rest up to `end`.
+struct Found { end: u64, keep: u64, with: str = GONE }
+
+/// Asks `rule` at each byte. All that the rules look for starts and ends with ASCII, so no character is cut.
+priv fn rewrite(text: str, rule: |str, u64| -> Option<Found>) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let at: u64 = 0
+    while at < b.len() {
+        if rule(text, at) is .Some(found) {
+            out.push_bytes(b[at..found.keep])
+            out.push_str(found.with)
+            at = found.end
+        } else {
+            out.push_byte(b[at])
+            at += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn stands(text: str, at: u64, what: str) -> bool {
+    let b: [u8] = text
+    at <= b.len() && std.bytes.starts_with(b[at..], what)
+}
+
+/// The same in small or capital letters; `what` is ASCII in small ones.
+priv fn stands_in_any_case(text: str, at: u64, what: str) -> bool {
+    let b: [u8] = text
+    let w: [u8] = what
+    if at + w.len() > b.len() { return false }
+    for i in 0..w.len() { if b[at + i] != w[i] && !(b[at + i] >= 'A' && b[at + i] <= 'Z' && b[at + i] + 32 == w[i]) { return false } }
+    true
+}
+
+priv fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' || std.text.is_ascii_digit(c) }
+priv fn is_space(c: u8) -> bool { c == ' ' || c >= 9 && c <= 13 }
+
+/// The end of the letters, digits and characters of `also` from `at`.
+priv fn word(text: str, at: u64, also: [u8]) -> u64 { text.skip_bytes(at) { c => std.text.is_ascii_alnum(c) || also.contains(c) } }
+
+/// The byte before isn't part of the same word.
+priv fn starts_word(text: str, at: u64) -> bool {
+    let b: [u8] = text
+    at == 0 || !(std.text.is_ascii_alnum(b[at - 1]) || b[at - 1] == '_')
+}
+
+/// `ESC [`, parameters, then the letter that says what it does.
+priv fn control(text: str, at: u64) -> Option<Found> {
+    if !stands(text, at, "\u{1b}[") { return .None }
+    let b: [u8] = text
+    let last = text.skip_bytes(text.skip_bytes(at + 2) { c => c >= '0' && c <= '?' }) { c => c >= ' ' && c <= '/' }
+    if last < b.len() && b[last] >= '@' && b[last] <= '~' { .Some(Found { end: last + 1, keep: at, with: "" }) } else { .None }
+}
+
+/// `ESC ]`, text, then a bell or `ESC \`.
+priv fn command(text: str, at: u64) -> Option<Found> {
+    if !stands(text, at, "\u{1b}]") { return .None }
+    let end = text.skip_bytes(at + 2) { c => c != 7 && c != 27 }
+    let closing: u64 = if stands(text, end, "\u{7}") { 1 } else if stands(text, end, "\u{1b}\\") { 2 } else { return .None }
+    .Some(Found { end: end + closing, keep: at, with: "" })
+}
+
+/// A private key in PEM form. One whose end is missing goes up to the end of the text.
+priv fn private_key(text: str, at: u64) -> Option<Found> {
+    let end = marker(text, at, "-----BEGIN ")?
+    let after: Option<u64> = .None
+    while end < text.len() && after.is_none() {
+        after = marker(text, end, "-----END ")
+        end += 1
+    }
+    .Some(Found { end: after ?? text.len(), keep: at, with: "[REDACTED PEM PRIVATE KEY]" })
+}
+
+priv fn marker(text: str, at: u64, start: str) -> Option<u64> {
+    if !stands(text, at, start) { return .None }
+    let end = text.skip_bytes(at + start.len()) { c => is_upper(c) || c == ' ' }
+    // `PRIVATE KEY` is 11 long.
+    if end >= at + start.len() + 11 && stands(text, end - 11, "PRIVATE KEY-----") { .Some(end + 5) } else { .None }
+}
+
+/// The name and password in `https://name:password@host`.
+priv fn login(text: str, at: u64) -> Option<Found> {
+    for scheme in ["https://", "http://", "wss://", "ws://", "postgresql://", "postgres://", "redis://", "mysql://", "ftp://"] {
+        if !stands_in_any_case(text, at, scheme) || !starts_word(text, at) { continue }
+        let name = at + scheme.len()
+        let colon = text.skip_bytes(name) { c => c != ':' && c != '/' && c != '@' && !is_space(c) }
+        if colon == name || !stands(text, colon, ":") { return .None }
+        let end = text.skip_bytes(colon + 1) { c => c != '/' && c != '@' && !is_space(c) }
+        if end > colon + 1 && stands(text, end, "@") { return .Some(Found { end, keep: name }) }
+    }
+    .None
+}
+
+/// What `aws_secret_access_key` is set to.
+priv fn aws_secret(text: str, at: u64) -> Option<Found> {
+    if !stands_in_any_case(text, at, "aws_secret_access_key") { return .None }
+    let sets = text.skip_bytes(at + 21) { c => is_space(c) }
+    if !stands(text, sets, "=") && !stands(text, sets, ":") { return .None }
+    let start = text.skip_bytes(sets + 1) { c => is_space(c) }
+    if stands(text, start, "\"") || stands(text, start, "'") { start += 1 }
+    let end = word(text, start, "/+=")
+    if end >= start + 30 { .Some(Found { end, keep: start }) } else { .None }
+}
+
+/// The token of an `Authorization: Bearer` header.
+priv fn bearer(text: str, at: u64) -> Option<Found> {
+    if !stands_in_any_case(text, at, "bearer") { return .None }
+    let start = text.skip_bytes(at + 6) { c => is_space(c) }
+    let end = word(text, start, "._~+/=-")
+    if start > at + 6 && end >= start + 16 { .Some(Found { end, keep: start }) } else { .None }
+}
+
+/// A token of AWS, Google, GitHub, Anthropic and OpenAI, Slack, Linear or Grafana: how it starts, what it has besides letters
+/// and digits, and how many characters come after the start, exactly for the first three and at least for the others.
+priv fn token(text: str, at: u64) -> Option<Found> {
+    if !starts_word(text, at) { return .None }
+    for (i, (start, also, count)) in [
+        ("AKIA", "", 16u64), ("ASIA", "", 16), ("AIza", "_-", 35), ("ghp_", "_", 20), ("gho_", "_", 20), ("ghu_", "_", 20), ("ghs_", "_", 20)
+        ("ghr_", "_", 20), ("github_pat_", "_", 20), ("sk-", "_-", 20), ("xoxb-", "-", 10), ("xoxa-", "-", 10), ("xoxp-", "-", 10)
+        ("xoxr-", "-", 10), ("xoxs-", "-", 10), ("lin_api_", "", 20), ("lin_oauth_", "", 20), ("glsa_", "_", 20)
+    ].enumerate() {
+        if !stands(text, at, start) { continue }
+        let from = at + start.len()
+        // AWS has capitals only.
+        let end = if i < 2 { text.skip_bytes(from) { c => is_upper(c) } } else { word(text, from, also) }
+        if end == from + count || i > 2 && end > from + count { return .Some(Found { end, keep: at }) }
+    }
+    .None
+}
