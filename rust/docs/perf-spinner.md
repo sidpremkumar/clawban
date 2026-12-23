@@ -14,10 +14,11 @@ times a second. This is what that cost, and what it costs now that macOS's Core 
   feature, without which a release build ignores `--size`; the app that ships doesn't have it. Both sides were built alike.
 - **Window:** `clawban --demo --size 1400x900 --scene NAME`, made-up data, its own empty `CLAWBAN_HOME`, dark.
 - **Figures:** CPU is the process's user and system time (100% is one core); its peak is the busiest second. Memory is the
-  physical footprint. Both come from outside the process, once a second for OPEN s, 8 s after the start. The program is the
+  physical footprint. Both come from outside the process, once a second for 20 s, 8 s after the start. The program is the
   one PR #374 measured its trial with. WindowServer is the share of a core macOS's compositor used meanwhile, for everything
   on the screen, as Core Animation's work is done there and not in the app.
-- **Order:** before and after in turn, three runs each. Hidden windows ran side by side, visible ones one at a time.
+- **Order:** before and after in turn, three runs of 20 s each. Hidden windows ran side by side, visible ones one at a time. Every run is in the tables. Where three runs
+  differ among themselves by more than before differs from after, it says "no measurable difference".
 
 | Scene | What moves |
 | --- | --- |
