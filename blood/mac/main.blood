@@ -15,6 +15,8 @@ pub enum Msg {
     /// A line of the item in the menu bar.
     Tray { what: TrayIn }
     Quick { it: QuickIn }
+    /// A button over the board.
+    Banner { does: BannerDo }
     Chat { it: chat.In }
     Panel { what: screens.captain.In }
     /// The button that shows the captain's panel or hides it.
@@ -193,6 +195,10 @@ impl shell.App<Win, Msg> for Mac {
             .Captain => a.window.panel.toggle()
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
+            .Banner { does } => {
+                let later = a.window.heed_banner(does)
+                if later != "" { a.not_yet(later, mut cmds) }
+            }
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
                 a.window.stand = .Starting
