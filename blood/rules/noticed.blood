@@ -71,7 +71,7 @@ priv fn seated(
         is_was || data.same_thread(one.thread_id, new.thread_id)
     } else { was.is_none() }
     if !is_free { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
-    take_seat(mut boards.boards[b].value, seat, new, handoff)
+    take_seat(mut boards.boards[b].value, seat, new, was.is_some(), handoff)
 }
 
 /// Nothing when another thread sits there by now.
@@ -312,7 +312,7 @@ priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agen
     }
     // The user did that, so the card's own switch doesn't hold it.
     if (old.settled ?? false) && !(new.settled ?? false) && at != .InProgress {
-        if go(mut out, mut at, board, .InProgress, "its thread was unsettled in T3") {
+        if go(mut out, mut at, board, .InProgress, "its thread was unsettled") {
             out[out.len() - 1].stops = true
             follows = false
         }

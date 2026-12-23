@@ -1,0 +1,91 @@
+/// Just enough HTTP/1.1 for the bridge: a request line, strict headers, and a body whose length is given.
+namespace mcp
+
+/// The request line and the headers.
+pub const MOST_HEAD: u64 = 65_536
+pub const MOST_BODY: u64 = 8_388_608
+
+/// Why a request is answered with an error, or with more than one.
+@derive(Copy, Eq, Show) pub enum Status { Fine, Bad, Unauthorized, Forbidden, NotFound, TooLarge, Unavailable }
+fn Status.words(s: Status) -> str {
+    match s {
+        .Fine => "200 OK", .Bad => "400 Bad Request", .Unauthorized => "401 Unauthorized", .Forbidden => "403 Forbidden"
+        .NotFound => "404 Not Found", .TooLarge => "413 Payload Too Large", .Unavailable => "503 Service Unavailable"
+    }
+}
+
+/// Refused before anybody looks at what it asks for.
+@derive(Eq, Show) pub struct Malformed { pub status: Status, pub why: str }
+priv fn bad(why: str) -> Malformed { Malformed { status: .Bad, why: why.clone() } }
+
+/// `path` has no query. With `has_origin` a web page sent it, whatever the header says. The body starts at `length`.
+@derive(Eq, Show) pub struct Head {
+    pub method: str, pub path: str, pub query: str = "", pub host: str = "", pub has_origin: bool = false, pub authorization: str = ""
+    pub body_length: u64 = 0, pub length: u64
+}
+
+/// Reads the head of a request from what has arrived so far; `.None` when it isn't all there yet. The first `looked_at` bytes were there
+/// the last time.
+pub fn Head.read(bytes: [u8], looked_at: u64) -> Option<Head> fails { Malformed } {
+    let at: u64 = looked_at.saturating_sub(3)
+    let end: u64 = loop {
+        if at + 4 > bytes.len || at > MOST_HEAD {
+            if bytes.len >= MOST_HEAD + 4 { fail bad("Request headers exceed limit.") }
+            return .None
+        }
+        if bytes[at] == '\r' && bytes[at + 1] == '\n' && bytes[at + 2] == '\r' && bytes[at + 3] == '\n' { break at }
+        at += 1
+    }
+    let lines: Vec<str> = [line.clone() for line in std.text.from_utf8_lossy(bytes[..end]).split("\r\n")]
+    let words: Vec<str> = [word.clone() for word in lines[0].split_whitespace()]
+    if words.len() < 2 { fail bad("Malformed HTTP request line.") }
+    let asked: Vec<str> = [part.clone() for part in words[1].split("?")]
+    let head: Head = Head { length: end + 4, method: std.text.upper(words[0]), path: asked[0].clone(), query: if asked.len() == 2 { asked[1].clone() } else { "" } }
+    let seen: Map<str, bool> = Map.new()
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { continue }
+        let colon: u64 = lines[i].find(":") ?? fail bad("Malformed HTTP header line.")
+        let (name, value): (str, str) = (std.text.lower(lines[i][..colon].trim()), lines[i][colon + 1..].trim())
+        match name {
+            "transfer-encoding" => fail bad("Transfer-Encoding is not supported.")
+            "origin" => { head.has_origin = true; continue }
+            "content-length" => head.body_length = body_length(value)?
+            "host" => { head.host = std.text.lower(value) }
+            "authorization" => { head.authorization = value }
+            _ => continue
+        }
+        // Two programs could each go by another one of them.
+        if seen.lookup(name).is_some() { fail bad("Duplicate $name header.") }
+        seen.insert(name, true)
+    }
+    .Some(head)
+}
+
+/// Digits only: no sign, no space, no list. One too long for a number is too long for a body.
+priv fn body_length(text: str) -> u64 fails { Malformed } {
+    let digits: [u8] = text[..]
+    if text.is_empty() { fail bad("Invalid Content-Length header.") }
+    for b in digits { if b < 48 || b > 57 { fail bad("Invalid Content-Length header.") } }
+    let length: u64 = std.num.parse_u64(text) ?? std.u64.MAX
+    if length > MOST_BODY { fail Malformed { status: .TooLarge, why: "Request body exceeds $MOST_BODY byte limit." } }
+    length
+}
+
+/// The token somebody shows, "" for none.
+pub fn Head.bearer(h: Head) -> str { if h.authorization.starts_with("Bearer ") { h.authorization[7..].clone() } else { "" } }
+
+/// What the server is to prove itself with: `GET /health?n=` and 32 hex letters.
+pub fn Head.asks_proof(h: Head) -> Option<str> {
+    if h.method != "GET" || h.path != "/health" || h.query.len() != 34 || !h.query.starts_with("n=") { return .None }
+    if std.bytes.of_str(h.query[2..]).any({ b => !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') }) { .None } else { .Some(h.query[2..].clone()) }
+}
+
+/// It was sent to this server by a loopback name. A page that had its own name lead here has another `Host`.
+pub fn Head.is_for(h: Head, port: u16) -> bool { h.host == "127.0.0.1:$port" || h.host == "localhost:$port" }
+
+/// An answer as it goes out. `body` is JSON.
+pub fn answer(status: Status, body: str) -> str {
+    "HTTP/1.1 ${status.words()}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
+}
+@derive(std.Json) priv struct Wrong { error: str }
+pub fn error(status: Status, why: str) -> str { answer(status, std.json.encode<Wrong>(Wrong { error: why.clone() })) }

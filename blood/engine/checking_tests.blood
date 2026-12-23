@@ -1,6 +1,7 @@
 namespace engine
 
 const KEY: str = "made-up-key-1"
+const REFUSED: str = "refused-key-2"
 const GRAFANA: str = "https://grafana.example"
 
 /// A file of keys and the services behind it. `fails` is what trying a key comes to, `cant_keep` what the file says.
@@ -234,7 +235,7 @@ priv fn Bench.told(mut b: Bench, listener: std.os.Fd, desk: Desk, fd: std.os.Fd)
 
 /// Services whose sign-in goes on until somebody gives it up, as the live one does.
 layer Browser(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts needs { std.sys.Clock } {
-    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } { "Ada" }
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } { if key.expose() == REFUSED { fail outside.Failed { fault: .Refused, why: "Nobody has $REFUSED." } } else { "Ada" } }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } {
         told_ring(ring, "sign in")?
         for _ in 0..1_000 {
@@ -307,7 +308,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
                         said.push(said_by(b.told(listener, desk, other)?))
                         said.push(said_by(b.told(listener, desk, app)?))
                         for what in [key(data.LINEAR_KEY, .Some(" $KEY
-")), .SetSecret { name: "other", value: .None }, .AddRepo { folder: "/w/atlas" }] {
+")), .SetSecret { name: "other", value: .None }, .AddRepo { folder: "/w/atlas" }, key(data.LINEAR_KEY, .Some(REFUSED))] {
                             asks_for(app, std.json.encode<data.AppCommand>(what), what)?
                             said.push(said_by(b.told(listener, desk, app)?))
                         }
@@ -318,11 +319,12 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
                     went
                 }
             }
-            assert went == .Some(true) && said == ["", "", "Connected as Ada.", "Clawban keeps no secret of that name.", ""]
+            assert went == .Some(true) && said == ["", "", "Connected as Ada.", "Clawban keeps no secret of that name.", "", "Nobody has [REDACTED]."]
             let page: data.SettingsPage = b.server.owner.settings_page()
             assert page.services.any({ row => row.service == .Linear && row.state == .Works }) && page.settings.rex.value.local_repos.len() == 1
             // Whatever is saved or logged after it.
-            assert b.ask(listener, app, .Act(asking("a", "Prune")))? is .Did(_) && b.server.owner.redactor.clean("a $KEY") == "a [REDACTED]"
+            assert b.ask(listener, app, .Act(asking("a", "to Nobody has $REFUSED.")))? is .Did(_) && b.server.owner.redactor.clean("a $KEY") == "a [REDACTED]"
+            assert std.sys.Fs.read_text(dir.join("logs/moves.log")?)?.contains("To Do → Nobody has [REDACTED]. by you")
             let files: Vec<str> = std.sys.Fs.list(dir.path())?.map({ e => e.name.clone() })
             assert files.contains(FILE) && files.contains("settings.json")
             for name in files { if name.ends_with(".json") { assert !std.sys.Fs.read_text(dir.join(name)?)?.contains(KEY) } }

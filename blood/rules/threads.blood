@@ -222,7 +222,7 @@ priv fn agent_of(thread: data.Thread, old: Option<data.Agent>, at: base.Moment) 
     let ours: bool = false
     if old is .Some(last) {
         if last.title_prefixed.is_some() { prefixed = .Some(true) }
-        ours = last.runs_in() == .T3 && (last.launched_by_clawban ?? last.title_prefixed.is_some())
+        ours = last.is_ours_in_t3()
     }
     data.Agent {
         launched_by_clawban: .Some(ours), link: thread.link.clone(), pull_requests: [json.keep(pull.clone()) for pull in thread.pulls]

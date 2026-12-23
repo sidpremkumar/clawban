@@ -78,7 +78,8 @@ test "an agent gets only what a tool does" {
     for command in open { assert command.has_tool() }
 
     let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [] })
-    assert told.has_tool()
+    let asks: Command = .Crew(.NotifyUser { board: .None, card: .None, mission: .None, title: "", text: "t", action: .None, kind: .Question })
+    assert told.has_tool() && asks.has_tool()
 
     let refused: Vec<Command> = [
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), plan_revision: .Some(1), skip_review: true }])),
@@ -89,6 +90,7 @@ test "an agent gets only what a tool does" {
         .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Edit { card: card(), edits: [.PrLabels(.Some(["a"]))] }])),
         .Card(.Together([.Together([])])),
         .Board(.CreateForProject { project: NewProject { name: "Beds" }, name: "Garden", columns: [], edits: [.Rex(.Some(rex(true, false)))] }),
+        .Crew(.NotifyUser { board: .Some(board()), card: .None, mission: .None, title: "", text: "t", action: .None })
         .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [.Mission { mission: mission(), note: .AllMerged }] }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
         card_edit(.Mission(.Some(mission()))), card_edit(.Mission(.None)), due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
@@ -206,4 +208,19 @@ test "whoever publishes a canvas can't say which version it is, or when" {
         let forged: str = sent.replace("\"title\":", "$extra,\"title\":")
         assert forged != sent && std.json.decode<Command>(forged)? == publish
     }
+}
+
+test "what is done outside before the answer takes long, and nothing else" {
+    let (web, mac): (BoardEdit, BoardEdit) = (.IconFrom { path: "https://example.com/a.png" }, .IconFrom { path: "/work/a.png" })
+    let long: Vec<Command> = [
+        .Agent(.Start { card: card(), how: start() }), .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() })
+        .Crew(.Start { board: board(), seat: .Captain, how: start() }), .Crew(.Replace { board: board(), seat: .Captain })
+        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.SetSecret { name: "n", value: .None })
+        .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true })
+        .App(.ConnectT3), .App(.AddRepo { folder: "/w" })
+        new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
+        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] })
+    ]
+    for one in long { assert one.takes_long() }
+    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), act(.Comment { text: "t" }), .App(.Look { at: .None }), .Agent(.Detach { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
 }
