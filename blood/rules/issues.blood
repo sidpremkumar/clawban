@@ -15,13 +15,12 @@ priv fn link_to(issue: data.Issue) -> Option<json.Kept<data.IssueLink>> {
 
 /// Noon of a day such as `2026-03-14` on this Mac, so that it stays that day when the clocks change.
 priv fn noon(day: Option<str>, seen: data.Seen) -> Option<base.Moment> {
-    let .Some(text) = day else { return .None }
-    let .Some(at) = base.Moment.parse("${text}T12:00:00Z") else { return .None }
+    let .Some(at) = base.Moment.of_day(day ?? "") else { return .None }
     .Some(at.minus(base.Span.minutes(seen.zone_minutes)))
 }
 
 /// The day on this Mac, as Linear writes it.
-priv fn today(seen: data.Seen) -> str { seen.at.plus(base.Span.minutes(seen.zone_minutes)).text()[0..10].clone() }
+priv fn today(seen: data.Seen) -> str { seen.at.plus(base.Span.minutes(seen.zone_minutes)).day() }
 
 /// The next sync would drop an issue of another team or project from a Linear board.
 priv fn check_scope(issue: data.Issue, board: data.Board) fails { data.Refused } {

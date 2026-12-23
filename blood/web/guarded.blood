@@ -10,7 +10,7 @@ namespace web
 pub shareable service Names { fn addresses(host: str, timeout_ms: u64) -> Vec<str> fails { Trouble }; }
 
 /// The system's own lookup. Unlike `std.sys.Dns` it has a time limit and can be cancelled.
-pub layer Names.Live: Names needs { Native, std.sys.Poll } {
+pub layer Names.Live: Names needs { Native, std.sys.Poll, std.sys.Clock } {
     fn addresses(host: str, timeout_ms: u64) -> Vec<str> fails { Trouble } {
         let id = Native.lookup(std.bytes.of_str(host), timeout_ms)
         let got = try heard(id, .None)
@@ -34,10 +34,10 @@ priv fn check(url: std.url.Url) fails { outside.Failed } {
 
 /// What is at the request's address, if it is of `kind`. The time limit is for all of it, redirects too. An answer that doesn't
 /// say what it is, or only that it is bytes, passes: look at its first bytes.
-priv fn guarded(request: outside.Request, kind: str) -> outside.Response needs { Names, Native, std.sys.Poll } fails { outside.Failed } {
+priv fn guarded(request: outside.Request, kind: str) -> outside.Response needs { Names, Native, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
     // A header may be a token, and this address isn't one of ours.
     if request.method != "GET" || !request.headers.is_empty() { fail refused("A guarded download is a GET without headers.") }
-    let deadline = std.perf.now_ns() + request.timeout_ms * 1_000_000
+    let deadline = std.sys.Clock.now() + request.timeout_ms * 1_000_000
     let url = std.url.parse(request.url.trim()) catch { std.Malformed { .. } => fail refused("The address must start with https://.") }
     let followed: u32 = 0
     loop {
@@ -61,14 +61,14 @@ priv fn guarded(request: outside.Request, kind: str) -> outside.Response needs {
     }
 }
 
-priv fn left_ms(deadline: u64) -> u64 fails { outside.Failed } {
-    let now = std.perf.now_ns()
+priv fn left_ms(deadline: u64) -> u64 needs { std.sys.Clock } fails { outside.Failed } {
+    let now = std.sys.Clock.now()
     if now >= deadline { fail Trouble { code: E_TIMED_OUT }.failed() }
     (deadline - now) / 1_000_000 + 1
 }
 
 /// One GET, with no redirect followed.
-priv fn fetch(url: std.url.Url, kind: str, max_bytes: u64, deadline: u64) -> outside.Response needs { Names, Native, std.sys.Poll } fails { outside.Failed } {
+priv fn fetch(url: std.url.Url, kind: str, max_bytes: u64, deadline: u64) -> outside.Response needs { Names, Native, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
     // `[::1]` in an address is `::1` everywhere else.
     let host = url.host.replace("[", "").replace("]", "")
     let target = url.path.clone()
@@ -100,7 +100,7 @@ priv fn fetch(url: std.url.Url, kind: str, max_bytes: u64, deadline: u64) -> out
     fail worst.failed()
 }
 
-priv fn read(id: u64, max_bytes: u64) -> outside.Response needs { Native, std.sys.Poll } fails { Trouble } {
+priv fn read(id: u64, max_bytes: u64) -> outside.Response needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
     let watch = Watch.open(id)?
     let got = try parsed(mut watch, max_bytes)
     Watch.close(move watch)
@@ -110,7 +110,7 @@ priv fn read(id: u64, max_bytes: u64) -> outside.Response needs { Native, std.sy
     }
 }
 
-priv fn parsed(mut watch: Watch, max_bytes: u64) -> outside.Response needs { Native, std.sys.Poll } fails { Trouble } {
+priv fn parsed(mut watch: Watch, max_bytes: u64) -> outside.Response needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
     let parser = http1.Parser.new(max_bytes)
     loop {
         let .Some(taken) = watch.next(.None)? else { continue }
