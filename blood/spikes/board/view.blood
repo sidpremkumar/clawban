@@ -104,11 +104,14 @@ priv fn draw_cards(b: Board, i: u64, floating: Option<(u64, Option<Slot>)>, mut 
             let ix = rest.index(j)
             let card = c.cards[ix]
             v.col_ix(card.id, ui.Box { w: .Fill }) { mut v =>
+                let focused = b.focus == Slot { col: i, ix } && floating is .None
+                // First in the block, so it marks the row and not something in it.
+                if focused { v.describe(ui.SELECTED, "") }
                 if floating is .Some(_) {
                     let gap = v.spring("gap", if open_at is .Some(o) && o == j { hole } else { 0.0 }, OPEN)
                     v.spacer("gap", .Fill, pt(gap))
                 }
-                draw_card(card, Slot { col: i, ix }, b.focus == Slot { col: i, ix } && floating is .None, false, mut v)
+                draw_card(card, Slot { col: i, ix }, focused, false, mut v)
                 v.spacer("below", .Fill, pt(GAP))
             }
         }
@@ -126,7 +129,6 @@ priv fn draw_card(card: Card, at: Slot, focused: bool, lifted: bool, mut v: ui.V
     let small = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: rgb(0x7d8696) })
     v.col("card", ui.Box { w: .Fill, h: pt(card.h), pad: ui.Insets.all(CARD_PAD), gap: 4.0, style: look }) { mut v =>
         v.text_box("title", card.title, .Fill, pt(card.h - 44.0), title)
-        if focused { v.describe(ui.SELECTED, "") }
         v.row("foot", ui.Box { h: pt(20.0), align: .Center }) { mut v =>
             v.text_box("id", "No. ${card.id}", .Fill, pt(16.0), small)
             let more = v.style(ui.Style {

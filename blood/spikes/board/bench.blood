@@ -23,8 +23,9 @@ priv fn at_part(sorted: [u64], permille: u64) -> f64 {
 
 /// A 20-second drag through the 2,000-card column with no window: one pointer move and one display tick a frame, 120
 /// frames a second. Each time is one whole turn of Blood's loop: routing, update, draw, layout and encoding the frame.
+/// Not `paced`, it goes flat out, as Rune's does; the edges then scroll less, because they go by the real clock.
 /// The wall time has the wait for the GPU in it too, as a headless Blood window draws to a picture and waits for that.
-pub fn bench(widths: [f32], space: f32) needs { ui.WindowHost, Native, std.sys.Clock, std.sys.Stdio } {
+pub fn bench(widths: [f32], space: f32, paced: bool) needs { ui.WindowHost, Native, std.sys.Clock, std.sys.Stdio } {
     let b = Board { cols: made_up_board(true, widths, space), w: BENCH_W, h: BENCH_H - BAR }
     let r = ui.app.Runner.open_headless<Win, BoardMsg>()
     defer r.close()
@@ -66,7 +67,7 @@ pub fn bench(widths: [f32], space: f32) needs { ui.WindowHost, Native, std.sys.C
         frame += 1
         if frame >= FRAMES { break }
         let due = start + frame * FRAME_NS
-        if due > t1 { std.sys.Clock.sleep(std.time.nanos(due - t1)) }
+        if paced && due > t1 { std.sys.Clock.sleep(std.time.nanos(due - t1)) }
     }
     let took = (std.sys.Clock.now() - start).to_f64() / 1.0e9
     std.sys.Stdio.eprintln("headless: ${times.len()} frames in $took s, $moves new slots, scroll ends at ${b.cols[0].scroll}")

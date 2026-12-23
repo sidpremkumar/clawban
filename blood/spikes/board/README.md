@@ -7,11 +7,24 @@ Apple-native files beside it.
 | --- | --- | --- |
 | Dragging a card between columns | **Yes** | None |
 | Right-click menus | **Yes, with native code.** Blood alone never sees a right click | 102 lines, `native/menu.m` |
-| HTML canvas in a web view, popovers over it | **Yes, with native code.** While Blood scrolls the page around, it trails by a frame | 127 lines, `native/page.m` |
+| HTML canvas in a web view, popovers over it | **Yes, with native code.** While Blood scrolls the page around, it trails by a frame, because of the ready-made loop the trial uses | 127 lines, `native/page.m` |
 
-The pass mark, p99 under 8.33 ms a frame: met for the work a frame takes, 1.12 ms of CPU time headless and
+The pass mark, p99 under 8.33 ms a frame: met for the work a frame takes, 1 to 2 ms of CPU time headless and up to
 6.30 ms with the wait for the GPU. In a real window two of three runs also showed about 1% late frames; see
 [Frame times](#frame-times).
+
+**Beside the Rust port's board in Rune**, same Mac, window size and events ([figures](#cpu-memory-and-start-time)):
+
+- **Blood is slower to start**: 189 ms to the first window, Rune 152 ms.
+- **Blood is bigger when hidden**: 71 MB, Rune 49 MB. **Its peaks are higher too**: 260 MB while starting, Rune 192 MB;
+  286 MB during a drag, Rune 230 MB.
+- **Blood used half the CPU during a drag**: 14.7% of a core, Rune 28.7%.
+- **About even**: CPU when idle (0.01% each) and when scrolling (16.9% and 17.4%), and memory when idle and visible (64 MB
+  and 68 MB, but Blood also has a 10 MB system helper) or scrolling (210 MB and 224 MB).
+
+**This doesn't show that Blood would save Clawban anything.** The trial is far smaller than Clawban. Idle, it is under the
+119 to 126 MB of the whole Rust app. It is over that while scrolling or dragging, and with the web page open, where it
+and its helpers hold about 147 MB.
 
 Not tried: VoiceOver by ear, a real trackpad, and dragging the window's edge by hand. See [Not tried](#not-tried).
 
@@ -20,7 +33,7 @@ Not tried: VoiceOver by ear, a real trackpad, and dragging the window's edge by 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"   # blood 0.0.19
 blood check && blood lint && blood test && blood test --asan && blood test --ubsan && blood build
-./board          # four columns; also: long (2,000 cards), two (two windows), page (the web view), bench
+./board          # four columns; also: long (2,000 cards), two (two windows), page (the web view), bench, flat-out
 scripts/play.sh board scripts/drive/drag.txt OUT && scripts/ax-check.py OUT
 ```
 
@@ -69,7 +82,6 @@ window at 2x, 120 frames a second. All in milliseconds. Every kept run is listed
 | Headless 1, with the wait for the GPU | 3.90 | 5.30 | 5.74 | 24.43 | 7 |
 | Headless 2, with the wait for the GPU | 3.43 | 4.34 | 4.98 | 11.42 | 7 |
 | Headless 3, with the wait for the GPU | 3.81 | 5.53 | **6.30** | 9.17 | 2 |
-| Rune's trial, headless, CPU | 0.20 | 0.42 | 0.88 | | |
 
 The same drag in a real window, played by `drive.m`. CPU time here is everything the main thread did between two frames.
 
@@ -84,13 +96,61 @@ at 8.33 and its p99 can't be under it. What matters there is the late frames: tw
 them, about 1% or fewer. The main thread was busy for at most 4.21 ms in any of these frames, so its own work doesn't explain
 them. The cause was not found; other apps were using the Mac.
 
-How this differs from Rune's method: Rune timed CPU work only, without a window. A headless Blood window still draws
-through Metal and waits for the GPU, so the CPU rows are the ones to compare. On those Blood takes about 1.3 times Rune's
-p99 and three times its p50. The scenes are alike, not the same.
+**Rune's headless figures can't be set beside these.** Rune's trial reported a p99 of 0.88 ms, but its run goes flat out,
+2,400 frames in about 3 seconds, and the runs above sleep between frames as a display would. The same code costs far more
+a frame that way. So Blood's bench got a flat-out mode, and both were run in turns, later the same day (CPU time):
+
+| Round | Blood at 120 a second: p50, p99 | Blood flat out: p50, p99 | Rune flat out: p50, p99 |
+| --- | --- | --- | --- |
+| 1 | 1.51, 1.97 | 0.17, 0.81 | 0.53, 2.01 |
+| 2 | 1.60, 2.01 | 0.17, 0.77 | 0.69, 2.03 |
+| 3 | 1.48, 1.89 | 0.16, 0.64 | 0.75, 1.85 |
+
+Flat out, Blood cost less a frame than Rune, but it had less to do: its edges scroll by the real clock, so its column
+moved far less. Two things here have no explanation: Rune's p99 was twice what its trial reported, and Blood's p50 at 120 a
+second was over twice that of the first table. Read these as ranges, not as a ranking.
 
 Runs were dropped, by a rule set before measuring, when another build ran during more than one of the samples taken
 every two seconds, or when the real pointer or a lost focus broke the drag: three headless and three window runs. The
 dropped window runs were no worse than the kept ones (9.15 to 10.29 ms p99 between frames).
+
+### CPU, memory and start time
+
+```sh
+blood build && (cd ../../../rust && cargo build --release -p clawban-workbench)
+scripts/usage.sh OUT ../../../rust/target/release/clawban-workbench    # about ten minutes
+```
+
+Release builds, one after the other in turns, in a real 1400 × 900 window at 2x, M3 Pro. Both boards have a 2,000-card
+column. `usage.swift` sends both apps the same events from outside: the wheel at 4,800 points a second, and the sweep of
+Rune's own trial for the drag, 120 a second each. CPU is a share of one core. Memory is `phys_footprint`, which
+`footprint -p` shows too, read once a second.
+
+| Scene | Time | Blood CPU, average and peak second | Rune CPU | Blood memory, average and peak | Rune memory |
+| --- | --- | --- | --- | --- | --- |
+| Idle, visible | 60 s | 0.01%, 0.55% | 0.01%, 0.08% | 63.5, 63.8 MB | 68.3, 68.7 MB |
+| Idle, hidden | 60 s | 0.01%, 0.12% | 0.01%, 0.08% | 71.2, 71.6 MB | 48.5, 49.0 MB |
+| Scrolling the 2,000 cards | 30 s | 16.9%, 19.0% | 17.4%, 21.1% | 210.1, 213.8 MB | 223.5, 224.8 MB |
+| Dragging through them | 30 s | 14.7%, 16.8% | 28.7%, 32.2% | 232.2, 285.8 MB | 223.4, 230.0 MB |
+| Web page open, idle | 60 s | 0.02%, 0.45% | not measured | 79.1, 79.7 MB | not measured |
+| Its five helpers, together | 60 s | 0.03%, 0.43% | | 67.8, 68.4 MB | |
+
+- **Start to the first window**, five runs: Blood 176, 159, 189, 192, 192 ms; Rune 157, 131, 152, 132, 156 ms.
+- **Highest memory since the start**, in the idle run: Blood 259.6 MB, Rune 192.0 MB.
+- **A helper beside every Blood board**: `com.apple.SafariPlatformSupport`, about 10 MB and 0.00% CPU, not in the table's
+  rows. Why macOS starts it was not looked into. Rune's Workbench had none.
+- The web page's helpers are that one, WebKit's content, network and GPU processes, and an audio one. The Workbench has a
+  web view of its own, but with another page, so it was left out.
+
+What limits the comparison:
+
+- One run a scene. Nothing was compiling on the Mac in any of them, but other apps were open.
+- The boards are alike, not the same. The Workbench also draws a sidebar, a fifth column, a tilt and a claw on the held
+  card. The frames each app drew were not counted, so Rune's CPU in the drag may be the price of drawing more.
+- The Workbench carries eleven other panes and most of Clawban's Rust crates; its binary is 77 MB, the trial's 2 MB. What
+  that adds to its memory was not measured, so a Rune app with only a board could be smaller than this.
+- GPU time and the window server's share are in no figure.
+- After these runs one line changed, which moved the "selected" mark from a card's title to its row.
 
 ### Accessibility
 
@@ -157,9 +217,15 @@ view there after each turn. Blood already draws popovers in a layer above such v
 
 The Rune port had to make its web view inert for the outside click and Escape. Blood needs nothing for either.
 
-**The page trails by a frame when Blood scrolls it.** Blood draws a frame and then waits for the next event before the
-app can move the web view. At first the page stayed behind until something else happened. Now the app asks for a turn
-without a wait whenever a frame is due, which leaves one frame.
+**The page trails by a frame when Blood scrolls it.** `ui.app.Runner`, the loop the trial uses, lays a frame out and
+presents it in one go, then waits for the next event before the app can move the web view. At first the page stayed
+behind until something else happened. Now the app asks for a turn without a wait whenever a frame is due, which leaves
+one frame.
+
+That is the loop's limit, not Blood's. An app can drive a window itself with `Scene.step_host_with` and then
+`Window.present`, and place the web view between the two. When a slot has moved, `present` also puts Blood's frame and
+AppKit's changes in one transaction. This was read in Blood's source, not built: the app would then have to do what
+`Runner` does for it, such as opening windows and running timers.
 
 ## Gaps, and the smallest way around each
 
@@ -167,10 +233,9 @@ without a wait whenever a frame is due, which leaves one frame.
 | --- | --- |
 | Right clicks never reach the app | `native/menu.m`, as above |
 | No web view | `native/page.m`, as above |
-| Nothing runs between drawing a frame and waiting, so a hosted view trails by a frame | One extra turn, as above. Native code can't remove the last frame: it doesn't know the slot's new place sooner. Canvases that fill a pane and don't scroll with Blood never show it |
+| With `ui.app.Runner`, nothing runs between laying a frame out and showing it, so a hosted view trails by a frame | One extra turn, as above. To lose the last frame, drive that window with `step_host_with` and `present` (not built). Canvases that fill a pane and don't scroll with Blood never show it |
 | The wheel over a hosted view goes only to that view | The `WKWebView` subclass forwards it once the page has no room left |
 | No accessibility actions of one's own, so no "Move right" on a card. The Rune port has four | A More button on each card opens the menu with the moves. Real actions would mean native elements in Blood's tree, which was not tried |
-| A row can't be marked selected, only the text or button declared last | The mark goes on the card's title |
 | Scroll bar and bounce, given up by scrolling columns in the app | A bar can be drawn in Blood. Bounce would be the app's own spring. Neither was built |
 
 ## Checks
@@ -197,22 +262,22 @@ without a wait whenever a frame is due, which leaves one frame.
 
 | What | Lines |
 | --- | --- |
-| Blood, the app | 1,113 |
+| Blood, the app | 1,115 |
 | Blood, tests | 301 |
-| Blood, the frame time bench | 81 |
+| Blood, the frame time bench | 82 |
 | Native, the app: `menu.m`, `page.m`, `board.h` | 246 (102, 127, 17) |
 | Native, test only: `drive.m` | 196 |
-| Scripts: Swift, Python, shell | 152 |
+| Scripts: Swift, Python, shell | 365 |
 
-It took an agent about 1¾ hours, including waiting for other builds on the same Mac.
+It took an agent about 2½ hours, including waiting for other builds on the same Mac.
 
 ## Drafts for Blood's issue list (not filed)
 
 1. **Right clicks don't reach `View.on_input` on macOS.** Its comment says non-left presses go to the nearest node with
    `on_input`, and routing supports that, but `blood_ui_poll` in `pkg/ui/mac/shell_mac.m` sends right mouse events only to
    `[NSApp sendEvent:]`. Over the overlay layer it drops them. Posting `EV_DOWN` with button 1 by hand works.
-2. **No hook between presenting a frame and waiting for events.** `Runner.next` returns after the wait, so a native view
+2. **`ui.app.Runner` has no hook between layout and present.** `Runner.next` returns after the wait, so a native view
    placed from `Scene.surface` is a frame late, and stays behind until the next event unless the app calls `wake_now`.
+   `Scene.step_host_with` and `Window.present` leave room for it, but then the app has to replace `Runner`.
 3. **No custom accessibility actions.** `UiA11yElement` offers press and focus only.
-4. **`View.describe` can't mark a container**, so a list row can't be `SELECTED`.
-5. **`measure_text` on `Window.headless` answers 0** without an error. A window opened with `.Headless` measures.
+4. **`measure_text` on `Window.headless` answers 0** without an error. A window opened with `.Headless` measures.

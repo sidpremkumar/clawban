@@ -122,7 +122,7 @@ priv fn page_asks(mut p: PageState) -> bool needs { Native, std.sys.Stdio } {
     any
 }
 
-/// Puts the web view where the last frame laid out its slot. Blood draws a frame and then waits for the next event
+/// Puts the web view where the last frame laid out its slot. `Runner` shows a frame and then waits for the next event
 /// before this can run, so while a frame is due it asks for a turn that doesn't wait: the page follows a frame late.
 priv fn place_page(mut r: ui.app.Runner<Win, Msg>) needs { Native } {
     let .Some(ix) = r.find_slot(.Page) else { return }
@@ -145,7 +145,7 @@ priv fn run_app(scene: str) needs { ui.WindowHost, Native, std.sys.Clock, std.sy
     let widths: Vec<f32> = [sizer.measure_text(w, TITLE_PT, 0, "") for w in WORDS]
     let space = sizer.measure_text(" ", TITLE_PT, 0, "")
     sizer.close()
-    if scene == "bench" { return bench(widths, space) }
+    if scene == "bench" || scene == "flat-out" { return bench(widths, space, scene != "flat-out") }
     let s = new_app(scene, widths, space)
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()

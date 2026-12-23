@@ -30,8 +30,9 @@ measure() {
 
 for i in 1 2 3; do
     echo "== CPU a frame, headless, round $i"
-    env -u BOARD_DRIVE "$app" bench 2>&1 | grep CPU
-    "$2" board-frames 20 2>&1 | grep -iE 'cpu|p99'
+    env -u BOARD_DRIVE "$app" bench 2>&1 | grep -v wall
+    env -u BOARD_DRIVE "$app" flat-out 2>&1 | grep -v wall
+    "$2" board-frames 20 2>&1 | grep '^rune'
 done
 echo "== start, Blood"; env -u BOARD_DRIVE "$out/usage" start 5 -- "${blood[@]}"
 echo "== start, Rune"; "$out/usage" start 5 -- "${rune[@]}"

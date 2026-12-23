@@ -16,6 +16,8 @@ func symbol<T>(_ name: String, _: T.Type) -> T { unsafeBitCast(dlsym(UnsafeMutab
 // Private, for this script only: it makes the app answer for its own WebKit helpers, so they can be told from others.
 let disclaim = symbol("responsibility_spawnattrs_setdisclaim", Disclaim.self)
 let responsible = symbol("responsibility_get_pid_responsible_for_pid", Responsible.self)
+// Private too: AppKit takes a posted event's place in its window from here.
+let setPlace = symbol("CGEventSetWindowLocation", (@convention(c) (CGEvent, CGPoint) -> Void).self)
 var base = mach_timebase_info_data_t()
 mach_timebase_info(&base)
 
@@ -74,6 +76,7 @@ func act(_ action: String, on pid: pid_t) {
     let post = { (e: CGEvent) in
         // The window the event is for; AppKit reads it from these.
         for field in [51, 91, 92] { e.setIntegerValueField(CGEventField(rawValue: UInt32(field))!, value: Int64(id)) }
+        setPlace(e, CGPoint(x: e.location.x - frame.minX, y: e.location.y - frame.minY))
         e.postToPid(pid)
     }
     let mouse = { (kind: CGEventType, p: CGPoint) in
