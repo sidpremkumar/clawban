@@ -7,16 +7,18 @@
 //! WebKit also needs the process's main thread, and the test runner keeps that one for itself. So each test starts this
 //! binary again with nothing to run, and does its work on the main thread once the runner there has returned.
 
+use std::net::{TcpListener, UdpSocket};
 use std::process::Command;
 use std::ptr;
 use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
-use objc2::runtime::NSObject;
+use objc2::runtime::{AnyObject, NSObject};
 use objc2::{ClassType, DefinedClass, Encoding, MainThreadOnly, RefEncode, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSBitmapImageRep, NSEvent,
-    NSResponder, NSView, NSWindow, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBitmapImageRep, NSEvent, NSEventModifierFlags,
+    NSEventType, NSMenu, NSMenuItem, NSResponder, NSUserInterfaceItemIdentification, NSView,
+    NSWindow,
 };
 use objc2_foundation::{
     NSData, NSDate, NSDefaultRunLoopMode, NSNumber, NSPoint, NSRect, NSRunLoop, NSSize, NSString,
@@ -24,6 +26,9 @@ use objc2_foundation::{
 use serde_json::{Value, json};
 
 use super::*;
+
+mod press;
+use press::hidden_window;
 
 const FIXTURE: &str = include_str!("../../../../apps/workbench/fixtures/canvas-sample.html");
 
@@ -223,20 +228,11 @@ impl<'a> Around<'a> {
     fn holding(open: &'a Open) -> Self {
         let main = MainThreadMarker::new().unwrap();
         let frame = NSRect::new(NSPoint::new(-9000.0, -9000.0), NSSize::new(800.0, 600.0));
-        // SAFETY: made and used on the main thread; `Retained` releases them.
-        let (scroller, window) = unsafe {
-            let scroller = Scroller::alloc(main).set_ivars(Cell::new(0));
-            let scroller: Retained<Scroller> = msg_send![super(scroller), initWithFrame: frame];
-            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(main),
-                frame,
-                NSWindowStyleMask::Borderless,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            window.setReleasedWhenClosed(false);
-            (scroller, window)
-        };
+        let scroller = Scroller::alloc(main).set_ivars(Cell::new(0));
+        // SAFETY: NSView's designated initializer, on the main thread.
+        let scroller: Retained<Scroller> =
+            unsafe { msg_send![super(scroller), initWithFrame: frame] };
+        let window = hidden_window(frame);
         window.setContentView(Some(&scroller));
         scroller.addSubview(open.web.inner.page.view());
         window.orderBack(None);
@@ -332,6 +328,15 @@ fn paints_background(page: &NSView) -> bool {
     value.as_bool()
 }
 
+/// Whether the page has one of the features WebKit lists.
+fn is_on(open: &Open, feature: &AnyObject) -> bool {
+    // SAFETY: a live view on the main thread, and a feature that WebKit itself listed.
+    unsafe {
+        let preferences = open.web.inner.page.view().configuration().preferences();
+        msg_send![&*preferences, _isEnabledForFeature: feature]
+    }
+}
+
 /// `page` as a canvas, a page of an agent's own and an inbox item's.
 fn wrapped(page: &str) -> [String; 3] {
     let palette = &Palette::CLASSIC;
@@ -342,7 +347,107 @@ fn wrapped(page: &str) -> [String; 3] {
     ]
 }
 
+/// The frames a page can make. The app refuses to load the first two, which leaves them empty but there.
+const FRAMES: [&str; 4] = ["srcdoc", "blob", "about:blank", "none"];
+
+/// Makes a frame of one of the [`FRAMES`] that would show `html`, and runs `script` with it.
+fn in_frame(kind: &str, html: &str, script: &str) -> String {
+    let html = Value::from(html);
+    let source = match kind {
+        "srcdoc" => format!("frame.srcdoc = {html}"),
+        "blob" => {
+            format!("frame.src = URL.createObjectURL(new Blob([{html}], {{ type: 'text/html' }}))")
+        }
+        "about:blank" => "frame.src = 'about:blank'".to_owned(),
+        _ => String::new(),
+    };
+    format!(
+        "<script>{{ const frame = document.createElement('iframe'); {source};
+            document.body.append(frame); {script} }}</script>"
+    )
+}
+
+/// Which of these canvases reach a port on this Mac, by name. Each has its own ports, in place of `%TCP%` and `%UDP%`.
+fn gets_out<'a>(pages: &[(&'a str, String)]) -> Vec<&'a str> {
+    let mut open = vec![];
+    for (name, page) in pages {
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        tcp.set_nonblocking(true).unwrap();
+        udp.set_nonblocking(true).unwrap();
+        let page = page
+            .replace("%TCP%", &tcp.local_addr().unwrap().port().to_string())
+            .replace("%UDP%", &udp.local_addr().unwrap().port().to_string());
+        open.push((name, tcp, udp, Open::canvas(&page, &Palette::CLASSIC)));
+    }
+    // Without the block they are heard within a second.
+    pause(3.0);
+    open.iter()
+        .filter(|(_, tcp, udp, _)| tcp.accept().is_ok() || udp.recv_from(&mut [0; 2048]).is_ok())
+        .map(|(name, ..)| **name)
+        .collect()
+}
+
 webkit_tests! {
+    fn a_page_opens_no_connection_ahead_of_a_request() {
+        const LINK: &str = "<link rel=preconnect href='http://127.0.0.1:%TCP%'>";
+        // Adds the link to a document: the page's own, or that of a frame it made.
+        const ADD: &str = "<script>const add = doc => doc.head.append(Object.assign(doc.createElement('link'),
+            { rel: 'preconnect', href: 'http://127.0.0.1:%TCP%' }))</script>";
+        let mut pages = vec![
+            ("in the page", LINK.to_owned()),
+            ("over TLS", LINK.replace("http:", "https:")),
+            ("with CORS", LINK.replace("<link", "<link crossorigin")),
+            ("by script", format!("{ADD}<script>add(document)</script>")),
+            ("in a srcdoc frame's page", format!("<iframe srcdoc=\"{LINK}\"></iframe>")),
+            ("in a blob frame's page", in_frame("blob", LINK, "")),
+            ("written into a frame", in_frame("none", "", &format!("frame.contentDocument.write(\"{LINK}\")"))),
+        ];
+        for kind in FRAMES {
+            pages.push((kind, format!("{ADD}{}", in_frame(kind, "x", "add(frame.contentDocument)"))));
+        }
+        assert_eq!(gets_out(&pages), [""; 0]);
+    }
+
+    fn a_page_sends_no_packets() {
+        // An offer makes WebRTC ask the STUN server for this Mac's own address.
+        const CALL: &str = "<script>const call = from => {
+            const peer = window.peer = new from.RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:%UDP%' }] });
+            peer.createDataChannel('x');
+            peer.createOffer().then(offer => peer.setLocalDescription(offer));
+        }</script>";
+        let mut pages = vec![("in the page", format!("{CALL}<script>call(window)</script>"))];
+        for kind in FRAMES {
+            pages.push((kind, format!("{CALL}{}", in_frame(kind, "x", "call(frame.contentWindow)"))));
+        }
+        assert_eq!(gets_out(&pages), [""; 0]);
+    }
+
+    fn a_page_opens_nothing_by_itself() { press::nothing_by_itself() }
+
+    fn a_press_opens_one_link() { press::one_link() }
+
+    fn a_page_cannot_swallow_or_undo_what_tells_of_a_press() { press::unhindered() }
+
+    fn the_menu_of_a_page_only_copies_and_looks_up() {
+        let main = MainThreadMarker::new().unwrap();
+        let open = Open::canvas("<p>x</p>", &Palette::CLASSIC);
+        let menu = NSMenu::new(main);
+        for name in ["OpenLink", "DownloadLinkedFile", "CopyLink", "", "ShareMenu", "SearchWeb", "Copy", "LookUp"] {
+            let item = NSMenuItem::new(main);
+            if !name.is_empty() {
+                item.setIdentifier(Some(&NSString::from_str(&format!("WKMenuItemIdentifier{name}"))));
+            }
+            menu.addItem(&item);
+        }
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown, NSPoint::ZERO, NSEventModifierFlags::empty(), 0.0, 0, None, &NSString::new(), &NSString::new(), false, 0,
+        );
+        open.web.inner.page.view().willOpenMenu_withEvent(&menu, &event.unwrap());
+        let left: Vec<_> = menu.itemArray().iter().map(|item| item.identifier().unwrap().to_string()).collect();
+        assert_eq!(left, ["CopyLink", "Copy", "LookUp"].map(|name| format!("WKMenuItemIdentifier{name}")));
+    }
+
     fn a_page_lies_on_the_window_or_on_white() {
         let open = Open::canvas("<p>hi</p>", &Palette::CLASSIC);
         let paints = || paints_background(open.web.inner.page.view());
@@ -361,6 +466,9 @@ webkit_tests! {
             }
             assert_eq!(open.eval("document.querySelectorAll('#rows tr').length"), 1);
 
+            // One real click anywhere, and a page may open a link of its choice for it.
+            open.click("#cards");
+            pause(0.2);
             open.eval("document.querySelector('#flow [data-id=build]').click()");
             open.wait_for_event(&link("clawban://sample/node/build"));
 
@@ -393,10 +501,10 @@ webkit_tests! {
         open.wait_for_event(&PageEvent::MessageRefused(MessageError::NotMainFrame));
         assert!(!open.events().contains(&link("clawban://sample/from-frame")));
 
-        open.eval("document.querySelector('#link').click()");
+        open.click("#link");
         open.wait_for_event(&link("https://example.com/clawban-sample"));
 
-        open.eval("document.querySelector('#popup').click()");
+        open.click("#popup");
         open.wait_for_text("#popup-result", "refused");
         open.wait_for_event(&PageEvent::WindowRefused {
             url: "https://example.com/popup".into(),
@@ -522,6 +630,20 @@ webkit_tests! {
         assert_eq!(open.eval("wrong"), json!([]));
     }
 
+    fn what_no_policy_covers_is_off() {
+        // A lookup of a name ahead of a click can't be heard on this Mac, so this asks for its switch.
+        let open = Open::canvas("<p>x</p>", &Palette::CLASSIC);
+        let mut found: Vec<_> = page::uncovered()
+            .into_iter()
+            .map(|(name, feature)| (name, is_on(&open, &feature)))
+            .collect();
+        found.sort();
+        let mut off = page::UNCOVERED.map(|name| (name.to_owned(), false));
+        off.sort();
+        assert_eq!(found, off);
+        assert_eq!(open.eval("typeof RTCPeerConnection"), "undefined");
+    }
+
     fn a_line_chart_is_as_wide_as_its_card_and_says_what_is_under_the_pointer() {
         let open = Open::canvas(
             "<div id=c style='width:300px'></div><script>clawban.chart.line('#c',
@@ -573,11 +695,9 @@ webkit_tests! {
         let open = Open::canvas(FIXTURE, &Palette::CLASSIC);
         open.web.push_board(&sample_board(1)).unwrap();
         open.wait_for_text("#cards", "1");
-        let click = |target: &str| {
-            open.eval(&format!(
-                "document.querySelector('{target}').dispatchEvent(
-                    new MouseEvent('click', {{ bubbles: true, cancelable: true, metaKey: true }}))"
-            ));
+        let click = |target| {
+            open.click_with(target, NSEventModifierFlags::Command);
+            pause(0.2);
         };
         click("#rows td");
         click("#cards");
@@ -591,6 +711,30 @@ webkit_tests! {
             selector: "div#cards".into(),
             tag: "div".into(),
         }));
+    }
+
+    fn a_made_up_command_click_picks_nothing() {
+        let open = Open::canvas("<p id=a>one</p>", &Palette::CLASSIC);
+        open.eval("document.querySelector('#a').dispatchEvent(
+            new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, metaKey: true })); 1");
+        pause(0.3);
+        assert!(!open.events().iter().any(|event| matches!(event, PageEvent::Picked(_))));
+    }
+
+    fn what_the_app_runs_in_a_page_is_not_the_users_doing() {
+        // WebKit lets a page copy, for one, only when the user did something.
+        let page = "<p id=a>one</p><script>const may = () => {
+            getSelection().selectAllChildren(document.querySelector('#a'));
+            return [navigator.userActivation.isActive, document.queryCommandEnabled('copy')] };
+            let told; clawban.onBoard(() => { told = may() });
+            addEventListener('click', () => { told = may() })</script>";
+        let open = Open::canvas(page, &Palette::CLASSIC);
+        open.web.push_board(&sample_board(1)).unwrap();
+        wait_for("the board", || (open.eval("told") == json!([false, false])).then_some(()));
+        open.web.set_command_key(true);
+        assert_eq!(open.eval("may()"), json!([false, false]));
+        open.click("#a");
+        wait_for("a real click", || (open.eval("told") == json!([true, true])).then_some(()));
     }
 
     fn holding_command_outlines_what_a_click_would_pick() {
@@ -611,11 +755,11 @@ webkit_tests! {
     fn a_page_cannot_post_a_pick_of_its_own() {
         let page = "<p id=a>one</p><script>
             const all = window.webkit.messageHandlers;
-            document.title = ['clawban', 'clawbanPick', 'clawbanRoom'].map(name => !!all[name]).join();
+            document.title = ['clawban', 'clawbanPick', 'clawbanRoom', 'clawbanClick'].map(name => !!all[name]).join();
             try { all.clawbanPick.postMessage({ type: 'pick', text: 'forged', selector: 'p', tag: 'p' }) } catch (_) {}
             </script>";
         let open = Open::canvas(page, &Palette::CLASSIC);
-        assert_eq!(open.eval("document.title"), "true,false,false");
+        assert_eq!(open.eval("document.title"), "true,false,false,false");
         assert_eq!(open.eval("typeof window.__clawbanCommand"), "undefined");
         pause(0.2);
         let picked = |event: &PageEvent| matches!(event, PageEvent::Picked(_));

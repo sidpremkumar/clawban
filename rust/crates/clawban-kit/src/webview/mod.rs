@@ -2,13 +2,15 @@
 //! page drawn off-screen.
 //!
 //! Canvases are untrusted HTML written by agents. A page gets no network (its policy, in [`canvas_html`]), no storage
-//! that outlives it, can't navigate or open a window, and only its main frame can talk to the app.
+//! that outlives it, can't navigate or open a window, only its main frame can talk to the app, and only a real click has
+//! a link opened.
 //!
 //! One of the three modules where `unsafe` is allowed; every block needs a `// SAFETY:` comment. The Objective-C side is
 //! in `json`, `page` and `snapshot`; nothing here hands out a pointer or an AppKit type.
 #![allow(unsafe_code)]
 
 pub mod canvas_html;
+mod click;
 mod gate;
 mod json;
 mod message;
