@@ -1,0 +1,84 @@
+namespace engine
+
+const PASTED: str = "0123456789abcdef0123456789abcdef"
+
+fn pasting(change: str, by: data.Caller, pictures: Vec<str>, text: str = "Look.") -> data.Ask {
+    data.Ask { change: change.clone(), by, command: .Agent(.Send { thread: text_id("t"), text: text.clone(), deliver: .Steer, pictures: pictures.clone() }) }
+}
+/// The app's part: a picture in a folder of its own.
+fn paste(home: str, name: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$home/attachments/$name")?
+    std.sys.Fs.write("$home/attachments/$name/image.png", bytes)?
+}
+
+test "only the user's message takes pictures along, each by its name, and what was sent stays" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, other): (str, str) = (dir.join("home")?, PASTED.replace("0", "f"))
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        for name in [PASTED, other.clone()] { paste(home, name, PNG[..].to_vec())? }
+        let ask: data.Ask = pasting("a", .User, [PASTED, other.clone()])
+        let sent: Done = o.act_all([ask.clone()], AT)
+        let paths: Vec<str> = ["$home/attachments/$PASTED/image.png", "$home/attachments/$other/image.png"]
+        assert sent.answers[0].is_ok() && sent.after.len() == 1 && sent.after[0].by_user && sent.after[0].command is .Agent(.Send { text, pictures, .. }) && text == "Look." && pictures == paths
+        assert paths.map({ path => (std.sys.Fs.read(path) ?? []).len() }) == [PNG.len(), PNG.len()]
+        // The same once more is the same message, also when its picture is gone.
+        std.sys.Fs.remove(paths[0])?
+        assert o.act_all([ask], AT).after.is_empty()
+        for by in [data.Caller.Agent, .Clawban, .Captain { board: HOME }, .CardAgent { board: HOME, card: FIRST }] {
+            let came: Done = o.act_all([pasting("b", by, [other.clone()])], AT)
+            assert came.after.is_empty() && came.answers[0] is .Err(why) && why.why == "Only the user sends pictures. Nothing was sent."
+        }
+    }
+}
+
+fn named(digit: str) -> str { PASTED.replace("0", digit) }
+
+test "one picture that isn't a file of ours refuses the whole message" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        let big: Vec<u8> = PNG[..].to_vec()
+        while big.len() <= MOST_PICTURE { big.push(0) }
+        for (digit, bytes) in [("0", PNG[..].to_vec()), ("1", big), ("2", std.bytes.of_str("GIF89a")), ("3", [])] { paste(home, named(digit), bytes)? }
+        paste(dir.path(), "own", PNG[..].to_vec())?
+        // A link in the place of the picture, and one in the place of its folder.
+        std.sys.Fs.make_dir_all("$home/attachments/${named("4")}")?
+        std.sys.Fs.symlink("${dir.path()}/attachments/own/image.png", "$home/attachments/${named("4")}/image.png")?
+        std.sys.Fs.symlink("${dir.path()}/attachments/own", "$home/attachments/${named("5")}")?
+        std.sys.Fs.make_dir_all("$home/attachments/${named("6")}/image.png")?
+        let (never, gone, unread): (str, str, str) = ("That is no picture of a message.", "The picture isn't there any more.", "The picture can't be read.")
+        for (name, says) in [
+            (named("1"), "The picture is over 5 MB."), (named("2"), "The picture is no PNG."), (named("3"), "The picture is empty."), (named("4"), unread), (named("5"), gone), (named("6"), unread), (named("7"), gone)
+            ("", never), ("..", never), ("$PASTED/", never), ("$home/attachments/$PASTED/image.png", never), (PASTED.replace("a", "A"), never), ("../${PASTED[0..29]}", never)
+        ] {
+            let came: Done = o.act_all([pasting("a", .User, [PASTED, name.clone()])], AT)
+            assert came.after.is_empty() && came.answers[0] is .Err(why) && why.why == "$says Nothing was sent."
+        }
+        assert !std.sys.Fs.exists("$home/attachments/${named("7")}")? && o.boards.value.changes.is_empty()
+        let many: Vec<str> = []
+        for _ in 0..11 { many.push(PASTED.clone()) }
+        assert why(try o.act(pasting("a", .User, many.clone()), AT)) == "A message can have 10 pictures. Nothing was sent."
+        assert o.act_all([pasting("a", .User, many[..10].to_vec())], AT).after.len() == 1
+    }
+}
+
+test "the agent gets a line with each picture's path, and whoever hears of the message gets the user's words alone" {
+    let (line, paths): (str, Vec<str>) = ("[Attached image, sent as a file path. Open it to view it: ", ["/h/a/image.png", "/h/b/image.png"])
+    let cases: Vec<(str, u64, str)> = [
+        ("Look.", 2, "Look.\n\n$line/h/a/image.png]\n$line/h/b/image.png]")
+        (" ", 1, "Please look at the attached image.\n\n$line/h/a/image.png]"), ("", 2, "Please look at the attached images.\n\n$line/h/a/image.png]\n$line/h/b/image.png]"), ("Look.", 0, "Look.")
+    ]
+    for (text, most, says) in cases {
+        assert with_lines(text, paths.slice(0, most)) == says
+    }
+    let came: Seen = does([Errand { command: pasting("", .User, paths.clone()).command, by_user: true }], false, outside.Known {})?
+    assert came.asked[0].contains("/h/b/image.png]") && came.told == [.UserWrote { card: FIRST, text: "Look.", via: .Clawban }]
+    // Behind the turn it has them, too.
+    let steered: data.Command = pasting("", .User, paths).command
+    let late: Seen = does([Errand { command: steered, by_user: true, change: "c" }], false, failing("agents.act t {\"Send\":{\"deliver\":\"Steer\"", .Refused))?
+    assert late.asked.filter({ a => a.contains("/h/b/image.png]") }).len() == 2
+}
