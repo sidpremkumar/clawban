@@ -119,7 +119,7 @@ test "the page is read when it is its turn, and what is gone by then is said" {
             let path: str = b.path.clone()
             let desk: Desk = Desk.open(mut b.hub)?
             defer desk.release()
-            provide { DrawsIt(DRAWN[..].to_vec(), false, wishes, system, "") } { provide { InLates(desk.door, desk.bell) } { provide { InDrawer(desk.door, desk.bell) } {
+            provide { DrawsIt(DRAWN[..].to_vec(), false, wishes, system, "") } { provide { InLates(desk.door, desk.bell) } { provide { InDrawer(desk.door, desk.bell, "/Users/tester") } {
                 scope {
                     let app = fork { asks_for_one(path, says, state) }
                     let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()

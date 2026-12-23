@@ -59,7 +59,7 @@ priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails {
     let what: data.CanvasCommand = .Draw { board: HOME, canvas: canvas.id.clone(), path, width: 800, scale: 2, pull: play.pull.clone(), part: .Some(PART), theme: .Light, into: play.into.clone() ?? [] }
     let came: Result<data.Drawn, outside.Failed> = provide { outside.FakeSystem(system), outside.FakeGitHub(known) } {
         provide { DrawsIt(play.bytes.clone(), play.late, wishes, system, if play.is_taken { play.at.clone() } else { "" }) } {
-            if play.is_gone { provide { Moved } { try draw(home, canvas, "<p>", what, play.into.is_none()) } } else { provide { Plain } { try draw(home, canvas, "<p>", what, play.into.is_none()) } }
+            if play.is_gone { provide { Moved } { try draw(home, "/private/etc", canvas, "<p>", what, play.into.is_none()) } } else { provide { Plain } { try draw(home, "/private/etc", canvas, "<p>", what, play.into.is_none()) } }
         }
     }
     let (drawn, why): (Option<data.Drawn>, str) = match came { .Ok(made) => (.Some(made.clone()), ""), .Err(e) => (.None, in_words(e)) }
@@ -141,7 +141,11 @@ test "an agent's picture goes only where the rules say, and takes no other's pla
             // Nothing was drawn or written after a refusal.
             assert came.why == why && came.wishes.is_empty() == !why.is_empty() && came.file == (if why.is_empty() { .Some(DRAWN[..].to_vec()) } else { was })
         }
-        assert drawing(Play { to: .Some("/tmp/a.png"), bytes: DRAWN[..].to_vec(), into: .Some([]) })?.why == "A picture of yours can go nowhere. Leave `path` out."
+        // `/private/etc` is the home folder here, and `/etc` a link to it. It and what is above it are no place, whatever says so.
+        let none: Vec<data.DrawPlace> = []
+        for places in [none, [data.DrawPlace { folder: "/etc", may_replace: true }, data.DrawPlace { folder: "/private" }, data.DrawPlace { folder: "/" }]] {
+            assert drawing(Play { to: .Some("/private/etc/a.png"), bytes: DRAWN[..].to_vec(), into: .Some(places.clone()) })?.why == "A picture of yours can go nowhere. Leave `path` out."
+        }
         assert drawing(Play { to: .Some("/w/a.png"), at: "/w/a.png", bytes: DRAWN[..].to_vec(), into: .Some(all), is_taken: true })?.why == taken
     }
 }

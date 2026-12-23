@@ -11,11 +11,11 @@ bundle Draws = { Keeper, outside.Desktop, outside.Others, outside.GitHub, std.sy
 
 /// Carries out a `Draw` that the rules let through. `home` is the data folder. Without a `path` the picture stays among ours; one
 /// that isn't `by_user` goes only where the rules say.
-pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand, by_user: bool) -> data.Drawn needs { Draws } fails { outside.Failed } {
+pub fn draw(home: str, user_home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand, by_user: bool) -> data.Drawn needs { Draws } fails { outside.Failed } {
     let .Draw { path, width, scale, pull, part, theme, caption, alt, in_text, into, .. } = what else { fail undrawn("That draws nothing.") }
     // Drawing takes a while, so a path that won't do is refused first.
     if path is .Some(to) {
-        allow(to, room_for(home, to)?.is_some(), into, by_user)?
+        allow(to, room_for(home, to)?.is_some(), into, user_home, by_user)?
         let _ = ground(real(to))?
     }
     let id: std.Uuid = std.Uuid.v4() catch { _ => fail undrawn("macOS gave no random numbers for a new file.") }
@@ -37,7 +37,7 @@ pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand,
                 // What is on the way may be another by now.
                 there = room_for(home, to)?
             }
-            allow(to, there.is_some(), into, by_user)?
+            allow(to, there.is_some(), into, user_home, by_user)?
             outside.Others.save_unlinked(file, there, png)?
         }
         let (across, down): (u32, u32) = (number(png, 16), number(png, 20))
@@ -93,12 +93,14 @@ priv fn room_for(home: str, asked: str) -> Option<Vec<u8>> needs { outside.Other
     .Some(part.bytes.clone())
 }
 
-/// Refused unless the user picked the place, or one of `into` is above it that takes the picture. [[room_for]] comes first.
-priv fn allow(asked: str, is_there: bool, into: Vec<data.DrawPlace>, by_user: bool) needs { std.sys.Fs } fails { outside.Failed } {
+/// Refused unless the user picked the place, or one of `into` is above it that takes the picture. The user's home folder and what is
+/// above it are none, whatever says so. [[room_for]] comes first, and lets no link through.
+priv fn allow(asked: str, is_there: bool, into: Vec<data.DrawPlace>, user_home: str, by_user: bool) needs { std.sys.Fs } fails { outside.Failed } {
     if by_user { return }
-    if into.is_empty() { fail undrawn("A picture of yours can go nowhere. Leave `path` out.") }
-    let above: Vec<data.DrawPlace> = [place.clone() for place in into if place.folder.len() > 1 && is_in(real(asked), real(place.folder))]
-    if above.is_empty() { fail undrawn("A picture of yours can't go there. It can go into ${std.text.join(into.map({ place => place.folder.clone() }), ", ")}.") }
+    let places: Vec<data.DrawPlace> = [place.clone() for place in into if place.folder.len() > 1 && !user_home.is_empty() && !is_in("$user_home/x", real(place.folder))]
+    if places.is_empty() { fail undrawn("A picture of yours can go nowhere. Leave `path` out.") }
+    let above: Vec<data.DrawPlace> = [place.clone() for place in places if is_in(real(asked), real(place.folder))]
+    if above.is_empty() { fail undrawn("A picture of yours can't go there. It can go into ${std.text.join(places.map({ place => place.folder.clone() }), ", ")}.") }
     if is_there && !above.any({ place => place.may_replace }) { fail undrawn("There is a picture with that name already. Pick another name.") }
 }
 

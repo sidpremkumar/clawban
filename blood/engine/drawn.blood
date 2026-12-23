@@ -10,13 +10,14 @@ pub shareable service Drawer {
     fn draw(errand: Errand);
 }
 
-pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Drawer needs { Draws, Lates } {
+/// `user_home` is the user's own folder: no agent's picture goes right into it, or into one above it.
+pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker, user_home: str): Drawer needs { Draws, Lates } {
     fn draw(errand: Errand) {
         let came: Result<data.Drawn, outside.Failed> = try {
             let .Canvas(what) = errand.command else { fail undrawn("That draws nothing.") }
             let .Draw { board, canvas, .. } = what else { fail undrawn("That draws nothing.") }
             let (home, it): (str, data.Canvas) = match wished(desk, bell, .Canvas { board, canvas: canvas.clone() })? { .Canvas { home, canvas } => (home, canvas), .Not(why) => fail why, _ => fail gone_now() }
-            draw(home, it, page_of(home, it.id)?, what, errand.by_user)?
+            draw(home, user_home, it, page_of(home, it.id)?, what, errand.by_user)?
         }
         Lates.over(errand.change, reply_of(came))
     }
