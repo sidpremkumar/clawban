@@ -83,8 +83,8 @@ budget in `scripts/budget.txt`.
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 500 | 805 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,370 | 1,265 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 220 |
-| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 4,650 | 4,300 |
-| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,000 | 2,095 |
+| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 4,650 | 4,600 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,000 | 2,130 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they name | | 6 | 128 | 31 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,500 | 1,710 |

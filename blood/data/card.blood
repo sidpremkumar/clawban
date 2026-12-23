@@ -191,6 +191,12 @@ pub fn Agent.is_working(agent: Agent) -> bool {
     agent.status.is_active() || agent.background_work.is_some() || (agent.runs_in() == .T3 && agent.status == .Waiting && !agent.needs_input())
 }
 
+/// Its own thread sees everything of that pull request but the merge itself. T3 says it as "Watching PR #12" or "Watching PRs #7, #12".
+pub fn Agent.watches_pull(agent: Agent, number: u64) -> bool {
+    let work: str = agent.background_work ?? ""
+    work.starts_with("Watching PR") && work.replace(",", " ").split(" ").any({ word => word == "#$number" })
+}
+
 /// It finished and gave the work back. With a pull request that is open or merged, that is what the work goes on with.
 pub fn Agent.gave_back(agent: Agent) -> bool {
     if !(agent.status is .Completed | .Idle) || agent.needs_input() || agent.is_working() { return false }
@@ -203,12 +209,6 @@ pub fn Agent.has_open_pull(agent: Agent) -> bool { agent.pull_requests.any { pul
 /// At least one is merged, and none is open or unknown.
 pub fn Agent.is_all_merged(agent: Agent) -> bool {
     agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
-}
-
-/// Its own thread sees everything of that pull request but the merge itself. T3 says it as "Watching PR #12" or "Watching PRs #7, #12".
-pub fn Agent.watches_pull(agent: Agent, number: u64) -> bool {
-    let work: str = agent.background_work ?? ""
-    work.starts_with("Watching PR") && work.replace(",", " ").split(" ").any({ word => word == "#$number" })
 }
 
 /// Whether `new` failed in a way that `old` hadn't, also when it failed, ran and failed again between two looks. One that has failed

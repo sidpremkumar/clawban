@@ -185,7 +185,7 @@ fn paused() -> data.BridgeRow { row(true, .Continue { mission: MISSION, title: "
 
 /// The boards' Bridge has `rows`, and a mission waits for the user's Continue.
 layer BoardsBridge(rows: Vec<data.BridgeRow>): data.BoardRules {
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "Only pages." } }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { if what is .Bridge { .Some(.Bridge(rows.clone())) } else { .None } }
@@ -242,7 +242,7 @@ layer Adds: data.BoardRules {
         boards.cards.push(card)
         data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     }
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }

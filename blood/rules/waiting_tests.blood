@@ -60,11 +60,12 @@ test "with the user's words go the open questions they may answer, a mission's o
     in_mission(mut w, .Build)
     let all: Vec<data.InboxItem> = [an_item("ib-1", .Decision), an_item("ib-2", .Fyi), data.InboxItem { card_id: .Some(c(1)), digested_at: at(0), ..an_item("ib-3", .Action) }]
     w.boards[0].value.inbox = [json.keep(item.clone()) for item in all]
+    let fence: base.Fence = a_fence(now())?
     // A captain hears of the new ones in its digest.
     for (seat, lists) in [(data.Seat.Captain, "ib-3"), (.Minion, ""), (.MissionMate(n<base.of.Mission>(1)), "ib-3 ib-1")] {
-        let words: str = provide { Rules } { data.BoardRules.reminders(w, b(GARDEN), seat) }
+        let words: str = provide { Rules } { data.BoardRules.reminders(w, b(GARDEN), seat, fence) }
         assert std.text.join([line[2..6].clone() for line in words.split("\n") if line.starts_with("- ")], " ") == lists && words.starts_with("\n\n[Clawban] Still open in the Inbox") != lists.is_empty()
     }
     w.boards[0].value.minion = .None
-    assert still_open(w, b(GARDEN), .Captain).is_empty()
+    assert still_open(w, b(GARDEN), .Captain, fence).is_empty()
 }

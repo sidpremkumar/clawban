@@ -38,7 +38,7 @@ test "a quiet captain is sent what is new, once, and the user hears of what it l
 test "a captain at work, a board without a minion or that is done, and a digest on its way get none" {
     for (like, sent) in [
         ("", true), ("at work", false), ("just stopped", false), ("not known", false), ("never ran", true), ("no minion", false), ("no captain", false), ("done", false)
-        ("settled", false), ("on its way", false), ("given up", true), ("something else on its way", true), ("sent a moment ago", false), ("sent a minute ago", true)
+        ("settled", false), ("on its way", false), ("given up", true), ("something else on its way", true), ("sent a moment ago", false), ("sent a minute ago", true), ("sent later than now", true)
     ] {
         let w: data.Workspace = crewed([an_item("ib-1", .Decision), an_item("ib-2", .Fyi)])
         let run: Option<data.Run> = match like { "at work" => .Some(.Active), "just stopped" => over(-7, true), "not known" => .None, "never ran" => .Some(.Over { at: .None, cleanly: false }), _ => over(-600, true) }
@@ -46,7 +46,8 @@ test "a captain at work, a board without a minion or that is done, and a digest 
         if like == "no captain" { w.boards[0].value.captain = .None }
         if like == "done" { w.boards[0].value.completed_at = .Some(NOW) }
         if like == "settled" { for i in 0..2 { w.boards[0].value.inbox[i].value.resolved_at = .Some(NOW) } }
-        if like.starts_with("sent a") { w.boards[0].value.inbox[1].value.digested_at = at(if like.ends_with("minute ago") { -60 } else { -59 }) }
+        if like == "sent later than now" { w.boards[0].value.inbox[1].value.digested_at = at(3600) }
+        if like.starts_with("sent a ") { w.boards[0].value.inbox[1].value.digested_at = at(if like.ends_with("minute ago") { -60 } else { -59 }) }
         if like.ends_with("on its way") || like == "given up" {
             let notes: Vec<data.Owed> = if like.starts_with("something") { [] } else { [.Inbox { items: [item_id("ib-2")], mark: .Digested }] }
             w.outbox = [json.keep(data.Letter {
