@@ -1,0 +1,44 @@
+/// The list over the message box: what an "@" can name.
+namespace chat
+
+/// Something to name in a message.
+@derive(Eq, Show)
+pub struct Name {
+    /// "card", "mission", or a card's number.
+    pub kind: str
+    pub title: str
+    /// Goes into the message in place of what was typed: a link, which the box shows as a pill.
+    pub link: str
+    /// The card's column.
+    pub chip: str = ""
+}
+
+priv const MOST: u64 = 8
+/// Longer than this, in letters, it is a sentence and no name.
+priv const LONGEST: u64 = 60
+
+/// What is typed after the "@" that ends at the caret, which starts the text or follows a space. It may have spaces, as titles do.
+fn token(text: str, caret: u64) -> Option<str> {
+    let head: view str = text[..text.floor_char_boundary(caret)]
+    let at = head.rskip_bytes(head.len(), { b => b != '@' })
+    if at == 0 { return .None }
+    let query: view str = head[at..]
+    let before = if at == 1 { std.text.Char(32) } else { std.text.decode_char(head, std.text.prev_grapheme(head, at - 1)).c }
+    if !std.text.is_whitespace(before) || query.contains("\n") || query.char_count() > LONGEST { return .None }
+    .Some(query.to_owned())
+}
+
+/// Those whose title or number has every word typed, and first those that start with it.
+fn found(names: [Name], query: str) -> Vec<Name> {
+    let wanted = std.text.lower(query.trim())
+    let (first, rest): (Vec<Name>, Vec<Name>) = ([], [])
+    for n in names {
+        let (kind, title) = (std.text.lower(n.kind), std.text.lower(n.title))
+        if title.starts_with(wanted) || kind.starts_with(wanted) { first.push(n.clone()); continue }
+        let all = "$kind $title"
+        if !std.text.split_whitespace(wanted).any({ word => !all.contains(word) }) { rest.push(n.clone()) }
+    }
+    first.append_move(move rest)
+    first.truncate(std.num.min(first.len(), MOST))
+    first
+}

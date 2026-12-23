@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 type Done = Result<(), Box<dyn Error>>;
 
 const USAGE: &str = "demo | salt | grow <cards> | pick | open | compare <before folder> <card> <column> <board> <name> \
-                     | hold | time <runs>";
+                     | hold | settings | time <runs>";
 
 fn main() -> Done {
     let root = DataRoot::new(home_override().ok_or("CLAWBAN_HOME is empty")?)?;
@@ -37,6 +37,7 @@ fn main() -> Done {
             compare(&DataRoot::new(PathBuf::from(before))?, &root, [card, column, board, name])
         }
         ["hold"] => hold(root),
+        ["settings"] => settings(&root),
         ["time", runs] => time(&root, runs.parse()?),
         _ => Err(USAGE.into()),
     }
@@ -213,6 +214,21 @@ fn compare(before: &DataRoot, after: &DataRoot, [card, column, board, name]: [&s
     let same = serde_json::to_vec_pretty(&wanted)? == std::fs::read(after.workspace())?;
     println!("only the two intended differences; byte for byte what Rust writes: {same}");
     Ok(())
+}
+
+/// Reads the settings and writes them, as the app does; made-up ones when there are none.
+fn settings(root: &DataRoot) -> Done {
+    use clawban_store::settings::{Saved, Settings};
+    if !root.settings().exists() {
+        let made_up = json!({ "schema": 1, "minor": 4, "future": { "a": [1, null] },
+            "app": { "later": hard_text(), "tourSeen": true }, "captain": { "instructions": hard_text() } });
+        atomic::write(&root.settings(), &serde_json::to_vec_pretty(&made_up)?)?;
+    }
+    let saved = Saved::<Settings>::load(root, Timestamp::from_unix(0))?;
+    if !saved.value.app.tour_seen || saved.value.captain.instructions != hard_text() {
+        return Err("a setting is gone".into());
+    }
+    Ok(saved.save()?)
 }
 
 /// Holds the folder until its input ends.
