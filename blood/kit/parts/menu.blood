@@ -104,7 +104,7 @@ pub struct Pick { ix: u64, focus: Option<ui.Id> }
 
 /// One of a few choices. The arrow keys move between them. They are all as wide as the longest, but where that is more than `most`
 /// each has its own width and shares what is left, and at last the words get smaller.
-pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str], chosen: u64, t: Theme, pick: |Pick| -> Msg from {}, most: f32 = 0.0) {
+pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str], chosen: u64, t: Theme, pick: |Pick| -> Msg from {}, most: f32 = 0.0, fill: bool = false) {
     let n = choices.len()
     let font = t.font(.Meta)
     let wide: f32 = t.touch()
@@ -114,7 +114,7 @@ pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str],
         own += words
         wide = std.num.max(wide, words + 24.0)
     }
-    let tight = most > 0.0 && wide * n.to_f32() + 6.0 > most
+    let tight = most > 0.0 && (fill || wide * n.to_f32() + 6.0 > most)
     // What the words can have with two points beside each.
     let free = most - 6.0 - 4.0 * n.to_f32()
     let fit = if tight && own > free { free / own } else { 1.0 }
