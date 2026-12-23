@@ -15,8 +15,6 @@ const ICONS: [(str, str); 13] = [
     ("flag", "Flag"), ("star", "Star"), ("hammer", "Hammer")
 ]
 
-/// What a command can mention, each in its two spellings.
-priv const PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_NUMBER"), ("repo", "REPO"), ("owner", "OWNER"), ("name", "REPO_NAME"), ("head", "HEAD_BRANCH"), ("base", "BASE_BRANCH"), ("title", "PR_TITLE")]
 /// What ends a word of a command, besides spaces.
 priv const ENDS: str = ";|&(){}`'\"$$"
 priv const SHELLS: [str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"]
@@ -111,7 +109,7 @@ fn Screen.flip_bot(mut s: Screen, login: str) {
 /// Whether a command hands a value of the pull request to a second shell. The first gets it as a variable, which is only text
 /// to it; the second reads it as a command.
 fn feeds_a_shell(command: str) -> bool {
-    if !PLACES[..].any({ p => command.contains("{${p.0}}") || command.contains("$$${p.1}") || command.contains("$${${p.1}}") }) { return false }
+    if !data.COMMAND_PLACES[..].any({ p => command.contains("{${p.0}}") || command.contains("$$${p.1}") || command.contains("$${${p.1}}") }) { return false }
     let words: Vec<str> = []
     let from: u64 = 0
     while from < command.len() {
