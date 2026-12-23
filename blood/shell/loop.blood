@@ -72,16 +72,19 @@ impl<A: App<Win, Msg>, Win, Msg> ui.App<Msg> for Seat<A, Win> {
 
 /// Hands the app what was done in a window: first in its boxes to write in, then the rest. A click ends what is read at once
 /// (`Native.listen`), so what was typed came before it, and Send finds all of it.
-fn Loop.answer<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, move boxes: Vec<(u32, kit.composer.Heard)>, events: [ui.engine.HostEvent]) needs { ui.WindowHost, Native } {
+fn Loop.answer<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, move boxes: Vec<(u32, kit.composer.Heard)>, events: [ui.engine.HostEvent]) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let win = l.panes[i].win
     for (slot, heard) in move boxes { l.hear_box(win, slot, move heard) }
     for ev in events { l.route(i, ev) }
 }
 
 /// The message goes to the box's own window, whose keyboard focus it may move.
-fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, slot: u32, move heard: kit.composer.Heard) {
-    // What was heard before this may have ended the window, and the app can't draw it then.
-    if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }
+fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, slot: u32, move heard: kit.composer.Heard) needs { Composers, std.sys.Fs } {
+    // What was heard before this may have ended the window, and the app can't draw it then. Nobody gets its picture any more.
+    if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) {
+        if heard is .PastePicture { path } { forget(path) }
+        return
+    }
     if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }
 }
 
@@ -257,6 +260,8 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
                     if sent_by(menu, picked) is .Some(msg) { l.send(msg) }
                 }
             }
+            // The window may be gone by now, and the draft's file has to go all the same.
+            .Box { order: .Forget { path }, .. } => forget(path)
             .Box { win, slot, order } => {
                 if l.host_of(win) is .Some(host) { compose(host, slot, order) }
             }

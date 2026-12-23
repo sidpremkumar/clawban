@@ -41,12 +41,7 @@ priv fn read_bytes(read: |mut [u8]| -> u64) -> Vec<u8> {
 
 /// Does one order to the box in `slot`, which it makes when there is none.
 pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composers, std.sys.Fs } {
-    // This is for the draft's files, and needs no box.
-    if order is .Forget { path } {
-        // One that can't be removed stays private, and macOS clears its temporary folder by itself.
-        let _ = forget_picture(read_text({ mut b => Composers.folder(mut b) }), path)
-        return
-    }
+    if order is .Forget { path } { return forget(path) }
     Composers.open(host, slot)
     match order {
         .Dress { label, hint, points, colors } => {
@@ -66,6 +61,12 @@ pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composer
         .Close => Composers.close(host, slot)
         .Forget { .. } => {}
     }
+}
+
+/// Removes a draft's pasted picture. It needs no box, nor a window.
+fn forget(path: str) needs { Composers, std.sys.Fs } {
+    // One that can't be removed stays private, and macOS clears its temporary folder by itself.
+    let _ = forget_picture(read_text({ mut b => Composers.folder(mut b) }), path)
 }
 
 /// What someone did in the window's boxes since the last time this was asked, each with its slot.
