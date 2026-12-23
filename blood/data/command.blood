@@ -65,9 +65,16 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
 pub fn BoardCommand.asks_first(what: BoardCommand) -> bool {
     match what {
         .CreateForProject { .. } => true
-        .Create { edits, .. } | .Edit { edits, .. } => edits.any({ edit => edit is .IconFrom { path } && is_web(path) })
+        .Create { edits, .. } | .Edit { edits, .. } => icon_from(edits) is .Some(path) && is_web(path)
         _ => false
     }
+}
+
+/// Where the board's icon comes from, when these say so. The last one counts, and the others are as if they weren't there.
+pub fn icon_from(edits: Vec<BoardEdit>) -> Option<str> {
+    let last: Option<str> = .None
+    for edit in edits { if edit is .IconFrom { path } { last = .Some(path.clone()) } }
+    last
 }
 
 /// Whether an icon comes from the web, and not from this Mac.
