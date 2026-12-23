@@ -23,6 +23,7 @@ static ShellSlot *slot_in(NSView *view) { return [view isKindOfClass:ShellSlot.c
 
 // Blood draws dialogs, popovers and the like in a view of its own, which every frame puts above all others in the window. What
 // moves in them has to lie in that view. It is there only while such a thing is drawn and the window has native views at all.
+// Its class is Blood's own business: AGENTS.md says to check it at every Blood update.
 static NSView *front(NSView *content) {
     for (NSView *view in content.subviews) if ([NSStringFromClass(view.class) isEqual:@"UiOverlayMetalView"]) return view;
     return nil;
@@ -98,27 +99,36 @@ static void place(ShellSlot *box, const SlotAt *at) {
     [moving drawWithRadius:at->radius];
 }
 
-void shell_slots_place(uint64_t host, const SlotAt *at, size_t count) {
+// Without Blood's front view, what moves in a dialog goes with everything else, where the dialog may hide it.
+static void miss_front(void) {
+    static bool said;
+    if (!said) fprintf(stderr, "shell: Blood has no front view, so what moves in a dialog may be hidden\n");
+    said = true;
+}
+
+// `after` is 1 once the frame is on screen. Until then Blood may not have made its front view yet.
+void shell_slots_place(uint64_t host, const SlotAt *at, size_t count, uint64_t after) {
     NSView *content = shell_window(host).contentView;
     if (!content) return;
     [CATransaction setDisableActions:YES];
     bool taken[count + 1];
     memset(taken, 0, sizeof taken);
-    bool any_over = false;
-    for (size_t i = 0; i < count; i++) any_over |= is_over(&at[i]);
+    bool any_over = false, any_shown = false;
+    for (size_t i = 0; i < count; i++) any_over |= is_over(&at[i]), any_shown |= is_over(&at[i]) && at[i].shown;
     anchor(content, any_over);
     NSView *above = front(content);
+    if (after && any_shown && !above) miss_front();
     // What moves shares slot numbers with all of its kind, so every view takes the first place that is still free.
     for (ShellSlot *box in boxes(content)) {
         size_t i = 0;
-        while (i < count && (taken[i] || at[i].slot != box.slot || is_over(&at[i]) != (box.superview == above))) i++;
+        while (i < count && (taken[i] || at[i].slot != box.slot || (above && is_over(&at[i])) != (above && box.superview == above))) i++;
         if (i < count) taken[i] = true, place(box, &at[i]);
         else if (box.slot >= MOVING_SLOTS || !box.subviews.count) [box removeFromSuperview];
         else if (!box.hidden) box.hidden = YES;
     }
     for (size_t i = 0; i < count; i++) {
-        if (taken[i] || (is_over(&at[i]) && !above)) continue;
-        ShellSlot *box = add(is_over(&at[i]) ? above : content, at[i].slot);
+        if (taken[i] || (is_over(&at[i]) && !above && !after)) continue;
+        ShellSlot *box = add(above && is_over(&at[i]) ? above : content, at[i].slot);
         if (box.slot >= MOVING_SLOTS) [box addSubview:[[ShellMoving alloc] initWithSlot:at[i].slot]];
         place(box, &at[i]);
     }

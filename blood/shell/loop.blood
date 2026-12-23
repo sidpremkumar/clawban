@@ -245,11 +245,11 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
     let moving = p.scene.wants_frame_now()
     if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
         let slots: Vec<SlotAt> = [slot_at(s) for s in p.scene.surfaces()]
-        Native.slots_place(p.shell.host_handle(), slots)
+        Native.slots_place(p.shell.host_handle(), slots, 0)
         // The time it took, and 0 when Blood dropped the frame. It forgets it then, but still has it to show again.
         p.misses = if p.shell.present(mut p.scene, kind, moving) == 0 { p.misses + 1 } else { 0 }
         // Blood makes the view for a dialog as it shows the dialog's first frame, so what moves in it can't go in earlier.
-        if slots.view_of().any({ s => s.over == 1 }) { Native.slots_place(p.shell.host_handle(), slots) }
+        if slots.view_of().any({ s => s.over == 1 }) { Native.slots_place(p.shell.host_handle(), slots, 1) }
         p.ticking = moving
     }
     if p.wanted && !p.shown {
