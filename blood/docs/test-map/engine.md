@@ -15,7 +15,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/engine/tests.rs` `a_canvas_page_loads_later_and_a_new_version_loads_anew` | later: step 6: `engine`: a page is read from the disk when it is asked for |
 | `clawban-engine/src/engine/tests.rs` `a_page_that_is_read_at_once_is_there_on_the_first_ask` | later: step 6: `engine`: a page is read from the disk when it is asked for |
 | `clawban-engine/src/engine/tests.rs` `a_page_that_cannot_be_read_says_so_and_can_be_tried_again` | later: step 6: `engine`: a page is read from the disk when it is asked for |
-| `clawban-engine/src/engine/tests.rs` `rex_is_used_only_while_the_settings_say_so` | later: step 6: `engine`: which of `t3` and `rex` is asked |
+| `clawban-engine/src/engine/tests.rs` `rex_is_used_only_while_the_settings_say_so` | `engine/agents_tests.blood` "while Rex is turned off no agent starts there, and the one that is there stays", `engine/seats_tests.blood` "while Rex is turned off nobody gets a seat there, however it is asked for, and nobody is asked for a handoff" |
 | `clawban-engine/src/engine/tests.rs` `everything_is_there_after_a_restart` | `engine/owner_tests.blood` "a change is on the disk before it is answered, and the same one again changes nothing" |
 
 ## Messages that wait
@@ -115,7 +115,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/ports/this_mac/tests.rs` `rex_writes_to_the_log_that_others_are_given` | `rex/audit_tests.blood` "an entry is one line in the Rust app's words, without secrets, and a full log moves aside", `rex/audit_tests.blood` "two that write at the same time lose no line" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `whoever_reads_github_waits_for_the_same_rate_limit` | `github/reading_tests.blood` "each way gh fails means one thing, and polling waits after those that asking again won't help" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `the_hook_writes_into_the_data_folder_where_the_telemetry_reads` | later: step 6: `rex`: the hook and the telemetry agree on the folder |
-| `clawban-engine/src/ports/this_mac/tests.rs` `rex_goes_by_the_engines_settings_as_they_are_now` | later: step 6: `engine`: which of `t3` and `rex` is asked |
+| `clawban-engine/src/ports/this_mac/tests.rs` `rex_goes_by_the_engines_settings_as_they_are_now` | `engine/agents_tests.blood` "while Rex is turned off no agent starts there, and the one that is there stays", `engine/seats_tests.blood` "while Rex is turned off nobody gets a seat there, however it is asked for, and nobody is asked for a handoff" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `linear_is_asked_with_the_sign_in_before_the_key_and_with_a_new_secret_at_once` | `linear/sign_in_tests.blood` "a sign-in goes before a key, as bearer; one that can't be read isn't one", `linear/gql_tests.blood` "the key goes bare, only in its header; without one nothing is asked" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `linear_can_be_read_once_there_is_a_key_live_or_not` | `linear/gql_tests.blood` "the key goes bare, only in its header; without one nothing is asked", `linear/gql_tests.blood` "a dry run reads Linear and changes nothing there" |
 | `clawban-engine/src/ports/this_mac/tests.rs` `labels_of_a_folder_that_is_gone_are_an_error` | `work/programs_tests.blood` "a tool is found in its own folders, and one that is nowhere isn't installed" |

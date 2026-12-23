@@ -79,10 +79,10 @@ test "word for a coordinator who waits for the user stays, and goes once later, 
             seat_somebody(mut o)
             // What Clawban reminds of by itself is its own `Tell`.
             let _ = o.act(data.Ask { change: "a", by, command: .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: "News.", notes: [] }) }, AT)?
-            for m in o.due(AT) { o.sent(m.id, sent_to(m), AT) }
-            assert letters(o).len() == 1 && letters(o)[0].tries == 0 && o.due(later(59)).is_empty()
+            for m in o.due(later(5)) { o.sent(m.id, sent_to(m), later(5)) }
+            assert letters(o).len() == 1 && letters(o)[0].tries == 0 && o.due(later(64)).is_empty()
             Shared.with_mutex(state) { mut k => { k.fails = [] } }
-            for m in o.due(later(60)) { o.sent(m.id, sent_to(m), later(60)) }
+            for m in o.due(later(65)) { o.sent(m.id, sent_to(m), later(65)) }
             assert letters(o).is_empty() && o.due(later(600)).is_empty()
             let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
             assert asked.len() == 2 && asked.all({ a => a.starts_with("agents.act captain ") && a.contains("\"AfterTurn\"") && !a.ends_with(" by the user") })

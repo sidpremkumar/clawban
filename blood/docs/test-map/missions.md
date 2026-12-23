@@ -365,7 +365,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | later: step 6: `engine`, which starts and settles coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_dry_run_seats_nobody` | later: step 6: `engine`, which starts and settles coordinators |
 | `clawban-engine/src/crew/tests.rs` `the_minion_starts_first_so_the_captain_knows_of_it` | later: step 6: `engine`, which starts and settles coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | later: step 6: `engine`, which starts and settles coordinators |
+| `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | `engine/seats_tests.blood` "a minion that can't start doesn't keep the captain from it" |
 | `clawban-engine/src/crew/tests.rs` `a_captain_that_runs_is_told_of_its_new_minion` | later: step 6: `engine`, which starts and settles coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_rex_captain_is_let_go_of_only_once_its_successor_runs` | later: step 6: `engine`, which starts and settles coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_captain_can_start_in_another_cli_than_the_boards` | later: step 6: `engine`, which starts and settles coordinators |

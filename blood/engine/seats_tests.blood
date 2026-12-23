@@ -181,6 +181,16 @@ test "the one before goes only once the new one has the seat, and a thread that 
     assert seats_on(alone, .Minion, [])?.told.len() == 1
 }
 
+test "a minion that can't start doesn't keep the captain from it" {
+    let offer: Chair = .Free { launch: launch(.None), was: .None, handoff: .None, has_minion: false }
+    let page: data.Page = with_agent(true)?
+    let known: outside.Known = failing("agents.start /work/minion", .NotReady)
+    if page is .Everything(boards) && boards.cards[0].value.agent is .Some(agent) { known.started = [agent.value.clone()] }
+    let came: Seen = does_on(page, [Errand { command: seating(.Minion), by_user: false }, Errand { command: seating(.Captain), by_user: false }], known, offer)?
+    assert came.failed.len() == 1 && came.failed[0].0 == 0 && came.told.len() == 1 && came.told[0] is .Crew { seat: .Captain, .. }
+    assert came.asked.contains("chairs.ended It didn't work.") && came.asked[came.asked.len() - 1] == "chairs.ended well"
+}
+
 test "a start that fails leaves whoever sits there, and the mission hears of it when nobody does" {
     let offer: Chair = .Free { launch: launch(.None), was: .Some(sitting_in(true)?), handoff: .None, has_minion: true }
     for fault in [outside.Fault.NotReady, .DryRun] {

@@ -75,7 +75,7 @@ fn seat_by(boards: data.Workspace, is_it: |data.Coordinator| -> bool) -> Option<
 priv fn is_pane(pane: Option<json.Kept<data.RexPane>>, block: base.TextId<base.of.RexBlock>) -> bool { if pane is .Some(rex) { rex.value.block_id == block } else { false } }
 
 /// Who works in a pane, by what the boards say of it.
-priv fn in_pane_of(boards: data.Workspace, block: base.TextId<base.of.RexBlock>) -> Option<(data.Caller, base.TextId<base.of.Agent>)> {
+fn in_pane_of(boards: data.Workspace, block: base.TextId<base.of.RexBlock>) -> Option<(data.Caller, base.TextId<base.of.Agent>)> {
     if seat_by(boards, { who => is_pane(who.rex, block) }) is .Some((board, seat, who)) && who.rex is .Some(pane) { return .Some((caller_in(board, seat), pane.value.agent_id.clone())) }
     for card in boards.cards {
         if card.value.agent is .Some(agent) && is_pane(agent.value.rex, block) && agent.value.rex is .Some(pane) {

@@ -35,6 +35,12 @@ layer Passed(state: Shared<std.sync.Mutex<outside.Known>>): Passes {
 layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs {
     fn chair(command: data.Command) -> Chair fails { outside.Failed } {
         let _ = outside.told(state, "chairs.chair")?
+        // A minion's start can be told from the captain's by its folder.
+        if command is .Crew(.Start { seat: .Minion, .. }) && offer is .Free { launch, was, handoff, has_minion } {
+            let own: outside.Launch = launch.clone()
+            if own.works_in is .Rex { cli, args, owner, .. } { own.works_in = .Rex { folder: "/work/minion", cli, args: args.clone(), owner: owner.clone() } }
+            return .Free { launch: own, was: was.clone(), handoff: handoff.clone(), has_minion }
+        }
         offer.clone()
     }
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) { let _ = (try outside.told(state, "chairs.ended ${trouble ?? "well"}")).is_ok() }

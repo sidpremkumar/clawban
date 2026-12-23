@@ -10,7 +10,7 @@ layer Holds(bearer: Bearer, denied: Shared<std.sync.Mutex<Vec<data.Denial>>>): B
         all
     }
 }
-priv fn at(thread: str, pane: str) -> data.Coordinator {
+fn sits_at(thread: str, pane: str) -> data.Coordinator {
     let who: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: AT, thread_id: thread_id(thread) }
     if pane != "" { who.rex = .Some(json.keep(pane_in(pane))) }
     who
@@ -26,9 +26,9 @@ priv fn pane_in(pane: str) -> data.RexPane {
 /// A captain and a mission's mate in T3 Code whose missions are over, a minion in Rex, and cards with an agent of each kind.
 fn staffed() -> data.Workspace fails { std.json.Bad } {
     let boards: data.Workspace = std.json.decode<data.Workspace>(START)?
-    boards.boards[0].value.captain = .Some(json.keep(at("mcp:T-Cap", "")))
-    boards.boards[0].value.minion = .Some(json.keep(at("rex:min", "b-min")))
-    boards.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(at("t-mate", ""))), phase: .Done, title: "Grow" })])
+    boards.boards[0].value.captain = .Some(json.keep(sits_at("mcp:T-Cap", "")))
+    boards.boards[0].value.minion = .Some(json.keep(sits_at("rex:min", "b-min")))
+    boards.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(sits_at("t-mate", ""))), phase: .Done, title: "Grow" })])
     let ours: data.Agent = data.Agent { launched_by_clawban: .Some(true), started_at: AT, status: .Running, thread_id: thread_id("t-1") }
     boards.cards[0].value.agent = .Some(json.keep(ours))
     boards.cards[1].value.agent = .Some(json.keep(data.Agent { rex: .Some(json.keep(pane_in("b-2"))), started_at: AT, status: .Running, thread_id: thread_id("rex:2") }))
