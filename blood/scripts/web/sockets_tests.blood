@@ -72,12 +72,18 @@ test "messages that come at once are all heard, in order, and a socket stays ope
 test "what the server said before it closed is heard, also by a reader who comes late" {
     provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple, web.AppleSockets } {
         with_server<std.tasks.NoError> { ports =>
-            for late in [false, true] {
-                let socket = outside.Sockets.open("ws://127.0.0.1:${ports.plain}/ws?key=late$late", []) catch { outside.Failed { .. } => { assert false; return } }
-                assert (try outside.Sockets.send(socket, "last words", true)).is_ok()
-                // By then the close is here and answered.
-                if late { assert gone(ports, "late$late") }
-                assert "$late ${heard(socket, 10_000)}, ${heard(socket, 10_000)}, ${heard(socket, 10_000)}" == "$late one, two, The connection was closed."
+            // What the server does, and what it has seen or done before the reader comes.
+            let cases: [(str, str)] = [("last words", ""), ("last words", "gone"), ("last words, then the end", ""), ("last words, then the end", "said")]
+            for n in 0..cases.len() {
+                let (does, after) = cases[n].clone()
+                let name = "$does, late: $after"
+                let socket = outside.Sockets.open("ws://127.0.0.1:${ports.plain}/ws?key=late$n", []) catch { outside.Failed { .. } => { assert false; return } }
+                assert (try outside.Sockets.send(socket, does, true)).is_ok()
+                assert after == "" || arrived(ports, "late$n:$after&wait=5") == after
+                let said = "${heard(socket, 10_000)}, ${heard(socket, 10_000)}, ${heard(socket, 10_000)}"
+                assert "$name: $said" == "$name: one, two, The connection was closed."
+                // Whoever has heard the end has answered it.
+                assert "$name: ${arrived(ports, "late$n:gone&wait=5")}" == "$name: gone"
                 outside.Sockets.close(socket)
             }
         }?
