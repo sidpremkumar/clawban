@@ -42,9 +42,6 @@ pub fn summary(all: Vec<data.Pull>) -> str {
     std.text.join(["${f.count(all)} ${std.text.lower(f.title())}" for f in [Filter.Open, .Failing, .Merged, .Closed] if f.count(all) > 0], " · ")
 }
 
-/// Whose repository it is in: `acme/garden`.
-pub fn repository(p: data.Pull) -> str { if data.pull_parts(p.url) is .Some(parts) { parts.0.clone() } else { "" } }
-
 /// Those that the filter and the search leave, in their order. Every word has to be in the number, title, repository, branch or address.
 pub fn found(all: Vec<data.Pull>, filter: Filter, query: str) -> Vec<data.Pull> {
     let words: Vec<str> = [word.clone() for word in std.text.lower(query).split_whitespace()]
