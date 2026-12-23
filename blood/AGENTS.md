@@ -39,7 +39,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `scenes` | `board`, `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
-| `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes |
+| `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
+| `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
 | `engine` | `base`, `data`, `files`, `json` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
 | `web` | `base`, `outside` | yes | `outside.Web` through Apple's networking |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
@@ -54,6 +55,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
+- A package that depends on `outside` writes `allow_ffi: true` in that `Dep`. Without it `outside` can lose the right to
+  call Apple's SHA-256, for every package at once, and its tests don't compile.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
   package needs, and each function says what it uses with `needs`. `base` and `kit` have `caps: []`, so they can't.
 - A package that uses `shell` writes `caps: [.Fs, .Random]` on that line of its `package.blood` and for itself, and so does one
