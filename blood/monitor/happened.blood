@@ -96,26 +96,11 @@ pub fn pull_news(old: Option<data.Pull>, now: data.Pull, is_old: bool, agent: da
             (is_open && now.queued && !was.queued, .Queued), (is_going_in, .ReadyToMerge)
         ]
         // An agent that watches it sees these itself.
-        if !watches(agent, now.number) { for (is_so, change) in changes { if is_so { out.push(.PullChanged { pull: pull.clone(), title: title.clone(), change }) } } }
+        if !agent.watches_pull(now.number) { for (is_so, change) in changes { if is_so { out.push(.PullChanged { pull: pull.clone(), title: title.clone(), change }) } } }
     }
     let was_failing: bool = if old is .Some(was) { was.checks == .Failing } else { is_old }
     if now.state == .Open && now.checks == .Failing && !was_failing { out.push(.ChecksFail { pull, title }) }
     out
-}
-
-/// T3 says it so: "Watching PR #12".
-priv fn watches(agent: data.Agent, number: u64) -> bool {
-    let what: str = agent.background_work ?? ""
-    if !what.starts_with("Watching PR") { return false }
-    let digits: str = "$number"
-    for part in what.split("#") {
-        if part.starts_with(digits) {
-            let rest: str = part[digits.len()..].clone()
-            let bytes: [u8] = rest[..]
-            if bytes.len() == 0 || bytes[0] < 48 || bytes[0] > 57 { return true }
-        }
-    }
-    false
 }
 
 /// The first card that has it.

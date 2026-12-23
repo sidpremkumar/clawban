@@ -33,17 +33,6 @@ priv fn seats_on(boards: data.Workspace, board: data.Board) -> Vec<(data.Seat, d
     out
 }
 
-/// Nobody hears of it now: its card is the user's own, or a message about it is still on its way.
-priv fn has_to_wait(boards: data.Workspace, board: data.Board, seat: data.Seat, watch: data.PrWatch) -> bool {
-    let agents: Vec<OnCard> = agents_on(boards)
-    let card: Option<base.Id<base.of.Card>> = if watch.card_id.is_some() { watch.card_id } else if has_pull(agents, watch.url) is .Some(i) { .Some(agents[i].card) } else { .None }
-    let is_users: bool = if card is .Some(id) { boards.cards.any({ on => on.value.id == id && (on.value.hands_off ?? false) }) } else { false }
-    let key: str = data.pull_key(watch.url)
-    is_users || (boards.outbox.any { l =>
-        l.value.board == board.id && l.value.seat == seat && l.value.given_up.is_none() && l.value.lines.any({ line => line.value.notes.any({ note => if note is .Pull { url, .. } { data.pull_key(url) == key } else { false } }) })
-    })
-}
-
 /// Offers each seat, in one go, those of its pull requests that stand otherwise than it was told, and says when there is more to do. A
 /// merge or a close goes at once, anything else once it lasted. Whoever talks with the user in T3 is left alone while they talk.
 fn Watcher.tell_watched(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine, outside.Agents } fails { data.Gone } {
@@ -65,7 +54,8 @@ fn Watcher.tell_watched(mut w: Watcher, boards: data.Workspace, now: base.Moment
                 let Some(pull) = read.pull else { continue }
                 let seen: data.PrSeen = seen_as(pull)
                 let last: Option<data.PrSeen> = if watch.last_reported is .Some(told) { .Some(told.value) } else { .None }
-                if last == .Some(seen) || has_to_wait(boards, board, seat, watch) { continue }
+                // Nobody hears of it now: its card is the user's own, or a message about it is still on its way.
+                if last == .Some(seen) || boards.is_left_alone(watch) || boards.is_on_its_way(board.id, seat, watch.url) { continue }
                 if w.offered.get_view(key) is .Some(offer) && offer.seen == seen {
                     let Some(again) = offer.again else { continue }
                     if again.ms > now.ms {
