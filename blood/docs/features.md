@@ -13,7 +13,8 @@ line here is open**, that is until every line says "merged".
 | --- | --- | --- | --- | --- |
 | The pull requests of agents that work in Rex | 6 | 6d | merged | 220 / 130, with the next four |
 | The board's mark on a T3 thread | 6 | 6d | merged |  |
-| Rex's events | 6 | 6d | being built | |
+| Rex's events | 6 | 6d | merged | |
+| After a restart of the engine, the panes of Rex on cards and in coordinators' seats are known before the first look | 6 | 6d | being built | |
 | A board that comes to the front is looked at right away | 6 | 6d | merged |  |
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
@@ -51,7 +52,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
-| Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | in PR #645 |  |
+| Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
 | Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
@@ -63,7 +64,7 @@ line here is open**, that is until every line says "merged".
 | The rows to pick a project, a repository, a folder or labels from | 8 | 6g | being built | 59 / 32 for places, 45 / 20 for labels |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 6a | being built | – |
-| The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built | – |
+| The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built: the Bridge is merged | – |
 | Why a card stays in its column, and where it goes next | 8 | 3c | not begun | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |

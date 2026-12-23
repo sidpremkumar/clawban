@@ -98,6 +98,19 @@ priv fn item<Msg>(mut v: ui.View<Msg>, it: MenuItem, t: Theme, move msg: Msg, mo
     }
 }
 
+/// Where a menu was asked for, in the window: under the pointer, or by a key at the lower left of what has the keyboard.
+@derive(Copy, Eq, Show)
+pub struct MenuPress { pub x: f32, pub y: f32, pub by_key: bool }
+
+/// Whether this asks for a menu: a right click, a click with ⌃, or ⇧F10. For `on_input`.
+pub fn menu_press(e: ui.InputEvent) -> Option<MenuPress> {
+    match e.kind {
+        .Down { button, .. } => if button is .Right || button is .Left && e.mods.ctrl { .Some(MenuPress { x: e.rect.x + e.x, y: e.rect.y + e.y, by_key: false }) } else { .None }
+        .Key { key: .F { n: 10 }, .. } => if e.mods.shift { .Some(MenuPress { x: e.rect.x, y: e.rect.y + e.rect.h, by_key: true }) } else { .None }
+        _ => .None
+    }
+}
+
 /// What a segment's press says: which one, and for an arrow key where the focus goes with it.
 @derive(Copy, Eq, Show)
 pub struct Pick { ix: u64, focus: Option<ui.Id> }
