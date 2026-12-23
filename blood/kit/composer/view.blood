@@ -47,15 +47,20 @@ pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui
         v.decorative()
         v.row("tools", ui.Box { gap: 4.0, align: .Center, pad: ui.Insets.xy(BLOCK_ROOM, 0.0) }) { mut v =>
             v.row("left", ui.Box { gap: 4.0, align: .Center }) { mut v => tools(mut v) }
-            draw_send(dress, t, mut v, on)
+            if d.coming > 0 {
+                let says = if d.waiting.is_some() { "Sends once the picture is ready…" } else { "Adding the picture…" }
+                v.text("coming", says, v.style(ui.Style { font: t.font(.Meta), color: .Some(t.color(.TextDim)) }))
+            }
+            // Return waits for the pictures by itself.
+            draw_send(dress, d.coming == 0, t, mut v, on)
         }
     }
 }
 
-priv fn draw_send<Msg>(dress: Dress, t: kit.Theme, mut v: ui.View<Msg>, on: |Press| -> Msg) {
+priv fn draw_send<Msg>(dress: Dress, ready: bool, t: kit.Theme, mut v: ui.View<Msg>, on: |Press| -> Msg) {
     if dress.button is .Send {
         let steers = if dress.steers { "⌘⇧⏎ steers the running turn. " } else { "" }
-        kit.button(mut v, "send", "Send", kit.ButtonLook { kind: .Primary, disabled: !dress.sendable, tip: "Send (⏎ / ⌘⏎). ${steers}⇧⏎ starts a new line." }, t, on(.Send))
+        kit.button(mut v, "send", "Send", kit.ButtonLook { kind: .Primary, disabled: !dress.sendable || !ready, tip: "Send (⏎ / ⌘⏎). ${steers}⇧⏎ starts a new line." }, t, on(.Send))
     } else {
         let tip = "Stop the agent's current turn. Queued messages stay queued."
         kit.button(mut v, "stop", "Stop", kit.ButtonLook { kind: .PrimaryDanger, disabled: !(dress.button is .Stop), tip }, t, on(.Stop))
