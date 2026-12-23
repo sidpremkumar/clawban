@@ -104,7 +104,8 @@ where its packages' rows add up to more.
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
 | `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
-| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
+| `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
+| `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |

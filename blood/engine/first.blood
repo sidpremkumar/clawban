@@ -41,6 +41,7 @@ pub fn first(what: data.BoardCommand) -> Result<data.Answer, outside.Failed> nee
         }
         .Create { name, columns, .. } => (.Create { name: name.clone(), columns: columns.clone(), edits }, "")
         .Edit { board, .. } => (.Edit { board, edits }, "")
+        .Together(parts) => (.Together([if part is .Edit { board, .. } { .Edit { board, edits: edits.clone() } } else { part.clone() } for part in parts]), "")
         _ => return .Err(outside.Failed { fault: .Refused, why: "Nothing outside is needed for that." })
     }
     let answer: data.Answer = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Board(command) }) catch {
@@ -51,7 +52,11 @@ pub fn first(what: data.BoardCommand) -> Result<data.Answer, outside.Failed> nee
 }
 
 priv fn edits_of(what: data.BoardCommand) -> Vec<data.BoardEdit> {
-    match what { .CreateForProject { edits, .. } | .Create { edits, .. } | .Edit { edits, .. } => edits.clone(), _ => [] }
+    match what { .CreateForProject { edits, .. } | .Create { edits, .. } | .Edit { edits, .. } => edits.clone(), .Together(parts) => {
+        let all: Vec<data.BoardEdit> = []
+        for part in parts { for edit in edits_of(part) { all.push(edit.clone()) } }
+        all
+    }, _ => [] }
 }
 
 /// Of the icons only the one that counts is left. It is fetched when it is from the web, and else the engine reads it.
