@@ -133,3 +133,20 @@ test "after a drawing that failed nothing is left, and nothing is put anywhere" 
         assert gone.why == "Gone." && gone.wishes.is_empty() && gone.left == 0
     }
 }
+
+test "pictures of canvases go after a week, and nothing else in their folder" {
+    provide { std.sys.Host, Plain } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, now): (str, base.Moment) = (dir.path().clone(), base.Moment.at(std.sys.Clock.wall()))
+        std.sys.Fs.make_dir_all("$home/renders")?
+        for name in ["renders/canvas-a.png", "renders/canvas-b.png", "renders/canvas-c.txt", "renders/other.png", "own.png"] { std.sys.write_text("$home/$name", "x")? }
+        std.sys.Fs.symlink("$home/own.png", "$home/renders/canvas-link.png")?
+        let after: Vec<(i64, u64)> = [(6, 5), (8, 3)]
+        for (days, left) in after {
+            clear_renders(home, base.Moment { ms: now.ms + days * 86_400_000 })
+            assert std.sys.Fs.list("$home/renders")?.len() == left && std.sys.Fs.read_text("$home/own.png")? == "x"
+        }
+        assert std.sys.Fs.lstat("$home/renders/canvas-link.png")?.kind is .Symlink
+    }
+}

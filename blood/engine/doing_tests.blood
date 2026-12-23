@@ -241,6 +241,29 @@ test "an act says whether the user did it, and none is done again by itself" {
     }
 }
 
+/// Who acts, and whether T3 or Rex hears that the user did it.
+test "only the user's own answer or message gets to an agent as the user's, whoever else sends one" {
+    let callers: Vec<data.Caller> = [.User, .Agent, .CardAgent { board: HOME, card: FIRST }, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .Clawban]
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for i in 0..callers.len() {
+            let acts: Vec<data.AgentCommand> = [
+                .Answer { thread: text_id("t$i"), request: "r", picked: ["Yes"], text: .None }, .Send { thread: text_id("t$i"), text: "Go.", deliver: .Steer }
+                // The rules here make something else of it, and that isn't the user's.
+                .Stop { thread: text_id("t$i") }
+            ]
+            for n in 0..acts.len() {
+                let after: Vec<Errand> = o.act_all([data.Ask { change: "$i $n", by: callers[i], command: .Agent(acts[n].clone()) }], AT).after
+                for in_rex in [false, true] {
+                    let asked: Vec<str> = does(after, in_rex, outside.Known {})?.asked.filter({ a => a.starts_with("agents.act t$i ") })
+                    assert asked.len() == 1 && asked[0].ends_with(" by the user") == (callers[i] == .User && n < 2)
+                }
+            }
+            o.send_ended(o.turns)
+        }
+    }
+}
+
 test "how a push to Linear went is told, and nothing follows one that didn't get there" {
     let issue: base.TextId<base.of.LinearIssue> = base.TextId<base.of.LinearIssue> { text: "i" }
     let archive: data.IssuePush = data.IssuePush { archive: true, board: HOME, card: FIRST, issue: .Some(issue), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "Water" } }
