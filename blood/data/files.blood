@@ -108,3 +108,16 @@ pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Optio
     }
     .None
 }
+
+/// What is known of the restarts of one thread's session.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Restarted {
+    /// The build of Clawban whose tools the session knows.
+    @std.Json(omit_empty: true) pub build: Option<str> = .None
+    /// The latest one, for whatever reason.
+    @std.Json(omit_empty: true) pub last: Option<base.Moment> = .None
+    /// The last day's restarts because the session had lost Clawban's tools.
+    @std.Json(omit_empty: true) pub recovered: Vec<base.Moment> = []
+}
+
+/// `session-restarts.json`, by the thread's id. Another `version` is refused, and nothing is written over it.
+@derive(std.Json, Eq) pub struct SessionRestarts { pub threads: Map<str, json.Kept<Restarted>> = Map.new(), pub version: u32 }

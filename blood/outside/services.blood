@@ -90,6 +90,14 @@ pub shareable service Agents {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
 }
 
+/// Which coordinators' sessions Clawban restarted, and when, so that it doesn't do so again and again. The engine keeps the file.
+pub shareable service Restarts {
+    /// An empty one for a thread that never was. Fails while the file can't be read, and then no session is restarted.
+    fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { Failed };
+    /// Puts this in the place of what was known of the thread. When it fails it wasn't saved, but `of` gives it until Clawban quits.
+    fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { Failed };
+}
+
 /// Clawban's hook in the settings of the agents' command lines.
 pub shareable service RexHooks {
     fn hook(cli: data.RexCli) -> data.HookState fails { Failed };
