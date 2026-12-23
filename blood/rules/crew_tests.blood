@@ -60,6 +60,8 @@ test "a coordinator starts where there is a project, and a new one takes a seat 
         asked.worktree = .Some(false)
         let (said, next): (str, Vec<data.Command>) = crew_does(mut w, .Start { board, seat, how: asked }, by)
         assert said == why && w == before
+        // Who may not replace anybody doesn't get to later either, should somebody come before the start.
+        how.replace = by == .User || (by == .Agent && seat == .Captain)
         let wanted: Vec<data.Command> = if why.is_empty() { [.Crew(.Start { board, seat, how })] } else { [] }
         assert next == wanted
     }

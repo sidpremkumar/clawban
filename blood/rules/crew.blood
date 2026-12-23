@@ -28,6 +28,8 @@ priv fn crew_command(mut boards: data.Workspace, command: data.CrewCommand, by: 
             own.prompt = .None
             // A coordinator works in the project's folder, whatever is said here.
             own.worktree = .None
+            // The engine looks at the seat again, and doesn't know who asked.
+            own.replace = may_replace
             next.push(.Crew(.Start { board, seat, how: own }))
         }
         .Seat { board, seat, thread } => {
