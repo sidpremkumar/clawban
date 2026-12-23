@@ -12,6 +12,11 @@ use super::*;
 impl Open {
     /// Clicks the middle of a part with the mouse, as AppKit would pass it on. The window is never shown.
     pub(super) fn click(&self, selector: &str) {
+        self.click_with(selector, NSEventModifierFlags::empty());
+    }
+
+    /// The same with keys such as Command held.
+    pub(super) fn click_with(&self, selector: &str, flags: NSEventModifierFlags) {
         let at = self.eval(&format!(
             "(() => {{ const part = document.querySelector('{selector}'); part.scrollIntoView();
                 const r = part.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }})()"
@@ -21,7 +26,7 @@ impl Open {
         let view = self.web.inner.page.view();
         for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
             let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                kind, NSPoint::new(x, 600.0 - y), NSEventModifierFlags::empty(), 0.0, window.windowNumber(), None, 0, 1, 1.0,
+                kind, NSPoint::new(x, 600.0 - y), flags, 0.0, window.windowNumber(), None, 0, 1, 1.0,
             );
             if kind == NSEventType::LeftMouseDown {
                 view.mouseDown(&event.unwrap());

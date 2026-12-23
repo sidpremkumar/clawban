@@ -36,6 +36,9 @@ const BLANK: &str = "about:blank";
 
 type Handler = Rc<dyn Fn(PageEvent)>;
 
+/// What a script returned, or its error.
+type Answer = DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>;
+
 pub(super) struct DelegateState {
     gate: Cell<Gate>,
     /// The address our own load has.
@@ -535,15 +538,35 @@ impl Page {
 
     /// Runs a script beside the app's own ones.
     pub(super) fn evaluate_in_our_world(&self, js: &str) {
-        // SAFETY: live objects, on the main thread.
+        self.run(js, &world(self.main()), None);
+    }
+
+    /// Runs a script in one of the page's worlds. WebKit takes what an app runs for something the user did, unless it is
+    /// told otherwise, which has no public name.
+    fn run(&self, js: &str, world: &WKContentWorld, done: Option<&Answer>) {
+        let js = NSString::from_str(js);
+        let can_tell = self.web.respondsToSelector(sel!(
+            _evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler:
+        ));
+        // SAFETY: live objects, on the main thread; WebKit copies the block and calls it there. The first method is there
+        // and takes these types, nil for the address and the main frame.
         unsafe {
-            self.web
-                .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
-                    &NSString::from_str(js),
-                    None,
-                    &world(self.main()),
-                    None,
-                );
+            if can_tell {
+                let _: () = msg_send![
+                    &*self.web,
+                    _evaluateJavaScript: &*js,
+                    withSourceURL: None::<&NSURL>,
+                    inFrame: None::<&WKFrameInfo>,
+                    inContentWorld: world,
+                    withUserGesture: false,
+                    completionHandler: done,
+                ];
+            } else {
+                self.web
+                    .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                        &js, None, world, done,
+                    );
+            }
         }
     }
 
@@ -566,11 +589,9 @@ impl Page {
                 done(result);
             }
         });
-        // SAFETY: live objects, on the main thread; WebKit copies the block and calls it there.
-        unsafe {
-            self.web
-                .evaluateJavaScript_completionHandler(&NSString::from_str(js), Some(&block));
-        }
+        // SAFETY: the world of the page's own scripts, on the main thread.
+        let world = unsafe { WKContentWorld::pageWorld(self.main()) };
+        self.run(js, &world, Some(&block));
     }
 }
 

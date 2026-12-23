@@ -84,7 +84,7 @@
   addEventListener('blur', () => show(null));
   document.addEventListener('mouseleave', () => show(null));
   addEventListener('click', e => {
-    if (!e.metaKey) return;
+    if (!e.isTrusted || !e.metaKey) return;
     const el = pick(e.target);
     if (!el) return;
     e.preventDefault(); e.stopPropagation();

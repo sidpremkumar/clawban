@@ -504,7 +504,7 @@ webkit_tests! {
         open.click("#link");
         open.wait_for_event(&link("https://example.com/clawban-sample"));
 
-        open.eval("document.querySelector('#popup').click()");
+        open.click("#popup");
         open.wait_for_text("#popup-result", "refused");
         open.wait_for_event(&PageEvent::WindowRefused {
             url: "https://example.com/popup".into(),
@@ -695,11 +695,9 @@ webkit_tests! {
         let open = Open::canvas(FIXTURE, &Palette::CLASSIC);
         open.web.push_board(&sample_board(1)).unwrap();
         open.wait_for_text("#cards", "1");
-        let click = |target: &str| {
-            open.eval(&format!(
-                "document.querySelector('{target}').dispatchEvent(
-                    new MouseEvent('click', {{ bubbles: true, cancelable: true, metaKey: true }}))"
-            ));
+        let click = |target| {
+            open.click_with(target, NSEventModifierFlags::Command);
+            pause(0.2);
         };
         click("#rows td");
         click("#cards");
@@ -713,6 +711,30 @@ webkit_tests! {
             selector: "div#cards".into(),
             tag: "div".into(),
         }));
+    }
+
+    fn a_made_up_command_click_picks_nothing() {
+        let open = Open::canvas("<p id=a>one</p>", &Palette::CLASSIC);
+        open.eval("document.querySelector('#a').dispatchEvent(
+            new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, metaKey: true })); 1");
+        pause(0.3);
+        assert!(!open.events().iter().any(|event| matches!(event, PageEvent::Picked(_))));
+    }
+
+    fn what_the_app_runs_in_a_page_is_not_the_users_doing() {
+        // WebKit lets a page copy, for one, only when the user did something.
+        let page = "<p id=a>one</p><script>const may = () => {
+            getSelection().selectAllChildren(document.querySelector('#a'));
+            return [navigator.userActivation.isActive, document.queryCommandEnabled('copy')] };
+            let told; clawban.onBoard(() => { told = may() });
+            addEventListener('click', () => { told = may() })</script>";
+        let open = Open::canvas(page, &Palette::CLASSIC);
+        open.web.push_board(&sample_board(1)).unwrap();
+        wait_for("the board", || (open.eval("told") == json!([false, false])).then_some(()));
+        open.web.set_command_key(true);
+        assert_eq!(open.eval("may()"), json!([false, false]));
+        open.click("#a");
+        wait_for("a real click", || (open.eval("told") == json!([true, true])).then_some(()));
     }
 
     fn holding_command_outlines_what_a_click_would_pick() {
