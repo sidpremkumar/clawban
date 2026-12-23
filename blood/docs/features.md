@@ -50,8 +50,8 @@ line here is open**, that is until every line says "merged".
 | Times on screen are renewed every minute, but not in a hidden window | 8 | open | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | open | not begun | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | open | not begun | 136 / – |
-| The sheet for a new card, the board's counts with their popovers, and the filter by mission | 8 | open | not begun | 250 / 80 |
-| The question before a board is completed, and linking a canvas to a board | 8 | open | not begun | 80 / 30 |
+| The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | open | not begun | 265 / 85 |
+| The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | open | not begun | 105 / 40 |
 | Pull requests: their pages and lists | 8 | open | not begun | 3,000 / 889 |
 | Quick task, search and import | 8 | open | not begun | 1,200 / 343 |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | open | not begun | 250 / 80 |
@@ -59,6 +59,7 @@ line here is open**, that is until every line says "merged".
 | Where a `clawban://` link and Back and Forward lead | 8 | open | not begun | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | open | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | open | not begun | 100 / 30 |
+| The log of pull request events for each coordinator, which a chat's debug text shows | 8 | open | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | open | not begun | 500 / 167 |
 | The iPhone app | 9 | open | not begun | 3,000 / 1,000 |
 | Updates, signing, and the switch to the new app | 10 | open | not begun | 2,000 / 1,000 |
