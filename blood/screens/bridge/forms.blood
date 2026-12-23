@@ -58,7 +58,8 @@ fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cm
     let .Some(row) = s.item(key) else { return }
     let now: Option<Asked> = s.asked(row)
     if now is .Some(it) && it.id == ask {
-        if key != s.picked { s.pick(key) }
+        let _ = s.list.pick(key)
+        s.follow()
         let i = s.typing(key, it)
         match move what {
             .Words { what: .Change { change } } => { let _ = s.typed[i].words.apply_change(change) }
