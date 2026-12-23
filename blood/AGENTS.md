@@ -54,6 +54,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
+- A package that depends on `outside` writes `allow_ffi: true` in that `Dep`. Without it `outside` can lose the right to
+  call Apple's SHA-256, for every package at once, and its tests don't compile.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
   package needs, and each function says what it uses with `needs`. `base` and `kit` have `caps: []`, so they can't.
 - **Nothing reads the time by itself.** Take a `base.Moment`, or a clock, as a parameter.
