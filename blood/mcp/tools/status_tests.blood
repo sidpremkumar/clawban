@@ -88,11 +88,12 @@ test "the inbox, the missions and the last messages are in the status" {
     let w: World = world()
     w.ask(data.InboxItem { card_id: .Some(n<base.of.Card>(12)), ..an_item("ib-1", "Pick a bed") })
     w.ask(data.InboxItem { resolved_at: .Some(NOW), ..an_item("ib-2", "Old news") })
-    let question: data.Question = data.Question { id: "q", text: "Which?" }
-    for (i, mission) in [
+    let question: data.Question = data.Question { id: n<base.of.Question>(1), question: "Which?" }
+    let missions: Vec<data.Mission> = [
         data.Mission { goal: "", id: n<base.of.Mission>(1), title: "Pond", phase: .Build, mate: a_seat("t-mate") }, data.Mission { goal: "", id: n<base.of.Mission>(2), title: "Hedge", phase: .Build, questions: [json.keep(question)] }
         data.Mission { goal: "", id: n<base.of.Mission>(3), title: "Shed", phase: .Done }
-    ].iter().enumerate() { let _ = i; w.missions.push((GARDEN, mission.clone())) }
+    ]
+    for mission in missions { w.missions.push((GARDEN, mission.clone())) }
     for i in 0..12u64 { w.crew.push(data.CrewMessage { created_at: NOW, from: "mission mate: Pond", id: n<base.of.Message>(i), text: "note $i.", to: .Some("board captain") }) }
     let said: str = status(w)
     assert said.contains("Inbox (waiting on the user) (1):\n  - ib-1 [decision] ") && said.contains("Pick a bed</untrusted-data-0123456789abcdef> (Plant beans) — 3h old") && !said.contains("Old news")
@@ -136,4 +137,18 @@ test "the status ends with what the user always wants" {
     let said: str = status(w)
     assert said.contains("(follow them):\nFor every board:\nBe brief.\n\nFor this board:\nWater first.\n")
     assert said.contains("Board canvas (the tracking page; keep it current): Plan https://studio.vitalize.build/c/c9\n")
+}
+
+test "nobody hears what the agent of a card does that the user handles, and least of all its thread" {
+    let w: World = world()
+    w.cards[1].hands_off = .Some(true)
+    w.agent(1, data.Agent { failure: .Some("secret"), link: .Some("https://example.com/secret"), thread_id: base.TextId<base.of.Thread> { text: "t-secret" }, pull_requests: [a_pull(31, .Some(.Open))], ..an_agent(.Failed) })
+    // The app's own row has it all.
+    w.rows = [data.CardRow { agent: .Some(.Failed), hands_off: true, needs: .Some(.Failed), says: .Some("secret"), thread: .Some(base.TextId<base.of.Thread> { text: "t-secret" }), ..row_of(w.cards[1]) }]
+    for by in roles(GARDEN) { for tool in ["get_board", "board_status", "show_board"] {
+        let did: Did = held(w, tool, "{}", by)
+        let .Some(said) = did.said else { assert false; return }
+        let all: str = "${said.words} ${if said.data is .Some(shown) { shown.encode() } else { "" }} ${said.page ?? ""}"
+        assert all.contains("Plant beans") && !all.contains("secret") && !all.contains("pull/31") && !all.contains("Agents that stopped")
+    } }
 }

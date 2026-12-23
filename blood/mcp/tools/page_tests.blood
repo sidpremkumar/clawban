@@ -44,11 +44,11 @@ test "what the captain hasn't looked at isn't the user's yet" {
 test "a pull request says what GitHub said of it last" {
     let known: data.Pull = data.Pull { checks: .Failing, number: 31, review: .Approved, state: .Open, title: "", url: "https://github.com/acme/garden/pull/31" }
     let pull: data.PullRequest = a_pull(31, .Some(.Open)).value
-    let bad: str = pull_link(pull, .Some(known))
+    let bad: str = pull_link(pull, .Some(known.clone()))
     assert bad.contains(">#31 · checks failing · approved<") && bad.contains("class=\"pr bad\"")
     assert pull_link(pull, .None).contains(">#31<") && pull_link(a_pull(31, .Some(.Merged)).value, .None).contains(">#31 · merged<")
     assert pull_link(pull, .Some(data.Pull { checks: .Pending, draft: true, review: .ChangesRequested, ..known.clone() })).contains(">#31 · draft · checks running · changes requested<")
-    assert pull_link(pull, .Some(data.Pull { state: .Closed, ..known })).contains("class=\"pr\"")
+    assert pull_link(pull, .Some(data.Pull { state: .Closed, ..known.clone() })).contains("class=\"pr\"")
     let w: World = world()
     w.agent(0, data.Agent { pull_requests: [a_pull(number, .Some(.Open)) for number in 31..37u64], ..an_agent(.Completed) })
     w.rows = [data.CardRow { pulls: [data.Pull { checks: .Passing, ..known }], ..row_of(w.cards[0]) }]
@@ -115,7 +115,8 @@ test "opening nothing in particular opens what is the caller's own" {
     assert does(w, "open", "{}").why == "Pass `board` or `card`."
     for by in roles(GARDEN) {
         let did: Did = held(w, "open", "{}", by)
-        assert opened(did) == (if by is .CardAgent { .. } { .Some(.Card(n<base.of.Card>(11))) } else { garden.clone() }) && did.asks[0].by == by
+        let place: data.Place = if by is .CardAgent { .. } { .Card(n<base.of.Card>(11)) } else { .Board(n<base.of.Board>(GARDEN)) }
+        assert opened(did) == .Some(place) && did.asks[0].by == by
     }
     w.open = .Some(GARDEN)
     let shown: Did = does(w, "open", "{}")
