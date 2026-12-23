@@ -93,31 +93,31 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/rex/hooks/tests.rs` `installing_adds_lines_and_uninstalling_restores_every_byte` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `claude_keeps_other_hooks_and_the_files_are_private` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `the_command_always_says_where_to_write` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `the_shipped_apps_entries_stay_byte_for_byte_and_are_not_ours` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `only_the_very_program_is_ours` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `a_new_state_folder_changes_only_the_command` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `hooks_the_swift_app_installed_are_outdated_until_installed_again` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `an_entry_without_a_state_folder_is_outdated_until_installed_again` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `an_entry_with_another_state_folder_or_cli_is_outdated_until_installed_again` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `a_hook_missing_from_an_event_is_outdated` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `copies_of_the_hook_are_reduced_to_one` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `antigravity_groups_of_other_copies_are_left_alone` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `codex_hooks_count_once_the_user_trusts_them` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `removing_codex_hooks_takes_their_trust_and_leaves_the_rest` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/tests.rs` `links_and_broken_files_are_refused_and_left_alone` | later: step 6: `work`: `outside.Others` for real |
+| `clawban-integrations/src/rex/hooks/tests.rs` `installing_adds_lines_and_uninstalling_restores_every_byte` | `rex/hooks_tests.blood` "putting the hook in adds lines, and taking it out restores every byte" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `claude_keeps_other_hooks_and_the_files_are_private` | later: step 6: `work`: that only the user can read the file and its copy. What stays and what is copied is in `rex/hooks_tests.blood` "putting the hook in adds lines, and taking it out restores every byte" and in `rex/hooks_tests.blood` "copies become one, and somebody else's hook beside ours stays" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `the_command_always_says_where_to_write` | `rex/hooks_tests.blood` "the command says where to write, and only the very program is ours" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `the_shipped_apps_entries_stay_byte_for_byte_and_are_not_ours` | `rex/hooks_tests.blood` "putting the hook in adds lines, and taking it out restores every byte" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `only_the_very_program_is_ours` | `rex/hooks_tests.blood` "the command says where to write, and only the very program is ours" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `a_new_state_folder_changes_only_the_command` | `rex/hooks_tests.blood` "a hook that isn't as it should be is outdated until it is put in again" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `hooks_the_swift_app_installed_are_outdated_until_installed_again` | `rex/hooks_tests.blood` "a hook that isn't as it should be is outdated until it is put in again" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `an_entry_without_a_state_folder_is_outdated_until_installed_again` | `rex/hooks_tests.blood` "a hook that isn't as it should be is outdated until it is put in again" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `an_entry_with_another_state_folder_or_cli_is_outdated_until_installed_again` | `rex/hooks_tests.blood` "a hook that isn't as it should be is outdated until it is put in again" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `a_hook_missing_from_an_event_is_outdated` | `rex/hooks_tests.blood` "a hook that isn't as it should be is outdated until it is put in again" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `copies_of_the_hook_are_reduced_to_one` | `rex/hooks_tests.blood` "copies become one, and somebody else's hook beside ours stays" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `antigravity_groups_of_other_copies_are_left_alone` | `rex/hooks_tests.blood` "copies become one, and somebody else's hook beside ours stays" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `codex_hooks_count_once_the_user_trusts_them` | `rex/hooks_tests.blood` "Codex's hooks count once the user trusts them, and their notes go with them"; a `config.toml` that isn't TOML counts as no trust, where Rust said it can't be read |
+| `clawban-integrations/src/rex/hooks/tests.rs` `removing_codex_hooks_takes_their_trust_and_leaves_the_rest` | `rex/hooks_tests.blood` "Codex's hooks count once the user trusts them, and their notes go with them" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `links_and_broken_files_are_refused_and_left_alone` | later: step 6: `work`: the links, in `outside.Others` for real. The broken files are in `rex/hooks_tests.blood` "a missing file is made, and a broken or a changed one is left alone" |
 | `clawban-integrations/src/rex/hooks/tests.rs` `hooks_accept_a_link_above_a_files_folder_but_not_a_linked_folder` | later: step 6: `work`: `outside.Others` for real |
 | `clawban-integrations/src/rex/hooks/tests.rs` `a_folder_that_is_missing_is_made_for_the_user_alone` | later: step 6: `work`: `outside.Others` for real |
-| `clawban-integrations/src/rex/hooks/tests.rs` `a_file_that_changed_since_the_plan_is_not_written_over` | later: step 6: `work`: `outside.Others` for real |
-| `clawban-integrations/src/rex/hooks/tests.rs` `a_missing_or_empty_file_becomes_a_new_one` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `every_value_has_its_place` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `additions_follow_the_layout_and_removing_them_restores_the_text` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `other_layouts_are_kept_too` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `removing_takes_one_comma_along` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `anything_doubtful_is_refused` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `whatever_is_added_can_be_taken_out_again` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
+| `clawban-integrations/src/rex/hooks/tests.rs` `a_file_that_changed_since_the_plan_is_not_written_over` | later: step 6: `work`: `outside.Others` for real. That `rex` hands it what it read is in `rex/hooks_tests.blood` "a missing file is made, and a broken or a changed one is left alone" |
+| `clawban-integrations/src/rex/hooks/tests.rs` `a_missing_or_empty_file_becomes_a_new_one` | `rex/hooks_tests.blood` "a missing file is made, and a broken or a changed one is left alone" |
+| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `every_value_has_its_place` | `rex/json_edit_tests.blood` "every value of a file is found where it is" |
+| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `additions_follow_the_layout_and_removing_them_restores_the_text` | `rex/json_edit_tests.blood` "what is added follows the layout, and taking it out restores the text" |
+| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `other_layouts_are_kept_too` | `rex/json_edit_tests.blood` "what is added follows the layout, and taking it out restores the text"; on one line an added object is `{"k":"v"}`, without the space Rust put after its colon |
+| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `removing_takes_one_comma_along` | `rex/json_edit_tests.blood` "what is added follows the layout, and taking it out restores the text" |
+| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `anything_doubtful_is_refused` | `rex/json_edit_tests.blood` "a file with anything doubtful in it isn't touched" |
+| `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `whatever_is_added_can_be_taken_out_again` | `rex/json_edit_tests.blood` "whatever is added can be taken out again, in any layout", made in turn instead of at random |
 | `clawban-integrations/src/rex/private_files.rs` `the_file_is_synced_before_the_rename_and_its_folder_after` | later: step 6: `work`: `outside.Others` for real |
 | `clawban-integrations/src/rex/private_files.rs` `a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else` | later: step 6: `work`: `outside.Others` for real |
 | `clawban-integrations/src/rex/private_files.rs` `a_folder_that_cannot_be_synced_is_no_failed_save` | later: step 6: `work`: `outside.Others` for real |
