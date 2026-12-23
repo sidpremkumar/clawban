@@ -26,41 +26,22 @@ fn Row.key(r: Row) -> u64 { r.seq * 65536 + r.part.to_u64() }
 priv const LEAST: u64 = 400
 priv const LONG_LIST: u64 = 2000
 
-/// The byte at `i`, or 0 past the end.
-priv fn byte_at(line: view str, i: u64) -> u8 { if i < line.len() { line.byte(i) } else { 0 } }
-
-/// The run of ` or ~ a line starts or ends a code block with: which, and how many.
-priv fn fence_of(line: view str) -> (u8, u64) {
-    let mark = byte_at(line, 0)
-    if mark != '`' && mark != '~' { return (0, 0) }
-    let n = line.skip_bytes(0, { b => b == mark })
-    if n < 3 || mark == '`' && line[n..].contains("`") { (0, 0) } else { (mark, n) }
-}
-
-priv fn starts_item(line: view str) -> bool {
-    let digits = line.skip_bytes(0, std.text.is_ascii_digit)
-    let mark = byte_at(line, digits)
-    let marked = if digits == 0 { mark == '-' || mark == '*' || mark == '+' } else { mark == '.' || mark == ')' }
-    marked && byte_at(line, digits + 1) == ' '
-}
-
 /// Where the parts of `text` from byte `from` on start, `from` itself first, and whether each goes on with a list. Cutting the
 /// last part again after more came in gives the same as cutting everything again.
 fn cuts(text: str, from: u64) -> Vec<(u64, bool)> {
     let out: Vec<(u64, bool)> = [(from, false)]
     let start = from
     let at = from
-    let fence: (u8, u64) = (0, 0)
+    let fence: Option<kit.text.Fence> = .None
     let (after_blank, in_list) = (false, false)
     while at < text.len() {
         let end = std.text.find_byte_in(text, at, text.len(), 10)
         let line: view str = text[at..end].trim_view()
         let apart = line.is_empty() || text.byte(at) == ' ' || text.byte(at) == '\t'
-        if fence.1 > 0 {
-            let now = fence_of(line)
-            if now.0 == fence.0 && now.1 >= fence.1 && now.1 == line.len() { fence = (0, 0) }
+        if fence is .Some(f) {
+            if f.closes(line) { fence = .None }
         } else if !line.is_empty() {
-            let item = starts_item(line)
+            let item = kit.text.starts_item(line)
             // A line that isn't whole yet may turn out to be something else.
             let cut = end < text.len() && !apart && (if item && in_list { at - start >= LONG_LIST } else { after_blank && at - start >= LEAST })
             if cut {
@@ -68,7 +49,7 @@ fn cuts(text: str, from: u64) -> Vec<(u64, bool)> {
                 start = at
             }
             if !apart && (after_blank || item) { in_list = item }
-            fence = fence_of(line)
+            fence = kit.text.Fence.open(line)
         }
         after_blank = line.is_empty()
         at = end + 1
@@ -79,13 +60,12 @@ fn cuts(text: str, from: u64) -> Vec<(u64, bool)> {
 /// Where the last line of `text` starts, if that is inside a code block that isn't closed yet.
 fn open_code(text: str) -> Option<u64> {
     let at: u64 = 0
-    let fence: (u8, u64) = (0, 0)
+    let fence: Option<kit.text.Fence> = .None
     loop {
         let end = std.text.find_byte_in(text, at, text.len(), 10)
         let line: view str = text[at..end].trim_view()
-        let now = fence_of(line)
-        if end >= text.len() { return if fence.1 > 0 && now.1 == 0 { .Some(at) } else { .None } }
-        if fence.1 == 0 { fence = now } else if now.0 == fence.0 && now.1 >= fence.1 && now.1 == line.len() { fence = (0, 0) }
+        if end >= text.len() { return if fence is .Some(_) && kit.text.Fence.open(line) is .None { .Some(at) } else { .None } }
+        if fence is .Some(f) { if f.closes(line) { fence = .None } } else { fence = kit.text.Fence.open(line) }
         at = end + 1
     }
 }
