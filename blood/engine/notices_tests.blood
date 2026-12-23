@@ -24,7 +24,7 @@ test "a notification names the board and who asks, and a click opens what it is 
         let text: str = if from.is_empty() { "Which way?" } else { "$from\nWhich way?" }
         // Only an update makes no sound.
         let sound: bool = !(command is .NotifyUser { kind: .Update, .. })
-        assert notice(boards, command, seeing(.None), "n") == .Some(.Notify { id: "n", title: "A question", text, at: at.clone(), sound })
+        assert notice(boards, command, seeing(.None), "n") == .Some(.Notify { id: "n", title: "A question", text, at: at.clone(), board: if at.is_some() { .Some(HOME) } else { .None }, sound })
     }
     // A board without a captain, and a card that is gone.
     boards.boards[0].value.captain = .None
@@ -55,4 +55,22 @@ test "the number on the Dock is what waits on the Bridge now, and none while the
     assert dock_number(settings, [row.clone(), row.clone()], AT) == 2 && dock_number(settings, [], AT) == 0
     settings.app.value.dock_badge = false
     assert dock_number(settings, [row], AT) == 0
+}
+
+test "an agent's words are cut, and the notification of an Inbox item leads there and goes once it is settled" {
+    let boards: data.Workspace = staffed()?
+    let long: str = std.text.join(["water" for _ in 0..200u64], " ")
+    let what: data.CrewCommand = .NotifyUser { board: .Some(HOME), card: .Some(FIRST), mission: .None, title: "Dig\nhere $long", text: long, action: .None, item: .Some(base.TextId<base.of.InboxItem> { text: "i-1" }) }
+    let .Some(.Notify { id, title, text, at, .. }) = notice(boards, what, seeing(.None), "n") else { assert false; return }
+    assert id == "inbox-i-1" && at == .Some(.Inbox(HOME)) && title.starts_with("Dig here water") && title.ends_with("…") && base.first_chars(title, 100) == title
+    assert text.starts_with("${boards.boards[0].value.name} › 📥 Inbox\nwater") && text.ends_with("…") && base.first_chars(text, 460) == text
+    let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
+    boards.boards[0].value.inbox = [json.keep(item.clone())]
+    let after: data.Workspace = boards.clone()
+    assert done_with(boards, after).is_empty()
+    item.resolved_at = .Some(AT)
+    after.boards[0].value.inbox = [json.keep(item)]
+    assert done_with(boards, after) == ["inbox-i-1"] && done_with(after, after).is_empty()
+    after.boards = []
+    assert done_with(boards, after) == ["inbox-i-1"]
 }

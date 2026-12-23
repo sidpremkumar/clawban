@@ -2,15 +2,19 @@
 /// engine has decided by then that it is to be so.
 namespace mac
 
+/// What a click on a notification brings back: a place in Clawban, and nothing else.
+@derive(std.Json, Eq) pub struct Opens { pub at: Option<data.Place> = .None, pub board: Option<base.Id<base.of.Board>> = .None }
+
 /// Whether the window's thread does it. The other wishes are still refused.
 fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .Badge(_) | .Play(_) }
 
 /// Only on the main thread.
 fn carry_out(wish: data.Wish) needs { shell.Notices } {
     match wish {
-        .Notify { id, title, text, at, sound } => {
+        .Notify { id, title, text, at, board, sound } => {
+            let group = if board is .Some(on) { "board-${on.text()}" } else { "" }
             // Outside an app bundle macOS takes none, and a development build has none.
-            let _ = shell.Notice { id: id.clone(), title: title.clone(), text: text.clone(), opens: if at is .Some(place) { std.json.encode<data.Place>(place) } else { "" }, sound }.post()
+            let _ = shell.Notice { id: id.clone(), title: title.clone(), text: text.clone(), group, opens: std.json.encode<Opens>(Opens { at: at.clone(), board }), sound }.post()
         }
         .Clear { ids } => shell.take_back(ids)
         .Badge(count) => shell.Notices.badge(count.to_u64())
@@ -20,5 +24,5 @@ fn carry_out(wish: data.Wish) needs { shell.Notices } {
     }
 }
 
-/// Where the user goes who clicked on a notification that has this in it. A click on one that is about nothing only shows the window.
-fn opened_by(text: str) -> Option<data.Place> { try { .Some(std.json.decode<data.Place>(text)?) } catch { std.json.Bad { .. } => .None } }
+/// Where the user goes who clicked on a notification that has this in it. Anything else only shows the window.
+fn opened_by(text: str) -> Opens { try { std.json.decode<Opens>(text)? } catch { std.json.Bad { .. } => Opens {} } }

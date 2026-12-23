@@ -19,7 +19,7 @@ pub enum Msg {
     /// The engine's threads brought something.
     Came { it: Came }
     /// A click on a notification. Without a place it only shows the window.
-    Opens { at: Option<data.Place> }
+    Opens { it: Opens }
     /// "Try Again", when the engine stopped too often.
     Again
     Now { at: base.Moment }
@@ -212,10 +212,10 @@ impl shell.App<Win, Msg> for Mac {
                 if !a.open { a.window.shows_chat(true) }
                 a.open = true
             }
-            .Opens { at } => {
+            .Opens { it } => {
                 if !a.open { a.window.shows_chat(true) }
                 a.open = true
-                if at is .Some(place) { a.window.go(place) }
+                a.window.go(it)
             }
             .Quit => {
                 a.window.is_due = true
@@ -314,7 +314,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         for it in link.take() { if it is .Wished { wish } { carry_out(wish) } else { l.send(.Came { it: it.clone() }) } }
         while shell.next_click() is .Some(text) {
             shell.Notices.come_forward()
-            l.send(.Opens { at: opened_by(text) })
+            l.send(.Opens { it: opened_by(text) })
         }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 == minute { continue }

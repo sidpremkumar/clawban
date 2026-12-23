@@ -181,9 +181,9 @@ fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str
     } }
 }
 
-/// Opens a place, as soon as the sidebar's page has its board. What has no screen here yet stays closed.
-fn Window.go(mut w: Window, at: data.Place) {
-    match at { .Board(id) | .Inbox(id) => w.made = .Some(id), _ => () }
+/// Goes to the board, as soon as the sidebar's page has it. The cards that make the screens open `to.at` on it.
+fn Window.go(mut w: Window, to: Opens) {
+    if to.board.is_some() { w.made = to.board }
     w.go_to_made()
 }
 

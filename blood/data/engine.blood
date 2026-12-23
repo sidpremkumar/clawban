@@ -78,8 +78,8 @@ pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .Chang
 
 /// What only a Mac app can do for the engine, which has no window.
 @derive(std.Json, Eq) pub enum Wish {
-    /// Another one with the same `id` takes its place.
-    Notify { id: str, title: str, text: str, at: Option<Place>, sound: bool }
+    /// Another one with the same `id` takes its place. A click opens `at`, which is on `board`.
+    Notify { id: str, title: str, text: str, at: Option<Place>, board: Option<base.Id<base.of.Board>>, sound: bool }
     Clear { ids: Vec<str> }, Badge(u32), Play(Sound), ComeForward(Place), HasApp(str)
     /// An address, or a file or folder by its path. `app` is a bundle id. An empty `what` brings only that app to the front, and is
     /// refused without one.
