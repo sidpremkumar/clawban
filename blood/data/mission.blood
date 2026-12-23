@@ -183,6 +183,16 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     pub updated_at: base.Moment = LONG_AGO
 }
 
+/// What the user calls it.
+pub fn Phase.label(phase: Phase) -> str {
+    match phase {
+        .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => "Build"
+        .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled"
+    }
+}
+
+pub fn CheckKind.label(kind: CheckKind) -> str { if kind == .Performance { "Performance sweep" } else { "Bug sweep" } }
+
 /// Whether the user is reading its plan, or the new one of an amendment. Nothing may change under their eyes then.
 pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amendments.any { a => a.value.status == .Pending } }
 

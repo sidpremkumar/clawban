@@ -59,7 +59,7 @@ fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused
 @derive(Copy, Eq) enum Hears { Caller, Mate, Captain }
 
 fn Call.who_hears(call: Call, m: data.Mission) -> Hears {
-    let has_mate: bool = if m.mate is .Some(mate) { !(mate.value.settled ?? false) } else { false }
+    let has_mate: bool = m.has_mate()
     match call.by {
         .MissionMate { .. } if has_mate => .Caller
         .Captain { .. } if !has_mate => .Caller
