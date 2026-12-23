@@ -10,9 +10,8 @@
 #   --rounds N      5 when left out
 #   --seconds N     how long each scene is measured, instead of its own time
 #   --long          the 30 minutes in view, once, and nothing else
-#   --takes-focus   the app gets the keyboard, as it would when someone uses it. Refused until the user has been idle for 5
-#                   minutes. Without it no scene takes the focus or moves the pointer
-#   --try           measures although the Mac is busy, to try the script. Its runs are marked spoiled and stop no build
+#   --takes-focus   the app gets the keyboard, as it would when someone uses it. Without it no scene takes the focus or moves the pointer
+#   --try           measures although the Mac is busy, but not while someone uses it. Its runs are marked spoiled and stop no build
 #   --out DIR       where results.tsv, the samples and the pictures go; more runs are added to the same table
 #   --table         only prints the table of --out
 #
@@ -104,14 +103,12 @@ if [ "$(cat "$out/bin/stamp" 2>/dev/null)" != "$stamp" ]; then
     echo "$stamp" > "$out/bin/stamp"
 fi
 [ -f "$out/data/chat.json" ] || python3 "$here/data.py" "$out/data"
-checked="$("$usage" check)" idle="${checked##*idle }" others="$(sed '/^idle/d' <<< "$checked" | paste -sd' ' -)"
+others="$("$usage" check | paste -sd' ' -)"
 # Whatever else keeps the Mac busy, but for the window server: a leftover screen recorder, a search.
 others+="$(ps -Aceo pcpu=,comm= | awk '$1 > 100 && $2 != "WindowServer" || $1 > 20 && /replayd|(shot|eyes)$/ { load = $1; $1 = ""; printf "%s (%d%% of a core) ", $0, load }')"
 if [ -n "$others" ] && [ -z "$trying" ]; then die "$others runs; wait for it, or --try"; fi
-if [ -n "$focus" ]; then
-    [ "$idle" -ge 300 ] || die "--takes-focus needs a user who has been idle for 5 minutes; it is $idle s"
-    export MEASURE_FOCUS=1
-fi
+[ -z "$focus" ] || export MEASURE_FOCUS=1
+why="$("$usage" may)" || die "$why"
 
 # one SCENE ROUND: a fresh start of the app, on a fresh copy of its data
 one() {
@@ -120,6 +117,7 @@ one() {
     if [ "$1" = start ]; then wait=1; else seconds="${fixed:-$seconds}"; fi
     # A picture leaves macOS's own recorder busy for a while, so there is one a scene.
     if [ "$1" = hidden ] || [ "$1" = start ] || [ "$2" != 1 ]; then picture=-; fi
+    until why="$("$usage" may)"; do echo "waiting: $why"; sleep "${MEASURE_WAIT:-30}"; done
     local own="$(mktemp -d "$place/run.XXXXXX")"
     local with=(MEASURE_SCENE="$screen" MEASURE_DATA="$out/data") command=("$program")
     if [ "$kind" = whole ]; then
@@ -132,7 +130,7 @@ one() {
         "$out/samples/$name.tsv" "$out/samples/$name.log" "$wait" "$seconds" "$action" "$picture" -- "${command[@]}")" || { echo "$1 round $2 failed; see $out/samples/$name.log" >&2; return 1; }
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F' '%T)" "$kind" "$source" "$1" "$call" "$2" "$seconds" "${focus:-0}" "$line" >> "$results"
     printf '%-12s round %s  %s\n' "$1" "$2" "$line" | expand -t 10
-    [ "${line##*$'\t'}" = - ]
+    if [ "${line##*$'\t'}" = "thrown away" ]; then one "$@"; else [ "${line##*$'\t'}" = - ]; fi
 }
 
 heads="$(printf 'when\tapp\tsource\tscene\tcall\tround\tseconds\tfocus\tstart\tcpu\tcpu_peak\tmemory\tmemory_peak\tframes\tprocesses\twindow_server\tothers\tspoiled')"

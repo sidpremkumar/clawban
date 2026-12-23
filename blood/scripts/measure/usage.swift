@@ -1,15 +1,22 @@
 // Runs one scene of one app and reads CPU and memory from outside it. measure.sh calls it:
-//   usage check                                           what is compiling or measuring now, one a line; how long the user is idle
+//   usage check                 what is compiling now, one a line
+//   usage may                   0: nobody is at the Mac and a window may open. 1: not now, and one line says why
+//   usage touched PID           waits. 0: someone touched the Mac, or another reason not to run came up. 1: process PID ended before that
+//   usage end PID               the same, and it ends PID and all that PID started, children first
+// 2 is a failure, or a call that isn't one of these.
 //   usage run|try SHARED SAMPLES LOG SETTLE SECONDS ACTION SHOT -- BINARY ARGS..
 // Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
 // frames, the processes, what the window server used and what everything but the app used (% of one core), and why the run is
-// spoiled ("-" when it isn't). SAMPLES gets one line a second.
+// spoiled ("-" when it isn't). SAMPLES gets one line a second. The first touch ends the app at once, and the line says "thrown away";
+// $MEASURE_FAKE is a test's file of facts, such as "idle 400 mic 1"; no window is waited for, and the run is spoiled.
 // ACTION: none | hide | roll:X,Y (the wheel, 40 points 120 times a second, two seconds down and two up) | drag:X,Y,TOX (takes
 // the card at X,Y and sweeps it up and down the column at TOX, 120 moves a second). X and Y count from the window's top left.
 // The events go to the app's own window, never through the real pointer. From blood/spikes/board/scripts/usage.swift.
 import AppKit
+import CoreAudio
 import CoreGraphics
 import Foundation
+import IOKit.pwr_mgt
 
 typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
 typealias Responsible = @convention(c) (pid_t) -> pid_t
@@ -19,10 +26,14 @@ let disclaim = symbol("responsibility_spawnattrs_setdisclaim", Disclaim.self)
 let responsible = symbol("responsibility_get_pid_responsible_for_pid", Responsible.self)
 // Private too: AppKit takes a posted event's place in its window from here.
 let setPlace = symbol("CGEventSetWindowLocation", (@convention(c) (CGEvent, CGPoint) -> Void).self)
+let connection = symbol("CGSMainConnectionID", (@convention(c) () -> Int32).self)
+let spaces = symbol("CGSCopyManagedDisplaySpaces", (@convention(c) (Int32) -> Unmanaged<CFArray>).self)
 var base = mach_timebase_info_data_t()
 mach_timebase_info(&base)
 let a = CommandLine.arguments
-func fail(_ why: String) -> Never { FileHandle.standardError.write(Data("usage: \(why)\n".utf8)); exit(1) }
+/// Whoever ends the run holds this for good: the first touch, a failure, or the result.
+let gate = NSLock()
+func fail(_ why: String) -> Never { gate.lock(); FileHandle.standardError.write(Data("usage: \(why)\n".utf8)); exit(2) }
 func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 func pause(_ seconds: Double) { if seconds > 0 { usleep(UInt32(seconds * 1e6)) } }
 func allPids() -> [pid_t] {
@@ -34,9 +45,9 @@ func path(_ pid: pid_t) -> String {
     var b = [CChar](repeating: 0, count: 4096)
     return proc_pidpath(pid, &b, 4096) > 0 ? String(cString: b) : ""
 }
-/// What would spoil a measurement: compilers, and other measurements.
+/// What would spoil a measurement: compilers. facts.py knows of other measurements.
 func busy() -> Set<String> {
-    let builders: Set = ["rustc", "cargo", "cargo-clippy", "clippy-driver", "clang", "ld", "swift-frontend", "swiftc", "xcodebuild", "usage"]
+    let builders: Set = ["rustc", "cargo", "cargo-clippy", "clippy-driver", "clang", "ld", "swift-frontend", "swiftc", "xcodebuild"]
     let names = allPids().filter { $0 != getpid() }.map(path).filter {
         builders.contains(($0 as NSString).lastPathComponent) || $0.contains("/.blood/toolchains/")
     }
@@ -68,11 +79,82 @@ func windowServer() -> (cpu: Double, at: Double) {
 }
 if a.count > 1, a[1] == "check" {
     busy().sorted().forEach { print($0) }
-    print("idle", Int(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)))
     exit(0)
+}
+
+/// A test's word for a fact, instead of the Mac's.
+func faked(_ fact: String) -> String? {
+    guard let file = ProcessInfo.processInfo.environment["MEASURE_FAKE"] else { return nil }
+    let said = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+    return said.firstIndex(of: fact).map { said[$0 + 1] } ?? "0"
+}
+func isSo(_ fact: String, _ real: @autoclosure () -> Bool) -> Bool { faked(fact).map { $0 == "1" } ?? real() }
+/// Seconds since a hand touched the Mac: the least over the hardware's counts of every kind of key, mouse and trackpad event. Not its
+/// count of "any": that one also starts over when a process first sends an event to another, as act() does.
+func untouched() -> Double {
+    faked("idle").map { Double($0)! } ?? (1..<32).map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: $0)!) }.min()!
+}
+/// An app is in full screen, on any screen: macOS gives it a space of its own, of kind 4. A window that is only as large isn't.
+func filled() -> Bool {
+    let screens = spaces(connection()).takeRetainedValue() as? [[String: Any]] ?? []
+    return screens.isEmpty || screens.contains { ($0["Current Space"] as? [String: Any])?["type"] as? Int != 0 }
+}
+/// Some app listens to a microphone. Yes when it can't be told.
+func listening() -> Bool {
+    func ask(_ of: AudioObjectID, _ what: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> [UInt32]? {
+        var at = AudioObjectPropertyAddress(mSelector: what, mScope: scope, mElement: kAudioObjectPropertyElementMain), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(of, &at, 0, nil, &size) == noErr else { return nil }
+        var said = [UInt32](repeating: 0, count: Int(size) / 4)
+        return size == 0 || AudioObjectGetPropertyData(of, &at, 0, nil, &size, &said) == noErr ? said : nil
+    }
+    let global = kAudioObjectPropertyScopeGlobal
+    guard let all = ask(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices, global) else { return true }
+    return all.contains { ask($0, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput)?.isEmpty == false
+        && ask($0, kAudioDevicePropertyDeviceIsRunningSomewhere, global) != [0] }
+}
+/// Who keeps the display awake, as a film does. Not the tools that do only that.
+func playing() -> String? {
+    var all: Unmanaged<CFDictionary>?
+    guard IOPMCopyAssertionsByProcess(&all) == kIOReturnSuccess else { return "something unknown" }
+    let held = (all?.takeRetainedValue() as? [NSNumber: [[String: Any]]] ?? [:]).values.joined()
+    return held.first { ["PreventUserIdleDisplaySleep", "NoDisplaySleepAssertion"].contains($0["AssertType"] as? String)
+        && !["caffeinate", "powerd", "Caffeine"].contains($0["Process Name"] as? String) }.map { $0["Process Name"] as? String ?? "something unknown" }
+}
+/// Why no window may open now.
+func mayNot() -> String? {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    if isSo("locked", session?["CGSSessionScreenIsLocked"] as? Bool ?? (session == nil)) { return "the screen is locked" }
+    if isSo("asleep", CGDisplayIsAsleep(CGMainDisplayID()) != 0) { return "the display sleeps" }
+    if untouched() < 300 { return "someone used this Mac \(Int(untouched())) s ago, not 5 minutes" }
+    if isSo("filled", filled()) { return "an app is in full screen" }
+    if isSo("mic", listening()) { return "a microphone is in use" }
+    if let who = faked("playing").map({ $0 == "0" ? nil : $0 }) ?? playing() { return "\(who) keeps the display awake" }
+    return nil
+}
+/// Waits for a reason to stop, or for the end of `pid`: a touch is seen at once, the rest within a second.
+func waitToStop(_ pid: pid_t = getpid()) -> String? {
+    for i in 0... {
+        if let why = i % 50 == 0 || untouched() < 300 ? mayNot() : nil { return why }
+        if kill(pid, 0) != 0 { return nil }
+        pause(0.02)
+    }
+    return nil
+}
+if a.count == 2, a[1] == "may" {
+    let why = mayNot()
+    if let why { print(why) }
+    exit(why == nil ? 0 : 1)
+}
+if a.count == 3, a[1] == "touched" || a[1] == "end", let pid = pid_t(a[2]), pid > 1 {
+    let why = waitToStop(pid)
+    if why != nil, a[1] == "end" { (below(pid) + [pid]).forEach { kill($0, SIGKILL) } }
+    print(why ?? "process \(pid) ended")
+    exit(why == nil ? 1 : 0)
 }
 guard a.count > 9, a[1] == "run" || a[1] == "try", let dashes = a.firstIndex(of: "--") else { fail("see the top of usage.swift") }
 let settle = Double(a[5])!, seconds = Int(a[6])!, action = a[7], command = Array(a[(dashes + 1)...])
+// So that no real window ever gets past the rule on a test's word.
+if faked("idle") != nil, FileManager.default.contents(atPath: command[0])?.starts(with: Data("#!".utf8)) != true { fail("made-up facts are for a test's script, not for an app") }
 
 struct Shared { var frames: UInt64 = 0, active: UInt64 = 0, covered: UInt64 = 0, changes: UInt64 = 0 }
 FileManager.default.createFile(atPath: a[2], contents: Data(count: 4096))
@@ -89,7 +171,10 @@ func start() -> pid_t {
     // Only here, so that nothing else this starts gets it.
     setenv("DYLD_INSERT_LIBRARIES", getenv("MEASURE_PROBE"), 1)
     defer { unsetenv("DYLD_INSERT_LIBRARIES") }
-    guard posix_spawn(&pid, command[0], &files, &attr, &args, environ) == 0 else { fail("could not start \(command[0])") }
+    gate.lock()
+    let ok = posix_spawn(&pid, command[0], &files, &attr, &args, environ) == 0
+    gate.unlock()
+    guard ok else { fail("could not start \(command[0])") }
     return pid
 }
 
@@ -105,6 +190,7 @@ func use(_ pid: pid_t) -> Use? {
 }
 
 func window(of pid: pid_t) -> (id: CGWindowID, frame: CGRect)? {
+    if faked("window") != nil { return (0, .zero) }
     let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]]
     for w in list where w["kCGWindowOwnerPID"] as? pid_t == pid {
         let frame = CGRect(dictionaryRepresentation: w["kCGWindowBounds"] as! CFDictionary)!
@@ -113,12 +199,15 @@ func window(of pid: pid_t) -> (id: CGWindowID, frame: CGRect)? {
     return nil
 }
 
-/// Ends what the app started, then the app. By pid, and never after its pid was given back.
-func end(_ pid: pid_t) {
+/// Everything `pid` started, children before parents.
+func below(_ pid: pid_t) -> [pid_t] {
     var children = [pid_t](repeating: 0, count: 256)
     _ = proc_listchildpids(pid, &children, 1024)
-    for child in children where child > 1 { kill(child, SIGTERM) }
-    kill(pid, SIGTERM)
+    return children.filter { $0 > 1 }.flatMap { below($0) + [$0] }
+}
+/// Ends what the app started, then the app. By pid, and never after its pid was given back.
+func end(_ pid: pid_t) {
+    for each in below(pid) + [pid] { kill(each, SIGTERM) }
     for _ in 0..<30 { if waitpid(pid, nil, WNOHANG) != 0 { return }; pause(0.1) }
     kill(pid, SIGKILL)
 }
@@ -160,6 +249,14 @@ func act(on pid: pid_t) {
 }
 
 var spoiled = Set(busy().map { "\($0) ran" })
+Thread.detachNewThread {
+    _ = waitToStop()
+    gate.lock()
+    // The app, and whoever takes its picture.
+    below(getpid()).forEach { kill($0, SIGKILL) }
+    print("0\t0\t0\t0\t0\t0\t-\t0\t0\tthrown away")
+    exit(0)
+}
 let began = now(), pid = start()
 while window(of: pid) == nil {
     if now() - began > 20 { end(pid); fail("no window in 20 s; see \(a[4])") }
@@ -204,9 +301,12 @@ if after.changes != before.changes { spoiled.insert("focus or cover changed") }
 if after.covered != 0 && action != "hide" { spoiled.insert("covered") }
 if after.active != (ProcessInfo.processInfo.environment["MEASURE_FOCUS"] == nil ? 0 : 1) && action != "hide" { spoiled.insert("wrong focus") }
 if a[1] == "try" { spoiled.insert("a try") }
+if faked("") != nil { spoiled.insert("faked") }
 if a[8] != "-" {
     // ../drive/eyes.swift, built beside this.
+    gate.lock()
     let shot = try Process.run(URL(fileURLWithPath: a[0]).deletingLastPathComponent().appendingPathComponent("eyes"), arguments: ["shot", String(pid), "-", a[8]])
+    gate.unlock()
     shot.waitUntilExit()
 }
 end(pid)
@@ -214,6 +314,7 @@ end(pid)
 let steps = zip(samples, samples.dropFirst()).map { (($1.cpu - $0.cpu) / ($1.at - $0.at) * 100, $1.memory, $1.frames - $0.frames) }
 try steps.map { String(format: "%.3f\t%.1f\t%d", $0.0, $0.1, $0.2) }.joined(separator: "\n").write(toFile: a[3], atomically: true, encoding: .utf8)
 let s = samples.first!, e = samples.last!, memory = samples.map(\.memory), span = max(e.at - s.at, 0.001)
+gate.lock()
 print(String(format: "%.0f\t%.3f\t%.3f\t%.1f\t%.1f\t%d", took, (e.cpu - s.cpu) / span * 100, steps.map(\.0).max() ?? 0,
              memory.reduce(0, +) / Double(memory.count), memory.max()!, e.frames - s.frames),
       names.sorted().joined(separator: "+"), String(format: "%.2f\t%.0f", server, others), spoiled.isEmpty ? "-" : spoiled.sorted().joined(separator: ", "), separator: "\t")

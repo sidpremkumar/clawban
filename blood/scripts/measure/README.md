@@ -24,6 +24,27 @@ rest of the Mac's load for each round that counts. That load, and so the 200%, i
 app itself: a scene that is always disturbed by "a busy Mac" while the Mac is quiet says something about the app. Nothing starts while a build, the Rust check, another measurement or any process
 over 100% of a core runs (20% for `replayd`, `shot` and `eyes`), nor the whole app while the update lab runs or 47822 is taken.
 
+## Nobody at the Mac
+The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
+asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display
+awake, as a film does (`caffeinate`, `powerd` and Caffeine don't count). The first touch ends the app at once, any other of these reasons
+within a second, and that run is thrown away. It is made again once the Mac has been left alone for another 5 minutes, and the finished
+ones stay. The table says how many were thrown away. `--try` keeps to this too, and nothing turns it off: to try the script while
+someone is at the Mac, there is `usage_tests.py`, which opens no window.
+
+Other scripts can use the same commands. They need nothing else from here: `swiftc -O usage.swift -o usage`. Each prints one line
+with the reason, and nothing when a window may open:
+
+| Command | 0 | 1 | 2 |
+| --- | --- | --- | --- |
+| `usage may` | a window may open now | not now | it failed, or was called wrongly |
+| `usage touched PID` | someone touched the Mac, or another reason came up | process PID ended first | the same |
+| `usage end PID` | the same, and PID and all it started are ended | process PID ended first | the same |
+
+`touched` and `end` wait. They look for a touch 50 times a second and for the rest once a second, and say 0 at once if the last touch is
+under 5 minutes ago, so ask `may` first. Give `end` the app, not your script, which has to clean up: start the app, then
+`usage end $app & guard=$!`, and after `wait $app` a `wait $guard` of 0 means that the run is worth nothing. `usage_tests.py` plays each of them with made-up facts, as part of `check.sh`.
+
 ## What the figures leave out
 - **Scenes run without the focus**, on both sides: the window never becomes key and knows nothing of the real pointer. An app in use may
   blink a caret or draw other colours. `--takes-focus` measures it that way.
