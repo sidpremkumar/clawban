@@ -90,6 +90,9 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// it, in `Outcome.next`, when a card moved that refers to an issue but doesn't sync with it. Nothing is sent when the
     /// issue is in that state already.
     MoveIssue { issue: base.TextId<base.of.LinearIssue>, role: ColumnRole, column: str }
+    /// Sends to Linear what a sync planned. Only `SyncRules` asks for it, in `Outcome.next`, and it is told how that went with
+    /// `Noticed.IssuePushed`.
+    PushIssue(IssuePush)
     SetParent { card: base.Id<base.of.Card>, parent: Option<str> }
     SetAutoMove { card: base.Id<base.of.Card>, on: bool }
     /// Clawban and its coordinators leave the card alone.
@@ -289,7 +292,8 @@ pub struct CardDraft {
     Open { at: Place }
     /// Registers Clawban's tools with an agent's command line, or takes them out.
     Tools { cli: RexCli, on: bool }
-    RexHook { on: bool }
+    /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
+    RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
 }
 
@@ -302,10 +306,10 @@ pub struct CardDraft {
     /// it is refused.
     Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
     Pulls(Vec<Pull>)
-    /// All of a board's issues, and its team's states.
-    Issues { board: base.Id<base.of.Board>, issues: Vec<Issue>, states: Vec<Named> }
-    IssueSaved { card: base.Id<base.of.Card>, link: IssueLink }
-    IssueArchived { card: base.Id<base.of.Card> }
+    /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
+    /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for.
+    Issues { board: base.Id<base.of.Board>, issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment }
+    IssuePushed { push: IssuePush, went: Went }
     MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
     /// It was deleted in Linear.
     MilestoneGone { mission: base.Id<base.of.Mission> }

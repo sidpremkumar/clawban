@@ -59,6 +59,7 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
             .Edit { card: id, .. } | .Move { card: id, .. } | .MoveToBoard { card: id, .. } | .Delete { card: id } | .CreateTicket { card: id } => id == card.id
             .LinkIssue { card: id, .. } | .SetParent { card: id, .. } | .SetAutoMove { card: id, .. } | .SetHandsOff { card: id, .. } => id == card.id
             .DismissTurn { card: id, .. } | .MarkRead { card: .Some(id) } => id == card.id
+            .PushIssue(push) => push.card == card.id
             .MarkRead { card: .None } | .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } => false
         }
         .Agent(what) => match what {
