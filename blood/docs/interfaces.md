@@ -80,7 +80,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,610 | 490 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
-| `files` | Saving a file whole or not at all (card 2f), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 268 | 211 |
+| `files` | Saving a file whole or not at all (card 2f), a folder that takes no link in its place at any step (`unlinked`), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 268 | 211 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 634 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 216 |
@@ -90,7 +90,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
-| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
+| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,650 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
@@ -358,6 +358,9 @@ ones without a certificate our own builds have. A path or a pid could be another
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
   user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
+- `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
+  boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read.
+- `Wish.Show` with an empty `what` and an `app` brings only that app to the front; with neither it is refused.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
   speaks first, and why the token has to be the same after every line. The app and the MCP server do their part: they never
