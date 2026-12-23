@@ -14,7 +14,7 @@ const MOST_HANDOFF: u64 = 262_144
 /// A seat somebody is being started for. With `ended` nobody is any more, and that is why.
 struct Begun {
     board: base.Id<base.of.Board>, seat: data.Seat
-    /// Whoever wants the start asked for it, and may have the place of somebody who sits there.
+    /// Somebody asked for it: it is no rule's own start.
     is_asked: bool
     ended: Option<data.Trouble> = .None
 }
@@ -156,12 +156,13 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     let .Some((board, seat)) = seat_for(command) else { fail data.Refused { why: "That starts nobody." } }
     let was: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
     let has_minion: bool = seated(o.boards.value, board, .Minion).0.is_some()
-    let prompt: str = if seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings, o.seen, board, seat).clone() }
-    let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    let prompt: str = if seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, board, seat).clone() }
+    let how: data.Start = data.Start {}
     let handoff: Option<data.HandoffDigest> = .None
     if command is .Crew(.Start { how: wanted, .. }) {
+        // Somebody may have come since the rules looked.
+        if was.is_some() && !wanted.replace { return .NotNeeded }
         if !o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked }) {
-            if was.is_some() { return .NotNeeded }
             if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && !(m.phase is .Done | .Cancelled)) { return .NotNeeded }
         }
         how = wanted.clone()
@@ -183,7 +184,7 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
             }
         }
     } else if command is .Crew(.Replace { .. }) && was.is_none() { fail data.Refused { why: "Nobody sits there any more whose work a new one could take over." } }
-    .Free { launch: crew.seat_launch(o.boards.value, o.settings, board, seat, how, prompt)?, was, handoff, has_minion }
+    .Free { launch: crew.seat_launch(o.boards.value, o.settings.value, board, seat, how, prompt)?, was, handoff, has_minion }
 }
 
 /// The handoff in `digests/`, whoever wrote it there.

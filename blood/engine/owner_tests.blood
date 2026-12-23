@@ -17,7 +17,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 layer TitleRules: data.BoardRules {
     fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside { text: if seat is .Captain { " [I1]" } else { "" } } }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        if command is .Agent(.Answer { .. } | .Send { .. }) || command is .Crew(.Tell { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
+        if command is .Agent(.Answer { .. } | .Send { .. }) || command is .Canvas(.Draw { .. }) || command is .Crew(.Tell { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
         if command is .Agent(.Stop { thread }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [.Agent(.Unsend { thread: thread.clone(), message: "m" })] } }
         if command is .Board(.Edit { board, edits }) {
             // As `rules` does it, which refuses before it changes anything.
@@ -109,6 +109,9 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         // `Folder.open` would make a folder that is gone again.
         let _ = std.sys.Fs.stat(home) catch { _ => fail data.Refused { why: "Nothing was changed. The folder is gone." } }
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+    }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
+        try { files.Folder.open(home)?.save("settings.json", std.bytes.of_str(std.json.encode<json.Kept<data.Settings>>(settings)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
         files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders") }) catch { e => fail data.Refused { why: e.text() } }
@@ -346,7 +349,7 @@ test "a card that refers to an issue moves, and its issue follows outside" {
     }
 }
 
-fn digs(prompt: Option<str>) -> data.Start { data.Start { prompt: prompt.clone(), runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None } }
+fn digs(prompt: Option<str>) -> data.Start { data.Start { prompt: prompt.clone() } }
 
 /// Puts a start in another form, as `rules` does it, and has more follow from it: another card's agent and another seat.
 layer Rewrites: data.BoardRules {

@@ -44,8 +44,10 @@ pub fn act(folder: str, thread: base.TextId<base.of.Thread>, what: outside.Agent
 
 priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
     needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
-    // Either would end the question. When T3's database can't be read, both fail further down.
-    if what is .Stop | .Restart && e.is_asking() == .Some(true) { fail asks_user() }
+    // Each can end the question. T3 withdraws one that is answered by a message when the thread is settled, and closes the session that
+    // holds one for another provider, for some models of the same one too. A new title, un-settling and taking a message out of the
+    // queue touch none.
+    if what is .Stop | .Restart | .SetModel { .. } | .Settle(true) && e.is_asking()? { fail asks_user() }
     match what {
         .Send { text, deliver } => match e.allowed(deliver)? {
             .AfterTurn => e.say(text)?,
@@ -105,17 +107,16 @@ priv fn Errand.show(e: Errand) needs { outside.Programs, outside.Desktop, std.sy
 
 priv fn asks_user() -> outside.Failed { failed(.NotReady, "The agent waits for the user's answer, so nothing else reaches it until then.") }
 
-/// Whether it waits for the user while somebody else acts. `.None` when T3's database can't be read.
-priv fn Errand.is_asking(mut e: Errand) -> Option<bool> needs { Sqlite, std.sys.Clock } {
-    if e.by_user { return .Some(false) }
-    if !(try e.rows(HELD)).ok()?.is_empty() { return .Some(true) }
-    .Some((try e.rows(OPEN)).ok()?.any({ row => still_waits(json.parsed(row.text(2) ?? "")) }))
+/// Whether it waits for the user while somebody else acts. Fails when T3's database can't say.
+priv fn Errand.is_asking(mut e: Errand) -> bool needs { Sqlite, std.sys.Clock } fails { outside.Failed } {
+    if e.by_user { return false }
+    !e.rows(HELD)?.is_empty() || e.rows(OPEN)?.any({ row => still_waits(json.parsed(row.text(2) ?? "")) })
 }
 
 /// How a message may go. **While the agent waits for the user, nobody else's reaches it**: it could take that for the answer. It
 /// waits in T3's queue for the end of the turn. With no turn it would begin one, ahead of the answer, so it isn't sent.
 priv fn Errand.allowed(mut e: Errand, deliver: data.Deliver) -> data.Deliver needs { Sqlite, std.sys.Clock } fails { outside.Failed } {
-    let asking = e.is_asking()
+    let asking = (try e.is_asking()).ok()
     if asking == .Some(false) { return deliver }
     if asking == .Some(true) && ((try e.queue()).ok() ?? Queue {}).active.is_none() { fail asks_user() }
     .AfterTurn
@@ -203,7 +204,7 @@ priv fn Errand.put_first(mut e: Errand, text: str)
         run = queue.newest_with(text)
     }
     // It may have asked meanwhile. Then the message stays in the queue.
-    if e.is_asking() != .Some(false) { return }
+    if (try e.is_asking()).ok() != .Some(false) { return }
     let began = false
     e.go_next(queue, run ?? "", mut began)?
 }
@@ -216,7 +217,7 @@ priv fn Errand.push(mut e: Errand, run: str, deliver: data.Deliver)
     let queue = e.queue()?
     if !queue.holds(run) { fail picked_up() }
     // It waits for the end of the turn already.
-    if deliver == .AfterTurn || e.is_asking() != .Some(false) { return }
+    if deliver == .AfterTurn || (try e.is_asking()).ok() != .Some(false) { return }
     if queue.active is .Some(active) {
         if deliver == .Steer { return e.tell("queued-message.promote-to-steer", [("queuedRunId", quoted(run)), ("targetRunId", quoted(active))])? }
     }
