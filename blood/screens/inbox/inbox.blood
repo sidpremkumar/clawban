@@ -142,6 +142,7 @@ fn agent_key(card: data.CardRow) -> str { "agent-${card.board.text()}-${card.id.
 
 fn Inbox.item(s: Inbox, key: str) -> Option<data.InboxRow> { s.rows.find { row => row.item.resolved_at.is_none() && item_key(row) == key } }
 fn Inbox.agent(s: Inbox, key: str) -> Option<data.CardRow> { s.agents.find { card => agent_key(card) == key } }
+priv fn Inbox.has(s: Inbox, key: str) -> bool { s.item(key).is_some() || s.agent(key).is_some() }
 
 /// What is asked there. None too for an agent whose question isn't known here.
 fn Inbox.ask(s: Inbox, key: str) -> Option<screens.sent.Ask> {
@@ -192,7 +193,8 @@ priv fn Inbox.relist(mut s: Inbox) {
     s.tab.fill(move tab)
     s.tray.fill(move tray)
     s.keep_line()
-    s.sent.troubles.retain({ t => s.is_elsewhere(t.key) || s.item(t.key).is_some() || s.agent(t.key).is_some() })
+    let over: Vec<str> = [it.key.clone() for it in s.sent.troubles if !s.is_elsewhere(it.key) && !s.has(it.key)]
+    s.sent.troubles.retain({ it => !over.contains(it.key) })
     s.forget()
 }
 
@@ -217,10 +219,10 @@ priv fn Inbox.is_unread(s: Inbox, key: str) -> bool { if s.agent(key) is .Some(c
 
 fn Inbox.key_at(s: Inbox, line: Line) -> str { match line { .Agent { at } => agent_key(s.agents[at]), .Item { at } => item_key(s.rows[at]), _ => "" } }
 
+priv fn Inbox.line_of(s: Inbox, lines: Vec<Line>) -> Option<u64> { if s.used == "" { .None } else { lines.view_of().find_index({ line => s.key_at(line) == s.used }) } }
+
 priv fn Inbox.keep_line(mut s: Inbox) {
-    let used = s.used.clone()
-    let at: |Vec<Line>| -> Option<u64> = { lines => if used == "" { .None } else { lines.view_of().find_index({ line => s.key_at(line) == used }) } }
-    let (tab, tray) = (at(s.tab.lines), at(s.tray.lines))
+    let (tab, tray) = (s.line_of(s.tab.lines), s.line_of(s.tray.lines))
     s.tab.scroll.kept = tab
     s.tray.scroll.kept = tray
 }
@@ -240,7 +242,7 @@ priv fn Inbox.asks_for(mut s: Inbox, key: str, command: data.Command, ask: str =
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
 pub fn Inbox.went(mut s: Inbox, n: u64, how: data.How) -> bool {
     let .Some(it) = s.sent.went(n, how) else { return false }
-    if s.item(it.key).is_none() && s.agent(it.key).is_none() { return false }
+    if !s.has(it.key) { return false }
     s.outs.push(.Say { text: it.why })
     true
 }
@@ -267,6 +269,8 @@ pub fn Inbox.on(mut s: Inbox, move what: In, mut cmds: ui.Cmds<In>) {
 
 /// Something happened in the form that asked `ask`.
 priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
+    // It comes when the user goes on to another form, or to this one's Send.
+    if what is .Words { what: .Leave } { return }
     if s.ask(key) is .Some(it) && it.id == ask {
         s.use_form(key)
         let .Some(said) = s.sent.hears(key, it, move what) else { return }
@@ -279,7 +283,7 @@ priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
         return
     }
     if what is .Words { .. } { return }
-    if s.item(key).is_some() || s.agent(key).is_some() { s.sent.fails(key, screens.sent.GONE) }
+    if s.has(key) { s.sent.fails(key, screens.sent.GONE) }
     s.outs.push(.Say { text: screens.sent.GONE })
 }
 
