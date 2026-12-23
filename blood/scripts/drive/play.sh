@@ -3,8 +3,10 @@
 #   play.sh PACKAGE CASE OUT [--takes-focus]      play.sh mac empty /tmp/blood-2a
 # The case is cases/PACKAGE/CASE.txt: a line "launch ARGS" starts the app, the lines after it are drive.m's commands.
 # The app stays behind the user's windows and never gets the keyboard, so this can run while someone uses the Mac.
-# --takes-focus gives it the keyboard, for native text boxes and input methods only. It refuses unless nobody has touched
-# the Mac for 5 minutes, and stops as soon as someone does.
+# --takes-focus gives it the keyboard for at most 30 seconds, for what "keys" in a case can't do. It refuses unless nobody has
+# touched the Mac for 5 minutes, and with a locked screen, an app that fills one, or a microphone in use. It stops as soon as
+# someone touches the Mac, and puts the app that was in front there again.
+# It exits with drive.m's code: 5 is a picture that macOS refused, 6 an eyes.swift that hung.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
 set -euo pipefail
 usage() { sed -n '2,3p' "$0" >&2; exit 2; }
@@ -25,7 +27,7 @@ export PATH="$PATH:$HOME/.blood/bin"
 jobs=()
 [ "$tools/eyes" -nt "$here/eyes.swift" ] || { swiftc -O "$here/eyes.swift" -o "$tools/eyes" & jobs+=($!); }
 [ "$tools/drive.dylib" -nt "$here/drive.m" ] || {
-    clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework QuartzCore "$here/drive.m" -o "$tools/drive.dylib" & jobs+=($!); }
+    clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework CoreAudio -framework QuartzCore "$here/drive.m" -o "$tools/drive.dylib" & jobs+=($!); }
 [ -n "${DRIVE_BIN:-}" ] || { (cd "$root" && blood build "$package.main" -o "build/$package") & jobs+=($!); }
 for j in ${jobs[@]+"${jobs[@]}"}; do wait "$j"; done
 
@@ -44,13 +46,50 @@ codesign -s - -f "$app" 2>/dev/null
 rm -f "$out"/launch-*.txt
 awk -v out="$out" '/^launch( |$)/ { n++ } n { print > (out "/launch-" n ".txt") }' "$script"
 [ -f "$out/launch-1.txt" ] || { echo "play: $script launches nothing" >&2; exit 2; }
+[ "$focus" = 0 ] || [ ! -f "$out/launch-2.txt" ] || { echo "play: with --takes-focus a case launches the app once" >&2; exit 2; }
 caffeinate -d -w $$ &
+
+# Ends what this script started and what is still there, by its number and only if it is still that program.
+app_pid=""
+end_ours() {
+    local eyes_pid=""
+    [ ! -f "$out/eyes.pid" ] || read -r eyes_pid < "$out/eyes.pid" || true
+    end_one "$app_pid" "$app/Contents/MacOS/app"
+    end_one "$eyes_pid" "$tools/eyes"
+    rm -f "$out/eyes.pid"
+    app_pid=""
+}
+end_one() {
+    [ -n "$1" ] && [ "$(ps -o comm= -p "$1" 2>/dev/null)" = "$2" ] || return 0
+    echo "play: ending $1, which was left over: $2" >&2
+    kill -9 "$1" 2>/dev/null || true
+}
+trap end_ours EXIT
+trap 'exit 130' INT TERM
+
+# The app ends itself after two minutes (drive.m). LIMIT is for one that can't.
+LIMIT=130
 failed=0
+rm -f "$out/eyes.pid"
 for part in "$out"/launch-*.txt; do
     read -r _ words < "$part" || true
+    log="${part%.txt}.log" code=0
+    # Into a file, not a pipe: a program that is left over can't keep this script waiting.
     # shellcheck disable=SC2086 # the launch line is a list of words
     CLAWBAN_HOME="$out/home" DRIVE_SCRIPT="$part" DRIVE_OUT="$out" DRIVE_EYES="$tools/eyes" DRIVE_FOCUS="$focus" \
-        DYLD_INSERT_LIBRARIES="$tools/drive.dylib" "$app/Contents/MacOS/app" $words 2>&1 | tee "${part%.txt}.log" || failed=1
+        DYLD_INSERT_LIBRARIES="$tools/drive.dylib" "$app/Contents/MacOS/app" $words > "$log" 2>&1 &
+    app_pid=$! began=$SECONDS
+    while kill -0 "$app_pid" 2>/dev/null && [ $((SECONDS - began)) -lt "$LIMIT" ]; do sleep 0.1; done
+    if kill -0 "$app_pid" 2>/dev/null; then echo "play: the app didn't end in $LIMIT seconds" >&2; end_ours; code=142
+    else wait "$app_pid" || code=$?; end_ours; fi
+    cat "$log"
+    [ $code = 0 ] || failed=$code
+    case $code in
+        5) echo "play: macOS doesn't let this terminal take pictures. The app is not at fault." >&2; break ;;
+        6) echo "play: eyes hung or lost the app, so nothing is known about the rest" >&2; break ;;
+        142) echo "play: it took too long" >&2 ;;
+        129|13[0-9]|14[013]) echo "play: the app was ended by signal $((code - 128))" >&2 ;;
+    esac
 done
-[ $failed = 0 ] && echo "play: $package $case passed, see $out" || echo "play: $package $case FAILED, see $out" >&2
+[ $failed = 0 ] && echo "play: $package $case passed, see $out" || echo "play: $package $case FAILED ($failed), see $out" >&2
 exit $failed
