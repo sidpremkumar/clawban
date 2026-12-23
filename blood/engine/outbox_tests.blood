@@ -59,6 +59,7 @@ test "a message that fails is tried five times, then the user hears of it and ca
             at = at.plus(base.Span.seconds(wait))
             assert o.next_due() == (if wait > 0 { .Some(at) } else { .None })
         }
+        assert wait_after(5) == base.Span.minutes(5) && wait_after(99) == base.Span.minutes(5)
         assert o.due(later(99_999)).is_empty()
         assert troubles(opened("two")?)? == ["A message didn't reach the captain of Garden: it was tried 5 times. T3 doesn't answer."]
         assert o.news("one", o.last() - 1).events == [.Changed(.Health)]

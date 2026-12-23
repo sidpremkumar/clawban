@@ -199,3 +199,32 @@ test "with 5,000 cards a page and a saved change are soon there (timed)" {
         assert std.sys.Fs.read_text(dir.join(FILE)?)?.len() > 1_000_000
     }
 }
+
+layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
+    fn after(commands: Vec<data.Command>) {}
+    fn send(messages: Vec<Message>) { Shared.with_mutex(state) { mut all => for m in messages { all.push(m.text.clone()) } } }
+}
+
+test "a message goes out right after the change it comes from, and the engine wakes for the next try" {
+    let state: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move state)
+    provide { std.sys.Host, Titles, Stranger, Keeps(state) } { provide { std.sys.Clock.Test } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        seat_somebody(mut b.server.owner)
+        let app: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(listener, app, .Hello { build: "7" })?
+        assert b.ask(listener, app, .Act(asking("a", "tell one")))? is .Did(_)
+        assert Shared.with_mutex(state) { mut all => all.clone() } == ["tell one"]
+        let id: str = own_list<Letter>(b.server.owner.boards, OUTBOX)?[0].id.clone()
+        b.server.owner.sent(id, .Failed { why: "" }, base.Moment { ms: 0 })
+        // Nobody calls, and it wakes by itself.
+        std.sys.Clock.TestControl.advance(std.time.Duration { ns: 30 * SECOND_NS.to_i64() })
+        b.server.turn(mut b.hub, listener)?
+        assert Shared.with_mutex(state) { mut all => all.clone() } == ["tell one", "tell one"]
+    } }
+}
