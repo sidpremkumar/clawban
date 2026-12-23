@@ -29,6 +29,8 @@ pub fn Secret.expose(s: Secret) -> str { s.text.clone() }
 
 pub struct Header { pub name: str, pub value: Secret }
 
+/// A GET must do no harm when it is sent twice: Apple's networking repeats one by itself when the server hangs up without an
+/// answer. All that changes something is a POST, which is sent once.
 pub struct Request {
     pub method: str = "GET"
     /// `https`, or `http` to this Mac. Only with `user_typed` also `http` elsewhere: that is Grafana's address.
@@ -96,8 +98,8 @@ pub shareable service Others {
     /// `.None` when there is no such file.
     fn load(path: str) -> Option<Vec<u8>> fails { Failed };
     /// Whole or not at all, and only over what `load` gave: `was`, where `.None` says there was no file. When the file has changed
-    /// or appeared since, it fails and overwrites nothing.
-    fn save(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed };
+    /// or appeared since, it fails and touches nothing. With `now` `.None` the file goes, as `t3.json` does without Clove.
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed };
 }
 
 pub shareable service Secrets {

@@ -57,14 +57,26 @@ test "in a dry run another program's file is read and not written" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
     provide { FakeSystem(state) } {
-        Others.save("/work/garden/t3.json", .None, [1])?
+        Others.save("/work/garden/t3.json", .None, .Some([1]))?
         // One that appeared meanwhile isn't overwritten.
-        assert !is_held(try Others.save("/work/garden/t3.json", .None, [2])) && Others.load("/work/garden/t3.json")? == .Some([1])
+        assert !is_held(try Others.save("/work/garden/t3.json", .None, .Some([2]))) && Others.load("/work/garden/t3.json")? == .Some([1])
         provide { DryRun } {
             assert Others.load("/work/garden/t3.json")? == .Some([1])
-            assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), [2]))
+            for now in [Option<Vec<u8>>.Some([2]), .None] { assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), now)) }
         }
         assert Others.load("/work/garden/t3.json")? == .Some([1])
+        Others.save("/work/garden/t3.json", .Some([1]), .None)?
+        assert Others.load("/work/garden/t3.json")?.is_none()
     }
-    assert asked(state) == ["write /work/garden/t3.json"]
+    assert asked(state) == ["write /work/garden/t3.json", "delete /work/garden/t3.json"]
+}
+
+test "a dry run hashes as always, since that changes nothing" {
+    let state: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move state)
+    provide { CommonCrypto, AppleHashes, FakeSystem(state) } { provide { DryRun } {
+        assert is_held(try Web.ask(Request { method: "POST", url: "c" }))
+        assert std.enc.hex_str(Hashes.sha256(std.bytes.of_str("abc"))) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    } }
+    assert asked(state).is_empty()
 }
