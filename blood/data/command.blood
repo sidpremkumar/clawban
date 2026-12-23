@@ -76,6 +76,9 @@ pub fn Command.takes_long(command: Command) -> bool {
     /// Before that board, or last; in that section, or in none.
     Place { board: base.Id<base.of.Board>, before: Option<base.Id<base.of.Board>>, section: Option<base.Id<base.of.Section>> }
     SetColumns { board: base.Id<base.of.Board>, columns: Vec<ColumnDraft> }
+    /// Save in a board's settings: all of them, in this order, or none. Only of one board, at most one `Edit` and one `SetColumns`, and
+    /// else `EditColumn` and `MoveColumn`. The user's alone.
+    Together(Vec<BoardCommand>)
     EditColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, edit: ColumnEdit }
     MoveColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Column>> }
     Review { board: base.Id<base.of.Board>, edit: ReviewEdit }
@@ -93,6 +96,7 @@ pub fn BoardCommand.asks_first(what: BoardCommand) -> bool {
     match what {
         .CreateForProject { .. } => true
         .Create { edits, .. } | .Edit { edits, .. } => icon_from(edits) is .Some(path) && is_web(path)
+        .Together(parts) => parts.any({ part => part.asks_first() })
         _ => false
     }
 }
@@ -107,7 +111,8 @@ pub fn icon_from(edits: Vec<BoardEdit>) -> Option<str> {
 /// Whether an icon comes from the web, and not from this Mac.
 pub fn is_web(path: str) -> bool { path.starts_with("https://") }
 
-@derive(std.Json, Eq) pub struct ColumnDraft { pub id: Option<base.Id<base.of.Column>>, pub name: str, pub role: ColumnRole }
+/// What is `.None` stays as it is in a column that is there, and else is no colour and on show.
+@derive(std.Json, Eq) pub struct ColumnDraft { pub id: Option<base.Id<base.of.Column>>, pub name: str, pub role: ColumnRole, pub color: Option<str> = .None, pub hidden: Option<bool> = .None }
 
 /// `.None` takes away what is there, also in the other enums called `…Edit`.
 @derive(std.Json, Eq) pub enum BoardEdit {
@@ -117,6 +122,9 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     Linear(Option<LinearLink>), T3(Option<T3Workspace>)
     Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), RexModels(Option<ByRole<RexChoice>>), CaptainInstructions(Option<str>)
     NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>)
+    /// Whether it is a review board, the user's alone. `false` also takes away its queries, its buddies and which chats it has, so whoever
+    /// sends it asks the user before.
+    Review(bool)
 }
 
 @derive(std.Json, Eq) pub enum ColumnEdit { Name(str), Color(Option<str>), Hidden(bool), Collapsed(bool) }
