@@ -61,5 +61,29 @@
 | `clawban-mcp/src/tools/page/tests.rs` `the_demo_board_has_a_page` | `mcp/tools/page_tests.blood` "the page shows what needs the user, with web links, and escapes everything", on a made-up board |
 | `clawban-mcp/src/tools/page/tests.rs` `captains_learn_to_show_the_board_and_minions_dont` | `rules/captain_tests.blood` "each seat is told its own part": the text with `html_render` goes to a captain and not to a minion |
 | `clawban-mcp/src/tools/tests/subtasks.rs` `only_a_parent_with_subtasks_here_refuses_an_agent` | later: step 7: `mcp.tools`: `start_agent` |
-| `clawban-mcp/src/tools/tests/subtasks.rs` `a_parent_is_set_once_and_never_in_a_circle` | later: step 7: `mcp.tools`: `update_card` |
-| `clawban-mcp/src/tools/tests/subtasks.rs` `the_parent_of_a_synced_card_is_linears` | later: step 7: `mcp.tools`: `update_card` |
+| `clawban-mcp/src/tools/tests/subtasks.rs` `a_parent_is_set_once_and_never_in_a_circle` | `mcp/tools/cards_tests.blood` "a parent is set by title or kept by name, and cleared"; the circle is the rules' to refuse, and the tool passes on what they say |
+| `clawban-mcp/src/tools/tests/subtasks.rs` `the_parent_of_a_synced_card_is_linears` | `mcp/tools/cards_tests.blood` "a parent is set by title or kept by name, and cleared": it is asked for each time, and the rules refuse it |
+| `clawban-mcp/src/tools/tests/cards.rs` `cards_are_added_all_or_none` | `mcp/tools/cards_tests.blood` "cards are added all or none, in one change" |
+| `clawban-mcp/src/tools/tests/cards.rs` `a_whole_brief_is_not_called_thin` | `mcp/tools/cards_tests.blood` "a whole brief isn't called thin" |
+| `clawban-mcp/src/tools/tests/cards.rs` `a_card_is_changed_by_its_issues_name` | `mcp/tools/cards_tests.blood` "a card is changed in one step, and only what is new" |
+| `clawban-mcp/src/tools/tests/cards.rs` `an_agents_move_leaves_auto_move_alone_and_goes_to_the_top` | `mcp/tools/cards_tests.blood` "a card is changed in one step, and only what is new": the move names no place; that the latest comes first then is in `rules/moves_tests.blood` |
+| `clawban-mcp/src/tools/tests/cards.rs` `an_issue_on_two_boards_means_the_card_on_the_live_one` | `mcp/tools/lookup_tests.blood` "a card is found as agents name it" |
+| `clawban-mcp/src/tools/tests/cards.rs` `a_hands_off_card_is_left_alone` | `mcp/tools/cards_tests.blood` "a card the user handles is left alone by everybody, and what the rules refuse is passed on"; `watch_pr` later: step 7: `mcp.tools` |
+| `clawban-mcp/src/tools/tests/cards.rs` `a_parent_is_set_by_title_or_kept_by_name_and_cleared` | `mcp/tools/cards_tests.blood` "a parent is set by title or kept by name, and cleared" |
+| `clawban-mcp/src/tools/tests/config.rs` `a_board_is_deleted_only_by_its_exact_name_and_when_it_is_nobody_elses` | `mcp/tools/cards_tests.blood` "a board is deleted only by its exact name, and when no agent is at work on it" |
+| `clawban-mcp/src/tools/tests/config.rs` `labels_for_pull_requests_are_set_and_turned_off` | `mcp/tools/cards_tests.blood` "labels for pull requests are set and turned off" |
+| `clawban-mcp/src/tools/tests/config.rs` `a_board_is_changed_and_what_was_set_is_cleared` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_board_with_its_crew_starts_no_second_one` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_boards_labels_and_that_it_is_finished_are_shown` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_dry_run_makes_neither_the_linear_project_nor_a_board_of_the_whole_team` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_dry_run_says_that_nobody_was_started` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_linear_board_has_its_teams_columns` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_linear_project_is_made_once_and_the_board_is_linked_to_it` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_linear_project_that_cant_be_made_leaves_no_board` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_mistake_leaves_no_board_behind` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_new_board_has_the_calling_thread_as_its_captain` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_new_board_is_set_up_as_asked` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_rex_board_works_in_a_registered_repo` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `teams_and_projects_are_listed` | `mcp/tools/page_tests.blood` "repos come from the settings, and what can be linked from where it is" |
+| `clawban-mcp/src/tools/tests/config.rs` `the_tickets_due_today_get_a_board` | later: step 7: `mcp.tools`: create_due_today_board |
+| `clawban-mcp/src/tools/tests/config.rs` `what_is_not_connected_says_so` | later: step 7: `mcp.tools`: setting up a board and its crew |
