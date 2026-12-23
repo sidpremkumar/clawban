@@ -1,15 +1,20 @@
 /// What a captain and a minion are told when they start.
 namespace rules
 
+/// As the engine asks for it.
+priv fn prompt_for(w: data.Workspace, settings: data.Settings, board: base.Id<base.of.Board>, seat: data.Seat) -> str {
+    provide { Rules } { data.BoardRules.prompt(w, settings, now().seen, board, seat) }
+}
+
 /// The prompts of the captain alone, of the captain beside a minion, and of the minion.
 priv fn crew_told(w: data.Workspace, settings: data.Settings, board: u64) -> Vec<str> {
     let work: data.Workspace = w.clone()
     let at: base.Id<base.of.Board> = n<base.of.Board>(board)
     let i: u64 = board - 1
     work.boards[i].value.minion = .None
-    let alone: str = crew_prompt(work, settings, at, .Captain)
+    let alone: str = prompt_for(work, settings, at, .Captain)
     work.boards[i].value.minion = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "m-1" } }))
-    [alone, crew_prompt(work, settings, at, .Captain), crew_prompt(work, settings, at, .Minion)]
+    [alone, prompt_for(work, settings, at, .Captain), prompt_for(work, settings, at, .Minion)]
 }
 
 priv fn in_rex() -> Option<json.Kept<data.RexWorkspace>> { .Some(json.keep(data.RexWorkspace { repo_path: "/demo/trailhead", repo_title: "trailhead" })) }
@@ -99,8 +104,8 @@ test "a Rex board has its own words, and other seats none" {
         assert own.map { o => all[i].contains(o) } == has[i]
         assert all[i].ends_with("(clawban://board/00000000-0000-0000-0000-000000000001)")
     }
-    assert crew_prompt(w, data.Settings {}, n<base.of.Board>(99), .Captain) == ""
-    assert crew_prompt(w, data.Settings {}, n<base.of.Board>(GARDEN), .MissionMate(n<base.of.Mission>(1))) == ""
+    assert prompt_for(w, data.Settings {}, n<base.of.Board>(99), .Captain) == ""
+    assert prompt_for(w, data.Settings {}, n<base.of.Board>(GARDEN), .MissionMate(n<base.of.Mission>(1))) == ""
 }
 
 test "every tool the prompts name is on the list" {
