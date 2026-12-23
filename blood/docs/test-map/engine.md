@@ -167,11 +167,11 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | later: step 6: `missions`: what a mission's page says |
 | `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board", `rules/threads_tests.blood` "a thread that somebody has, or that nobody read, is not taken", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
 | `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
-| `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
-| `clawban-engine/src/query/tests.rs` `only_sessions_in_progress_are_found` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
-| `clawban-engine/src/query/tests.rs` `similar_titles_need_a_strong_match` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
-| `clawban-engine/src/query/tests.rs` `a_ticket_found_is_not_repeated_as_similar` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
-| `clawban-engine/src/query/tests.rs` `a_pasted_pr_finds_the_session_that_opened_it` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
+| `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | `rules/sessions_tests.blood` "the issues a prompt names find their sessions, and the first that no card has is said" |
+| `clawban-engine/src/query/tests.rs` `only_sessions_in_progress_are_found` | `rules/sessions_tests.blood` "only what is still under way is found, but a pull request's link finds the session that has it in any case" |
+| `clawban-engine/src/query/tests.rs` `similar_titles_need_a_strong_match` | `rules/sessions_tests.blood` "titles are close only with all their words, the three closest are said, and none twice" |
+| `clawban-engine/src/query/tests.rs` `a_ticket_found_is_not_repeated_as_similar` | `rules/sessions_tests.blood` "titles are close only with all their words, the three closest are said, and none twice" |
+| `clawban-engine/src/query/tests.rs` `a_pasted_pr_finds_the_session_that_opened_it` | `rules/sessions_tests.blood` "only what is still under way is found, but a pull request's link finds the session that has it in any case" |
 | `clawban-engine/src/query/tests.rs` `agents_are_searched_in_flight_first` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
 | `clawban-engine/src/query/pages.rs` `a_page_whose_reading_panics_says_so_and_can_be_tried_again` | not covered: Blood can't catch a trap. A page that can't be read has its own row in `engine/tests.rs` |
 

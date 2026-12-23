@@ -71,7 +71,9 @@ line here is open**, that is until every line says "merged".
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
-| Quick task, search and import | 8 | 6e, 6f | being built | 1,200 / 343 |
+| Quick task | 8 | 6e | being built | 1,200 / 343, with the next two |
+| Search, and what a new session's words are about already | 8 | 6f | in PR #616 | |
+| Import: Linear's issues, T3's sessions and Rex's panes | 8 | 6f | being built | |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |

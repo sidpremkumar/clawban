@@ -37,9 +37,10 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
                 let .Ok(b) = try board_at(boards, id) else { return .None }
                 of = .Some(boards.boards[b].value.clone())
             }
-            .Some(.Importable(importable(boards, of, from, seen)))
+            .Some(.Own(.Importable(importable(boards, of, from, seen))))
         }
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
+        .Sessions(prompt) => .Some(.Own(.Sessions(sessions_page(boards, prompt, seen))))
         _ => .None
     }
 }

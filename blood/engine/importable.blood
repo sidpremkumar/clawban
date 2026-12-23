@@ -42,18 +42,18 @@ fn read_importable(from: data.Source, wants: Needed) -> data.Page needs { outsid
         .Panes => outside.Agents.threads(.None, .Some(.Rex))?
         .DueIssues { .. } => {
             let found: Vec<data.Issue> = outside.Linear.issues(.Due { day: wants.from[0].clone(), overdue: wants.from.len() > 1 })?
-            return .Importable([data.Importable { what: .Issue(issue.clone()) } for issue in found])
+            return .Own(.Importable([data.Importable { what: .Issue(issue.clone()) } for issue in found]))
         }
         _ => fail failed(.NotReady, NOT_YET)
     }
-    .Importable([data.Importable { what: .Thread(thread.clone()), project: if thread.project is .Some(id) { names.lookup(id.text) ?? "" } else { "" } } for thread in threads])
+    .Own(.Importable([data.Importable { what: .Thread(thread.clone()), project: if thread.project is .Some(id) { names.lookup(id.text) ?? "" } else { "" } } for thread in threads]))
 }
 
 /// What came, as the rules see it with the boards of now.
 fn Owner.importable(o: Owner, what: data.Read, came: data.Page) -> data.Page needs { Rules } fails { data.Refused } {
     let .Importable { from, board } = what else { return came.clone() }
     if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }
-    let .Importable(rows) = came else { return came.clone() }
+    let .Own(.Importable(rows)) = came else { return came.clone() }
     let (seen, due, names): (data.Seen, Vec<str>, Map<str, str>) = (data.Seen { at: o.seen.at, zone_minutes: o.seen.zone_minutes }, [], Map.new())
     for row in rows {
         match row.what {
@@ -69,6 +69,6 @@ fn Owner.importable(o: Owner, what: data.Read, came: data.Page) -> data.Page nee
     }
     seen.due = .Some(due)
     let page: data.Page = data.BoardRules.page(o.boards.value, o.settings.value, what, seen) ?? fail data.Refused { why: "That board isn't there any more." }
-    let .Importable(shown) = page else { return page }
-    .Importable([data.Importable { project: if row.what is .Thread(thread) { names.lookup(thread.id.text) ?? "" } else { "" }, ..row.clone() } for row in shown])
+    let .Own(.Importable(shown)) = page else { return page }
+    .Own(.Importable([data.Importable { project: if row.what is .Thread(thread) { names.lookup(thread.id.text) ?? "" } else { "" }, ..row.clone() } for row in shown]))
 }

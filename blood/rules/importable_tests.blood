@@ -3,7 +3,7 @@ namespace rules
 
 /// A line for each row: what it is, the board and card it is on, and whether the user deleted it.
 priv fn offered(w: data.Workspace, from: data.Source, board: u64, seen: data.Seen) -> Vec<str> {
-    let .Some(.Importable(rows)) = page_for(w, .Importable { from: from.clone(), board: if board == 0 { .None } else { .Some(n<base.of.Board>(board)) } }, seen) else { return ["NO PAGE"] }
+    let .Some(.Own(.Importable(rows))) = page_for(w, .Importable { from: from.clone(), board: if board == 0 { .None } else { .Some(n<base.of.Board>(board)) } }, seen) else { return ["NO PAGE"] }
     let out: Vec<str> = []
     for row in rows {
         let name: str = match row.what { .Thread(thread) => thread.id.text.clone(), .Issue(issue) => issue.link.identifier.clone() }
