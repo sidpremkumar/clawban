@@ -13,9 +13,9 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// Stands in for `rules`. It gives a card its title. "done" also shows in the sidebar, "follow" changes the other card and
 /// opens a place outside, "spoil" makes a part and then fails, "half" is refused by the rule that made it, "speak" goes on with a mission in the user's
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
-/// there, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside.
+/// there, "complete" completes the board, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside. What a thread heard is in the board's name, except an "untold" pull request.
 layer TitleRules: data.BoardRules {
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. } | .Send { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
         if command is .Board(.Edit { board, edits }) {
@@ -32,6 +32,10 @@ layer TitleRules: data.BoardRules {
             }
             return data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
         }
+        if command is .Noticed(.Heard { thread, notes, .. }) && !notes.any({ note => note is .Pull { url, .. } && url == "untold" }) {
+            boards.boards[0].value.name = "${boards.boards[0].value.name}, ${thread.text} heard ${notes.len()}"
+            return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+        }
         let .Card(.Edit { card, edits }) = command else { fail data.Refused { why: "Only titles." } }
         let title: str = if edits[0] is .Title(text) { text.clone() } else { "" }
         if title.is_empty() { fail data.Refused { why: "A card needs a title." } }
@@ -46,6 +50,7 @@ layer TitleRules: data.BoardRules {
             boards.cards[0].value.hands_off = .Some(title == "take")
             if title == "take" { boards.boards[0].value.watched_prs.clear() }
         }
+        if title == "complete" { boards.boards[0].value.completed_at = .Some(now.seen.at) }
         if title == "clear" {
             boards.boards[0].value.canvases.clear()
             boards.boards[0].value.icon = .None
@@ -240,12 +245,12 @@ layer Hears: data.MissionRules {
 const MISSION: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
 fn agents() -> Vec<data.Caller> { [.Agent, .Minion { board: HOME }, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] }
 fn asked_by(by: data.Caller, what: data.MissionCommand) -> data.Ask { data.Ask { change: "${std.json.encode<data.Caller>(by)}${std.json.encode<data.MissionCommand>(what)}", by, command: .Mission(what.clone()) } }
+fn passed_on() -> Vec<data.MissionCommand> { [.Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }, .Continue { mission: MISSION, stage: .None }] }
 /// All that only the user says, each alone, in a `Together` with something else, and in two.
 fn speaking() -> Vec<data.MissionCommand> {
     let out: Vec<data.MissionCommand> = []
     for what in [
-        data.MissionCommand.Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }
-        .Continue { mission: MISSION, stage: .None }, .Plan { mission: MISSION, autonomy: .RunToEnd }, .Approve { mission: MISSION, plan_revision: .None, skip_review: true }
+        data.MissionCommand.Plan { mission: MISSION, autonomy: .RunToEnd }, .Approve { mission: MISSION, plan_revision: .None, skip_review: true }
         .SendBack { mission: MISSION, plan_revision: .None, note: .None }, .ResolveAmendment { mission: MISSION, seq: 1, approved: true }, .Rerun { mission: MISSION }
         .FinishAnyway { mission: MISSION }, .Cancel { mission: MISSION, delete_unstarted: true }, .SyncToLinear { mission: MISSION, on: true }
     ] {
@@ -278,6 +283,8 @@ test "what only the user says about a mission is refused to all others, also dee
             }
         }
         assert std.sys.Fs.read_text("$FOLDER/$FILE")? == file && o.boards == boards
+        // Whose captain and whose mate may pass the user's word on is for the rules.
+        for by in agents() { for what in passed_on() { assert o.act(asked_by(by, what), AT)?.notes == [std.json.encode<data.Caller>(by)] } }
         for what in speaking() { assert o.act(asked_by(.User, what), AT)?.notes == [std.json.encode<data.Caller>(.User)] }
     }
     // Without those rules the user is refused too, and nothing is passed on.
@@ -304,7 +311,9 @@ layer Follows(what: data.MissionCommand): data.MissionRules {
 }
 
 test "nothing that only the user says follows from another change, also deep in a Together, and then none of it is done" {
-    for what in speaking() {
+    let all: Vec<data.MissionCommand> = speaking()
+    for what in passed_on() { all.push(what.clone()) }
+    for what in all {
         provide { files.Fake, TitleRules, Syncs, Follows(what), Plain, OnThisMac } {
             let o: Owner = opened("one")?
             let boards: json.Kept<data.Workspace> = o.boards.clone()
@@ -343,7 +352,7 @@ layer Rewrites: data.BoardRules {
         let next: Vec<data.Command> = [.Agent(.Start { card: SECOND, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Agent(.Start { card: FIRST, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Minion, how: how.clone() }), .App(.Open { at: .Card(SECOND) })]
         data.Outcome { answer: data.Answer { made: if command is .Agent(_) { [.Card(SECOND)] } else { [] }, notes: [] }, next }
     }
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }

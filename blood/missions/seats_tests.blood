@@ -39,7 +39,13 @@ test "a new mission's mate is told, and so is the captain" {
     assert w.told().ends_with("captain: [Clawban] Mission \"Offline mode\" started planning with its own mate.\n")
     // One that was started beside it, or after somebody else, doesn't get the mission. One that takes over from it does.
     for was in ["", "t-0"] { assert w.seats(seated("t-2"), was).contains("Somebody else took that mission over") && w.mate() == "t-1" }
-    assert w.seats(seated("t-3"), "t-1") == "" && w.mate() == "t-3" && w.told() == ""
+    // What the one before left stays on the mission, and one that is refused changes nothing.
+    let left: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "/tmp/m.md", session_id: seated("t-1").thread_id, written_at: LATER }
+    for (was, taken) in [("t-0", false), ("t-1", true)] {
+        let took: str = w.notices(.Crew { board: board_id(), seat: .MissionMate(mission_id()), was: .Some(seated(was).thread_id), now: seated("t-3"), handoff: .Some(left.clone()) })
+        assert took.is_empty() == taken && w.m().handoff_digest == (if taken { .Some(json.keep(left.clone())) } else { .None })
+    }
+    assert w.mate() == "t-3" && w.told() == ""
     // It goes only when the mission is over.
     let gone: data.Coordinator = data.Coordinator { settled: .Some(true), ..seated("t-3") }
     assert w.seats(gone, "") == "" && w.mate() == "t-3"
