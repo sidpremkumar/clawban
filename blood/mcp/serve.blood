@@ -141,7 +141,7 @@ priv fn answer_to(job: Job) -> str needs { Working } {
         data.Gone { .. } => return error(.Unavailable, unanswered(data.Gone { may_have_acted: false }))
     }
     match job.asks {
-        .Said(text) => if known is .Is { .. } { text.clone() } else { no_entry(known) }
+        .Said(text) => if is_agent(known) { text.clone() } else { no_entry(known) }
         .Call(asked) => ran(asked, known, job.shown.is_some())
     }
 }
