@@ -117,7 +117,33 @@ test "a file that grows is read in parts, and one that takes its place is told a
     }
 }
 
-test "no part is read over a link, of another user's file, or of what is no file" {
+test "a folder is listed by name with sizes and times, without links, and not when it holds too much" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let (under, long) = ("${h.path}/logs", "x")
+        while long.len() < 200 { long.push("x") }
+        std.sys.Fs.make_dir_all("$under/a b")?
+        std.sys.write_text("$under/a b/one two\nthree", "12345")?
+        std.sys.Fs.make_dir_all("$under/a b/Sub")?
+        std.sys.Fs.symlink("$under/a b/Sub", "$under/a b/link")?
+        let at = std.sys.FileTime.At(std.time.Timestamp { ns: 1_700_000_000_123_456_789 })
+        for name in ["one two\nthree", "Sub"] { std.sys.Fs.set_times("$under/a b/$name", at, at)? }
+        provide { OtherFiles } {
+            let changed_at = base.Moment { ms: 1_700_000_000_123 }
+            let both = [outside.Found { name: "Sub", is_folder: true, bytes: 0, changed_at }, outside.Found { name: "one two\nthree", is_folder: false, bytes: 5, changed_at }]
+            let found = outside.Others.list("$under/a b", under, 2)? ?? fail refused("no folder")
+            assert found == both
+            assert failure(try outside.Others.list("$under/a b", under, 1)).fault is .Refused
+            assert outside.Others.list(under, under, 9)?.map({ move all => all.len() }) == .Some(1) && outside.Others.list("$under/none", under, 9)?.is_none()
+            // More names than fit at first.
+            for i in 0..400 { std.sys.write_text("$under/a b/Sub/$long$i", "")? }
+            assert outside.Others.list("$under/a b/Sub", under, 400)?.map({ move all => all.len() }) == .Some(400)
+        }
+    }
+}
+
+test "nothing is read over a link, of another user, or of what is no file or folder" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
@@ -139,7 +165,11 @@ test "no part is read over a link, of another user's file, or of what is no file
         ]
         provide { OtherFiles } {
             assert outside.Others.part("$home/logs/a/1", "$home/logs", 0, 9)?.is_some()
-            for (path, under) in refusals { assert failure(try outside.Others.part(path, under, 0, 9)).fault is .Refused }
+            for (path, under) in refusals {
+                assert failure(try outside.Others.part(path, under, 0, 9)).fault is .Refused
+                // Two of them are folders, which can be listed.
+                if path != "$home/logs/a" && path != "$home/logs" { assert failure(try outside.Others.list(path, under, 9)).fault is .Refused }
+            }
         }
     }
 }

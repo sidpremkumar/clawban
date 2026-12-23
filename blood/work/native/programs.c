@@ -3,6 +3,7 @@
 //
 // Nothing here waits but `work_end`. A program is a number, and a queue of the system's says when there is something to take, so
 // Blood waits in its own poller and no thread is held.
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -10,6 +11,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
@@ -271,21 +273,31 @@ int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t 
     return (int64_t)n;
 }
 
-// Reads up to `size` bytes, from byte `from`, of a plain file that belongs to `user`. The first `above` bytes of `path` are a
-// folder whose links are followed; a link anywhere after them is refused by the system itself, so none can be slipped in.
-// Both texts end with a NUL. `facts`: bytes read, size, device, number of the file, and when it was changed, in nanoseconds.
-// Gives `errno`.
+// Opens what lies at `below` in the folder `above`, and looks at it. Links on the way to `above` are followed; a link anywhere after
+// it is refused by the system itself, so none can be slipped in. Both texts end with a NUL. -1 with `errno` when it doesn't open or
+// isn't `user`'s.
+static int open_below(const uint8_t *above, const uint8_t *below, int flags, uint32_t user, struct stat *seen) {
+    char path[PATH_MAX];
+    if (!realpath((const char *)above, path)) return -1;
+    if (strlcat(path, "/", sizeof path) >= sizeof path || strlcat(path, (const char *)below, sizeof path) >= sizeof path) return errno = ENAMETOOLONG, -1;
+    // One that nobody writes to would hold an ordinary `open` for ever, if it is a pipe.
+    int fd = open(path, flags | O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    int error = fstat(fd, seen) ? errno : seen->st_uid == user ? 0 : EPERM;
+    if (!error) return fd;
+    close(fd);
+    return errno = error, -1;
+}
+
+// Reads up to `size` bytes, from byte `from`, of a plain file. `facts`: bytes read, size, device, number of the file, and when it
+// was changed, in nanoseconds. Gives `errno`.
 int32_t work_part(const uint8_t *above, size_t above_length, const uint8_t *below, size_t below_length, uint32_t user, uint64_t from,
                   uint8_t *buffer, size_t size, uint64_t *facts, size_t facts_length) {
-    char path[PATH_MAX];
-    if (!above_length || !below_length || facts_length < 5) return EINVAL;
-    if (!realpath((const char *)above, path)) return errno;
-    if (strlcat(path, "/", sizeof path) >= sizeof path || strlcat(path, (const char *)below, sizeof path) >= sizeof path) return ENAMETOOLONG;
-    // One that nobody writes to would hold an ordinary `open` for ever, if it is a pipe.
-    int fd = open(path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return errno;
     struct stat file = {0};
-    int error = fstat(fd, &file) ? errno : S_ISREG(file.st_mode) && file.st_uid == user ? 0 : EPERM;
+    if (!above_length || !below_length || facts_length < 5) return EINVAL;
+    int fd = open_below(above, below, 0, user, &file);
+    if (fd < 0) return errno;
+    int error = S_ISREG(file.st_mode) ? 0 : EPERM;
     uint64_t length = error ? 0 : (uint64_t)file.st_size, at = 0;
     // What is added from here on belongs to the next look, whose size and time say so.
     uint64_t want = from >= length ? 0 : length - from < size ? length - from : size;
@@ -298,5 +310,36 @@ int32_t work_part(const uint8_t *above, size_t above_length, const uint8_t *belo
     close(fd);
     facts[0] = at, facts[1] = length, facts[2] = (uint64_t)file.st_dev, facts[3] = file.st_ino;
     facts[4] = (uint64_t)file.st_mtimespec.tv_sec * 1000000000 + (uint64_t)file.st_mtimespec.tv_nsec;
+    return error;
+}
+
+// The plain files and folders right in a folder, each as "f12 1700000000000 name" with a NUL after it: `d` or `f`, the size, and when
+// it was changed in milliseconds. Gives `errno`: EFBIG for more than `most`, ERANGE when `buffer` is too small.
+int32_t work_list(const uint8_t *above, size_t above_length, const uint8_t *below, size_t below_length, uint32_t user, uint32_t most,
+                  uint8_t *buffer, size_t size, uint64_t *length) {
+    struct stat seen;
+    *length = 0;
+    if (!above_length || !below_length) return EINVAL;
+    int fd = open_below(above, below, O_DIRECTORY, user, &seen);
+    if (fd < 0) return errno;
+    DIR *folder = fdopendir(fd);
+    int error = folder ? 0 : errno;
+    if (!folder) close(fd);
+    for (uint32_t count = 0; !error;) {
+        errno = 0;
+        struct dirent *entry = readdir(folder);
+        if (!entry) { error = errno; break; }
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        // One that has gone meanwhile isn't there.
+        if (fstatat(dirfd(folder), entry->d_name, &seen, AT_SYMLINK_NOFOLLOW)) continue;
+        int is_folder = S_ISDIR(seen.st_mode);
+        if (!is_folder && !S_ISREG(seen.st_mode)) continue;
+        if (count++ == most) { error = EFBIG; break; }
+        int n = snprintf((char *)buffer + *length, size - *length, "%c%lld %lld %s", is_folder ? 'd' : 'f', is_folder ? 0LL : (long long)seen.st_size,
+                         (long long)seen.st_mtimespec.tv_sec * 1000 + seen.st_mtimespec.tv_nsec / 1000000, entry->d_name);
+        if (n < 0 || (size_t)n + 1 > size - *length) error = ERANGE;
+        else *length += (uint64_t)n + 1;
+    }
+    if (folder) closedir(folder);
     return error;
 }
