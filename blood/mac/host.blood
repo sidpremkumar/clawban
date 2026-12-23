@@ -13,6 +13,11 @@ priv fn longest_alone() -> u64 { data.ALONE_MS.to_u64() + UP_MS }
 /// Between two looks.
 priv const LOOK_MS: u64 = 50
 
+/// Another engine still has the boards: one that an update left behind, or that of a Clawban that is open elsewhere. Neither takes a word
+/// from this app, so it waits and tries again by itself.
+const HELD: str = "Another Clawban still has your boards, maybe an older one that is finishing. They show here once it is done. If another Clawban is open, quit it."
+fn is_held(why: data.Refused) -> bool { why.why == HELD || why.why == store.IN_USE }
+
 /// The engine that this app started. It is the only program that the app ever ends by force.
 linear struct Own { child: Option<std.sys.IoChild> = .None }
 
@@ -57,7 +62,11 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
                 if engine.build_there(socket, build, ANSWER_MS).is_some() { return }
                 let doing = Shared.with_mutex(own) { mut o => o.doing() }
                 if doing is .Ended { said } {
-                    if (try std.json.decode<data.Refused>(said)) is .Ok(why) { fail why.clone() }
+                    if (try std.json.decode<data.Refused>(said)) is .Ok(why) {
+                        // It is no engine that dies again and again, so it doesn't count as one.
+                        if is_held(why) { Shared.with_mutex(starts) { mut s => s.at_ms.clear() } }
+                        fail why.clone()
+                    }
                     // A fault, which may not come again.
                     break
                 }
@@ -76,7 +85,7 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
         while engine.build_there(socket, build, ANSWER_MS).is_some() {
             if std.sys.Clock.now() >= end {
                 // Whoever answers after that is somebody else's.
-                if !is_ours { fail data.Refused { why: "Another Clawban's engine is still running. Quit that Clawban first." } }
+                if !is_ours { fail data.Refused { why: HELD } }
                 is_ours = false
                 Shared.with_mutex(own) { mut o => o.ended(0) }
             }
