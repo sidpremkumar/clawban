@@ -124,7 +124,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         }
         .Card(.Delete { .. }) => { if errand.ends is .Some(agent) { Passes.revoke(agent) }; .Ok(()) }
         .Board(.Delete { board }) => { Passes.end_on(board); .Ok(()) }
-        .Board(.Sweep { board, picks }) => match (try sweep(board, picks, errand.by_user)) {
+        .Board(.Sweep { board, picks }) => match sweep(board, picks, errand.by_user)? {
             .Ok(went) => { more.swept = .Some(went.clone()); .Ok(()) }
             .Err(why) => .Err(why.clone())
         }
@@ -242,7 +242,7 @@ priv fn why_it_goes(agent: data.Agent, worktree: str, by_user: bool) -> outside.
 
 /// A worktree goes only once its agent is out of it, and nothing is closed when it can't go. While Rex doesn't run, nobody knows
 /// whether the agent is out: then the worktree stays, and settling again takes it. Without one to remove the card is settled all
-/// the same. The repository's own commands run only at the user's hand, and when they have approved them.
+/// the same. Anybody else at work in it keeps it, and so does not knowing. The repository's own commands run only at the user's hand, and when they have approved them.
 priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let (agent, place): (data.Agent, Option<data.RexWorkspace>) = match agent_of(card)? { .Ok(found) => found.clone(), .Err(why) => return .Err(why.clone()) }
     let worktree: Option<str> = if settled && remove_worktree { agent.own_worktree() } else { .None }
@@ -260,7 +260,10 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
     agent.settled = .Some(settled)
     tell(.Agent { card, agent: .Some(agent.clone()), happened: [] })?
     let steps: bool = by_user && place is .Some(rex) && rex.approve_clove_steps == .Some(true)
-    if worktree is .Some(path) { try outside.Repos.remove(path, going, steps) } else { .Ok(()) }
+    let .Some(path) = worktree else { return .Ok(()) }
+    // Asked only now, as its own agent was in it until here.
+    let stays: str = match kept_by_agent(path, .Some(card))? { .Ok(.None) => return try outside.Repos.remove(path, going, steps), .Ok(.Some(who)) => who.clone(), .Err(why) => why.why.clone() }
+    .Err(failed(.Refused, "The worktree stays. $stays"))
 }
 
 /// A pane is let go of, and a thread in T3 Code goes on as it is. Neither is ended, but the pane's token is. The agent leaves the card
