@@ -70,7 +70,7 @@
 | `clawban-mcp/src/tools/tests/cards.rs` `an_issue_on_two_boards_means_the_card_on_the_live_one` | `mcp/tools/lookup_tests.blood` "a card is found as agents name it" |
 | `clawban-mcp/src/tools/tests/cards.rs` `a_hands_off_card_is_left_alone` | `mcp/tools/cards_tests.blood` "a card the user handles is left alone by everybody, and what the rules refuse is passed on"; `watch_pr` in `rules/guard_tests.blood` |
 | `clawban-mcp/src/tools/tests/cards.rs` `a_parent_is_set_by_title_or_kept_by_name_and_cleared` | `mcp/tools/cards_tests.blood` "a parent is set by title or kept by name, and cleared" |
-| `clawban-mcp/src/tools/tests/config.rs` `a_board_is_deleted_only_by_its_exact_name_and_when_it_is_nobody_elses` | `mcp/tools/cards_tests.blood` "a board is deleted only by its exact name, and when no agent is at work on it" |
+| `clawban-mcp/src/tools/tests/config.rs` `a_board_is_deleted_only_by_its_exact_name_and_when_it_is_nobody_elses` | `mcp/tools/cards_tests.blood` "a board is deleted only by its exact name, and the rules' refusal is passed on", `rules/guard_tests.blood` "an agent deletes only a board of the user's own where no agent is at work" |
 | `clawban-mcp/src/tools/tests/config.rs` `labels_for_pull_requests_are_set_and_turned_off` | `mcp/tools/cards_tests.blood` "labels for pull requests are set and turned off" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_board_is_changed_and_what_was_set_is_cleared` | `mcp/tools/setup_tests.blood` "a board is changed, and what was set is cleared" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_board_with_its_crew_starts_no_second_one` | `mcp/tools/crew_tests.blood` "a board gets a captain and a minion, but not a second crew" |
