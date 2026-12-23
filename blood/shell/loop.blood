@@ -34,7 +34,7 @@ priv struct Pane<Win, Msg> {
     /// How many times in a row its newest frame didn't get on screen.
     misses: u64 = 0
     /// The web pages as `native/page.m` has them.
-    pages: Vec<Page> = []
+    pages: Vec<kit.WebPage> = []
 }
 
 pub struct Loop<A, Win, Msg> {
@@ -214,7 +214,7 @@ priv fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win
         let pages = App.pages(l.seat.app, p.win)
         for page in pages {
             let slot = page.slot
-            let was: Option<Page> = .None
+            let was: Option<kit.WebPage> = .None
             for old in p.pages { if old.slot == slot { was = .Some(old) } }
             if !(was is .Some(old) && old.version == page.version) {
                 let _ = Native.page_show(host, slot, std.bytes.of_str(kit.web_document(App.page_html(l.seat.app, p.win, slot))), if page.clear { 1 } else { 0 })

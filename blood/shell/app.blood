@@ -30,7 +30,7 @@ pub enum Event<Win> {
     Front { is: bool }
     /// First thing, and whenever it changes.
     System { is: System }
-    Page { win: Win, slot: u32, it: PageEvent }
+    Page { win: Win, slot: u32, it: kit.WebEvent }
     /// The picture that was asked for as `id`, for `v.image` in that window: `w` by `h` pixels. After `DropPicture`, or once a new one
     /// came for the same `id`, `image` may be another picture, so don't draw it any more.
     Picture { win: Win, id: u64, image: ui.ImageId, w: u32, h: u32 }
@@ -94,7 +94,7 @@ pub trait App<Win, Msg> {
     fn due(a: Self) -> Option<u64>
     /// The web pages a window has now, each in the slot the app draws for it. One that leaves the list is closed, so list only
     /// what is on screen: a page takes tens of megabytes.
-    fn pages(_a: Self, _win: Win) -> Vec<Page> { [] }
-    /// The HTML of a page, asked for once for each `Page.version`.
+    fn pages(_a: Self, _win: Win) -> Vec<kit.WebPage> { [] }
+    /// The HTML of a page, asked for once for each `WebPage.version`.
     fn page_html(_a: Self, _win: Win, _slot: u32) -> str { "" }
 }
