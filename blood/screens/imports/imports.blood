@@ -22,15 +22,12 @@ priv const GUESS: f32 = 44.0
     Close
 }
 
+fn finds(move what: screens.pick.FindIn) -> In { .Find { what: move what } }
+
 pub enum In {
-    Field { what: kit.FieldIn }
+    Find { what: screens.pick.FindIn }
     /// Typing rested since key `n`.
     Rest { n: u64 }
-    Step { down: bool }
-    Pick { key: str }
-    /// A double click, or a press on an issue.
-    Take { key: str }
-    Tick { key: str }
     Go
     Switch { from: From }
     Ticket
@@ -38,7 +35,6 @@ pub enum In {
     /// Reads the list again.
     Again
     Settings
-    List { what: kit.ScrollIn }
     Close
 }
 
@@ -48,7 +44,6 @@ enum Found { Looking, Failed { why: str }, Here }
 
 pub struct Import {
     pub at: ui.Id
-    pub bars: kit.Bars = .WhenScrolling
     /// The board it was opened on, as it is now. Without one it is for panes only, which then have a board of their own among `boards`.
     pub board: Option<data.BoardPage>
     pub boards: Vec<data.BoardRow> = []
@@ -60,15 +55,13 @@ pub struct Import {
     uses_rex: bool
     /// It was opened for Rex while Rex was turned off.
     is_first: bool
-    field: ui.TextField = ui.TextField {}
+    pub find: screens.pick.Finder
     keys: u64 = 0
     /// What Linear was searched for.
     asked: str = ""
     found: Found = .Here
     all: Vec<data.Importable> = []
     issues: Vec<data.Issue> = []
-    rows: screens.pick.Rows
-    ticked: Set<str> = Set.new()
     /// Whether the session becomes a ticket, as changed here.
     ticket: Option<bool> = .None
     trouble: str = ""
@@ -78,13 +71,13 @@ pub struct Import {
 
 /// `at` is where the window draws it. Without `column` the engine takes one that fits.
 pub fn Import.new(at: ui.Id, from: From, board: Option<data.BoardPage>, column: Option<base.Id<base.of.Column>>, uses_rex: bool, now: base.Moment) -> Import {
-    let s = Import { at, board: board.clone(), now, from, column, uses_rex, is_first: from == .Rex && !uses_rex, rows: screens.pick.Rows.new() }
+    let s = Import { at, board: board.clone(), now, from, column, uses_rex, is_first: from == .Rex && !uses_rex, find: screens.pick.Finder.new(at.child("place").child("raised").child("panel").child("body").child("all")) }
     s.look()
     s
 }
 
 /// Something is typed to look for.
-pub fn Import.has_draft(s: Import) -> bool { s.field.value.trim() != "" }
+pub fn Import.has_draft(s: Import) -> bool { s.find.field.value.trim() != "" }
 
 /// What is on show, as the engine is asked for it.
 priv fn Import.wants(s: Import) -> Option<data.Read> {
@@ -122,8 +115,8 @@ pub fn Import.take(mut s: Import, read: data.Read, came: Result<data.Page, str>)
             s.found = .Here
             s.all = all.clone()
             // New tickets start ticked; one that the user deleted needs their yes.
-            s.ticked = Set.new()
-            for one in all { if one.what is .Issue(_) && !one.was_removed { let _ = s.ticked.insert(key_of(one)) } }
+            s.find.ticked = Set.new()
+            for one in all { if one.what is .Issue(_) && !one.was_removed { let _ = s.find.ticked.insert(key_of(one)) } }
         }
         .Ok(_) => return
     }
@@ -136,7 +129,7 @@ fn issue_key(issue: data.Issue) -> str { "issue-${issue.link.identifier}" }
 /// The rows on show, by their places in `all` or `issues`.
 fn Import.shown(s: Import) -> Vec<u64> {
     if s.from == .Linear { return [i for i in 0..s.issues.len()] }
-    let words: Vec<str> = if s.from == .Due { [] } else { [word.clone() for word in std.text.lower(s.field.value).split_whitespace()] }
+    let words: Vec<str> = if s.from == .Due { [] } else { [word.clone() for word in std.text.lower(s.find.field.value).split_whitespace()] }
     [i for i in 0..s.all.len() if has_all(fields_of(s.all[i]), words)]
 }
 
@@ -175,19 +168,19 @@ fn status_of(thread: data.Thread) -> str {
 
 priv fn Import.relist(mut s: Import) {
     let keys: Vec<Option<str>> = [Option<str>.Some(if s.from == .Linear { issue_key(s.issues[i]) } else { key_of(s.all[i]) }) for i in s.shown()]
-    s.rows.lay(keys, GUESS)
-    if s.has_choice() && s.rows.on == "" { let _ = s.rows.step(.First) }
+    s.find.rows.lay(keys, GUESS)
+    if s.has_choice() && s.find.rows.on == "" { let _ = s.find.rows.step(.First) }
 }
 
 /// Whether the arrows go through the rows and Return takes the one they are on.
 fn Import.has_choice(s: Import) -> bool { s.from is .T3 | .Rex }
 
-fn Import.current(s: Import) -> Option<u64> { if s.has_choice() { s.all.view_of().find_index({ one => key_of(one) == s.rows.on }) } else { .None } }
+fn Import.current(s: Import) -> Option<u64> { if s.has_choice() { s.all.view_of().find_index({ one => key_of(one) == s.find.rows.on }) } else { .None } }
 
 /// The issue whose name or link is typed.
-fn Import.named(s: Import) -> Option<str> { data.issue_named(s.field.value) }
+fn Import.named(s: Import) -> Option<str> { data.issue_named(s.find.field.value) }
 
-fn Import.is_search(s: Import) -> bool { s.named().is_none() && s.field.value.trim().len() >= SHORTEST }
+fn Import.is_search(s: Import) -> bool { s.named().is_none() && s.find.field.value.trim().len() >= SHORTEST }
 
 /// The board has a card for that issue.
 fn Import.has_issue(s: Import, issue: data.Issue) -> bool { if s.board is .Some(page) { page.cards.any({ card => card.issue == .Some(issue.link.identifier.clone()) }) } else { false } }
@@ -203,19 +196,17 @@ fn Import.can_go(s: Import) -> bool {
 }
 
 /// How many tickets are ticked.
-fn Import.count(s: Import) -> u64 { s.all.count { one => s.ticked.contains(key_of(one)) } }
+fn Import.count(s: Import) -> u64 { s.all.count { one => s.find.ticked.contains(key_of(one)) } }
 
 fn Import.makes_ticket(s: Import) -> bool { s.ticket ?? (if s.board is .Some(page) { page.board.create_ticket_for_sessions != .Some(false) } else { true }) }
 
 /// Panes go to the board of their own: Rex was turned on here, or there is no other.
 fn Import.has_own_board(s: Import) -> bool { s.is_first || s.board.is_none() }
 
-fn Import.field_id(s: Import) -> ui.Id { s.body_id().child("ask").child("field").child("text") }
-fn Import.body_id(s: Import) -> ui.Id { s.at.child("place").child("raised").child("panel").child("body").child("all") }
-
 /// Puts the keyboard where the user begins. The window calls it when it shows the sheet.
 pub fn Import.to_field(s: Import, mut cmds: ui.Cmds<In>) {
-    cmds.focus(if s.from == .Due { s.at.child("place").child("raised").child("panel").child("foot").child("import").child("press") } else { s.field_id() })
+    if s.from != .Due { return s.find.to_field(mut cmds) }
+    cmds.focus(s.at.child("place").child("raised").child("panel").child("foot").child("go").child("press"))
 }
 
 priv fn Import.send(mut s: Import, what: Sent, command: data.Command) {
@@ -232,11 +223,17 @@ priv fn Import.go(mut s: Import) {
         .T3 | .Rex => if s.current() is .Some(i) { s.pick(i) }
         .Due => {
             let issues: Vec<str> = []
-            for one in s.all { if one.what is .Issue(issue) && s.ticked.contains(key_of(one)) { issues.push(issue.link.identifier.clone()) } }
+            for one in s.all { if one.what is .Issue(issue) && s.find.ticked.contains(key_of(one)) { issues.push(issue.link.identifier.clone()) } }
             let day: Option<str> = if s.board is .Some(page) && page.board.due_today is .Some(due) { .Some(due.value.day.clone()) } else { .None }
             s.send(.Import, .Board(.DueToday { day, include_overdue: .None, issues, start_captain: false, edits: [] }))
         }
     }
+}
+
+/// Return, or a press on an issue, which is the picked line then.
+priv fn Import.take_it(mut s: Import) {
+    if s.from != .Linear || s.named().is_some() || s.sent.is_some() { return s.go() }
+    for issue in s.issues.clone() { if issue_key(issue) == s.find.rows.on { return s.bring(issue.link.identifier) } }
 }
 
 priv fn Import.bring(mut s: Import, issue: str) {
@@ -307,50 +304,33 @@ pub fn Import.went(mut s: Import, n: u64, came: Result<data.Answer, data.Refused
 
 pub fn Import.on(mut s: Import, what: In, mut cmds: ui.Cmds<In>) {
     match what {
-        .Field { what: .Change { change } } => {
-            let was = s.field.value.clone()
-            let _ = s.field.apply_change(change)
-            if s.field.value == was { return }
-            s.trouble = ""
-            if s.from != .Linear {
+        .Find { what } => match s.find.on(what, mut cmds, finds) {
+            .Typed => {
+                s.trouble = ""
                 // Other words start at the top.
-                s.rows = screens.pick.Rows.new()
-                return s.relist()
+                s.find.rows = screens.pick.Rows.new()
+                s.relist()
+                if s.from != .Linear { return }
+                s.keys += 1
+                cmds.after(std.time.millis(PAUSE_MS), .Rest { n: s.keys })
             }
-            s.keys += 1
-            cmds.after(std.time.millis(PAUSE_MS), .Rest { n: s.keys })
+            .Take => s.take_it()
+            .Again => s.look()
+            _ => {}
         }
-        .Field { what: .Submit } => s.go()
-        .Field { .. } => {}
         .Rest { n } => {
-            let term: str = if s.is_search() { s.field.value.trim().clone() } else { "" }
+            let term: str = if s.is_search() { s.find.field.value.trim().clone() } else { "" }
             if n == s.keys && term != s.asked {
                 s.asked = term
                 s.look()
             }
         }
-        .Step { down } => if s.has_choice() { let _ = s.rows.step(if down { .Down } else { .Up }) }
-        // The field keeps the keyboard, so Return takes what was clicked.
-        .Pick { key } => {
-            let _ = s.rows.pick(key)
-            s.to_field(mut cmds)
-        }
-        .Take { key } => {
-            if s.sent.is_some() { return }
-            if s.from == .Linear {
-                for issue in s.issues.clone() { if issue_key(issue) == key { return s.bring(issue.link.identifier) } }
-                return
-            }
-            let _ = s.rows.pick(key)
-            s.go()
-        }
-        .Tick { key } => if !s.ticked.remove(key) { let _ = s.ticked.insert(key.clone()) }
         .Go => s.go()
         .Switch { from } => if from != s.from && s.sent.is_none() {
             s.from = from
-            s.field.set("")
+            s.find.field.set("")
             s.trouble = ""
-            s.rows = screens.pick.Rows.new()
+            s.find.rows = screens.pick.Rows.new()
             s.look()
             s.to_field(mut cmds)
         }
@@ -358,10 +338,9 @@ pub fn Import.on(mut s: Import, what: In, mut cmds: ui.Cmds<In>) {
         .TurnOn => if s.sent.is_none() { s.send(.TurnOn, .App(.Set { key: "rex.enabled", value: "true" })) }
         .Again => s.look()
         .Settings => s.outs.push(.Settings)
-        .List { what } => s.rows.list.on(what, mut cmds, { what => In.List { what } })
         .Close => s.outs.push(.Close)
     }
 }
 
 /// After a layout. True when it has to be laid out again.
-pub fn Import.measured<Msg>(mut s: Import, w: ui.Scene<Msg>) -> bool { s.rows.list.measured(w, s.body_id().child("found").child("list")) }
+pub fn Import.measured<Msg>(mut s: Import, w: ui.Scene<Msg>) -> bool { s.find.measured(w) }

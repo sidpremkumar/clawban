@@ -57,7 +57,7 @@ priv fn opened(from: From, page: Option<data.BoardPage>, uses_rex: bool) -> Rig 
     let r = Rig { a: Shown { s, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 1000.0, 700.0) }
     r.w.prefer(.Instant)
     r.settle()
-    if from != .Due { r.input(.Focus { id: r.a.s.field_id() }) }
+    if from != .Due { r.input(.Focus { id: r.a.s.find.field_id() }) }
     r.answer()
     r
 }
@@ -83,10 +83,7 @@ priv fn Rig.types(mut r: Rig, words: str) {
     r.does(.Rest { n: r.a.s.keys })
     r.answer()
 }
-priv fn Rig.click(mut r: Rig, at: ui.Id) { for ev in hands.click(r.w, at) { r.input(ev) } }
 priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
-priv fn Rig.row(r: Rig, key: str) -> ui.Id { r.a.s.body_id().child("found").child("list").child("rows").child("strip").child(key) }
-priv fn Rig.foot(r: Rig, key: str) -> ui.Id { r.a.s.at.child("place").child("raised").child("panel").child("foot").child(key).child("press") }
 priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(words) }
 /// The commands since the last time, and how the first of them went.
 priv fn Rig.went(mut r: Rig, came: Result<data.Answer, data.Refused>) -> Vec<data.Command> {
@@ -128,7 +125,7 @@ test "Linear is searched once typing rests, a found issue is imported with a pre
     r.does(.Rest { n: keys })
     // An answer for other words is late.
     r.a.s.take(.SearchIssues("a"), .Ok(.Issues([issue("TRL-9", "Late")])))
-    assert r.says("Searching…") && r.a.s.issues.is_empty()
+    assert r.says("Searching") && r.a.s.issues.is_empty()
     r.answer()
     assert r.says("TRL-302 Accents, on this board") && r.says("TRL-303 More accents")
     r.key(.Tab)
@@ -155,7 +152,7 @@ test "without Linear the sheet leads to the settings, and says when the keys can
 
 test "the arrows and Return import a thread hands-off, and one that is on a card is shown" {
     let r = rig(.T3, chores())
-    assert r.w.focused() == r.a.s.field_id() && r.a.s.rows.on == "thread-a"
+    assert r.w.focused() == r.a.s.find.field_id() && r.a.s.find.rows.on == "thread-a"
     r.key(.Down)
     r.key(.Enter)
     assert r.went(made([.Card(id(20))])) == [an_import(1, "b", .None)] && r.a.s.outs == [Out.Close]
@@ -171,12 +168,12 @@ test "the arrows and Return import a thread hands-off, and one that is on a card
 test "a click picks a thread, a double click takes it, and the arrows stop at the ends" {
     let r = rig(.T3, chores())
     r.press("Old work")
-    assert r.a.s.rows.on == "thread-c" && r.a.s.outs.is_empty() && r.w.focused() == r.a.s.field_id()
+    assert r.a.s.find.rows.on == "thread-c" && r.a.s.outs.is_empty() && r.w.focused() == r.a.s.find.field_id()
     r.key(.Down)
-    assert r.a.s.rows.on == "thread-c"
+    assert r.a.s.find.rows.on == "thread-c"
     for _ in 0..5 { r.key(.Up) }
-    assert r.a.s.rows.on == "thread-a"
-    r.does(.Take { key: "thread-b" })
+    assert r.a.s.find.rows.on == "thread-a"
+    r.does(.Find { what: .Line { key: "thread-b", takes: true } })
     assert r.went(made([])) == [an_import(1, "b", .None)]
 }
 
@@ -248,8 +245,8 @@ test "resync offers what is due, adds what is ticked, and one that was deleted n
     let r = rig(.Due, for_a_day())
     assert r.says("Add 2") && r.says("removed")
     r.press("TRL-304")
-    r.does(.Tick { key: "issue-TRL-305" })
-    r.does(.Tick { key: "issue-TRL-301" })
+    r.does(.Find { what: .Tick { key: "issue-TRL-305" } })
+    r.does(.Find { what: .Tick { key: "issue-TRL-301" } })
     assert r.says("Add 1")
     r.press("Add 1")
     let asked = data.Command.Board(.DueToday { day: .Some("2026-07-14"), include_overdue: .None, issues: ["TRL-305"], start_captain: false, edits: [] })
@@ -263,7 +260,7 @@ test "a list that couldn't be read says why and is read again, and isn't shown a
     r.settle()
     assert r.says("This board isn't a Due Today board.") && !r.says("Up to date.")
     r.press("Try Again")
-    assert r.a.s.outs == [Out.Read(read)] && r.says("Checking Linear…")
+    assert r.a.s.outs == [Out.Read(read)] && r.says("Checking Linear")
     r.a.s.take(read, .Ok(.Own(.Importable([]))))
     r.settle()
     assert r.says("Up to date.") && r.says("Add")
