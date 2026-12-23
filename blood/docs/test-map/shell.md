@@ -59,3 +59,4 @@ New here, without a Rust test because Rune does it:
 - `scripts/frame_test.sh`: a frame shown at once with the native views isn't covered by the one right before it, also when the GPU
   takes too long. Core Animation draws into a picture, without a window; the loop's own call is only looked for in its source.
 - `scripts/drive/cases/mac/scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.
+- `shell/slots_tests.blood`: a view gets into its slot before the slot was ever drawn, and stays there.

@@ -98,8 +98,8 @@ static ShellSlot *add(NSView *content, uint32_t slot) {
     return box;
 }
 
-void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) {
-    NSView *content = shell_window(host).contentView;
+// Apart from the next function, so that a test can do it without a window.
+void shell_slot_fill(NSView *content, uint32_t slot, NSView *view) {
     ShellSlot *box = find(content, slot);
     if (!content || (box && view.superview == box)) return;
     for (NSView *old in box.subviews.copy) [old removeFromSuperview];
@@ -110,6 +110,8 @@ void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) {
     view.frame = box.inner;
     [box addSubview:view];
 }
+
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { shell_slot_fill(shell_window(host).contentView, slot, view); }
 
 static void move(NSView *view, NSRect to) { if (!NSEqualRects(view.frame, to)) view.frame = to; }
 
@@ -146,8 +148,8 @@ static void place(ShellSlot *box, const SlotAt *at) {
     if (box.alphaValue != at->light) box.alphaValue = at->light;
 }
 
-void shell_slots_place(uint64_t host, const SlotAt *at, size_t count) {
-    NSView *content = shell_window(host).contentView;
+// Apart from the next function for the same reason.
+void shell_slots_lay(NSView *content, const SlotAt *at, size_t count) {
     if (!content) return;
     [CATransaction setDisableActions:YES];
     bool taken[count + 1];
@@ -183,6 +185,8 @@ void shell_slots_place(uint64_t host, const SlotAt *at, size_t count) {
         box.waits = nil;
     }
 }
+
+void shell_slots_place(uint64_t host, const SlotAt *at, size_t count) { shell_slots_lay(shell_window(host).contentView, at, count); }
 
 void shell_moving_run(uint64_t host, uint64_t run) {
     for (ShellSlot *box in boxes(shell_window(host).contentView)) {
