@@ -40,7 +40,8 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } { fail failed(.NotFound, "No card.") }
     fn card_ended(card: base.Id<base.of.Card>) {}
     fn acted(on: data.Topic) { let _ = (try outside.told(state, "chairs.acted ${std.json.encode<data.Topic>(on)}")).is_ok() }
-    fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try outside.told(state, "chairs.sent ${thread.text}")).is_ok() }
+    fn sent(turn: u64) { let _ = (try outside.told(state, "chairs.sent $turn")).is_ok() }
+    fn left(why: str) { let _ = (try outside.told(state, "chairs.left $why")).is_ok() }
 }
 
 fn failing(line: str, fault: outside.Fault) -> outside.Known { outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work.", quoted: "no" })] } }
@@ -181,9 +182,9 @@ test "once a message got through the engine hears that the user wrote, or that s
     for (reset_loop, by_user, asked_by, thread, heard) in cases {
         let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go on.", deliver: .Steer, reset_loop })
         for fault in [Option<outside.Fault>.None, .Some(.Refused), .Some(.TimedOut), .Some(.DryRun)] {
-            let came: Seen = does([Errand { command: send.clone(), by_user, asked_by }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
+            let came: Seen = does([Errand { command: send.clone(), by_user, asked_by, turn: 7 }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
             // However it went, the next can go to that thread now.
-            assert came.asked.len() == 2 && came.asked[1] == "chairs.sent $thread" && came.failed.is_empty() == fault.is_none()
+            assert came.asked.len() == 2 && came.asked[1] == "chairs.sent 7" && came.failed.is_empty() == fault.is_none()
             assert if fault.is_none() { came.told == heard } else { came.told.is_empty() }
         }
     }

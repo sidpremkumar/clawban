@@ -208,7 +208,8 @@ where its packages' rows add up to more.
   ticket it starts only when the issue that was read is still the card's.
 - **What the engine gives out is done by `engine.work_off`**, twelve things at once, until its process ends. What is for the same thread, card, board
   or pull request goes in its order, and so does all that goes to Linear; nothing else waits for it. How long a call may take is for the live
-  services to say: nobody can call one off, and one without an answer keeps its worker. What couldn't be done is in `Read.Health` for an
+  services to say: nobody can call one off, and one without an answer keeps its worker. Whoever carries out errands never lets an
+  `Agent.Send` wait for a start, and never lets a later message to the same thread pass it: the thread is held for three minutes at most. What couldn't be done is in `Read.Health` for an
   hour. A message that surely didn't get there is tried again each minute and doesn't count as a try. `engine.carry` is for
   `monitor.Carries`: the engine does the command as Clawban, and what is outside is done on the caller's thread. When the rules made
   something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds

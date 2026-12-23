@@ -33,7 +33,7 @@ pub fn Works.release(move w: Works) {
 
 pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>): Outside {
     fn after(errands: Vec<Errand>) { hand_out(todo, bell, lanes(errands)) }
-    fn send(messages: Vec<Message>) { hand_out(todo, bell, [Job { lane: messages[i].to.thread_id.text.clone(), work: .Letter(messages[i].clone()) } for i in 0..messages.len()]) }
+    fn send(messages: Vec<Message>) { hand_out(todo, bell, [Job { lane: data.thread_key(messages[i].to.thread_id), work: .Letter(messages[i].clone()) } for i in 0..messages.len()]) }
 }
 
 priv fn hand_out(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>, jobs: Vec<Job>) {
@@ -60,7 +60,7 @@ fn lanes(errands: Vec<Errand>) -> Vec<Job> {
 priv fn lane_of(command: data.Command) -> str {
     match command {
         .Agent(what) => match what {
-            .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .SetModel { thread, .. } | .Import { thread, .. } => thread.text.clone()
+            .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .SetModel { thread, .. } | .Import { thread, .. } => data.thread_key(thread)
             .Start { card, .. } | .Settle { card, .. } | .Detach { card } | .ResetLoop { card } => card.text()
             .QuickTask { board, .. } => board.text()
         }
@@ -139,7 +139,7 @@ priv fn do_job(work: Work) needs { Reach, Posts } {
         .Errands(errands) => {
             let failed: Vec<(u64, outside.Failed)> = carry_out(errands) catch { data.Gone { .. } => [] }
             for (i, why) in failed {
-                // A start says itself why it failed. Of a dry run one line says it all.
+                // A start says itself why it failed and what is left of it. Of a dry run one line says it all.
                 if why.fault == .DryRun { Posts.held_back() } else if !(errands[i].command is .Crew(.Start { .. } | .Replace { .. }) || errands[i].command is .Agent(.Start { .. })) { Posts.failed(safely(why)) }
             }
         }
