@@ -19,14 +19,16 @@ pub struct Owner {
     /// Since when the boards can't be saved, and why.
     pub trouble: Option<data.Trouble> = .None
     /// The data folder, by its path.
-    priv home: str
-    priv folder: files.Folder
+    home: str
+    folder: files.Folder
     /// Messages somebody is sending for this engine, by their ids, and whether they may have been there before.
     on_way: Map<str, bool> = Map.new()
     /// Since when messages weren't sent because this is a dry run.
     dry_run: Option<base.Moment> = .None
     /// No message goes before this, since the last one couldn't be noted.
     not_before: base.Moment = base.Moment { ms: 0 }
+    /// Why the Rust app's unsent messages couldn't be taken over.
+    left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
     priv sidebar: Option<data.Page> = .None
     priv events: Vec<data.Event> = []
@@ -121,7 +123,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
     needs { Rules, std.sys.Random } fails { data.Refused } {
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
-    let hash: u64 = if is_kept { ask.hash() } else { 0 }
+    let hash: u64 = if is_kept { hash_of(ask) } else { 0 }
     if is_kept {
         if ask.change.is_empty() { fail data.Refused { why: "A change needs an id." } }
         if first_answer(kept.value, ask.change, hash)? is .Some(answer) { return answer }
@@ -171,6 +173,16 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
 priv fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome needs { Rules } fails { data.Refused } {
     let is_missions: bool = command is .Mission(_) || command is .Noticed(.MilestoneSaved { .. })
     if is_missions { data.MissionRules.apply(mut boards, settings, command, by, now)? } else { data.BoardRules.apply(mut boards, settings, command, by, now)? }
+}
+
+/// Without what may be a secret: from the hash of a short one it could be guessed, and the hash is in the file.
+priv fn hash_of(ask: data.Ask) -> u64 {
+    let command: data.Command = match ask.command {
+        .Agent(.Answer { thread, request, picked, .. }) => .Agent(.Answer { thread: thread.clone(), request: request.clone(), picked: picked.clone(), text: .None })
+        .App(.SetSecret { name, .. }) => .App(.SetSecret { name: name.clone(), value: .None })
+        _ => ask.command.clone()
+    }
+    data.Ask { change: ask.change.clone(), by: ask.by, command }.hash()
 }
 
 /// What the same change was answered before.
@@ -237,6 +249,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Health => {
             let troubles: Vec<data.Trouble> = []
             if o.trouble is .Some(trouble) { troubles.push(trouble.clone()) }
+            if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
             if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing was changed, this is a dry run: messages to captains, minions and mission mates aren't sent." }) }
             for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
             return .Health(troubles)

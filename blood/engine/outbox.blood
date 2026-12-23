@@ -7,7 +7,8 @@ pub const MOST_TRIES: u32 = 5
 /// What goes before a message that may be there already, for an app that can't tell.
 pub const MAY_BE_THERE: str = "[Clawban] (retried) An earlier send of the lines below failed or timed out, so some may have reached you already. Don't act on a line twice."
 
-/// One that waited longer isn't news any more. After a spell with the Rust app, which keeps the list as it was, all are old.
+/// One that waited longer isn't news any more. It goes by the message's own `since`: the file may be new, for the Rust app
+/// writes the list again just as it was, days later.
 const MOST_WAIT: base.Span = base.Span.hours(24)
 /// How many that were given up are kept, the newest.
 const MOST_GIVEN_UP: u64 = 100
@@ -33,11 +34,11 @@ fn wait_after(tries: u32) -> base.Span {
     base.Span.seconds(std.num.min<i64>(seconds, 300))
 }
 
-/// Behind what waits for the same seat, and together with the last of it when that was never tried.
+/// Behind what waits for the same seat, and together with the last of it when that was never tried and isn't too old to go.
 fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.Id<base.of.Board>, seat: data.Seat, text: str, at: base.Moment) {
     let last: Option<u64> = .None
     for i in 0..letters.len() { if letters[i].value.board == board && letters[i].value.seat == seat { last = .Some(i) } }
-    if last is .Some(i) && !letters[i].value.is_out && letters[i].value.given_up.is_none() { return letters[i].value.lines.push(text.clone()) }
+    if last is .Some(i) && !letters[i].value.is_out && letters[i].value.given_up.is_none() && at.ms <= letters[i].value.since.plus(MOST_WAIT).ms { return letters[i].value.lines.push(text.clone()) }
     letters.push(json.keep(data.Letter { at, board, id, lines: [text.clone()], seat, since: at }))
 }
 
