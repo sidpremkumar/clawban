@@ -134,7 +134,7 @@ priv fn draw_row(mut v: ui.View<In>, w: Words, chosen: bool, press: In, open: Op
     let key = w.key.clone()
     let high = t.scaled(if w.under == "" { 20.0 } else { 34.0 }) + 12.0
     v.stack(key, ui.Box { h: kit.pt(high), pad: ui.Insets { bottom: 2.0 } }) { mut v =>
-        kit.pressable(mut v, w.spoken, kit.RowLook { chosen, help: w.help }, t, press.clone())
+        kit.pressable(mut v, w.spoken, kit.RowLook { chosen, help: w.help.clone() }, t, press.clone())
         if open is .Some(twice) { v.on_input { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(twice.clone()) } else { .Pass } } }
         kit.row_face(mut v, kit.SPACE_MD, kit.SPACE_MD) { mut v =>
             before(mut v)
@@ -149,7 +149,7 @@ priv fn draw_row(mut v: ui.View<In>, w: Words, chosen: bool, press: In, open: Op
 
 priv fn draw_issue(mut v: ui.View<In>, s: Import, issue: data.Issue, t: kit.Theme) {
     let (name, on) = (issue.link.identifier.clone(), s.has_issue(issue))
-    let w = Words { key: issue_key(issue), title: issue.title, under: "", spoken: "$name ${issue.title}${if on { ", on this board" } else { "" }}", help: if on { "Already on this board: selects its card" } else { "Import $name" } }
+    let w = Words { key: issue_key(issue), title: issue.title.clone(), under: "", spoken: "$name ${issue.title}${if on { ", on this board" } else { "" }}", help: if on { "Already on this board: selects its card" } else { "Import $name" } }
     draw_row(mut v, w, false, .Take { key: w.key.clone() }, .None, t, { mut v => kit.badge(mut v, "id", name, kit.BadgeLook { as_: .Mono }, t) }, { mut v =>
         if on { kit.badge(mut v, "on", "On board", kit.BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
     })
@@ -174,13 +174,14 @@ priv fn draw_thread(mut v: ui.View<In>, s: Import, one: data.Importable, thread:
     let w = if thread.pane is .Some(pane) {
         let folder: str = thread.folder.clone() ?? ""
         Words {
-            key: key.clone(), title, under: joined([pane.session_id.text.clone(), folder]), help: ""
+            key: key.clone(), title: title.clone(), under: joined([pane.session_id.text.clone(), folder]), help: ""
             spoken: "$title, ${cli_name(pane.cli)}, session ${pane.session_id.text}, ${if on == "" { "Available to import" } else { on }}"
         }
     } else {
         let under = joined([one.project.clone(), ago])
+        let spoken = std.text.join([part for part in [title.clone(), under.clone(), on.clone(), status.clone()] if part != ""], ", ")
         Words {
-            key: key.clone(), title, under, spoken: std.text.join([part.clone() for part in [title, under, on, status] if part != ""], ", ")
+            key: key.clone(), title: title.clone(), under, spoken
             help: if one.on is .Some(on) { "Already on ${on.name}: selects its card" } else { "Double-click or press Return to import" }
         }
     }
