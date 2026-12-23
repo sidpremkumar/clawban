@@ -125,7 +125,7 @@ priv fn card_row(boards: data.Workspace, board: data.Board, i: u64, family: Fami
         row.agent = .Some(agent.status)
         row.runtime = .Some(agent.runs_in())
         row.background = agent.is_working() && !agent.status.is_active()
-        row.to_review = agent.pull_requests.any({ pull => pull.value.state == .Some(.Open) }) && !agent.is_working() && !agent.needs_input()
+        row.to_review = agent.has_open_pull() && !agent.is_working() && !agent.needs_input()
             && !(agent.settled ?? false) && !is_closed(board, card.column_id)
         row.finished_at = unread_finish(agent)
         for pull in agent.pull_requests { if pull_row(pull.value, seen) is .Some(known) { row.pulls.push(known) } }
@@ -157,7 +157,7 @@ priv fn unread_finish(agent: data.Agent) -> Option<base.Moment> {
 
 /// The pull request as GitHub had it last, else what the file knows of it: nothing, before it was ever read.
 priv fn pull_row(pull: data.PullRequest, seen: data.Seen) -> Option<data.Pull> {
-    for known in seen.pulls { if pull_key(known.url) == pull_key(pull.url) { return .Some(known.clone()) } }
+    for known in seen.pulls { if data.pull_key(known.url) == data.pull_key(pull.url) { return .Some(known.clone()) } }
     let Some(state) = pull.state else { return .None }
     .Some(data.Pull { checks: .None, number: pull.number, review: .None, state, title: "", url: pull.url.clone() })
 }
@@ -169,15 +169,8 @@ priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) 
     if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(without_tag(item.summary)), 70) } }
     if agent.status.is_active() { return "Running" }
     if agent.background_work is .Some(work) { return work.clone() }
-    let open: u64 = 0
-    let merged: u64 = 0
-    let over: u64 = 0
-    for pull in agent.pull_requests {
-        if pull.value.state == .Some(.Open) { open += 1 }
-        if pull.value.state == .Some(.Merged) { merged += 1 }
-        if pull.value.state is .Some(.Merged) | .Some(.Closed) { over += 1 }
-    }
-    if merged > 0 && over == agent.pull_requests.len() { return "PR merged" }
+    if agent.is_all_merged() { return "PR merged" }
+    let open: u64 = agent.pull_requests.count { pull => pull.value.state == .Some(.Open) }
     if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
     match agent.status {
         .Completed | .Idle => "Finished"

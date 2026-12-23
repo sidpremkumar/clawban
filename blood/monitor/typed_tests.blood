@@ -1,0 +1,22 @@
+namespace monitor
+
+test "a message is news after none, and not when it may have been there before" {
+    let (a, b): (data.Said, data.Said) = (data.Said { id: "m-1", text: "Water them." }, data.Said { id: "m-2", text: "Stop." })
+    // What T3 says look by look, and what is news of it.
+    let cases: Vec<(Vec<Option<data.Typed>>, Vec<data.Said>)> = [
+        ([.Some(.Nothing), .Some(.Last { said: a.clone() })], [a.clone()])
+        ([.None, .Some(.Last { said: a.clone() })], [])
+        ([.Some(.Last { said: a.clone() })], [])
+        // The same again, and one after a look that failed.
+        ([.Some(.Last { said: a.clone() }), .Some(.Last { said: a.clone() }), .None, .Some(.Last { said: b.clone() })], [b.clone()])
+        ([.Some(.Nothing), .None, .Some(.Last { said: b.clone() })], [b.clone()])
+    ]
+    for (looks, want) in cases {
+        let (before, news): (Option<data.Typed>, Vec<data.Said>) = (.None, [])
+        for look in looks {
+            if newly_typed(before, look) is .Some(said) { news.push(said) }
+            if look.is_some() { before = look.clone() }
+        }
+        assert news == want
+    }
+}
