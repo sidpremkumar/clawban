@@ -1,0 +1,115 @@
+namespace packaging
+
+fn job_args() -> Vec<str> {
+    [
+        "--apply-update", "--wait", "42", "--dest", "/Applications/Clawban.app", "--staged", "/c/ready-1/Clawban.app"
+        "--ready-dir", "/c/ready-1", "--exe-rel", "Contents/MacOS/clawban", "--version", "0.1.1001", "--sha256", "ab"
+        "--updates", "/c", "--relaunch", "--", "--dest", "/not/this"
+    ]
+}
+
+test "an ordinary start opens the window" {
+    assert parse_start([]) is .Window { hands: .None }
+    assert parse_start(["--lab-update"]) is .Window { hands: .Install }
+    assert parse_start(["--lab-download"]) is .Window { hands: .Download }
+    assert parse_start(["--something-else"]) is .Window { hands: .None }
+}
+
+test "the Rust app's warm-up run is recognised" {
+    assert parse_start(["--stage-warm"]) is .Warm
+}
+
+test "an --apply-update run is read as rune-update writes it" {
+    let .Some(job) = parse_job(job_args()) else { assert false; return }
+    assert job.wait == 42
+    assert job.dest == "/Applications/Clawban.app"
+    assert job.staged == "/c/ready-1/Clawban.app"
+    assert job.ready_dir == "/c/ready-1"
+    assert job.exe_rel == "Contents/MacOS/clawban"
+    assert job.version == "0.1.1001"
+    assert job.updates == "/c"
+    assert job.relaunch
+    assert !job.no_activate
+}
+
+test "flags of a later version are skipped with their value" {
+    let args: Vec<str> = ["--apply-update", "--new-thing", "x", "--new-switch", "--dest", "/a", "--staged", "/b", "--exe-rel", "c", "--updates", "/u"]
+    let .Some(job) = parse_job(args) else { assert false; return }
+    assert job.dest == "/a"
+    assert job.wait == 0
+}
+
+test "an --apply-update run with something missing is refused, not guessed" {
+    assert parse_start(["--apply-update"]) is .BadJob
+    assert parse_start(["--apply-update", "--dest", "/a", "--staged", "/b"]) is .BadJob
+    assert parse_start(["--apply-update", "stray"]) is .BadJob
+    assert parse_job(["--apply-update", "--wait", "many"]) is .None
+    assert parse_job(["--apply-update", "--wait", "4294967296"]) is .None
+}
+
+test "native events are read back" {
+    assert parse_event("ready") == Event.UpdaterReady
+    assert parse_event("found 0.1.1002") == Event.Found { version: "0.1.1002" }
+    assert parse_event("refused bad signature here") == Event.Refused { why: "bad signature here" }
+    assert parse_event("up-to-date") == Event.UpToDate
+    assert parse_event("") == Event.Unknown { line: "" }
+    assert parse_event("foundling 1") == Event.Unknown { line: "foundling 1" }
+}
+
+test "only the lab's scheme counts, compared whole" {
+    assert link_target("clawban-bloodlab://card/7") == Option<str>.Some("card/7")
+    assert link_target("clawban://card/7") == Option<str>.None
+    assert link_target("clawban-bloodlab2://card/7") == Option<str>.None
+    assert link_target("clawban-bloodlab") == Option<str>.None
+    assert describe(Event.Link { url: "clawban://x" }) == "Link ignored: clawban://x"
+}
+
+test "the native event queue keeps order and reports how much it wrote" {
+    provide { Native } {
+        Native.post("found 1")
+        Native.post("up-to-date")
+        assert next_line() == Option<str>.Some("found 1")
+        assert next_line() == Option<str>.Some("up-to-date")
+        assert next_line() == Option<str>.None
+    }
+}
+
+test "a line longer than the buffer is cut, never overrun" {
+    provide { Native } {
+        let long = ""
+        for _ in 0..600 { long.push("abcdefgh") }
+        Native.post(long)
+        let .Some(line) = next_line() else { assert false; return }
+        assert line.len() == LINE_MAX
+        assert next_line() == Option<str>.None
+    }
+}
+
+test "two folders swap in one step, and a missing one is an error" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let a = dir.join("a")?
+        let b = dir.join("b")?
+        std.sys.Fs.make_dir_all(a)?
+        std.sys.Fs.make_dir_all(b)?
+        std.sys.write_text(std.path.join(a, "who"), "a")?
+        std.sys.write_text(std.path.join(b, "who"), "b")?
+        assert Native.swap(a, b) == 0
+        assert std.sys.Fs.read_text(std.path.join(a, "who"))? == "b"
+        assert std.sys.Fs.read_text(std.path.join(b, "who"))? == "a"
+        assert Native.swap(a, dir.join("nothing")?) != 0
+        assert std.sys.Fs.read_text(std.path.join(a, "who"))? == "b"
+    }
+}
+
+test "waiting for a process that is gone returns at once" {
+    provide { Native } {
+        assert Native.wait_exit(0, 1) == 0
+        assert Native.wait_exit(99_999_999, 1) == 0
+    }
+}
+
+test "outside a bundle there is nothing to read and no updater" {
+    provide { Native } { assert info("ClawbanNoSuchKey") == "" }
+}

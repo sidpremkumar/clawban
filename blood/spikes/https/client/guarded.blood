@@ -1,0 +1,208 @@
+/// Downloads from addresses other people chose: a picture in a pull request, an icon an agent asked for.
+///
+/// Such an address must not reach this machine or its network. URLSession can't promise that: it looks names up itself,
+/// so a check made before it can be answered differently a moment later. Here the name is looked up once, every address
+/// it has must be public, and the connection goes to exactly those addresses through Network.framework, with the
+/// original name for TLS. Apple's side only gets a numeric address and refuses anything else, so a second lookup can't
+/// happen. The HTTP on top is ours: one GET per connection, in `http1.blood`.
+namespace https
+
+/// Why a download was refused or failed.
+@derive(std.Eq)
+pub enum GuardError {
+    NotHttps
+    Credentials
+    Port
+    Private(std.sys.IpAddr)
+    Redirect(u32)
+    Status(u32)
+    ContentType(str)
+    Http(Error)
+}
+
+impl std.Show for GuardError {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .NotHttps => s.push("The address must start with https://."),
+            .Credentials => s.push("Addresses with a user name or password are not allowed."),
+            .Port => s.push("Addresses must use port 443."),
+            .Private(ip) => s.push("Refused an address that points to a private or reserved network ($ip)."),
+            .Redirect(status) => s.push("Redirects are not allowed (HTTP $status)."),
+            .Status(status) => s.push("The download failed (HTTP $status)."),
+            .ContentType(kind) => s.push("The server sent $kind instead."),
+            .Http(error) => s.push("The download failed: $error."),
+        }
+    }
+}
+
+/// What a download may be.
+pub struct Limits {
+    pub max_bytes: u64
+    /// For each request, its lookup included; a redirect starts another.
+    pub timeout_ms: u64
+    pub max_redirects: u32
+    /// The start of the content types to accept, like `image/`.
+    pub content_type: str
+}
+
+/// Whether anyone on the internet could reach `ip`. The same table as `guarded.rs`: everything reserved is refused, and
+/// so is every form that carries an IPv4 address inside an IPv6 one.
+pub fn is_public(ip: std.sys.IpAddr) -> bool {
+    match ip {
+        .V4(v4) => is_public_v4(v4.octets()),
+        .V6(v6) => is_public_v6(v6.octets()),
+    }
+}
+
+priv fn is_public_v4(o: [u8; 4]) -> bool {
+    let a = o[0]
+    let b = o[1]
+    let c = o[2]
+    !(a == 0 || a == 10 || a == 127 || a >= 224      // this network, private, loopback, multicast and reserved
+        || (a == 100 && b >= 64 && b <= 127)         // carrier NAT
+        || (a == 169 && b == 254)                    // link-local, cloud metadata
+        || (a == 172 && b >= 16 && b <= 31)          // private
+        || (a == 192 && b == 0 && (c == 0 || c == 2)) // protocol assignments, documentation
+        || (a == 192 && b == 88 && c == 99)          // 6to4 relays
+        || (a == 192 && b == 168)                    // private
+        || (a == 198 && (b == 18 || b == 19))        // benchmarks
+        || (a == 198 && b == 51 && c == 100)         // documentation
+        || (a == 203 && b == 0 && c == 113))         // documentation
+}
+
+priv fn is_public_v6(o: [u8; 16]) -> bool {
+    let word: [u32; 8] = [0u32; 8]
+    for i in 0..8 { word[i] = o[i * 2].to_u32() * 256 + o[i * 2 + 1].to_u32() }
+    let zeros: u64 = 0
+    while zeros < 8 && word[zeros] == 0 { zeros += 1 }
+    let a = word[0]
+    let b = word[1]
+    !(zeros >= 6                                     // unspecified, loopback, IPv4-compatible
+        || (zeros == 5 && word[5] == 0xffff)         // IPv4-mapped
+        || (zeros == 4 && word[4] == 0xffff && word[5] == 0) // IPv4-translated
+        || (a == 0x64 && b == 0xff9b)                // NAT64
+        || (a == 0x100 && b == 0 && word[2] == 0 && word[3] == 0) // discard
+        || (a == 0x2001 && b <= 0x1ff)               // Teredo and other protocol assignments
+        || (a == 0x2001 && b == 0xdb8)               // documentation
+        || a == 0x2002                               // 6to4
+        || (a == 0x3fff && b <= 0xfff)               // documentation
+        || a == 0x5f00                               // segment routing
+        || (a >= 0xfc00 && a <= 0xfdff)              // unique local
+        || (a >= 0xfe80 && a <= 0xfeff)              // link-local, site-local
+        || a >= 0xff00)                              // multicast
+}
+
+/// Looks names up. A service so that a test can say what a name stands for.
+pub shareable service Names {
+    fn addresses(host: str, timeout_ms: u64) -> Vec<str> fails { Error };
+}
+
+/// The system's resolver, with a time limit and a way to cancel, which `std.sys.Dns` has not.
+pub layer Names.Live: Names needs { Native, std.sys.Poll } {
+    fn addresses(host: str, timeout_ms: u64) -> Vec<str> fails { Error } {
+        let fd: i32 = -1
+        let id = Native.lookup_start(std.bytes.of_str(host), timeout_ms, mut fd)
+        let h = Handle.adopt(id, fd)?
+        let answer = try h.next()
+        Handle.close(move h)
+        match answer {
+            .Ok(taken) => split_nul(taken.bytes),
+            .Err(error) => fail error,
+        }
+    }
+}
+
+/// `raw` as an address this file may request: https on port 443 and without credentials.
+pub fn guarded_url(raw: str) -> std.url.Url fails { GuardError } {
+    let url = std.url.parse(raw.trim()) catch { std.Malformed { .. } => fail .NotHttps }
+    check(url)?
+    url
+}
+
+priv fn check(url: std.url.Url) fails { GuardError } {
+    if url.scheme != "https" || url.host.is_empty() { fail .NotHttps }
+    if !url.userinfo.is_empty() { fail .Credentials }
+    // `None` for the scheme's own, 443.
+    if url.port is .Some(_) { fail .Port }
+}
+
+/// The bytes at `raw`.
+pub fn guarded_get(raw: str, limits: Limits) -> Vec<u8> needs { Names, Native, std.sys.Poll } fails { GuardError } {
+    let url = guarded_url(raw)?
+    let left = limits.max_redirects
+    loop {
+        let answer = fetch_once(url, limits)?
+        if answer.status >= 300 && answer.status < 400 {
+            if left == 0 { fail .Redirect(answer.status) }
+            left -= 1
+            let to = answer.headers.lookup("location") ?? ""
+            if to.is_empty() { fail .Status(answer.status) }
+            url = url.resolve(to) catch { std.Malformed { .. } => fail .Status(answer.status) }
+            check(url)?
+            continue
+        }
+        if !answer.is_success() { fail .Status(answer.status) }
+        let kind = std.text.ascii_lower_str(answer.headers.lookup("content-type") ?? "")
+        // An answer that doesn't say, or says only that it is bytes, passes: check the bytes.
+        if !kind.is_empty() && !kind.contains("octet-stream") && !kind.starts_with(limits.content_type) {
+            let end = kind.floor_char_boundary(std.num.min(kind.len(), 60))
+            fail .ContentType(kind[0..end].clone())
+        }
+        return answer.body
+    }
+}
+
+/// One GET, with no redirect followed.
+priv fn fetch_once(url: std.url.Url, limits: Limits) -> Response needs { Names, Native, std.sys.Poll } fails { GuardError } {
+    let deadline = std.perf.now_ns() + limits.timeout_ms * 1_000_000
+    // `[::1]` in an address is `::1` everywhere else.
+    let host = url.host.replace("[", "").replace("]", "")
+    let addresses = Names.addresses(host, limits.timeout_ms) catch { e => fail .Http(e) }
+    // All of them, before the first is used.
+    for address in addresses {
+        let ip = std.sys.IpAddr.parse(address) catch { std.Malformed { .. } => fail .Http(.HostNotFound) }
+        if !is_public(ip) { fail .Private(ip) }
+    }
+    let worst: Error = .HostNotFound
+    for address in addresses {
+        let now = std.perf.now_ns()
+        if now >= deadline { fail .Http(.TimedOut) }
+        let got = try exchange(address, host, url, limits, (deadline - now) / 1_000_000 + 1)
+        match got {
+            .Ok(answer) => return answer,
+            .Err(error) => {
+                // Only an address that doesn't answer is worth another one.
+                if !(error is .Unreachable) { fail .Http(error) }
+                worst = error
+            }
+        }
+    }
+    fail .Http(worst)
+}
+
+priv fn exchange(address: str, host: str, url: std.url.Url, limits: Limits, timeout_ms: u64) -> Response needs { Native, std.sys.Poll } fails { Error } {
+    let fd: i32 = -1
+    // The head comes on top of the body, and is limited by the parser.
+    let most = limits.max_bytes + 2 * http1.MAX_HEAD
+    let id = Native.pipe_start(std.bytes.of_str(address), 443, std.bytes.of_str(host), timeout_ms, most, mut fd)
+    let h = Handle.adopt(id, fd)?
+    let answer = try converse(mut h, url, limits)
+    Handle.close(move h)
+    match answer {
+        .Ok(response) => response,
+        .Err(error) => fail error,
+    }
+}
+
+priv fn converse(mut h: Handle, url: std.url.Url, limits: Limits) -> Response needs { Native, std.sys.Poll } fails { Error } {
+    let _ = h.next()?
+    let target = url.path.clone()
+    if url.query is .Some(query) { target.push("?$query") }
+    h.send(SEND_RAW, std.bytes.of_str(http1.request(url.host, target, "${limits.content_type}*")?))?
+    let parser = http1.Parser.new(limits.max_bytes)
+    loop {
+        let taken = h.next()?
+        if taken.kind == CHUNK { parser.feed(taken.bytes)? } else { parser.end()? }
+        if parser.is_done() { return http1.Parser.finish(move parser) }
+    }
+}

@@ -1,0 +1,75 @@
+/// The cases by subject. The program prints each group; each is one test.
+namespace https_trial
+
+pub fn request_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, std.tasks.Tasks } {
+    [
+        get_json(ports), post_json(ports), headers(ports), bad_header(),
+        plain_here(ports), plain_name(ports), plain_localhost(ports), plain_lookalikes(ports),
+        http_error(ports, 401), http_error(ports, 500), twenty_at_once(ports), secrets_hidden(), canned(),
+    ]
+}
+
+pub fn stream_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, https.Native, std.tasks.Tasks } {
+    [
+        stream(ports, "text/event-stream", false), stream(ports, "application/json", false),
+        stream(ports, "text/plain", true), slow_reader(ports),
+        too_large(ports, true), too_large(ports, false), at_the_limit(ports),
+        timeout(ports, false), timeout(ports, true),
+    ]
+}
+
+pub fn cancel_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, https.Native, std.tasks.Tasks } {
+    [cancel_before_first_byte(ports), cancel_mid_stream(ports)]
+}
+
+pub fn failure_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https } {
+    [hang_up(ports), hang_up_post(ports), cut_short(ports), no_such_name(), nobody_listens(ports)]
+}
+
+pub fn redirect_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https } {
+    [
+        redirect_refused(ports), redirect_followed(ports, 302, false), redirect_followed(ports, 307, true),
+        redirect_bad(ports), redirect_loop(ports),
+    ]
+}
+
+/// The client that also trusts the run's CA, so that each certificate has one fault only.
+pub fn certificate_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https } {
+    [
+        certificate("test", "good", ports.good, "HTTP 200, 39 bytes"),
+        certificate("test", "expired", ports.expired, "failed: the server's certificate has expired"),
+        certificate("test", "wrong host name", ports.wrong_name, "failed: the server's certificate is for another name"),
+        certificate("test", "untrusted issuer", ports.stranger, "failed: the server's certificate isn't trusted"),
+        stays_home("test"),
+    ]
+}
+
+pub fn socket_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, https.Sockets, https.Native, std.tasks.Tasks } {
+    [
+        socket_talk(ports), socket_tls(ports), socket_token_refused(ports), socket_plain_elsewhere(),
+        socket_too_large(ports), socket_server_ends(ports), socket_cancel(ports),
+    ]
+}
+
+pub fn guarded_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, https.Names, https.Native, std.sys.Poll } {
+    [
+        guarded_rebinding(ports), guarded_private(ports), guarded_second_address(ports), guarded_name_checked(ports),
+        guarded_redirects(ports), guarded_answers(ports), guarded_this_machine(), guarded_no_second_lookup(),
+        guarded_https_only(ports), guarded_line_break(ports),
+    ]
+}
+
+/// The client every program gets, against this machine.
+pub fn normal_refusals(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, https.Native, std.sys.Poll } {
+    [
+        normal_expired(ports), normal_wrong_name(ports), normal_untrusted(ports), normal_guarded(ports), stays_home("normal"),
+    ]
+}
+
+/// The same, and then outside. The tests leave these two to the program.
+pub fn normal_cases(ports: httpskit.Ports) -> Vec<Case> needs { https.Https, https.Names, https.Native, std.sys.Poll } {
+    let cases = normal_refusals(ports)
+    cases.push(example_com())
+    cases.push(guarded_example_com())
+    cases
+}
