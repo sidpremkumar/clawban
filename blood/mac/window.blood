@@ -87,6 +87,16 @@ priv fn Window.go_to_made(mut w: Window) {
 /// Clawban's own words first; what somebody outside said stands below them.
 fn refusal(why: data.Refused) -> kit.Toast { kit.Toast { mood: .Warning, title: why.why.clone(), detail: why.quoted.clone(), stays: true } }
 
+fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
+    for one in std.mem.replace(mut w.orders, []) {
+        match one {
+            .Show(reads) => link.show(reads)
+            .Act { n, command } => link.act(n, command)
+            .Again => link.again()
+        }
+    }
+}
+
 /// Hands on what the sidebar gave out, but for a menu, which waits for its place. Whatever no screen takes yet is named.
 fn Window.heed(mut w: Window) -> str {
     let later = ""

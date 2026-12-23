@@ -209,6 +209,56 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
     shell.live_frame<Mac, Win, Msg>(host, ev, place)
 }
 
+/// How the saving goes: what was saved last, whether that went well, and whether the user knows.
+priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told: bool = true }
+
+bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random }
+
+/// A turn, with `hand` for what else is taken out of the app.
+priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -> bool needs { Screen } {
+    let goes_on = l.turn_keeping({ mut a =>
+        if a.changes != s.seen {
+            s.seen = a.changes
+            s.saved = s.kept.save(a.work())
+        }
+        hand(mut a)
+    })
+    if goes_on && !s.saved && s.told { l.send(.Unsaved) }
+    s.told = s.saved
+    goes_on
+}
+
+/// The window in front of an engine, until the app quits.
+fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link) needs { Screen, std.sys.Clock } {
+    let minute: i64 = 0
+    while turn(mut l, mut s, { mut a => a.window.hand_over(link) }) {
+        for it in link.take() { l.send(.Came { it: it.clone() }) }
+        let now = base.Moment.at(std.sys.Clock.wall())
+        if now.ms / 60_000 == minute { continue }
+        // Before the first turn there is no window to hear anything.
+        if minute == 0 { l.send(.Minute) }
+        minute = now.ms / 60_000
+        l.send(.Now { at: now })
+    }
+}
+
+/// The window, and the engine's threads beside it. Quitting ends the engine, and with that whatever a thread still waits for.
+fn run_beside(
+    build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+) needs { Screen, std.sys.Clock, Threads, std.tasks.Tasks } {
+    scope {
+        let threads = fork { run_link(build, wants, orders, long, came, tries) }
+        run_window(mut l, mut s, link)
+        // From here on nobody opens the app again.
+        s.kept.end()
+        link.close()
+        // One that doesn't end hangs, and is alone once this program is gone.
+        let _ = (try data.EngineHost.end()).is_ok()
+        std.tasks.Task.join_ok(move threads)
+    }
+}
+
 /// `mac [light|dark|text] [canvas]`, or `mac parts [light|dark]` for the scene viewer. Without a word it looks like the rest of the Mac.
 /// "text" is the page of `text.blood`. "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
@@ -237,20 +287,9 @@ pub fn main() -> u8 {
         }
         a.canvas.on = std.sys.Env.arg(1) == .Some("canvas")
         a.set_theme()
-        let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-        let seen: u64 = 0
-        let saved = true
-        let told = true
-        while l.turn_keeping({ a =>
-            if a.changes != seen {
-                seen = a.changes
-                saved = kept.save(a.work())
-            }
-        }) {
-            if !saved && told { l.send(.Unsaved) }
-            told = saved
-        }
-        kept.end()
+        let (l, s) = (shell.Loop.open<Mac, Win, Msg>(move a, Live.frame()), Saving { kept })
+        while turn(mut l, mut s, { mut _a => }) {}
+        s.kept.end()
         0
     }
 }
