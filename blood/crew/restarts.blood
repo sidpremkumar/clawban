@@ -20,13 +20,7 @@ fn says_lost(text: str) -> bool {
     let plain: str = std.text.ascii_lower_str(text.replace("\\\"", "\""))
     let parts: Vec<str> = plain.split(SERVER)
     for i in 1..parts.len() {
-        let near: str = ""
-        let letters: u64 = 0
-        for c in parts[i].chars() {
-            if letters == NEAR { break }
-            near.push_char(c)
-            letters += 1
-        }
+        let near: str = base.first_chars(parts[i], NEAR)
         if near.contains("timed out") || near.contains("failed") { return true }
     }
     let lists: Vec<str> = plain.split("failed_mcp_servers")

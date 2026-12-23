@@ -220,7 +220,7 @@ test "a message that may have arrived counts as told, and only a sure failure is
 test "a captain's thread gets its mark and keeps its name, and nobody fights over it" {
     let titles: Vec<(str, Option<str>)> = [
         ("Platform", .Some("[⚓ captain]: Platform")), ("[🦞 Work] 👑 Platform", .Some("[⚓ captain]: Platform")), ("[⚓ mate]: Old", .Some("[⚓ captain]: Old"))
-        (" ", .Some("[⚓ captain]: Work")), ("[⚓ captain]: Eng", .None)
+        (" ", .Some("[⚓ captain]: Work")), ("[🦞 Work] # Eng", .Some("[⚓ captain]: Eng")), ("[⚓ captain]: Eng", .None)
     ]
     for (title, marked) in titles { assert captains_title(title, "Work") == marked }
     let plain: Vec<data.Agent> = [data.Agent { thread_title: .Some("Platform"), ..thread("cap", .Running) }, data.Agent { thread_title: .Some("Mine"), ..thread("min", .Idle) }]

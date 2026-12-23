@@ -3,8 +3,6 @@ namespace rules
 
 /// The most past threads a card keeps.
 const PAST_THREADS: u64 = 20
-/// How the titles begin that Clawban gives threads.
-const CARD_MARK: str = "[🦞"
 
 priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, now: data.Now) -> data.Outcome fails { data.Refused } {
     match command {
@@ -125,7 +123,7 @@ priv fn import_thread(
     check_free(boards, thread.id, .None)?
     let agent: data.Agent = agent_of(thread, .None, now.seen.at)
     let column: base.Id<base.of.Column> = column_among(boards.boards[b].value, asked, roles_of(agent))?
-    let title: str = without_mark(thread.title)
+    let title: str = data.without_mark(thread.title)
     let card: data.Card = new_card(boards, b, column, if title.is_empty() { "Untitled T3 session" } else { title }, ticket, now)?
     card.notes = if thread.link is .Some(link) { "Imported from T3: $link" } else { "Imported from T3: thread ${thread.id.text}" }
     card.t3 = place_of(thread, boards.boards[b].value, now.seen)?
@@ -222,19 +220,6 @@ priv fn roles_of(agent: data.Agent) -> Vec<data.ColumnRole> {
     if agent.has_open_pull() { return [.Review, .InProgress, .Todo] }
     if agent.is_all_merged() { return [.Done, .Todo] }
     [.Todo]
-}
-
-/// The title without the marks Clawban put before it, or the `#` of a heading.
-priv fn without_mark(title: str) -> str {
-    let rest: str = title.trim()
-    while rest.starts_with(CARD_MARK) {
-        let at: Option<u64> = try rest.find("]")
-        let .Some(end) = at else { break }
-        rest = rest[end + 1..].trim()
-    }
-    let bare: str = rest.clone()
-    while bare.starts_with("#") { bare = bare[1..].clone() }
-    if bare.len() < rest.len() && bare.trim_start().len() < bare.len() { bare.trim() } else { rest }
 }
 
 /// Puts another thread on a card, which stays where it is and remembers the one it had.
