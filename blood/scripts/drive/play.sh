@@ -25,7 +25,8 @@ script="$here/cases/$package/$case.txt"
 [ -f "$script" ] || { echo "play: no case $script" >&2; exit 2; }
 copies=0
 ! grep -qE '^(again|updated|installed)' "$script" || copies=1
-if ! why="$("$root/scripts/facts.py" busy)"; then echo "play: $why" >&2; exit 1; fi
+# Made-up facts mean play_tests.sh, which opens no window and which check.sh runs beside its sanitizers.
+if ! why="$("$root/scripts/facts.py" busy "$([ -n "${MEASURE_FAKE:-}" ] && echo window || echo play)")"; then echo "play: $why" >&2; exit 1; fi
 mkdir -p "${args[2]}"
 out="$(cd "${args[2]}" && pwd -P)" tools="$root/build/drive"
 mkdir -p "$tools"
