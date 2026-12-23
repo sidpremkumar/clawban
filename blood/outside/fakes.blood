@@ -29,7 +29,7 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
         }
     }
     fn open(url: str, headers: Vec<Header>) -> u64 fails { Failed } { note(state, "connect $url") }
-    fn send(socket: u64, text: str) fails { Failed } { let _ = note(state, "say $text") }
+    fn send(socket: u64, text: str, reads: bool) fails { Failed } { let _ = note(state, "say $text") }
     fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed } { line(state) }
     fn close(socket: u64) { let _ = note(state, "hang up") }
     fn run(what: Run) -> Ran fails { Failed } {

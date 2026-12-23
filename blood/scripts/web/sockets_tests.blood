@@ -23,26 +23,28 @@ priv fn bearer(token: str) -> Vec<outside.Header> {
     [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer $token") }]
 }
 
+struct Talk { name: str, url: str, headers: Vec<outside.Header> = [], lines: Vec<str> = [], expected: str }
+
 test "sockets: a token, messages, and every way they end" {
     provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple, web.AppleSockets } {
         with_server<std.tasks.NoError> { ports =>
             let at = "ws://127.0.0.1:${ports.plain}/ws"
             let closed = "The connection was closed."
-            for (name, url, headers, lines, expected) in [
-                ("a token and messages", "$at?token=$TOKEN", bearer(TOKEN), ["hello", "{\"é\":1}", "binary"], "opened, hello, {\"é\":1}, {}"),
-                ("a wrong token", "$at?token=$TOKEN", bearer("another"), [], "The server doesn't accept the token."),
-                ("no token", "$at?token=$TOKEN", [], [], "The server doesn't accept the token."),
-                ("no socket there", "ws://127.0.0.1:${ports.plain}/json", [], [], "The server doesn't offer this connection."),
-                ("nobody there", "ws://127.0.0.1:${ports.closed}/ws", [], [], "The server couldn't be reached."),
-                ("by name", "ws://localhost:${ports.plain}/ws", bearer(TOKEN), [], CANT_ASK),
-                ("with TLS", "wss://localhost:${ports.good}/ws", bearer(TOKEN), [], CANT_ASK),
-                ("elsewhere", "ws://cards.example/ws", bearer(TOKEN), [], CANT_ASK),
-                ("a large message", at.clone(), [], ["send 5000000"], "opened, 5000000 bytes"),
-                ("one over the limit", at.clone(), [], ["send 67108865"], "opened, The answer is over the limit."),
-                ("the server closes", at.clone(), [], ["bye", "more"], "opened, $closed, can't send: $closed"),
-                ("the server vanishes", at.clone(), [], ["drop"], "opened, The connection was lost."),
+            for case in [
+                Talk { name: "a token and messages", url: "$at?token=$TOKEN", headers: bearer(TOKEN), lines: ["hello", "{\"é\":1}", "binary"], expected: "opened, hello, {\"é\":1}, {}" },
+                Talk { name: "a wrong token", url: "$at?token=$TOKEN", headers: bearer("another"), expected: "The server doesn't accept the token." },
+                Talk { name: "no token", url: "$at?token=$TOKEN", expected: "The server doesn't accept the token." },
+                Talk { name: "no socket there", url: "ws://127.0.0.1:${ports.plain}/json", expected: "The server doesn't offer this connection." },
+                Talk { name: "nobody there", url: "ws://127.0.0.1:${ports.closed}/ws", expected: "The server couldn't be reached." },
+                Talk { name: "by name", url: "ws://localhost:${ports.plain}/ws", headers: bearer(TOKEN), expected: CANT_ASK },
+                Talk { name: "with TLS", url: "wss://localhost:${ports.good}/ws", headers: bearer(TOKEN), expected: CANT_ASK },
+                Talk { name: "elsewhere", url: "ws://cards.example/ws", headers: bearer(TOKEN), expected: CANT_ASK },
+                Talk { name: "a large message", url: at.clone(), lines: ["send 5000000"], expected: "opened, 5000000 bytes" },
+                Talk { name: "one over the limit", url: at.clone(), lines: ["send 67108865"], expected: "opened, The answer is over the limit." },
+                Talk { name: "the server closes", url: at.clone(), lines: ["bye", "more"], expected: "opened, $closed, can't send: $closed" },
+                Talk { name: "the server vanishes", url: at.clone(), lines: ["drop"], expected: "opened, The connection was lost." },
             ] {
-                assert "$name: ${talk(url, headers, lines)}" == "$name: $expected"
+                assert "${case.name}: ${talk(case.url, case.headers, case.lines)}" == "${case.name}: ${case.expected}"
             }
             // None of the refused ones reached the server.
             assert arrived(ports, "").split(" ").filter({ note => note == "GET/ws+token" }).len() == 1

@@ -248,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, b"PNG made up", [("Content-Type", "Image/PNG")])
 
     def on_log(self, _):
-        self.reply(200, NOTES.about(self.q["about"]))
+        self.reply(200, NOTES.about(self.q.get("about", "")))
 
     # WebSocket
 

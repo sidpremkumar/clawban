@@ -74,7 +74,8 @@ priv fn fetch(url: std.url.Url, kind: str, max_bytes: u64, deadline: u64) -> out
     let target = url.path.clone()
     if url.query is .Some(query) { target.push("?$query") }
     let text = http1.request(url.host, target, "$kind*") catch { trouble => fail trouble.failed() }
-    let addresses = Names.addresses(host, left_ms(deadline)?) catch { trouble => fail trouble.failed() }
+    let left = left_ms(deadline)?
+    let addresses = Names.addresses(host, left) catch { trouble => fail trouble.failed() }
     // All of them, before the first is used.
     for address in addresses {
         let ip = std.sys.IpAddr.parse(address) catch { std.Malformed { .. } => fail Trouble { code: E_NOT_FOUND }.failed() }

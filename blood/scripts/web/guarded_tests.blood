@@ -52,7 +52,7 @@ priv fn any(url: str) -> outside.Request {
     request
 }
 
-struct Guarded { name: str, first: Vec<str>, then: Vec<str> = [], port: u64, request: outside.Request, expected: str }
+struct Guarded { name: str, first: Vec<str> = [PUBLIC], then: Vec<str> = [], port: u64, request: outside.Request, expected: str }
 
 priv fn guarded_cases(ports: Ports) -> Vec<Guarded> {
     let good = ports.good
@@ -64,10 +64,9 @@ priv fn guarded_cases(ports: Ports) -> Vec<Guarded> {
     let post_it = picture(pic)
     post_it.method = "POST"
     let plain_header = "A guarded download is a GET without headers., 0"
-    let public: Vec<str> = [PUBLIC]
     [
-        Guarded { name: "a picture", first: public, port: good, request: picture(pic), expected: "200 PNG made up, 1" },
-        Guarded { name: "a name that changes to this Mac after the check", first: public, then: ["127.0.0.1"], port: good, request: picture(pic), expected: "200 PNG made up, 1" },
+        Guarded { name: "a picture", port: good, request: picture(pic), expected: "200 PNG made up, 1" },
+        Guarded { name: "a name that changes to this Mac after the check", then: ["127.0.0.1"], port: good, request: picture(pic), expected: "200 PNG made up, 1" },
         Guarded { name: "the first address doesn't answer", first: [PUBLIC_TOO, PUBLIC], port: good, request: picture(pic), expected: "200 PNG made up, 1" },
         Guarded { name: "a name that stands for nothing", first: [], port: good, request: picture(pic), expected: "The server couldn't be found., 1" },
         // One bad address is enough.
@@ -76,30 +75,30 @@ priv fn guarded_cases(ports: Ports) -> Vec<Guarded> {
         Guarded { name: "this network", first: ["192.168.1.1"], port: good, request: picture(pic), expected: "$PRIVATE, 1" },
         Guarded { name: "IPv6 loopback", first: ["::1"], port: good, request: picture(pic), expected: "$PRIVATE, 1" },
         Guarded { name: "IPv4 inside IPv6", first: ["::ffff:10.0.0.1"], port: good, request: picture(pic), expected: "$PRIVATE, 1" },
-        Guarded { name: "wrong name", first: public, port: ports.wrong_name, request: picture(pic), expected: "The server's certificate is for another name., 1" },
-        Guarded { name: "expired", first: public, port: ports.expired, request: picture(pic), expected: "The server's certificate has expired., 1" },
-        Guarded { name: "untrusted", first: public, port: ports.stranger, request: picture(pic), expected: "The server's certificate isn't trusted, or is for another name., 1" },
-        Guarded { name: "http", first: public, port: ports.plain, request: picture("http://pictures.example/picture"), expected: "$HTTPS, 0" },
-        Guarded { name: "http to this Mac", first: public, port: ports.plain, request: picture("http://127.0.0.1:${ports.plain}/picture"), expected: "$HTTPS, 0" },
-        Guarded { name: "a file", first: public, port: good, request: picture("file:///etc/hosts"), expected: "$HTTPS, 0" },
-        Guarded { name: "no scheme", first: public, port: good, request: picture("pictures.example/picture"), expected: "$HTTPS, 0" },
-        Guarded { name: "a password", first: public, port: good, request: picture("https://user:word@pictures.example/picture"), expected: "Addresses with a user name or password are not allowed., 0" },
-        Guarded { name: "another port", first: public, port: good, request: picture("https://pictures.example:8443/picture"), expected: "Addresses must use port 443., 0" },
-        Guarded { name: "443, spelled out, and spaces", first: public, port: good, request: picture(" https://pictures.example:443/picture\n"), expected: "200 PNG made up, 1" },
-        Guarded { name: "a header", first: public, port: good, request: with_token(picture(pic)), expected: plain_header.clone() },
-        Guarded { name: "a POST", first: public, port: good, request: post_it, expected: plain_header },
-        Guarded { name: "a redirect, handed back", first: public, port: good, request: picture("${to}/picture"), expected: "302 {\"moved\": true}, 1" },
-        Guarded { name: "a redirect, followed", first: public, then: public, port: good, request: follow("${to}/picture"), expected: "200 PNG made up, 2" },
-        Guarded { name: "a redirect to a private address", first: public, then: ["127.0.0.1"], port: good, request: follow("${to}/picture"), expected: "$PRIVATE, 2" },
-        Guarded { name: "a redirect to http", first: public, then: public, port: good, request: follow("${to}http%3A%2F%2Fpictures.example%2Fpicture"), expected: "$HTTPS, 1" },
-        Guarded { name: "one redirect too many", first: public, then: public, port: good, request: follow("$base/loop"), expected: "The server redirects too often., 2" },
-        Guarded { name: "not a picture", first: public, port: good, request: picture("$base/json"), expected: "The server sent something else., 1" },
-        Guarded { name: "a 404", first: public, port: good, request: picture("$base/nothing"), expected: "404 {\"error\": \"no such page\"}, 1" },
-        Guarded { name: "at the limit", first: public, port: good, request: any("$base/big?bytes=100000&length=0"), expected: "200 100000 bytes, 1" },
-        Guarded { name: "over it", first: public, port: good, request: any("$base/big?bytes=100001&length=0"), expected: "The answer is over the limit., 1" },
-        Guarded { name: "over it, and says so", first: public, port: good, request: any("$base/big?bytes=100001&length=1"), expected: "The answer is over the limit., 1" },
-        Guarded { name: "cut short", first: public, port: good, request: any("$base/cut"), expected: "The connection was lost., 1" },
-        Guarded { name: "silent", first: public, port: good, request: quick, expected: "The server took too long to answer., 1" },
+        Guarded { name: "wrong name", port: ports.wrong_name, request: picture(pic), expected: "The server's certificate is for another name., 1" },
+        Guarded { name: "expired", port: ports.expired, request: picture(pic), expected: "The server's certificate has expired., 1" },
+        Guarded { name: "untrusted", port: ports.stranger, request: picture(pic), expected: "The server's certificate isn't trusted, or is for another name., 1" },
+        Guarded { name: "http", port: ports.plain, request: picture("http://pictures.example/picture"), expected: "$HTTPS, 0" },
+        Guarded { name: "http to this Mac", port: ports.plain, request: picture("http://127.0.0.1:${ports.plain}/picture"), expected: "$HTTPS, 0" },
+        Guarded { name: "a file", port: good, request: picture("file:///etc/hosts"), expected: "$HTTPS, 0" },
+        Guarded { name: "no scheme", port: good, request: picture("pictures.example/picture"), expected: "$HTTPS, 0" },
+        Guarded { name: "a password", port: good, request: picture("https://user:word@pictures.example/picture"), expected: "Addresses with a user name or password are not allowed., 0" },
+        Guarded { name: "another port", port: good, request: picture("https://pictures.example:8443/picture"), expected: "Addresses must use port 443., 0" },
+        Guarded { name: "443, spelled out, and spaces", port: good, request: picture(" https://pictures.example:443/picture\n"), expected: "200 PNG made up, 1" },
+        Guarded { name: "a header", port: good, request: with_token(picture(pic)), expected: plain_header.clone() },
+        Guarded { name: "a POST", port: good, request: post_it, expected: plain_header },
+        Guarded { name: "a redirect, handed back", port: good, request: picture("${to}/picture"), expected: "302 {\"moved\": true}, 1" },
+        Guarded { name: "a redirect, followed", then: [PUBLIC], port: good, request: follow("${to}/picture"), expected: "200 PNG made up, 2" },
+        Guarded { name: "a redirect to a private address", then: ["127.0.0.1"], port: good, request: follow("${to}/picture"), expected: "$PRIVATE, 2" },
+        Guarded { name: "a redirect to http", then: [PUBLIC], port: good, request: follow("${to}http%3A%2F%2Fpictures.example%2Fpicture"), expected: "$HTTPS, 1" },
+        Guarded { name: "one redirect too many", then: [PUBLIC], port: good, request: follow("$base/loop"), expected: "The server redirects too often., 2" },
+        Guarded { name: "not a picture", port: good, request: picture("$base/json"), expected: "The server sent something else., 1" },
+        Guarded { name: "a 404", port: good, request: picture("$base/nothing"), expected: "404 {\"error\": \"no such page\"}, 1" },
+        Guarded { name: "at the limit", port: good, request: any("$base/big?bytes=100000&length=0"), expected: "200 100000 bytes, 1" },
+        Guarded { name: "over it", port: good, request: any("$base/big?bytes=100001&length=0"), expected: "The answer is over the limit., 1" },
+        Guarded { name: "over it, and says so", port: good, request: any("$base/big?bytes=100001&length=1"), expected: "The answer is over the limit., 1" },
+        Guarded { name: "cut short", port: good, request: any("$base/cut"), expected: "The connection was lost., 1" },
+        Guarded { name: "silent", port: good, request: quick, expected: "The server took too long to answer., 1" },
     ]
 }
 
