@@ -13,6 +13,8 @@ namespace engine
     pub asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = .None
     /// Who lost their seat in a pane of Rex by a `Crew.Seat`. The boards don't know them any more.
     pub leaver: Option<data.Coordinator> = .None
+    /// Which hold on its thread an `Agent.Send` has.
+    pub turn: u64 = 0
 }
 
 pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes, Chairs }
@@ -89,7 +91,7 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
 /// coordinators asked. A coordinator is on no card.
 priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, reset_loop: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let came: Result<(), outside.Failed> = try simply(errand)
-    Chairs.sent(thread)
+    Chairs.sent(errand.turn)
     if came is .Err(why) { return .Err(why.clone()) }
     if (errand.by_user || reset_loop || errand.asked_by.is_some()) && boards_now()? is .Some(boards) {
         for c in boards.cards {

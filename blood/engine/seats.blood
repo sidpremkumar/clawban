@@ -62,10 +62,10 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
         }
         if errand.command is .Agent(.Start { card, .. }) && !o.begin_card(card) { continue }
         // The minion first, so that a captain who starts along with it hears of it.
-        if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) { out.push(errand.clone()) }
+        if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) is .Some(own) { out.push(own) }
     }
     for ask in asks {
-        if ask.command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.send_ended(now.thread_id) }
+        if ask.command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.let_loose(now.thread_id) }
         // Whoever sits down by hand ends the trouble with the start.
         if ask.command is .Crew(.Seat { board, seat, .. }) { o.starts.retain({ s => s.board != board || s.seat != seat || s.ended.is_none() }) }
     }
@@ -131,8 +131,8 @@ pub shareable service Chairs {
     fn card_ended(card: base.Id<base.of.Card>);
     /// Clawban did something there, so whoever watches it looks now: `Topic.LookAtPull` or `.LookAtThread`.
     fn acted(on: data.Topic);
-    /// An `Agent.Send` is over, however it went, so the next message can go to its thread.
-    fn sent(thread: base.TextId<base.of.Thread>);
+    /// The `Agent.Send` with that `Errand.turn` is over, however it went, so the next message can go to its thread.
+    fn sent(turn: u64);
     /// What the user has to know of a start and neither the seat, the mission nor the card says. It goes to Health.
     fn left(why: str);
 }
@@ -147,7 +147,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
     }
     fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
     fn acted(on: data.Topic) { let _ = (try wished(desk, bell, .Acted(on.clone()))).is_ok() }
-    fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try wished(desk, bell, .SendEnded(thread.clone()))).is_ok() }
+    fn sent(turn: u64) { let _ = (try wished(desk, bell, .SendEnded(turn))).is_ok() }
     fn left(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
 }
 
