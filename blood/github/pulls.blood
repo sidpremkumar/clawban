@@ -203,11 +203,8 @@ fn labels_of(list: Vec<std.json.Value>) -> Vec<data.Label> {
     out
 }
 
-/// GitHub writes a colour without its `#`.
-fn color_of(label: std.json.Value) -> Option<str> {
-    let digits = json.text_in(label, "color")?
-    if digits.len() == 6 && std.bytes.of_str(digits).all({ b => std.text.is_ascii_hexdigit(b) }) { .Some("#${std.text.ascii_lower_str(digits)}") } else { .None }
-}
+/// In small letters, as GitHub writes them.
+fn color_of(label: std.json.Value) -> Option<str> { .Some(std.text.ascii_lower_str(base.hex_color(json.text_in(label, "color")?)?)) }
 
 /// Who wrote it; empty when the account is gone.
 fn login(of: std.json.Value) -> str { if of.get_view("author") is .Some(author) { json.text_in(author, "login") ?? "" } else { "" } }
