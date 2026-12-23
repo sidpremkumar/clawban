@@ -29,6 +29,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
+| `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
