@@ -25,10 +25,7 @@ fn tab_of(filter: Filter) -> u64 {
 }
 
 /// Whoever writes on GitHub picks the address, so nothing but a page of the web is opened: no file, and no other app.
-fn web(url: str) -> Option<Wish> {
-    let lower = std.text.ascii_lower_str(url)
-    if lower.starts_with("https://") || lower.starts_with("http://") { .Some(.Web(url.clone())) } else { .None }
-}
+fn web(url: str) -> Option<Wish> { if base.is_web(url) { .Some(.Web(url.clone())) } else { .None } }
 
 /// A draft or not, it can still change.
 fn is_live(p: data.Pull) -> bool { p.state is .Open }
@@ -116,6 +113,6 @@ fn about(p: data.Pull, now: base.Moment) -> str {
 
 /// A label's own colour, light or dark enough to be read.
 fn label_ink(color: Option<str>, t: kit.Theme) -> kit.Srgb {
-    let own = if color is .Some(hex) { kit.parse_hex(hex) } else { Option.None }
+    let own = if color is .Some(hex) { kit.parse_hex(hex) } else { Option<kit.Srgb>.None }
     (own ?? kit.rgb(0.53, 0.53, 0.53)).ensuring_contrast(t.shade(.Canvas), 4.5, if t.look is .Dark { kit.white(1.0) } else { kit.black(1.0) })
 }

@@ -13,7 +13,7 @@ fn address(n: u64) -> str { "https://github.com/acme/${if n >= 90 { "harbour" } 
 fn a_pull(n: u64, title: str) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .ReviewRequired, state: .Open, title: title.clone(), url: address(n), branch: .Some("work/$n") } }
 priv fn row(move pull: data.Pull, card: u64 = 0) -> data.PullRow { data.PullRow { card: if card > 0 { .Some(id(card)) } else { .None }, pull } }
 
-/// Of the first board: one of each sort. Of the second: two more, of which the first board has one, too.
+/// Of the first repository: one of each sort. Then one of a card, in a repository that no board has.
 priv fn garden() -> Vec<data.PullRow> {
     [
         row(data.Pull { state: .Merged, added: .Some(12), removed: .Some(3), merged_at: .Some(base.Moment { ms: NOW - 3 * HOUR }), ..a_pull(41, "Write a trail as text") })
@@ -23,7 +23,7 @@ priv fn garden() -> Vec<data.PullRow> {
         row(data.Pull { state: .Closed, ..a_pull(25, "Sign in twice") }), row(a_pull(31, "Draw the chart"))
     ]
 }
-priv fn harbour() -> Vec<data.PullRow> { [row(a_pull(31, "Draw the chart")), row(a_pull(90, "Light the pier"))] }
+priv fn harbour() -> Vec<data.PullRow> { [row(a_pull(90, "Light the pier"))] }
 
 priv fn draw_shown(a: Shown, mut v: ui.View<ListIn>) {
     v.stack("window", ui.Box.fill()) { mut v =>
@@ -39,13 +39,16 @@ priv fn bare() -> Rig {
     r.settle()
     r
 }
-priv fn boards() -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: id(1), name: "Garden", symbol: "" }, data.BoardRow { id: id(2), name: "Harbour", symbol: "" }, data.BoardRow { id: id(3), name: "Old", symbol: "", completed: true }] }) }
-priv fn rig(first: Vec<data.PullRow>, second: Vec<data.PullRow>) -> Rig {
-    let r = bare()
-    r.a.s.take(.Boards, boards())
-    r.a.s.take(.Pulls(id(1)), .Pulls(first.clone()))
-    r.a.s.take(.Pulls(id(2)), .Pulls(second.clone()))
+priv fn page(repos: Vec<Vec<data.PullRow>>, rest: Vec<data.PullRow>) -> data.PullsPage {
+    data.PullsPage { repos: [data.RepoPulls { repo: "acme/${["garden", "shed"][i]}", pulls: repos[i].clone() } for i in 0..repos.len()], rest: rest.clone() }
+}
+priv fn Rig.take(mut r: Rig, page: data.PullsPage) {
+    r.a.s.take(.AllPulls, .AllPulls(page.clone()))
     r.settle()
+}
+priv fn rig(first: Vec<data.PullRow>, rest: Vec<data.PullRow>) -> Rig {
+    let r = bare()
+    r.take(page(if first.is_empty() { [] } else { [first.clone()] }, rest))
     r
 }
 priv fn open() -> Rig { rig(garden(), harbour()) }
@@ -95,9 +98,9 @@ fn wished(mut outs: Vec<Wish>) -> str {
 }
 priv fn Rig.outs(mut r: Rig) -> str { wished(mut r.a.s.outs) }
 
-test "the most urgent comes first, the repository with it on top, and one that two boards have is there once" {
+test "the most urgent of a repository comes first, those of the boards before the others, and one with nothing to show says so" {
     let r = open()
-    assert r.a.s.reads() == [.Boards, .Pulls(id(1)), .Pulls(id(2))]
+    assert r.a.s.reads() == [.AllPulls]
     std.test.assert_eq("rows", r.numbers(), "36 42 31 37 38 43 90")
     assert r.a.s.lines.len() == 9
     assert r.says("8 open") == false && r.says("7 open · 1 failing · 1 merged · 1 closed")
@@ -106,9 +109,20 @@ test "the most urgent comes first, the repository with it on top, and one that t
         std.test.assert_eq("rows", r.numbers(), numbers)
     }
     for words in ["Pull request #36, Save a search and run it again, Open, Checks failing", "Pull request #43, Update the tiles, Draft, Checks pending", "Pull request #41, Write a trail as text, Merged", "Show the card of #36", "acme/garden", "acme/harbour"] { std.test.assert_eq(words, r.says(words), true) }
-    // A completed board's have been dealt with.
-    r.a.s.take(.Boards, .Boards(data.BoardsPage { boards: [data.BoardRow { id: id(2), name: "Harbour", symbol: "" }, data.BoardRow { id: id(1), name: "Garden", symbol: "", completed: true }] }))
+    // A search shows only what it finds, by what is most urgent.
+    let more = page([[], [row(a_pull(31, "Draw the chart"))]], [row(data.Pull { checks: .Failing, ..a_pull(90, "Light the pier") })])
+    more.repos[1].is_cut = true
+    r.tab(.Open)
+    r.take(more)
+    std.test.assert_eq("rows", r.numbers(), "31 90")
+    assert r.a.s.lines.len() == 7 && r.says("No open pull requests") && r.says("GitHub has more open pull requests in this repository")
+    r.tab(.Merged)
+    assert r.a.s.urls.is_empty() && r.says("Nothing here") && !r.says("No open pull requests")
+    r.tab(.Open)
+    r.a.s.query = ui.TextField { value: "pull" }
+    r.a.s.relist()
     std.test.assert_eq("rows", r.numbers(), "90 31")
+    assert r.a.s.lines.len() == 4
 }
 
 test "every word of the search has to be in the number, title, repository, branch or address" {
@@ -223,12 +237,10 @@ test "of hundreds only those near the view are drawn, and what is read again kee
     // The one with the keyboard is still there.
     assert r.w.focused() == r.a.s.row_id(address(399))
     let place = r.a.s.list.first()
-    r.a.s.take(.Pulls(id(1)), .Pulls(many))
-    r.settle()
+    r.take(page([many.clone()], []))
     assert r.a.s.list.first() == place && place > 50
     many[299].pull.title = "Another name"
-    r.a.s.take(.Pulls(id(1)), .Pulls(many))
-    r.settle()
+    r.take(page([many], []))
     assert r.a.s.list.first() == place
     r.key(.Home)
     assert r.says("Pull request #399, Another name")
@@ -246,15 +258,25 @@ test "it says that it reads, why it can't, and that there are none, and keeps wh
     r.a.s.refused("GitHub can't be reached.")
     r.settle()
     assert r.says("GitHub can't be reached.") && r.a.s.urls.len() == 7
-    r.a.s.take(.Pulls(id(1)), .Pulls([]))
-    r.settle()
-    std.test.assert_eq("rows", r.numbers(), "90 31")
+    r.take(page([], harbour()))
+    std.test.assert_eq("rows", r.numbers(), "90")
     assert !r.says("GitHub can't be reached.")
+    // What the page itself says is wrong.
+    r.take(data.PullsPage { trouble: .Some("Run `gh auth login`."), ..page([], harbour()) })
+    assert r.says("Run `gh auth login`.") && r.a.s.urls.len() == 1
+    r.a.s.zone_minutes = 60
+    r.take(data.PullsPage { trouble: .Some("Too much."), paused_until: .Some(base.Moment { ms: NOW }), ..page([], []) })
+    assert r.says("The pull requests can't be read") && r.says("GitHub rate limit low · PR updates paused until 9:00 AM")
 }
 
 test "a label's colour can be read on every theme" {
     let themes: Vec<kit.Theme> = [kit.Theme.new(.Dark), kit.Theme.new(.Light)]
     for one in kit.built_in_themes() { for look in [kit.Look.Dark, .Light] { if one.supports(look) { themes.push(kit.Theme.of(one.palette(look))) } } }
     assert themes.len() > 10
-    for t in themes { for color in ["000000", "ffffff", "5319e7", "#fbca04", "d73a4a", "", "no colour"] { std.test.assert_eq(color, label_ink(.Some(color), t).contrast(t.shade(.Canvas)) >= 4.45, true) } }
+    for t in themes { for color in ["000000", "ffffff", "5319e7", "#fbca04", "d73a4a", "", "no colour"] { std.test.assert_eq(color, label_ink(.Some(color.clone()), t).contrast(t.shade(.Canvas)) >= 4.45, true) } }
+}
+
+test "a time is written as a clock has it" {
+    let at = base.Moment.parse("2026-03-01T00:05:00Z") ?? base.Moment { ms: 0 }
+    for (hours, says) in [(0i64, "12:05 AM"), (-8, "4:05 PM"), (12, "12:05 PM"), (9, "9:05 AM")] { std.test.assert_eq("clock", clock(at, hours * 60), says) }
 }
