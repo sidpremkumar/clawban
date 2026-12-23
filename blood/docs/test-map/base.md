@@ -9,5 +9,9 @@
 | `clawban-domain/src/time.rs` `reads_offsets_and_refuses_impossible_dates` | `base/time_tests.blood` "moments are read and written as the Rust app does" |
 | `clawban-domain/src/time.rs` `spans_read_as_people_say_them` | `base/time_tests.blood` "spans read as people say them" |
 | `clawban-domain/src/time.rs` `every_moment_round_trips` | `base/time_tests.blood` "every moment comes back from its text" |
+| `clawban-mcp/src/fencing.rs` `a_closing_tag_cant_end_the_fence` | `base/fence_tests.blood` "text from outside can't end its block, even when it knows the mark" |
+| `clawban-mcp/src/fencing.rs` `prose_is_fenced_and_keys_to_look_things_up_by_are_not` | later: step 7: the MCP server's answers |
+| `clawban-mcp/src/fencing.rs` `a_summary_at_the_top_counts_by_where_the_data_comes_from` | later: step 7: the MCP server's answers |
+| `clawban-mcp/src/fencing.rs` `the_reader_is_told_only_when_something_is_fenced` | later: step 7: the MCP server's answers. That only the message's own mark is found is in `base/fence_tests.blood` |
 
 Version 4 UUIDs themselves are made by `std.Uuid.v4`, which is Blood's to test.
