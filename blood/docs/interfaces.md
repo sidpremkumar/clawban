@@ -365,6 +365,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
   as `Request.redirects` says, which is never unless somebody asks for it.
 - `Programs.find` gives the path of a program for a pane of Rex to start, and only a copy that nobody else can have changed.
 - A file that grows, such as an agent's transcript, is read with `Others.part`. Its `file` says when the path leads to another one.
+- A worktree is removed only by `Repos.remove`, which checks everything right before. Ask `Repos.can_remove` before the pane of the
+  agent in it is closed. Both take a `Going`: `Merged` with the pull requests of its branch for a sweep and whatever Clawban does by
+  itself, `GivenUp` only for the user's own hand and for a start that failed. `steps` is true only when the user has approved them.
 - A pane's agent gets a `PaneOwner`, with its card or its mission in the role: the engine makes its id and its token first, passes only the token's file, and lets the token
   work once `start` has given the pane.
 - No function here reads the time. Pass a `base.Moment` in.
