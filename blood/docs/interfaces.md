@@ -173,10 +173,20 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
   question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
   `news` itself fails, only the agents whose turn it is are looked at.
+- `outside.Agents.said`, `runs` and `filled` answer for each thread by itself, and `.None` is "can't say", never "nothing" or "over":
+  that the user typed nothing yet is `Typed.Nothing`. A message is news after `Nothing` or another message, not after `.None` alone.
+  `monitor` asks the first two, about what the user typed to an agent and whether a captain's chat is quiet; `crew` the last.
+- **What `monitor` wants done outside goes through `monitor.Carries`**, which the engine fills in: `carry(command)` is applied
+  `by: .Clawban` like any command, and comes back once what it does outside has ended, with `Refused` or `outside.Failed` when it
+  failed. The rules refuse it for a hands-off card, but for the labels of its pull requests. `monitor` counts the tries, and says how
+  it ended as `Noticed.SettledInDone` or `Labelled`; the engine says neither.
+- A T3 that knows none of the threads it is asked for may only have a new database. Whoever acts on `Gone` keeps an `outside.Doubt` and
+  asks it first: `monitor` from two threads on, `crew` from one.
 - `outside.Agents.look` never says that an agent is running when its program has ended: it is `Completed` or `Failed` then, with
   the time it ended. What it knows of the branch's pull requests may come in the same `Agent`.
-- The loop guard's failures are forgotten by `rules`' `forgive(...)`. Checks that pass do so. So must the rule of whoever sends the
-  user's own message to an agent, and of whoever lets the user reset the loop, in the same change.
+- The loop guard's failures are forgotten by `rules`' `forgive(...)`. Checks that pass do so. So does a message to an agent,
+  once it got through: whoever sent it reports `Noticed.UserWrote` when it was the user's own, `LoopReset` when somebody else sent it with
+  `reset_loop`, and never both. After a dry run or a failure they report neither.
 - **`monitor` and `crew`** are two callers beside each other, each with loops of its own, and neither calls the other. The border:
   - `crew` starts, replaces and restarts captains, minions and mates, tells them of new instructions, lets a finished mission's mate
     go, closes the Rex pane of a seat that was emptied, and makes the `outside.Launch` of a card's agent: words, branch, title.
@@ -184,6 +194,7 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
     suggestions. It starts nobody: for the day's board it asks with `CrewCommand.Start`, and it tells with `CrewCommand.Tell`.
   - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
   - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
+- The save comes before the user's notification, as in Rust: a crash between the two loses the notification, and never shows it twice.
 - `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
   `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.

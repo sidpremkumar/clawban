@@ -195,6 +195,24 @@ pub fn Agent.gave_back(agent: Agent) -> bool {
     !agent.pull_requests.any({ pull => pull.value.state != .Some(.Closed) })
 }
 
+pub fn Agent.has_open_pull(agent: Agent) -> bool { agent.pull_requests.any { pull => pull.value.state == .Some(.Open) } }
+
+/// At least one is merged, and none is open or unknown.
+pub fn Agent.is_all_merged(agent: Agent) -> bool {
+    agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
+}
+
+/// How far the update time of an agent may move, with nothing else new, before that is news. At work it moves with every look.
+const TIME_SLACK: base.Span = base.Span { ms: 60_000 }
+
+/// Whether `new` tells nothing that `old` didn't.
+pub fn Agent.is_same_but_for_time(old: Agent, new: Agent) -> bool {
+    if (Agent { updated_at: old.updated_at, ..new.clone() }) != old { return false }
+    let (.Some(before), .Some(after)) = (old.updated_at, new.updated_at) else { return old.updated_at == new.updated_at }
+    let moved: i64 = after.since(before).ms
+    moved < TIME_SLACK.ms && moved > -TIME_SLACK.ms
+}
+
 /// Whether both name one thread. T3's go by more than one name; Rex's ids are its own.
 pub fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.Thread>) -> bool {
     one == other || (!one.text.starts_with("rex:") && !other.text.starts_with("rex:") && thread_key(one) == thread_key(other))
@@ -204,4 +222,37 @@ pub fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.
 pub fn thread_key(id: base.TextId<base.of.Thread>) -> str {
     let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
     std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
+}
+
+/// To compare two addresses of pull requests. GitHub takes them in any case.
+pub fn pull_key(url: str) -> str {
+    let lower: str = std.text.lower(url.trim())
+    if pull_parts(lower) is .Some(parts) { "github.com/${parts.0}/pull/${parts.1}" } else { with_scheme(lower) }
+}
+
+/// People leave out `https://`.
+priv fn with_scheme(url: str) -> str { if std.text.lower(url).starts_with("http") { url.clone() } else { "https://$url" } }
+
+/// The repository and the number of a pull request's address: `acme/garden` and 7, whatever follows them. `.None` for any other address.
+pub fn pull_parts(url: str) -> Option<(str, u64)> {
+    let parts: Vec<str> = [part.clone() for part in with_scheme(url.trim()).split("/") if !part.is_empty()]
+    if parts.len() < 6 || !(std.text.lower(parts[1]) is "github.com" | "www.github.com") || parts[4] != "pull" { return .None }
+    let number: str = parts[5].split("?")[0].split("#")[0].clone()
+    if !is_repo_part(parts[2]) || !is_repo_part(parts[3]) || number.is_empty() { return .None }
+    let digits: [u8] = number[..]
+    for b in digits { if b < 48 || b > 57 { return .None } }
+    let parsed: Option<u64> = try std.text.parse_u64(number)
+    let known: u64 = parsed ?? { return .None }
+    .Some(("${parts[2]}/${parts[3]}", known))
+}
+
+/// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.
+priv fn is_repo_part(text: str) -> bool {
+    let only_dots: bool = true
+    let bytes: [u8] = text[..]
+    for b in bytes {
+        if b != 46 { only_dots = false }
+        if !(b == 45 || b == 46 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { return false }
+    }
+    !only_dots
 }
