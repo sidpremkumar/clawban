@@ -34,7 +34,7 @@ test "without a scene it lists them, and a wrong one is never measured as someth
     provide { std.sys.MemFs } {
         assert open(.None, .None, .None)?.scene is .None
         assert open(.None, .None, .Some("chat"))?.scene is .Some(.Chat)
-        let unknown = "there are board, chat, spinner, sidebar, both and settings"
+        let unknown = "there are board, chat, spinner, sidebar, both, bridge, settings and missions"
         assert why_not(.Some("bord"), .Some("/data"), .None) == "no scene bord; $unknown"
         assert why_not(.Some(""), .Some("/data"), .None) == "no scene ; $unknown"
         assert why_not(.None, .None, .Some("bord")) == "no scene bord; $unknown"
@@ -160,6 +160,23 @@ test "the scene of Settings has the text it was given, and its boxes go with it"
     assert closed == 2
 }
 
+test "the scene of the missions takes what is pressed, and a plan that goes back comes again reviewed" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Missions), [], true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    let cmds = ui.Cmds.new<Msg>()
+    assert settle(mut a, mut scene, mut sh)
+    let id = screens.missions.made_up_id<base.of.Mission>(1)
+    shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: id, act: .SendBack } }, mut cmds)
+    assert a.s.missions.page.missions[0].mission.plan_revision == .Some(3) && a.s.missions.page.missions[0].next[0] is .Approve
+    shell.App.update(mut a.s, Msg.Missions { what: .Newest }, mut cmds)
+    assert settle(mut a, mut scene, mut sh)
+    shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: id, act: .Approve } }, mut cmds)
+    assert a.s.missions.page.missions[0].mission.phase == .Done && a.s.missions.s.on is .None
+    shell.App.update(mut a.s, Msg.Missions { what: .Act { mission: screens.missions.made_up_id(2), act: .Amend { seq: 2, approved: true } } }, mut cmds)
+    assert a.s.missions.page.missions[1].mission.phase == .Checks
+}
+
 test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {
     let sh = ui.Window.headless(.Dark)
     let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
@@ -197,4 +214,16 @@ test "a picture that was sent is removed once the agent is done, stopped or left
         }
         assert removes(mut a.s, "/tmp/one.png") && !removes(mut a.s, "/tmp/one.png")
     }
+}
+
+test "the scene of the Bridge has each kind of item, and one that is dismissed goes" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Bridge), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
+    for words in ["4 blocking", "2 review", "How long is the pier open?", "Harbour lights", "Pick the paint", "Save crossings to a wish list", "Close the chart on Escape"] { std.test.assert_eq(words, says.contains(words), true) }
+    let done = a.s.bridge.rows.len()
+    shell.App.update(mut a.s, Msg.Bridge { what: .Dismiss { key: "", card: id(34) } }, mut ui.Cmds.new<Msg>())
+    assert settle(mut a, mut scene, mut sh) && a.s.bridge.rows.len() == done - 1
 }

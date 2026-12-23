@@ -2,8 +2,8 @@
 namespace screens.settings
 
 /// `timers` are what was to come after a pause; a test sends it.
-priv struct Shown { s: Screen, t: kit.Theme, timers: Vec<In> = [] }
-priv struct Rig { a: Shown, w: ui.Scene<In>, revision: u64 = 0 }
+struct Shown { s: Screen, t: kit.Theme, timers: Vec<In> = [] }
+struct Rig { a: Shown, w: ui.Scene<In>, revision: u64 = 0 }
 
 priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
     v.stack("window", ui.Box.fill()) { mut v =>
@@ -12,7 +12,7 @@ priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
     }
 }
 
-priv fn rig(high: f32 = 620.0) -> Rig {
+fn rig(high: f32 = 620.0) -> Rig {
     let t = kit.Theme.new(.Dark)
     let r = Rig { a: Shown { s: Screen.new(ui.key("window").child("settings"), 10, t), t }, w: ui.Scene.open<In>(8192, 760.0, high) }
     r.w.prefer(.Instant)
@@ -21,7 +21,7 @@ priv fn rig(high: f32 = 620.0) -> Rig {
     r
 }
 
-priv fn Rig.settle(mut r: Rig) {
+fn Rig.settle(mut r: Rig) {
     let shell = ui.FakeShell {}
     r.w.invalidate()
     for _ in 0..6 {
@@ -39,39 +39,39 @@ priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     rest
 }
 
-priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+fn Rig.input(mut r: Rig, ev: ui.Input) {
     r.w.input_with(mut r.a, ev, draw_shown, hear)
     r.settle()
 }
 
 /// What no pointer or key brings in the test: a timer, or something done in a native box.
-priv fn Rig.tell(mut r: Rig, move what: In) {
+fn Rig.tell(mut r: Rig, move what: In) {
     let cmds = hear(mut r.a, move what, ui.Cmds.new<In>())
     r.settle()
     while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
 }
 
 /// The pause after the last key is over; those after the keys before it say nothing.
-priv fn Rig.waits(mut r: Rig) { for one in std.mem.replace(mut r.a.timers, []) { r.tell(one.clone()) } }
+fn Rig.waits(mut r: Rig) { for one in std.mem.replace(mut r.a.timers, []) { r.tell(one.clone()) } }
 
 /// The engine has these settings now.
-priv fn Rig.news(mut r: Rig, move settings: data.Settings) {
+fn Rig.news(mut r: Rig, move settings: data.Settings) {
     r.revision += 1
     r.a.s.show(data.SettingsPage { settings: move settings }, r.revision)
     r.settle()
 }
 
-priv fn Rig.go(mut r: Rig, page: str) { r.tell(.Page { id: page.clone() }) }
+fn Rig.go(mut r: Rig, page: str) { r.tell(.Page { id: page.clone() }) }
 
 /// All a screen reader finds, a line each.
-priv fn Rig.says(r: Rig) -> str {
+fn Rig.says(r: Rig) -> str {
     let out = ""
     for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
     out
 }
 
 /// Presses what a screen reader calls `name`.
-priv fn Rig.press(mut r: Rig, name: str) {
+fn Rig.press(mut r: Rig, name: str) {
     let at = ui.Id.none()
     for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
     let .Some(q) = r.w.rect_of(at) else { assert false; return }
@@ -81,14 +81,15 @@ priv fn Rig.press(mut r: Rig, name: str) {
     r.input(.Up { x, y })
 }
 
-priv fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
 
 /// What was asked of the engine and of the app, a word each. Orders to the boxes don't count.
-priv fn Rig.outs(mut r: Rig) -> str {
+fn Rig.outs(mut r: Rig) -> str {
     let out = ""
     for one in std.mem.replace(mut r.a.s.outs, []) {
         match one {
             .Do(.App(.Set { key, value })) => out.push("$key=$value ")
+            .Do(.App(what)) => out.push("${std.json.encode(what)} ")
             .Do(command) => out.push("${std.json.encode(command)} ")
             .Wish(wish) => out.push("$wish ")
             .Close => out.push("close ")
@@ -99,7 +100,7 @@ priv fn Rig.outs(mut r: Rig) -> str {
 }
 
 /// Someone types in the box of the captain's instructions, which are then `text`.
-priv fn Rig.boxed(mut r: Rig, text: str) { r.tell(.Typed { at: 0, heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
+fn Rig.boxed(mut r: Rig, text: str) { r.tell(.Typed { at: 0, heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
 
 test "a page has its sections, and each setting a row or a reason" {
     let ids: Vec<str> = []
@@ -110,13 +111,14 @@ test "a page has its sections, and each setting a row or a reason" {
     assert ids.len() == tables.sections().len()
     let later = ""
     for row in tables.settings() { if row.section != "" && !is_drawn(row) { later.push("${row.key} ") } }
-    // These get rows of their own with their pages.
-    assert later == "appearance.roleColors appearance.theme grafana.url review.actions review.bots rex.arguments.agy rex.arguments.claude rex.arguments.codex rex.localRepos t3.model t3.models t3.provider "
+    // These get theirs with their pages.
+    assert later == "rex.arguments.agy rex.arguments.claude rex.arguments.codex rex.localRepos t3.model t3.models t3.provider "
     // And what is drawn stands on its page.
     let r = rig(2400.0)
     let all = data.Settings {}
     all.links.value.pull_requests = .Some(.Custom)
     all.rex.value.enabled = true
+    all.appearance.value.theme = "grove"
     r.a.s.around.updates = .Some(Updates {})
     r.news(all)
     for page in pages() {
@@ -126,7 +128,8 @@ test "a page has its sections, and each setting a row or a reason" {
         for row in tables.settings() {
             // A native box says its own name.
             let here = sections_of(page.id).view_of().any({ s => s.id == row.section }) && is_drawn(row) && long_at(row.key) is .None && row.key != "missions.maxParallelStages"
-            if here { assert says.contains(row.title) }
+            // The colours and the buttons say what they are in more words than the table has.
+            if here && row.key != COLOURS && row.key != ACTIONS { assert says.contains(row.title) }
         }
     }
 }
@@ -324,4 +327,17 @@ test "every control has a name and is reached with Tab" {
         }
         for name in names { assert seen.contains(name) }
     }
+}
+
+test "Tab goes on from the native box that someone types in" {
+    let r = rig(1600.0)
+    r.go("captain")
+    let next: Vec<str> = []
+    for at in 0..LONG.len() {
+        r.tell(.Typed { at, heard: .Focus })
+        assert r.w.focused() == r.a.s.box_id(at) && r.w.rect_of(r.a.s.box_id(at)) is .Some(_)
+        r.input(.Key { key: .Tab })
+        next.push(r.w.a11y.speak(r.w.focused()))
+    }
+    std.test.assert_eq(std.text.join(next, " | "), next[0] != "" && next[0] != next[1], true)
 }

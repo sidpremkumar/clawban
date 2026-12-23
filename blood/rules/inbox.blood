@@ -68,8 +68,8 @@ priv fn inbox_command(mut boards: data.Workspace, command: data.InboxCommand, by
 priv fn new_item(asked: data.InboxDraft, at: base.Moment) -> data.InboxItem fails { data.Refused } {
     if asked.id.text.is_empty() { fail no("An inbox item needs an id.") }
     if asked.pick is .Some(pick) { if pick.to_u64() >= asked.options.len() { fail no("The pick isn't one of the options.") } }
-    let detail: str = without_tag(asked.detail)
-    let summary: str = without_tag(one_line(asked.summary))
+    let detail: str = data.without_tag(asked.detail)
+    let summary: str = data.without_tag(one_line(asked.summary))
     data.InboxItem {
         card_id: asked.card, created_at: at, html: if asked.html is .Some(page) { .Some(first_chars(page, DRAWN_LIMIT)) } else { .None }
         id: asked.id.clone(), kind: asked.kind, options: [json.keep(option.clone()) for option in asked.options], pick: asked.pick
@@ -177,17 +177,6 @@ priv fn card_of(item: data.InboxItem) -> Option<base.Id<base.of.Card>> {
         if base.Id.parse<base.of.Card>(rest) is .Some(id) { return .Some(id) }
     }
     .None
-}
-
-/// Without a leading "[decision]", "[action]" or "[fyi]", which agents write although the item has a kind.
-priv fn without_tag(text: str) -> str {
-    let start: str = text.trim_start()
-    for tag in ["[decision]", "[action]", "[fyi]"] {
-        if !std.text.ascii_lower_str(start).starts_with(tag) { continue }
-        let rest: str = start[tag.len()..]
-        return (if rest.starts_with(":") { rest[1..] } else { rest }).trim_start()
-    }
-    text.clone()
 }
 
 /// For a message that came without a summary: its first sentence, without Markdown's marks.

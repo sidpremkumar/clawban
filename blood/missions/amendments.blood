@@ -21,7 +21,7 @@ fn check_leave(m: data.Mission, card: base.Id<base.of.Card>) fails { data.Refuse
 /// Adds an amendment for the user to decide on.
 fn amend(mut m: data.Mission, given: data.AmendmentDraft, now: base.Moment) -> data.Amendment fails { data.Refused } {
     if m.original_plan_digest.is_none() { fail no("This mission is not frozen yet; edit the plan directly during Plan instead of filing an amendment.", m.title) }
-    if m.phase != .Build { fail no("This mission is in ${phase_name(m.phase)}; plan amendments can only be proposed during Build.", m.title) }
+    if m.phase != .Build { fail no("This mission is in ${m.phase.label()}; plan amendments can only be proposed during Build.", m.title) }
     if m.amendments.len() >= AMENDMENTS_MOST { fail no("This mission already has $AMENDMENTS_MOST amendments (the maximum allowed).", m.title) }
     let .Some(reason) = filled(.Some(given.reason.clone())) else { fail no("`pending_amendment` requires a non-empty `reason`.", "") }
     let .Some(summary) = filled(.Some(given.summary.clone())) else { fail no("`pending_amendment` requires a non-empty `summary`.", "") }
