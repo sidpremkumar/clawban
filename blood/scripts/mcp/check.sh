@@ -7,7 +7,7 @@ export PATH="$PATH:$HOME/.blood/bin"
 if [ "${1:-}" != --built ]; then
     if ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
     mkdir -p build/db
-    for one in engine.rounds:engine-rounds mcp.server:clawban-mcp-server mcp.bridge:clawban-mcp; do
+    for one in engine.rounds:engine-rounds engine.trial:engine-trial mcp.server:clawban-mcp-server mcp.bridge:clawban-mcp; do
         nice blood --db build/db/build build "${one%:*}.main" -o "build/${one#*:}" || exit 1
     done
 fi
@@ -26,7 +26,7 @@ sign() { codesign --force "${@:2}" --sign - "$1" 2>/dev/null || exit 1; }
 # The app's folder, with a server that is signed as told.
 bundle() {
     mkdir "$TMP/$1" "$TMP/$1.home" || exit 1
-    for name in Clawban clawban-engine; do cp build/engine-rounds "$TMP/$1/$name" && sign "$TMP/$1/$name" --options runtime; done
+    for one in rounds:Clawban trial:clawban-engine; do cp "build/engine-${one%:*}" "$TMP/$1/${one#*:}" && sign "$TMP/$1/${one#*:}" --options runtime; done
     cp build/clawban-mcp "$TMP/$1/" && cp build/clawban-mcp-server "$TMP/$1/" && sign "$TMP/$1/clawban-mcp-server" "${@:2}"
 }
 # The servers of this folder, by pid. There may be others on this Mac, which are nobody's business here.
@@ -59,7 +59,7 @@ if grep -q "started with a connection to the engine" "$TMP/why"; then ok "and sa
 is "with one as descriptor 5 it closes that and goes on" "$(started_with 5 </dev/null)" "closed and goes on"
 
 # The app, which starts the engine, which starts the server.
-hold() { WITH_SERVER=1 CLAWBAN_HOME="$TMP/$1.home" "$TMP/$1/Clawban" hold; }
+hold() { WITH_SERVER=1 HOME="$TMP/none" CLAWBAN_HOME="$TMP/$1.home" "$TMP/$1/Clawban" hold; }
 # The engine hears only from a server that nobody can have loaded code into. Beside all the rest.
 stranger() {
     mkfifo "$TMP/open.lines"
@@ -74,7 +74,7 @@ stranger() {
 # An engine that is lied to about where it is, by its name, its arguments and its environment, still takes its server from its own
 # folder, and lets it in.
 lied_to() {
-    (cd "$TMP/open" && export WITH_SERVER=1 CLAWBAN_HOME="$TMP/lies.home" PWD="$TMP/open" PATH="$TMP/open" _="$TMP/open/clawban-engine" ENGINE="$TMP/open/clawban-engine"
+    (cd "$TMP/open" && export WITH_SERVER=1 HOME="$TMP/none" CLAWBAN_HOME="$TMP/lies.home" PWD="$TMP/open" PATH="$TMP/open" _="$TMP/open/clawban-engine" ENGINE="$TMP/open/clawban-engine"
         exec -a "$TMP/open/clawban-engine" "$TMP/lies/clawban-engine" serve "$TMP/open/clawban-engine" "$TMP/open") </dev/null >/dev/null 2>&1 & local engine=$!
     if until_so has_file lies && is_there lies; then ok "an engine that is lied to about its folder starts the server beside it, and knows it"; else no "an engine that is lied to about its folder has no server"; fi
     # Killed, an engine can tell nobody. Its server ends all the same, and nobody starts another.

@@ -26,6 +26,10 @@ line here is open**, that is until every line says "merged".
 | The settings say which model a project starts with | 6 | 6e | merged | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
+| The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
+| The program keeps the MCP server running | 6 | 6a, right after the program | not begun | 10 / – |
+| An engine says which starts of agents the one before it left unfinished | 6 | 6a | being built | 74 / 44 |
+| The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
@@ -40,7 +44,11 @@ line here is open**, that is until every line says "merged".
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
-| Canvases | 8 | 6h | merged | – |
+| Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
+| Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | in PR #602 | – |
+| Canvases: the page on show, with its queries, its links, and a part of it quoted in the chat | 8 | 6h | not begun | – |
+| Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
+| Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | in this PR | |
@@ -58,7 +66,7 @@ line here is open**, that is until every line says "merged".
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | not begun | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
-| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | not begun | 150 / – |
+| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
@@ -68,8 +76,8 @@ line here is open**, that is until every line says "merged".
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
-| The menu bar item with its popover | 8 | 6e | in PR #596 | 180 / 50 |
-| Where a `clawban://` link and Back and Forward lead | 8 | 6c | not begun | 120 / 40 |
+| The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
+| Where a `clawban://` link and Back and Forward lead | 8 | 6c | in PR #600 | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
