@@ -71,3 +71,8 @@ fn a_store_that_cant_be_opened() {
 fn the_swift_apps_boards_taken_over() {
     check("took-over", "took-over");
 }
+
+#[test]
+fn t3_code_has_to_be_opened() {
+    check("t3-closed", "t3-closed");
+}

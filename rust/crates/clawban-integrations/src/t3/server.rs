@@ -144,6 +144,19 @@ fn port(runtime: &str) -> Option<u16> {
     }
 }
 
+/// Whether T3's server answers. It needs no token.
+pub fn answers(paths: &T3Paths, http: &dyn HttpClient) -> bool {
+    let runtime = fs::read_to_string(paths.server_runtime()).ok();
+    let Some(port) = runtime.as_deref().and_then(port) else {
+        return false;
+    };
+    let url = format!("http://127.0.0.1:{port}/api/auth/session");
+    Url::parse(&url).is_ok_and(|url| {
+        let request = Request::get(url).timeout(CHECK_TIMEOUT);
+        http.send(&request).is_ok()
+    })
+}
+
 /// Waits between two looks at T3's queue.
 pub type Pause = Arc<dyn Fn(Duration) + Send + Sync>;
 

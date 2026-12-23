@@ -16,6 +16,7 @@ use crate::profile::Profile;
 use crate::screens;
 use crate::shell::command::Command;
 use crate::shell::state::{AppState, Build, Outside, Phase};
+use crate::shell::t3_gate;
 use crate::shell::{popover, toolbar, views};
 use crate::startup::{Place, StartupError};
 use crate::update::{LabArgs, NoUpdates, Updates};
@@ -109,6 +110,7 @@ fn build(
         let outside = Outside {
             has_handler: opener::has_handler,
             donzo_task: |ticket| donzo::task(&donzo::database(&std::env::home_dir()?), ticket),
+            t3: t3_gate::look,
         };
         let mut app = AppState::new(
             place,
