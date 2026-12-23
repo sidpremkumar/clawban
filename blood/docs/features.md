@@ -38,7 +38,7 @@ line here is open**, that is until every line says "merged".
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models, and the last part | 8 | 6e | being built | – |
-| Missions, with their questions | 8 | 6b | being built | – |
+| Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
@@ -61,7 +61,7 @@ line here is open**, that is until every line says "merged".
 | Why a card stays in its column, and where it goes next | 8 | 3c | not begun | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
-| What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | not begun | 50 / – |
+| What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | in PR #607 | 110 / 60 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | not begun | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
@@ -81,6 +81,7 @@ line here is open**, that is until every line says "merged".
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | not begun | 500 / 167 |
+| A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |

@@ -8,6 +8,7 @@ priv const THUMB_OVER: f32 = 8.0
 priv const RING: f32 = 5.0
 /// How much of the list shows past the control that Tab went to, as a part of the view.
 priv const PEEK: f32 = 0.33
+priv const LISTENS: str = "listens"
 
 /// How a list is drawn.
 @derive(Copy)
@@ -26,22 +27,25 @@ pub fn scroll<Msg: std.Clone>(
     mut v: ui.View<Msg>, key: str, label: str, s: Scroll, look: ScrollLook, t: Theme,
     send: |ScrollIn| -> Msg, row: |mut ui.View<Msg>, u64| -> (),
 ) {
-    let (all, rows, strip) = open_scroll(mut v, key, label, s)
-    let at = s.shown()
-    // One more turn for the kept row.
-    let more: u64 = if s.stray() is .Some(_) { 1 } else { 0 }
-    for i in at.first..at.end + more { row(mut v, if i < at.end { i } else { s.stray() ?? i }) }
-    v.end(move strip)
-    v.end(move rows)
-    close_scroll(mut v, move all, s, look, t, { what => send(what) })
+    let all = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) })
+    for over in [false, true] {
+        if over {
+            let (rows, strip) = open_scroll(mut v, s)
+            let at = s.shown()
+            // One more turn for the kept row.
+            let more: u64 = if s.stray() is .Some(_) { 1 } else { 0 }
+            for i in at.first..at.end + more { row(mut v, if i < at.end { i } else { s.stray() ?? i }) }
+            v.end(move strip)
+            v.end(move rows)
+        }
+        around(mut v, over, label, s, look, t, { what => send(what) })
+    }
+    v.end(move all)
 }
 
 /// Blood's list only goes down. Across, the rows on screen stand in a strip as wide as they are, held by its right end
 /// because a left inset can't be below zero.
-fn open_scroll<Msg>(mut v: ui.View<Msg>, key: str, label: str, s: Scroll) -> (ui.Group, ui.Group, ui.Group) {
-    let all = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) })
-    // Nothing gives a list a name for a screen reader, so the box around it gets one as its value.
-    v.describe(0, label)
+fn open_scroll<Msg>(mut v: ui.View<Msg>, s: Scroll) -> (ui.Group, ui.Group) {
     let pull = v.spring("pull", s.pull(), if s.pull() == 0.0 { ui.motion.SETTLE } else { ui.motion.INSTANT })
     let at = s.shown()
     let from = s.top(at.first)
@@ -52,11 +56,13 @@ fn open_scroll<Msg>(mut v: ui.View<Msg>, key: str, label: str, s: Scroll) -> (ui
     // Blood's lists have a last row out of the order of the rest, meant for a pinned header.
     let last: Option<ui.Sticky> = if s.stray() is .Some(row) { .Some(ui.Sticky { row, y: 0.0 }) } else { .None }
     let strip = if down { v.open_list("strip", ui.Box.fill(), ui.ListAt { top: at.top - pull, sticky: last, ..at }) } else { v.open_row("strip", ui.Box { w: pt(wide), h: .Fill }) }
-    (move all, move rows, move strip)
+    (move rows, move strip)
 }
 
-fn close_scroll<Msg>(mut v: ui.View<Msg>, move all: ui.Group, s: Scroll, look: ScrollLook, t: Theme, send: |ScrollIn| -> Msg) {
-    let id = v.scope_id()
+/// What lies under the rows, and what lies over them.
+fn around<Msg>(mut v: ui.View<Msg>, over: bool, label: str, s: Scroll, look: ScrollLook, t: Theme, send: |ScrollIn| -> Msg) {
+    if !over { listens(mut v, label, s, look, send); return }
+    let id = v.scope_id().child(LISTENS)
     if look.takes_keys && s.can_move() {
         v.key(.PageUp, ui.Mods {}, send(.PageUp))
         v.key(.PageDown, ui.Mods {}, send(.PageDown))
@@ -69,8 +75,15 @@ fn close_scroll<Msg>(mut v: ui.View<Msg>, move all: ui.Group, s: Scroll, look: S
         v.decorative()
         v.rect("inside", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: RADIUS_SM, focus_for: id }) })
     }
-    v.end(move all)
-    if !s.can_move() && !look.inside { return }
+}
+
+/// Takes what the rows leave. It lies under them and isn't the box around them: Blood ends the life of all that is in a box once
+/// the box begins to listen, and a field in a list that grows past its view would lose the focus.
+priv fn listens<Msg>(mut v: ui.View<Msg>, label: str, s: Scroll, look: ScrollLook, send: |ScrollIn| -> Msg) {
+    // Nothing gives a list a name for a screen reader, so a box gets one as its value.
+    if !s.can_move() && !look.inside { v.describe(0, label); return }
+    v.spacer(LISTENS, .Fill, .Fill)
+    v.describe(0, label)
     v.on_input { move e => match e.kind {
         .Wheel { dx, dy, precise } => match s.ours(dx, dy) {
             .Some(by) => .Send(send(.Wheel { by, t_ns: e.time_ns, precise }))
@@ -186,7 +199,8 @@ priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64) -> 
     // What is clicked is in view already, and shouldn't move away from the pointer.
     if w.eph.pointer_focus { return false }
     let .Some(at) = w.slab.v.decl.find(now) else { return false }
-    if at.to_u64() <= node || at.to_u64() >= w.slab.v.decl.end[node].to_u64() { return false }
+    // The list itself is in view.
+    if at.to_u64() <= node + 1 || at.to_u64() >= w.slab.v.decl.end[node].to_u64() { return false }
     let (r, view) = (w.slab.laid.target[at.to_u64()], w.slab.laid.target[node])
     let was = s.offset()
     let peek = s.view() * PEEK

@@ -37,12 +37,12 @@ fn draw_board(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32) {
 
 priv fn draw_column(mut v: ui.View<In>, p: Phone, board: data.BoardPage, col: u64) {
     let t = p.t
-    let (name, color, _) = COLUMNS[col]
+    let name = p.columns[col].name.clone()
     let target = p.held is .Some(held) && held.to.0 == col
     let look = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(if target { .SelectionBorder } else { .CardBorder })), radius: kit.RADIUS_LG, clip_children: true }
     v.col("body", ui.Box { w: .Fill, h: .Fill, style: v.style(look) }) { mut v =>
         v.row("head", ui.Box { w: .Fill, min_h: 40.0, gap: 7.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            kit.dot(mut v, "dot", 8.0, hex(color).color())
+            kit.dot(mut v, "dot", 8.0, color_of(p.columns[col], t).color())
             v.text("name", name, t.strong(mut v, .Body, .Text))
             v.text("count", "${p.lanes[col].0.len()}", t.words(mut v, .Mono, .TextDim))
         }
@@ -59,7 +59,7 @@ priv fn draw_column(mut v: ui.View<In>, p: Phone, board: data.BoardPage, col: u6
             v.col("card-${row.id.text()}", ui.Box { w: .Fill, pad: ui.Insets.xy(INSET, 4.0) }) { mut v =>
                 if here { v.rect("line", ui.Box { w: .Fill, h: kit.pt(2.0), style: v.style(ui.Style { bg: .Some(t.color(.Accent)), corners: .Capsule }) }) }
                 v.stack("in", ui.Box { w: .Fill, style: v.style(ui.Style { opacity: if gone { 0.35 } else { 1.0 } }) }) { mut v =>
-                    tap(mut v, "tap", card_words(row), .Fill, ui.Box {}, t, .Open { card: row.id }) { mut v => face(mut v, row, t) }
+                    tap(mut v, "tap", card_words(row, p.now), .Fill, ui.Box {}, t, .Open { card: row.id }) { mut v => face(mut v, p, row) }
                 }
             }
         }
@@ -67,22 +67,23 @@ priv fn draw_column(mut v: ui.View<In>, p: Phone, board: data.BoardPage, col: u6
 }
 
 /// What a card's face says to VoiceOver.
-priv fn card_words(row: data.CardRow) -> str {
-    let says = headline_of(row)
+priv fn card_words(row: data.CardRow, now: base.Moment) -> str {
+    let says = headline_of(row, now)
     let detail = row.says ?? ""
     "${row.issue ?? ""} ${row.title}${if says != "" { ". $says" } else { "" }}${if detail != "" { ". $detail" } else { "" }}".trim()
 }
 
-priv fn headline_of(row: data.CardRow) -> str {
-    match row.needs { .Some(.Answer) => "Agent has a question for you", .Some(.Review) => "Ready for your review", .Some(.Look) => "Waiting for you", .Some(.Failed) => "The agent failed", .None => "" }
+priv fn headline_of(row: data.CardRow, now: base.Moment) -> str {
+    match row.asks(now) { .Some(.Answer) => "Agent has a question for you", .Some(.Review) => "Ready for your review", .Some(.Look) => "Waiting for you", .Some(.Failed) => "The agent failed", .None => "" }
 }
 
 fn runs_in(row: data.CardRow) -> str { if row.runtime == .Some(.Rex) { "Rex" } else { "T3 Code" } }
 
 /// The face of a card, as wide as its box: its issue, title, and what it wants or does.
-priv fn face(mut v: ui.View<In>, row: data.CardRow, t: kit.Theme) {
-    let (done, wants) = (row.column == column_id(DONE), headline_of(row))
-    let edge = if row.needs == .Some(.Failed) { t.laid(t.shade(.Red), 0.8) } else if wants != "" { t.laid(t.shade(.Amber), 0.8) } else { t.color(.CardBorder) }
+priv fn face(mut v: ui.View<In>, p: Phone, row: data.CardRow) {
+    let t = p.t
+    let (done, wants) = (p.column_of(row) is .Some(c) && c.role is .Done, headline_of(row, p.now))
+    let edge = if row.asks(p.now) == .Some(.Failed) { t.laid(t.shade(.Red), 0.8) } else if wants != "" { t.laid(t.shade(.Amber), 0.8) } else { t.color(.CardBorder) }
     let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(edge), radius: kit.RADIUS_LG, pad: ui.Insets.xy(11.0, 9.0) }
     v.col("card", ui.Box { w: .Fill, gap: 5.0, style: v.style(look) }) { mut v =>
         v.row("meta", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
@@ -101,7 +102,7 @@ priv fn face(mut v: ui.View<In>, row: data.CardRow, t: kit.Theme) {
 fn draw_held(mut v: ui.View<In>, p: Phone, board: data.BoardPage, held: Held) {
     let at = ui.Insets { left: std.num.max(held.x - held.grip.0, 0.0), top: std.num.max(held.y - held.grip.1, 0.0) }
     v.row("held", ui.Box { w: .Fill, h: .Fill, pad: at, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        v.col("card", ui.Box { w: kit.pt(held.size.w), style: v.style(ui.Style { opacity: 0.95 }) }) { mut v => face(mut v, board.cards[held.card], p.t) }
+        v.col("card", ui.Box { w: kit.pt(held.size.w), style: v.style(ui.Style { opacity: 0.95 }) }) { mut v => face(mut v, p, board.cards[held.card]) }
     }
 }
 
@@ -156,5 +157,5 @@ pub fn Phone.put_down(mut p: Phone, dropped: bool) {
     // On its own place, or right after itself.
     if (i < lane.len() && lane[i] == held.card) || (i > 0 && lane[i - 1] == held.card) { return }
     let before: Option<base.Id<base.of.Card>> = if i < lane.len() { .Some(board.cards[lane[i]].id) } else { .None }
-    p.todo.push(.Card(.Move { card: board.cards[held.card].id, column: column_id(col), before }))
+    p.todo.push(.Card(.Move { card: board.cards[held.card].id, column: p.columns[col].id, before }))
 }

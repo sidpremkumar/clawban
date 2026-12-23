@@ -1,20 +1,19 @@
 /// The C functions the phone's own view calls, all on the main thread. The view looks after each whether it ended in a fault.
 namespace ios.host
 
-pub struct Host { phone: ios.Phone, made: ios.MadeUp, surface: ui.ios.Surface<ios.In>, last_ns: u64 = 0 }
+pub struct Host { phone: ios.Phone, made: ios.made_up.MadeUp, surface: ui.ios.Surface<ios.In>, last_ns: u64 = 0 }
 
 /// What `phone_event` and `phone_hold` answer: the next frame is wanted, and a card is in hand.
 pub const WANTS_FRAME: u32 = 1
 pub const HOLDS: u32 = 2
 
-pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made: ios.MadeUp.new(), surface: ui.ios.Surface.new<ios.In>(4096, .Dark) } }
+pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made: ios.made_up.MadeUp.new(), surface: ui.ios.Surface.new<ios.In>(4096, .Dark) } }
 
 /// Everything after something happened: the engine's news, the frame, and what the layout says of it.
-priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost } {
+priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     h.last_ns = t_ns
-    // Only spans of time count here, so the phone's own clock will do.
-    h.made.pass(base.Moment { ms: (t_ns / 1_000_000).to_i64() })
-    if h.phone.turn_here(mut h.made) { h.surface.window.invalidate() }
+    h.made.pass(base.Moment.at(std.sys.Clock.wall()))
+    if h.made.turn(mut h.phone) { h.surface.window.invalidate() }
     h.surface.frame_with(h.phone, handle, ios.draw)
     // The next frame has the sizes this one found.
     if h.phone.measured(h.surface.window) { h.surface.window.invalidate() }
@@ -23,7 +22,7 @@ priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowH
 
 /// One event of UIKit's. A resize to the size it has already is asked for after a frame that Metal dropped: it draws again, and a
 /// finger that is down keeps what it pressed.
-pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bool) -> u32 needs { ui.WindowHost } {
+pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bool) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     h.surface.window.prefer(if reduced { .Reduced } else { .Full })
     let size = h.surface.window.vp()
     if ev.kind == ui.engine.EV_RESIZE && size.w == ev.a.to_f32() / 16.0 && size.h == ev.b.to_f32() / 16.0 { h.surface.window.invalidate() }
@@ -37,7 +36,7 @@ priv fn hear(mut p: ios.Phone, move what: ios.In, move cmds: ui.Cmds<ios.In>) ->
 }
 
 /// A finger that rests: 0 it began to, 1 it is there now, 2 it let go, 3 the phone took it away.
-pub fn Host.hold(mut h: Host, handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 needs { ui.WindowHost } {
+pub fn Host.hold(mut h: Host, handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     match step {
         0 => { let _ = h.phone.pick_up(h.surface.window, x, y) }
         1 => h.phone.carry(h.surface.window, x, y, std.num.min((t_ns - std.num.min(h.last_ns, t_ns)).to_f32() / 1.0e9, 0.1))
@@ -84,14 +83,14 @@ pub fn room(handle: u64, text: f32, left: f32, top: f32, right: f32, bottom: f32
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduced: bool) -> u32 {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
     defer { std.hot.box_put<Host>(handle, move h) }
-    provide { ui.WindowHost } { h.event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns }, reduced) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns }, reduced) }
 }
 
 @export("phone_hold")
 pub fn hold(handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
     defer { std.hot.box_put<Host>(handle, move h) }
-    provide { ui.WindowHost } { h.hold(handle, step, x, y, t_ns) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.hold(handle, step, x, y, t_ns) }
 }
 
 /// Answers another number when the text view has to take over `phone_words`.

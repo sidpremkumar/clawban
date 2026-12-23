@@ -33,13 +33,15 @@ pub struct Phone {
     pub t: kit.Theme
     pub place: Place = .Captain
     /// The board on screen, and over its place the open card.
-    pub on: base.Id<base.of.Board>
+    pub on: Option<base.Id<base.of.Board>> = .None
     pub card: Option<base.Id<base.of.Card>> = .None
     /// Whose chat Captain shows: this mission's mate, or the captain.
     pub mission: Option<base.Id<base.of.Mission>> = .None
     pub todo: Vec<data.Command> = []
     /// Why the engine did something not, in its words.
     pub trouble: str = ""
+    /// The wall clock at the last turn: whether a coordinator still has a card goes by it.
+    pub now: base.Moment = base.Moment { ms: 0 }
     pub drafts: Vec<Draft> = []
     /// Another number when Blood itself changed what is in the box, so that UIKit's text view takes it over.
     pub refills: u32 = 0
@@ -53,6 +55,8 @@ pub struct Phone {
     priv asked: u64 = 0
     // Taken out of the pages when they change.
     pub board: Option<data.BoardPage> = .None
+    /// The columns that show, in the board's order.
+    pub columns: Vec<data.Column> = []
     pub missions: Vec<data.MissionRow> = []
     pub open: Option<data.CardPage> = .None
     pub chat: Vec<data.ChatItem> = []
@@ -65,11 +69,7 @@ pub struct Phone {
 
 /// `at` is where it is drawn: the id of the root.
 pub fn Phone.new(at: ui.Id) -> Phone {
-    let row: Vec<f32> = [300.0 for _ in 0..COLUMNS.len()]
-    Phone {
-        at, t: theme(1.0), on: board_id(0), pages: data.Pages.new(), across: kit.Scroll.new(row, .Across), body: kit.Scroll.new([])
-        lanes: [([], kit.Scroll.new([])) for _ in 0..COLUMNS.len()]
-    }
+    Phone { at, t: theme(1.0), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
 }
 
 /// The app's own dark, a little lighter than on the Mac, and red and faint text that reads on it.
@@ -93,7 +93,8 @@ pub fn Phone.set_room(mut p: Phone, room: Room) -> bool {
 
 /// What is on screen now, for the engine to answer.
 pub fn Phone.shown(p: Phone) -> Vec<data.Read> {
-    let all: Vec<data.Read> = [.Boards, .Board(p.on), .Missions(p.on)]
+    let all: Vec<data.Read> = [.Boards]
+    if p.on is .Some(board) { all.push(.Board(board)); all.push(.Missions(board)) }
     if p.card is .Some(card) { all.push(.Card(card)) }
     if p.thread() is .Some(thread) { all.push(.Chat { thread, most: 200, before: .None }) }
     all
@@ -114,8 +115,9 @@ pub fn Phone.thread(p: Phone) -> Option<base.TextId<base.of.Thread>> {
 }
 
 /// Does what the user asked for, hears the news and takes the pages that changed. True when something on screen did.
-pub fn Phone.turn(mut p: Phone) -> bool needs { data.Engine } {
-    let was = p.trouble.clone()
+pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } {
+    let (was, waited) = (p.trouble.clone(), p.waiting())
+    p.now = now
     for command in std.mem.take(mut p.todo) {
         p.asked += 1
         p.trouble = ""
@@ -124,9 +126,9 @@ pub fn Phone.turn(mut p: Phone) -> bool needs { data.Engine } {
             data.Gone { .. } => p.trouble = "Clawban didn't answer."
         }
     }
-    let changed = p.trouble != was
-    // A board's page says whose chat is next, so a second round reads that.
-    for _ in 0..2 {
+    let changed = p.trouble != was || p.waiting() != waited
+    // The boards say which one is first, and that one's page whose chat is next: each round reads what the one before found.
+    for _ in 0..3 {
         try {
             let news = data.Engine.news(p.engine, p.heard, 0)?
             p.pages.heard(news)
@@ -142,8 +144,10 @@ pub fn Phone.turn(mut p: Phone) -> bool needs { data.Engine } {
 /// Copies out what the pages have now. True when something is different.
 priv fn Phone.take(mut p: Phone) -> bool {
     let (board, missions, open, chat): (Option<data.BoardPage>, Vec<data.MissionRow>, Option<data.CardPage>, Vec<data.ChatItem>) = (.None, [], .None, [])
+    let first: Option<base.Id<base.of.Board>> = p.on
     for held in p.pages.held {
         match held.page {
+            .Boards(page) => if first is .None && page.boards.len() > 0 { first = .Some(page.boards[0].id) }
             .Board(page) => board = .Some(page.clone())
             .Missions(page) => missions = page.missions.clone()
             .Card(page) => open = .Some(page.clone())
@@ -151,6 +155,7 @@ priv fn Phone.take(mut p: Phone) -> bool {
             _ => {}
         }
     }
+    if first != p.on { p.on = first; return true }
     let same_board = board == p.board
     if same_board && missions == p.missions && open == p.open && chat == p.chat { return false }
     let more = chat.len() > p.chat.len() && p.chat.len() > 0 && chat[0] == p.chat[0]
@@ -167,8 +172,14 @@ priv fn Phone.take(mut p: Phone) -> bool {
 /// The cards of the board into its columns. A list whose cards are other ones keeps its place.
 fn Phone.sort_cards(mut p: Phone) {
     let .Some(board) = p.board.clone() else { return }
+    p.columns = [c.value.clone() for c in board.board.columns if !c.value.hidden]
+    if p.columns.len() != p.lanes.len() {
+        p.lanes = [([], kit.Scroll.new([])) for _ in p.columns]
+        let wide: Vec<f32> = [300.0 for _ in p.columns]
+        p.across.refill(wide, 0)
+    }
     for c in 0..p.lanes.len() {
-        let cards = [i for i in 0..board.cards.len() if board.cards[i].column == column_id(c)]
+        let cards = [i for i in 0..board.cards.len() if board.cards[i].column == p.columns[c].id]
         let sizes: Vec<f32> = [110.0 for _ in cards]
         let row = p.lanes[c].1.first()
         p.lanes[c].1.refill(sizes, row)
@@ -225,16 +236,17 @@ pub fn Phone.on(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             p.todo.push(.Agent(.Answer { thread, request, picked: [choice], text: .None }))
             p.wait(mut cmds)
         }
-        .Approve => if p.card is .Some(card) {
-            p.todo.push(.Card(.Move { card, column: column_id(DONE), before: .None }))
+        .Approve => if p.card is .Some(card) && p.board is .Some(board) {
+            let .Some(column) = board.board.columns.find({ c => c.value.role is .Done }) else { p.trouble = "This board has no column for what is done."; return }
+            p.todo.push(.Card(.Move { card, column: column.value.id, before: .None }))
             p.wait(mut cmds)
         }
         .Send => {
             let text = p.draft().trim()
             if text == "" { return }
-            let .Some(thread) = p.thread() else { return }
+            let (.Some(thread), .Some(board)) = (p.thread(), p.on) else { return }
             p.todo.push(if p.card is .Some(_) { .Agent(.Send { thread, text, deliver: .AfterTurn }) }
-                else { .Crew(.Tell { board: p.on, seat: if p.mission is .Some(id) { .MissionMate(id) } else { .Captain }, card: .None, text, notes: [] }) })
+                else { .Crew(.Tell { board, seat: if p.mission is .Some(id) { .MissionMate(id) } else { .Captain }, card: .None, text, notes: [] }) })
             p.typed("")
             p.refills += 1
             p.draft_h = 0.0
@@ -251,10 +263,25 @@ pub fn Phone.on(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
     }
 }
 
+/// When to look for a reply.
+priv const LOOK_AFTER_MS: i64 = 1050
+
 /// The answer comes a little later, and something has to look for it.
 priv fn Phone.wait(p: Phone, mut cmds: ui.Cmds<In>) {
     let _ = p.asked
-    cmds.after(std.time.millis(REPLY_AFTER.ms + 50), .Look)
+    cmds.after(std.time.millis(LOOK_AFTER_MS), .Look)
+}
+
+/// The column a card is in, also one that is hidden.
+fn Phone.column_of(p: Phone, row: data.CardRow) -> Option<data.Column> {
+    for c in p.board?.board.columns { if c.value.id == row.column { return .Some(c.value.clone()) } }
+    .None
+}
+
+/// The user's own colour for a column, or the one it came with.
+fn color_of(c: data.Column, t: kit.Theme) -> kit.Srgb {
+    for one in [c.custom_color_hex.clone(), c.color_hex.clone()] { if one is .Some(text) && kit.parse_hex(text) is .Some(color) { return color } }
+    t.shade(.TextFaint)
 }
 
 /// Takes the sizes the layout found. The host calls it after each, and for true lays out again.

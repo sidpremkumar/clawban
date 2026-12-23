@@ -135,6 +135,8 @@ def deps():
     own = tuple(f"{name}/" for name in table)
     bad += [f"{f}: draw see-through colours with Theme.laid, not scale_alpha" for f in files()
             if f.startswith(own) and f.endswith(".blood") and "scale_alpha(" in (ROOT / f).read_text()]
+    bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
+            if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
     return bad
 
 
