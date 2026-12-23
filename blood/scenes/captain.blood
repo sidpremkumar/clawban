@@ -16,6 +16,7 @@ fn Scenes.panel_page(s: Scenes) -> Option<data.BoardPage> {
             page.seats.push(data.SeatRow { needs_user: home, seat: .Minion, status: .Some(.Running) })
         }
     }
+    if home && s.picks { page.stuck = [.Letter { id: "l1", seat: .Minion, parts: 2, tries: 5, why: "T3 Code didn't answer.", since: NOW }] }
     .Some(page)
 }
 
@@ -23,14 +24,27 @@ fn Scenes.panel_page(s: Scenes) -> Option<data.BoardPage> {
 fn Scenes.put_panel(mut s: Scenes) {
     if !(s.scene is .Some(.Both)) { return }
     for out in std.mem.replace(mut s.both.panel.outs, []) {
-        if out is .Do { n, command: .Crew(.Start { board, seat: .Captain, .. }) } {
-            let _ = s.both.panel.went(n, .Done)
-            s.both.crewed.push(board)
+        match out {
+            .Do { n, command } => {
+                let _ = s.both.panel.went(n, .Done)
+                if command is .Crew(.Start { board, seat: .Captain, .. }) { s.both.crewed.push(board) }
+            }
+            .Threads { board, .. } => s.both.panel.found(board, .Ok(few_threads()))
+            .Menu { which, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: s.both.panel.menu(which, { what => Msg.Panel { what } }) })
+            _ => {}
         }
     }
     if s.panel_page() is .Some(page) { s.both.panel.show(page, s.both.crewed.len()) }
+    s.both.panel.now = NOW
+    s.both.panel.filled = if s.picks { [(base.TextId { text: "captain" }, data.Filled { tokens: 148_000, limit: 200_000, exact: false })] } else { [] }
     s.both.panel.inbox = if s.both.shown == .Some(s.both.home) { 2 } else { 0 }
     if s.chat.len() > 0 && s.both.panel.talk() is .Some(thread) { s.chat[0].now = if thread.text == "minion" && s.chat[0].talks.len() > 1 { 1 } else { 0 } }
+}
+
+/// What a captain can be picked from.
+priv fn few_threads() -> Vec<data.Thread> {
+    let names: [str; 3] = ["Paint the harbour gate", "Tide tables", "Repair the crane"]
+    [data.Thread { id: base.TextId { text: "t$i" }, runtime: .T3, status: if i == 0 { .Running } else { .Idle }, title: names[i].clone(), updated_at: .Some(base.Moment { ms: NOW.ms - i.to_i64() * 7_200_000 }) } for i in 0..3]
 }
 
 /// The room the chat has for its text.

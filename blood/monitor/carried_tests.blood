@@ -82,15 +82,9 @@ test "a hands-off card in Done is left alone, which is said once, and one that w
         assert m.carried.is_empty() && settled(m) == [true]
     }
     // The round began before the user took the card.
-    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: hands_off(in_done([agent.clone()])), ends_s: 60 })
-    defer Shared.release_mutex<Night>(move night)
-    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [agent.clone()] })
-    defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-        let w: Watcher = Watcher { in_front: true }
-        let _ = w.round(in_done([agent.clone()]), at(100))?
-        assert Shared.with_mutex(night) { mut n => n.carried.is_empty() }
-    } }
+    let h: ByHand = by_hand(Watcher { in_front: true }, hands_off(in_done([agent.clone()])), outside.Known { agents: [agent.clone()] })
+    provide { std.sys.Clock.Test } { let _ = h.round(in_done([agent.clone()]), 100)? }
+    assert h.night.carried.is_empty()
     // And one the rules still refuse isn't said to be settled.
     provide { std.sys.Clock.Test } {
         let m: Morning = sleep_through(Night { boards: in_done([agent.clone()]), ends_s: 60, refuses: true }, outside.Known { agents: [agent.clone()] }, true)
@@ -146,17 +140,14 @@ test "a pull request that appears on a thread is labelled once, and one that cam
 }
 
 test "a pull request is labelled once GitHub was read, and never when it is over" {
-    let before: data.Agent = an_agent("t-1", .Running)
-    for state in [data.PrState.Open, .Merged, .Closed] {
-        let after: data.Agent = with_pull(before, 7, .Open)
+    let (before, after): (data.Agent, data.Agent) = (an_agent("t-1", .Running), with_pull(an_agent("t-1", .Running), 7, .Open))
+    let draft: data.PullPage = a_pull(7, .Open, .Passing)
+    draft.pull.draft = true
+    // What GitHub has, if it can be reached, and how often it is labelled. A draft gets them too.
+    let cases: Vec<(Vec<data.PullPage>, u64)> = [([draft], 1), ([a_pull(7, .Merged, .Passing)], 0), ([a_pull(7, .Closed, .Passing)], 0), ([], 0)]
+    for (pulls, times) in cases {
         let night: Night = Night { boards: in_done([before.clone()]), ends_s: 60, later: [(10, in_done([after.clone()]), changed())] }
-        provide { std.sys.Clock.Test } {
-            let m: Morning = sleep_through(night, outside.Known { agents: [after.clone()], pulls: [a_pull(7, state, .Passing)] }, true)
-            assert m.carried.len() == (if state == .Open { 1 } else { 0 })
-        }
-        // GitHub can't be reached.
-        let dark: Night = Night { boards: in_done([before.clone()]), ends_s: 60, later: [(10, in_done([after.clone()]), changed())] }
-        provide { std.sys.Clock.Test } { assert sleep_through(dark, outside.Known { agents: [after.clone()] }, true).carried.is_empty() }
+        provide { std.sys.Clock.Test } { assert sleep_through(night, outside.Known { agents: [after.clone()], pulls: pulls.clone() }, true).carried.len() == times }
     }
 }
 

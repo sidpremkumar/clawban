@@ -11,7 +11,7 @@ pub struct Both { home: base.Id<base.of.Board>, shown: Option<base.Id<base.of.Bo
     crewed: Vec<base.Id<base.of.Board>> = []
 }
 
-pub fn Both.new() -> Both { Both { home: id(1), places: sidebar.History.new<sidebar.On>(), bar: board.Toolbar.new(screens_id().child("rest").child("top").child("tools").child("bar")), next: board.NextBar.new(middle_id().child("next").child("line")), list: board.List.new(all_id().child("lists").child("under")), panel: screens.captain.Panel { left: screens.captain.Left { open: true }, ..screens.captain.Panel.new(under_id().child("panel")) } } }
+pub fn Both.new() -> Both { Both { home: id(1), places: sidebar.History.new<sidebar.On>(), bar: board.Toolbar.new(screens_id().child("rest").child("top").child("tools").child("bar")), next: board.NextBar.new(middle_id().child("next").child("line")), list: board.List.new(all_id().child("lists").child("under")), panel: screens.captain.Panel { left: screens.captain.Left { open: true }, ..screens.captain.Panel.new(under_id().child("panel"), all_id().child("captain")) } } }
 
 priv fn all_id() -> ui.Id { ui.key("window").child("both") }
 priv fn screens_id() -> ui.Id { all_id().child("screens") }
@@ -150,6 +150,7 @@ pub fn draw_both(s: Scenes, mut v: ui.View<Msg>) {
         v.scope("list", { move what: board.NextIn => Msg.Next { what: move what } }) { mut v => board.draw_next_over(mut v, "more", s.both.next, t) }
         v.scope("lists", { move what: board.ListIn => Msg.List { what: move what } }) { mut v => board.draw_list(mut v, "under", s.both.list, t) }
         v.scope("over", { move what: sidebar.In => Msg.Sidebar { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", s.sidebar.s, t) }
+        v.scope("captain", { move what: screens.captain.In => Msg.Panel { what } }) { mut v => screens.captain.draw_over(mut v, s.both.panel, t) }
     }
 }
 
