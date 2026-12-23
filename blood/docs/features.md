@@ -11,11 +11,11 @@ line here is open**, that is until every line says "merged".
 
 | Feature | Step | Owner | State | Lines |
 | --- | --- | --- | --- | --- |
-| The pull requests of agents that work in Rex | 6 | 6d | in PR #584 | 220 / 130, with the next four |
-| The board's mark on a T3 thread | 6 | 6d | in PR #584 |  |
+| The pull requests of agents that work in Rex | 6 | 6d | merged | 220 / 130, with the next four |
+| The board's mark on a T3 thread | 6 | 6d | merged |  |
 | Rex's events | 6 | 6d | being built | |
-| A board that comes to the front is looked at right away | 6 | 6d | in PR #584 |  |
-| Labels on pull requests that are open already | 6 | 6d | in PR #584 |  |
+| A board that comes to the front is looked at right away | 6 | 6d | merged |  |
+| Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | being built | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
@@ -23,7 +23,7 @@ line here is open**, that is until every line says "merged".
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | being built | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
-| The settings say which model a project starts with | 6 | 6e | being built | – |
+| The settings say which model a project starts with | 6 | 6e | merged | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
@@ -40,7 +40,7 @@ line here is open**, that is until every line says "merged".
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
-| Canvases | 8 | 6h | in PR #594 | – |
+| Canvases | 8 | 6h | merged | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, its pull requests, and starting an agent | 8 | 3c | not begun | |
@@ -67,7 +67,7 @@ line here is open**, that is until every line says "merged".
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
-| The menu bar item with its popover | 8 | 6e | being built | 180 / 50 |
+| The menu bar item with its popover | 8 | 6e | in PR #596 | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | not begun | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |

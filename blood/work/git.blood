@@ -20,7 +20,8 @@ fn said(run: outside.Run) -> str needs { outside.Programs } fails { outside.Fail
 
 /// Why a program that ended with another status than 0 did, with the first line it said.
 fn unhappy(tool: str, ran: outside.Ran) -> outside.Failed {
-    if ran.errors.contains("not a git repository") { return outside.Failed { fault: .NotFound, why: "That folder isn't a git repository." } }
+    // Of a worktree whose repository is gone git says `not a git repository: ` and where it was.
+    if ran.errors.contains("not a git repository (or any") { return outside.Failed { fault: .NotFound, why: "That folder isn't a git repository." } }
     let lines = ran.errors.trim().lines()
     outside.Failed {
         fault: .Refused, why: if lines.is_empty() { "$tool failed with status ${ran.status} and didn't say why." } else { "$tool failed." }
@@ -39,7 +40,7 @@ priv fn default_branch(folder: str) -> Option<str> needs { outside.Programs } {
 
 fn repo_at(folder: str, home: str) -> outside.Repo needs { outside.Programs, outside.Others, std.sys.Fs } fails { outside.Failed } {
     let top = said(git(folder, ["rev-parse", "--show-toplevel"]))?
-    let path = real(without_newline(top)) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
+    let path = real(without_newline(top)) ?? fail outside.Failed { fault: .Unreadable, why: "That folder isn't there." }
     // Without Clove's list the repository is as good.
     let known = clove_repos(home) ?? []
     let layout = if (try outside.Others.load("$path/t3.json")) is .Ok(file) { layout_of(file) } else { outside.Layout.Broken }
