@@ -72,6 +72,9 @@ priv fn Asked.shows(one: Asked, k: Known, revision: u64) -> bool {
     (one.title ?? k.card.title) == k.card.title && (one.notes ?? k.card.notes) == k.card.notes
 }
 
+/// Words that couldn't be saved after their card was left. They come back when it is on show again.
+struct Lost { one: Asked, trouble: Trouble }
+
 struct Trouble { why: str, quoted: str, words: bool, unsure: bool }
 
 pub struct Screen {
@@ -100,6 +103,7 @@ pub struct Screen {
     asked: Vec<Asked> = []
     count: u64 = 0
     trouble: Option<Trouble> = .None
+    lost: Vec<Lost> = []
     layers: kit.Layers = kit.Layers.new()
     under: Under = .More
     /// The menu as it was when it opened, so that a page that comes in meanwhile changes nothing under the pointer.
@@ -135,6 +139,12 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
         s.dress(t)
         s.list = kit.Scroll.new([GUESS; 3])
         cmds.focus(s.button(.More))
+        let lost: Vec<Lost> = [it.clone() for it in s.lost if it.one.card == page.card.id]
+        s.lost.retain({ it => it.one.card != page.card.id })
+        for it in lost {
+            if it.one.notes is .Some(text) { s.notes.set(text) }
+            s.takes_back(it.one, it.trouble)
+        }
     }
     s.refill()
 }
@@ -184,7 +194,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
 fn Typing.is_new(t: Typing) -> bool { t.field.value != t.was && t.field.value.trim() != "" }
 
 /// There are words that no card has yet.
-pub fn Screen.has_draft(s: Screen) -> bool { s.title is .Some(t) && t.is_new() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.title.is_some() || one.notes.is_some() }) }
+pub fn Screen.has_draft(s: Screen) -> bool { s.title is .Some(t) && t.is_new() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.title.is_some() || one.notes.is_some() }) || s.lost.len() > 0 }
 
 /// What was typed goes to the engine now. The window calls it before a command that needs the card as the user sees it, and before it
 /// quits. A card keeps its title while the field is empty.
@@ -213,27 +223,35 @@ fn Screen.run(mut s: Screen, k: Known, command: data.Command, lets_go: bool = fa
 }
 
 /// How a command of this page ended. True when the page says what there is to say: then the window needn't. Words that weren't saved
-/// stay as they were typed, and go out again with the next key, a press of Try Again, or when the card is left.
+/// stay as they were typed, also for a card that was left meanwhile, and go out again with the next key, a press of Try Again, or when the card is left.
 pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
     let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
-    if how is .Done && !(s.known is .Some(k) && s.asked[i].shows(k, s.revision)) {
+    if how is .Done && s.known is .Some(k) && k.card.id == s.asked[i].card && !s.asked[i].shows(k, s.revision) {
         s.asked[i].is_over = true
         return false
     }
     let .Some(one) = s.asked.try_remove(i) else { return false }
-    let .Some(k) = s.known else { return false }
-    if k.card.id != one.card { return false }
     let (why, quoted, unsure) = match how { .Refused(it) => (it.why.clone(), it.quoted.clone(), it.may_have_happened), .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted), .Done => return false }
+    let trouble = Trouble { why, quoted, words: one.title.is_some() || one.notes.is_some(), unsure }
+    if s.card() != .Some(one.card) {
+        if trouble.words { s.lost.push(Lost { one, trouble }) }
+        return false
+    }
+    s.outs.push(.Say { text: trouble.words() })
+    s.takes_back(one, trouble)
+    true
+}
+
+/// The words of a command that failed count as typed and not saved.
+priv fn Screen.takes_back(mut s: Screen, one: Asked, trouble: Trouble) {
+    let .Some(k) = s.known else { return }
     if one.title is .Some(text) {
         let field = ui.TextField {}
         field.set(text)
         s.title = .Some(Typing { field: if s.title is .Some(t) { t.field.clone() } else { field }, was: k.card.title.clone() })
     }
     if one.notes.is_some() { s.notes_was = k.card.notes.clone() }
-    let trouble = Trouble { why, quoted, words: one.title.is_some() || one.notes.is_some(), unsure }
-    s.outs.push(.Say { text: trouble.words() })
-    s.trouble = .Some(trouble)
-    true
+    s.trouble = .Some(trouble.clone())
 }
 
 fn Trouble.words(t: Trouble) -> str {

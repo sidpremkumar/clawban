@@ -218,6 +218,7 @@ test "what was just typed is saved before anything could take it away" {
         // The timer of the last key saves nothing twice.
         r.waits()
         assert r.outs() == ""
+        if way == "closed" { assert !r.went(.Done) && !r.a.s.has_draft() }
     }
 }
 
@@ -256,6 +257,21 @@ test "words that couldn't be saved stay, and go out again" {
     assert r.outs() == "say Not saved: The disk is full." && r.says().contains("Share a trip!")
     r.press("Try Again")
     assert r.outs() == "title=Share a trip!" && !r.says().contains("The disk is full")
+    // Also those of a card that was left before the answer came.
+    let (page, _) = (r.page.clone(), r.went(.Done))
+    r.press("Notes")
+    r.writes("Bring a map")
+    r.page = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..page.card.clone() }, row: r.board.cards[2].clone() }
+    r.news()
+    assert r.outs() == "notes=Bring a map" && !r.went(.Gone(data.Gone { may_have_acted: false })) && r.a.s.has_draft() && !r.says().contains("answer")
+    r.page = page
+    r.news()
+    assert r.a.s.notes.text == "Bring a map" && r.says().contains("Not saved: Clawban's engine didn't answer.")
+    r.press("Try Again")
+    assert r.outs() == "notes=Bring a map"
+    r.page.card.notes = "Bring a map"
+    r.news()
+    assert !r.went(.Done) && !r.a.s.has_draft()
     // What isn't words is no such thing: it may have happened, and nothing sends it by itself.
     r.press("Card actions")
     r.press("Hands-off")
