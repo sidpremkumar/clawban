@@ -26,5 +26,5 @@ test "a label's colour can be read on every theme" {
     let themes: Vec<kit.Theme> = [kit.Theme.new(.Dark), kit.Theme.new(.Light)]
     for one in kit.built_in_themes() { for look in [kit.Look.Dark, .Light] { if one.supports(look) { themes.push(kit.Theme.of(one.palette(look))) } } }
     assert themes.len() > 10
-    for t in themes { for color in ["000000", "ffffff", "5319e7", "#fbca04", "d73a4a", "", "no colour"] { std.test.assert_eq(color, label_ink(.Some(color), t).contrast(t.shade(.Canvas)) >= 4.45, true) } }
+    for t in themes { for color in ["000000", "ffffff", "5319e7", "#fbca04", "d73a4a", "", "no colour"] { std.test.assert_eq(color, label_ink(.Some(color.clone()), t).contrast(t.shade(.Canvas)) >= 4.45, true) } }
 }
