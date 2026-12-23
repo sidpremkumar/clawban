@@ -108,7 +108,7 @@ test "a board without a captain says what one is, and starts it with its minion"
     assert r.outs() == "do 1 captain; do 2 minion" && r.says().contains("Starting")
     r.click(r.own(["nobody", "actions", "buttons", "existing", "press"]))
     assert r.outs() == ""
-    assert !r.a.s.went(1, .Done) && !r.a.s.went(1, .Done)
+    assert r.a.s.went(1, .Refused(data.Refused { why: "No." })) && !r.a.s.went(1, .Done) && r.outs() == "No."
     r.settle()
     r.click(r.own(["nobody", "actions", "buttons", "existing", "press"]))
     assert r.outs() == "pick"
@@ -119,6 +119,35 @@ test "a board without a captain says what one is, and starts it with its minion"
     r.p = crewed()
     r.news()
     assert r.a.s.talk() == .Some(thread("captain")) && r.says().contains("Another screen") && r.says().contains("Captain: ready")
+}
+
+test "nobody is started over a captain that is there, or between the end of a start and the page that shows it" {
+    let r = rig(page())
+    let start = r.own(["nobody", "actions", "buttons", "start", "press"])
+    r.click(start)
+    assert r.outs() == "do 1 captain; do 2 minion" && !r.a.s.went(1, .Done)
+    r.settle()
+    r.click(start)
+    // The next page may still be from before.
+    r.news()
+    r.click(start)
+    assert r.outs() == "" && r.says().contains("Starting")
+    r.p = crewed()
+    r.news()
+    r.a.s.on(.Start, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    // Once that one is let go, the next is a press away.
+    r.p = page()
+    r.news()
+    r.click(start)
+    assert r.outs() == "do 3 captain; do 4 minion" && !r.a.s.went(3, .Done)
+    // It is after another board, too, though no page showed the captain.
+    for n in [2u64, 1] {
+        r.p.board.id = id(n)
+        r.news()
+    }
+    r.click(start)
+    assert r.outs() == "do 5 captain; do 6 minion"
 }
 
 test "a board with no project leads to its settings, and one in Rex gets new panes only" {

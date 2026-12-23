@@ -44,7 +44,8 @@ pub enum Out {
 @derive(Copy)
 pub enum In { Pick { tab: Tab, focus: Option<ui.Id> }, Edge { what: kit.EdgeIn }, Close, Back, ShowCard, Start, PickThread, Settings, OpenApp }
 
-/// How a command ended.
+/// How a command ended. An engine that only shows what it would do started nobody: that is `Refused`, or the button would wait for a
+/// captain that never comes.
 pub enum How { Done, Refused(data.Refused), Gone(data.Gone) }
 
 /// How a coordinator or an agent is doing.
@@ -81,6 +82,10 @@ struct Known {
 /// Why no captain started, where the button is. `look` is the app where one may have started all the same.
 struct Trouble { board: base.Id<base.of.Board>, why: str, quoted: str = "", look: Option<data.Runtime> = .None }
 
+/// A start of a captain that no page shows yet. The engine says that it is over before the page with the captain is here, and until
+/// then another start would throw that captain out.
+struct Asked { n: u64, board: base.Id<base.of.Board>, is_over: bool = false }
+
 pub struct Panel {
     /// The id of its view, which `draw` gets the last part of as its key.
     pub at: ui.Id
@@ -101,8 +106,7 @@ pub struct Panel {
     /// The page `known` is from, and for which card.
     seen: Option<(u64, Option<base.Id<base.of.Card>>)> = .None
     edge: kit.Edge = kit.Edge { side: .Left }
-    /// Starts of a captain that have no answer yet.
-    asked: Vec<(u64, base.Id<base.of.Board>)> = []
+    asked: Vec<Asked> = []
     count: u64 = 0
     trouble: Option<Trouble> = .None
 }
@@ -138,8 +142,13 @@ pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
         if s.left.agent_card == .Some(c.id) && c.thread is .Some(thread) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), false) })) }
     }
     if k.captain.is_some() && s.trouble is .Some(t) && t.board == k.id { s.trouble = .None }
+    // Whoever comes back to a board sees it as it is by then.
+    if !same || k.is_taken() { s.asked.retain({ one => one.board != k.id || !one.is_over }) }
     s.known = .Some(k)
 }
+
+/// Somebody has the captain's seat, or is about to.
+priv fn Known.is_taken(k: Known) -> bool { k.starting || k.captain.is_some() }
 
 priv fn sitter(page: data.BoardPage, who: Option<json.Kept<data.Coordinator>>, seat: data.Seat) -> Option<Sitter> {
     let .Some(them) = who else { return .None }
@@ -227,7 +236,7 @@ priv fn Panel.close(mut s: Panel) {
 }
 
 /// Whether a captain is on the way, asked for here or by somebody else.
-fn Panel.is_starting(s: Panel, k: Known) -> bool { k.starting || s.asked.view_of().any({ one => one.1 == k.id }) }
+fn Panel.is_starting(s: Panel, k: Known) -> bool { k.starting || s.asked.view_of().any({ one => one.board == k.id }) }
 
 const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
 
@@ -235,7 +244,7 @@ const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .N
 priv fn Panel.start(mut s: Panel, board: base.Id<base.of.Board>, has_minion: bool) {
     s.trouble = .None
     s.asks(board, .Captain)
-    s.asked.push((s.count, board))
+    s.asked.push(Asked { n: s.count, board })
     if !has_minion { s.asks(board, .Minion) }
 }
 
@@ -246,8 +255,13 @@ priv fn Panel.asks(mut s: Panel, board: base.Id<base.of.Board>, seat: data.Seat)
 
 /// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
 pub fn Panel.went(mut s: Panel, n: u64, how: How) -> bool {
-    let .Some(i) = s.asked.view_of().find_index({ one => one.0 == n }) else { return false }
-    let .Some((_, board)) = s.asked.try_remove(i) else { return false }
+    let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
+    let board = s.asked[i].board
+    if how is .Done && !(s.known is .Some(k) && k.id == board && k.is_taken()) {
+        s.asked[i].is_over = true
+        return false
+    }
+    let _ = s.asked.try_remove(i)
     let on_show = s.left.open && s.known is .Some(k) && k.id == board
     let app: data.Runtime = if s.known is .Some(k) && k.works is .Rex { .. } { .Rex } else { .T3 }
     let (why, quoted, unsure) = match how {
@@ -286,7 +300,8 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
             s.keeps()
         }
         .ShowCard => if s.left.agent_card is .Some(card) { s.outs.push(.ShowCard(card)) }
-        .Start => if !s.is_starting(k) { s.start(k.id, k.minion.is_some()) }
+        // A press may come late, and would throw out the captain that is there by now.
+        .Start => if k.captain.is_none() && !s.is_starting(k) { s.start(k.id, k.minion.is_some()) }
         .PickThread => s.outs.push(.PickThread(k.id))
         .Settings => s.outs.push(.Settings(k.id))
         .OpenApp => if s.trouble is .Some(t) && t.look is .Some(app) { s.outs.push(.OpenApp(app)) }
