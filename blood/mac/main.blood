@@ -260,16 +260,16 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -
 /// The window in front of an engine, until the app quits.
 fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str) needs { Screen, std.sys.Clock } {
     let minute: i64 = 0
-    let trouble = trouble.clone()
+    let says = trouble.clone()
     while turn(mut l, mut s, { mut a =>
         a.window.hand_over(link)
         // A file that wasn't read is never written.
         if a.window.to_save() is .Some(left) && prefs is .Some(now) {
             now.file = left.clone()
-            trouble = try { held.save_prefs<Left>(now)?; "" } catch { why => why.text() }
+            says = try { held.save_prefs<Left>(now)?; "" } catch { why => why.text() }
         }
     }) {
-        if trouble != "" { l.send(.NotLeft { why: std.mem.replace(mut trouble, "") }) }
+        if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
         for it in link.take() { l.send(.Came { it: it.clone() }) }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 == minute { continue }
