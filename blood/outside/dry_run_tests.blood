@@ -83,6 +83,8 @@ test "a part is taken of a growing file, and only of one below its folder and be
         assert Others.part(one, "/c/garden", 1, 5)? == .Some(Part { bytes: [2, 3], file: "1", size: 3, modified_ns: 3 })
         assert Others.part(one, "/c/garden", 9, 5)?.map({ move p => p.bytes.len() }) == .Some(0)
         assert Others.part(one, "/c/garden", 0, 1)?.map({ move p => p.size }) == .Some(3) && Others.part("/c/garden/no", "/c/garden", 0, 1)?.is_none()
+        Others.save("/c/garden/2", .None, .Some(Vec.filled(MOST_PART + 1, 7)))?
+        for (from, gives) in [(0u64, MOST_PART), (MOST_PART, 1)] { assert Others.part("/c/garden/2", "/c/garden", from, MOST_PART * 2)?.map({ move p => p.bytes.len() }) == .Some(gives) }
         for (path, under) in [(one, "/c"), ("/c/sub/2", "/c/sub"), ("/c/garden/../sub/2", "/c/garden"), ("/c/gardens/1", "/c/garden"), ("c/1", "c"), ("/c/garden//1", "/c/garden")] {
             assert (try Others.list(path, under, 9, false)).is_err() && if (try Others.part(path, under, 0, 9)) is .Err(e) { e.fault == .Refused } else { false }
         }

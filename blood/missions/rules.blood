@@ -10,16 +10,11 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
         }
     }
     fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
-        if command is .Agent(.Start { card, how }) { may_start(boards, settings, seen, card, how.worktree)? }
+        if command is .Agent(.Start { card, how }) { may_start(boards, settings, seen, card, .None, how.worktree)? }
+        if command is .Noticed(.Started { card, agent, worktree, .. }) { may_start(boards, settings, seen, card, .Some(agent.thread_id.clone()), .Some(worktree))? }
         // What follows from a command comes from Clawban, and the command itself was judged.
         if by is .User | .Clawban { return }
-        if command is .Card(.MoveToBoard { card, .. }) { may_leave(boards, card, .None)? }
-        let gathers: bool = match command {
-            .Card(.Edit { edits, .. }) => edits.any { edit => edit is .Mission(_) }
-            .Card(.Add { cards, .. }) => cards.any { card => card.edits.any({ edit => edit is .Mission(_) }) }
-            _ => false
-        }
-        if gathers { fail no("An agent puts cards into a mission, or takes them out, only with clawban_update_mission.", "") }
+        if command is .Card(what) { may_change(boards, what)? }
     }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
         if what is .Bridge { return .Some(.Bridge(waiting_rows(boards, settings, seen))) }
@@ -37,6 +32,18 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
         if m.phase == .Proposed || !is_open(m.phase) { return "" }
         mate_prompt(m, site_of(boards, found.board, settings, seen), settings.captain.value.instructions, true)
     }
+}
+
+/// The same for each part of several.
+priv fn may_change(boards: data.Workspace, what: data.CardCommand) fails { data.Refused } {
+    if what is .Together(all) { for one in all { may_change(boards, one)? } }
+    if what is .MoveToBoard { card, .. } { may_leave(boards, card, .None)? }
+    let gathers: bool = match what {
+        .Edit { edits, .. } => edits.any { edit => edit is .Mission(_) }
+        .Add { cards, .. } => cards.any { card => card.edits.any({ edit => edit is .Mission(_) }) }
+        _ => false
+    }
+    if gathers { fail no("An agent puts cards into a mission, or takes them out, only with clawban_update_mission.", "") }
 }
 
 /// What a step may look at besides its mission, and what follows from it.
@@ -126,9 +133,11 @@ fn site_of(boards: data.Workspace, board: u64, settings: data.Settings, seen: da
     Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: side_by_side(settings) }
 }
 
-/// Whether an agent may start on a card, for its mission's sake.
-priv fn may_start(boards: data.Workspace, settings: data.Settings, seen: data.Seen, card: base.Id<base.of.Card>, worktree: Option<bool>) fails { data.Refused } {
+/// Whether an agent may start on a card, for its mission's sake: asked before, and again when it has its thread, `new`, as others may
+/// have started meanwhile. One that is on the card already was let in.
+priv fn may_start(boards: data.Workspace, settings: data.Settings, seen: data.Seen, card: base.Id<base.of.Card>, new: Option<base.TextId<base.of.Thread>>, worktree: Option<bool>) fails { data.Refused } {
     let .Some(at) = boards.cards.find_index({ c => c.value.id == card }) else { return }
+    if new is .Some(thread) && boards.cards[at].value.agent is .Some(on) && data.same_thread(on.value.thread_id, thread) { return }
     let .Some(id) = boards.cards[at].value.mission_id else { return }
     // A card may outlive its mission; then nothing holds it.
     let .Ok(found) = try find(boards, id) else { return }
@@ -155,11 +164,13 @@ priv fn about(what: data.Noticed) -> Option<base.Id<base.of.Mission>> {
     }
 }
 
-/// Something the engine saw or did. A mission that is gone by then is no trouble.
+/// Something the engine saw or did. A mission that is gone by then is no trouble, but for a new mate.
 priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
     let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
     let places: Vec<Found> = []
     if about(what) is .Some(mission) && (try find(boards, mission)) is .Ok(found) { places.push(found) }
+    // That mate would stay behind with nothing to do.
+    if places.is_empty() && what is .Crew { now: mate, .. } && !(mate.settled ?? false) { fail no(DELETED, "") }
     if what is .LookAtMissions { board } {
         let b: u64 = board_at(boards, board)?
         if boards.missions.index_of_str_opt(board.text()) is .Some(list) {
@@ -175,9 +186,15 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                 if note == .AllMerged { step.poll(mut kept.value) }
             } else {
                 match what {
-                    .Crew { now: mate, was, .. } => step.seat(mut kept.value, mate, was)?
+                    .Crew { now: mate, was, handoff, .. } => {
+                        let before: Option<json.Kept<data.Coordinator>> = kept.value.mate.clone()
+                        step.seat(mut kept.value, mate, was, handoff)?
+                        if handoff.is_some() && before is .Some(old) && kept.value.mate is .Some(new) && !data.same_thread(old.value.thread_id, new.value.thread_id) {
+                            boards.boards[found.board].value.hand_watches(old.value.thread_id, new.value.thread_id)
+                        }
+                    }
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
-                    .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, linear, step.board.name.clone()) { out.log.push(line.clone()) } }
+                    .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, step.board, linear) { out.log.push(line.clone()) } }
                     .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)
                     _ => step.poll(mut kept.value)
                 }
@@ -244,7 +261,32 @@ priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.Miss
     }
     if goes_live(what) { boards.boards[found.board].value.live_mission_id = .Some(id) }
     boards.missions.with_value_mut(found.list) { mut all => all[found.at] = kept.clone() }
+    if what is .Edit { edits, .. } && edits.any({ edit => edit is .Notes(_) }) { note_handoff(mut boards, found, kept, by, now.seen.at) }
     out
+}
+
+/// What a coordinator writes into the notes counts as its handoff. Something short doesn't take the place of a whole one that it
+/// left a moment ago. A minion never gets here, since it doesn't edit missions.
+priv fn note_handoff(mut boards: data.Workspace, found: Found, mission: json.Kept<data.Mission>, by: data.Caller, at: base.Moment) {
+    let .Some(text) = mission.value.notes else { return }
+    let home: view data.Board = boards.boards[found.board].value
+    let (seat, last): (Option<json.Kept<data.Coordinator>>, Option<json.Kept<data.HandoffDigest>>) = match by {
+        .Captain { .. } => (home.captain.clone(), home.handoff_digest.clone())
+        .MissionMate { board, .. } => if board == home.id { (mission.value.mate.clone(), mission.value.handoff_digest.clone()) } else { return }
+        _ => { return }
+    }
+    let .Some(writer) = seat else { return }
+    if writer.value.settled ?? false { return }
+    let extras: Vec<json.Extra> = []
+    if last is .Some(old) {
+        let is_fresh: bool = old.value.session_id == writer.value.thread_id && at.ms - old.value.written_at.ms <= prompts.HANDOFF_AGE
+        if is_fresh && !prompts.missing_sections(text).is_empty() { return }
+        extras = old.extras.clone()
+    }
+    let new: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "mission-notes:${mission.value.id.text()}", session_id: writer.value.thread_id.clone(), written_at: at }
+    let kept: Option<json.Kept<data.HandoffDigest>> = .Some(json.Kept<data.HandoffDigest> { value: new, extras })
+    if by is .Captain { .. } { boards.boards[found.board].value.handoff_digest = kept }
+    else { boards.missions.with_value_mut(found.list) { mut all => all[found.at].value.handoff_digest = kept.clone() } }
 }
 
 /// Each is checked as if it came by itself, and works on what the ones before it left. The first refusal undoes them all.

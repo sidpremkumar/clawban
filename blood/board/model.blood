@@ -28,6 +28,8 @@ pub enum Agent {
     None { can_start: bool }
     Starting
     Working { since: str }
+    /// Its run is over, but work it started goes on: which.
+    Holding { says: str }
     /// It waits for someone: for what, and more about it.
     Waiting { asks: str, detail: str }
     Failed { why: str, detail: str }
@@ -35,10 +37,16 @@ pub enum Agent {
     Quiet { says: str }
 }
 
+/// Whose an issue is.
+@derive(Eq, Show)
+pub struct Person { pub name: str, pub you: bool = false }
+
 pub struct Card {
     pub id: str
     pub title: str
     pub issue: str = ""
+    /// Shown for a card with an issue; `.None` is nobody.
+    pub who: Option<Person> = .None
     pub priority: Priority = .None
     pub due: Option<Due> = .None
     /// Two of them show.

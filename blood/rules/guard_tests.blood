@@ -150,6 +150,22 @@ test "only the user lets agents work in the project's own folder" {
     }
 }
 
+test "a board for a new project follows the same folder rule" {
+    let team: data.BoardEdit = .Linear(.Some(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+    for asks in [true, false] { for place in [data.BoardEdit.T3(.Some(a_folder("trail", asks))), .Rex(.Some(a_rex_folder("trail", asks)))] {
+        let command: data.Command = .Board(.CreateForProject { project: data.NewProject { name: "Beds" }, name: "New", columns: [], edits: [team.clone(), place.clone()] })
+        for by in agents() {
+            let w: data.Workspace = shared_garden()
+            // Also where the user chose the folder for another board.
+            w.boards[0].value.t3 = .Some(json.keep(a_folder("trail", true)))
+            w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", true)))
+            assert run(mut w, command, by) == (if asks { ONLY_FOLDER } else { "" })
+        }
+        let w: data.Workspace = shared_garden()
+        assert run(mut w, command, .User) == ""
+    } }
+}
+
 test "an agent starts without a worktree only where the user chose the project's folder" {
     // Whether the card's own T3 project, the board's, the card's own repo and the board's are in the folder, if there is one;
     // which runtime is asked for; and whether an agent may.

@@ -127,6 +127,9 @@ test "a thread that somebody has, or that nobody read, is not taken" {
         let one: data.Workspace = w.clone()
         assert why_not(mut one, taking(id, card, board), saw(threads)) == wanted
     }
+    // Nothing starts or comes on a card that is on its way out.
+    let leaving: base.Id<base.of.Card> = w.cards[going].value.id
+    for command in [taking("free-1", .Some(leaving), GARDEN), .Agent(.Start { card: leaving, how: NOTHING_CHOSEN })] { assert why_not(mut w, command, saw(threads)) == "That card is being deleted." }
 }
 
 test "another thread on a card leaves it where it is and remembers the old one" {

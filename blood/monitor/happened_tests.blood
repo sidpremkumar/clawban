@@ -32,7 +32,8 @@ test "what happens to an agent is told once, a finish at the end of its run and 
         ("it was stopped", [(data.Agent { status: .Interrupted, ..runs.clone() }, "stopped"), (data.Agent { status: .Cancelled, ..runs.clone() }, "")])
         ("each failure", [(an_agent("t-1", .Failed), "failed"), (an_agent("t-1", .Failed), ""), (runs.clone(), ""), (an_agent("t-1", .Failed), "failed")])
         ("one failure after another between two looks", [(fails_at(1), "failed"), (fails_at(1), ""), (fails_at(2), "failed"), (fails_at(2), "")])
-        ("a question that ends in a failure wasn't answered", [(asks.clone(), "asks"), (an_agent("t-1", .Failed), "failed")])
+        ("a question that ends in a failure wasn't answered", [(asks.clone(), "asks"), (an_agent("t-1", .Failed), "failed")]), ("nor when its thread is gone", [(asks.clone(), "asks"), (an_agent("t-1", .Missing), "stopped")])
+        ("one that still asks isn't finished", [(data.Agent { status: .Completed, ..asks.clone() }, "asks"), (done.clone(), "answered ?")])
         ("Rex asks the same words again", [(pane.clone(), "asks"), (in_rex(runs), "answered ?"), (data.Agent { updated_at: .Some(at(9)), ..pane.clone() }, "asks")])
     ]
     for (why, looks) in cases {
@@ -108,7 +109,7 @@ test "how things stood when the watching began is no news, and a look that was t
         // It was answered, but the card changed while its agent was looked at.
         Shared.with_mutex(known) { mut k =>
             k.agents = [done.clone()]
-            let _ = k.said.put("t-1", .Last { said: data.Said { id: "turn-item:message:async-answer:r-1", text: "The left one." } })
+            let _ = k.said.put("t-1", .Last { said: data.Said { id: "turn-item:message:async-answer%3Ar-1", is_answer: true, text: "The left one." } })
         }
         Shared.with_mutex(night) { mut n => n.boards = boards([data.Agent { branch: .Some("sow"), ..runs.clone() }]) }
         let _ = w.round(boards([runs.clone()]), at(110))?
@@ -125,6 +126,22 @@ test "how things stood when the watching began is no news, and a look that was t
     } }
 }
 
+test "a pull request that came between the start and the first read of GitHub is new" {
+    let red: data.Workspace = boards([with_pull(an_agent("t-1", .Completed), 7, .Open)])
+    for (first, said) in [(boards([an_agent("t-1", .Completed)]), "red u/7"), (red.clone(), "")] {
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: red.clone(), ends_s: 60 })
+        defer Shared.release_mutex<Night>(move night)
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { pulls: [a_pull(7, .Open, .Failing)] })
+        defer Shared.release_mutex<outside.Known>(move known)
+        provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+            let w: Watcher = Watcher.new(true, [.GitHub])
+            w.start_from(first)
+            let _ = w.round(red, at(5))?
+            assert told_by(night) == said
+        } }
+    }
+}
+
 test "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" {
     let (works, done): (data.Agent, data.Agent) = (with_pull(an_agent("t-1", .Running), 7, .Open), with_pull(an_agent("t-1", .Completed), 7, .Open))
     // By the second: the agent, the checks, whether changes were asked for, and how often it was said to be ready by then.
@@ -137,6 +154,8 @@ test "a pull request is ready once it stayed so for two minutes and its agent st
         [(0, done.clone(), .Passing, false, 0), (300, done.clone(), .Passing, false, 0)]
         // It came later, and its checks had passed.
         [(0, an_agent("t-1", .Completed), .Passing, false, 0), (300, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1)]
+        // Its card lost it for a while, which is no news, and then for longer than anything is kept.
+        [(0, an_agent("t-1", .Completed), .Passing, false, 0), (300, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1), (430, an_agent("t-1", .Completed), .Passing, false, 1), (440, done.clone(), .Passing, false, 1), (700, done.clone(), .Passing, false, 1), (710, an_agent("t-1", .Completed), .Passing, false, 1), (1310, an_agent("t-1", .Completed), .Passing, false, 1), (1320, done.clone(), .Passing, false, 1), (1440, done.clone(), .Passing, false, 2)]
         // Somebody asked for changes, so the next time is news.
         [(0, done.clone(), .Pending, false, 0), (300, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1), (800, done.clone(), .Passing, true, 1), (1200, done.clone(), .Passing, false, 1), (1400, done, .Passing, false, 2)]
     ]
@@ -157,21 +176,4 @@ test "a pull request is ready once it stayed so for two minutes and its agent st
             }
         } }
     }
-}
-
-test "a pull request that was read before is said once more for who only began to watch it" {
-    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 7, .Open)]
-    let (plain, watched): (data.Workspace, data.Workspace) = (boards(agents), boards(agents))
-    watched.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: at(0), thread_id: base.TextId<base.of.Thread> { text: "t-cap" }, url: "u/7" })]
-    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: plain.clone(), ends_s: 60 })
-    defer Shared.release_mutex<Night>(move night)
-    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { pulls: [a_pull(7, .Open, .Passing)] })
-    defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-        let w: Watcher = Watcher.new(true, [.GitHub])
-        for (when, there, want) in [(0i64, plain.clone(), 1u64), (5, plain, 1), (10, watched.clone(), 2), (15, watched, 2)] {
-            let _ = w.round(there, at(when))?
-            assert Shared.with_mutex(night) { mut n => n.asks.count { ask => ask.command is .Noticed(.Pulls { .. }) } } == want
-        }
-    } }
 }

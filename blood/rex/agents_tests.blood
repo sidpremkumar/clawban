@@ -180,13 +180,12 @@ test "a pane is closed only when it is alone, and is gone when that comes back" 
             outside.Agents.act(thread(), .Settle(true), true)?
             assert outside.asked(w.system)[1] == CLOSE && outside.asked(w.system).len() == 4
             assert pane_of(w.known, thread()).is_none() && w.states.load(base.state_file(AGENT, BLOCK), 9)?.is_none() && w.places.prompts.load("$AGENT.md", 9)?.is_none()
-            // One that is gone, or a Rex that doesn't run, has nothing to close.
-            let cases: Vec<Vec<outside.Ran>> = [[session([])], [no("Session not found")], [no("could not connect"), no("could not connect")]]
-            for gone in cases {
+            // One that is gone has nothing to close.
+            for gone in [session([]), no("Session not found")] {
                 know(w.known, pane(), "")
-                w.answers(gone)
+                w.answers([gone.clone()])
                 outside.Agents.act(thread(), .Settle(true), true)?
-                assert outside.asked(w.system).len() == gone.len() && !outside.asked(w.system).contains(CLOSE)
+                assert outside.asked(w.system).len() == 1 && !outside.asked(w.system).contains(CLOSE)
             }
             // Its worktree would go next, so an answer that can't be read whole says nothing.
             know(w.known, pane(), "")
@@ -198,9 +197,9 @@ test "a pane is closed only when it is alone, and is gone when that comes back" 
             // A Rex that runs and says something else hasn't said that the pane is gone, nor has one that wouldn't close it.
             know(w.known, pane(), "")
             w.answers([no("internal error"), sessions_with("x")])
-            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.quoted == "internal error" } else { false }
+            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .Unreadable && e.quoted == "internal error" } else { false }
             w.answers([there.clone(), no("won't close"), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there])
-            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.quoted == "won't close" } else { false }
+            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .TimedOut && e.quoted == "won't close" } else { false }
             assert pane_of(w.known, thread()).is_some()
             know(w.known, pane(), "")
             w.answers([])
@@ -208,6 +207,28 @@ test "a pane is closed only when it is alone, and is gone when that comes back" 
             assert outside.asked(w.system).is_empty() && pane_of(w.known, thread()).is_none()
         } }
         assert w.log().contains("\"event\":\"settle\"") && w.log().contains("\"event\":\"detach\"")
+    }
+}
+
+test "a Rex that doesn't run hasn't said that a pane is gone, and is asked again" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let down = no("could not connect")
+        provide { outside.FakeSystem(w.system), std.sys.Clock.Test } { provide { Rex(w.known, w.secrets, w.places) } {
+            // From the beginning, and once the pane was to close.
+            let cases: Vec<Vec<outside.Ran>> = [
+                [down.clone(), down.clone()], [session([BLOCK]), ok(""), down.clone(), down.clone()], [session([BLOCK]), down.clone(), down.clone(), down]
+            ]
+            for answers in cases {
+                w.answers(answers)
+                assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .Unreachable && e.why.contains("isn't running") } else { false }
+                assert pane_of(w.known, thread()).is_some() && outside.asked(w.system).len() == answers.len()
+            }
+            w.answers([no("Session not found")])
+            outside.Agents.act(thread(), .Settle(true), true)?
+            assert pane_of(w.known, thread()).is_none()
+        } }
     }
 }
 
