@@ -107,8 +107,20 @@ namespace data
     Unknown
 }
 
-/// Something of Linear's with a name: a team, a project, a state or a milestone.
+/// One value that an option of a model can have.
+@derive(std.Json, Eq) pub struct ModelChoice {
+    /// The model has it when nothing is set.
+    pub is_default: bool = false
+    /// What to call the value, and the option.
+    pub label: str, pub of: str, pub sets: ModelOption
+    /// The option says how hard the model thinks. At most one does.
+    pub thinks: bool = false
+}
+
+/// Something with a name: a team, a project, a state or a milestone of Linear's, or a model.
 @derive(std.Json, Eq) pub struct Named {
+    /// Of a model: all that can be set on it, one option after the other.
+    pub choices: Vec<ModelChoice> = []
     /// Of a state: its colour in Linear, as `#rrggbb`.
     pub color: Option<str> = .None
     pub id: str
