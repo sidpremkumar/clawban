@@ -168,7 +168,7 @@ test "a repository is there once, by its name, and whatever a newer build noted 
         // Looked at again, that one is marked anew. One that isn't in the settings any more doesn't come back.
         let clove: Map<str, bool> = Map.new()
         for path in ["/w/atlas", "/w/gone"] { clove.insert(path.clone(), false) }
-        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, clove }, AT)?
+        o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, clove: clove.clone() }, AT)?
         assert o.settings.value.rex.value.local_repos.map({ r => (r.value.path.clone(), r.value.uses_clove) }) == [("/w/atlas", false)]
         // What the same look found of the services stands, also when this can't be saved.
         std.sys.Fs.remove_tree(SAVED)?
