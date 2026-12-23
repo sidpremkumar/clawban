@@ -118,6 +118,6 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `removing_takes_one_comma_along` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `anything_doubtful_is_refused` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `whatever_is_added_can_be_taken_out_again` | later: step 6: `rex`: the hook in the command lines' settings, over `outside.Others` |
-| `clawban-integrations/src/rex/private_files.rs` `the_file_is_synced_before_the_rename_and_its_folder_after` | later: step 6: `work`: `outside.Others` for real |
+| `clawban-integrations/src/rex/private_files.rs` `the_file_is_synced_before_the_rename_and_its_folder_after` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/rex/private_files.rs` `a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else` | later: step 6: `work`: `outside.Others` for real |
 | `clawban-integrations/src/rex/private_files.rs` `a_folder_that_cannot_be_synced_is_no_failed_save` | later: step 6: `work`: `outside.Others` for real |
