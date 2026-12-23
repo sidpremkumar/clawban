@@ -7,8 +7,9 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
 
 - **1b, the Rust baseline:** five rounds of the two-screen app with the count of pictures (7 minutes for memory alone, 15 for every scene),
   then the same for the whole app 0.1.514. The rule is in [PLAN.md](../PLAN.md#the-margins), beside the ten runs that are "partly measured".
-- **2c, pictures in a chat:** the same steps with a picture that is there and with a file that isn't; the difference is what pictures cost.
-  Open: whether the app gives the memory back once the pictures are dropped (branch `clawban/blood-2c-pictures`).
+- **2c, pictures in a chat** (`Ask.Picture`): a window shows a picture of 760 x 460 at 2x and drops it, 30 times, then shows ten and drops
+  them; and the same with a file that isn't there. The difference is what pictures cost. Without a window the app gives the memory back.
+  Open: the same in a window. Wait 10 seconds before the last reading, as the graphics driver keeps some for a while.
 - **2c, selecting text in a chat:** CPU of a frame while selecting and while scrolling, and memory, with 2,000 messages and with 10.
   No script for it yet.
 - **2d, scrolling the list of 2,000 rows:** CPU a frame, slow and fast, three rounds, no window, 2 to 3 minutes. The goal is under 4 ms at p99.
