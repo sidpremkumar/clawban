@@ -9,8 +9,8 @@ const BRANCH_TITLE: u64 = 40
 
 priv fn no(why: str) -> data.Refused { data.Refused { why: why.clone() } }
 
-/// Where the card's agent would work.
-struct Place { works_in: outside.Works, model: Option<str>, base_branch: str, in_folder: bool, kind: data.WorktreeKind }
+/// Where the card's agent would work. `of_card`: the card has a place of its own.
+struct Place { of_card: bool, works_in: outside.Works, model: Option<str>, base_branch: str, in_folder: bool, kind: data.WorktreeKind }
 
 /// The start of a new agent on the card, or why there can be none. `seen.starting` are the others: ask before this card is one of
 /// them. With `can_ask`, T3 may be asked for a title later, and a card named after its thread leaves the title empty for that.
@@ -28,16 +28,21 @@ pub fn card_launch(
     let runtime: data.Runtime = how.runtime ?? runs_in(card, board)
     let app: str = if runs_in(card, board) == .Rex { "Rex" } else { "T3" }
     if seen.starting.contains(id) { fail no("This card's agent is already starting; open it in $app once it's up.") }
-    if card.agent is .Some(agent) { if is_live(agent.value) { fail no("This card's agent is already running; open it in $app.") } }
+    if card.agent is .Some(agent) { if !how.replace && is_live(agent.value) { fail no("This card's agent is already running; open it in $app.") } }
 
     let place: Place = place_of(card, board, settings, how, runtime)?
     let in_worktree: bool = how.worktree ?? !place.in_folder
     let base_branch: str = filled(how.base_branch) ?? filled(mission_branch(boards, card)) ?? place.base_branch.trim()
     if in_worktree && base_branch.is_empty() {
-        fail no("The agent needs a branch to start its worktree from. Set the base branch where the card's project or repo is chosen.")
+        let (whose, what, choose): (str, str, str) = match (place.of_card, place.works_in is .Rex { .. }) {
+            (false, _) => ("board", "", "Choose a \"Base branch\" in Board Settings.")
+            (true, true) => ("card", "'s repo", "Choose it again with \"Choose a Rex repo…\" on the card.")
+            (true, false) => ("card", "'s project", "Choose it again with \"Choose a project…\" on the card.")
+        }
+        fail no("This $whose$what has no base branch, so the agent can't get its own worktree. $choose Nothing was started.")
     }
     outside.Launch {
-        title: title_of(card, board, runtime == .T3, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", fence)
+        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", in_worktree, fence)
         works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
         branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
     }
@@ -80,6 +85,7 @@ priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, ho
             session: at.value.session_name.clone(), seat: .Card(card.id)
         }
         return Place {
+            of_card: card.rex.is_some()
             works_in: .Rex {
                 folder: at.value.repo_path.clone(), cli: choice.cli
                 args: match choice.cli { .Claude => all.claude.clone(), .Codex => all.codex.clone(), .Agy => all.agy.clone() }, owner
@@ -88,11 +94,15 @@ priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, ho
             kind: if at.value.use_clove { .Clove } else { .Git }
         }
     }
-    let .Some(at) = t3 else { fail no("Link the board to a project or repo in Board Settings first.") }
+    // An agent that ran in Rex goes on in T3 when that is all there is now, but not when Rex was asked for.
+    if how.runtime == .Some(.Rex) { fail no("Neither this card nor its board has a repo for Rex. Link one in Board Settings first. Nothing was started.") }
+    let .Some(at) = t3 else {
+        fail no(if rex.is_some() { "Neither this card nor its board has a T3 Code project. Link one in Board Settings first. Nothing was started." } else { "Link the board to a project or repo in Board Settings first." })
+    }
     let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else { t3_model(board, settings) }
     let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
     Place {
-        works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name
+        of_card: card.t3.is_some(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name
         base_branch: at.value.base_branch.clone(), in_folder: at.value.project_folder ?? false, kind: .Git
     }
 }

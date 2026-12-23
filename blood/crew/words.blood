@@ -3,7 +3,7 @@ namespace crew
 
 /// The card's own words, then `extra`, then what every agent hears. A quick task that is a slash command goes as the user typed
 /// it. For an agent in Rex, or on a board that is, what others may have written is marked as such.
-fn card_prompt(card: data.Card, board: data.Board, extra: str, fence: base.Fence) -> str {
+fn card_prompt(card: data.Card, board: data.Board, extra: str, in_worktree: bool, fence: base.Fence) -> str {
     let notes: str = card.notes.trim()
     if (card.allow_slash_passthrough ?? false) && notes.starts_with("/") { return if extra.trim().is_empty() { notes } else { "$notes\n\n${extra.trim()}" } }
     let is_marked: bool = board.rex.is_some() || runs_in(card, board) == .Rex
@@ -18,7 +18,8 @@ fn card_prompt(card: data.Card, board: data.Board, extra: str, fence: base.Fence
     if card.mission_id.is_some() { parts.push(prompts.PROOF_IN_PR.clone()) }
     if !board.linked_canvases.is_empty() { parts.push(canvases(board)) }
     let mentions: str = if issue is .Some(link) { " whose title or description mentions ${link.identifier}" } else { "" }
-    parts.push("---\nYou are working in your own git worktree on a fresh branch. Make the change, run the relevant checks, commit, push the branch and open a pull request$mentions. If something is ambiguous, ask before guessing.")
+    let (place, push): (str, str) = if in_worktree { ("your own git worktree on a fresh branch", "push the branch") } else { ("the project's own folder", "push") }
+    parts.push("---\nYou are working in $place. Make the change, run the relevant checks, commit, $push and open a pull request$mentions. If something is ambiguous, ask before guessing.")
     std.text.join(parts, "\n\n")
 }
 

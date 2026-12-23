@@ -4,25 +4,27 @@ namespace crew
 test "an agent hears its card, what was added, its stage's proof, the board's canvases, and how to hand over" {
     let (board, card): (data.Board, data.Card) = (a_board("B"), a_card("T", "/x"))
     let end: str = "---\nYou are working in your own git worktree on a fresh branch. Make the change, run the relevant checks, commit, push the branch and open a pull request. If something is ambiguous, ask before guessing."
-    assert card_prompt(card, board, " ", fence()) == "# T\n\n/x\n\n$end"
+    assert card_prompt(card, board, " ", true, fence()) == "# T\n\n/x\n\n$end"
+    let in_folder: str = card_prompt(card, board, "", false, fence())
+    assert in_folder.contains("You are working in the project's own folder. Make the change, run the relevant checks, commit, push and open a pull request. If") && !in_folder.contains("worktree") && !in_folder.contains("branch")
     card.linear = an_issue()
     card.notes = ""
-    let with_issue: str = card_prompt(card, board, "Keep it small.", fence())
+    let with_issue: str = card_prompt(card, board, "Keep it small.", true, fence())
     assert with_issue.starts_with("# T\n\nLinear issue: ENG-42 (https://example.com/ENG-42)\n\nKeep it small.\n\n---") && with_issue.contains("open a pull request whose title or description mentions ENG-42. If")
     card.mission_id = .Some(id_of<base.of.Mission>(1))
     board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: base.TextId<base.of.Canvas> { text: "c9" }, title: "Tracker" })]
-    let of_stage: str = card_prompt(card, board, "", fence())
+    let of_stage: str = card_prompt(card, board, "", true, fence())
     assert of_stage.contains("${prompts.PROOF_IN_PR}\n\n## Board canvas\n\nThe board \"B\" tracks its work in:\n- Tracker: https://studio.vitalize.build/c/c9 (id `c9`)\n\nA linked canvas") && of_stage.contains("canvas__get {id}; keep")
     assert !with_issue.contains(prompts.PROOF_IN_PR) && !with_issue.contains("canvas__get")
 }
 
 test "a slash command goes as typed, as long as it is the user's" {
     let card: data.Card = a_card("Review", "/review-pr 12\nfocus on auth\n")
-    assert card_prompt(card, a_board("B"), "", fence()).starts_with("# Review\n\n/review-pr 12")
+    assert card_prompt(card, a_board("B"), "", true, fence()).starts_with("# Review\n\n/review-pr 12")
     card.allow_slash_passthrough = .Some(true)
-    assert card_prompt(card, a_board("B"), "", fence()) == "/review-pr 12\nfocus on auth" && card_prompt(card, a_board("B"), " Be brief\n", fence()) == "/review-pr 12\nfocus on auth\n\nBe brief"
+    assert card_prompt(card, a_board("B"), "", true, fence()) == "/review-pr 12\nfocus on auth" && card_prompt(card, a_board("B"), " Be brief\n", true, fence()) == "/review-pr 12\nfocus on auth\n\nBe brief"
     card.notes = "Water it"
-    assert card_prompt(card, a_board("B"), "", fence()).starts_with("# Review\n\nWater it\n\n---")
+    assert card_prompt(card, a_board("B"), "", true, fence()).starts_with("# Review\n\nWater it\n\n---")
 }
 
 test "for an agent in Rex, what others may have written is marked, and can't end the mark" {
@@ -32,7 +34,7 @@ test "for an agent in Rex, what others may have written is marked, and can't end
         let (board, card): (data.Board, data.Card) = (a_board("B"), a_card(bad, "Notes"))
         if card_rex { card.rex = .Some(json.keep(in_rex())) } else { card.t3 = .Some(json.keep(in_t3())) }
         if board_rex { board.rex = .Some(json.keep(in_rex())) } else { board.t3 = .Some(json.keep(in_t3())) }
-        let text: str = card_prompt(card, board, "", fence())
+        let text: str = card_prompt(card, board, "", true, fence())
         assert text.starts_with(fence().instruction()) == wanted && text.contains(fence().block("Notes")) == wanted
         assert text.contains(fence().block(bad)) == wanted && text.contains("</untrusted-data>") != wanted
     }

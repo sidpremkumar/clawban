@@ -67,7 +67,22 @@ test "a start is refused while the agent works or is starting, and where there i
     let seen: data.Seen = data.Seen { at: NOW, zone_minutes: 0, starting: [id_of<base.of.Card>(1)] }
     let twice = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), usual(), fence(), true)
     assert twice is .Err(why) && why.why == "This card's agent is already starting; open it in Rex once it's up."
+    let anyway: data.Start = data.Start { replace: true, ..usual() }
+    let again = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), anyway, fence(), true)
+    assert again.is_err()
+    w.cards[0].value.agent = .Some(json.keep(an_agent(.Running)))
+    assert why_not(w, anyway) == "Neither this card nor its board has a T3 Code project. Link one in Board Settings first. Nothing was started."
+    anyway.runtime = .Some(.Rex)
+    assert why_not(w, anyway) == ""
     w.boards[0].value.rex = .None
+    w.boards[0].value.t3 = .Some(json.keep(in_t3()))
+    assert why_not(w, anyway) == "Neither this card nor its board has a repo for Rex. Link one in Board Settings first. Nothing was started."
+    // It ran in Rex, which isn't there any more. Nobody asked for it, so it starts in T3, under a title as there.
+    let once: data.Agent = an_agent(.Completed)
+    once.runtime = .Some(.Rex)
+    w.cards[0].value.agent = .Some(json.keep(once))
+    assert start_of(w, data.Settings {}, usual())?.title == "[🦞 Repo] Do it"
+    w.boards[0].value.t3 = .None
     assert why_not(w, usual()) == "Link the board to a project or repo in Board Settings first."
     w.cards.clear()
     assert why_not(w, usual()) == "That card no longer exists."
@@ -87,7 +102,11 @@ test "an agent works in the project's own folder only where that was chosen" {
         let how: data.Start = usual()
         how.worktree = asked
         if wanted == "refused" {
-            assert why_not(w, how) == "The agent needs a branch to start its worktree from. Set the base branch where the card's project or repo is chosen."
+            assert why_not(w, how) == "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started."
+            w.cards[0].value.rex = w.boards[0].value.rex.clone()
+            w.cards[0].value.t3 = w.boards[0].value.t3.clone()
+            let (what, choose): (str, str) = if rex { ("repo", "Choose a Rex repo…") } else { ("project", "Choose a project…") }
+            assert why_not(w, how) == "This card's $what has no base branch, so the agent can't get its own worktree. Choose it again with \"$choose\" on the card. Nothing was started."
             continue
         }
         let got: outside.Launch = start_of(w, data.Settings {}, how)?
