@@ -61,6 +61,9 @@ pub struct Scroll {
     /// would lose them if it went. It is up to the screen to give it no more than a point of
     /// height there: that much stands above what shows. Across, no size.
     pub kept: Option<u64> = .None
+    /// The row that was gone to, until something else moves the list. It is laid out first and the others around it: rows that turn out
+    /// higher than guessed would else push it out of sight, where Blood takes the keyboard from it.
+    going: Option<u64> = .None
     priv list: ui.VList
     /// How far past an end it was pulled: below zero at the start.
     priv pulled: f32 = 0.0
@@ -115,6 +118,11 @@ fn Scroll.stray(s: Scroll) -> Option<u64> {
 
 /// Whoever comes to the end by going towards it stays there when rows are added, until they move away.
 pub fn Scroll.to(mut s: Scroll, offset: f32) {
+    s.going = .None
+    s.move_to(offset)
+}
+
+fn Scroll.move_to(mut s: Scroll, offset: f32) {
     let was = s.offset()
     let _ = s.list.scroll_to(ui.engine.units(offset))
     s.holds_end = s.at_end() && (offset > was || (s.holds_end && s.offset() >= was))
@@ -126,14 +134,15 @@ pub fn Scroll.to_end(mut s: Scroll) {
     s.holds_end = true
 }
 
-/// Scrolls just far enough to show a row.
+/// Scrolls just far enough to show a row, however high it turns out to be.
 pub fn Scroll.reveal(mut s: Scroll, row: u64) {
     if row >= s.len() { return }
     s.reveal_part(s.top(row), s.top(row + 1))
+    s.going = .Some(row)
 }
 
 fn Scroll.reveal_part(mut s: Scroll, from: f32, to: f32) {
-    if from < s.offset() { s.to(from) } else if to > s.offset() + s.view() { s.to(std.num.min(to - s.view(), from)) }
+    if from < s.offset() { s.move_to(from) } else if to > s.offset() + s.view() { s.move_to(std.num.min(to - s.view(), from)) }
 }
 
 /// Adds a row after the last.
@@ -143,6 +152,7 @@ pub fn Scroll.push(mut s: Scroll, size: f32) {
 
 /// Adds a row before the first. What is on screen stays where it is.
 pub fn Scroll.prepend(mut s: Scroll, size: f32) {
+    s.going = .None
     if !s.list.prepend(size, false) { s.relist(size, true) }
 }
 
@@ -168,6 +178,7 @@ pub fn Scroll.resize(mut s: Scroll, row: u64, size: f32) {
 pub fn Scroll.refill(mut s: Scroll, sizes: [f32], row: u64) {
     let within = s.list.anchor.within
     s.holds_end = false
+    s.going = .None
     s.list = listed(sizes, s.view())
     if sizes.len() == 0 { return }
     let at = std.num.min(row, sizes.len() - 1)

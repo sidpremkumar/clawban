@@ -155,6 +155,38 @@ test "the picked row that was scrolled out of sight still hears the arrows, Home
     } }
 }
 
+/// Whether the picked row has the keyboard, is said, and stands in the list's view.
+fn Rig.has_row(r: Rig, title: str) -> bool {
+    let (row, list) = (r.w.rect_of(r.a.s.row_id(r.a.s.picked)) ?? ui.Rect.zero(), r.w.rect_of(r.a.s.list_id()) ?? ui.Rect.zero())
+    r.on().starts_with(title) && r.w.focused() == r.a.s.row_id(r.a.s.picked) && r.focused().starts_with(title) && row.h > 10.0 && row.y >= list.y - 1.0 && row.y < list.y + list.h
+}
+
+test "a row that is far higher than guessed keeps the keyboard when it is gone to, at any zoom, and when the window or the zoom changes" {
+    let most = kit.Zoom.actual()
+    for _ in 0..20 { most = most.larger() }
+    let long = std.text.join(["and the lamp beside it" for _ in 0..60], " ")
+    // Only the last is so high, or all of them are.
+    for all in [false, true] { for zoom in [kit.Zoom.actual(), most] { for width in [1000.0f32, 600.0] {
+        let case = "all $all, zoom ${zoom.factor()}, width $width"
+        let r = rig([waits(1, true, 1, .Card { row: card(100 + n, if all || n == 39 { "Lamp $n. $long" } else { "Lamp $n." }, .Look), requests: [] }) for n in 0..40], width)
+        r.a.t = kit.Theme.new(.Dark, .Mac, zoom)
+        r.settle()
+        for (key, on) in [(ui.KeyIn.End, 39u64), (.Up, 38), (.Down, 39), (.Home, 0), (.Down, 1), (.End, 39)] {
+            r.key(key)
+            std.test.assert_eq("$case: $on", r.has_row("Lamp $on."), true)
+        }
+        if width < TWO_PANES { assert (r.w.rect_of(r.a.s.row_id(r.a.s.picked)) ?? ui.Rect.zero()).h > 400.0 }
+        r.a.s.width = 1600.0 - width
+        r.settle()
+        // The row is in another box now, which the window gives the keyboard to.
+        r.does({ mut s, mut cmds => s.to_list(mut cmds) })
+        std.test.assert_eq("$case: the other width", r.has_row("Lamp 39."), true)
+        r.a.t = kit.Theme.new(.Dark, .Mac, if zoom == most { kit.Zoom.actual() } else { most })
+        r.settle()
+        std.test.assert_eq("$case: the other zoom", r.has_row("Lamp 39."), true)
+    } } }
+}
+
 test "when the picked item is gone the next is picked, or the one before the last" {
     let all: Vec<str> = ["a", "b", "c", "d"]
     for (picked, now, then) in [("", "a b", "a"), ("b", "a b c d", "b"), ("b", "a c d", "c"), ("a", "b c d", "b"), ("d", "a b c", "c"), ("c", "a", "a"), ("x", "b", "b"), ("b", "", "")] {

@@ -6,9 +6,6 @@ namespace screens.bridge
 pub const TWO_PANES: f32 = 720.0
 /// What a row and an item may be high; the layout finds out how high they are.
 priv const GUESS: f32 = 48.0
-/// The same for all of an item in the list, and rather too much: the row that is gone to has to be in sight from its first layout on, or Blood
-/// takes the keyboard from it.
-priv const GUESS_WHOLE: f32 = 240.0
 
 /// Where something lives. The window goes there, and Back leads to the Bridge again.
 @derive(Eq) pub enum Place {
@@ -76,8 +73,6 @@ pub struct Bridge {
     lines: Vec<Line> = []
     /// The items in the order of `lines`, by their keys.
     keys: Vec<str> = []
-    /// What the list was made for, as its items are higher in a narrow window.
-    was_wide: bool = true
     /// The lines on screen. The picked item's row has the keyboard.
     list: screens.pick.Rows
     /// What all is shown of: what is picked in `list`.
@@ -180,7 +175,6 @@ priv fn Bridge.order(s: Bridge) -> Vec<u64> {
 }
 
 priv fn Bridge.relist(mut s: Bridge) {
-    s.was_wide = s.is_wide()
     s.keys = []
     s.lines = []
     let heading: u64 = 0
@@ -198,7 +192,7 @@ priv fn Bridge.relist(mut s: Bridge) {
         s.keys.push(key_of(row))
         last = .Some(i)
     }
-    settle(mut s.list, [if line is .Item { at } { .Some(key_of(s.rows[at])) } else { .None } for line in s.lines], if s.was_wide { GUESS } else { GUESS_WHOLE })
+    settle(mut s.list, [if line is .Item { at } { .Some(key_of(s.rows[at])) } else { .None } for line in s.lines], GUESS)
     s.follow()
     let keys = s.keys.clone()
     s.sent.troubles.retain({ t => keys.contains(t.key) })
@@ -297,10 +291,6 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
 
 /// After a layout. True when it has to be laid out again.
 pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
-    if s.is_wide() != s.was_wide {
-        s.relist()
-        return true
-    }
     let decl: view ui.engine.Decl = w.slab.v.decl
     s.has_keys = if decl.find(s.at) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
     let again = s.list.list.measured(w, s.list_id())

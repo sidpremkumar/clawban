@@ -8,7 +8,7 @@ fn draw_held(a: Held, mut v: ui.View<FindIn>) {
     v.col("window", ui.Box.fill()) { mut v => results(mut v, "Boards", a.rows, .Here, a.t, { move what => what }) { mut v, i => draw_board(mut v, a, i) } }
 }
 fn draw_board(mut v: ui.View<FindIn>, a: Held, i: u64) {
-    held(mut v, "b$i", a.rows, i, ui.Insets.zero()) { mut v =>
+    kit.held(mut v, "b$i", a.rows.list, i, ui.Insets.zero()) { mut v =>
         v.button_box("press", "Board $i", .Fill, kit.pt(30.0), v.style(ui.Style {}), .Line { key: "b$i", takes: false })
         keys(mut v, { move what => what }, true)
     }

@@ -66,16 +66,6 @@ pub fn line<Msg: std.Clone>(mut v: ui.View<Msg>, l: Line, rows: Rows, t: kit.The
     }
 }
 
-/// The box of line `i`, for a list whose picked line has the keyboard itself (`Rows.keeps`). Out of sight that line is still drawn, with a
-/// point of room, for which `kit.scroll` puts it right above what shows: without any room Blood gives it no keys, and a screen reader loses
-/// it, as it loses what is drawn without any colour. There neither the eye nor the pointer finds it.
-pub fn held<Msg>(mut v: ui.View<Msg>, key: str, rows: Rows, i: u64, pad: ui.Insets, body: |mut ui.View<Msg>| -> ()) {
-    let shown = rows.list.shown()
-    let away = i < shown.first || i >= shown.end
-    let style = v.style(ui.Style { clip_children: away })
-    v.stack(key, ui.Box { h: if away { kit.pt(1.0) } else { .Hug }, style, pad: if away { ui.Insets.zero() } else { pad } }) { mut v => body(mut v) }
-}
-
 /// One line of a list in which several can be ticked.
 pub fn tick<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, words: str, f: Finder, t: kit.Theme, send: |move FindIn| -> Msg from {}, after: |mut ui.View<Msg>| -> ()) {
     let on = f.ticked.contains(key)
