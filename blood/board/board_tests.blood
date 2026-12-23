@@ -586,6 +586,10 @@ test "long titles and larger text stay inside their card, and nothing runs over 
             let title = r.rect(r.a.b.card_id(Slot { col: 0, ix }).child("face").child("body").child("title"))
             assert face.w > 0.0 && face.x >= col.x && face.x + face.w <= col.x + col.w
             assert title.h <= 46.0 * zoom.to_f32() + 1.0 && title.y + title.h <= face.y + face.h
+            // Its row cuts at whole pixels, so a badge needs some room below for its lower edge.
+            let family = r.rect(r.a.b.card_id(Slot { col: 0, ix }).child("face").child("body").child("family"))
+            let badge = r.rect(r.a.b.card_id(Slot { col: 0, ix }).child("face").child("body").child("family").child("subtasks"))
+            assert badge.h > 0.0 && family.y + family.h >= badge.y + badge.h + 0.5
         }
         r.stands_well()
     }

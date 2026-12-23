@@ -217,6 +217,10 @@ user did; what it needs from the engine or from other screens waits for their st
 | --- | --- | --- |
 | A card in hand, or carried by the claw, tilts the way it goes | It stays level, as Blood can't turn text. Accepted for now | 12: for the QA list |
 | A lifted card is drawn 4.5% larger | It keeps its size, as Blood can't enlarge text. Accepted for now | 12: for the QA list |
+| A title that is too long ends in "…" | It ends after its third line without one, as Blood's text has none | 12: for the QA list |
+| The gap for a card in hand has a dashed edge | A plain edge, as Blood draws no dashes | 12: for the QA list |
+| Edges, washes and the gap are faint | They are stronger: Blood mixes see-through colours in linear light, and `kit`'s are written for sRGB | `kit`: with the mission mate |
+| A card shows who it is assigned to, and "Add card" has an import button beside it | To come, with Linear | 6 and 8 |
 | A card with an agent at work has a small claw that opens and closes | `kit.spinner` turns there; the small claw is to come | 8 |
 | The dot of a Done column sparks when a card arrives | To come, with the count of arrivals it needs | 8 |
 | A card's parent, issue and status are buttons, and a pencil opens its title | They are words; the title is opened from the menu | 8 |

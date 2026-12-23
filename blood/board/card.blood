@@ -98,7 +98,7 @@ priv fn draw_meta(mut v: ui.View<In>, card: Card, done: bool, t: kit.Theme) {
 /// The card it is part of, and its own subtasks.
 priv fn draw_family(mut v: ui.View<In>, card: Card, t: kit.Theme) {
     if card.parent == "" && card.subtasks is .None { return }
-    v.row("family", ui.Box { gap: 5.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    v.row("family", ui.Box { gap: 5.0, align: .Center, style: v.style(ui.Style { clip_children: true, pad: ui.Insets { bottom: 0.5 } }) }) { mut v =>
         if card.parent != "" { kit.badge(mut v, "parent", "↳ ${card.parent}", kit.BadgeLook { as_: .Mono }, t) }
         if card.subtasks is .Some(s) {
             let done = s.all > 0 && s.done == s.all
