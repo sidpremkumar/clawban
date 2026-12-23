@@ -70,15 +70,16 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 
 ## The packages
 
-Every package may use `base`. Lines are the most a package may have, and add up to each step's budget in `scripts/budget.txt`.
+Every package may use `base`. Lines are the most a package may have. They add up to each step's
+budget in `scripts/budget.txt`, but for step 5: 5,152 lines of product, 152 over, if every package there fills its share.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
-| `json` | `Kept` and what else `std.json` lacks | | 5 | 120 | 50 |
-| `data` | Records of the files, commands, events, pages, `Engine` | `json` | 5 | 1,290 | 250 |
-| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 260 | 150 |
-| `tables` | The settings and the tools, a row each | | 5 | 230 | 50 |
-| `files` | Saving a file whole or not at all (card 2f) | | 5 | 200 | 150 |
+| `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages` | `json` | 5 | 1,430 | 250 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 250 | 150 |
+| `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
+| `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 650 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,900 | 1,500 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 200 | 200 |
@@ -112,8 +113,8 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 
 - **`store`, 800/650: yes.** The trial has 625 lines for all of it (`boards`, `folder`, `store`), of which `json` and `files` take
   over about 250. Left are the settings, the backup, the lock and the refusals, for about 500 to 700.
-- **`web`, 1,900/1,500: yes for the product, tight for the tests.** The trial's client has 1,747 lines, sockets and Objective-C
-  with it. Its tests have about 1,900: they fit if the two files of cases become one table, else step 5 is about 400
+- **`web`, 1,900/1,500: yes for the product, tight for the tests.** The list of the app's calls will show it better. The trial's
+  client has 1,747 lines, sockets and Objective-C with it. Its tests have about 1,900: they fit if the two files of cases become one table, else step 5 is about 400
   lines of tests over.
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -152,6 +153,30 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   file. The Rust app keeps `changes` as an unknown key of the file.
 - Ids and time come from `base`. An id Clawban makes is a `base.Id`; one from elsewhere is a `base.TextId`.
 
+- **JSON is derived; only three things are written by hand.** Blood's derive reads and writes every record here, so no record has
+  code for its fields. By hand, once in `json` and `base`: keeping unknown keys (`Kept`; the derive drops them), whole numbers
+  as `3.0` (`Order`), and ids. The order of the keys is that of the fields, which stand in the order Rust writes. A wrong
+  type deep inside makes the whole file unreadable, with its place, and nothing is written over it.
+- **Nothing in a file stays raw.** Missions and review boards are typed down to their last part, and the round-trip test has
+  unknown keys down to the deepest of them.
+
+### Opening the folder
+
+`files.Folder.load` answers "nothing" both when a file is missing and when the whole folder is gone. So "nothing" is never
+taken for a new user. `store` looks at the folder first and answers with one case of `data.Opened`:
+
+| Case | When | Then |
+| --- | --- | --- |
+| `New` | no file, and no sign that there were boards | the first board |
+| `Boards` | `workspace.json` reads well | they are shown |
+| `Missing` | no folder or no `workspace.json`, but a sign | nothing is written, and Clawban says so |
+| `OldSwift` | only `store.json` | see below |
+| `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
+
+The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
+the first save. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal()` has the words.
+`store`'s card tests each case on a real disk.
+
 ### A folder with only the old Swift data
 
 Blood doesn't take over the Swift app's data; the Rust app does. When a folder has `store.json` and no `workspace.json`:
@@ -160,7 +185,7 @@ Blood doesn't take over the Swift app's data; the Rust app does. When a folder h
 2. **Clawban doesn't start with an empty board.** That would look as if all boards were lost.
 3. It says: "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again."
 
-`store` finds it out before anything else and has the test: a folder with only `store.json` is byte for byte the same
+`store` finds it out before anything else (`Opened.OldSwift`) and has the test: a folder with only `store.json` is byte for byte the same
 afterwards and gives that refusal; with both files `workspace.json` counts; with neither it is a new user, who gets the first
 board. The engine then ends, `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
 boards, with a button to quit. That screen is `update`'s, in step 10.
@@ -208,7 +233,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 
 | Need | Interface | Live | Fake |
 | --- | --- | --- | --- |
-| Files | `files`, from card 2f | `files` | its own |
+| Files | `files.Folder` (`open`, `save`, `load`, `remove`, `clear_leftovers`) | `files` | `files.Fake`, a disk in memory |
 | Time, sleeping | `std.sys.Clock` | `std` | `std.sys.Clock.Test`, `.Fixed` |
 | Random bytes | `std.sys.Random` | `std` | `std.sys.Random.Fixed` |
 | HTTP | `outside.Web` | `web` | `outside.FakeSystem` |
@@ -223,7 +248,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Git and Clove | `outside.Repos` | `work` | the same |
 
 - A test of `t3` takes `FakeSystem` for what is below it. A test of `monitor` or `engine` writes a layer
-  for the services it uses, with only what the case needs. `Asked.all()` says what the system was asked.
+  for the services it uses, with only what the case needs. `outside.asked(state)` says what the system was asked.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - A dry run is a layer over the services that refuses what would change something, not a question in every caller.
@@ -240,7 +265,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Captain's panel, yard | `Board(id)`, `Chat` | `Board(id)`, `Chat(thread)` |
 | Missions | `Missions(board)` | `Missions(board)` |
 | Inbox and tray | `Inbox` | `Inbox(board)` |
-| Bridge | `Bridge` | `Boards`, `Card(id)` of a row it shows |
+| Bridge | `Bridge` | `Boards`, any `Card` |
 | Pull requests, review board | `Pulls(board)`, `Pull(url)` | `Pulls(board)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)` |
 | Search, quick task, import | `Search`, `Sources` | each time it opens |
@@ -249,9 +274,11 @@ shows both keeps them apart, and `mcp` marks the second as data.
 
 - **An event names what changed**, so a screen reads one page again and never goes through all boards. The app keeps a page
   as long as its topic is on screen, and reads again at most once a frame.
-- **A keystroke or a redraw goes through no boards at all.** The app draws from the page it holds, and what a screen makes of
-  it (a sorted list, a filter) is made when the page or the filter changes, not for each frame. Text being typed stays in the
-  screen until it is sent.
+- **A keystroke or a redraw goes through no boards at all.** The app holds its pages in `data.Pages`: each is one value that
+  nobody changes, with a `revision`. `heard(news)` notes what is old, `refresh(shown)` reads only that before a frame, and a
+  page that reads the same keeps its revision. What a screen makes of one (a sorted list) is a `data.Made`, good until the
+  revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
+  stays in the screen until it is sent.
 - A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count or name in the sidebar changed.
   `engine` works that out once, by comparing the rows, and no command lists its topics by hand.
 - **The clock isn't an event.** A page has moments, not "3h ago". A list that depends on the time (a date passing, how long a
@@ -324,7 +351,7 @@ A row in `tables/settings.blood` has a setting's key, kind, first value, title a
   belongs to `mac`, with `json.Kept` and `store` like the others;
 - 3 (`mcpSession…`) the Rust app dropped already.
 
- A setting changes with `AppCommand.Set { key, value }`,
+A setting changes with `AppCommand.Set { key, value }`,
 and the engine refuses a key without a row or a value that doesn't decode.
 
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
@@ -392,4 +419,5 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
 | The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
 | The dry run without `--live`; Diagnostics with its timings | Both stay |
+| Boards missing, and the user wants to begin anew | **Open:** the words say to put the boards back. A button for beginning anew would need one more interface |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |

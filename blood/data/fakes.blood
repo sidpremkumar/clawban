@@ -10,6 +10,7 @@ pub struct Pretend {
     pub gone: Option<Gone> = .None
     pub events: Vec<Event> = []
     pub asks: Vec<Ask> = []
+    pub reads: Vec<Read> = []
 }
 
 /// The test keeps `state`, made with `Shared.new_mutex<Pretend>(…)`, and finds in it what was asked.
@@ -24,6 +25,7 @@ pub layer FakeEngine(state: Shared<std.sync.Mutex<Pretend>>): Engine {
     }
     fn read(what: Read) -> Page fails { Refused, Gone } {
         Shared.with_mutex(state) { mut s =>
+            s.reads.push(what.clone())
             if s.gone is .Some(gone) { fail gone }
             for (when, page) in s.pages {
                 if when == what { return page.clone() }

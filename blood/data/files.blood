@@ -5,6 +5,28 @@ pub const SCHEMA: u32 = 3
 /// How many done changes the file remembers, oldest first.
 pub const CHANGES_KEPT: u64 = 200
 
+/// What `store` finds in the folder. That there is no file is never enough to call somebody a new user.
+pub enum Opened {
+    /// No file, and no sign that there ever were boards. Only this may start with an empty board.
+    New
+    Boards(json.Kept<Workspace>)
+    /// The folder or the file is gone, though there were boards.
+    Missing
+    /// Only the old Swift app's file.
+    OldSwift
+    Unreadable { why: str }
+}
+
+/// Why the engine doesn't start, as the user reads it. Then nothing is written either.
+pub fn Opened.refusal(found: Opened) -> Option<Refused> {
+    match found {
+        .New | .Boards(_) => .None
+        .Missing => .Some(Refused { why: "Your boards are gone from their folder. Clawban changed nothing. Put them back, then open Clawban again." })
+        .OldSwift => .Some(Refused { why: "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again." })
+        .Unreadable { why } => .Some(Refused { why: "Your boards can't be read. Clawban changed nothing.", quoted: why.clone() })
+    }
+}
+
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Origin { Own, ImportedFromReal }
 
 /// What a board and Linear agreed on last about an issue.
@@ -20,7 +42,7 @@ pub const CHANGES_KEPT: u64 = 200
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Done {
     /// What the caller got, so that a second call gets the same.
     pub answer: str
-    /// `ask_hash` of the command, so that the same id with another command is refused.
+    /// `Ask.hash()` of it, so that the same id with another command is refused.
     pub hash: u64
     pub id: str
 }
