@@ -147,7 +147,9 @@ void shell_watch(uint64_t host) {
     g_windows[free].host = host;
     g_windows[free].window = window;
     g_windows[free].lights = NSZeroPoint;
-    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:nil
+    // Once for all windows, as some open again and again.
+    static id seen;
+    if (!seen) seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
         usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
 }
 
