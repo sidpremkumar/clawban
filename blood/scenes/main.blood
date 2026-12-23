@@ -88,11 +88,11 @@ impl shell.App<Win, Msg> for Scenes {
 
     fn menus(s: Self) -> shell.Menu<Msg> {
         let (m, zoom) = (shell.Menu.new<Msg>(), s.theme.zoom)
+        // The first menu goes into the app's own. If it were empty, the next one would.
         m.begin("Scenes")
+        m.item_if(s.picks, "All Scenes", .Show { scene: .None }, "⌘0")
         m.end()
         m.begin("Scene")
-        m.item_if(s.picks, "All Scenes", .Show { scene: .None }, "⌘0")
-        m.line()
         for (scene, word, _) in SCENES { m.item_if(s.picks, word, .Show { scene: .Some(scene) }) }
         m.end()
         m.begin("View")

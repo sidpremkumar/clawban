@@ -27,7 +27,7 @@ priv fn draw_card(t: kit.Theme, card: Card, mut v: ui.View<Msg>) {
     v.col("card", ui.Box { w: .Fill, gap: 5.0, style: face }) { mut v =>
         v.row("meta", ui.Box { w: .Fill, h: .Fixed { pt: t.scaled(16.0) }, gap: kit.SPACE_MD, align: .Center }) { mut v =>
             v.text("issue", card.issue, faint)
-            v.text("priority", PRIORITIES[std.num.min(card.priority, 4)], faint)
+            if card.priority > 0 { v.text("priority", PRIORITIES[std.num.min(card.priority, 4)], faint) }
             if card.label is .Some(label) { v.text("label", label, faint) }
         }
         let title = v.style(ui.Style { font: t.font_in(.Body, ui.FACE_SEMIBOLD), color: .Some(t.color(.Text)) })
