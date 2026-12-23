@@ -51,6 +51,9 @@ pub fn inbox_item_id(random: [u8; 3]) -> TextId<of.InboxItem> { TextId<of.InboxI
 /// Ten hex digits, from a new `std.Uuid.v4()`.
 pub fn canvas_id(random: std.Uuid) -> TextId<of.Canvas> { TextId<of.Canvas> { text: last_digits(random, 10) } }
 
+/// Clawban's own name for an agent in Rex: `cb_` and 32 hex digits, from a new `std.Uuid.v4()`.
+pub fn agent_id(random: std.Uuid) -> TextId<of.Agent> { TextId<of.Agent> { text: "cb_${last_digits(random, 32)}" } }
+
 /// In lowercase. The first ones aren't all random.
 priv fn last_digits(random: std.Uuid, count: u64) -> str {
     let digits: str = std.text.ascii_lower_str(Id<of.Canvas> { uuid: random }.text().replace("-", ""))

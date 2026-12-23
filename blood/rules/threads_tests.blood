@@ -100,11 +100,13 @@ test "a thread that somebody has, or that nobody read, is not taken" {
     let going: u64 = with_card(mut w, 3, GARDEN, 0, "Going")
     w.cards[going].value.agent = .Some(json.keep(an_agent("freed-1", .Idle)))
     w.cards[going].value.pending_archive = true
+    // One mission has a mate, and the other's has left.
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [with_mate(1, a_seat("mcp:GROW-1"), false), with_mate(2, a_seat("left-1"), true)])
     let lost: data.Thread = a_thread("lost", .Idle, [])
     lost.project = .Some(a_place("p-9").project_id)
     let pane: data.Thread = a_thread("block:1", .Idle, [])
     pane.runtime = .Rex
-    let threads: Vec<data.Thread> = [a_thread(id, .Idle, []) for id in ["mate-1", "abc-1", "free-1", "freed-1", "pane-1"]]
+    let threads: Vec<data.Thread> = [a_thread(id, .Idle, []) for id in ["mate-1", "abc-1", "free-1", "freed-1", "pane-1", "grow-1", "left-1"]]
     threads.push(lost)
     threads.push(pane)
     let mine: Option<base.Id<base.of.Card>> = .Some(n<base.of.Card>(1))
@@ -112,6 +114,7 @@ test "a thread that somebody has, or that nobody read, is not taken" {
         ("mate-1", .None, GARDEN, "That thread coordinates a board, so it can't be on a card. [House]"), ("abc-1", .None, HOUSE, "That thread is on a card already. [Water]")
         ("free-1", .None, GARDEN, ""), ("pane-1", .None, GARDEN, ""), ("freed-1", .None, GARDEN, ""), ("abc-1", mine, GARDEN, ""), ("free-1", mine, HOUSE, "That card no longer exists.")
         ("abc-1", .Some(n<base.of.Card>(2)), GARDEN, "That thread is on a card already. [Water]"), ("abc-1", .None, 9, "That board no longer exists.")
+        ("grow-1", .None, HOUSE, "That thread coordinates a board, so it can't be on a card. [Garden]"), ("left-1", .None, HOUSE, "")
         ("lost", .None, GARDEN, "Clawban hasn't read that thread's project, so nothing was changed.")
         ("block:1", .None, GARDEN, "Clawban hasn't read that Rex pane, so nothing was changed.")
         ("new", .None, GARDEN, "Clawban hasn't read that thread, so nothing was changed. [new]")
@@ -168,6 +171,23 @@ test "a quick task is a card named after its first line, and its agent starts" {
     }
 }
 
+/// A mission with this mate, who may have left.
+priv fn with_mate(number: u64, mate: Option<json.Kept<data.Coordinator>>, left: bool) -> json.Kept<data.Mission> {
+    let seat: Option<json.Kept<data.Coordinator>> = .None
+    if mate is .Some(one) {
+        let own: json.Kept<data.Coordinator> = one.clone()
+        own.value.settled = flag(left)
+        seat = .Some(own)
+    }
+    json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(number), mate: seat, title: "Grow" })
+}
+
+/// A coordinator in this pane.
+priv fn seat_in(block: str) -> Option<json.Kept<data.Coordinator>> {
+    let .Some(own) = a_pane(block).pane else { return .None }
+    .Some(json.keep(data.Coordinator { rex: .Some(json.keep(own)), started_at: NOW, thread_id: text_of("rex:$block") }))
+}
+
 priv fn a_pane(block: str) -> data.Thread {
     let pane: data.RexPane = data.RexPane {
         agent_id: base.TextId<base.of.Agent> { text: "theirs" }, block_id: base.TextId<base.of.RexBlock> { text: block.clone() }, cli: .Codex
@@ -194,14 +214,12 @@ test "a pane of the user's gets a card of its own, once, and always hands-off" {
     let folder: str = "Clawban can't use that pane's folder."
     let cases: Vec<(str, Option<str>, str)> = [
         ("block:1", .None, on_card), ("block:2", .None, ""), ("block:3", .Some("work"), folder.clone()), ("block:3", .Some("/work\0/x"), folder)
-        ("block:7", .None, "That Rex pane coordinates a board, so it can't be on a card. [House]"), ("ab-1", .None, "Rex wouldn't write such an id. [ab-1]")
+        ("block:7", .None, "That Rex pane coordinates a board, so it can't be on a card. [House]"), ("block:9", .None, "")
+        ("block:8", .None, "That Rex pane coordinates a board, so it can't be on a card. [Garden]"), ("ab-1", .None, "Rex wouldn't write such an id. [ab-1]")
         ("block:", .None, "Rex wouldn't write such an id. [block:]"), ("block:AB", .None, "Rex wouldn't write such an id. [block:AB]"), ("block:a;b", .None, "Rex wouldn't write such an id. [block:a;b]")
     ]
-    w.boards[1].value.captain = a_seat("rex:block:7")
-    if w.boards[1].value.captain.clone() is .Some(seat) {
-        if a_pane("block:7").pane is .Some(own) { seat.value.rex = .Some(json.keep(own)) }
-        w.boards[1].value.captain = .Some(seat)
-    }
+    w.boards[1].value.captain = seat_in("block:7")
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [with_mate(1, seat_in("block:8"), false), with_mate(2, seat_in("block:9"), true)])
     for (block, at, why) in cases {
         let one: data.Workspace = w.clone()
         let thread: data.Thread = a_pane(block)
@@ -209,5 +227,9 @@ test "a pane of the user's gets a card of its own, once, and always hands-off" {
         assert why_not(mut one, taking("rex:$block", .None, GARDEN), saw([thread])) == why
         if why.is_empty() { assert one.cards[1].value.rex.is_none() }
     }
+    // A card on its way out holds nothing.
+    let last: data.Workspace = w.clone()
+    last.cards[0].value.pending_archive = true
+    assert why_not(mut last, taking("rex:block:1", .None, GARDEN), saw([a_pane("block:1")])) == ""
     assert why_not(mut w, taking("rex:block:2", .Some(w.cards[0].value.id), GARDEN), saw([a_pane("block:2")])) == "A Rex pane gets a card of its own. Bring it in without naming a card."
 }
