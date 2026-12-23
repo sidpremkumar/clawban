@@ -37,20 +37,39 @@ fn wait_after(tries: u32) -> base.Span {
 }
 
 /// Behind what waits for the same seat, and together with the last of it when that was never tried and is still young.
-fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, at: base.Moment) {
-    let line: json.Kept<data.LetterLine> = json.keep(data.LetterLine { card, text: text.clone() })
+fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, note: Option<data.Owed>, at: base.Moment) {
+    if note is .Some(owed) && is_there(mut letters, owed, at) { return }
+    let line: json.Kept<data.LetterLine> = json.keep(data.LetterLine { card, note, text: text.clone() })
     let last: Option<u64> = .None
     for i in 0..letters.len() { if letters[i].value.board == board && letters[i].value.seat == seat { last = .Some(i) } }
-    if last is .Some(i) && !letters[i].value.is_out && letters[i].value.given_up.is_none() && at.ms < letters[i].value.since.plus(JOINS).ms { return letters[i].value.lines.push(line) }
+    if last is .Some(i) && note.is_none() && owed_in(letters[i].value).is_none() && !letters[i].value.is_out && letters[i].value.given_up.is_none() && at.ms < letters[i].value.since.plus(JOINS).ms { return letters[i].value.lines.push(line) }
     letters.push(json.keep(data.Letter { at, board, id, lines: [line], seat, since: at }))
 }
 
-/// Takes back the lines about a card, and says how many. What was given up stays, and so does what is just being sent.
+/// What a mission is owed goes in a letter of its own.
+priv fn owed_in(l: data.Letter) -> Option<data.Owed> { if l.lines.is_empty() { .None } else { l.lines[0].value.note } }
+
+/// Whether the note is in a letter already, however often it is asked for. One that was given up goes again when it is still
+/// owed an hour later.
+priv fn is_there(mut letters: Vec<json.Kept<data.Letter>>, owed: data.Owed, at: base.Moment) -> bool {
+    let i: u64 = letters.find_index({ l => owed_in(l.value) == .Some(owed) }) ?? return false
+    if letters[i].value.given_up.is_some() && letters[i].value.at.plus(JOINS).ms <= at.ms { send_anew(mut letters[i].value, at) }
+    true
+}
+
+priv fn send_anew(mut l: data.Letter, at: base.Moment) {
+    l.given_up = .None
+    l.tries = 0
+    l.at = at
+    l.since = at
+}
+
+/// Takes back the lines about a card, and says how many. What was given up stays, and so does what is just being sent, and what a mission is owed.
 fn take_back(mut letters: Vec<json.Kept<data.Letter>>, card: base.Id<base.of.Card>, on_way: Map<str, bool>) -> u64 {
     let count: u64 = 0
     for i in 0..letters.len() {
         if letters[i].value.given_up.is_some() || on_way.contains_str(letters[i].value.id) { continue }
-        let left: Vec<json.Kept<data.LetterLine>> = letters[i].value.lines.filter({ line => line.value.card != .Some(card) })
+        let left: Vec<json.Kept<data.LetterLine>> = letters[i].value.lines.filter({ line => line.value.card != .Some(card) || line.value.note.is_some() })
         count += letters[i].value.lines.len() - left.len()
         letters[i].value.lines = left
     }
@@ -103,6 +122,8 @@ priv fn Owner.sort_out(o: Owner, mut boards: data.Workspace, at: base.Moment) {
     for old in boards.outbox {
         let l: json.Kept<data.Letter> = old.clone()
         if l.value.given_up.is_none() && !o.on_way.contains_str(l.value.id) && hopeless(boards, l.value, at) is .Some(why) {
+            // A note stays owed, so it isn't lost, and somebody may have the seat when it is asked for again.
+            if owed_in(l.value).is_some() && seated(boards, l.value.board, l.value.seat).0.is_none() { continue }
             l.value.given_up = .Some(why)
             l.value.at = at
         }
@@ -146,16 +167,18 @@ pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, S
     out
 }
 
-/// How a message went that `due` gave out.
-pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) needs { Rules, Saves } {
-    let was_out: bool = o.on_way.remove(id) ?? return
+/// How a message went that `due` gave out. A mission's note that arrived counts as told in the same save. What follows from that
+/// happens outside.
+pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<data.Command> needs { Rules, Saves } {
+    let was_out: bool = o.on_way.remove(id) ?? return []
     if how is .DryRun {
         if o.dry_run is .None { o.dry_run = .Some(at) }
         o.tell([.Health])
     }
     let next: json.Kept<data.Workspace> = o.boards.clone()
-    let i: u64 = next.value.outbox.find_index({ l => l.value.id == id }) ?? return
+    let i: u64 = next.value.outbox.find_index({ l => l.value.id == id }) ?? return []
     let l: data.Letter = next.value.outbox[i].value.clone()
+    let owed: Option<data.Owed> = owed_in(l)
     match how {
         .Arrived | .DryRun => { next.value.outbox = next.value.outbox.filter({ l => l.value.id != id }) }
         .NotNow => {
@@ -172,18 +195,26 @@ pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) needs { Rul
         }
     }
     if how is .NotNow || how is .Failed { .. } { next.value.outbox[i].value = l }
+    let after: Vec<data.Command> = []
+    let moves: Moves = Moves.new(next.value, o.on_way)
+    if how is .Arrived && owed is .Some(owed) {
+        o.seen.at = at
+        let (told, made): (json.Kept<data.Workspace>, bool) = (next.clone(), false)
+        let ask: data.Ask = data.Ask { change: "", by: .Clawban, command: .Noticed(.NoteTold { mission: owed.mission, note: owed.note }) }
+        if (try make(mut told, o.settings, ask, o.seen, mut made, mut after, mut moves)).is_ok() { next = told } else { after = [] }
+    }
     // When this can't be saved the message is asked for once more, as one that may be there.
-    let _ = o.commit(next, at)
+    if o.commit(next, at) is .Some(_) { return [] }
+    let _ = moves.write(o.home)
+    after
 }
 
 /// The user sends again what was given up on a board. They go before newer ones, and those that may be there say so.
 fn send_again(mut boards: data.Workspace, board: base.Id<base.of.Board>, at: base.Moment) -> data.Answer {
     let count: u64 = 0
     for l in mut boards.outbox {
-        if l.value.board != board || l.value.given_up.take().is_none() { continue }
-        l.value.tries = 0
-        l.value.at = at
-        l.value.since = at
+        if l.value.board != board || l.value.given_up.is_none() { continue }
+        send_anew(mut l.value, at)
         count += 1
     }
     data.Answer { made: [], notes: [match count { 0 => "There is nothing to send again.", 1 => "1 message goes out again.", _ => "$count messages go out again." }] }

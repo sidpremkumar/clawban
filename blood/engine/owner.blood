@@ -128,7 +128,7 @@ pub fn Owner.act(mut o: Owner, ask: data.Ask, at: base.Moment) -> data.Answer ne
 }
 
 /// Makes one ask on `boards`, with all that follows from it. `made` tells whether something was changed, also when it fails.
-priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, mut made: bool, mut after: Vec<data.Command>, mut moves: Moves) -> data.Answer
+fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, mut made: bool, mut after: Vec<data.Command>, mut moves: Moves) -> data.Answer
     needs { Rules, std.sys.Random, Pictures } fails { data.Refused } {
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
@@ -147,7 +147,8 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         if i > MOST_FOLLOW { fail data.Refused { why: "That change brings about others without an end." } }
         // The rules allowed it, else it wouldn't follow.
         let command: data.Command = if i > 0 && wanted(todo[i]) is .Some((board, path)) { moves.picture(board, path)? } else { todo[i].clone() }
-        if command is .Mission(.Answer { .. }) || command is .Mission(.Continue { .. }) {
+        if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
+        if command is .Mission(what) && speaks_for_user(what) {
             // Only the rules know who may answer for the user, and here nobody would be left to ask about.
             if i > 0 { fail data.Refused { why: "Answering for the user can't follow from another change." } }
             // Goes when `missions` is plugged in, which knows whose captain and whose mate asks. Until then it's the user alone,
@@ -173,9 +174,11 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
     }
     for command in move outside {
         // A message is saved with the change, and goes out by itself.
-        if command is .Crew(.Tell { board, seat, card, text }) {
-            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, at)
-        } else { after.push(command) }
+        if command is .Crew(.Tell { board, seat, card, text, note }) {
+            // Nobody is there to hear it. It stays owed, and is asked for again.
+            if note.is_some() && seated(kept.value, board, seat).0.is_none() { continue }
+            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, note, at)
+        } else if ask.by == .User { after.push(reminding(kept.value, settings, seen, command)) } else { after.push(command) }
     }
     if is_kept {
         kept.value.changes.push(json.keep(data.Done { answer: std.json.encode<data.Answer>(answer), hash, id: ask.change.clone() }))
@@ -186,9 +189,41 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
 }
 
 priv fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome needs { Rules } fails { data.Refused } {
-    let is_missions: bool = command is .Mission(_) || command is .Noticed(.MilestoneSaved { .. })
-    if is_missions { data.MissionRules.apply(mut boards, settings, command, by, now)? } else { data.BoardRules.apply(mut boards, settings, command, by, now)? }
+    if is_of_missions(command) { data.MissionRules.apply(mut boards, settings, command, by, now)? } else { data.BoardRules.apply(mut boards, settings, command, by, now)? }
 }
+
+priv fn is_of_missions(command: data.Command) -> bool {
+    match command {
+        .Mission(_) => true
+        .Noticed(what) => match what {
+            .Crew { seat, .. } => seat is .MissionMate(_)
+            .MilestoneSaved { .. } | .MilestoneGone { .. } | .MateFailed { .. } | .NoteTold { .. } | .LookAtMissions { .. } => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+/// Also when it is only a part of what is asked.
+priv fn speaks_for_user(what: data.MissionCommand) -> bool {
+    match what {
+        .Answer { .. } | .Continue { .. } => true
+        .Together(all) => all.any({ one => speaks_for_user(one) })
+        _ => false
+    }
+}
+
+/// The user's words to a coordinator, with what waits for the user, so that an answer in the chat settles that too.
+priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> data.Command needs { data.MissionRules } {
+    if command is .Agent(.Send { thread, text, deliver }) && seat_of(boards, thread.text) is .Some((board, seat)) {
+        return .Agent(.Send { thread: thread.clone(), text: "$text${data.MissionRules.reminders(boards, settings, seen, board, seat)}", deliver })
+    }
+    command.clone()
+}
+
+/// What a mission's mate is told that carries on, after a `Replace` or at a new try. Whoever starts it asks then, not before:
+/// a handoff takes minutes.
+pub fn Owner.prompt(o: Owner, mission: base.Id<base.of.Mission>) -> str needs { data.MissionRules } { data.MissionRules.prompt(o.boards.value, o.settings, o.seen, mission) }
 
 /// Without what may be a secret: from the hash of a short one it could be guessed, and the hash is in the file.
 priv fn hash_of(ask: data.Ask) -> u64 {

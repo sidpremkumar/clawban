@@ -100,7 +100,11 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
 }
 
 @derive(std.Json, Eq)
-pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column>>, pub local_only: bool, pub edits: Vec<CardEdit> }
+pub struct CardDraft {
+    pub title: str, pub column: Option<base.Id<base.of.Column>>, pub local_only: bool, pub edits: Vec<CardEdit>
+    /// Only from a rule that has to know the card before it is made, such as an approved plan's stages.
+    pub id: Option<base.Id<base.of.Card>> = .None
+}
 
 @derive(std.Json, Eq) pub enum CardEdit {
     Title(str), Notes(str), Priority(u8), Due(Option<base.Moment>), Labels(Vec<str>), PrLabels(Option<Vec<str>>)
@@ -138,6 +142,22 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
 
 @derive(std.Json, Copy, Eq) pub enum Seat { Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
 
+/// What a mission's coordinator or the minion has to hear once. It is owed, and asked for again at every look, until it was
+/// told. So the engine sends a mission's note only while the same one isn't on its way, also after a restart.
+@derive(std.Json, Copy, Eq) pub enum MissionNote {
+    /// The stage's pull request waits for the user, and the build with it.
+    Checkpoint(base.Id<base.of.Stage>)
+    Merged(base.Id<base.of.Stage>)
+    AllMerged
+    /// To vet the plan with that revision.
+    ReviewAsked(u32)
+    /// To run the closing checks.
+    ChecksAsked(RunBy)
+}
+
+/// A note and whose it is: the captain and the minion hear those of several missions.
+@derive(std.Json, Copy, Eq) pub struct Owed { pub mission: base.Id<base.of.Mission>, pub note: MissionNote }
+
 @derive(std.Json, Eq) pub enum CrewCommand {
     Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
     /// Gives the seat to a thread that is there, or empties it.
@@ -145,12 +165,13 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
     /// A new thread takes over with the old one's handoff.
     Replace { board: base.Id<base.of.Board>, seat: Seat }
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
-    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str }
+    /// With a `note` the engine reports `Noticed.NoteTold` once the message got through, and only then.
+    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, note: Option<Owed> }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
     SendAgain { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
-    Post { board: base.Id<base.of.Board>, to: Option<str>, text: str }
-    NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, title: str, text: str, action: Option<str> }
+    Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
+    NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
 }
 
 /// What whoever adds an item says of it. The rest of `InboxItem` is what happened to it since, and only the rules write that.
@@ -198,15 +219,28 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
     Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
     Ask { mission: base.Id<base.of.Mission>, question: Question }
     /// Stages name each other in `deps` by the ids the caller made for them.
-    Submit { mission: base.Id<base.of.Mission>, plan: str, stages: Vec<Stage>, edits: Vec<MissionEdit> }
+    Submit { mission: base.Id<base.of.Mission>, plan: str, stages: Vec<StageDraft>, edits: Vec<MissionEdit> }
     RequestReview { mission: base.Id<base.of.Mission> }
     Review { mission: base.Id<base.of.Mission>, review: Review }
     /// For a stage by its tag or its card, and the criteria it meets.
     Prove { mission: base.Id<base.of.Mission>, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<Acceptance> }
-    Amend { mission: base.Id<base.of.Mission>, amendment: Amendment }
+    Amend { mission: base.Id<base.of.Mission>, amendment: AmendmentDraft }
     Escaped { mission: base.Id<base.of.Mission>, escapes: Vec<Escape> }
     RequestChecks { mission: base.Id<base.of.Mission>, by: RunBy }
     Check { mission: base.Id<base.of.Mission>, check: Check }
+    /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
+    Together(Vec<MissionCommand>)
+}
+
+/// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.
+@derive(std.Json, Eq) pub struct StageDraft {
+    pub id: base.Id<base.of.Stage>, pub title: str, pub brief: str, pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
+    pub size: Option<StageSize> = .None, pub write_scopes: Option<Vec<str>> = .None
+}
+
+/// A change to an approved plan as a coordinator proposes it. Its number, times and state are the rules' to set.
+@derive(std.Json, Eq) pub struct AmendmentDraft {
+    pub reason: str, pub summary: str, pub affected_stages: Vec<str> = [], pub supersedes: Vec<Supersession> = [], pub updated_briefs: Vec<StageBrief> = []
 }
 
 @derive(std.Json, Eq) pub enum MissionEdit {
@@ -264,6 +298,14 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
     IssueSaved { card: base.Id<base.of.Card>, link: IssueLink }
     IssueArchived { card: base.Id<base.of.Card> }
     MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
+    /// It was deleted in Linear.
+    MilestoneGone { mission: base.Id<base.of.Mission> }
+    /// The mission's mate couldn't start.
+    MateFailed { mission: base.Id<base.of.Mission>, why: str }
+    /// The message with that note got through.
+    NoteTold { mission: base.Id<base.of.Mission>, note: MissionNote }
+    /// Something about the board's cards or pull requests is new: `missions` answers with all that is still owed.
+    LookAtMissions { board: base.Id<base.of.Board> }
     /// `.None` when it went well.
     Synced { board: base.Id<base.of.Board>, trouble: Option<str> }
     /// The user was told of these inbox items, or reminded of this card.

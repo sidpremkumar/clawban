@@ -13,10 +13,10 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// Stands in for `rules`. It gives a card its title. "done" also shows in the sidebar, "follow" changes the other card and
 /// opens a place outside, "spoil" makes a part and then fails, "speak" goes on with a mission in the user's
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
-/// there, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. An agent's answer goes on outside.
+/// there, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside.
 layer TitleRules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        if command is .Agent(.Answer { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
+        if command is .Agent(.Answer { .. } | .Send { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
         if command is .Board(.Edit { board, edits }) {
             // As `rules` does it, which refuses before it changes anything.
             if edits.any({ e => e is .IconFrom { .. } }) && !(by is .User | .Agent) { fail data.Refused { why: "Only the user can have a file read." } }
@@ -51,7 +51,7 @@ layer TitleRules: data.BoardRules {
             "follow" => [titled(SECOND, "followed"), .App(.Open { at: .Card(card) })]
             "spoil" => [titled(SECOND, "spoilt"), titled(SECOND, "")]
             "speak" => [.Mission(.Continue { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }, stage: .None })]
-            _ if title.starts_with("tell ") => [.Crew(.Tell { board: HOME, seat: .Captain, card: .Some(card), text: title.clone() })]
+            _ if title.starts_with("tell ") => [.Crew(.Tell { board: HOME, seat: .Captain, card: .Some(card), text: title.clone(), note: .None })]
             "refers" => [.Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })]
             "round" => [titled(card, "round")]
             _ => []
@@ -71,6 +71,9 @@ layer NoMissions: data.MissionRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         fail data.Refused { why: "No missions here." }
     }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
@@ -190,13 +193,16 @@ layer Hears: data.MissionRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         data.Outcome { answer: data.Answer { made: [], notes: [std.json.encode<data.Caller>(by)] }, next: [] }
     }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
 const MISSION: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
 fn agents() -> Vec<data.Caller> { [.Agent, .Minion { board: HOME }, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] }
 fn asked_by(by: data.Caller, what: data.MissionCommand) -> data.Ask { data.Ask { change: "${std.json.encode<data.Caller>(by)}${std.json.encode<data.MissionCommand>(what)}", by, command: .Mission(what.clone()) } }
-fn speaking() -> Vec<data.MissionCommand> { [.Continue { mission: MISSION, stage: .None }, .Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }] }
+fn speaking() -> Vec<data.MissionCommand> { [.Together([.RequestReview { mission: MISSION }, .Continue { mission: MISSION, stage: .None }]), .Continue { mission: MISSION, stage: .None }, .Answer { mission: MISSION, question: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, answer: "Yes" }] }
 
 test "the rules of missions hear who asked just as it came" {
     provide { files.Fake, TitleRules, Hears, Plain, OnThisMac } {
