@@ -77,6 +77,7 @@ test "Grafana's token goes to the saved address and only if it was entered for t
             assert (try engine.Keeper.save_settings("/data", json.keep(settings.clone()), base.Moment { ms: 0 })).is_ok() == is_saved
             assert (try outside.Grafana.names(.GrafanaSources)).is_ok() == !asks.is_empty()
         } }
-        assert outside.asked(system) == ["GET $asks/api/datasources"].filter({ _ => !asks.is_empty() })
+        let want: Vec<str> = if asks.is_empty() { [] } else { ["GET $asks/api/datasources"] }
+        assert outside.asked(system) == want
     }
 }
