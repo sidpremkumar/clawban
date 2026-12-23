@@ -140,7 +140,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/services/tests.rs` `without_an_outside_there_is_nothing_to_act_with` | not covered: an engine in Blood always has an outside; its dry run is the gate's |
 | `clawban-engine/src/services/tests.rs` `rex_is_listened_to_while_it_is_turned_on` | later: step 6: `monitor`: when it listens to Rex |
 | `clawban-engine/src/services/tests.rs` `what_a_mission_leaves_to_do_is_done_by_itself` | later: step 6: `monitor`: a mission mate starts by itself |
-| `clawban-engine/src/services/tests.rs` `a_broken_outbox_is_among_the_troubles` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
+| `clawban-engine/src/services/tests.rs` `a_broken_outbox_is_among_the_troubles` | `engine/rusts_tests.blood` "a list that can't be read stays, and the user hears of it" |
 | `clawban-engine/src/services/tests.rs` `boards_whose_saving_panics_are_among_the_troubles_until_they_are_saved` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `keys_that_cant_be_read_are_among_the_troubles_and_stay_as_they_are` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `the_view_state_is_saved_a_moment_after_it_changed` | later: step 8: `mac`: `ui-state.json` is the app's |

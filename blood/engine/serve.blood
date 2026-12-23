@@ -52,6 +52,7 @@ priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment { ms: std.s
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {
     let hub: Hub = Hub.open(listener)?
+    s.owner.take_rusts(today())
     while !s.is_over() { s.turn(mut hub, listener)? }
 }
 

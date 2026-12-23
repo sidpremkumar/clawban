@@ -155,8 +155,14 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   file. The Rust app keeps `changes` and `outbox` as unknown keys of the file.
 - **Messages to captains, minions and mission mates** are `outbox` in `workspace.json`, saved with the change they come from.
   After a spell with the Rust app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
-  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). The Rust app's own `outbox.json` isn't
-  read. Step 10 looks at what a switch does with messages that wait there.
+  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). A message's age
+  is its own `since`, never the file's.
+- **The Rust app's unsent messages**, in its `outbox.json`, are taken over once, at the engine's start: for each captain, minion and
+  mission mate they are shown as from before the change, and go out only if the user sends them again. Then the file goes. Left
+  there, the Rust app would send them by itself after a change back, a second time if they went out here. So the Rust app
+  doesn't know of them any more, and they wait in `workspace.json`. A file that can't be read stays, and Clawban says so.
+- **No answer to a secret request is in `workspace.json`.** It is handed to the agent's app and forgotten; if it doesn't arrive, the
+  request is still open and asks again. The hash in `changes` leaves out the text of an answer and the value of a key.
 - Ids and time come from `base`. An id Clawban makes is a `base.Id`; one from elsewhere is a `base.TextId`.
 
 - **JSON is derived; only three things are written by hand.** Blood's derive reads and writes every record here, so no record has

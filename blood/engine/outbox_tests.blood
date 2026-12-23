@@ -151,6 +151,45 @@ test "a message that waited for more than a day, as after a spell with the Rust 
     }
 }
 
+test "the age is the message's own, whatever the Rust app saved in between" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(asking("a", "tell one"), AT)?
+        // Days later the Rust app changes something and sends messages of its own. It writes the file anew, with a list it doesn't know.
+        let file: files.Folder = files.Folder.open(FOLDER)?
+        let theirs: std.json.Value = std.json.Value.parse(std.text.from_utf8_lossy(file.load(FILE, MOST_BYTES)? ?? []))?
+        file.save(FILE, std.bytes.of_str(std.json.encode<std.json.Value>(theirs).replace("Water", "Dig")))?
+        let next: Owner = opened("two")?
+        let days: base.Moment = later(300_000)
+        assert letters(next)[0].since == AT && next.boards.value.outbox == o.boards.value.outbox
+        // A new message is no part of the old one, and is the only one to go.
+        let _ = next.act(asking("b", "tell two"), days)?
+        assert next.due(days).map({ m => m.text.clone() }) == ["tell two"]
+        assert troubles(next)? == ["A message didn't reach the captain of Garden: it waited for more than a day."]
+    }
+}
+
+test "what an agent asked for in secret is never in the file, nor anything to guess it from" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(asking("m", "tell one"), AT)?
+        let hashes: Vec<u64> = []
+        for (change, secret) in [("a", "made-up-secret"), ("b", "another")] {
+            let command: data.Command = .Agent(.Answer { thread: base.TextId<base.of.Thread> { text: "t" }, request: "r", picked: [], text: .Some(secret.clone()) })
+            let done: Done = o.act_all([data.Ask { change: change.clone(), by: .User, command: command.clone() }], AT)
+            // It is only handed on. When it doesn't arrive, the request is still open and asks again.
+            assert done.answers[0].is_ok() && done.after == [command.clone()]
+            let saved: str = std.text.from_utf8_lossy(files.Folder.open(FOLDER)?.load(FILE, MOST_BYTES)? ?? [])
+            assert saved.contains("tell one") && !saved.contains(secret)
+            hashes.push(hash_of(data.Ask { change: "same", by: .User, command }))
+        }
+        assert hashes[0] == hashes[1] && letters(o).len() == 1
+        assert hash_of(asking("same", "x")) != hash_of(asking("same", "y"))
+    }
+}
+
 test "the newest hundred that were given up are kept" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?

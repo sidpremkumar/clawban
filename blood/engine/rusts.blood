@@ -1,0 +1,81 @@
+/// The Rust app keeps its unsent messages in `outbox.json`. After a change to this app they are taken over once, given up:
+/// they are shown, and go out only when the user says so. The file goes, or the Rust app would send them as well as soon as
+/// somebody changes back.
+namespace engine
+
+const RUSTS: str = "outbox.json"
+/// Its name from when the Rust app can't find it any more until its messages are saved here.
+const TAKEN: str = "outbox.json.taken"
+const FROM_BEFORE: str = "it still waited when you changed over from the older Clawban. It goes out only if you send it again."
+
+@derive(std.Json) priv struct RustLine { text: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct RustBatch {
+    id: str
+    @std.Json(rename: "threadID") thread: str
+    lines: Vec<RustLine>
+    /// Any means that it may have arrived.
+    failed_sends: u32
+    first_failed_at: Option<base.Moment> = .None
+}
+@derive(std.Json) priv struct RustOutbox { version: u32, pending: Map<str, Vec<RustLine>>, batches: Vec<RustBatch> }
+
+priv fn read(bytes: Vec<u8>) -> Vec<RustBatch> fails { data.Refused } {
+    let all: RustOutbox = std.json.decode<RustOutbox>(std.text.from_utf8_lossy(bytes)) catch { _ => fail data.Refused { why: "$RUSTS can't be read. Clawban leaves it as it is." } }
+    if all.version != 2 { fail data.Refused { why: "$RUSTS is from another version. Clawban leaves it as it is." } }
+    let out: Vec<RustBatch> = move all.batches
+    for thread in all.pending.keys_view() {
+        let lines: Vec<RustLine> = all.pending.lookup(thread) ?? []
+        // Lines that were never sent have no id. This one is the same when the same file is read again.
+        let words: str = std.json.encode<Vec<RustLine>>(lines)
+        let hash: [u8; 32] = std.crypto.sha256(std.bytes.of_str("$thread $words"))
+        out.push(RustBatch { id: std.text.to_hex(hash[..].to_vec()), thread: thread.clone(), lines, failed_sends: 0 })
+    }
+    out.filter({ b => !b.lines.is_empty() })
+}
+
+/// The board and the seat of a thread.
+priv fn seat_of(boards: data.Workspace, thread: str) -> Option<(base.Id<base.of.Board>, data.Seat)> {
+    for b in boards.boards {
+        if b.value.captain is .Some(who) && who.value.thread_id.text == thread { return .Some((b.value.id, .Captain)) }
+        if b.value.minion is .Some(who) && who.value.thread_id.text == thread { return .Some((b.value.id, .Minion)) }
+        for m in boards.missions.lookup(b.value.id.text()) ?? [] {
+            if m.value.mate is .Some(who) && who.value.thread_id.text == thread { return .Some((b.value.id, .MissionMate(m.value.id))) }
+        }
+    }
+    .None
+}
+
+/// At the start, before anything is sent. What fails is told in `Health` and tried again at the next start.
+pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
+    let came: Result<(), data.Refused> = try {
+        // First what an engine before this one didn't finish with.
+        o.take(at, true)?
+        o.take(at, false)?
+    }
+    if came is .Err(why) {
+        o.left_behind = .Some(data.Trouble { since: at, text: why.why })
+        o.tell([.Health])
+    }
+}
+
+priv fn Owner.take(mut o: Owner, at: base.Moment, is_again: bool) needs { Rules, Saves } fails { data.Refused } {
+    let folder: files.Folder = o.folder.clone()
+    let bytes: Vec<u8> = (folder.load(if is_again { TAKEN } else { RUSTS }, MOST_BYTES) catch { e => fail data.Refused { why: e.text() } }) ?? return
+    let batches: Vec<RustBatch> = read(bytes)?
+    if batches.is_empty() && !is_again { return }
+    if !is_again {
+        std.sys.Fs.rename(std.path.join(o.home, RUSTS), std.path.join(o.home, TAKEN)) catch { _ => fail data.Refused { why: "$RUSTS can't be taken over. Clawban leaves it as it is." } }
+    }
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    for b in batches {
+        // For a thread nobody has any more the Rust app forgets them too.
+        let .Some((board, seat)) = seat_of(next.value, b.thread) else { continue }
+        if next.value.outbox.any({ l => l.value.id == b.id }) { continue }
+        next.value.outbox.push(json.keep(data.Letter {
+            at, board, given_up: .Some(FROM_BEFORE), id: b.id.clone(), is_out: is_again || b.failed_sends > 0
+            lines: b.lines.map({ l => l.text.clone() }), seat, since: b.first_failed_at ?? at
+        }))
+    }
+    if next != o.boards && o.commit(next, at) is .Some(why) { fail why }
+    folder.remove(TAKEN) catch { e => fail data.Refused { why: e.text() } }
+}
