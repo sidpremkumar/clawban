@@ -325,10 +325,10 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
 other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`. Every call through it comes back: after 30 seconds,
-or five and a half minutes for a start, a picture and a new ticket. A connection that breaks is tried once more, a command with the
+or five and a half minutes for what `Command.takes_long` names: a start, a picture, a new ticket and signing in. A connection that breaks is tried once more, a command with the
 same `change`, and an engine that isn't there is waited for up to 10 seconds. After a time limit nothing is asked again: `Gone` says
-that it may have happened. A start, a picture and a new ticket aren't asked again either: they are
-answered only once something outside is done, and the next engine wouldn't know them. Tests of screens, tools and watchers take `data.FakeEngine`.
+that it may have happened. What takes long isn't asked again either: it is
+answered only once something outside is done, and the next engine wouldn't know it. Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
