@@ -19,10 +19,10 @@
 | `clawban-kit/src/webview/message.rs` `a_message_from_another_frame_is_refused_whatever_it_says` | `shell/page_tests.blood` "a page can't load anything into a frame, and an empty one can't speak for it" |
 | `clawban-kit/src/webview/message.rs` `messages_of_the_wrong_shape_are_refused` | `shell/page_tests.blood` "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts". What the text says is read in step 8 |
 | `clawban-kit/src/webview/message.rs` `pick_from_message` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
-| `clawban-kit/src/webview/picker.rs` `quote_names_the_source_text_and_selector` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
+| `clawban-kit/src/webview/picker.rs` `quote_names_the_source_text_and_selector` | `kit/webview/themed_tests.blood` "a quote names its page, what the part says or is, and where" |
 | `clawban-kit/src/webview/picker.rs` `reference_names_the_canvas_by_title_version_and_id` | `screens/canvases/canvases_tests.blood` "a tab is named in the chat with ⌘ held, and its menu opens by right click and by ⇧F10" |
 | `clawban-kit/src/webview/picker.rs` `insert_puts_the_quote_on_its_own_line_and_leaves_room_for_the_question` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
-| `clawban-kit/src/webview/picker.rs` `script_carries_the_accent_and_posts_to_the_handler` | later: step 8: ⌘-click on a page and the quote it makes come with the canvases screen |
+| `clawban-kit/src/webview/picker.rs` `script_carries_the_accent_and_posts_to_the_handler` | `shell/page_tests.blood` "a real click with ⌘ held picks the part it is on, and a script's never does". The colour is the page's own `--accent` |
 | `clawban-kit/src/webview/wheel.rs` `a_page_keeps_the_wheel_until_it_has_no_room_that_way` | `shell/page_tests.blood` "a page keeps the wheel until it has no room that way" |
 | `clawban-kit/src/webview/wheel.rs` `what_cannot_be_read_leaves_the_wheel_to_the_page` | not covered: only our own script can post to it, from a world the page can't reach; `shell/page_tests.blood` "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts" checks that |
 | `clawban-kit/src/webview/tests.rs` `a_page_lies_on_the_window_or_on_white` | `scripts/drive/cases/windows/canvas.txt`: `pixel` |

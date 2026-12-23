@@ -217,7 +217,7 @@ pub fn Call.mission(call: Call, text: Option<str>, board: data.Board) -> data.Mi
     let all: Vec<data.Mission> = missions_on(board.id)?
     let wanted: str = (text ?? "").trim()
     let id: Option<base.Id<base.of.Mission>> = if linked(wanted) is .Some(.Mission(known)) { .Some(known) } else { base.Id.parse<base.of.Mission>(wanted) }
-    let open: Vec<data.Mission> = all.filter({ m => !(m.phase is .Done | .Cancelled) })
+    let open: Vec<data.Mission> = all.filter({ m => m.phase.is_open() })
     let key: str = letters_of(wanted)
     let named: Option<data.Mission> = all.find({ m => is_id(m, id) })
     if named.is_none() && !key.is_empty() { named = only(all.filter({ m => letters_of(m.title) == key })) }
