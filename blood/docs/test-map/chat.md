@@ -139,9 +139,9 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/model.rs` `a_hidden_model_is_listed_only_while_it_is_used` | later: step 8: the list of models |
 | `mac/src/screens/captain/model.rs` `a_model_t3_no_longer_lists_is_named_on_top` | later: step 8: the list of models |
 | `mac/src/screens/captain/model.rs` `picking_a_level_changes_only_that` | later: step 8: the list of models |
-| `mac/src/screens/captain/picker.rs` `a_project_t3_cant_list_says_why` | later: step 8: picking a captain's project |
-| `mac/src/screens/captain/pressure.rs` `the_ratio_says_how_it_was_counted` | later: step 8: how full a conversation is |
-| `mac/src/screens/captain/pressure.rs` `a_digest_says_who_wrote_it_when_and_where` | later: step 8: how full a conversation is |
+| `mac/src/screens/captain/picker.rs` `a_project_t3_cant_list_says_why` | `screens/captain/seat_tests.blood` "a captain is picked from the project's threads, unless the board got another one meanwhile" |
+| `mac/src/screens/captain/pressure.rs` `the_ratio_says_how_it_was_counted` | `screens/captain/seat_tests.blood` "how full a chat is, in words" |
+| `mac/src/screens/captain/pressure.rs` `a_digest_says_who_wrote_it_when_and_where` | not covered: the panel doesn't show the handoff. Whether it will do is the engine's to say, when the user presses Replace: `crew/handoff_tests.blood` |
 | `mac/src/screens/captain/pressure.rs` `a_new_session_is_told_of_with_what_became_of_the_old_one` | later: step 8: how full a conversation is |
 | `mac/src/screens/captain/pull_card.rs` `it_opens_once_the_pointer_rested_on_a_link` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/pull_card.rs` `another_links_card_opens_sooner` | later: step 8: what is known of a pull request comes from the engine |
@@ -164,9 +164,9 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/drafts.rs` `a_message_in_a_review_goes_with_its_thread_or_the_review_mode` | later: step 8: a draft that holds the captain's updates back |
 | `mac/src/screens/captain/tests/drafts.rs` `a_message_to_an_agent_lives_as_long_as_its_card_has_it` | later: step 8: a draft that holds the captain's updates back |
 | `mac/src/screens/captain/tests/note.rs` `the_captain_hears_the_missions_open_decisions_with_or_without_a_minion` | later: step 8: the notes that go with a message |
-| `mac/src/screens/captain/tests/pressure.rs` `the_gauge_shows_only_when_a_conversation_is_nearly_full` | later: step 8: how full a conversation is |
+| `mac/src/screens/captain/tests/pressure.rs` `the_gauge_shows_only_when_a_conversation_is_nearly_full` | `screens/captain/seat_tests.blood` "how full a chat is, in words" |
 | `mac/src/screens/captain/tests/pressure.rs` `the_panel_is_used_from_the_keyboard_and_a_dry_run_says_what_it_would_do` | later: step 8: how full a conversation is |
-| `mac/src/screens/captain/tests/pressure.rs` `a_session_that_was_asked_is_waited_for_until_its_digest_is_there` | later: step 8: how full a conversation is |
+| `mac/src/screens/captain/tests/pressure.rs` `a_session_that_was_asked_is_waited_for_until_its_digest_is_there` | `screens/captain/seat_tests.blood` "a full chat warns in the line, and its captain is replaced once, by whoever is there then". The engine says that it asked, and the user tries again |
 | `mac/src/screens/captain/tests/pressure.rs` `what_came_of_it_is_said_and_a_draft_goes_to_the_new_session` | later: step 8: how full a conversation is |
 | `mac/src/screens/captain/tests/pull_card.rs` `a_card_opens_over_a_link_and_closes_after_the_pointer_left` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/tests/pull_card.rs` `it_stays_while_the_pointer_is_on_it` | later: step 8: what is known of a pull request comes from the engine |
