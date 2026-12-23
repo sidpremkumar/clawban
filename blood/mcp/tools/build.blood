@@ -65,7 +65,7 @@ fn review_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
     let row: data.MissionRow = call.picked(page.board)?
     let title: str = row.mission.title.clone()
     let .Some(verdict) = call.choice("verdict", VERDICTS)? else {
-        if row.mission.phase != .Approve { fail refused("\"$title\" has no plan waiting for approval (phase: ${phase_name(row.mission.phase)}).") }
+        if row.mission.phase != .Approve { fail refused("\"$title\" has no plan waiting for approval (phase: ${row.mission.phase.label()}).") }
         let words: str = "The plan for \"$title\" (plan_revision ${row.mission.plan_revision ?? 0}). Vet all 5 lenses, then call clawban_review_plan with a verdict."
         return said(words, plan_info(row, cards_on(page.board.id)?))?
     }
@@ -97,7 +97,7 @@ fn check_result(call: Call) -> Said needs { data.Engine } fails { data.Refused, 
     let row: data.MissionRow = call.picked(page.board)?
     let title: str = row.mission.title.clone()
     if call.words("check")?.is_none() && call.words("result")?.is_none() {
-        if row.mission.phase != .Checks { fail refused("\"$title\" isn't in Checks (phase: ${phase_name(row.mission.phase)}); the closing checks run once every stage is merged.") }
+        if row.mission.phase != .Checks { fail refused("\"$title\" isn't in Checks (phase: ${row.mission.phase.label()}); the closing checks run once every stage is merged.") }
         let words: str = "Mission \"$title\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call clawban_check_result once per check with check, result (pass or fail), summary and findings."
         return said(words, build_info(row, cards_on(page.board.id)?))?
     }
@@ -107,7 +107,7 @@ fn check_result(call: Call) -> Said needs { data.Engine } fails { data.Refused, 
     let answer: data.Answer = call.act("check", .Mission(.Check { mission: row.mission.id, check }))?
     let now: data.MissionRow = mission_row(page.board.id, row.mission.id)?
     let is_done: bool = now.mission.phase == .Done
-    let words: str = "Recorded ${check_name(kind)} ${if passed { "PASS" } else { "FAIL" }} on \"$title\". The user sees it on the Checks card${if is_done { "; both checks passed, so the mission is done" } else { "" }}."
+    let words: str = "Recorded ${kind.label()} ${if passed { "PASS" } else { "FAIL" }} on \"$title\". The user sees it on the Checks card${if is_done { "; both checks passed, so the mission is done" } else { "" }}."
     if call.told(now.mission, answer) is .Some(told) { words.push(" $told") }
     else if is_done { words.push(" Tell the user in the chat that it's done, with what each check found.") }
     else if !passed { words.push(" Tell the user what it found and propose fixes as new cards (`clawban_add_cards`, then `clawban_update_mission` add_cards); never merge.") }
