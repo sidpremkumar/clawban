@@ -1,0 +1,22 @@
+namespace engine.main
+
+test "the time of this Mac is as far ahead of UTC as its own `date` says, in winter and in summer" {
+    provide { std.sys.Host, Zones } {
+        let dir = std.r#test.TempDir.with_prefix("zone")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for second in [1_768_478_400i64, 1_784_116_800i64] {
+            let file = dir.join("at-$second")?
+            let command = std.sys.command("/bin/sh")
+            for arg in ["-c", "/bin/date -r $second +%z > '$file'"] { std.sys.arg(mut command, arg) }
+            let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+            let end = try child.wait_within(30_000_000_000)
+            std.sys.IoChild.abort(move child)
+            assert if end is .Ok(how) { how.is_some() } else { false }
+            // Such as -0730.
+            let said = std.sys.Fs.read_text(file)?.trim().clone()
+            let (hours, minutes) = (std.num.parse_i64(said[1..3]) ?? 99, std.num.parse_i64(said[3..5]) ?? 99)
+            let ahead = (hours * 60 + minutes) * (if said.starts_with("-") { -1 } else { 1 })
+            assert zone_minutes(base.Moment { ms: second * 1000 }) == ahead
+        }
+    }
+}

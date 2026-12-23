@@ -1,0 +1,6 @@
+namespace engine.main
+
+pub shareable extern service Zones { fn seconds(at: i64) -> i64 = "engine_main_zone"; }
+
+/// How far the time on this Mac is ahead of UTC at that moment. It changes with a journey, and in spring and autumn.
+pub fn zone_minutes(at: base.Moment) -> i64 needs { Zones } { Zones.seconds(at.ms / 1000) / 60 }
