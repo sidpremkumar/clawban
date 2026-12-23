@@ -1,0 +1,177 @@
+/// Messages to captains, minions and mission mates. One is saved with the change it comes from and stays until it arrived,
+/// so none is lost when the engine ends in between. None goes out twice as far as the agent's app can tell them apart.
+namespace engine
+
+const OUTBOX: str = "outbox"
+/// How often a message is tried before it is left to the user.
+pub const MOST_TRIES: u32 = 5
+/// What goes before a message that may be there already, for an app that can't tell.
+pub const MAY_BE_THERE: str = "[Clawban] (retried) An earlier send of the lines below failed or timed out, so some may have reached you already. Don't act on a line twice."
+
+@derive(std.Json, Eq) struct Letter {
+    /// The message keeps it at every try.
+    id: str
+    board: base.Id<base.of.Board>
+    /// Whoever has it when the message goes out.
+    seat: data.Seat
+    lines: Vec<str>
+    since: base.Moment
+    /// Not before this.
+    at: base.Moment
+    tries: u32 = 0
+    /// A send of it began, so it may have arrived.
+    is_out: bool = false
+    /// It was tried often enough. Only the user sends it again.
+    is_dead: bool = false
+    why: str = ""
+}
+
+/// One message to send now. With `may_be_there` its app is asked for `id` first, and `MAY_BE_THERE` goes before the text when
+/// it can't tell.
+pub struct Message { pub id: str, pub to: data.Coordinator, pub text: str, pub may_be_there: bool }
+
+pub enum Sent {
+    Arrived
+    /// The agent can't take one now, and surely got nothing.
+    NotNow
+    /// It may have arrived all the same.
+    Failed { why: str }
+}
+
+/// 30 seconds, then twice as long each time, and never more than five minutes.
+fn wait_after(tries: u32) -> base.Span {
+    let seconds: i64 = 30
+    for _ in 1..std.num.min<u32>(tries, 5) { seconds *= 2 }
+    base.Span.seconds(std.num.min<i64>(seconds, 300))
+}
+
+/// Behind what waits for the same seat, and together with the last of it when that was never tried.
+fn put_down(mut letters: Vec<Letter>, move id: str, board: base.Id<base.of.Board>, seat: data.Seat, text: str, at: base.Moment) {
+    let last: Option<u64> = .None
+    for i in 0..letters.len() { if letters[i].board == board && letters[i].seat == seat { last = .Some(i) } }
+    if last is .Some(i) && !letters[i].is_out && !letters[i].is_dead { return letters[i].lines.push(text.clone()) }
+    letters.push(Letter { id, board, seat, lines: [text.clone()], since: at, at })
+}
+
+/// Who has the seat. `is_there` is false when the board or the mission is gone, and with it the need for the message.
+fn seated(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat) -> (Option<data.Coordinator>, bool) {
+    for board in boards.boards {
+        if board.value.id != id { continue }
+        let kept: Option<json.Kept<data.Coordinator>> = match seat {
+            .Captain => board.value.captain.clone()
+            .Minion => board.value.minion.clone()
+            .MissionMate(mission) => {
+                for list in boards.missions.values_view() {
+                    for m in list { if m.value.id == mission { return (if m.value.mate is .Some(mate) { .Some(mate.value.clone()) } else { .None }, true) } }
+                }
+                return (.None, false)
+            }
+        }
+        return (if kept is .Some(who) { .Some(who.value.clone()) } else { .None }, true)
+    }
+    (.None, false)
+}
+
+/// The places of the letters that are next for their seats. None overtakes an older one, except one that is given up.
+fn first_in_line(letters: Vec<Letter>) -> Vec<u64> {
+    let first: Vec<u64> = []
+    for i in 0..letters.len() {
+        if !letters[i].is_dead && !first.any({ f => letters[f].board == letters[i].board && letters[f].seat == letters[i].seat }) { first.push(i) }
+    }
+    first
+}
+
+/// What goes out now. It is noted in the file before, so that the next engine knows of it. When that fails nothing goes.
+pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, Saves } {
+    if at.ms < o.not_before.ms { return [] }
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    let all: Vec<Letter> = own_list<Letter>(next, OUTBOX) catch { data.Refused { .. } => return [] }
+    let letters: Vec<Letter> = all.filter({ l => seated(next.value, l.board, l.seat).1 })
+    let (out, before): (Vec<Message>, Vec<(str, bool)>) = ([], [])
+    for i in first_in_line(letters) {
+        if letters[i].at.ms > at.ms || o.on_way.contains_str(letters[i].id) { continue }
+        let .Some(to) = seated(next.value, letters[i].board, letters[i].seat).0 else { continue }
+        before.push((letters[i].id.clone(), letters[i].is_out))
+        out.push(Message { id: letters[i].id.clone(), to, text: std.text.join(letters[i].lines, "\n\n"), may_be_there: letters[i].is_out })
+        letters[i].is_out = true
+    }
+    if letters == all && out.is_empty() { return [] }
+    set_own_list<Letter>(mut next, OUTBOX, letters)
+    if o.commit(next, at) is .Some(_) {
+        // The disk is no better at once, and without a pause this would go round and round.
+        o.not_before = at.plus(base.Span.seconds(10))
+        return []
+    }
+    for (id, was_out) in before { o.on_way.insert(id.clone(), was_out) }
+    out
+}
+
+/// How a message went that `due` gave out.
+pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) needs { Rules, Saves } {
+    let was_out: bool = o.on_way.remove(id) ?? return
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    let letters: Vec<Letter> = own_list<Letter>(next, OUTBOX) catch { data.Refused { .. } => return }
+    let i: u64 = letters.find_index({ l => l.id == id }) ?? return
+    match how {
+        .Arrived => { letters = letters.filter({ l => l.id != id }) }
+        .NotNow => {
+            letters[i].is_out = was_out
+            letters[i].at = at.plus(base.Span.seconds(60))
+        }
+        .Failed { why } => {
+            letters[i].tries += 1
+            letters[i].at = at.plus(wait_after(letters[i].tries))
+            letters[i].is_dead = letters[i].tries >= MOST_TRIES
+            letters[i].why = why.clone()
+        }
+    }
+    set_own_list<Letter>(mut next, OUTBOX, letters)
+    // When this can't be saved the message is asked for once more, as one that may be there.
+    let _ = o.commit(next, at)
+}
+
+/// The user sends again what was given up on a board. How many there are.
+pub fn Owner.send_again(mut o: Owner, board: base.Id<base.of.Board>, at: base.Moment) -> u64 needs { Rules, Saves } fails { data.Refused } {
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    let (letters, count): (Vec<Letter>, u64) = (own_list<Letter>(next, OUTBOX)?, 0)
+    for i in 0..letters.len() {
+        if letters[i].board != board || !letters[i].is_dead { continue }
+        letters[i].is_dead = false
+        letters[i].tries = 0
+        letters[i].at = at
+        count += 1
+    }
+    set_own_list<Letter>(mut next, OUTBOX, letters)
+    if o.commit(next, at) is .Some(why) { fail why }
+    count
+}
+
+/// When `due` has something next. One for an empty seat waits until somebody has it, which takes a command.
+pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
+    let letters: Vec<Letter> = own_list<Letter>(o.boards, OUTBOX) catch { data.Refused { .. } => return .None }
+    let next: Option<base.Moment> = .None
+    for i in first_in_line(letters) {
+        if o.on_way.contains_str(letters[i].id) || seated(o.boards.value, letters[i].board, letters[i].seat).0.is_none() { continue }
+        if next is .Some(at) && at.ms <= letters[i].at.ms { continue }
+        next = .Some(letters[i].at)
+    }
+    if next is .Some(at) && at.ms < o.not_before.ms { .Some(o.not_before) } else { next }
+}
+
+/// What the user has to know: messages that were given up, and those nobody is there for.
+fn undelivered(boards: json.Kept<data.Workspace>) -> Vec<data.Trouble> {
+    let letters: Vec<Letter> = own_list<Letter>(boards, OUTBOX) catch {
+        data.Refused { why, .. } => return [data.Trouble { since: base.Moment { ms: 0 }, text: why }]
+    }
+    let out: Vec<data.Trouble> = []
+    for l in letters {
+        let (who, is_there): (Option<data.Coordinator>, bool) = seated(boards.value, l.board, l.seat)
+        if !is_there || (who.is_some() && !l.is_dead) { continue }
+        let seat: str = match l.seat { .Captain => "captain", .Minion => "minion", .MissionMate(_) => "mission mate" }
+        let name: str = ""
+        for b in boards.value.boards { if b.value.id == l.board { name = b.value.name.clone() } }
+        let why: str = if who.is_none() { "there is none now. It goes out once there is." } else { "it was tried $MOST_TRIES times. ${l.why}" }
+        out.push(data.Trouble { since: l.since, text: "A message didn't reach the $seat of $name: $why" })
+    }
+    out
+}

@@ -3,14 +3,17 @@ namespace engine
 /// Whoever connects is this program, `.None` for one that isn't ours.
 layer From(program: Option<data.Program>): Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .Some(Peer { program }) } }
 layer Stranger: Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> { .None } }
-layer Quiet: Outside { fn after(commands: Vec<data.Command>) {} }
+layer Quiet: Outside {
+    fn after(commands: Vec<data.Command>) {}
+    fn send(messages: Vec<Message>) {}
+}
 
 /// A server and its socket in a folder of its own. It is in /tmp, for macOS takes no longer path to a socket than 103 letters. Everything is on the test's thread, so each step is done when it returns.
 struct Bench { server: Server, hub: Hub, path: str }
 
 fn bench(dir: str, listener: std.os.Fd) -> Bench needs { Serves } fails { std.sys.IoError, files.Failed, std.json.Bad } {
     let boards: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(START)?
-    let owner: Owner = Owner.new("one", files.Folder.open(dir)?, boards, data.Settings {})
+    let owner: Owner = Owner.new("one", dir, boards, data.Settings {})?
     Bench { server: Server.new(owner, "7"), hub: Hub.open(listener)?, path: std.path.join(dir, SOCKET) }
 }
 

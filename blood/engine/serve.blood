@@ -23,8 +23,12 @@ pub shareable service Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer>; 
     waits_after: Option<u64> = .None
 }
 
-/// Outside of the boards, whoever starts the engine does what `after` says.
-pub shareable service Outside { fn after(commands: Vec<data.Command>); }
+/// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. How a message went it says
+/// with `Owner.sent`.
+pub shareable service Outside {
+    fn after(commands: Vec<data.Command>);
+    fn send(messages: Vec<Message>);
+}
 
 pub struct Server {
     pub owner: Owner
@@ -64,6 +68,8 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves 
         }
     }
     s.act(mut hub, acts)
+    let messages: Vec<Message> = s.owner.due(today())
+    if !messages.is_empty() { Outside.send(messages) }
     s.tell_all(mut hub)
 }
 
@@ -76,7 +82,11 @@ fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
     s.has_quit || (!s.has_app() && data.is_left_behind(false, s.alone_ms, uptime_ms()))
 }
 
-priv fn Server.wake(s: Server) -> u64 { if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS } }
+priv fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
+    let alone: u64 = if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS }
+    let .Some(at) = s.owner.next_due() else { return alone }
+    std.num.min<u64>(alone, std.sys.Clock.now() + std.num.max<i64>(at.since(today()).ms, 0).to_u64() * MS)
+}
 
 priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } {
     loop {

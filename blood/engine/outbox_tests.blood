@@ -1,0 +1,123 @@
+namespace engine
+
+fn later(seconds: i64) -> base.Moment { AT.plus(base.Span.seconds(seconds)) }
+fn seat_somebody(mut o: Owner) {
+    o.boards.value.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "captain" } }))
+}
+fn letters(o: Owner) -> Vec<Letter> fails { data.Refused } { own_list<Letter>(o.boards, OUTBOX)? }
+fn troubles(o: Owner) -> Vec<str> needs { Rules } fails { data.Refused } {
+    if o.read(.Health)? is .Health(list) { list.map({ t => t.text.clone() }) } else { [] }
+}
+
+/// An agent's app, which knows a message by its id, as T3 does.
+struct App { got: Vec<(str, str)> }
+fn App.take(mut a: App, m: Message) { if !a.got.any({ g => g.0 == m.id }) { a.got.push((m.id.clone(), m.text.clone())) } }
+
+test "an engine that ends before, during or after a send loses no message and sends none twice" {
+    // Where it ends: before it asked what is due, before the send, after it, and once that was noted.
+    for end in 0..4u64 {
+        provide { files.Fake, Titles } {
+            let app: App = App { got: [] }
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            let _ = o.act(asking("a", "tell one"), AT)?
+            assert letters(opened("disk")?)?.len() == 1
+            if end > 0 {
+                let out: Vec<Message> = o.due(AT)
+                assert out.len() == 1 && !out[0].may_be_there && out[0].to.thread_id.text == "captain" && o.due(AT).is_empty()
+                if end > 1 { app.take(out[0]) }
+                if end > 2 { o.sent(out[0].id, .Arrived, AT) }
+            }
+            let next: Owner = opened("two")?
+            // The same change again brings no second message.
+            let _ = next.act(asking("a", "tell one"), AT)?
+            for m in next.due(AT) {
+                assert m.may_be_there == (end > 0)
+                app.take(m)
+                next.sent(m.id, .Arrived, AT)
+            }
+            assert app.got.len() == 1 && app.got[0].1 == "tell one"
+            assert next.due(later(9_999)).is_empty() && letters(opened("three")?)?.is_empty() && next.next_due().is_none()
+        }
+    }
+}
+
+test "a message that fails is tried five times, then the user hears of it and can send it again" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(asking("a", "tell one"), AT)?
+        let at: base.Moment = AT
+        for wait in [30i64, 60, 120, 240, 0] {
+            let out: Vec<Message> = o.due(at)
+            assert out.len() == 1 && out[0].may_be_there == (at != AT) && troubles(o)?.is_empty()
+            o.sent(out[0].id, .Failed { why: "T3 doesn't answer." }, at)
+            // Not a moment too soon.
+            assert o.due(at.plus(base.Span { ms: wait * 1000 - 1 })).is_empty()
+            at = at.plus(base.Span.seconds(wait))
+            assert o.next_due() == (if wait > 0 { .Some(at) } else { .None })
+        }
+        assert o.due(later(99_999)).is_empty()
+        assert troubles(opened("two")?)? == ["A message didn't reach the captain of Garden: it was tried 5 times. T3 doesn't answer."]
+        assert o.news("one", o.last() - 1).events == [.Changed(.Health)]
+        // A newer one doesn't wait for it, and once it is asked for again it goes first.
+        let _ = o.act(asking("b", "tell two"), at)?
+        let newer: Vec<Message> = o.due(at)
+        assert newer.map({ m => m.text.clone() }) == ["tell two"]
+        o.sent(newer[0].id, .Failed { why: "" }, at)
+        assert o.send_again(HOME, at)? == 1 && o.send_again(HOME, at)? == 0 && troubles(o)?.is_empty()
+        let again: Vec<Message> = o.due(at.plus(base.Span.hours(1)))
+        assert again.map({ m => m.text.clone() }) == ["tell one"] && again[0].may_be_there
+    }
+}
+
+test "messages for one seat go in their order, and those that wait go together" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(asking("a", "tell one"), AT)?
+        let first: Vec<Message> = o.due(AT)
+        let _ = o.act_all([asking("b", "tell two"), asking("c", "tell three")], AT)
+        assert o.due(AT).is_empty()
+        // It couldn't take one just now, so nothing of it is there and no try is counted.
+        o.sent(first[0].id, .NotNow, AT)
+        assert o.due(later(59)).is_empty() && !letters(o)?[0].is_out && letters(o)?[0].tries == 0
+        let same: Vec<Message> = o.due(later(60))
+        assert same.len() == 1 && same[0].id == first[0].id && !same[0].may_be_there
+        o.sent(same[0].id, .Arrived, later(60))
+        assert o.due(later(60)).map({ m => m.text.clone() }) == ["tell two\n\ntell three"]
+    }
+}
+
+test "a message waits for an empty seat, goes to whoever has it then, and goes with its board" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let _ = o.act(asking("a", "tell one"), AT)?
+        assert o.due(AT).is_empty() && o.next_due().is_none()
+        assert troubles(o)? == ["A message didn't reach the captain of Garden: there is none now. It goes out once there is."]
+        seat_somebody(mut o)
+        assert troubles(o)?.is_empty() && o.next_due() == .Some(AT) && o.due(AT).len() == 1
+        let gone: Owner = opened("two")?
+        gone.boards.value.boards.clear()
+        assert gone.due(AT).is_empty() && letters(gone)?.is_empty() && troubles(gone)?.is_empty()
+    }
+}
+
+test "nothing goes out that couldn't be noted, and a list nobody can read is left alone" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(asking("a", "tell one"), AT)?
+        std.sys.Fs.remove_tree(FOLDER)?
+        assert o.due(AT).is_empty() && !letters(o)?[0].is_out
+        // It asks again after a pause, not at once.
+        assert o.next_due() == .Some(later(10)) && o.due(later(9)).is_empty()
+        let _ = files.Folder.open(FOLDER)?
+        assert o.due(later(10)).len() == 1
+        let odd: json.Extra = json.Extra { key: OUTBOX, raw: "[{\"newer\":true}]" }
+        o.boards.extras = [odd.clone()]
+        assert why(try o.act(asking("b", "tell two"), AT)).starts_with("Clawban can't read its list of outbox")
+        let _ = o.act(asking("c", "Mow"), AT)?
+        assert o.boards.extras == [odd] && titles(o) == ["Mow", "Weed"] && o.due(later(99)).is_empty() && troubles(o)?.len() == 1
+    }
+}

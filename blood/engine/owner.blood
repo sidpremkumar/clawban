@@ -18,7 +18,13 @@ pub struct Owner {
     pub settings: data.Settings
     /// Since when the boards can't be saved, and why.
     pub trouble: Option<data.Trouble> = .None
+    /// The data folder, by its path.
+    priv home: str
     priv folder: files.Folder
+    /// Messages somebody is sending for this engine, by their ids, and whether they may have been there before.
+    on_way: Map<str, bool> = Map.new()
+    /// No message goes before this, since the last one couldn't be noted.
+    not_before: base.Moment = base.Moment { ms: 0 }
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
     priv sidebar: Option<data.Page> = .None
     priv events: Vec<data.Event> = []
@@ -29,10 +35,13 @@ pub struct Owner {
 pub bundle Rules = { data.BoardRules, data.MissionRules }
 bundle Saves = { std.sys.Fs, std.sys.Random }
 
-/// `boards` are what the file in `folder` has.
-pub fn Owner.new(name: str, move folder: files.Folder, move boards: json.Kept<data.Workspace>, move settings: data.Settings) -> Owner needs { data.BoardRules } {
+/// `boards` are what the file in `home` has.
+pub fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move settings: data.Settings) -> Owner needs { data.BoardRules, std.sys.Fs } fails { files.Failed } {
+    let folder: files.Folder = files.Folder.open(home)?
+    // What the engine before this one didn't come to.
+    remove_noted(mut boards, home)
     let sidebar: Option<data.Page> = data.BoardRules.page(boards.value, settings, .Boards)
-    Owner { name: name.clone(), boards, settings, folder, sidebar }
+    Owner { name: name.clone(), boards, settings, home: home.clone(), folder, sidebar }
 }
 
 /// What a batch came to. `answers` are in the order of the asks. `after` is for outside, and may happen now that all is saved.
@@ -50,13 +59,14 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<data.Command>) = ([], [])
+        let moves: Moves = Moves.new(next.value)
         let is_spoilt: bool = for i in 0..asks.len() {
             if refused.lookup(i) is .Some(why) {
                 answers.push(.Err(why))
                 continue
             }
             let made: bool = false
-            let came = try { make(mut next.value, o.settings, asks[i], at, mut made, mut after)? }
+            let came = try { make(mut next, o.settings, asks[i], at, mut made, mut after, mut moves)? }
             if came is .Err(why) {
                 refused.insert(i, why.clone())
                 if made { break true }
@@ -65,22 +75,37 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         } else { false }
         if is_spoilt { continue }
         if next == o.boards { return Done { answers, after } }
-        if (try o.save(next)) is .Err(why) {
-            o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
-            o.tell([.Health])
+        if o.commit(next, at) is .Some(why) {
             let none: Vec<Result<data.Answer, data.Refused>> = []
             for i in 0..asks.len() { none.push(.Err(refused.lookup(i) ?? why.clone())) }
             return Done { answers: none, after: [] }
         }
-        let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
-        o.boards = next
-        let sidebar: Option<data.Page> = data.BoardRules.page(o.boards.value, o.settings, .Boards)
-        if sidebar != o.sidebar { topics.push(.Boards) }
-        o.sidebar = sidebar
-        if o.trouble.take().is_some() { topics.push(.Health) }
-        o.tell(topics)
+        let _ = moves.write(o.home)
         return Done { answers, after }
     }
+}
+
+/// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
+fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    let saved: Result<(), data.Refused> = try {
+        note_removals(o.boards.value, mut next)?
+        o.save(next)?
+    }
+    if saved is .Err(why) {
+        o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
+        o.tell([.Health])
+        return .Some(why)
+    }
+    let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
+    let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards), undelivered(next))
+    o.boards = next
+    let sidebar: Option<data.Page> = data.BoardRules.page(o.boards.value, o.settings, .Boards)
+    if sidebar != o.sidebar { topics.push(.Boards) }
+    o.sidebar = sidebar
+    if o.trouble.take().is_some() || before != now { topics.push(.Health) }
+    o.tell(topics)
+    remove_noted(mut o.boards, o.home)
+    .None
 }
 
 /// One command.
@@ -93,14 +118,14 @@ pub fn Owner.act(mut o: Owner, ask: data.Ask, at: base.Moment) -> data.Answer ne
 }
 
 /// Makes one ask on `boards`, with all that follows from it. `made` tells whether something was changed, also when it fails.
-priv fn make(mut boards: data.Workspace, settings: data.Settings, ask: data.Ask, at: base.Moment, mut made: bool, mut after: Vec<data.Command>) -> data.Answer
+priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, at: base.Moment, mut made: bool, mut after: Vec<data.Command>, mut moves: Moves) -> data.Answer
     needs { Rules, std.sys.Random } fails { data.Refused } {
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
     let hash: u64 = if is_kept { ask.hash() } else { 0 }
     if is_kept {
         if ask.change.is_empty() { fail data.Refused { why: "A change needs an id." } }
-        if first_answer(boards, ask.change, hash)? is .Some(answer) { return answer }
+        if first_answer(kept.value, ask.change, hash)? is .Some(answer) { return answer }
     }
     // A command with a list has more than 50 letters for each thing in it.
     let ids: u64 = IDS + std.json.encode<data.Command>(ask.command).len() / 50
@@ -118,18 +143,26 @@ priv fn make(mut boards: data.Workspace, settings: data.Settings, ask: data.Ask,
             outside.push(command)
         } else {
             let now: data.Now = data.Now { at, ids: new_ids(ids)? }
-            let came: data.Outcome = apply(mut boards, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
+            let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
             made = true
+            moves.look(kept.value)
             if i == 0 { answer = came.answer }
             for command in move came.next { todo.push(command) }
         }
         i += 1
     }
-    for command in move outside { after.push(command) }
+    for command in move outside {
+        // A message is saved with the change, and goes out by itself.
+        if command is .Crew(.Tell { board, seat, text }) {
+            let letters: Vec<Letter> = own_list<Letter>(kept, OUTBOX)?
+            put_down(mut letters, new_ids(1)?[0].text(), board, seat, text, at)
+            set_own_list<Letter>(mut kept, OUTBOX, letters)
+        } else { after.push(command) }
+    }
     if is_kept {
-        boards.changes.push(json.keep(data.Done { answer: std.json.encode<data.Answer>(answer), hash, id: ask.change.clone() }))
-        let count: u64 = boards.changes.len()
-        if count > data.CHANGES_KEPT { boards.changes = boards.changes.slice(count - data.CHANGES_KEPT, count) }
+        kept.value.changes.push(json.keep(data.Done { answer: std.json.encode<data.Answer>(answer), hash, id: ask.change.clone() }))
+        let count: u64 = kept.value.changes.len()
+        if count > data.CHANGES_KEPT { kept.value.changes = kept.value.changes.slice(count - data.CHANGES_KEPT, count) }
     }
     answer
 }
@@ -203,6 +236,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Health => {
             let troubles: Vec<data.Trouble> = []
             if o.trouble is .Some(trouble) { troubles.push(trouble.clone()) }
+            for trouble in undelivered(o.boards) { troubles.push(trouble.clone()) }
             return .Health(troubles)
         }
         _ => ()
