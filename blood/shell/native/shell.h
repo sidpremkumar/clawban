@@ -31,6 +31,14 @@ void shell_slots_place(uint64_t host, const SlotAt *at, size_t count);
 // Keeps the folder that the user picked over that window until the loop takes it (opening.m).
 void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n);
 
+// Keeps which lines of a menu were picked. With `bar` it also ends the loop's wait (menu.m).
+@interface ShellMenus : NSObject
+@property NSMutableArray<NSNumber *> *picks;
+@property bool bar;
+- (void)pick:(NSMenuItem *)item;
+@end
+NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target);
+
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);
 
