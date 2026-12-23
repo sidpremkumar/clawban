@@ -50,7 +50,10 @@ test "a link to a card asks the engine for its board, and the user's own step co
     r.hear(.Link { url: at("card", 31) })
     assert r.is_on(1) && r.asks()
     r.came(page.clone())
-    assert r.is_on(3) && !r.asks()
+    assert r.is_on(3) && !r.asks() && !r.a.window.panel.left.open
+    r.hear(.Link { url: "${at("card", 31)}/chat" })
+    r.came(page.clone())
+    assert r.is_on(3) && r.a.window.panel.left.open && r.a.window.panel.left.agent_card == .Some(number(31))
     // The user goes to another board before the page comes.
     r.hear(.Link { url: "${at("card", 31)}/chat" })
     r.hear(.Side { what: .Go(.Board(number(2))) })
@@ -78,4 +81,11 @@ test "Back and Forward go through where the user was, by a link too, and past a 
     r.hear(.Do { it: .Forward })
     r.hear(.Side { what: .Forward })
     assert r.is_on(2) && r.can() == (true, false)
+}
+
+test "a web address that is pressed leaves for the browser, and one that macOS hands over doesn't" {
+    let r = rig()
+    r.page(boards(1))
+    for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Browse { url: "http://example.com/b" } }, .Link { url: "https://example.com/c" }, .Side { what: .Browse { url: "file:///usr/bin/true" } }] { r.hear(msg.clone()) }
+    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "http://example.com/b"]
 }

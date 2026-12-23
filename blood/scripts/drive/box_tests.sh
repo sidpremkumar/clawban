@@ -8,7 +8,7 @@ native=shell/native frameworks="-framework Accelerate -framework AppKit -framewo
 build() { clang -std=c23 -fobjc-arc -Wall -Wextra -Werror $frameworks "$@"; }
 build -lz -Dgetmntinfo_r_np=disks scripts/drive/picture_tests.m $native/picture.m -o build/drive/picture_tests & pictures=$!
 build scripts/drive/slot_tests.m $native/{app,composer,menu,moving,slots}.m -o build/drive/slot_tests & slots=$!
-build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m -o build/drive/opening_tests & opening=$!
+build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m $native/web.m -o build/drive/opening_tests & opening=$!
 build scripts/drive/box_tests.m $native/app.m $native/composer.m -o build/drive/box_tests
 wait $pictures
 wait $slots

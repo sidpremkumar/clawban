@@ -10,6 +10,7 @@ pub fn changed(old: data.Workspace, new: data.Workspace) -> Vec<data.Topic> {
     topics.missions(new, old)
     topics.letters(old.outbox, new.outbox)
     topics.letters(new.outbox, old.outbox)
+    if folders(old) != folders(new) { topics.add(.AllPulls) }
     topics.found
 }
 
@@ -64,6 +65,8 @@ priv fn Topics.cards(mut t: Topics, old: data.Workspace, new: data.Workspace) {
             if old.cards[was].value == new.cards[i].value { continue }
             t.card(old, old.cards[was].value)
             t.pulls(old.cards[was].value.board_id, pulls(old.cards[was].value), new.cards[i].value.board_id, pulls(new.cards[i].value))
+            // One that is put away isn't in the list of all pull requests.
+            if old.cards[was].value.pending_archive != new.cards[i].value.pending_archive && !pulls(new.cards[i].value).is_empty() { t.add(.AllPulls) }
         } else { t.pulls(new.cards[i].value.board_id, pulls(new.cards[i].value), new.cards[i].value.board_id, []) }
         t.card(new, new.cards[i].value)
     }

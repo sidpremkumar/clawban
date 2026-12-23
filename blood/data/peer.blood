@@ -12,12 +12,25 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     match call {
         .Hello { .. } | .News { .. } => true
         .Read(.Who { .. }) | .Denied(_) => program == .Server
-        .Read(what) => !(what is .Everything || what is .Pushes { .. }) && (program == .Server || !(what is .Looking || what is .Cards { .. }))
+        .Read(what) => if program == .Server { what.has_tool() } else { !(what is .Everything || what is .Pushes { .. } || what is .Looking || what is .Cards { .. }) }
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
             .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. }))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
         }
+    }
+}
+
+/// Whether the MCP server may read it. Each kind stands here by name, so a new one is the app's alone until someone names it. What it
+/// can't have goes past every board: a search through all the user's threads or issues, a repository's files, and their skills.
+fn Read.has_tool(what: Read) -> bool {
+    match what {
+        .Boards | .Board(_) | .Card(_) | .Cards { .. } | .Inbox(_) | .Missions(_) | .Bridge | .Pulls(_) | .Pull(_) | .Canvas { .. } | .Canvases { .. } => true
+        // The engine refuses a chat that no board has.
+        .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking => true
+        .Sources(.Projects | .Repos | .Branches { .. } | .Models(_) | .Model { .. } | .Labels { .. } | .Reviewers { .. } | .Panes | .DueIssues { .. }) => true
+        .Sources(.LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } | .GrafanaSources) => true
+        _ => false
     }
 }
 
