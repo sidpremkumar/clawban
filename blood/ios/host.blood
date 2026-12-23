@@ -1,0 +1,122 @@
+/// The C functions the phone's own view calls, all on the main thread. The view looks after each whether it ended in a fault.
+namespace ios.host
+
+pub struct Host { phone: ios.Phone, made: ios.made_up.MadeUp, surface: ui.ios.Surface<ios.In>, last_ns: u64 = 0 }
+
+/// What `phone_event` and `phone_hold` answer: the next frame is wanted, and a card is in hand.
+pub const WANTS_FRAME: u32 = 1
+pub const HOLDS: u32 = 2
+
+pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made: ios.made_up.MadeUp.new(), surface: ui.ios.Surface.new<ios.In>(4096, .Dark) } }
+
+/// Everything after something happened: the engine's news, the frame, and what the layout says of it.
+priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    h.last_ns = t_ns
+    h.made.pass(base.Moment.at(std.sys.Clock.wall()))
+    if h.made.turn(mut h.phone) { h.surface.window.invalidate() }
+    h.surface.frame_with(h.phone, handle, ios.draw)
+    // The next frame has the sizes this one found.
+    if h.phone.measured(h.surface.window) { h.surface.window.invalidate() }
+    h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() { HOLDS } else { 0 })
+}
+
+/// One event of UIKit's. A resize to the size it has already is asked for after a frame that Metal dropped: it draws again, and a
+/// finger that is down keeps what it pressed.
+pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bool) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    h.surface.window.prefer(if reduced { .Reduced } else { .Full })
+    let size = h.surface.window.vp()
+    if ev.kind == ui.engine.EV_RESIZE && size.w == ev.a.to_f32() / 16.0 && size.h == ev.b.to_f32() / 16.0 { h.surface.window.invalidate() }
+    else { ui.ios.route_with(mut h.surface.window, mut h.phone, ev, ios.draw, hear) }
+    h.turn(handle, ev.t_ns)
+}
+
+priv fn hear(mut p: ios.Phone, move what: ios.In, move cmds: ui.Cmds<ios.In>) -> ui.Cmds<ios.In> {
+    p.on(move what, mut cmds)
+    cmds
+}
+
+/// A finger that rests: 0 it began to, 1 it is there now, 2 it let go, 3 the phone took it away.
+pub fn Host.hold(mut h: Host, handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    match step {
+        0 => { let _ = h.phone.pick_up(h.surface.window, x, y) }
+        1 => h.phone.carry(h.surface.window, x, y, std.num.min((t_ns - std.num.min(h.last_ns, t_ns)).to_f32() / 1.0e9, 0.1))
+        _ => h.phone.put_down(step == 2)
+    }
+    h.surface.window.invalidate()
+    h.turn(handle, t_ns)
+}
+
+/// How many numbers `phone_field` writes: where UIKit's text view goes, whether it shows, the size of its text and how high the
+/// text may get.
+pub const FIELD_FLOATS: u64 = 7
+
+pub fn Host.field(h: Host, mut out: [f32]) -> u32 {
+    if out.len() < FIELD_FLOATS { return 0 }
+    for i in 0..FIELD_FLOATS { out[i] = 0.0 }
+    if h.surface.window.surface(ios.SLOT_TEXT) is .Some(p) && p.visible {
+        out[0] = p.rect.x
+        out[1] = p.rect.y
+        out[2] = p.rect.w
+        out[3] = p.rect.h
+        out[4] = 1.0
+    }
+    out[5] = h.phone.t.font(.Body).effective_pt()
+    out[6] = h.phone.t.scaled(120.0)
+    h.phone.refills
+}
+
+@export("phone_open")
+pub fn open() -> u64 { std.hot.box_new<Host>(Host.new()) }
+
+@export("phone_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Host>(handle) }
+
+/// What the phone says of itself: the size of its text, and what it takes of each side. It draws nothing itself.
+@export("phone_room")
+pub fn room(handle: u64, text: f32, left: f32, top: f32, right: f32, bottom: f32, typing: bool) {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    if h.phone.set_room(ios.Room { text, left, top, right, bottom, typing }) { h.surface.window.invalidate() }
+}
+
+@export("phone_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduced: bool) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns }, reduced) }
+}
+
+@export("phone_hold")
+pub fn hold(handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.hold(handle, step, x, y, t_ns) }
+}
+
+/// Answers another number when the text view has to take over `phone_words`.
+@export("phone_field")
+pub fn field(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.field(mut out)
+}
+
+/// What is in the box, or with `hint` what it is for. Answers how long it is, and writes it if there is room.
+@export("phone_words")
+pub fn words(handle: u64, hint: bool, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    let text = if hint { h.phone.hint() } else { h.phone.draft() }
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() <= out.len() { for i in 0..bytes.len() { out[i] = bytes[i] } }
+    bytes.len()
+}
+
+@export("phone_typed")
+pub fn typed(handle: u64, text: [u8], high: f32) {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.phone.typed(std.text.from_utf8_lossy(text))
+    h.phone.draft_h = high
+    h.surface.window.invalidate()
+}
