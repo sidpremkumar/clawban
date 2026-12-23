@@ -5,7 +5,9 @@ Package {
     deps: [
         Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "shell", source: .Path { path: "../shell" }, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
     ]
+    // The one function AppKit calls back, through Blood; it has to name the app's own types.
+    ffi: Ffi { symbols: ["clawban_live_frame"] }
 }

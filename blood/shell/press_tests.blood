@@ -1,0 +1,56 @@
+/// What a frame that is asked for in the middle of a press does to it. Blood asks for one with a resize to the same size when
+/// glyphs come late, and its iPhone side lets go of the press then; the Mac's must not.
+namespace shell
+
+@derive(Copy)
+priv enum Did { Clicked, Dragged { kind: ui.DragKind } }
+
+@derive(Copy)
+priv struct Pad { drags: bool, clicks: u64 = 0, started: u64 = 0, ended: u64 = 0, cancelled: u64 = 0 }
+
+impl ui.App<Did> for Pad {
+    fn draw(s: Self, mut v: ui.View<Did>) {
+        v.col("pad", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Its words change with every click, so that a new layout is really a new one.
+            v.button_box("it", "Clicked ${s.clicks}", .Fixed { pt: 100.0 }, .Fixed { pt: 40.0 }, ui.StyleId.none(), .Clicked)
+            if s.drags { v.on_drag { e => .Some(Did.Dragged { kind: e.kind }) } }
+        }
+    }
+    fn on(mut s: Self, msg: Did, mut _cmds: ui.Cmds<Did>) {
+        match msg {
+            .Clicked => s.clicks += 1
+            .Dragged { kind } => match kind {
+                .Start => s.started += 1
+                .Move => {}
+                .End => s.ended += 1
+                .Cancel => s.cancelled += 1
+            }
+        }
+    }
+}
+
+test "a press and a drag outlive a repeated frame and a resize, and end once" {
+    // The sizes the window gets while the button is down.
+    let cases: [(f32, f32); 3] = [(300.0, 200.0), (420.0, 260.0), (260.0, 150.0)]
+    for drags in [false, true] {
+        for (w, h) in cases {
+            let app = Pad { drags }
+            let sh = ui.Window.headless(.Dark)
+            let scene = ui.Scene.open<Did>(32, 300.0, 200.0)
+            let _ = scene.step_outline(app, mut sh, ui.OutlineText {})
+            scene.input(mut app, .Move { x: 20.0, y: 20.0 })
+            scene.input(mut app, .Down { x: 20.0, y: 20.0 })
+            for _again in 0..3 {
+                scene.input(mut app, .Resize { width: w, height: h })
+                scene.invalidate()
+                let _ = scene.step_outline(app, mut sh, ui.OutlineText {})
+            }
+            scene.input(mut app, .Move { x: 24.0, y: 22.0 })
+            scene.input(mut app, .Up { x: 24.0, y: 22.0 })
+            let _ = scene.step_outline(app, mut sh, ui.OutlineText {})
+            assert app.cancelled == 0
+            // Blood keeps the click of a control that was dragged to itself.
+            if drags { assert app.started == 1 && app.ended == 1 && app.clicks == 0 } else { assert app.clicks == 1 }
+        }
+    }
+}

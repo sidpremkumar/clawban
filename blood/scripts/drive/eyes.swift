@@ -1,5 +1,6 @@
 // Looks at a process's windows from outside, also when they are behind others:
 //   eyes shot PID TITLE OUT.png     a picture, by ScreenCaptureKit; TITLE - is its widest window
+//   eyes pixel PID TITLE X Y RRGGBB   waits up to 3 seconds until the window's picture has about that colour there
 //   eyes ax PID                     the accessibility tree, as VoiceOver reads it
 //   eyes expect PID WORDS           waits up to 3 seconds until some element's text has the words in it
 //   eyes see PID TITLE WORDS        the same, but reads the picture: a window can lag behind its accessibility tree
@@ -25,6 +26,7 @@ func picture(_ pid: Int32, _ title: String) async throws -> CGImage {
     config.height = Int(window.frame.height * 2)
     config.showsCursor = false
     config.ignoreShadowsSingleWindow = true
+    config.colorSpaceName = CGColorSpace.sRGB
     return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
 }
 
@@ -32,6 +34,17 @@ func shot(_ pid: Int32, _ title: String, _ path: String) async throws {
     let image = try await picture(pid, title)
     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { stop("no PNG") }
     try png.write(to: URL(fileURLWithPath: path))
+}
+
+func pixel(_ pid: Int32, _ title: String, _ x: Int, _ y: Int, _ wanted: String) async throws {
+    let end = Date(timeIntervalSinceNow: 3), want = Int(wanted, radix: 16) ?? 0
+    var has: [Int] = []
+    repeat {
+        guard let c = NSBitmapImageRep(cgImage: try await picture(pid, title)).colorAt(x: x * 2, y: y * 2) else { stop("no pixel at \(x) \(y)") }
+        has = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+        if zip(has, [want >> 16, want >> 8 & 255, want & 255]).allSatisfy({ abs($0 - $1) <= 12 }) { return }
+    } while Date() < end
+    stop("\(x) \(y) is \(has.map { String(format: "%02x", $0) }.joined()), not \(wanted)")
 }
 
 func see(_ pid: Int32, _ title: String, _ words: String) async throws {
@@ -64,10 +77,15 @@ func walk(_ e: AXUIElement, _ depth: Int, _ visit: (AXUIElement, Int) -> Void) {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3, let pid = Int32(args[2]) else { stop("shot PID TITLE OUT.png | ax PID | expect PID WORDS | see PID TITLE WORDS | press PID LABEL") }
+guard args.count >= 3, let pid = Int32(args[2]) else { stop("shot PID TITLE OUT.png | ax PID | expect PID WORDS | see PID TITLE WORDS | pixel PID TITLE X Y RRGGBB | press PID LABEL") }
 if ["shot", "see"].contains(args[1]), args.count == 5 {
     _ = NSApplication.shared
     do { try await args[1] == "see" ? see(pid, args[3], args[4]) : shot(pid, args[3], args[4]) } catch { stop("no picture: \(error)") }
+    exit(0)
+}
+if args[1] == "pixel", args.count == 7, let x = Int(args[4]), let y = Int(args[5]) {
+    _ = NSApplication.shared
+    do { try await pixel(pid, args[3], x, y, args[6]) } catch { stop("no picture: \(error)") }
     exit(0)
 }
 if args[1] == "expect", args.count == 4 {

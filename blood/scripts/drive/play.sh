@@ -25,7 +25,7 @@ export PATH="$PATH:$HOME/.blood/bin"
 jobs=()
 [ "$tools/eyes" -nt "$here/eyes.swift" ] || { swiftc -O "$here/eyes.swift" -o "$tools/eyes" & jobs+=($!); }
 [ "$tools/drive.dylib" -nt "$here/drive.m" ] || {
-    clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit "$here/drive.m" -o "$tools/drive.dylib" & jobs+=($!); }
+    clang -dynamiclib -fobjc-arc -O1 -Wall -Wextra -Werror -framework AppKit -framework QuartzCore "$here/drive.m" -o "$tools/drive.dylib" & jobs+=($!); }
 [ -n "${DRIVE_BIN:-}" ] || { (cd "$root" && blood build "$package.main" -o "build/$package") & jobs+=($!); }
 for j in ${jobs[@]+"${jobs[@]}"}; do wait "$j"; done
 
