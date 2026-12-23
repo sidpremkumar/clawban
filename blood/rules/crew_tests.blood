@@ -94,7 +94,6 @@ test "a thread takes a seat, and leaves it with the digest for the next" {
     old.captain = .Some(json.keep(an_old_one("pane")))
     let _ = take_seat(mut old, .Captain, data.Coordinator { started_at: NOW, thread_id: text_of("pane") }, false, .None)
     if old.captain.clone() is .Some(one) { assert one.value.instructions_version.is_none() } else { assert false }
-    assert !data.same_thread(text_of("rex:pane"), text_of("pane")) && !data.same_thread(text_of("rex:a:1"), text_of("rex:b:1")) && data.same_thread(text_of("rex:pane"), text_of("rex:pane"))
     // Another one knows nothing yet.
     assert crew_does(mut w, .Seat { board, seat: .Captain, thread: .Some(text_of("free")) }, .User) == ("", [])
     assert sits(w, board, .Captain) == .Some(data.Coordinator { started_at: now().seen.at, thread_id: text_of("free") })

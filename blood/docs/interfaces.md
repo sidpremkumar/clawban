@@ -78,9 +78,9 @@ where its packages' rows add up to more.
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks. `edit.blood` changes one part of somebody else's JSON file and no other byte, for the hooks and `t3.json`; `reading.blood` reads odd JSON a field at a time. Both count in step 6 | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,200 | 590 |
-| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 480 | 555 |
-| `tables` | The settings and the tools, a row each. `tools.blood` counts in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 30 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,817 | 655 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 501 | 555 |
+| `tables` | The settings and the tools, a row each. `tools.blood` and `tools_tests.blood` count in step 7, as part of what `mcp.tools` may have | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f), a folder that takes no link in its place at any step (`unlinked`), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 285 | 215 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 500 | 805 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,370 | 1,265 |
@@ -168,6 +168,9 @@ where its packages' rows add up to more.
   - Completing a board forgets all its messages, and opening it again brings none back.
 - **`BoardRules.reminders` and then `MissionRules.reminders` go behind the user's own words** when they send to a coordinator's
   thread, never behind an agent's. The Inbox items in the first are an agent's words, so they come in the message's own fence.
+  A captain gets at most six items it hasn't heard of, and none that is in a digest on its way; the rest stays for the digest.
+  What counts as heard is in `Aside.notes`. The engine says it as `Noticed.Heard` once the message got through, and after any
+  failure not at all: after `TimedOut` nobody knows, and hearing an item twice is better than never.
 - **Who waits for an agent's answer** is `Workspace.asked`. The engine says `Noticed.Asked` once a coordinator's message to a card's
   agent got through, and the rules do the rest: one entry for a card, none when the coordinator hears of the agent anyway. It goes when
   the run ends, after twelve hours, and when the card is gone or has another agent or board.
@@ -191,6 +194,10 @@ where its packages' rows add up to more.
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
     count reminders and notices themselves, so one that changes nothing is neither saved nor told. What the captain left open is
     brought up in its chat only while the user has that chat and the item's card before them, so the clock wakes at `Topic.Looking` too.
+  - `Noticed.LookAtMissions` goes to a board whose missions have something to go on with, or a review or checks to ask for: at the start,
+    once the board or its missions have news (at most every five seconds), and every five minutes for a message that was given up.
+  - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
+    isn't in front.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
     20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.

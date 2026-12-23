@@ -1,0 +1,31 @@
+/// Web pages an app shows, such as a canvas, and what they say back. `shell` shows them.
+namespace kit
+
+/// One page an app shows. It draws the slot itself, with `v.surface`, as big as the page should be. A screen lists its own in
+/// `web(s) -> Vec<WebPage>`, none while it isn't on show, and gives their HTML in `web_html(s, slot)`. It counts slots from 0 and stays
+/// below 1,000, for the app keeps the screens apart. A page has the same slot for as long as it shows, or it loads anew.
+@derive(Copy, Eq, Show)
+pub struct WebPage {
+    pub slot: u32
+    /// Another number loads the page again, with the HTML the app has then.
+    pub version: u64
+    /// How many times its own size it is drawn.
+    pub zoom: f32 = 1.0
+    /// Whether the window shows where the page paints nothing. Else that is white, as in a browser.
+    pub clear: bool = false
+}
+
+@derive(Eq, Show)
+pub enum WebEvent {
+    /// The page is there. `height` is its content's in points at a zoom of 1, or the slot's if that is more.
+    Loaded { height: f32 }
+    /// It isn't, or it stopped. Another `WebPage.version` tries again.
+    Failed { why: str }
+    /// It posted this to `webkit.messageHandlers.clawban`. Any script in the page can, so it says nothing about the user
+    /// and answers nothing for them.
+    Said { text: str }
+    /// The user pressed something in the page, and that leads to this `https`, `http` or `clawban` address. Nothing has opened it.
+    Link { url: str }
+    /// It tried something a page may not do: an address it wanted to go to, or a message that isn't one.
+    Refused { what: str }
+}
