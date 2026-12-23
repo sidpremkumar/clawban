@@ -1,7 +1,19 @@
 #!/bin/bash
-# Builds and runs box_tests.m. It opens no window and takes no focus.
+# Builds and runs box_tests.m, opening_tests.m, picture_tests.m and slot_tests.m. They open no window and take no focus.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/drive
-clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework QuartzCore scripts/drive/box_tests.m shell/native/app.m shell/native/composer.m -o build/drive/box_tests
+native=shell/native frameworks="-framework Accelerate -framework AppKit -framework ImageIO -framework QuartzCore -framework UniformTypeIdentifiers"
+# shellcheck disable=SC2086 # the frameworks are a list
+build() { clang -std=c23 -fobjc-arc -Wall -Wextra -Werror $frameworks "$@"; }
+build -lz scripts/drive/picture_tests.m $native/picture.m -o build/drive/picture_tests & pictures=$!
+build scripts/drive/slot_tests.m $native/{app,composer,menu,moving,slots}.m -o build/drive/slot_tests & slots=$!
+build -DNSBeep=beeped scripts/drive/opening_tests.m $native/opening.m -o build/drive/opening_tests & opening=$!
+build scripts/drive/box_tests.m $native/app.m $native/composer.m -o build/drive/box_tests
+wait $pictures
+wait $slots
+wait $opening
+build/drive/picture_tests
+build/drive/slot_tests
+build/drive/opening_tests
 build/drive/box_tests

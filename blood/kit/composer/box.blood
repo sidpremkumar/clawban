@@ -14,6 +14,10 @@ pub enum Heard {
     Steer
     NewLine
     Paste { text: str }
+    /// A picture was pasted. `PastePicture` follows, for some a second or two later.
+    PictureComing
+    /// It is now a PNG file only this user can read. Without a path it couldn't be written.
+    PastePicture { path: str }
     Up
     Down
     Tab
@@ -36,6 +40,8 @@ pub enum Order {
     Focus
     /// The box is gone from the screen for good.
     Close
+    /// Removes a pasted picture's file.
+    Forget { path: str }
 }
 
 /// Keys that a list over the box takes before the box does.
@@ -51,12 +57,22 @@ pub enum Want {
     List { key: ListKey }
     /// The text or the caret moved: the list after "@" may have to open or close.
     Look
+    /// A picture was pasted: the last of `pictures`.
+    Picture
+    /// One was pasted and couldn't be kept.
+    NoPicture
 }
 
 pub struct Draft {
     /// The box's own text, with `PILL` for each of `links`.
     pub text: str = ""
     pub links: Vec<str> = []
+    /// The files of the pictures that were pasted. They go with `drop_picture` and `close`.
+    pub pictures: Vec<str> = []
+    /// How many more were pasted and are still being made into files.
+    pub coming: u64 = 0
+    /// What Return asked for meanwhile. It is done once they are all here, and not at all when one can't be kept.
+    pub waiting: Option<Want> = .None
     pub from: u64 = 0
     pub to: u64 = 0
     pub focused: bool = false
@@ -77,7 +93,15 @@ pub fn Draft.new(markdown: str) -> Draft {
 /// What to do to the box since the last time this was asked.
 pub fn Draft.take_orders(mut d: Draft) -> Vec<Order> { std.mem.replace(mut d.orders, []) }
 
-pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() }
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() && d.pictures.is_empty() && d.coming == 0 }
+
+/// Send or steer: now, or once the pictures are here.
+priv fn Draft.go(mut d: Draft, want: Want, sendable: bool) -> Option<Want> {
+    if !sendable { return .None }
+    if d.coming == 0 { return .Some(want) }
+    d.waiting = .Some(want)
+    .None
+}
 
 priv fn pills_before(text: str, end: u64) -> u64 {
     let n: u64 = 0
@@ -130,8 +154,10 @@ pub fn Draft.set_caret(mut d: Draft, place: u64) {
     d.edit(at, at, [], at, false)
 }
 
-/// Puts other text in the box, with the caret at its end. What was undone before stays undone.
+/// Puts other text in the box, with the caret at its end. What was undone before stays undone. A Return that still waits for a
+/// picture was about the old text, so it is dropped.
 pub fn Draft.set(mut d: Draft, markdown: str) {
+    d.waiting = .None
     let end = d.text.len()
     d.edit(0, end, parts(markdown), std.u64.MAX, true)
 }
@@ -160,7 +186,27 @@ pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme) {
     d.look()
 }
 
-pub fn Draft.close(mut d: Draft) { d.orders.push(.Close) }
+pub fn Draft.close(mut d: Draft) {
+    for path in d.take_pictures() { d.forget(path) }
+    d.leave()
+}
+
+/// The box goes and the draft stays: its window closes, or another draft takes its slot. Nothing is sent any more, and a picture
+/// that is still coming is lost. A new box gets the draft back with `dress` and `set(markdown())`. With a slot of its own for each
+/// chat none of this is needed when the user changes to another one: what was asked for in a box stays with that box.
+pub fn Draft.leave(mut d: Draft) {
+    d.coming = 0
+    d.waiting = .None
+    d.orders.push(.Close)
+}
+
+/// Takes one of `pictures` off the draft.
+pub fn Draft.drop_picture(mut d: Draft, at: u64) { if d.pictures.try_remove(at) is .Some(path) { d.forget(path) } }
+
+/// Hands over `pictures` to be sent. Their files stay until `forget`, or a day after a crash.
+pub fn Draft.take_pictures(mut d: Draft) -> Vec<str> { std.mem.replace(mut d.pictures, []) }
+
+pub fn Draft.forget(mut d: Draft, path: str) { d.orders.push(.Forget { path: path.clone() }) }
 
 pub fn Draft.open_list(mut d: Draft, open: bool) {
     if d.list_open == open { return }
@@ -229,8 +275,12 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
             if changed { d.look() }
             .Some(.Look)
         }
-        .Return => if d.list_open { .Some(.List { key: .Submit }) } else { if sendable { .Some(.Send) } else { .None } }
-        .Steer => if sendable { .Some(.Steer) } else { .None }
+        .Return => if d.list_open { .Some(.List { key: .Submit }) } else { d.go(.Send, sendable) }
+        .Steer => d.go(.Steer, sendable)
+        .PictureComing => {
+            d.coming += 1
+            .None
+        }
         .NewLine => {
             d.new_line()
             .Some(.Look)
@@ -238,6 +288,21 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
         .Paste { text } => {
             d.insert(text)
             .Some(.Look)
+        }
+        .PastePicture { path } => {
+            if d.coming == 0 {
+                // It was pasted into the draft that had this slot before.
+                if !path.is_empty() { d.forget(path) }
+                return .None
+            }
+            d.coming -= 1
+            if path.is_empty() {
+                d.waiting = .None
+                return .Some(.NoPicture)
+            }
+            d.pictures.push(move path)
+            if d.coming > 0 || d.waiting.is_none() { return .Some(.Picture) }
+            std.mem.replace(mut d.waiting, .None)
         }
         .Up => .Some(.List { key: .Up })
         .Down => .Some(.List { key: .Down })
