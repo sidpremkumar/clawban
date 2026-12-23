@@ -84,9 +84,14 @@ def busy(work="window"):
 def alone(*command, lock=LOCK, minutes=30):
     """Becomes COMMAND, under `nice`, once this process has the lock. The system frees it when the process ends in any way.
 
-    It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it."""
+    It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it.
+    COMMAND has it open as file 9, whatever else was open, and can close that for what it starts."""
     lock.parent.mkdir(parents=True, exist_ok=True)
-    file = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    opened = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    file = os.dup2(opened, 9)
+    # Now, as closing it later would give the lock away.
+    if opened != file:
+        os.close(opened)
     end, said = time.monotonic() + minutes * 60, None
     while True:
         try:
@@ -102,7 +107,6 @@ def alone(*command, lock=LOCK, minutes=30):
             time.sleep(0.5)
     os.ftruncate(file, 0)
     os.pwrite(file, f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~").encode(), 0)
-    os.set_inheritable(file, True)
     os.nice(10)
     os.execv(command[0], command)
 

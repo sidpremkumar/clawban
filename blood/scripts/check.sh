@@ -33,8 +33,9 @@ rm -rf "$logs"; mkdir -p "$logs" build/db
 lint() { blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint; }
 names=() pids=()
 # step NAME COMMAND.. starts one; the results are read below, in this order.
-# None of them gets the lock that `facts.py alone` left open as 3: a test looks at what the programs it starts were given.
-step() { local name="$1"; shift; "$@" >"$logs/$name.log" 2>&1 3>&- & names+=("$name") pids+=($!); }
+# Runs what it is given without the lock that `facts.py alone` left open: a test looks at what the programs it starts were given.
+own() { "$@" 9>&-; }
+step() { local name="$1"; shift; own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 some() { ! runs "$1" || step "$@"; }
 # Whether only tests with "(timed)" in their name failed, and that beside a Rust check, which may be why.
 only_timed() {
@@ -81,7 +82,7 @@ for name in ${again[@]+"${again[@]}"}; do
     while ! why="$(scripts/facts.py busy timed)" && [ $SECONDS -lt $end ]; do sleep 2; done
     if [ -n "$why" ]; then
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
-    elif tests "$name" >"$logs/$name-again.log" 2>&1 3>&-; then
+    elif own tests "$name" >"$logs/$name-again.log" 2>&1; then
         echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
     else
         failed=1; echo "FAIL  $name, alone"; tail -40 "$logs/$name-again.log" | sed 's/^/        /'
@@ -91,7 +92,7 @@ done
 # These start real programs and have the same database as the build, so they come last, one after the other.
 for name in engine mcp; do
     runs $name || continue
-    if "scripts/$name/check.sh" >"$logs/$name.log" 2>&1; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
+    if own "scripts/$name/check.sh" >"$logs/$name.log" 2>&1; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
         failed=1; echo "FAIL  $name"; tail -40 "$logs/$name.log" | sed 's/^/        /'
     fi
 done

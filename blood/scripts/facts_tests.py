@@ -295,6 +295,11 @@ class Alone(unittest.TestCase):
         second = self.start("/bin/echo", "in", minutes=0.01)
         self.assertIn("FAIL  busy: waited 0.01 minutes for the Blood check of process", second.communicate(timeout=20)[0])
 
+    def test_what_it_starts_can_do_without_the_lock_and_it_keeps_it(self):
+        first = self.start("/bin/bash", "-c", "[ -e /dev/fd/9 ] && bash -c '[ -e /dev/fd/9 ] || echo closed' 9>&-; read -r _ < <(sleep 5)")
+        self.assertEqual(first.stdout.readline(), "closed\n")
+        self.assertIn("FAIL  busy", self.start("/bin/echo", "in", minutes=0.01).communicate(timeout=20)[0])
+
     def test_it_runs_under_nice(self):
         nice = self.start("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
         self.assertEqual(int(nice), min(os.nice(0) + 10, 19))
