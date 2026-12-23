@@ -58,9 +58,7 @@ test "a board in full has its columns, their cards and what is open in the inbox
     w.cards[0].linear = .Some(json.keep(an_issue("GAR-7")))
     let did: Did = does(w, "get_board", "{\"board\":\"Garden\"}")
     assert did.words() == "Board \"Garden\". [Open in Clawban](clawban://board/${board_id(GARDEN)})"
-    for (i, name, role) in [(0u64, "To Do", "todo"), (1, "Doing", "inProgress"), (2, "In Review", "review"), (3, "Done", "done"), (4, "Dropped", "canceled")] {
-        assert did.at("columns.$i.name") == name && did.at("columns.$i.role") == role
-    }
+    for (i, name, role) in [(0u64, "To Do", "todo"), (1, "Doing", "inProgress"), (2, "In Review", "review"), (3, "Done", "done"), (4, "Dropped", "canceled")] { assert did.at("columns.$i.name") == name && did.at("columns.$i.role") == role }
     assert did.at("columns.5") == "" && did.at("columns.0.cards.0.title") == "Mend the fence" && did.at("columns.1.cards.0.title") == "Plant beans" && did.at("columns.2.cards") == "[]"
     assert did.at("inbox.0") == "{\"id\":\"ib-1\",\"kind\":\"decision\",\"summary\":\"Which fence\",\"age\":\"2h\",\"created_at\":\"${iso(NOW.minus(base.Span { ms: 7_201_000 }))}\",\"card\":{\"id\":\"${card_id(11)}\",\"link\":\"clawban://card/${card_id(11)}\",\"title\":\"GAR-7 Mend the fence\"},\"detail\":\"Wood or wire?\",\"options\":[{\"label\":\"Wood\"}],\"pick\":0}"
     assert did.at("inbox.1") == "" && did.asks.is_empty()

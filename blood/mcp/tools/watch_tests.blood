@@ -45,10 +45,7 @@ test "a pull request is known by its link, its name, or its number when that is 
     let w: World = crewed()
     let pull: data.Pull = data.Pull { checks: .None, number: 7, review: .None, state: .Open, title: "Trails", url: PULL_7 }
     w.rows = [data.CardRow { pulls: [pull.clone()], ..row_of(w.cards[0]) }]
-    for text in ["7", "\"7\"", "\"#7\"", "\"acme/trails#7\"", "\"github.com/acme/trails/pull/7\"", "\" $PULL_7#x \""] {
-        let did: Did = watches(w, "{\"pr\":$text}", roles(GARDEN)[0])
-        assert did.asks.len() == 1 && did.at("url") == PULL_7
-    }
+    for text in ["7", "\"7\"", "\"#7\"", "\"acme/trails#7\"", "\"github.com/acme/trails/pull/7\"", "\" $PULL_7#x \""] { assert watches(w, "{\"pr\":$text}", roles(GARDEN)[0]).commands() == [.Pull(.Watch { board: garden(), pull: PULL_7, thread: .None, why: .None })] }
     for text in ["8", "0", "\"nothing\"", "\"trails#7\"", "\"acme/trails#0\"", "\"https://example.com/acme/trails/pull/7\""] { assert watches(w, "{\"pr\":$text}", roles(GARDEN)[0]).is_no("Couldn't tell which PR") }
     // Two of that number.
     w.rows[0].pulls.push(data.Pull { url: "https://github.com/acme/shed/pull/7", ..pull })

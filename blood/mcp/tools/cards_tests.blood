@@ -70,10 +70,8 @@ test "a parent is set by title or kept by name, and cleared" {
 test "a card the user handles is left alone by everybody, and what the rules refuse is passed on" {
     let w: World = world()
     w.cards[0].hands_off = .Some(true)
-    for by in roles(GARDEN) {
-        let did: Did = held(w, "update_card", "{\"card\":\"${card_id(11)}\",\"title\":\"Changed\"}", by)
-        assert did.asks.is_empty() && did.why.contains("hands-off: The user handles this card themselves") && did.why.contains("clawban_update_card is not allowed")
-    }
+    let change: fn(World, data.Caller) -> Did = { w, by => held(w, "update_card", "{\"card\":\"${card_id(11)}\",\"title\":\"Changed\"}", by) }
+    for by in roles(GARDEN) { assert change(w, by).is_no() && change(w, by).why.contains("hands-off: The user handles this card themselves") && change(w, by).why.contains("clawban_update_card is not allowed") }
     let no: data.Pretend = data.Pretend { refuses: .Some(data.Refused { why: "Not that." }) }
     assert with_engine(w, a_call("update_card", r#"{"card":"Plant beans","title":"New"}"#, .Agent, false), no).why == "Not that."
 }
@@ -84,10 +82,7 @@ test "nobody who is held to a board adds to, changes, labels or deletes another 
         for (tool, args) in [
             ("add_cards", "{\"board\":\"House\",\"cards\":[{\"title\":\"x\"}]}"), ("update_card", "{\"card\":\"${card_id(21)}\",\"title\":\"x\"}"), ("update_card", r#"{"card":"Paint the door","board":"House","title":"x"}"#)
             ("set_pr_labels", "{\"board\":\"${board_id(HOUSE)}\",\"labels\":[]}"), ("delete_board", r#"{"board":"House","confirm_name":"House"}"#)
-        ] {
-            let did: Did = held(w, tool, args, by)
-            assert did.said.is_none() && did.asks.is_empty() && !did.why.contains("Garden, House")
-        }
+        ] { assert held(w, tool, args, by).is_no() && !held(w, tool, args, by).why.contains("Garden, House") }
         // Its own it may, and it is asked for in its own name.
         let own: Did = held(w, "update_card", "{\"card\":\"${card_id(11)}\",\"title\":\"x\"}", by)
         assert own.asks.len() == 1 && own.asks[0].by == by
