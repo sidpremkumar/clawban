@@ -80,8 +80,7 @@ priv fn agents_on(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Tu
         let .Some(column) = column_at(board, card.column_id) else { continue }
         let row: data.CardRow = row_of(boards, board, i, turn, nobody(), known)
         // Whatever the time is: the screen drops those that are over.
-        let is_at_work: bool = row.background || (if row.agent is .Some(status) { status.is_active() } else { false })
-        if is_at_work || row.needs.is_some() || row.to_review || row.finished_at.is_some() { out.push((column, row)) }
+        if row.has_group() { out.push((column, row)) }
     }
     out.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.order.value.cmp(b.1.order.value) } }
     [one.1.clone() for one in out]

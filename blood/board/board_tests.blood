@@ -1329,3 +1329,13 @@ test "a card with everything on it, a column and the claw all the way are drawn 
         assert r.a.b.drag.floats() == .Some(Held { column: true, from: Slot { col: 0, ix: 0 } })
     }
 }
+
+test "a card that a strip names is opened, shown and focused, also from a column out of the way" {
+    let r = rig(cols([3, 40]))
+    r.a.b.cols[1].collapsed = true
+    let cmds = ui.Cmds.new<In>()
+    assert r.a.b.show_card("b30", mut cmds) && !r.a.b.show_card("gone", mut cmds)
+    r.settle()
+    let (q, all) = (r.card(1, 30), r.rect(r.a.b.at))
+    assert r.a.b.selected == "b30" && !r.a.b.cols[1].collapsed && q.w > 0.0 && q.y >= all.y && q.y + q.h <= all.y + all.h
+}
