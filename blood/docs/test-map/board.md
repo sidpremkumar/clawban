@@ -38,7 +38,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/face.rs` `what_puts_a_line_over_the_title` | later: step 6: "settled" and the mark of a card that is only on this Mac. The rest is in `board/board_tests.blood` "a line over the title when there is something for it, and the due date by the Start button when there is one" |
 | `clawban-kit/src/board/face.rs` `a_stuck_loop_says_its_headline_once` | `board/board_tests.blood` "a stuck loop says its headline once" |
 | `clawban-kit/src/board/face.rs` `subtasks_in_words` | later: step 6: cancelled subtasks, which the board isn't given yet. The rest is in `board/words_tests.blood` "subtasks in words" |
-| `clawban-kit/src/board/face.rs` `initials_are_the_first_two_words` | later: step 6: a card has no person before the engine reads them from Linear |
+| `clawban-kit/src/board/face.rs` `initials_are_the_first_two_words` | `board/words_tests.blood` "initials are the first letters of two words", `board/board_tests.blood` "who an issue is assigned to" |
 | `clawban-kit/src/board/flight.rs` `it_lands_on_the_cards_row_when_that_is_in_sight` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
 | `clawban-kit/src/board/flight.rs` `a_row_out_of_sight_lands_at_the_near_end_of_its_column` | `board/claw_tests.blood` "one from out of sight comes from above, one whose row is out of sight fades, one without a column flies away" |
 | `clawban-kit/src/board/flight.rs` `a_column_off_the_board_has_no_landing` | `board/claw_tests.blood` "one from out of sight comes from above, one whose row is out of sight fades, one without a column flies away" |
@@ -157,7 +157,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/menu_tests.rs` `the_board_options_open` | later: step 8: the menus of the window, the sidebar and the popovers |
 | `mac/src/screens/board/menu_tests.rs` `the_other_ways_to_add_a_card_open` | later: step 8: the menus of the window, the sidebar and the popovers |
 | `mac/src/screens/board/menu_tests.rs` `the_new_menu_over_the_sidebar_opens` | later: step 8: the menus of the window, the sidebar and the popovers |
-| `mac/src/screens/board/menu_tests.rs` `a_columns_plus_opens` | later: step 8: the plus's menu, with a new session and the imports. For now it opens the field for a new card |
+| `mac/src/screens/board/menu_tests.rs` `a_columns_plus_opens` | later: step 8: the plus's menu, with a new session and the imports. For now it opens the field for a new card. The import button after "Add card" is in `board/board_tests.blood` "Linear is asked for by the button after Add card" |
 | `mac/src/screens/board/menu_tests.rs` `a_columns_menu_opens_on_its_header` | `board/board_tests.blood` "a right click, or a click with Control, asks for the menu of what is under it" |
 | `mac/src/screens/board/menu_tests.rs` `a_cards_menu_opens_on_the_card` | `board/board_tests.blood` "a right click, or a click with Control, asks for the menu of what is under it" |
 | `mac/src/screens/board/menu_tests.rs` `a_cards_menu_opens_on_its_row_behind_a_count` | later: step 8: the menus of the window, the sidebar and the popovers |
@@ -187,7 +187,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `a_card_that_moves_on_its_own_is_carried_and_the_flight_ends` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
 | `mac/src/screens/board/tests.rs` `nothing_is_on_show_once_another_app_is_in_front` | later: step 8: popovers and the bar's lists |
 | `mac/src/screens/board/tests.rs` `the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once` | later: step 6: times are words the engine makes. That a hidden window draws nothing is played in `scripts/drive/cases/board/many.txt` |
-| `mac/src/screens/board/tests.rs` `a_screen_that_times_nothing_costs_nothing` | later: step 8: the other screens. The board at rest is in `board/board_tests.blood` "an agent at work has a spinner, and a board without one draws no frame by itself" |
+| `mac/src/screens/board/tests.rs` `a_screen_that_times_nothing_costs_nothing` | later: step 8: the other screens. The board at rest is in `board/board_tests.blood` "a card at work has a claw and a light on its edge, and a board without one draws no frame by itself" |
 | `mac/src/screens/board/tests.rs` `showing_a_card_deep_in_a_long_column_scrolls_to_it` | later: step 8: the search and the bar's lists, which jump to a card |
 | `mac/src/screens/board/tests.rs` `a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short` | not covered: card 3c times both apps. The drag is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_card_that_is_jumped_to_has_a_ring` | later: step 8: the search, which jumps to a card |
@@ -220,10 +220,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | The edge of a held card is as on a card at rest | On light it has a bright rim, one pixel wide, at its round corners and sometimes along its lower edge. macOS lays Blood's upper layer over the window and makes half-covered pixels too bright. Accepted for now | 12: for the QA list |
 | So is the edge of a held column | Pixels it barely touches can be a little too bright, and with no spinner in the window a little too dark. Accepted for now | 12: for the QA list |
 | A title that is too long ends in "…" | It ends after its third line without one, as Blood's text has none | 12: for the QA list |
-| The gap for a card in hand has a dashed edge | A plain edge: a box in Blood has no dashed one, only a drawn line does | 12: for the QA list |
-| A card shows who it is assigned to, and "Add card" has an import button beside it | To come, with Linear | 6 and 8 |
 | A card that a coordinator holds isn't handed in as waiting for the user until the moment in its `held_until` has passed | A test with that moment passed in, and one at a later moment | 6 |
-| A card with an agent at work has a small claw that opens and closes | `kit.spinner` turns there; the small claw is to come | 8 |
 | The dot of a Done column sparks when a card arrives | To come, with the count of arrivals it needs | 8 |
 | A card's parent, issue and status are buttons, and a pencil opens its title | They are words; the title is opened from the menu | 8 |
 | The menus also have other boards, hands-off, the repo, the agent's model and more | Only what the board can do with its own cards | 8 |

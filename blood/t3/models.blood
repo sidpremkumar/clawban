@@ -28,10 +28,10 @@ struct Provider { id: str, label: str, said: std.json.Value }
 fn models(folder: str) -> Vec<Model> needs { outside.Others } fails { outside.Failed } {
     let caches = "$folder/caches"
     let found: Vec<Provider> = []
-    let settings = parsed(text_of("$folder/userdata/settings.json")?)
+    let settings = json.parsed(text_of("$folder/userdata/settings.json")?)
     for file in outside.Others.list(caches, caches, MOST_PROVIDERS, false)? ?? [] {
         if file.is_folder || !file.name.ends_with(".json") { continue }
-        let provider = parsed(text_of("$caches/${file.name}")?)
+        let provider = json.parsed(text_of("$caches/${file.name}")?)
         let id = json.text_in(provider, "instanceId") ?? ""
         if id == "" || !flag_in(provider, "enabled") || (json.objects_in(provider, "models") ?? []).is_empty() { continue }
         found.push(Provider { label: json.text_in(provider, "displayName") ?? id, id, said: provider })
@@ -48,7 +48,7 @@ fn models(folder: str) -> Vec<Model> needs { outside.Others } fails { outside.Fa
             let options: Vec<std.json.Value> = if model.get_view("capabilities") is .Some(can) { json.objects_in(can, "optionDescriptors") ?? [] } else { [] }
             out.push(Model {
                 provider: p.id.clone(), label: p.label.clone(), from: from.clone(), name: json.text_in(model, "name") ?? slug, aliases: texts_in(model, "aliases"), hidden: hidden.contains(slug),
-                choices: choices_of(options), switches: [filled(o, "id") ?? "" for o in options if json.text_in(o, "type") == .Some("boolean")], slug,
+                choices: choices_of(options), switches: [json.filled(o, "id") ?? "" for o in options if json.text_in(o, "type") == .Some("boolean")], slug,
             })
         }
     }
@@ -70,8 +70,8 @@ fn choices_of(options: Vec<std.json.Value>) -> Vec<data.ModelChoice> {
     let thinks = thinking(options)
     let out: Vec<data.ModelChoice> = []
     for option in options {
-        let .Some(id) = filled(option, "id") else { continue }
-        let of = filled(option, "label") ?? id
+        let .Some(id) = json.filled(option, "id") else { continue }
+        let of = json.filled(option, "label") ?? id
         let now = value_in(option, "currentValue") ?? ""
         let values: Vec<(str, str, bool)> = if json.text_in(option, "type") == .Some("boolean") {
             [("true", "On", now == "true"), ("false", "Off", now != "true")]
@@ -87,19 +87,19 @@ fn choices_of(options: Vec<std.json.Value>) -> Vec<data.ModelChoice> {
 priv fn selectable(option: std.json.Value, now: str) -> Vec<(str, str, bool)> {
     if json.text_in(option, "type") != .Some("select") { return [] }
     let words = texts_in(option, "promptInjectedValues")
-    let all = [each.clone() for each in json.objects_in(option, "options") ?? [] if filled(each, "id").is_some() && !words.contains(filled(each, "id") ?? "")]
-    let known = all.any { each => filled(each, "id") == .Some(now.clone()) }
+    let all = [each.clone() for each in json.objects_in(option, "options") ?? [] if json.filled(each, "id").is_some() && !words.contains(json.filled(each, "id") ?? "")]
+    let known = all.any { each => json.filled(each, "id") == .Some(now.clone()) }
     let own = now.clone()
-    if !known { own = if all.find({ each => flag_in(each, "isDefault") }) is .Some(first) { filled(first, "id") ?? "" } else { "" } }
-    [(filled(each, "id") ?? "", filled(each, "label") ?? filled(each, "id") ?? "", filled(each, "id") == .Some(own.clone())) for each in all]
+    if !known { own = if all.find({ each => flag_in(each, "isDefault") }) is .Some(first) { json.filled(first, "id") ?? "" } else { "" } }
+    [(json.filled(each, "id") ?? "", json.filled(each, "label") ?? json.filled(each, "id") ?? "", json.filled(each, "id") == .Some(own.clone())) for each in all]
 }
 
 /// The option that says how hard the model thinks: the one T3 marks so, else by its name, else a switch.
 priv fn thinking(options: Vec<std.json.Value>) -> Option<str> {
     let selects = [o.clone() for o in options if !selectable(o, "").is_empty()]
-    for option in selects { if json.text_in(option, "role") == .Some("reasoning") { return filled(option, "id") } }
-    for name in THINKING { if selects.any({ o => filled(o, "id") == .Some(name.clone()) }) { return .Some(name.clone()) } }
-    if options.any({ o => filled(o, "id") == .Some("thinking") && json.text_in(o, "type") == .Some("boolean") }) { .Some("thinking") } else { .None }
+    for option in selects { if json.text_in(option, "role") == .Some("reasoning") { return json.filled(option, "id") } }
+    for name in THINKING { if selects.any({ o => json.filled(o, "id") == .Some(name.clone()) }) { return .Some(name.clone()) } }
+    if options.any({ o => json.filled(o, "id") == .Some("thinking") && json.text_in(o, "type") == .Some("boolean") }) { .Some("thinking") } else { .None }
 }
 
 /// What the screens list, without what the user hid. An id is `provider/model`, as [[start]] takes it.

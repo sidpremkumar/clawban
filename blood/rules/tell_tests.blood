@@ -30,8 +30,8 @@ test "a message says who sends it, and only those who may send it do" {
     for (by, seat, reads, why) in cases {
         let w: data.Workspace = staffed(true, true)
         let _ = with_card(mut w, 1, GARDEN, 0, "Fix")
-        let next: Vec<data.Command> = if why.is_empty() { [.Crew(.Tell { board, seat, card: .None, text: reads.clone(), note: .None })] } else { [] }
-        assert crew_does(mut w, .Tell { board, seat, card: .None, text: " Go on\n", note: .None }, by) == (why.clone(), next)
+        let next: Vec<data.Command> = if why.is_empty() { [.Crew(.Tell { board, seat, card: .None, text: reads.clone(), notes: [] })] } else { [] }
+        assert crew_does(mut w, .Tell { board, seat, card: .None, text: " Go on\n", notes: [] }, by) == (why.clone(), next)
         // What a captain tells a mate stays on the board as well.
         let is_kept: bool = why.is_empty() && by is .Captain { .. } && seat == mates
         assert w.boards[0].value.crew_messages.len() == (if is_kept { 1 } else { 0 })
@@ -39,10 +39,10 @@ test "a message says who sends it, and only those who may send it do" {
     }
     let empty: data.Workspace = staffed(false, false)
     for (seat, name) in [(data.Seat.Captain, "captain"), (data.Seat.Minion, "minion")] {
-        assert crew_does(mut empty, .Tell { board, seat, card: .None, text: "Go on", note: .None }, .User).0 == "There is no $name to tell. [Garden]"
+        assert crew_does(mut empty, .Tell { board, seat, card: .None, text: "Go on", notes: [] }, .User).0 == "There is no $name to tell. [Garden]"
     }
     empty.missions.insert(board.text(), [json.keep(data.Mission { goal: "Grow", id: grow, mate: a_seat("mate"), phase: .Done, title: "Grow" })])
-    assert crew_does(mut empty, .Tell { board, seat: mates, card: .None, text: "Go on", note: .None }, .User).0 == "That mission is over. [Grow]"
+    assert crew_does(mut empty, .Tell { board, seat: mates, card: .None, text: "Go on", notes: [] }, .User).0 == "That mission is over. [Grow]"
 }
 
 test "what the minion is told settles the items it names, once" {
@@ -55,7 +55,7 @@ test "what the minion is told settles the items it names, once" {
             let w: data.Workspace = crewed([an_item("ib-1a2b3c", .Decision), an_item("ib-000001", .Decision)])
             let _ = with_card(mut w, 1, GARDEN, 0, "Fix")
             // Only the message itself follows: the answer is in it.
-            assert crew_does(mut w, .Tell { board, seat: .Minion, card: .None, text: text.clone(), note: .None }, by).1.len() == 1
+            assert crew_does(mut w, .Tell { board, seat: .Minion, card: .None, text: text.clone(), notes: [] }, by).1.len() == 1
             let settles: bool = by is .Captain { .. }
             let items: view Vec<json.Kept<data.InboxItem>> = w.boards[0].value.inbox
             assert items[0].value.resolved_at.is_some() == (first && settles) && items[1].value.resolved_at.is_some() == (second && settles)
