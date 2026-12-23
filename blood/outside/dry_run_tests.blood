@@ -61,7 +61,7 @@ test "in a dry run another program's file is read and not written" {
         // One that appeared meanwhile isn't overwritten.
         assert !is_held(try Others.save("/work/garden/t3.json", .None, .Some([2]))) && Others.load("/work/garden/t3.json")? == .Some([1])
         provide { DryRun } {
-            assert Others.part("/work/garden/t3.json", "/work", 0, 9)? == .Some(Part { bytes: [1], file: "1", size: 1, modified_ns: 1 }) && Programs.find("rex").is_none()
+            assert Others.part("/work/garden/t3.json", "/work", 0, 9)? == .Some(Part { bytes: [1], file: "1", size: 1, modified_ns: 1 }) && Programs.find("rex").is_none() && Others.list("/work", "/work", 9)?.is_none()
             assert Others.load("/work/garden/t3.json")? == .Some([1])
             for now in [Option<Vec<u8>>.Some([2]), .None] { assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), now)) }
         }
