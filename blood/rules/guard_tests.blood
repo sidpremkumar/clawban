@@ -37,7 +37,7 @@ priv fn about(card: u64) -> Vec<data.Command> {
         .Agent(.Detach { card: id }), .Agent(.ResetLoop { card: id }), .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn, reset_loop: true }), .Agent(.Import { board, thread: thread.clone(), card: .Some(id), column: .None, ticket: .None, hands_off: false })
         .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), .Agent(.Unsend { thread: thread.clone(), message: "m-1" }), .Agent(.Push { thread: thread.clone(), message: "m-1", deliver: .Interrupt })
         .Agent(.Answer { thread: thread.clone(), request: "r-1", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() })
-        .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" } })
+        .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" } }), .Agent(.Rename { thread: thread.clone(), title: .None })
         .Pull(.Watch { board, pull: "https://github.com/acme/garden/pull/$card/files", thread: .None, why: .None })
         // The same thread and the same pull request by their other names.
         .Agent(.Send { thread: base.TextId<base.of.Thread> { text: "mcp:T-$card" }, text: "Go on", deliver: .Steer }), .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: "T-$card" } })

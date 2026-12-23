@@ -85,7 +85,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
             let most = s.room_width() - 2.0 * kit.SPACE_LG - buttons * t.icon_button() - kit.SPACE_MD * (buttons + (if bare { 2.0 } else { 1.0 })) - (if bare { t.scaled(9.0) } else { 0.0 })
             kit.segmented(mut v, "tabs", "Captain panel", names, on, t, { pick => In.Tab { tab: tab_at(pick.ix, alone), focus: pick.focus } }, most)
             v.space()
-            if app && s.on_seat() is .Some((seat, who)) { kit.icon_button(mut v, "app", "Open the ${seat_name(seat)} in ${short_name(who.app)}", "arrow.up.right.square", kit.ButtonLook {}, t, .OpenChat { seat }) }
+            if app && s.on_seat() is .Some((seat, who)) { kit.icon_button(mut v, "app", "Open the ${seat.name()} in ${short_name(who.app)}", "arrow.up.right.square", kit.ButtonLook {}, t, .OpenChat { seat }) }
             kit.icon_button(mut v, "options", "Captain options", "ellipsis", kit.ButtonLook {}, t, .Menu { which: .Options })
         } else {
             kit.symbol(mut v, "icon", "sailboat", t.icon(.Body), t.color(.TextDim))

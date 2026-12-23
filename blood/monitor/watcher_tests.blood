@@ -333,6 +333,26 @@ test "what Clawban did something with is looked at once a second later, by itsel
     }
 }
 
+test "a board that comes to the front is looked at, but not twice in a row" {
+    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 7, .Open), in_rex(an_agent("rex:2", .Completed)), with_pull(an_agent("t-3", .Missing), 8, .Merged)]
+    // Which board is in front from when on, with 0 for none, and how often the first is looked at for that.
+    let cases: Vec<(Vec<(i64, u64)>, u64)> = [([], 0), ([(20, 1)], 1), ([(20, 2)], 0), ([(20, 1), (25, 0), (28, 1)], 1), ([(20, 1), (25, 0), (40, 1)], 2)]
+    let before: Vec<u64> = []
+    for (places, extra) in cases {
+        let shown: Vec<(i64, data.Page)> = [(second, if board == 0 { looking_at(.None) } else { .Looking { at: .Some(.Board(n<base.of.Board>(board))), board: .Some(n<base.of.Board>(board)), chat: .None, since: .None } }) for (second, board) in places]
+        let later: Vec<(i64, data.Workspace, data.Event)> = [(second, boards(agents), data.Event.Changed(.Looking)) for (second, _) in places]
+        let known: outside.Known = outside.Known { agents: agents.clone(), pulls: [a_pull(7, .Open, .Passing)], news: quiet(99, []) }
+        let m: Morning = provide { std.sys.Clock.Test } { sleep_through(Night { boards: boards(agents), ends_s: 58, later, shown }, known, false) }
+        let looks: Vec<u64> = [m.count(line) for line in ["agents.look [\"t-1\"]", "agents.look [\"rex:2\"]", "github.look u/7"]]
+        if before.is_empty() { before = looks.clone() }
+        for i in 0..3 { assert looks[i] == before[i] + extra }
+    }
+    // Each loop looks only at what is its own.
+    let w: Watcher = Watcher.new(true, [.GitHub])
+    w.bring(boards(agents), .Some(n<base.of.Board>(1)), at(1))
+    assert w.acted == [data.pull_key("u/7")]
+}
+
 test "what a look after an act finds is said, one that is gone waits for its turn, and GitHub's pause holds" {
     let runs: data.Agent = with_pull(an_agent("t-1", .Completed), 7, .Open)
     let h: ByHand = by_hand(Watcher { in_front: true }, boards([runs.clone()]), outside.Known { agents: [runs.clone()], pulls: [a_pull(7, .Open, .Passing)] })

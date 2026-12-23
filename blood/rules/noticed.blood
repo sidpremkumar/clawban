@@ -31,6 +31,11 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
             if boards.cards[i].value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) { boards.cards[i].value.agent = .None }
         }
         .Labelled { card, pull, missing } => labelled(mut boards, card_at(boards, card)?, pull, missing)?
+        .PullsLabelled { board, .. } => {
+            let _ = board_at(boards, board)?
+            // The engine says it to whoever waits.
+            out.next.push(.Noticed(what.clone()))
+        }
         .Watched { board, seat, pulls } => tell_watchers(mut boards, board_at(boards, board)?, seat, pulls, now, mut out)?
         .Clock { looks } => {
             remind_all(mut boards, settings, now, mut out)
@@ -70,7 +75,7 @@ priv fn seated(
         let is_was: bool = if was is .Some(before) { data.same_thread(one.thread_id, before) } else { false }
         is_was || data.same_thread(one.thread_id, new.thread_id)
     } else { was.is_none() }
-    if !is_free { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
+    if !is_free { fail no_for("Somebody else is that board's ${seat.name()} by now.", boards.boards[b].value.name) }
     take_seat(mut boards.boards[b].value, seat, new, was.is_some(), handoff)
 }
 
