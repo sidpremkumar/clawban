@@ -24,7 +24,7 @@ priv fn joined(parts: Vec<str>) -> Vec<u8> { std.bytes.of_str(std.text.join([par
 pub fn post_notice(parts: Vec<str>, sound: bool) needs { Notices } { Notices.post(joined(parts), if sound { 1 } else { 0 }) }
 pub fn take_back(ids: Vec<str>) needs { Notices } { if !ids.is_empty() { Notices.take_back(joined(ids)) } }
 
-/// What the last click brings back, once. The app is in front by then.
+/// What the last click brings back, once. Whoever takes it brings the app to the front.
 pub fn next_click() -> Option<str> needs { Notices } {
     let text = Vec.zeroed_u8(Notices.next())
     if text.is_empty() { return .None }

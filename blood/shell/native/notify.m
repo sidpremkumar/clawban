@@ -30,7 +30,7 @@ static NSMutableDictionary<NSString *, UNNotificationRequest *> *g_waiting;
     dispatch_async(dispatch_get_main_queue(), ^{
         if ([answer.actionIdentifier isEqual:UNNotificationDefaultActionIdentifier]) {
             g_click = [opens dataUsingEncoding:NSUTF8StringEncoding];
-            [NSApp activateIgnoringOtherApps:YES], shell_wake();
+            shell_wake();
         }
         done();
     });

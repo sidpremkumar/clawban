@@ -15,10 +15,10 @@ fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page,
     let at: Option<data.Place> = if item.is_some() && board is .Some(on) { .Some(.Inbox(on)) } else { leads_to(boards, board, card, mission, kind) }
     if at is .Some(place) && is_before(boards, place, looking) { return .None }
     let from: Option<str> = if at is .Some(place) { asks_from(boards, place) } else { .None }
-    let words: str = cut(text.trim(), TEXT)
+    let words: str = base.cut(text.trim(), TEXT)
     let on: Option<base.Id<base.of.Board>> = if at is .Some(place) { board_of(boards, place) } else { .None }
     .Some(.Notify {
-        id: if item is .Some(one) { note_id(one) } else { id.clone() }, title: cut(base.one_line(title), TITLE)
+        id: if item is .Some(one) { note_id(one) } else { id.clone() }, title: base.cut(base.one_line(title), TITLE)
         text: if from is .Some(line) { "$line\n$words" } else { words }, at, board: on, sound: kind != .Update
     })
 }
@@ -105,8 +105,7 @@ priv fn mission_in_words(boards: data.Workspace, board: base.Id<base.of.Board>, 
     "🎯 Mission"
 }
 
-priv fn short(name: str) -> str { cut(base.one_line(name), NAME) }
-priv fn cut(text: str, most: u64) -> str { if base.first_chars(text, most) == text { text.clone() } else { "${base.first_chars(text, most - 1)}…" } }
+priv fn short(name: str) -> str { base.cut(base.one_line(name), NAME) }
 
 priv fn note_id(item: base.TextId<base.of.InboxItem>) -> str { "inbox-${item.text}" }
 
@@ -126,5 +125,5 @@ fn done_with(before: data.Workspace, now: data.Workspace) -> Vec<str> {
 /// The number on the Dock icon: what waits on the user on the Bridge now, or none while they don't want it there.
 fn dock_number(settings: data.Settings, bridge: Vec<data.BridgeRow>, at: base.Moment) -> u32 {
     if !settings.app.value.dock_badge { return 0 }
-    bridge.filter({ row => row.waits(at) }).len().to_u32()
+    data.count_waiting(bridge, at).to_u32()
 }

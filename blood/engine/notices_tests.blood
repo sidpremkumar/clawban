@@ -53,6 +53,10 @@ test "the number on the Dock is what waits on the Bridge now, and none while the
     let settings: data.Settings = data.Settings {}
     let row: data.BridgeRow = data.BridgeRow { blocking: true, board: HOME, board_name: "Garden", what: .Continue { mission: MISSION, title: "Grow", wave: 1, stages: [] } }
     assert dock_number(settings, [row.clone(), row.clone()], AT) == 2 && dock_number(settings, [], AT) == 0
+    // A coordinator still has this one.
+    let held: data.CardRow = data.CardRow { board: HOME, column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, held_until: .Some(AT), id: FIRST, needs: .Some(.Look), order: json.Order {}, title: "Dig" }
+    let bridge: Vec<data.BridgeRow> = [row.clone(), data.BridgeRow { what: .Card { row: held, requests: [] }, ..row.clone() }]
+    assert dock_number(settings, bridge, AT) == 1 && dock_number(settings, bridge, base.Moment { ms: AT.ms + 1 }) == 2
     settings.app.value.dock_badge = false
     assert dock_number(settings, [row], AT) == 0
 }
@@ -63,6 +67,8 @@ test "an agent's words are cut, and the notification of an Inbox item leads ther
     let what: data.CrewCommand = .NotifyUser { board: .Some(HOME), card: .Some(FIRST), mission: .None, title: "Dig\nhere $long", text: long, action: .None, item: .Some(base.TextId<base.of.InboxItem> { text: "i-1" }) }
     let .Some(.Notify { id, title, text, at, .. }) = notice(boards, what, seeing(.None), "n") else { assert false; return }
     assert id == "inbox-i-1" && at == .Some(.Inbox(HOME)) && title.starts_with("Dig here water") && title.ends_with("…") && base.first_chars(title, 100) == title
+    // Not while the user has that inbox open, as `Look` says it.
+    assert notice(boards, what, seeing(.Some(.Inbox(HOME))), "n").is_none() && notice(boards, what, seeing(.Some(.Board(HOME))), "n").is_some()
     assert text.starts_with("${boards.boards[0].value.name} › 📥 Inbox\nwater") && text.ends_with("…") && base.first_chars(text, 460) == text
     let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
     boards.boards[0].value.inbox = [json.keep(item.clone())]
