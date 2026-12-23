@@ -21,7 +21,7 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
                     kit.symbol(mut v, "icon", "lock.fill", t.icon(.Micro), t.written(t.shade(tone)))
                     v.text("words", "$word $short", t.words(mut v, .Mono, .TextDim))
                 }
-            }, true)
+            }, .Apart)
         }
         draw_scoping(mut v, s, m, t)
         v.col("stages", ui.Box { gap: 8.0 }) { mut v =>
@@ -152,7 +152,7 @@ priv fn draw_amendment(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Missio
         widths.push(kit.badge_width(mut v, is, t))
         kit.flow(mut v, "heading", s.inside() - 18.0, 5.0, widths, { mut v, i =>
             if i == 0 { v.text("name", name, t.strong(mut v, .Mono, .Text)) } else if i > n { tag(mut v, "is", is, tone, t) } else { code(mut v, "stage-${i - 1}", one.affected_stages[i - 1], "", t) }
-        }, true)
+        }, .Apart)
         v.text_box("summary", one.summary, .Fill, .Hug, t.strong(mut v, .Body, .Text))
         small(mut v, "reason", one.reason, .TextDim, t)
         for i in 0..one.supersedes.len() {
@@ -185,7 +185,7 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
         let run = "Run by the ${runner_name(runner)}"
         kit.flow(mut v, "heading", s.inside(), 6.0, [v.measure_text("Closing checks", t.font(.Title)) + 1.0, v.measure_text(run, t.font(.Meta)) + 1.0], { mut v, i =>
             if i == 0 { v.text("words", "Closing checks", t.words(mut v, .Title, .Text)) } else { small_right(mut v, "by", run, t) }
-        }, true)
+        }, .Apart)
         for (kind, name) in [(data.CheckKind.Performance, "Performance sweep"), (data.CheckKind.Bugs, "Bug sweep")] {
             let found: Option<data.Check> = .None
             for c in m.checks { if c.value.kind == kind { found = .Some(c.value.clone()) } }
@@ -201,7 +201,7 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
                         if by != "" { small_right(mut v, "by", by, t) }
                         tag(mut v, "is", is, tone, t)
                     }
-                }, true)
+                }, .Apart)
                 if check.summary != "" { small(mut v, "summary", check.summary, .Text, t) }
                 bullets(mut v, "finding", check.findings, .TextDim, t)
             }

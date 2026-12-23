@@ -25,7 +25,7 @@ test "parts stand beside each other while there is room, and else under each oth
             if i > 0 && rows[i] != rows[i - 1] { first = i }
             let id = if one { all.child("part-$i") } else { all.child("line").index(first).child("part-$i") }
             let at = w.rect_of(id) ?? ui.Rect.zero()
-            assert at.w == widths[i] && at.y == rows[i].to_f32() * (20.0 + SPACE_XS)
+            assert at.w == widths[i] && at.y == rows[i].to_f32() * 25.0
             last = i + 1
         }
         assert last == widths.len()
@@ -33,7 +33,7 @@ test "parts stand beside each other while there is room, and else under each oth
 }
 
 priv fn draw_button(room: f32, mut v: ui.View<bool>) {
-    v.col("page", ui.Box { w: pt(200.0), h: .Fill }) { mut v => v.row("line", ui.Box {}) { mut v => button(mut v, "go", "Approve and make 4 cards", ButtonLook { room }, Theme.new(.Dark), true) } }
+    v.col("page", ui.Box.fill()) { mut v => v.row("line", ui.Box {}) { mut v => button(mut v, "go", "Approve and make 4 cards", ButtonLook { room }, Theme.new(.Dark), true) } }
 }
 
 priv fn button_at(room: f32) -> ui.Rect {
@@ -46,11 +46,11 @@ priv fn button_at(room: f32) -> ui.Rect {
 test "a button is as wide as its words and one line high, and only where they need more room than it has they go on" {
     let (plain, roomy, tight) = (button_at(0.0), button_at(1000.0), button_at(80.0))
     assert plain.h == Theme.new(.Dark).control() && roomy.h == plain.h && roomy.w == plain.w && plain.w > 80.0
-    assert tight.w == 200.0 && tight.h >= plain.h
+    assert tight.w == 400.0 && tight.h >= plain.h
 }
 
 priv fn draw_choices(most: f32, mut v: ui.View<bool>) {
-    v.col("page", ui.Box { w: pt(200.0), h: .Fill }) { mut v => segmented(mut v, "which", "Autonomy", ["Pause after each stage", "Run to the end"], 0, Theme.new(.Dark), { _ => true }, most) }
+    v.col("page", ui.Box.fill()) { mut v => segmented(mut v, "which", "Autonomy", ["Pause after each stage", "Run to the end"], 0, Theme.new(.Dark), { _ => true }, most) }
 }
 
 test "choices share a line, each as wide as the longest, until their words would get too small, and then have a line each" {

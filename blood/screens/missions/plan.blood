@@ -116,7 +116,7 @@ priv fn draw_review(mut v: ui.View<In>, s: Screen, row: data.MissionRow, review:
                         }
                         1 => tag(mut v, "is", one.verdict.label(), tone, t)
                         _ => kit.icon_button(mut v, "close", "Collapse lens findings", "xmark", kit.ButtonLook {}, t, .Lens { mission: id, lens: one.lens })
-                    } }, true)
+                    } }, .Apart)
                     small(mut v, "summary", one.summary, .Text, t)
                     if one.findings.len() == 0 { small(mut v, "none", "No issues raised for this lens.", .TextFaint, t) }
                     bullets(mut v, "finding", one.findings, .TextDim, t)
@@ -187,9 +187,9 @@ fn draw_needs(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, room
     let widths: Vec<f32> = [v.measure_text(all[i].0, t.font(.Mono)) + 13.0 + (if i == 0 && on != "" { t.icon(.Micro) * 1.2 + 3.0 } else { 0.0 }) for i in 0..all.len()]
     v.col("needs", ui.Box { pad: ui.Insets { top: 2.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.describe(0, "${if on == "" { "" } else { "Depends on $on. " }}${if scopes.len() == 0 { "" } else { "Writes ${std.text.join(scopes, ", ")}." }}")
-        kit.flow(mut v, "line", room, 4.0, widths) { mut v, i =>
+        kit.flow(mut v, "line", room, 4.0, widths, { mut v, i =>
             if i == 0 && on != "" { kit.badge(mut v, "after", all[i].0, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Amber)), icon: "arrow.turn.down.right", tip: all[i].1.clone() }, t) } else { code(mut v, "scope-$i", all[i].0, all[i].1, t) }
-        }
+        }, .Top)
     }
 }
 

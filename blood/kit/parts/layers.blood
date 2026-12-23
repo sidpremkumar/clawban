@@ -252,11 +252,14 @@ pub struct Foot {
 
 /// The end of a `sheet`: a few words, the button that closes it, which is `cancel`, and the one that does what it is for.
 pub fn foot<Msg>(mut v: ui.View<Msg>, f: Foot, t: Theme, move close: Msg, move go: Msg) {
-    v.row("says", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    // Where the window leaves too little for both beside each other, each has half of it, and its words go on in a second line.
+    let half = (v.vp().w - 2.0 * (EDGE + SPACE_XL) - SPACE_MD) / 2.0
+    let room = if button_width(mut v, f.close, t) + button_width(mut v, f.go, t, f.busy) > half * 2.0 { half } else { 0.0 }
+    if f.words != "" || room == 0.0 { v.row("says", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         if f.words != "" { v.text_box("words", f.words, .Fill, .Hug, t.words(mut v, .Meta, if f.wrong { .RedText } else { .TextFaint })) }
-    }
-    button(mut v, "cancel", f.close, ButtonLook {}, t, move close)
-    button(mut v, f.key, f.go, ButtonLook { kind: if f.danger { .PrimaryDanger } else { .Primary }, disabled: !f.can_go, busy: f.busy }, t, move go)
+    } }
+    button(mut v, "cancel", f.close, ButtonLook { room }, t, move close)
+    button(mut v, f.key, f.go, ButtonLook { kind: if f.danger { .PrimaryDanger } else { .Primary }, disabled: !f.can_go, busy: f.busy, room }, t, move go)
 }
 
 /// A line across.
