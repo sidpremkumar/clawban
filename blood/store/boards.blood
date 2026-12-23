@@ -1,0 +1,120 @@
+/// `workspace.json`: read with every doubt refused, and saved whole or not at all.
+namespace store
+
+const BACKUP: str = "workspace.backup.json"
+const DAY_NS: i64 = 86_400_000_000_000
+/// Far above any real file. More isn't read, and not written either.
+const MOST: u64 = 1_073_741_824
+
+/// Why a file isn't used. It says where, and never what is there: that may be private.
+struct Unfit { why: str }
+
+pub enum NotSaved {
+    /// The folder's boards weren't opened by this process, or couldn't be.
+    NotOpened
+    /// The folder was moved away, and perhaps another put in its place.
+    Moved
+    /// Our own mistake: a value JSON has no word for.
+    NoJson
+    Disk(files.Failed)
+}
+
+pub fn NotSaved.text(e: NotSaved) -> str {
+    match e {
+        .NotOpened => "Nothing is saved, because the boards aren't open."
+        .Moved => "Nothing is saved, because the data folder was moved."
+        .NoJson => "Nothing is saved, because Clawban made a value that can't be written."
+        .Disk(e) => e.text()
+    }
+}
+
+/// The boards. Only the engine asks, once, right after `take`. After any answer but `New` and `Boards`, `save` refuses.
+pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs } {
+    let found = look(h.place) ?? read_boards(h.folder)
+    h.boards = match found { .New => .New, .Boards(_) => .Open, _ => .Closed }
+    if h.boards is .Open { let _ = h.has_sign() }
+    found
+}
+
+priv fn read_boards(folder: files.Folder) -> data.Opened needs { std.sys.Fs } {
+    let read = folder.load(BOARDS, MOST) catch { e => return .Unreadable { why: e.text() } }
+    // It was there a moment ago.
+    let .Some(bytes) = read else { return .Missing }
+    try {
+        let doc = strict(bytes)?
+        let schema = schema_of(doc) ?? fail Unfit { why: "the file doesn't say which schema it has" }
+        if schema > data.SCHEMA.to_u64() { fail Unfit { why: "a newer Clawban saved it (schema $schema). Update Clawban to open it" } }
+        // The same words help: a Rust Clawban brings either up to date.
+        if schema < data.SCHEMA.to_u64() { return .OldSwift }
+        for key in ["boards", "cards"] {
+            // The record would take a missing list for an empty one.
+            let is_list = if doc.root().get(key) is .Some(list) { list.is_array() } else { false }
+            if !is_list { fail Unfit { why: "it has no list of $key" } }
+        }
+        .Boards(std.json.decode_bytes<json.Kept<data.Workspace>>(bytes) catch { e => fail unfit(e, bytes) })
+    } catch { Unfit { why } => .Unreadable { why: "$BOARDS: $why" } }
+}
+
+/// The Swift app's files say `version`.
+fn schema_of(doc: std.json.Doc) -> Option<u64> {
+    for key in ["schema", "version"] {
+        if doc.root().get(key) is .Some(n) {
+            if n.as_u64() is .Some(found) { return .Some(found) }
+        }
+    }
+    .None
+}
+
+/// One JSON object that reading can't change without a word: no half of a surrogate pair, which `std.json` would replace, and
+/// no key twice, of which it would keep one.
+fn strict(bytes: [u8]) -> std.json.Doc fails { Unfit } {
+    let doc = std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { surrogates: .Reject }) catch { e => fail unfit(e, bytes) }
+    if !doc.root().is_object() { fail Unfit { why: "it isn't a JSON object" } }
+    if has_twins(doc.root()) { fail Unfit { why: "a key stands twice in one object" } }
+    doc
+}
+
+priv fn has_twins(node: std.json.DocNode) -> bool {
+    let elems = node.elems()
+    while elems.next(node) is .Some(elem) { if has_twins(elem) { return true } }
+    let seen: std.Set<str> = std.Set.new()
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) { if !seen.insert(field.key_str()) || has_twins(field.value) { return true } }
+    false
+}
+
+priv fn unfit(e: std.json.Bad, bytes: [u8]) -> Unfit {
+    let at = e.location(bytes)
+    Unfit { why: "line ${at.line}, column ${at.column} isn't what belongs there" }
+}
+
+/// Replaces the boards. When it returns, the drive has them; when it fails, the file is as it was.
+pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
+    if h.boards is .Closed { fail .NotOpened }
+    if h.boards is .Open && !h.is_backed_up { let _ = h.has_backup() }
+    h.is_backed_up = true
+    h.write(BOARDS, std.json.encode<json.Kept<data.Workspace>>(boards))?
+    h.boards = .Open
+    let _ = h.has_sign()
+}
+
+/// Indented, as the Rust app does.
+fn Held.write(h: Held, name: str, text: str) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
+    let bytes = std.json.format_pretty_with(text, std.json.PrettyOptions { max_output: MOST }) catch { _ => fail .NoJson }
+    if !h.is_ours() { fail .Moved }
+    h.folder.save(name, bytes) catch { e => fail .Disk(e) }
+}
+
+/// Copies the boards that an earlier process left, before this one's first save. A copy less than a day older than they are
+/// stays, so that an engine that starts again and again doesn't push the good one out. A save doesn't fail over it.
+priv fn Held.has_backup(h: Held) -> bool needs { std.sys.Fs, std.sys.Random } {
+    try {
+        let boards = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?.modified.ns
+        let copy = std.sys.Fs.lstat("${h.place.path()}/$BACKUP")?.modified.ns
+        if boards - copy < DAY_NS { return true }
+    } catch { std.sys.IoError { .. } => {} }
+    try {
+        if h.folder.load(BOARDS, MOST)? is .Some(was) { h.folder.save(BACKUP, was)? }
+        true
+    } catch { files.Failed { .. } => false }
+}

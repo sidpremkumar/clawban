@@ -1,0 +1,84 @@
+namespace store
+
+/// Stands in for the app's record of `ui-state.json`.
+@derive(std.Json, Eq) struct Windows { pub zoom: f64 = 1.0 }
+
+/// The settings of a folder that has `text` as its file, whether a copy was made, and the file after a save.
+priv fn round(text: Option<str>) -> (data.Settings, u64, str)
+    needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.Malformed, BadPlace, NotHeld, NotSaved, NoPrefs } {
+    let place = Place.new("/home/data")?
+    let held = Held.take(place, .Engine)?
+    defer held.release()
+    let _ = held.open()
+    held.save(json.keep(data.Workspace {}))?
+    if text is .Some(text) { std.sys.write_text("/home/data/settings.json", text)? }
+    let prefs = held.prefs<data.Settings>("settings", now())?
+    // Opened again on the same file, it makes no second copy.
+    let _ = held.prefs<data.Settings>("settings", now().plus(base.Span.minutes(5)))?
+    held.save_prefs<data.Settings>(prefs)?
+    let copies = [name.clone() for name in names("/home/data")? if name.starts_with("settings.unreadable-")]
+    if !copies.is_empty() { assert std.sys.Fs.read_text("/home/data/${copies[0]}")? == text ?? "" }
+    (prefs.file.value.clone(), copies.len(), std.sys.Fs.read_text("/home/data/settings.json")?)
+}
+
+test "settings come back as they were, with a newer build's fields and number" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let (first, copies, written) = round(.None)?
+        assert first == data.Settings {} && copies == 0
+        assert written.contains("\"schema\": 1") && written.contains("\"minor\": 0")
+        let (same, _, again) = round(.Some(written))?
+        assert same == first && again == written
+        let newer = r#"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1},"appearance":{"roleColors":{"done":"#00FF88"}},"future":{"a":2}}"#
+        let (found, copies, kept) = round(.Some(newer))?
+        assert found.app.value.beta_updates && copies == 0 && found.appearance.value.role_colors.len() == 1
+        for text in ["\"minor\": 4", "\"later\": 1", "\"a\": 2", "\"done\": \"#00FF88\""] { assert kept.contains(text) }
+    }
+}
+
+test "what the Rust app writes is read: null is unset" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let rust = r#"{"schema":1,"minor":0,"app":{"quickAddBoard":null,"tourSeen":true},"links":{"linear":null,"pullRequests":null},"review":{"actions":null},"t3":{"model":null,"provider":null}}"#
+        let (found, copies, written) = round(.Some(rust))?
+        assert found.app.value.tour_seen && found.links.value.linear.is_none() && copies == 0 && !written.contains("null")
+    }
+}
+
+test "a value that doesn't read falls back alone, and a copy stays" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let broken = r#"{"schema":1,"app":{"betaUpdates":"maybe","tourSeen":true,"later":1},"grafana":{"url":"https://example.com"},"links":7,"rex":{"enabled":true,"localRepos":[{"title":"a"}]}}"#
+        let (found, copies, kept) = round(.Some(broken))?
+        assert !found.app.value.beta_updates && found.app.value.tour_seen && found.grafana.value.url == "https://example.com"
+        assert found.rex.value.enabled && found.rex.value.local_repos.is_empty() && copies == 1
+        assert kept.contains("\"later\": 1")
+    }
+    for broken in ["not json", "", "[]", r#"{"app":{},"app":{}}"#] {
+        provide { std.sys.MemFs, std.sys.Random.Live } {
+            let (found, copies, _) = round(.Some(broken))?
+            assert found == data.Settings {} && copies == 1
+        }
+    }
+}
+
+test "a newer major is refused and left alone, and settings never come before the boards" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let why = try { let _ = round(.Some(r#"{"schema":2}"#))?; "" } catch { NoPrefs.Newer { name } => name, _ => ? }
+        assert why == "settings.json" && std.sys.Fs.read_text("/home/data/settings.json")? == r#"{"schema":2}"#
+        let held = Held.take(Place.new("/home/new")?, .Engine)?
+        let _ = held.open()
+        let prefs = held.prefs<data.Settings>("settings", now())?
+        assert (try held.save_prefs<data.Settings>(prefs)).is_err() && names("/home/new")? == ["store.lock"]
+        held.release()
+    }
+}
+
+test "the app keeps ui-state.json, a file of its own" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let app = Held.take(Place.new("/home/data")?, .App)?
+        let state = app.prefs<Windows>("ui-state", now())?
+        state.file.value.zoom = 1.5
+        app.save_prefs<Windows>(state)?
+        assert app.prefs<Windows>("ui-state", now())?.file.value.zoom == 1.5
+        assert names("/home/data")? == ["app.lock", "ui-state.json"]
+        app.release()
+    }
+}

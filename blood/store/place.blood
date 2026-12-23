@@ -1,0 +1,85 @@
+/// Which folder holds Clawban's data. A development build can't name the installed app's, however it is written.
+namespace store
+
+const SUPPORT: str = "Library/Application Support"
+
+pub enum BadPlace {
+    /// It has to be a full path without `..`.
+    NotAbsolute
+    /// The installed Clawban's own folder, or something in it.
+    InstalledApp
+    /// It can't be looked at.
+    Disk { why: str }
+}
+
+pub fn BadPlace.text(e: BadPlace) -> str {
+    match e {
+        .NotAbsolute => "The data folder has to be a full path without \"..\"."
+        .InstalledApp => "The data folder is the installed Clawban's own, which this build must not write to."
+        .Disk { why } => "The data folder can't be looked at: $why."
+    }
+}
+
+/// The data folder. It doesn't have to be there yet.
+@derive(Eq) pub struct Place { priv path: str }
+
+pub fn Place.path(p: Place) -> str { p.path.clone() }
+
+/// Any folder but the installed app's. Both a link's own path and where it leads are checked.
+pub fn Place.new(path: str) -> Place needs { std.sys.Fs } fails { BadPlace } {
+    let place = plain(path)?
+    let real = resolved(place.path) catch { e => fail .Disk { why: said(e.kind) } }
+    if is_installed(place.path) || is_installed(real) { fail .InstalledApp }
+    place
+}
+
+/// What `CLAWBAN_HOME` says, else a folder of our own beside the installed app's.
+pub fn Place.for_development(told: Option<str>, home: str) -> Place needs { std.sys.Fs } fails { BadPlace } {
+    let path = told ?? ""
+    Place.new(if path.is_empty() { "$home/$SUPPORT/Clawban-BloodDev" } else { path.clone() })?
+}
+
+/// Only the build that is the installed app may ask for its folder.
+pub fn Place.of_the_installed_app(home: str) -> Place fails { BadPlace } { plain("${plain(home)?.path}/$SUPPORT/Clawban")? }
+
+priv fn names(path: str) -> Vec<str> { path.split("/").filter { n => !n.is_empty() && n != "." } }
+
+/// One spelling for each folder, since the sign that lies beside it has its name.
+priv fn plain(path: str) -> Place fails { BadPlace } {
+    let names = names(path)
+    if !path.starts_with("/") || names.is_empty() || names.contains("..") || path.contains("\0") { fail .NotAbsolute }
+    Place { path: "/${std.text.join(names, "/")}" }
+}
+
+/// macOS ignores the case of a name.
+priv fn is_installed(path: str) -> bool {
+    let names = names(path)
+    for i in 1..names.len() {
+        if std.text.lower(names[i - 1]) == "application support" && std.text.lower(names[i]) == "clawban" { return true }
+    }
+    false
+}
+
+/// `path` with the links in the part of it that is there followed. A link that leads nowhere fails: something could still be
+/// written through it.
+priv fn resolved(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let head = path.clone()
+    let rest = ""
+    while !std.sys.Fs.exists(head)? {
+        let above = std.path.parent(head) catch { NotFound { .. } => break }
+        rest = "${head[above.len()..head.len()]}$rest"
+        head = above
+    }
+    "${std.sys.Fs.resolve(head)?}/$rest"
+}
+
+/// macOS's reason, without a path.
+fn said(kind: std.sys.IoKind) -> str {
+    match kind {
+        .Denied => "macOS doesn't allow it"
+        .NotFound => "it leads nowhere"
+        .NotDir => "it isn't a folder"
+        .Other { code } => "macOS error $code"
+        _ => "macOS can't open it"
+    }
+}
