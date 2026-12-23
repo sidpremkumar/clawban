@@ -51,15 +51,16 @@ pub shareable service Agents {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
 }
 
-@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { overdue: bool } }
+/// `One` goes by an identifier or an id. `Due` is of the user's own open issues, `day` such as `2026-03-14` as the Mac has it.
+@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { day: str, overdue: bool } }
 
 pub shareable service Linear {
     /// Teams, projects, states and milestones.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// All of them or a failure, never a part: a missing issue would take its card away.
     fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed };
-    /// `.None` makes a new one.
-    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.IssueLink fails { Failed };
+    /// `.None` makes a new one. After `Fault.TimedOut` nobody knows whether it was saved.
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed };
     fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed };
     fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed };
     fn new_project(name: str, teams: Vec<str>) -> data.Named fails { Failed };
