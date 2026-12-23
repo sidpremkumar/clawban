@@ -5,7 +5,6 @@ priv const SIDE: f32 = 8.0
 priv const GAP: f32 = 2.0
 /// The most room the pinned rows take before they scroll.
 priv const PINNED: f32 = 240.0
-priv const EDGE: f32 = 5.0
 
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
@@ -27,7 +26,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
             }
             draw_foot(mut v, s, t)
         }
-        draw_edge(mut v, s, t)
+        kit.edge(mut v, "edge", "Sidebar", s.edge, s.width, t.color(.SidebarBorder)) { what => .Edge { what } }
     }
 }
 
@@ -46,29 +45,6 @@ pub fn draw_beside(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
     if !s.hidden { return }
     let look = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
     v.row(key, ui.Box { w: kit.pt(s.beside_wide(t)), h: kit.pt(kit.TOP_BAR), align: .Center, justify: .End, gap: 4.0, style: look }) { mut v => draw_nav(mut v, s, t) }
-}
-
-/// The line at its side, which is dragged, or moved with the arrow keys.
-priv fn draw_edge(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
-    v.row("edge", ui.Box { w: kit.pt(EDGE), h: .Fill, justify: .End }) { mut v =>
-        v.describe(0, "Sidebar width, ${s.width.to_u64()}")
-        v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.SidebarBorder)) }) })
-    }
-    let held = s.edge is .Some(_)
-    v.on_input { move e =>
-        let x = e.rect.x + e.x
-        let what: EdgeIn = match e.kind {
-            .Down { button: .Left, .. } => .Down { x }
-            .Move => if held { .Move { x } } else { return .Pass }
-            .Up { .. } => .Up
-            .Cancel => .Cancel
-            .Key { key: .Escape, .. } => if held { .Cancel } else { return .Pass }
-            .Key { key: .Right, .. } => .Wider
-            .Key { key: .Left, .. } => .Narrower
-            _ => return .Pass
-        }
-        .Send(.Edge { what })
-    }
 }
 
 /// What a row that can be dragged hears besides its press.

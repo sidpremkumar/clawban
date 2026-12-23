@@ -1,18 +1,17 @@
 /// Both screens in one window, as in the Rust app: the sidebar, the board it picks, and its captain's chat at the edge.
 namespace scenes
 
-/// As wide as the Rust app's `Panel::Captain` is at first, with its line.
-priv const PANEL: f32 = 380.0
-priv const RULE: f32 = 1.0
-
-/// What the scene keeps of the boards that aren't on show. Only `home` has a captain.
+/// What the scene keeps of the boards that aren't on show. Only `home` has a captain at first.
 pub struct Both { home: base.Id<base.of.Board>, shown: Option<base.Id<base.of.Board>> = .None, bar: board.Toolbar, next: board.NextBar, places: sidebar.History<sidebar.On>
     /// All cards of the board on show, while the filter leaves some out. What is moved meanwhile is lost here.
     whole: Option<Vec<board.Column>> = .None
     kept: Vec<(base.Id<base.of.Board>, Vec<board.Column>)> = []
+    panel: screens.captain.Panel
+    /// Boards whose captain was started here.
+    crewed: Vec<base.Id<base.of.Board>> = []
 }
 
-pub fn Both.new() -> Both { Both { home: id(1), places: sidebar.History.new<sidebar.On>(), bar: board.Toolbar.new(screens_id().child("rest").child("top").child("tools").child("bar")), next: board.NextBar.new(middle_id().child("next").child("line")) } }
+pub fn Both.new() -> Both { Both { home: id(1), places: sidebar.History.new<sidebar.On>(), bar: board.Toolbar.new(screens_id().child("rest").child("top").child("tools").child("bar")), next: board.NextBar.new(middle_id().child("next").child("line")), panel: screens.captain.Panel { left: screens.captain.Left { open: true }, ..screens.captain.Panel.new(under_id().child("panel")) } } }
 
 priv fn all_id() -> ui.Id { ui.key("window").child("both") }
 priv fn screens_id() -> ui.Id { all_id().child("screens") }
@@ -49,9 +48,9 @@ priv fn as_set(move b: board.Board, was: board.Board) -> board.Board {
 }
 
 fn Scenes.put_captain(mut s: Scenes, move talks: Vec<chat.Talk>) {
-    let c = chat.Screen.new(move talks, under_id().child("right").child("talk"))
+    let c = chat.Screen.new(move talks, s.both.panel.room_id().child("talk"))
     c.names = chat.harbour_names()
-    c.leftmost = false
+    c.has_bar = false
     s.put_chat(move c)
 }
 
@@ -130,9 +129,6 @@ priv fn plain_columns(open: u32) -> Vec<board.Column> {
     ]
 }
 
-/// The room the chat has for its text.
-fn Scenes.chat_room(s: Scenes, window: f32) -> f32 { if s.scene is .Some(.Both) { PANEL - RULE } else { window } }
-
 pub fn draw_both(s: Scenes, mut v: ui.View<Msg>) {
     let t = s.theme
     v.stack("both", ui.Box.fill()) { mut v =>
@@ -146,7 +142,7 @@ pub fn draw_both(s: Scenes, mut v: ui.View<Msg>) {
                 }
                 v.row("under", ui.Box.fill()) { mut v =>
                     v.col("middle", ui.Box.fill()) { mut v => draw_middle(s, mut v) }
-                    v.row("right", ui.Box { w: kit.pt(PANEL), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => draw_right(s, mut v) }
+                    draw_panel(s, mut v)
                 }
             }
         }
@@ -155,7 +151,7 @@ pub fn draw_both(s: Scenes, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn Scenes.on_show(s: Scenes) -> Option<data.BoardRow> { if s.both.shown is .Some(at) { s.sidebar.row(at) } else { .None } }
+fn Scenes.on_show(s: Scenes) -> Option<data.BoardRow> { if s.both.shown is .Some(at) { s.sidebar.row(at) } else { .None } }
 
 /// What the two bars say of the board on show, which is worked out again after each message.
 fn Scenes.put_bars(mut s: Scenes) {
@@ -188,7 +184,7 @@ fn Scenes.put_bars(mut s: Scenes) {
     s.both.next.repo = if home { "harbour (main)" } else { "" }
     s.both.next.repo_help = "Cards move on their own as their agents work"
     s.both.next.linear = if home { .Some(.Quiet { text: "Linear synced 2 minutes ago", help: "Harbour" }) } else { .None }
-    s.both.bar.tools = if row is .None { .None } else { .Some(board.Tools { pulls: if home { .Some(pulls) } else { .None }, captain_open: true }) }
+    s.both.bar.tools = if row is .None { .None } else { .Some(board.Tools { pulls: if home { .Some(pulls) } else { .None }, captain_open: s.both.panel.left.open }) }
 }
 
 /// What the bars want done: a card shown, or a menu, whose entries do nothing here.
@@ -199,6 +195,7 @@ fn Scenes.bar_outs(mut s: Scenes, mut cmds: ui.Cmds<board.In>) {
             .Pressed { what: .Options, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: board.Options {}.menu({ _ => Msg.Nothing }) })
             .Pressed { what: .NewMore, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: board.new_menu(["T3"], { _ => Msg.Nothing }) })
             .Pressed { what: .Sidebar, .. } => s.sidebar.on(.Toggle, mut ui.Cmds.new<Msg>())
+            .Pressed { what: .Captain, .. } => s.both.panel.toggle()
             .Filter { text } => s.filter(text)
             _ => {}
         }
@@ -208,24 +205,6 @@ fn Scenes.bar_outs(mut s: Scenes, mut cmds: ui.Cmds<board.In>) {
 priv fn draw_middle(s: Scenes, mut v: ui.View<Msg>) {
     let t = s.theme
     if s.on_show() is .None { return kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => } }
-    v.scope("next", { move what: board.NextIn => Msg.Next { what: move what } }) { mut v => board.draw_next(mut v, "line", s.both.next, v.vp().w - s.sidebar.s.wide() - PANEL, t) }
+    v.scope("next", { move what: board.NextIn => Msg.Next { what: move what } }) { mut v => board.draw_next(mut v, "line", s.both.next, v.vp().w - s.sidebar.s.wide() - s.both.panel.wide(), t) }
     v.scope("place", { move what: board.In => Msg.Board { what: move what } }) { mut v => board.draw(mut v, "board", s.board, t) }
-}
-
-priv fn draw_right(s: Scenes, mut v: ui.View<Msg>) {
-    let t = s.theme
-    v.rect("line", ui.Box { w: kit.pt(RULE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) })
-    // The chat goes on while another board shows, and its box is out of sight until it is drawn again.
-    if s.both.shown == .Some(s.both.home) && s.chat.len() > 0 {
-        return v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(t, mut v) })
-    }
-    v.col("nobody", ui.Box.fill()) { mut v =>
-        // As high as the chat's own.
-        v.row("header", ui.Box { w: .Fill, h: kit.pt(t.bar(.Header)), gap: 6.0, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
-            kit.symbol(mut v, "icon", "sailboat", t.icon(.Body), t.color(.TextDim))
-            v.text("name", "Captain", t.words(mut v, .Title, .Text))
-        }
-        kit.rule(mut v, "line", t, .ToolbarBorder)
-        kit.empty_state(mut v, "why", .Empty, "sailboat", "No captain", "This board has none.", t) { _ => }
-    }
 }

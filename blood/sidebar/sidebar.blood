@@ -6,8 +6,6 @@ namespace sidebar
 pub const LEAST: f32 = 200.0
 pub const MOST: f32 = 420.0
 pub const WIDTH: f32 = 230.0
-/// How far an arrow key moves its edge.
-priv const NUDGE: f32 = 10.0
 
 @derive(Eq) pub enum Out {
     /// For the engine.
@@ -55,8 +53,6 @@ priv const NUDGE: f32 = 10.0
     Complete { board: base.Id<base.of.Board>, done: bool }
 }
 
-@derive(Copy, Eq) pub enum EdgeIn { Down { x: f32 }, Move { x: f32 }, Up, Cancel, Wider, Narrower }
-
 pub enum In {
     // The pointer on a row that can be dragged.
     Down { what: Moving, x: f32, y: f32 }
@@ -87,7 +83,7 @@ pub enum In {
     Name { what: kit.FieldIn }
     Upper { what: kit.ScrollIn }
     Lower { what: kit.ScrollIn }
-    Edge { what: EdgeIn }
+    Edge { what: kit.EdgeIn }
     Agent { card: base.Id<base.of.Card>, what: AgentDo }
     Read { card: Option<base.Id<base.of.Card>> }
     Back
@@ -151,8 +147,7 @@ pub struct Sidebar {
     asking: Option<Question> = .None
     /// What is in the field of either.
     typed: ui.TextField = ui.TextField {}
-    /// The edge in hand: where the pointer took it, and how wide the sidebar was.
-    edge: Option<(f32, f32)> = .None
+    edge: kit.Edge = kit.Edge {}
     focus: ui.Id = ui.Id.none()
 }
 
@@ -423,21 +418,7 @@ priv fn Sidebar.fold(mut s: Sidebar, part: Part) {
     s.outs.push(.Keep)
 }
 
-priv fn Sidebar.drag_edge(mut s: Sidebar, what: EdgeIn) {
-    match what {
-        .Down { x } => s.edge = .Some((x, s.width))
-        .Move { x } => if s.edge is .Some((from, was)) { s.width = within(was + x - from) }
-        .Up => if std.mem.replace(mut s.edge, .None) is .Some((_, was)) && was != s.width { s.outs.push(.Keep) }
-        .Cancel => if std.mem.replace(mut s.edge, .None) is .Some((_, was)) { s.width = was }
-        .Wider | .Narrower => {
-            let to = within(s.width + (if what is .Wider { NUDGE } else { -NUDGE }))
-            if to != s.width {
-                s.width = to
-                s.outs.push(.Keep)
-            }
-        }
-    }
-}
+priv fn Sidebar.drag_edge(mut s: Sidebar, what: kit.EdgeIn) { if s.edge.on(what, mut s.width, within) { s.outs.push(.Keep) } }
 
 priv fn Sidebar.toggle(mut s: Sidebar, mut cmds: ui.Cmds<In>) {
     s.stop_renaming(true)
