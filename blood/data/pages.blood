@@ -151,6 +151,7 @@ pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
 /// What an agent is up to, the most urgent first: the groups of the sidebar and the Shipping Yard.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
 pub enum AgentGroup { Failed, NeedsInput, YourTurn, ToReview, WithCaptain, Running, Background, RecentlyFinished }
+pub const AGENT_GROUPS: [AgentGroup; 8] = [.Failed, .NeedsInput, .YourTurn, .ToReview, .WithCaptain, .Running, .Background, .RecentlyFinished]
 
 /// The first group that fits at that moment; `.None` for a card without an agent, or one that is filed away. Lists show this
 /// one, and "Clear All" reads the cards of `.RecentlyFinished`.
@@ -215,7 +216,7 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     /// A message of that many parts that was given up. `CrewCommand.SendAgain` sends it.
     Letter { id: str, seat: Seat, parts: u32, tries: u32, why: str, since: base.Moment }
     /// An inbox item the captain hasn't finished reviewing. `CrewCommand.SendInbox` sends it.
-    Item { item: base.TextId<base.of.InboxItem>, was_sent: bool, since: base.Moment }
+    Item { item: base.TextId<base.of.InboxItem>, summary: str, was_sent: bool, since: base.Moment }
 }
 
 /// Whether it is worth showing at that moment: a captain has ten minutes for an item.

@@ -1,0 +1,117 @@
+/// A month to pick a day from. Days are counted from 1970, as `base.days_from_civil` does.
+namespace kit
+
+priv const CELL: f32 = 30.0
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+priv const WEEK: [str; 7] = ["S", "M", "T", "W", "T", "F", "S"]
+/// Always as many, so that nothing moves from month to month.
+priv const ROWS: i64 = 6
+
+/// `at` is the day the arrow keys are on, and its month is the one that shows. `today` has a ring.
+@derive(Copy, Eq, Show) pub struct Calendar { pub at: i64, pub chosen: Option<i64> = .None, pub today: i64 }
+
+@derive(Copy, Eq, Show) pub enum CalendarIn {
+    /// Another month from its button, which keeps the keyboard.
+    Turn { months: i64 }
+    /// A key: the keyboard goes to that day.
+    Go { day: i64 }
+    Pick { day: i64 }
+}
+
+/// How wide it is, with the room round it.
+pub fn Theme.calendar_wide(t: Theme) -> f32 { 7.0 * t.scaled(CELL) + 2.0 * SPACE_LG }
+
+/// The button of a day in the calendar with that id, once its month shows. It may be drawn only next.
+pub fn day_button(calendar: ui.Id, day: i64) -> ui.Id { calendar.child("week-${(day - top_of(day)) / 7}").child("day-$day") }
+
+/// 0 for Sunday. 1970 began on a Thursday.
+priv fn weekday(day: i64) -> i64 { ((day + 4) % 7 + 7) % 7 }
+
+/// The Sunday that a day's month is drawn from.
+priv fn top_of(day: i64) -> i64 {
+    let first = day - base.civil_from_days(day).2 + 1
+    first - weekday(first)
+}
+
+/// Within the years that a date is written with.
+priv fn kept(day: i64) -> i64 { std.num.clamp(day, base.days_from_civil(1, 1, 1), base.days_from_civil(9999, 12, 31)) }
+
+/// The same day of another month, or its last.
+priv fn by_months(day: i64, n: i64) -> i64 {
+    let (year, month, of_month) = base.civil_from_days(day)
+    let to = std.num.clamp(year * 12 + month - 1 + n, 12, 9999 * 12 + 11)
+    let first = base.days_from_civil(to / 12, to % 12 + 1, 1)
+    let last = base.days_from_civil((to + 1) / 12, (to + 1) % 12 + 1, 1) - 1
+    std.num.min(first + of_month - 1, last)
+}
+
+/// Where a key leads from a day.
+priv fn led(day: i64, key: ui.KeyIn, shift: bool) -> Option<i64> {
+    let to = match key {
+        .Left => day - 1, .Right => day + 1, .Up => day - 7, .Down => day + 7, .Home => day - weekday(day), .End => day - weekday(day) + 6
+        .PageUp => by_months(day, if shift { -12 } else { -1 }), .PageDown => by_months(day, if shift { 12 } else { 1 })
+        _ => return .None
+    }
+    .Some(kept(to))
+}
+
+/// Gives the day that was picked. `id` is the calendar's own.
+pub fn Calendar.on<Msg>(mut c: Calendar, what: CalendarIn, id: ui.Id, mut cmds: ui.Cmds<Msg>) -> Option<i64> {
+    match what {
+        .Turn { months } => c.at = by_months(c.at, months)
+        .Go { day } => {
+            c.at = day
+            cmds.focus(day_button(id, day))
+        }
+        .Pick { day } => {
+            c.at = day
+            c.chosen = .Some(day)
+            return .Some(day)
+        }
+    }
+    .None
+}
+
+priv fn day_words(day: i64) -> str {
+    let (year, _, _) = base.civil_from_days(day)
+    "${base.noon_in(day, base.Span { ms: 0 }).short_day()}, $year"
+}
+
+/// The arrow keys go from day to day, Home and End to the ends of the week, Page Up and Page Down by months, with Shift by years.
+pub fn calendar<Msg>(mut v: ui.View<Msg>, key: str, label: str, c: Calendar, t: Theme, send: |CalendarIn| -> Msg from {}) {
+    let (year, month, _) = base.civil_from_days(c.at)
+    let top = top_of(c.at)
+    let cell = t.scaled(CELL)
+    let title = "${MONTHS[(month - 1).to_u64()]} $year"
+    v.col(key, ui.Box { w: pt(t.calendar_wide()), gap: SPACE_SM, pad: ui.Insets.all(SPACE_LG) }) { mut v =>
+        v.describe(0, "$label, $title")
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            icon_button(mut v, "year-back", "Previous year", "chevron.left.2", ButtonLook {}, t, send(.Turn { months: -12 }))
+            icon_button(mut v, "back", "Previous month", "chevron.left", ButtonLook {}, t, send(.Turn { months: -1 }))
+            v.row("title", ui.Box { w: .Fill, justify: .Center }) { mut v => v.text("words", title, t.strong(mut v, .Body, .Text)) }
+            icon_button(mut v, "on", "Next month", "chevron.right", ButtonLook {}, t, send(.Turn { months: 1 }))
+            icon_button(mut v, "year-on", "Next year", "chevron.right.2", ButtonLook {}, t, send(.Turn { months: 12 }))
+        }
+        v.row("names", ui.Box {}) { mut v =>
+            v.decorative()
+            for i in 0..7u64 { v.row_at("name", i, ui.Box { w: pt(cell), justify: .Center }) { mut v => v.text("words", WEEK[i], t.words(mut v, .Micro, .TextFaint)) } }
+        }
+        for w in 0..ROWS {
+            v.row("week-$w", ui.Box {}) { mut v => for i in 0..7i64 { draw_day(mut v, top + w * 7 + i, month, c, cell, t, send) } }
+        }
+    }
+}
+
+priv fn draw_day<Msg>(mut v: ui.View<Msg>, day: i64, month: i64, c: Calendar, cell: f32, t: Theme, send: |CalendarIn| -> Msg from {}) {
+    let (chosen, clear) = (c.chosen == .Some(day), ui.Color.clear())
+    let ink: Tone = if chosen { .AccentForeground } else if base.civil_from_days(day).1 == month { .Text } else { .TextFaint }
+    let fill = if chosen { t.color(.Accent) } else { clear }
+    let style = ui.Style {
+        font: t.font(.Body), color: .Some(t.color(ink)), text_align: .Some(.Center), text_trim: .Cap, pad: ui.Insets.zero(), radius: RADIUS_MD, border_w: 1.0
+        bg: .Some(fill), hover_bg: .Some(if chosen { fill } else { t.wash(0.08) }), pressed_bg: .Some(if chosen { fill } else { t.wash(0.12) })
+        border: .Some(if day == c.today { t.color(.Accent) } else { clear })
+    }
+    v.button_box("day-$day", "${base.civil_from_days(day).2}", pt(cell), pt(cell), v.style(style), send(.Pick { day }))
+    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${day_words(day)}${if day == c.today { ", today" } else { "" }}")
+    v.on_input { move e => if e.kind is .Key { key, .. } && led(day, key, e.mods.shift) is .Some(to) { .Send(send(.Go { day: to })) } else { .Pass } }
+}
