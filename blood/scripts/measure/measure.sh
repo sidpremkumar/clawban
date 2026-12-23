@@ -9,6 +9,7 @@
 #   --scene LIST    from: start idle hidden spinner scroll drag chat chat-scroll (all of them when left out), and long
 #   --rounds N      5 when left out
 #   --seconds N     how long each scene is measured, instead of its own time
+#   --memory        only memory and frames at rest: idle, hidden and chat, on a Mac that is busy. README.md says what spoils these
 #   --long          the 30 minutes in view, once, and nothing else
 #   --takes-focus   the app gets the keyboard, as it would when someone uses it. Without it no scene takes the focus or moves the pointer
 #   --try           measures although the Mac is busy, but not while someone uses it. Its runs are marked spoiled and stop no build
@@ -27,7 +28,7 @@ for each in "$@"; do
 done
 die() { echo "measure.sh: $*" >&2; exit 1; }
 
-app="" kind="" scenes="start,idle,hidden,spinner,scroll,drag,chat,chat-scroll" rounds=5 again=() fixed="" out=/tmp/measure focus="" trying="" only_table=""
+app="" kind="" scenes="start,idle,hidden,spinner,scroll,drag,chat,chat-scroll" rounds=5 again=() fixed="" out=/tmp/measure focus="" trying="" memory="" only_table=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --help|-h) usage ;;
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
             case "$1" in --app) app="$2" ;; --as) kind="$2" ;; --scene) scenes="$2" ;; --rounds) rounds="$2" ;; --seconds) fixed="$2" ;; --out) out="$2" ;; esac
             shift ;;
         --long) scenes=long rounds=1 ;;
+        --memory) scenes=idle,hidden,chat memory=1; export MEASURE_MEMORY=1 ;;
         --takes-focus) focus=1 ;;
         --try) trying=1 ;;
         --table) only_table=1 ;;
@@ -106,7 +108,7 @@ fi
 others="$("$usage" check | paste -sd' ' -)"
 # Whatever else keeps the Mac busy, but for the window server: a leftover screen recorder, a search.
 others+="$(ps -Aceo pcpu=,comm= | awk '$1 > 100 && $2 != "WindowServer" || $1 > 20 && /replayd|(shot|eyes)$/ { load = $1; $1 = ""; printf "%s (%d%% of a core) ", $0, load }')"
-if [ -n "$others" ] && [ -z "$trying" ]; then die "$others runs; wait for it, or --try"; fi
+if [ -n "$others" ] && [ -z "$trying$memory" ]; then die "$others runs; wait for it, or --try"; fi
 [ -z "$focus" ] || export MEASURE_FOCUS=1
 why="$("$usage" may)" || die "$why"
 
@@ -133,7 +135,7 @@ one() {
     if [ "${line##*$'\t'}" = "thrown away" ]; then one "$@"; else [ "${line##*$'\t'}" = - ]; fi
 }
 
-heads="$(printf 'when\tapp\tsource\tscene\tcall\tround\tseconds\tfocus\tstart\tcpu\tcpu_peak\tmemory\tmemory_peak\tframes\tprocesses\twindow_server\tothers\tspoiled')"
+heads="$(printf 'when\tapp\tsource\tscene\tcall\tround\tseconds\tfocus\tstart\tcpu\tcpu_peak\tmemory\tmemory_peak\tframes\tprocesses\twindow_server\tothers\tbusy\tsize\tspoiled')"
 [ -s "$results" ] || echo "$heads" > "$results"
 [ "$(head -1 "$results")" = "$heads" ] || die "$results is from another version of this script; give another --out"
 # Runs added later are rounds of their own.

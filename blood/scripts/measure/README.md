@@ -24,6 +24,17 @@ rest of the Mac's load for each round that counts. That load, and so the 200%, i
 app itself: a scene that is always disturbed by "a busy Mac" while the Mac is quiet says something about the app. Nothing starts while a build, the Rust check, another measurement or any process
 over 100% of a core runs (20% for `replayd`, `shot` and `eyes`), nor the whole app while the update lab runs or 47822 is taken.
 
+**With `--memory`** only memory and frames at rest are measured (idle, hidden, long chat), so that a busy Mac doesn't matter. Fixed on
+2026-12-22, before the first of these runs. The limits on compilers and load above don't count here. A run is spoiled instead by any of these,
+from the first second to the last:
+- the Mac's memory pressure isn't normal, its swap grows or shrinks, or a page is swapped in or out;
+- the window changes its size. The table gives the size of every scene, and rounds of another size aren't compared;
+- a touch, or another reason not to run (the next section), which throws the run away;
+- the window is covered, or the focus changes, as above.
+
+A spoiled run is repeated once, as above. CPU, the window server's CPU and start time stay empty, so that nobody uses them later. The table
+gives the rest of the Mac's load, and every other process of the user's over 20% of a core by name with its share, for every round.
+
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
 asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display
