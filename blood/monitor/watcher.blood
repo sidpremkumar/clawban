@@ -131,7 +131,7 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
         if due.is_empty() { return }
     }
     let threads: Vec<base.TextId<base.of.Thread>> = [on.agent.thread_id.clone() for on in due]
-    let seen: Option<Vec<Option<data.Agent>>> = try { .Some(outside.Agents.look(threads)?) } catch { outside.Failed { .. } => .None }
+    let seen: Option<Vec<outside.Sight>> = try { .Some(outside.Agents.look(threads)?) } catch { outside.Failed { .. } => .None }
     // One that failed has had its turn too, and is tried again when the next one is due.
     for on in due {
         let i: u64 = w.looks.ensure(on.card.text(), Look {})
@@ -140,8 +140,10 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
     let .Some(found) = seen else { return }
     let news: Vec<(OnCard, Option<data.Agent>)> = []
     for i in 0..std.num.min<u64>(due.len(), found.len()) {
+        // One that couldn't be read isn't gone: nothing is said of it, as when the whole look fails.
+        let agent: Option<data.Agent> = match found[i] { .Seen(agent) => .Some(agent.clone()), .Gone => .None, .Unread(_) => { continue } }
         let _ = w.looks.modify(due[i].card.text(), { mut look => look.seen_at = .Some(now) })
-        if w.is_news(due[i], found[i]) { news.push((due[i].clone(), found[i].clone())) }
+        if w.is_news(due[i], agent) { news.push((due[i].clone(), agent)) }
     }
     if news.is_empty() { return }
     // Something may have happened to a card while its agent was looked at, such as a message from the user. What was seen is
