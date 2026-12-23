@@ -95,23 +95,23 @@ early replay in a window once selected nothing) and `kit/text/sizes_tests.blood`
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-kit/src/chat/tests.rs` `a_run_of_work_unfolds_with_the_keyboard` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `one_step_is_its_own_line` | not covered: the chat screen and its forms are step 8 |
+| `clawban-kit/src/chat/tests.rs` `a_run_of_work_unfolds_with_the_keyboard` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `one_step_is_its_own_line` | later: step 8: the chat screen and its forms |
 | `clawban-kit/src/chat/tests.rs` `a_link_opens_with_the_keyboard_and_a_pull_request_says_its_state` | `kit/text/lay_tests.blood` "a screen reader finds whole paragraphs, links and buttons, not the pieces they are drawn in"; opened with a key in `scripts/drive/cases/mac/text.txt`. The state of a pull request is step 8's |
 | `clawban-kit/src/chat/tests.rs` `the_pointer_on_a_link_is_told_with_the_links_place` | `kit/text/select_tests.blood` "links are found under the pointer" |
-| `clawban-kit/src/chat/tests.rs` `a_pull_request_the_app_does_not_know_has_no_state` | not covered: the chat screen and its forms are step 8 |
+| `clawban-kit/src/chat/tests.rs` `a_pull_request_the_app_does_not_know_has_no_state` | later: step 8: the chat screen and its forms |
 | `clawban-kit/src/chat/tests.rs` `code_is_copied_and_says_so_for_a_moment` | `scripts/drive/cases/mac/text.txt`. For how long it says so is step 8's |
-| `clawban-kit/src/chat/tests.rs` `a_long_message_of_the_users_is_cut_until_asked` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `a_transcript_names_its_parts_to_a_screen_reader` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `questions_are_answered_with_the_keyboard` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `a_typed_answer_takes_the_place_of_a_single_choice` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `a_note_goes_with_a_decline_and_not_with_an_approval` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `the_main_approval_is_the_last_button` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `a_secret_is_never_shown_and_is_gone_once_sent` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `a_secret_can_be_declined_and_its_page_opened` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `what_only_t3_can_answer_leads_there` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `a_form_can_be_set_aside_for_a_message` | not covered: the chat screen and its forms are step 8 |
-| `clawban-kit/src/chat/tests.rs` `a_rows_version_changes_with_what_of_the_state_it_shows` | not covered: the chat screen and its forms are step 8 |
+| `clawban-kit/src/chat/tests.rs` `a_long_message_of_the_users_is_cut_until_asked` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `a_transcript_names_its_parts_to_a_screen_reader` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `questions_are_answered_with_the_keyboard` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `a_typed_answer_takes_the_place_of_a_single_choice` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `a_note_goes_with_a_decline_and_not_with_an_approval` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `the_main_approval_is_the_last_button` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `a_secret_is_never_shown_and_is_gone_once_sent` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `a_secret_can_be_declined_and_its_page_opened` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `what_only_t3_can_answer_leads_there` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `a_form_can_be_set_aside_for_a_message` | later: step 8: the chat screen and its forms |
+| `clawban-kit/src/chat/tests.rs` `a_rows_version_changes_with_what_of_the_state_it_shows` | later: step 8: the chat screen and its forms |
 
 ## The message box
 
@@ -149,6 +149,6 @@ Blood's answers are played there, so "a click on Send in the same turn as a lett
 | `clawban-kit/src/composer/tests.rs` `command_shift_return_steers` | `kit/composer/box_tests.blood` "return sends, with shift it starts a line, and command-shift-return steers". Which key is which is in `shell/native/composer.m` |
 | `clawban-kit/src/composer/tests.rs` `a_list_over_the_box_has_its_keys_first` | `kit/composer/box_tests.blood` "a list over the box has its keys first" |
 | `clawban-kit/src/composer/tests.rs` `a_pill_goes_in_one_press_and_pasted_links_become_pills` | `kit/composer/box_tests.blood` "pills: pasted, completed, deleted and sent as links". A pill is one character to AppKit, so one press deletes it |
-| `clawban-kit/src/composer/tests.rs` `files_are_shown_opened_and_removed` | not covered: attachments are step 8. `Draft.dropping` already draws the frame |
-| `clawban-kit/src/composer/tests.rs` `files_dropped_on_the_box_go_to_the_app` | not covered: attachments are step 8. `Draft.dropping` already draws the frame |
+| `clawban-kit/src/composer/tests.rs` `files_are_shown_opened_and_removed` | later: step 8: attachments. `Draft.dropping` already draws the frame |
+| `clawban-kit/src/composer/tests.rs` `files_dropped_on_the_box_go_to_the_app` | later: step 8: attachments. `Draft.dropping` already draws the frame |
 | `clawban-kit/src/composer/tests.rs` `every_part_of_the_box_is_reached_with_the_keyboard` | `kit/composer/box_tests.blood` "Tab goes from the box over its buttons and back" |

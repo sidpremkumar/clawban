@@ -26,7 +26,7 @@ pub enum Heard {
 @derive(Eq)
 pub enum Order {
     /// Its name for a screen reader, what it says while empty, its size and its colours.
-    Dress { label: str, hint: str, points: f32, colors: [ui.Color; 5] }
+    Dress { label: str, hint: str, points: f32, colors: [kit.Srgb; 5] }
     /// `from..to` becomes `parts` in one step to undo, or, when `fresh`, with nothing left to undo. The caret goes to `caret`.
     Edit { edit: u64, from: u64, to: u64, parts: Vec<Part>, caret: u64, fresh: bool }
     /// Where each look begins and ends and which it is, by threes.
@@ -154,7 +154,7 @@ pub fn Draft.focus(mut d: Draft) { d.orders.push(.Focus) }
 pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme) {
     d.orders.push(.Dress {
         label: "Message", hint: hint.clone(), points: t.scaled(kit.TextRole.Body.points(t.device))
-        colors: [t.color(.Text), t.color(.TextFaint), t.color(.Accent), t.color(.Hairline), t.color(.CodeBackground)]
+        colors: [t.shade(.Text), t.shade(.TextFaint), t.shade(.Accent), t.shade(.Hairline), t.shade(.CodeBackground)]
     })
     // The letters that are there already take the new colours and size with their looks.
     d.look()

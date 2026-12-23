@@ -107,7 +107,8 @@ pub fn AppLink.parse(url: str) -> Option<AppLink> {
     if url.len() < start || !std.text.eq_ignore_ascii_case(url[..url.floor_char_boundary(start)], "clawban://") { return .None }
     let rest = std.text.ascii_lower_str(without_query(url[start..]).to_owned())
     let path = [p.clone() for p in rest.split("/") if !p.is_empty()]
-    if path.len() < 2 || !is_id(path[1]) { return .None }
+    if path.len() < 2 { return .None }
+    try { let _ = std.Uuid.parse(path[1])? } catch { std.Malformed { .. } => return .None }
     let view_of_it = path.get_cloned(2) ?? ""
     let place: Place = match path[0] {
         // Captains were called masters and mates once.
@@ -142,16 +143,6 @@ pub fn Place.label(p: Place) -> str {
         .AgentChat => "Open agent chat"
         .Mission => "Open mission"
     }
-}
-
-/// A UUID, in groups of 8, 4, 4, 4 and 12 digits.
-priv fn is_id(text: str) -> bool {
-    if text.len() != 36 { return false }
-    for i in 0..text.len() {
-        let dash = i == 8 || i == 13 || i == 18 || i == 23
-        if dash != (text.byte(i) == '-') || !(dash || std.text.is_ascii_hexdigit(text.byte(i))) { return false }
-    }
-    true
 }
 
 /// Takes the "Open in Clawban" line off the end of a message. It is written for T3 Code and notifications: in Clawban's own

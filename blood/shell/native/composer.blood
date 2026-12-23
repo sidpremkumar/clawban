@@ -38,7 +38,7 @@ pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composer
     match order {
         .Dress { label, hint, points, colors } => {
             let parts: Vec<f32> = []
-            for c in colors { for part in [c.r, c.g, c.b, c.a] { parts.push(part) } }
+            for c in colors { for part in [c.r, c.g, c.b, c.a] { parts.push(part.to_f32()) } }
             Composers.look(host, slot, points, parts)
             Composers.name(host, slot, std.bytes.of_str(label), std.bytes.of_str(hint))
         }

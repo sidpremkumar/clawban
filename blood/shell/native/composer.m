@@ -118,6 +118,9 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
         [NSApp postEvent:e atStart:YES];
         return;
     }
+    static bool said;
+    if (!said) fprintf(stderr, "shell: Blood has no view of the class UiMetalView, so Tab can't leave a box to write in\n");
+    said = true;
 }
 
 - (void)paste:(id)sender {
@@ -286,18 +289,11 @@ void shell_composer_close(uint64_t host, uint32_t slot) {
     [[g_boxes objectForKey:shell_window(host)] removeObjectForKey:@(slot)];
 }
 
-// Red, green, blue and alpha of the text, the placeholder, the accent and what is behind code and code blocks.
+// Red, green, blue and alpha, as sRGB, of the text, the placeholder, the accent and what is behind code and code blocks.
 void shell_composer_look(uint64_t host, uint32_t slot, float points, const float *colors, size_t count) {
     Composer *c = box(host, slot);
     if (!c || count < 20) return;
-    // Blood's colours are linear.
-    CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
-    NSColorSpace *space = [[NSColorSpace alloc] initWithCGColorSpace:linear];
-    CGColorSpaceRelease(linear);
-    NSColor *(^color)(int) = ^(int i) {
-        CGFloat parts[4] = { colors[i * 4], colors[i * 4 + 1], colors[i * 4 + 2], colors[i * 4 + 3] };
-        return [[NSColor colorWithColorSpace:space components:parts count:4] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    };
+    NSColor *(^color)(int) = ^(int i) { return [NSColor colorWithSRGBRed:colors[i * 4] green:colors[i * 4 + 1] blue:colors[i * 4 + 2] alpha:colors[i * 4 + 3]]; };
     c.ink = color(0), c.faint = color(1), c.accent = color(2), c.codeBack = color(3), c.blockBack = color(4);
     c.font = [NSFont systemFontOfSize:points];
     c.insertionPointColor = c.accent;
