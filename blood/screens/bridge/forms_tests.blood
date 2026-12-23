@@ -26,7 +26,7 @@ priv fn answer(request: str, picked: Vec<str>, text: Option<str> = .None) -> Vec
 /// Whether it asked for that page.
 priv fn Rig.opened(r: Rig, page: str) -> bool { r.a.s.outs.view_of().any({ one => one is .Show(.Page { url }) && url == page }) }
 /// All it keeps or asks for, as somebody would find it in a log.
-priv fn Rig.kept(r: Rig) -> str { std.text.join([t.draft.words.value.clone() for t in r.a.s.typed], "|") }
+priv fn Rig.kept(r: Rig) -> str { std.text.join([t.words.value.clone() for t in r.a.s.sent.typed], "|") }
 
 test "a decision is answered with an option or in own words, once, and a typed answer stays when it wasn't sent" {
     let decides: fn(str) -> Vec<data.Command> = { words => [.Mission(.Answer { mission: id(20), question: id(21), answer: words.clone() })] }

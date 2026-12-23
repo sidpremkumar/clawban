@@ -171,6 +171,17 @@ test "a pane that wouldn't settle can be settled without its worktree or detache
         let _ = r.went(.Done)
         r.news()
     }
+    // Who didn't ask for the removal isn't offered it here, only in the menu.
+    for button in ["Settle pane", "Detach pane"] {
+        r.press("Card actions")
+        r.press(button)
+        assert r.went(.Refused(data.Refused { why: "It didn't answer." }))
+        r.has(["It didn't answer.", "Detach anyway"])
+        assert !r.says().contains("Retry worktree") && !r.says().contains("Settle pane only")
+        assert r.offers("Card actions").contains("Settle pane & remove worktree")
+        r.press("Dismiss")
+        let _ = r.outs()
+    }
     // With others in its window the worktree stays. And what may have happened is looked at first.
     r = with(pane(.Completed))
     for unsure in [false, true] {

@@ -156,8 +156,8 @@ fn draw_trouble(mut v: ui.View<In>, s: Screen, k: Known, why: Trouble, t: kit.Th
     if k.card.agent is .Some(kept) {
         let agent: data.Agent = kept.value.clone()
         if why.unsure { acts.push(("Refresh status", .Wish(.Look))) } else if why.about == .LetsGo && in_rex(agent) {
-            // With other panes in its window the worktree isn't its alone.
-            if agent.rex is .Some(pane) && (pane.value.pane_count ?? 1) <= 1 && agent.own_worktree().is_some() {
+            // Only who asked for the removal is offered it here. With other panes in its window the worktree isn't its alone.
+            if why.removes && agent.rex is .Some(pane) && (pane.value.pane_count ?? 1) <= 1 && agent.own_worktree().is_some() {
                 for (name, remove_worktree) in [("Retry worktree removal", true), ("Settle pane only", false)] { acts.push((name.clone(), .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree })))) }
             }
             acts.push(("Detach anyway", .Do(.Agent(.Detach { card: k.card.id }))))
