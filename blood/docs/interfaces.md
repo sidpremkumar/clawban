@@ -179,6 +179,8 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   `by: .Clawban` like any command, and comes back once what it does outside has ended, with `Refused` or `outside.Failed` when it
   failed. The rules refuse it for a hands-off card, but for the labels of its pull requests. `monitor` counts the tries, and says how
   it ended as `Noticed.SettledInDone` or `Labelled`; the engine says neither.
+- A T3 that knows none of the threads it is asked for may only have a new database. Whoever acts on `Gone` keeps an `outside.Doubt` and
+  asks it first: `monitor` from two threads on, `crew` from one.
 - `outside.Agents.look` never says that an agent is running when its program has ended: it is `Completed` or `Failed` then, with
   the time it ended. What it knows of the branch's pull requests may come in the same `Agent`.
 - The loop guard's failures are forgotten by `rules`' `forgive(...)`. Checks that pass do so. So must the rule of whoever sends the

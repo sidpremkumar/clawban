@@ -6,9 +6,6 @@ namespace monitor
 /// The wait when nothing is due by itself.
 const FOR_EVER_MS: u64 = 9_000_000_000_000
 
-/// How long T3 must know none of the threads on the boards before that is believed.
-const EMPTY_FOR: base.Span = base.Span { ms: 300_000 }
-
 /// How often what is known of cards that are gone is let go of. Not at once: the user may undo that.
 const TIDY_EVERY: base.Span = base.Span { ms: 600_000 }
 
@@ -37,8 +34,8 @@ pub struct Watcher {
     priv reads: Map<str, Read> = Map.new()
     /// T3's mark for its next news.
     priv stamp: str = ""
-    /// Since when T3 has known none of the threads on the boards.
-    priv t3_empty_since: Option<base.Moment> = .None
+    /// One thread alone can be gone.
+    priv doubt: outside.Doubt = outside.Doubt.new(2)
     /// GitHub said to leave it alone until then.
     priv github_held: Option<base.Moment> = .None
     priv said: u64 = 0
@@ -139,7 +136,6 @@ fn Watcher.last_look(w: Watcher, on: OnCard) -> Option<base.Moment> {
 /// still to come.
 fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
     w.tidied_at = not_after(w.tidied_at, now)
-    w.t3_empty_since = not_after(w.t3_empty_since, now)
     let is_time: bool = if w.tidied_at is .Some(at) { now.since(at).ms >= TIDY_EVERY.ms } else { true }
     if is_time { w.tidied_at = .Some(now) }
     // The thread on each card.
@@ -224,32 +220,20 @@ fn sights(of: Vec<OnCard>) -> Vec<(OnCard, outside.Sight)> needs { outside.Agent
     [(of[i].clone(), found[i].clone()) for i in 0..std.num.min<u64>(of.len(), found.len())]
 }
 
-/// What T3 says of those in `due`, as far as it can be believed. A database that is new, or is being replaced, knows no thread at
-/// all, and that would take the agents off every card. So when T3 knows none of several threads, that has to hold for a while. When
-/// it knows one of them, the others are gone.
+/// What T3 says of those in `due`, as far as it can be believed.
 fn Watcher.believed(mut w: Watcher, agents: Vec<OnCard>, due: Vec<OnCard>, now: base.Moment) -> Vec<(OnCard, outside.Sight)> needs { outside.Agents } {
-    let found: Vec<(OnCard, outside.Sight)> = sights(due)
-    if !knows_none(found) {
-        if found.any({ one => one.1 is .Seen(_) }) { w.t3_empty_since = .None }
-        return found
-    }
-    if w.t3_empty_since is .Some(since) && now.since(since).ms < EMPTY_FOR.ms { return [] }
     let all: Vec<OnCard> = [on.clone() for on in agents if !is_rex(on.agent)]
-    if !(all.any { on => !data.same_thread(on.agent.thread_id, due[0].agent.thread_id) }) { return found }
-    if all.len() > due.len() { found = sights(all) }
-    if found.is_empty() { return [] }
-    if !knows_none(found) { w.t3_empty_since = .None } else if w.t3_empty_since.is_none() {
-        w.t3_empty_since = .Some(now)
-        return []
+    w.judged(all, sights(due), now) ?? {
+        // Those that are never looked at are only asked for as witnesses.
+        [one.clone() for one in w.judged(all, sights(all), now) ?? [] if next_look(one.0.agent, .None, w.in_front).is_some()]
     }
-    // Those that are never looked at were only asked for as witnesses.
-    found.retain { one => next_look(one.0.agent, .None, w.in_front).is_some() }
-    found
 }
 
-/// Some are gone, and none is there.
-fn knows_none(found: Vec<(OnCard, outside.Sight)>) -> bool {
-    found.any({ one => one.1 is .Gone }) && !found.any({ one => one.1 is .Seen(_) })
+/// `.None` when all have to be asked for.
+fn Watcher.judged(mut w: Watcher, all: Vec<OnCard>, found: Vec<(OnCard, outside.Sight)>, now: base.Moment) -> Option<Vec<(OnCard, outside.Sight)>> {
+    let asked: Vec<base.TextId<base.of.Thread>> = [one.0.agent.thread_id.clone() for one in found]
+    let judged: Vec<outside.Sight> = w.doubt.judge([on.agent.thread_id.clone() for on in all], asked, [one.1.clone() for one in found], now)?
+    .Some([(found[i].0.clone(), judged[i].clone()) for i in 0..found.len()])
 }
 
 /// Asks T3 which threads it wrote to since the last time. When it doesn't know since when, any may be new. When it doesn't answer,
