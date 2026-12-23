@@ -76,7 +76,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
     defer Shared.release_mutex<outside.Known>(move state)
     let works: Works = Works.open()
     defer works.release()
-    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket, SetsNothing } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket, SetsNothing, Notes(state) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -153,7 +153,7 @@ test "when the time for it runs out, whoever waits hears so, and nothing else is
         let link: data.Command = .Card(.LinkIssue { card: FIRST, issue: "ENG-1", take_title: false, board: .None })
         let start: data.Command = .Agent(.Start { card: FIRST, how: how() })
         let asks: Vec<data.Ask> = [wrote("late", "one"), data.Ask { change: "link", by: .User, command: link }, data.Ask { change: "start", by: .User, command: start }, press("seat", .Captain)]
-        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing } {
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
             scope {
                 let path: str = b.path.clone()
                 let workers = fork { work_off() }

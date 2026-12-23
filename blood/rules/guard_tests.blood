@@ -27,7 +27,7 @@ priv fn about(card: u64) -> Vec<data.Command> {
     let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t-$card" }
     let other: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "other" }
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
-    let nothing: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    let nothing: data.Start = data.Start {}
     [
         .Card(.Edit { card: id, edits: [.Title("New")] }), .Card(.Move { card: id, column: col(GARDEN, 1), before: .None })
         .Card(.MoveToBoard { card: id, board: n<base.of.Board>(HOUSE) }), .Card(.Delete { card: id }), .Card(.CreateTicket { card: id })
@@ -161,7 +161,7 @@ test "an agent starts without a worktree only where the user chose the project's
         if card_rex is .Some(on) { w.cards[1].value.rex = .Some(json.keep(a_rex_folder("trail", on))) }
         if board_rex is .Some(on) { w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", on))) }
         for worktree in [Option<bool>.Some(false), .Some(true), .None] {
-            let how: data.Start = NOTHING_CHOSEN.clone()
+            let how: data.Start = data.Start {}
             how.prompt = .Some("Water")
             how.runtime = runtime
             how.worktree = worktree
