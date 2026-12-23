@@ -4,10 +4,12 @@ namespace mac
 /// Its name, there and nowhere else.
 priv const PROGRAM: str = "clawban-engine"
 priv const MS: u64 = 1_000_000
-/// How long one is waited for: until it is up, until it ended, and until it answers once.
+/// How long one is waited for: until it is up, and until it answers once.
 priv const UP_MS: u64 = 20_000
-priv const DOWN_MS: u64 = 30_000
 priv const ANSWER_MS: u64 = 10_000
+/// How long the app's own engine has for its last save, and somebody else's to end by itself.
+@derive(Copy) struct Waits { down_ms: u64 = 30_000, alone_ms: u64 = longest_alone() }
+priv fn longest_alone() -> u64 { data.ALONE_MS.to_u64() + UP_MS }
 /// Between two looks.
 priv const LOOK_MS: u64 = 50
 
@@ -35,7 +37,7 @@ fn env_for(folder: str) -> Vec<str> needs { std.sys.Env } {
 /// open but its input, its output and what it prints errors to, and none of them leads to another program's socket.
 ///
 /// One that can't begin says why in a line on its standard output, a `data.Refused`, and ends. Otherwise it writes nothing there.
-layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>): data.EngineHost, ForApp needs { Hosts } {
+layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>, waits: Waits): data.EngineHost, ForApp needs { Hosts } {
     fn answer(number: u64, granted: bool, why: str) { let _told: Option<()> = try engine.tell_engine(socket, build, .Granted { number, granted, why: why.clone() }, ANSWER_MS) }
 
     fn listen(name: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
@@ -65,15 +67,22 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
         }
     }
 
-    /// One that an update left behind takes no word from this app. It ends by itself, `data.ALONE_MS` after its own app is gone.
+    /// One that an update left behind takes no word from this app. It ends by itself, `data.ALONE_MS` after its own app is gone. The app's own is
+    /// ended by force when it answers and doesn't end.
     fn end() fails { data.Refused } {
         let _told: Option<()> = try engine.tell_engine(socket, build, .Quit, ANSWER_MS)
-        let end = std.sys.Clock.now() + (data.ALONE_MS.to_u64() + UP_MS) * MS
+        let is_ours = Shared.with_mutex(own) { mut o => o.doing() is .Runs }
+        let end = std.sys.Clock.now() + (if is_ours { waits.down_ms } else { waits.alone_ms }) * MS
         while engine.build_there(socket, build, ANSWER_MS).is_some() {
-            if std.sys.Clock.now() >= end { fail data.Refused { why: "Another Clawban's engine is still running. Quit that Clawban first." } }
+            if std.sys.Clock.now() >= end {
+                // Whoever answers after that is somebody else's.
+                if !is_ours { fail data.Refused { why: "Another Clawban's engine is still running. Quit that Clawban first." } }
+                is_ours = false
+                Shared.with_mutex(own) { mut o => o.ended(0) }
+            }
             nap(LOOK_MS)
         }
-        Shared.with_mutex(own) { mut o => o.ended() }
+        Shared.with_mutex(own) { mut o => o.ended(waits.down_ms) }
     }
 }
 
@@ -108,9 +117,9 @@ priv fn Own.doing(mut o: Own) -> Doing needs { std.sys.Process } {
 }
 
 /// It has finished its save by now, or hangs.
-priv fn Own.ended(mut o: Own) needs { std.sys.Process } {
+priv fn Own.ended(mut o: Own, ms: u64) needs { std.sys.Process } {
     if o.child.take() is .Some(child) {
-        let _ = (try child.wait_within(DOWN_MS * MS)).is_ok()
+        let _ = (try child.wait_within(ms * MS)).is_ok()
         std.sys.IoChild.abort(move child)
     }
 }
