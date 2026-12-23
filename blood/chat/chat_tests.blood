@@ -750,6 +750,13 @@ test "each box has a name and a hint that says who reads it, also where a questi
     let hint = "Message: Message ${a.s.talks[1].called()}, @ for a card…"
     same(a.dressed(2), hint)
     a.outs.clear()
+    // Another theme dresses it again, also one in the same look; the same theme doesn't.
+    a.frame(mut w)
+    same(a.dressed(2), "")
+    if kit.built_in_theme("grove") is .Some(grove) { a.t = kit.Theme.of(grove.palette(.Dark)) }
+    a.frame(mut w)
+    same(a.dressed(2), hint)
+    a.outs.clear()
     heard(mut a, mut w, .Aside { on: true })
     same(a.dressed(2), "")
 }

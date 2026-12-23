@@ -96,6 +96,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is `Shared.new_mutex<keys.Redactor>(keys.Redactor.new())`, which learns each key that is read or saved |
 | `redactor.clean(text)` | `text` without keys, tokens and terminal codes. Whatever is logged or came from a program goes through it |
 | `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
+| `kit.built_in_themes()`, `built_in_theme(id)`, `kit.ThemeSource` | T3 Code's themes, and one from T3's roles and their CSS colours: `Theme.of(source.palette(look), device, zoom)`. `t.mark` is another number once colours or zoom change: keep it with what was made from a theme |
+| `kit.parse_css(text)` | `#hex`, `oklch()`, `rgb()` and `hsl()` as a `kit.Srgb`; nothing for anything else |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
 | `t.icon(.Body)`, `t.icon_button()`, `t.bar(.Header)` | Sizes that follow the zoom |

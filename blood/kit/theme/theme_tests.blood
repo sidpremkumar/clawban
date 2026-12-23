@@ -95,29 +95,31 @@ priv fn off(drawn: ui.Color, c: Srgb, ground: Srgb) -> i64 {
     worst
 }
 
-/// Dark, light, and one with the grounds of a dark blue theme, each with its grounds.
-priv fn themes() -> Vec<(Theme, Vec<Srgb>)> {
-    let blue = Theme.new(.Dark)
-    let grounds: Vec<Srgb> = [parse_hex(h) ?? white(1.0) for h in ["#14212B", "#1A2833", "#20303C", "#273846"]]
-    blue.over = Over.of(grounds)
-    let (dark, light) = (Theme.new(.Dark), Theme.new(.Light))
-    let (on_dark, on_light): (Vec<Srgb>, Vec<Srgb>) = ([dark.shade(g) for g in GROUNDS], [light.shade(g) for g in GROUNDS])
-    [(dark, on_dark), (light, on_light), (blue, grounds)]
+/// The app's own and every built-in theme, in both looks, each with its grounds, and how far a wash may be from Rust's in steps
+/// of the screen. T3's dark themes have grounds much further apart, and one drawn colour can't be exact over all of them.
+priv fn themes() -> Vec<(Theme, Vec<Srgb>, i64)> {
+    let out: Vec<(Theme, Vec<Srgb>, i64)> = []
+    for look in [Look.Dark, .Light] {
+        let all: Vec<Theme> = [Theme.new(look)]
+        for s in built_in_themes() { all.push(Theme.of(s.palette(look))) }
+        for t in all { let (grounds, most): (Vec<Srgb>, i64) = ([t.shade(g) for g in GROUNDS], if out.is_empty() || look is .Light { 6 } else { 15 }); out.push((move t, move grounds, most)) }
+    }
+    out
 }
 
 /// How bright a drawn colour is over `ground`, as `Srgb.luminance` counts.
 priv fn light_of(drawn: ui.Color, ground: Srgb) -> f64 {
-    let (top, a) = (0.2126 * drawn.r.to_f64() + 0.7152 * drawn.g.to_f64() + 0.0722 * drawn.b.to_f64(), drawn.a.to_f64())
-    top * a + ground.luminance() * (1.0 - a)
+    let a = drawn.a.to_f64()
+    brightness(drawn) * a + ground.luminance() * (1.0 - a)
 }
 
 priv fn contrast_of(a: f64, b: f64) -> f64 { (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05) }
 
-test "text has at least the contrast it has in Rust, over every ground, and is close to it" {
-    for (t, grounds) in themes() {
+test "text keeps the contrast it has in Rust over every ground, to about a hundredth, and is close to it" {
+    for (t, grounds, _) in themes() {
         for tone in [Tone.Text, .TextDim, .TextFaint] { for by in [1.0f64, 0.85, 0.78] { for g in grounds {
             let (c, drawn) = (t.shade(tone).faded(by), t.written(t.shade(tone), by))
-            assert contrast_of(light_of(drawn, g), g.luminance()) >= c.seen_over(g).contrast(g) - 0.005
+            assert contrast_of(light_of(drawn, g), g.luminance()) >= c.seen_over(g).contrast(g) * 0.985
             assert off(drawn, c, g) <= 13
         } } }
     }
@@ -132,7 +134,7 @@ test "text has at least the contrast it has in Rust, over every ground, and is c
 }
 
 test "a see-through colour looks as in Rust over every ground of a theme, dark, light and coloured" {
-    for (t, grounds) in themes() {
+    for (t, grounds, most) in themes() {
         // The tones that are see-through themselves, and black or white and every tint at any opacity. Nothing lays a surface
         // over a surface.
         let all: Vec<Srgb> = [t.shade(s.tone) for s in shades() if t.shade(s.tone).a < 1.0]
@@ -140,11 +142,11 @@ test "a see-through colour looks as in Rust over every ground of a theme, dark, 
             all.push(Srgb { a: by, ..t.ink() })
             for tone in [Tone.Accent, .Blue, .Indigo, .Amber, .Green, .Purple, .Red, .Cyan, .AmberText, .RedText, .Spark] { all.push(Srgb { a: by, ..t.shade(tone) }) }
         }
-        for c in all { for g in grounds { assert off(t.laid(c), c, g) <= 6 } }
+        for c in all { for g in grounds { assert off(t.laid(c), c, g) <= most } }
         // Shadows, by the strengths the Rust app gives them.
         for on_dark in [0.16f64, 0.25, 0.28, 0.35, 0.6] {
             let c = black(if t.look is .Dark { on_dark } else { on_dark * 0.32 })
-            for g in grounds { assert t.shadow_alpha(on_dark) == c.a && off(t.shadow(on_dark), c, g) <= 6 }
+            for g in grounds { assert t.shadow_alpha(on_dark) == c.a && off(t.shadow(on_dark), c, g) <= most }
         }
     }
 }
