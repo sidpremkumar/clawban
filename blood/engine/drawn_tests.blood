@@ -7,6 +7,7 @@ priv const PLAN: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { tex
 layer Collects(state: Shared<std.sync.Mutex<Vec<Errand>>>): Outside {
     fn after(errands: Vec<Errand>) { Shared.with_mutex(state) { mut all => for e in errands { all.push(e.clone()) } } }
     fn send(messages: Vec<Message>) {}
+    fn show(wish: data.Wish) {}
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
     fn read(what: data.Read, wants: Needed) {}
 }
@@ -135,5 +136,23 @@ test "whoever asked for a picture hears what came of the errand" {
     for (known, reply) in move cases {
         let came: Seen = does([Errand { command: what.clone(), by_user: false, change: "a" }], false, known)?
         assert came.asked == ["drawer.draw a", "lates.over a ${std.json.encode<data.Reply>(reply)}"] && came.told.is_empty()
+    }
+}
+
+test "a canvas is read with its page, or it says why there is none" {
+    let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
+    defer Shared.release_mutex<Vec<Errand>>(move state)
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead, From(.Some(.App)), Collects(state), NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        has_plan(mut b.server.owner)
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        let what: data.Call = .Read(.Canvas { canvas: PLAN, minutes: 0 })
+        assert is_refused(b.ask(at.listener, app, what.clone())?, "The canvas's page isn't there any more.")
+        files.Folder.open(at.dir.join("canvases")?)?.save("plan.html", std.bytes.of_str("<p>Plan</p>"))?
+        assert b.ask(at.listener, app, what.clone())? is .Page(.Canvas(page)) && page.html == "<p>Plan</p>" && page.canvas.title == "Plan"
     }
 }

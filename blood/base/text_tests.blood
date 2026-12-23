@@ -1,0 +1,7 @@
+namespace base
+
+test "a text that is too long ends in …, by characters and not by bytes" {
+    for (text, cuts, trimmed, after) in [("ähm", "ähm", "ähm", "ähm"), ("ähm äh", "ähm …", "ähm…", "ähm …"), ("ähm ä", "ähm ä", "ähm ä", "ähm …")] {
+        assert cut(text, 5) == cuts && cut(text, 5, true) == trimmed && cut_after(text, 4) == after
+    }
+}

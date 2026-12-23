@@ -8,6 +8,19 @@ pub fn first_chars(text: str, most: u64) -> str {
     text[..at].clone()
 }
 
+/// At most that many characters, the "…" in the place of the rest among them. `trims`: no blank stands before it.
+pub fn cut(text: str, most: u64, trims: bool = false) -> str {
+    if first_chars(text, most) == text { return text.clone() }
+    let start: str = first_chars(text, most - 1)
+    "${if trims { start.trim() } else { start }}…"
+}
+
+/// The first `most` characters, and a "…" after them when there are more.
+pub fn cut_after(text: str, most: u64) -> str {
+    let start: str = first_chars(text, most)
+    if start == text { start } else { "$start…" }
+}
+
 /// On one line, each run of white space as one space.
 pub fn one_line(text: str) -> str { std.text.join([word.clone() for word in text.split_whitespace()], " ") }
 

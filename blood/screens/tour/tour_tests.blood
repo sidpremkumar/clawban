@@ -1,0 +1,165 @@
+/// The tour and Diagnostics worked with a pointer, a keyboard or a screen reader, without a window.
+namespace screens.tour
+
+struct Shown { s: Tour, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, now: u64 = 1_000_000_000 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "tour", a.s, a.t) } }
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, mut cmds)
+    cmds
+}
+
+priv fn rig(settings: data.Settings, ready: [str]) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    let page = data.SettingsPage { settings: settings.clone(), services: [data.ServiceRow { service: .T3, state: .Works }, data.ServiceRow { service: .Rex, state: .Off }] }
+    for one in ready { page.ready.insert(one.clone(), true) }
+    let set = screens.settings.Screen.new(ui.key("window").child("unused"), 10, t)
+    set.show(page, 1)
+    let _ = std.mem.replace(mut set.outs, [])
+    let r = Rig { a: Shown { s: Tour.new(ui.key("window").child("tour"), move set), t }, w: ui.Scene.open<In>(8192, 900.0, 800.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+
+fn Rig.settle(mut r: Rig) {
+    let now = r.now
+    hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, now) })
+}
+
+fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
+
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+
+test "every step has short words, and goes on and back" {
+    let r = rig(data.Settings {}, [])
+    for i in 0..steps().len() {
+        assert r.a.s.step.index() == i && r.says().contains(steps()[i].title())
+        for line in steps()[i].lines() { assert line.char_count() <= 130 }
+        if i + 1 < steps().len() { r.input(.Focus { id: r.a.s.next_id() }); r.input(.Key { key: .Right, mods: ui.Mods {} }) }
+    }
+    r.input(.Key { key: .Left, mods: ui.Mods {} })
+    assert r.a.s.step is .Updates && r.a.s.outs.is_empty()
+    r.press("Meet the claw")
+    assert r.a.s.step is .Welcome
+}
+
+test "leaving says that it was seen, from any step" {
+    for (name, to) in [("Skip", Out.Close), ("Close", .Close)] {
+        let r = rig(data.Settings {}, [])
+        if name == "Skip" { r.press(name) } else { r.input(.Key { key: .Escape, mods: ui.Mods {} }) }
+        assert r.a.s.outs == [Out.Seen, to.clone()]
+    }
+    for (name, to) in [("Done", Out.Close), ("Make My First Board", .NewBoard), ("Open Settings", .Settings { section: "" })] {
+        let r = rig(data.Settings {}, [])
+        r.press("That's it")
+        r.press(name)
+        assert r.a.s.outs == [Out.Seen, to.clone()]
+    }
+    assert greets(false, false) && !greets(true, false) && !greets(false, true)
+}
+
+test "what is set up in Settings is done here, and the rest is set up with its controls" {
+    let r = rig(data.Settings {}, [])
+    r.press("Connect Linear")
+    r.press("Sign in with Linear")
+    assert r.a.s.setup.outs == [screens.settings.Out.Do(.App(.SignIn))]
+    // An arrow key is for the text that is typed.
+    r = rig(data.Settings {}, [])
+    r.press("Connect Linear")
+    r.press("Use a personal API key")
+    // It may lie below what the list shows.
+    r.input(.Focus { id: hands.find(r.w, "Linear API key") })
+    let empty = r.says()
+    r.input(.Commit { text: "ab" })
+    assert r.says() != empty
+    r.input(.Key { key: .Left, mods: ui.Mods {} })
+    assert r.a.s.step is .Linear
+    r.press("Skip for Now")
+    assert r.a.s.step is .Agents
+    r = rig(data.Settings {}, [data.LINEAR_SIGN_IN])
+    r.press("Connect Linear")
+    assert r.says().contains("Signed in with Linear")
+    r.press("Pick who does the work")
+    assert r.says().contains("T3 Code found") && r.says().contains("Rex isn't set up")
+    r.press("Let it tap")
+    r.press("Allow Notifications")
+    r.press("Updates and the beta")
+    assert r.says().contains("local build")
+    r.a.s.setup.around.updates = .Some(screens.settings.Updates {})
+    r.settle()
+    r.press("Join the beta")
+    assert r.a.s.setup.outs == [screens.settings.Out.Wish(.AskAlerts), .Do(.App(.Set { key: "app.betaUpdates", value: "true" }))]
+}
+
+test "the picture moves with the time, and holds still when nothing may move" {
+    let r = rig(data.Settings {}, [])
+    assert r.a.s.moment() == 0.0 && r.a.s.next_due() is .Some(_)
+    r.now += 2_750_000_000
+    r.settle()
+    assert (r.a.s.moment() - 0.5).abs() < 0.01
+    // Every step at a few moments: nothing is lost off a canvas, and no place is wrong.
+    for i in 0..steps().len() {
+        r.press(steps()[i].title())
+        for _ in 0..5 {
+            r.now += 1_300_000_000
+            r.settle()
+        }
+    }
+    assert !kit.CanvasUse.of(r.w).lost
+    r.a.s.still = true
+    assert r.a.s.next_due() is .None && r.a.s.moment() == r.a.s.step.pace().1
+    assert mission_step(0.0) == 0 && mission_step(1.0) == MISSION.len() - 1
+}
+
+test "a log of hangs is read back as it was written, newest first" {
+    let when = base.Moment.parse("2026-12-17T10:11:12.345Z") ?? base.Moment { ms: 0 }
+    let old = Hang { at: when, build: "com.example.lab 0.1 (7)", says: "Main thread blocked for 2.0 s", stack: ["0  clawban +0x10", "1  dyld +0x4"] }
+    let new = Hang { at: when.plus(base.Span { ms: 3000 }), build: "com.example.lab 0.1 (7)", says: "Main thread answered again after a 3.1 s hang" }
+    let log = "${old.text()}${new.text()}"
+    assert hangs(log) == [new.clone(), old.clone()] && hangs("").is_empty() && hangs("  no report\n").is_empty()
+    let d = Diagnostics.new(ui.key("page"))
+    assert d.outs == [Asked.Read]
+    d.show(log, "")
+    let cmds = ui.Cmds.new<LookIn>()
+    d.on(.Copy, mut cmds)
+    assert d.outs == [Asked.Read, .Copy { text: log }] && rows_of(d) == 3
+    d.show("", "It is a folder.")
+    assert d.found is .None && rows_of(d) == 1
+}
+
+priv fn draw_page(d: Diagnostics, mut v: ui.View<LookIn>) { draw_diagnostics(mut v, "page", d, base.Moment.parse("2026-12-17T11:11:12Z") ?? base.Moment { ms: 0 }, kit.Theme.new(.Dark)) }
+
+/// What a screen reader finds on the page.
+priv fn read_out(mut d: Diagnostics) -> str {
+    let w = ui.Scene.open<LookIn>(4096, 900.0, 900.0)
+    w.prefer(.Instant)
+    hands.settle(mut d, mut w, draw_page, { mut d, w => d.measured(w) })
+    hands.says(w)
+}
+
+test "Diagnostics says how it stands, and opens one stack at a time" {
+    let d = Diagnostics.new(ui.key("page"))
+    d.facts = facts(screens.settings.Around { version: "0.1.1001 (7)" }, "com.example.lab", false, true)
+    let says = read_out(mut d)
+    assert says.contains("0.1.1001 (7)") && says.contains("com.example.lab") && says.contains("This build doesn't update itself.") && says.contains("logs/perf.log") && says.contains("Reading the log")
+    d.show("", "It is a folder.")
+    assert read_out(mut d).contains("It is a folder.")
+    d.show("", "")
+    assert read_out(mut d).contains("No hangs")
+    d.show("2026-12-17T10:11:12Z [lab 1] Main thread blocked for 2.0 s\n  0  clawban\n2026-12-17T10:12:12Z [lab 1] Main thread blocked for 4.0 s\n  1  dyld\n", "")
+    let cmds = ui.Cmds.new<LookIn>()
+    for ix in [0u64, 1] { d.on(.Fold { ix }, mut cmds) }
+    says = read_out(mut d)
+    assert says.contains("blocked for 4.0 s") && says.contains("0  clawban") && !says.contains("1  dyld") && says.contains("Hide Stack")
+    d.outs = []
+    d.on(.Read, mut cmds)
+    assert d.outs == [Asked.Read]
+}
