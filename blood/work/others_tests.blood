@@ -143,7 +143,7 @@ test "a file that grows is read in parts, and one that takes its place is told a
     }
 }
 
-test "a folder is listed by name with sizes and times, without links, and not when it holds too much" {
+test "a folder is listed by name with sizes and times, with links only when they are asked for, and not when it holds too much" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
@@ -158,13 +158,39 @@ test "a folder is listed by name with sizes and times, without links, and not wh
         provide { OtherFiles } {
             let changed_at = base.Moment { ms: 1_700_000_000_123 }
             let both = [outside.Found { name: "Sub", is_folder: true, bytes: 0, changed_at }, outside.Found { name: "one two\nthree", is_folder: false, bytes: 5, changed_at }]
-            let found = outside.Others.list("$under/a b", under, 2)? ?? fail refused("no folder")
-            assert found == both
-            assert failure(try outside.Others.list("$under/a b", under, 1)).fault is .Refused
-            assert outside.Others.list(under, under, 9)?.map({ move all => all.len() }) == .Some(1) && outside.Others.list("$under/none", under, 9)?.is_none()
+            assert outside.Others.list("$under/a b", under, 2, false)? == .Some(both.to_vec()) && failure(try outside.Others.list("$under/a b", under, 1, false)).fault is .Refused
+            assert outside.Others.list(under, under, 9, false)?.map({ move all => all.len() }) == .Some(1) && outside.Others.list("$under/none", under, 9, false)?.is_none()
+            // Asked for, a link is told as what it leads to, wherever that is, over all links on the way.
+            std.sys.write_text("${h.path}/far", "far off")?
+            for (to, name) in [("Sub/up", "to a file"), ("../../../far", "Sub/up"), ("nowhere", "gone"), ("round", "round"), ("/dev/null", "device"), ("/etc", "system"), ("/etc/hosts", "hosts")] { std.sys.Fs.symlink(to, "$under/a b/$name")? }
+            std.sys.Fs.set_times("${h.path}/far", at, at)?
+            std.sys.Fs.set_times("$under/a b/Sub", at, at)?
+            let far = outside.Found { name: "to a file", is_folder: false, bytes: 7, changed_at, leads_to: .Some("${h.path}/far") }
+            let own = [outside.Found { leads_to: .Some("$under/a b/${f.name}"), ..f.clone() } for f in both]
+            let sub = outside.Found { name: "link", ..own[0].clone() }
+            let all: Vec<outside.Found> = [own[0].clone(), sub.clone(), own[1].clone(), far]
+            assert outside.Others.list("$under/a b", under, 4, true)? == .Some(all.clone())
+            assert outside.Others.list("$under/a b", under, 2, false)? == .Some(both.to_vec()) && failure(try outside.Others.list("$under/a b", under, 3, true)).fault is .Refused
+            // The folder itself, `under`, or both are links. Only a list that asks for links goes over them.
+            std.sys.Fs.symlink("logs/a b", "${h.path}/skills")?
+            std.sys.Fs.symlink("logs", "${h.path}/home")?
+            for (folder, below) in [("${h.path}/skills", "${h.path}/skills"), ("${h.path}/skills", h.path.clone()), ("${h.path}/home/a b", "${h.path}/home")] {
+                assert outside.Others.list(folder, below, 9, true)? == .Some(all.clone()) && failure(try outside.Others.list(folder, below, 9, false)).fault is .Refused
+                assert failure(try outside.Others.part("$folder/Sub/up", below, 0, 9)).fault is .Refused
+            }
+            assert outside.Others.list("$under/a b/gone", under, 9, true)?.is_none()
+            for (folder, below) in [("$under/a b/round", "$under"), ("$under/a b/to a file", "$under"), ("/etc", "/etc"), ("$under/../far", "$under"), (h.path.clone(), "$under")] { assert failure(try outside.Others.list(folder, below, 9, true)).fault is .Refused }
+            let system = Shared.new_mutex<outside.System>(outside.System { links: ["/s"] })
+            defer Shared.release_mutex<outside.System>(move system)
+            Shared.with_mutex(system) { mut s => s.folders.insert("/s", [both[0].clone(), sub.clone()]) }
+            provide { outside.FakeSystem(system) } { provide { outside.DryRun } {
+                assert outside.Others.list("/s", "/s", 9, true)? == .Some([outside.Found { leads_to: .Some("/s/Sub"), ..both[0].clone() }, sub]) && (try outside.Others.list("/s", "/s", 9, false)).is_err() && (try outside.Others.list("/s", "/t", 9, true)).is_err()
+                Shared.with_mutex(system) { mut s => s.links = [] }
+                assert outside.Others.list("/s", "/s", 9, false)? == .Some([both[0].clone()])
+            } }
             // More names than fit at first.
             for i in 0..400 { std.sys.write_text("$under/a b/Sub/$long$i", "")? }
-            assert outside.Others.list("$under/a b/Sub", under, 400)?.map({ move all => all.len() }) == .Some(400)
+            assert outside.Others.list("$under/a b/Sub", under, 400, false)?.map({ move all => all.len() }) == .Some(400)
         }
     }
 }
@@ -194,9 +220,36 @@ test "nothing is read over a link, of another user, or of what is no file or fol
             for (path, under) in refusals {
                 assert failure(try outside.Others.part(path, under, 0, 9)).fault is .Refused
                 // Two of them are folders, which can be listed.
-                if path != "$home/logs/a" && path != "$home/logs" { assert failure(try outside.Others.list(path, under, 9)).fault is .Refused }
+                if path != "$home/logs/a" && path != "$home/logs" { assert failure(try outside.Others.list(path, under, 9, false)).fault is .Refused }
             }
         }
+    }
+}
+
+test "a link that takes a file's place while it is read is never followed" {
+    provide { Tests, std.tasks.PoolTasks } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let logs = "${h.path}/logs"
+        std.sys.Fs.make_dir_all(logs)?
+        std.sys.write_text("$logs/a", "one")?
+        std.sys.write_text("${h.path}/secret", "a-secret")?
+        std.sys.Fs.symlink("${h.path}/secret", "$logs/b")?
+        let is_over = Shared.new_mutex<bool>(false)
+        defer Shared.release_mutex<bool>(move is_over)
+        let (read, other, swaps): (u64, u64, u64) = (0, 0, 0)
+        provide { OtherFiles } { scope {
+            let swapping = fork { swapped(logs, is_over) }
+            for _ in 0..5_000 {
+                let got = try outside.Others.part("$logs/a", logs, 0, 99)
+                if got is .Ok(.Some(part)) { if part.bytes == std.bytes.of_str("one") { read += 1; continue } }
+                if got is .Err(why) { if why.fault is .Refused { continue } }
+                other += 1
+            }
+            Shared.with_mutex(is_over) { mut o => o = true }
+            swaps = std.tasks.Task.join_ok(move swapping)
+        } }
+        assert swaps > 100 && read > 0 && other == 0
     }
 }
 

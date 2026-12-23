@@ -1,0 +1,225 @@
+/// Grafana, played by a list of answers. Nothing here opens a connection.
+namespace github
+
+const KEY: str = "made-up-token"
+const SOURCES: str = r#"[{"uid":"prom-1","name":"Metrics","type":"prometheus","isDefault":true},{"uid":"click-1","name":"Events","type":"grafana-clickhouse-datasource"},{"uid":"loki-1","name":"Logs","type":"loki"},{"note":"a row this app can't read"}]"#
+const SERIES: str = r#"{"results":{"A":{"frames":[{"schema":{"fields":[{"name":"Time","type":"time"},{"name":"Value","type":"number","labels":{"ns":"api"}}]},"data":{"values":[[1000,2000,3000],[1,2.5,3]]}},{"schema":{"fields":[{"name":"Time","type":"time"},{"name":"Value","type":"number","labels":{"ns":"web"}}]},"data":{"values":[[2000,3000],[10,20]]}}]}}}"#
+const TABLE: str = r#"{"results":{"A":{"frames":[{"schema":{"fields":[{"name":"repo","type":"string"},{"name":"n","type":"number"},{"type":"boolean"}]},"data":{"values":[["a","b"],[3.0,4.5],[true]]}}]}}}"#
+const WRONG: str = r#"{"results":{"A":{"error":"parse error"}}}"#
+
+/// One request as it went out.
+struct Sent { line: str, auth: str, body: str, reads: bool, typed: bool, redirects: u32 }
+/// `status` and `says` are for a query and the organisation; the sources are always there. `.None` never answers.
+struct Net { status: u32 = 200, says: Option<str> = .None, key: Option<str> = .Some(KEY), sent: Vec<Sent> = [] }
+
+layer Wires(net: Shared<std.sync.Mutex<Net>>): outside.Web, outside.Secrets {
+    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } {
+        Shared.with_mutex(net) { mut n =>
+            let auth: str = ""
+            for header in request.headers { if header.name == "Authorization" { auth = header.value.expose() } }
+            n.sent.push(Sent { line: "${request.method} ${request.url}", auth, body: std.text.from_utf8_lossy(request.body), reads: request.reads, typed: request.user_typed, redirects: request.redirects })
+            if request.url.ends_with("/api/datasources") { return outside.Response { status: 200, headers: Map.new(), body: std.bytes.of_str(SOURCES) } }
+            let .Some(says) = n.says.clone() else { fail outside.Failed { fault: .TimedOut, why: "The server took too long to answer." } }
+            outside.Response { status: n.status, headers: Map.new(), body: std.bytes.of_str(says) }
+        }
+    }
+    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } {
+        let key: Option<str> = Shared.with_mutex(net) { mut n => if name == "grafana-api-key" { n.key.clone() } else { .None } }
+        if key is .Some(text) { .Some(outside.Secret.new(text)) } else { .None }
+    }
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {}
+}
+
+/// A made-up Grafana, below a path as many run it.
+linear struct Site { net: Shared<std.sync.Mutex<Net>>, address: Shared<std.sync.Mutex<str>> }
+
+fn Site.new() -> Site { Site { net: Shared.new_mutex<Net>(Net {}), address: Shared.new_mutex<str>("g.example.com/grafana/") } }
+fn Site.close(move s: Site) {
+    let Site { net, address } = move s
+    Shared.release_mutex<Net>(move net)
+    Shared.release_mutex<str>(move address)
+}
+fn Site.says(s: Site, status: u32, says: Option<str>) { Shared.with_mutex(s.net) { mut n =>
+    n.status = status
+    n.says = says.clone()
+} }
+fn Site.is_set(s: Site, address: str, key: Option<str>) {
+    Shared.with_mutex(s.address) { mut a => a = address.clone() }
+    Shared.with_mutex(s.net) { mut n => n.key = key.clone() }
+}
+/// What went out since the last time.
+fn Site.sent(s: Site) -> Vec<Sent> { Shared.with_mutex(s.net) { mut n =>
+    let sent = n.sent.clone()
+    n.sent = []
+    sent
+} }
+
+priv fn metrics(expr: str, datasource: str = "Metrics") -> data.CanvasQuery { data.CanvasQuery { datasource: datasource.clone(), expr: .Some(expr.clone()) } }
+priv fn events(sql: str, datasource: str = "Events") -> data.CanvasQuery { data.CanvasQuery { datasource: datasource.clone(), sql: .Some(sql.clone()) } }
+priv fn read(says: str, legend: str = "") -> data.Series { if (try series_in(parsed(says), legend)) is .Ok(.Some(got)) { got.clone() } else { data.Series { columns: ["unread"] } } }
+priv fn said(why: outside.Failed) -> str { "${why.why} ${why.quoted}" }
+
+test "an address is completed, and what isn't one is none" {
+    for (typed, address) in [
+        ("grafana.example.com/", "https://grafana.example.com"), (" http://localhost:3000 ", "http://localhost:3000")
+        ("https://G.example.com:443/grafana//?orgId=1#top", "https://g.example.com/grafana")
+        ("  ", ""), ("ftp://x", ""), ("https://", ""), ("https://me:word@g.example.com", "")
+    ] { std.test.assert_eq(typed, address_of(typed) ?? "", address) }
+}
+
+test "series share one time line, and a table keeps its cells as text" {
+    let both = read(SERIES)
+    assert both.columns == ["time", "api", "web"] && both.rows == [["1000", "1", ""], ["2000", "2.5", "10"], ["3000", "3", "20"]] && both.timed
+    assert read(SERIES, "pods in {{ns}}").columns == ["time", "pods in api", "pods in web"]
+    let table = read(TABLE)
+    assert table.columns == ["repo", "n", ""] && table.rows == [["a", "3", "1"], ["b", "4.5", ""]] && !table.timed
+    for nothing in ["", "[]", r#"{"results":{}}"#] { assert series_in(parsed(nothing), "")?.is_none() }
+}
+
+priv fn frame(values: str) -> str { "{\"schema\":{\"fields\":[{\"type\":\"time\"},{\"name\":\"Value\",\"type\":\"number\"}]},\"data\":{\"values\":$values}}" }
+priv fn of(frames: Vec<str>) -> data.Series { read("{\"results\":{\"A\":{\"frames\":${list(frames)}}}}") }
+
+test "series of one name are numbered, uneven frames are skipped, and a time line has an end" {
+    let two = of([frame("[[2,1],[5,null]]"), frame("[[1,2]]"), frame("[[1],[7.5]]")])
+    assert two.columns == ["time", "Value", "Value (2)"] && two.rows == [["1", "", "7.5"], ["2", "5", ""]]
+    let many = std.text.join(["$n" for n in 0..5_001], ",")
+    let long = of([frame("[[$many],[$many]]")])
+    assert long.rows.len() == 5_000 && long.rows[4_999] == ["4999", "4999"] && long.cut && !two.cut
+    for (rows, kept, cut) in [(5_000u64, 5_000u64, false), (5_001, 5_000, true)] {
+        let table = of(["{\"schema\":{\"fields\":[{\"name\":\"n\",\"type\":\"number\"}]},\"data\":{\"values\":[[${std.text.join(["1" for _ in 0..rows], ",")}]]}}"])
+        assert table.rows.len() == kept && table.cut == cut && !table.timed
+    }
+    let most: Vec<str> = [frame("[[1],[1]]") for _ in 0..200]
+    assert of(most).columns.len() == 201
+    most.push(frame("[[1],[1]]"))
+    let why = failure(try series_in(parsed("{\"results\":{\"A\":{\"frames\":${list(most)}}}}"), ""))
+    assert why == refused("That query gives 201 series; a canvas can show 200. Group them, or ask for the top ones.")
+}
+
+test "without an address or a token Grafana isn't asked" {
+    let s = Site.new()
+    defer Site.close(move s)
+    provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
+        for (address, key) in [("", Option<str>.Some(KEY)), ("ftp://x", .Some(KEY)), ("g.example.com", .None), ("g.example.com", .Some("  "))] {
+            s.is_set(address, key)
+            for why in [failure(try outside.Grafana.names(.GrafanaSources)), failure(try outside.Grafana.query(metrics("up"), 60))] { assert why.fault is .NotReady && why.why.starts_with("Grafana isn't set up.") }
+        }
+        assert s.sent().is_empty()
+    }
+}
+
+test "the sources are listed with their kinds, the check names the organisation, and the token goes along" {
+    let s = Site.new()
+    defer Site.close(move s)
+    provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
+        s.is_set("http://g.example.com/grafana/", .Some(" $KEY\n"))
+        let all = outside.Grafana.names(.GrafanaSources)?
+        assert [(a.id.clone(), a.name.clone(), a.more.clone()) for a in all] == [("prom-1", "Metrics", "prometheus"), ("click-1", "Events", "grafana-clickhouse-datasource"), ("loki-1", "Logs", "loki")]
+        assert [a.canvas_may_read() for a in all] == [true, true, false] && data.Named { id: "", name: "", more: "vertamedia-clickhouse-datasource" }.canvas_may_read()
+        let sent = s.sent()
+        assert sent.len() == 1 && sent[0].line == "GET http://g.example.com/grafana/api/datasources" && sent[0].auth == "Bearer $KEY" && sent[0].typed
+        assert failure(try outside.Grafana.names(.Repos)).fault is .Refused && s.sent().is_empty()
+        for (says, name) in [(r#"{"id":1,"name":"Acme"}"#, "Acme"), ("{}", "Grafana")] {
+            s.says(200, .Some(says.clone()))
+            assert organisation("g.example.com")? == name && s.sent()[0].line == "GET https://g.example.com/api/org"
+        }
+    }
+}
+
+test "a query asks for its range, once, and as something that changes nothing" {
+    let s = Site.new()
+    defer Site.close(move s)
+    s.says(200, .Some(SERIES))
+    let prometheus = r#""datasource":{"uid":"prom-1","type":"prometheus"}"#
+    let clickhouse = r#""datasource":{"uid":"click-1","type":"grafana-clickhouse-datasource"}"#
+    let up = r#""expr":"up","range":true,"instant":false"#
+    // By name in any case, or by id. The clock stands at 100 days.
+    let cases: Vec<(data.CanvasQuery, u32, str, str, u64, u64)> = [
+        (metrics("up", "metrics"), 360, prometheus.clone(), up.clone(), 180_000, 8_618_400_000), (metrics("up", "prom-1"), 0, prometheus.clone(), up.clone(), 30_000, 8_636_400_000)
+        (metrics("up"), 4_000_000_000, prometheus, up, 64_800_000, 864_000_000)
+        (events("SELECT \"1\"", "click-1"), 15, clickhouse, r#""rawSql":"SELECT \"1\"","format":1,"queryType":"timeseries""#, 15_000, 8_639_100_000)
+    ]
+    provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
+        std.sys.Clock.sleep(std.time.seconds(8_640_000))
+        for (what, minutes, source, words, interval, from) in cases {
+            assert outside.Grafana.query(what, minutes)?.rows.len() == 3
+            let sent = s.sent()
+            assert sent.len() == 2 && sent[1].line == "POST https://g.example.com/grafana/api/ds/query" && sent[1].reads && sent[1].typed && sent[0].redirects == 0 && sent[1].redirects == 0 && sent[1].auth == "Bearer $KEY"
+            std.test.assert_eq("the query", sent[1].body, "{\"queries\":[{\"refId\":\"A\",$source,\"intervalMs\":$interval,\"maxDataPoints\":240,$words}],\"from\":\"$from\",\"to\":\"8640000000\"}")
+        }
+    }
+}
+
+test "a query that can't run says why, and one that isn't allowed isn't sent" {
+    let s = Site.new()
+    defer Site.close(move s)
+    provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
+        for (what, why) in [
+            (metrics("up", "Traces"), "No Grafana datasource \"Traces\". Available: Metrics, Events."), (metrics("up", "logs"), "Datasource \"Logs\" is a loki datasource. Canvases may only read Prometheus and ClickHouse.")
+            (events("SELECT 1", "Metrics"), "A Prometheus query needs `expr`."), (metrics("", "Events"), "A ClickHouse query needs `sql`.")
+        ] { assert failure(try outside.Grafana.query(what, 60)).why == why && s.sent().len() == 1 }
+        let answers: Vec<(u32, str, outside.Fault, str)> = [
+            (400, WRONG, .Refused, "Grafana answered HTTP 400. parse error"), (200, WRONG, .Refused, "Grafana couldn't run the query. parse error")
+            (200, "{}", .Unreadable, "Grafana returned no results. "), (502, "bad gateway", .Unreachable, "Grafana answered HTTP 502. ")
+            (429, "{}", .Busy { until: .None }, "Grafana is getting too many requests. Try again later. "), (403, r#"{"message":"nope"}"#, .NotReady, "Grafana refused the token (HTTP 403). Check the service-account token in Settings. ")
+            // It isn't followed, so the token goes nowhere else.
+            (302, "", .Refused, "Grafana answered HTTP 302. ")
+        ]
+        for (status, says, fault, why) in answers {
+            s.says(status, .Some(says.clone()))
+            let got = failure(try outside.Grafana.query(metrics("up{"), 60))
+            assert got.fault == fault && said(got) == why
+        }
+        let _ = s.sent()
+        s.says(200, .None)
+        assert failure(try outside.Grafana.query(metrics("up"), 60)).fault is .TimedOut && s.sent().len() == 2
+    }
+}
+
+test "a failure has neither the token nor the address in it, also when the server repeats the token, and isn't long" {
+    let s = Site.new()
+    defer Site.close(move s)
+    provide { std.sys.Clock.Test, Wires(s.net), OwnGrafana(s.address) } {
+        s.is_set("g.example.com/grafana?key=made-up-query", .Some(KEY))
+        for status in [200u32, 302, 400, 401, 403, 429, 500] {
+            for says in ["{\"message\":\"Bearer $KEY\"}", "{\"results\":{\"A\":{\"error\":\"Bearer $KEY\"}}}"] {
+                s.says(status, .Some(says.clone()))
+                let got = try outside.Grafana.query(metrics("up"), 60)
+                let words = said(failure(got))
+                assert got.is_err() && !words.contains(KEY) && !words.contains("example.com") && !words.contains("made-up-query")
+            }
+        }
+        s.says(400, .Some("{\"message\":\"$KEY ${"é".repeat(400)}\"}"))
+        let long = failure(try outside.Grafana.query(metrics("up"), 60)).quoted
+        assert long.starts_with("[redacted] é") && long.len() <= 300
+    }
+}
+
+test "canvas queries only read, and of anything else nothing is sent, in a dry run too" {
+    let s = Site.new()
+    defer Site.close(move s)
+    s.says(200, .Some(SERIES))
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { std.sys.Clock.Test, outside.FakeSystem(system) } { provide { Wires(s.net) } { provide { outside.DryRun } { provide { OwnGrafana(s.address) } {
+        for sql in [
+            "select 1", " \r\n\tSeLeCt 1 ; \n", "-- INSERT; '\n/* ; \" */ SELECT 1 -- done; '", "SELECT 1; -- done", "WITH x AS (SELECT 1) SELECT * FROM x"
+            "SELECT 'a; INSERT', \"b;\", `c;` FROM t", r"SELECT 'it\'s; ', 'it''s; ', '\\' FROM t", "WITH 'INSERT' AS a, inserted_at AS b SELECT a, b"
+            "SELECT $$__timeInterval(at) FROM t WHERE $$__timeFilter(at) AND n > $$__from", "SELECT 'é', é FROM t", "SELECT insert FROM t", "SELECT(1)", "SELECT 4 - 2 / 1 * 3"
+            "SHOW TABLES", "describe t", "EXPLAIN SELECT 1", "SELECT url, file FROM t WHERE input IN (1)", "SELECT 'url(1)', cutURL(x), urls(1) /* s3(1) */ FROM t", "SELECT into, outfile FROM t"
+        ] { assert (try outside.Grafana.query(events(sql), 60)).is_ok() && s.sent().len() == 2 }
+        for sql in [
+            " ", ";", "-- SELECT 1", "/* SELECT 1 */", "INSERT INTO t SELECT 1", "DROP TABLE t", "SELECTED 1", "é SELECT 1", "(SELECT 1)", "/* a */ (SELECT 1)", "'SELECT' 1"
+            "SELECT 1; DROP TABLE t", "SELECT 1;;", "; SELECT 1", "SELECT 1; 'a'", "SELECT '\\'; DROP TABLE t", "SELECT 1 -- a\n; DROP TABLE t", "SELECT 1 /* a */; DROP TABLE t"
+            "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", "with 1 as x insert\tinto t select x", "WITH 1 AS x/**/INSERT/**/INTO t SELECT x", "WITH 1 AS x\u{A0}INSERT\u{A0}INTO t SELECT x"
+            "SELECT 'a", "SELECT \"a", "SELECT `a", r"SELECT 'a\'", "SELECT 'a''", "SELECT 'a\\", "SELECT 1 /* a", "SELECT 1 /*/", "WITH 1 AS x # '\n INSERT INTO t SELECT 'a' -- '"
+            "EXPLAIN INSERT INTO t SELECT 1", "SELECT 1 INTO OUTFILE 'a'", "SHOW TABLES into /* a */ outfile 'a'", "WITH 1 AS x // '\n INSERT INTO t SELECT 'a' -- '", "SELECT /* /* */ 1", "WITH ‘'’ AS x INSERT INTO t SELECT 'a' -- '", "WITH “'” AS x INSERT INTO t SELECT 'a' -- '"
+            "SELECT * FROM url('x')", "SELECT * FROM URL -- a\n ('x')", "SELECT * FROM s3Cluster/* a */('x')", "SELECT * FROM `url`('x')", "SELECT * FROM \"u\\x72l\" ('x')", "SELECT * FROM file\u{A0}('x')", "DESCRIBE TABLE remoteSecure('x')", "SELECT (SELECT 1 FROM icebergS3('x'))", "WITH x AS (SELECT * FROM eval('x')) SELECT 1"
+            "WITH $$$$'$$$$ AS x INSERT INTO t SELECT 'a' -- '", "WITH $$a$$'$$a$$ AS x INSERT INTO t SELECT 'a' -- '"
+        ] {
+            let why = failure(try outside.Grafana.query(events(sql), 60))
+            std.test.assert_eq(sql, why.why, "Canvas queries only read: one SELECT, and nothing that writes or reaches another server.")
+            assert why.fault is .Refused && s.sent().is_empty()
+        }
+    } } } }
+}

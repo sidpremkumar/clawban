@@ -124,7 +124,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/ports/this_mac/tests.rs` `what_is_on_a_panes_screen_comes_without_the_users_secrets` | later: step 6: `rex`: a pane without the user's keys, through `keys` |
 | `clawban-engine/src/ports/this_mac/tests.rs` `transcripts_are_read_with_the_one_set_of_clients_and_without_the_users_keys` | later: step 6: `t3`: transcripts without the user's keys, and the same in `rex` |
 | `clawban-engine/src/ports/this_mac/tests.rs` `what_a_thread_asks_is_read_without_the_users_keys` | later: step 6: `t3`: requests without the user's keys |
-| `clawban-engine/src/ports/this_mac/tests.rs` `a_grafana_without_an_address_or_a_token_isnt_asked` | later: step 6: `github`: Grafana that isn't set up |
+| `clawban-engine/src/ports/this_mac/tests.rs` `a_grafana_without_an_address_or_a_token_isnt_asked` | `github/grafana_tests.blood` "without an address or a token Grafana isn't asked" |
 
 ## Starting, and what goes wrong
 
