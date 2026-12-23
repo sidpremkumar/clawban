@@ -110,3 +110,22 @@ test "what is opened again is the bundle, with its folder, and `stopped` only fo
     assert opening("/A.app", "", .Reopen) == ["-n", "-g", "/A.app"]
     assert opening("/A.app", "/home", .Ask) == ["-n", "-g", "--env", "CLAWBAN_HOME=/home", "/A.app", "--args", "stopped"]
 }
+
+test "in a folder that was moved nothing is written, taken away or opened again" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("recover")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("data")?
+        files.Folder.open(path)?.save("lock", "")?
+        let id = std.sys.Fs.lstat("$path/lock")?.file_id() ?? std.sys.FileId { dev: 0, low: 0 }
+        let k: Keep = Keep.on(files.Folder.open("$path/recovery")?.known_by("$path/lock", id))
+        assert k.save(Work { draft: "ours" }) && k.begin(1000, false).work.draft == "ours"
+        std.sys.Fs.rename(path, dir.join("moved")?)?
+        let theirs = files.Folder.open("$path/recovery")?
+        for name in ["running", "work.json"] { theirs.save(name, "theirs")? }
+        assert !k.save(Work { draft: "more" }) && k.stopped(TRAP, later(1)) == .Nothing
+        k.end()
+        assert [e.name.clone() for e in std.sys.Fs.list("$path/recovery")?] == ["running", "work.json"]
+        assert std.sys.Fs.read_text("$path/recovery/work.json")? == "theirs"
+    }
+}

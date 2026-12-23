@@ -35,6 +35,9 @@ priv const MOST_REPORTS: u64 = 10
 /// More than any draft. Nothing bigger is read, so nothing bigger is written either.
 priv const MOST_BYTES: u64 = 4_000_000
 
+/// In a folder that somebody holds, such as one inside `store.Held`'s: nothing is written once that was moved.
+pub fn Keep.on(folder: files.Folder) -> Keep { Keep { folder: .Some(folder.clone()) } }
+
 pub fn Keep.at(path: str) -> Keep needs { std.sys.Fs } { Keep { folder: try { .Some(files.Folder.open(path)?) } catch { files.Failed { .. } => .None } } }
 
 /// Whole or not at all, also after a power cut. The drive isn't waited for: that would hold the app up at every key.
