@@ -14,7 +14,7 @@ priv fn told_names(got: Result<Vec<data.Named>, outside.Failed>) -> str {
 priv fn told_failure(why: outside.Failed) -> str {
     let kind: str = match why.fault {
         .NotReady => "NotReady", .NotFound => "NotFound", .Refused => "Refused", .DryRun => "DryRun", .Busy { until } => if until.is_some() { "BusyUntil" } else { "Busy" }
-        .TimedOut => "TimedOut", .Unreachable => "Unreachable", .Unreadable => "Unreadable"
+        .TimedOut => "TimedOut", .TurnGoesOn => "TurnGoesOn", .Unreachable => "Unreachable", .Unreadable => "Unreadable"
     }
     "$kind: ${why.why}${if why.quoted.is_empty() { "" } else { " | ${why.quoted}" }}"
 }
