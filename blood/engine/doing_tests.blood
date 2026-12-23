@@ -127,6 +127,7 @@ test "an act says whether the user did it, and none is done again by itself" {
     let acts: Vec<data.AgentCommand> = [
         .Send { thread: thread.clone(), text: "Go.", deliver: .Steer }, .Unsend { thread: thread.clone(), message: "m" }, .Push { thread: thread.clone(), message: "m", deliver: .Interrupt }
         .Answer { thread: thread.clone(), request: "r", picked: ["Yes"], text: .None }, .Stop { thread: thread.clone() }
+        .SetModel { thread: thread.clone(), model: data.T3Model { model: "small", provider: "codex" }, options: [data.ModelOption { id: "effort", value: "high" }] }
     ]
     for by_user in [true, false] {
         let errands: Vec<Errand> = []
@@ -135,6 +136,7 @@ test "an act says whether the user did it, and none is done again by itself" {
             // The first fails, and the others go all the same.
             let came: Seen = does(errands, false, failing("agents.act t {\"Send\"", fault))?
             assert came.asked.len() == acts.len() && came.asked.all({ line => line.ends_with(" by the user") == by_user })
+            assert came.asked[5].contains("\"small\"") && came.asked[5].contains("\"effort\"") && came.asked[5].contains("\"high\"")
             assert came.failed.len() == 1 && came.failed[0].0 == 0 && in_words(came.failed[0].1).contains("may have happened") == (fault == .TimedOut)
         }
     }

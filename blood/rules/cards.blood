@@ -144,18 +144,12 @@ priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.W
             .T3(place) => put(mut card.t3, place)
             .Rex(place) => put(mut card.rex, place)
             .Mission(mission) => {
-                if mission is .Some(id) { if !has_mission(boards, card.board_id, id) { fail gone("mission") } }
+                if mission is .Some(id) { if mission_of(boards, card.board_id, id).is_none() { fail gone("mission") } }
                 card.mission_id = mission
             }
             .TitleFollowsThread(on) => { card.title_follows_thread = flag(on) }
         }
     }
-}
-
-priv fn has_mission(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> bool {
-    let .Some(there) = boards.missions.get_view(board.text()) else { return false }
-    for mission in there.view_of() { if mission.value.id == id { return true } }
-    false
 }
 
 /// Labels for GitHub: split at commas, trimmed, and each once whatever its case, as it was first spelled.
@@ -261,22 +255,26 @@ priv fn set_hands_off(mut boards: data.Workspace, id: base.Id<base.of.Card>, on:
     boards.boards[b].value.watched_prs = watched
 }
 
-/// To compare two addresses of pull requests. GitHub takes them in any case, and people leave out `https://`.
+/// To compare two addresses of pull requests. GitHub takes them in any case.
 priv fn pull_key(url: str) -> str {
     let lower: str = std.text.lower(url.trim())
-    let whole: str = if lower.starts_with("http") { lower } else { "https://$lower" }
-    pull_name(whole) ?? whole
+    if pull_parts(lower) is .Some(parts) { "github.com/${parts.0}/pull/${parts.1}" } else { with_scheme(lower) }
 }
 
-/// A pull request's address without what may follow its number: `github.com/acme/garden/pull/7`. `.None` for any other address.
-priv fn pull_name(url: str) -> Option<str> {
-    let parts: Vec<str> = [part.clone() for part in url.trim().split("/") if !part.is_empty()]
+/// People leave out `https://`.
+priv fn with_scheme(url: str) -> str { if std.text.lower(url).starts_with("http") { url.clone() } else { "https://$url" } }
+
+/// The repository and the number of a pull request's address: `acme/garden` and 7, whatever follows them. `.None` for any other address.
+priv fn pull_parts(url: str) -> Option<(str, u64)> {
+    let parts: Vec<str> = [part.clone() for part in with_scheme(url.trim()).split("/") if !part.is_empty()]
     if parts.len() < 6 || !(std.text.lower(parts[1]) is "github.com" | "www.github.com") || parts[4] != "pull" { return .None }
     let number: str = parts[5].split("?")[0].split("#")[0].clone()
     if !is_repo_part(parts[2]) || !is_repo_part(parts[3]) || number.is_empty() { return .None }
     let digits: [u8] = number[..]
     for b in digits { if b < 48 || b > 57 { return .None } }
-    .Some("github.com/${parts[2]}/${parts[3]}/pull/$number")
+    let parsed: Option<u64> = try std.text.parse_u64(number)
+    let known: u64 = parsed ?? { return .None }
+    .Some(("${parts[2]}/${parts[3]}", known))
 }
 
 /// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.

@@ -58,7 +58,7 @@ priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
         .Agent(.Push { thread, message, deliver }) => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
         .Agent(.Stop { thread }) => outside.Agents.act(thread, .Stop, by)?
-        .Agent(.SetModel { thread, model }) => outside.Agents.act(thread, .SetModel(model.clone()), by)?
+        .Agent(.SetModel { thread, model, options }) => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
         .Pull(.Act { pull, act }) => outside.GitHub.act(pull, act)?
         .App(.RexHook { cli, on }) => outside.RexHooks.set_hook(cli, on)?
         .App(.Clove { folder, on }) => outside.Repos.set_clove(folder, on)?
