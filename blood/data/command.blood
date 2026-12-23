@@ -344,8 +344,12 @@ pub struct CardDraft {
     Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
     Pulls(Vec<Pull>)
     /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
-    /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for.
-    Issues { board: base.Id<base.of.Board>, issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment }
+    /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for, and
+    /// `team` and `project` are what the board was linked to then: with another link now, or none, it changes nothing.
+    Issues {
+        board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>
+        issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment
+    }
     IssuePushed { push: IssuePush, went: Went }
     MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
     /// It was deleted in Linear.
