@@ -111,7 +111,7 @@ priv fn draw_column(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit
     let fill = if b.tint { t.shade(.Column).blended(c.color, 0.06).color() } else { t.color(.Column) }
     let style = ui.Style {
         bg: .Some(fill), radius: kit.RADIUS_LG, border: .Some(t.color(if over { .FocusRing } else { .Hairline })), border_w: 1.0, clip_children: !floats
-        shadow_blur: if floats { 22.0 } else { 0.0 }, shadow_dy: if floats { 10.0 } else { 0.0 }, shadow_alpha: if floats { 0.5 } else { 0.0 }, focus_for: b.header_id(col)
+        focus_for: b.header_id(col)
     }
     v.col("body", ui.Box { w: .Fill, h: .Fill, style: v.style(style) }) { mut v =>
         v.describe(0, "${c.title}, ${kit.counted(c.cards.len(), "card")}")
@@ -239,6 +239,12 @@ priv fn draw_place(mut v: ui.View<In>, b: Board, col: u64, t: kit.Theme) {
 /// what is in this layer.
 priv fn above(mut v: ui.View<In>, opacity: f32 = 1.0) -> ui.StyleId { v.style(ui.Style { overlay: true, blocks_input: false, opacity }) }
 
+/// How often black is laid behind a column in hand. A pixel that its edge covers in part would come out brighter than the edge and
+/// what is under it, as macOS lays Blood's layer over the window: Blood has already lightened it, and macOS adds the window to it.
+/// Black behind it lets less of the window through, and nothing of it shows where the column covers all. Once is too little where
+/// it covers little of a pixel. A card's edge gives way under the claw, so it has no such black and keeps a thin bright rim.
+const COATS: u64 = 2
+
 /// The card or column in hand: under the pointer, over its gap, or on its way there.
 priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
     let .Some(h) = b.drag.floats() else {
@@ -256,7 +262,14 @@ priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
     let (x, y) = (std.num.max(at.x - b.area.x, 0.0), std.num.max(at.y - b.area.y, 0.0))
     let place = ui.Box { w: kit.pt(x + b.held.w), h: if h.column { kit.pt(y + b.held.h) } else { .Hug }, pad: ui.Insets { left: x, top: y }, style: above(mut v) }
     v.col("held", place) { mut v =>
-        if h.column { draw_column(mut v, b, h.from.col, true, t) } else {
+        if h.column {
+            v.stack("column", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                draw_shadow(mut v, 22.0, 10.0, shadow_of(COLUMN_SHADOW, t))
+                let dark = v.style(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }), radius: kit.RADIUS_LG })
+                for i in 0..COATS { v.rect("dark-${i}", ui.Box { w: .Fill, h: .Fill, style: dark }) }
+                draw_column(mut v, b, h.from.col, true, t)
+            }
+        } else {
             let c = b.cols[h.from.col]
             let card = c.cards[h.from.ix]
             draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint }, b.held, grip, t)

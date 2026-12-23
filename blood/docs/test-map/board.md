@@ -217,6 +217,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | --- | --- | --- |
 | A card in hand, or carried by the claw, tilts the way it goes | It stays level, as Blood can't turn text. Accepted for now | 12: for the QA list |
 | A lifted card is drawn 4.5% larger | It keeps its size, as Blood can't enlarge text. Accepted for now | 12: for the QA list |
+| The edge of a held card is as on a card at rest | On light it has a bright rim, one pixel wide, at its round corners and sometimes along its lower edge. macOS lays Blood's upper layer over the window and makes half-covered pixels too bright. Accepted for now | 12: for the QA list |
+| So is the edge of a held column | Pixels it barely touches can be a little too bright, and with no spinner in the window a little too dark. Accepted for now | 12: for the QA list |
 | A title that is too long ends in "…" | It ends after its third line without one, as Blood's text has none | 12: for the QA list |
 | The gap for a card in hand has a dashed edge | A plain edge: a box in Blood has no dashed one, only a drawn line does | 12: for the QA list |
 | A card shows who it is assigned to, and "Add card" has an import button beside it | To come, with Linear | 6 and 8 |
