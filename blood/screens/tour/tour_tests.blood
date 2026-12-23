@@ -72,13 +72,13 @@ test "leaving says that it was seen, from any step" {
     for (name, to) in [("Skip", Out.Close), ("Close", .Close)] {
         let r = rig(data.Settings {}, [])
         if name == "Skip" { r.press(name) } else { r.input(.Key { key: .Escape, mods: ui.Mods {} }) }
-        assert r.a.s.outs == [Out.Seen, to]
+        assert r.a.s.outs == [Out.Seen, to.clone()]
     }
     for (name, to) in [("Done", Out.Close), ("Make My First Board", .NewBoard), ("Open Settings", .Settings { section: "" })] {
         let r = rig(data.Settings {}, [])
         r.press("That's it")
         r.press(name)
-        assert r.a.s.outs == [Out.Seen, to]
+        assert r.a.s.outs == [Out.Seen, to.clone()]
     }
     assert greets(false, false) && !greets(true, false) && !greets(false, true)
 }
