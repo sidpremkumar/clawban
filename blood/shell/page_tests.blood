@@ -236,6 +236,21 @@ test "a diagram is walked, and its parts are looked into" {
     }
 }
 
+test "what an agent wrote is text on the page, in a diagram and in a chart, and never markup" {
+    provide { Native, RunLoop } {
+        canvas(r#"<div id=d></div><div id=r></div><div id=o></div><script>const x = '<img src=x onerror="window.hit=1">', bad = 'red"><img src=x onerror="window.hit=1">';
+            clawban.diagram('#d', { nodes: [{ id: x, label: x, sub: x, detail: x, group: x, status: 'done' }, { id: 'constructor', label: 'B', status: 'constructor' }], edges: [[x, 'constructor', x]],
+                legend: { done: x, other: 'nobody uses this' }, steps: [{ from: x, to: 'constructor', say: x, payload: x }] });
+            clawban.chart.bar('#r', [{ label: x, value: 1, color: bad }]); clawban.chart.donut('#o', [{ label: x, value: 1, color: bad }], { center: x })</script>"#)
+        assert answers([
+            ("one('#d').__flow.select(x); one('.cbf-panel h4').textContent == x && one('.cbf-panel p').textContent == x && one('.cbf-st').textContent == x", "true")
+            ("one('[data-a=next]').click(); ['.cbf-say', '.cbf-pay', '.cbf-n b', '.cbf-n span', '.cbf-n em', '.cbf-g', '.cbf-el', '.cbf-lg', '#r .dim', '#o text'].every(q => one(q).textContent == x)", "true")
+            ("[many('.cbf-e'), many('.cbf-lg span'), many('img'), window.hit].join()", "1,1,0,")
+        ])
+        Native.page_keep(HOST, [])
+    }
+}
+
 test "text for the other look becomes readable, also when it comes later, and what can be read stays" {
     provide { Native, RunLoop } {
         canvas(r#"<h1 id=t style='color:rgba(255,255,255,.92)'>Status</h1><div style='background:#1D1D22'><span id=b style='color:#fff'>dark</span></div><div id=root></div>"#, .Light)

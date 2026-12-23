@@ -9,7 +9,7 @@ var post=function(m){try{window.webkit.messageHandlers.clawban.postMessage(JSON.
 var pending={},seq=0,listeners=[],refreshers=[];
 // A thin bar across the top while any query is out (after a short delay, so cached answers don't flash it).
 var busy=function(){document.documentElement.classList.toggle('cb-busy',Object.keys(pending).length>0)};
-var skel=function(t,h){t.innerHTML='<div class="cb-skel" style="--h:'+(h||120)+'px"></div>'};
+var skel=function(t,h){t.innerHTML='<div class="cb-skel" style="--h:'+(+h||120)+'px"></div>'};
 var PAL=PALETTE;
 var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var num=function(n){n=+n;if(!isFinite(n))return'–';var a=Math.abs(n);if(a>=1e9)return(n/1e9).toFixed(1)+'B';if(a>=1e6)return(n/1e6).toFixed(1)+'M';if(a>=1e4)return(n/1e3).toFixed(1)+'k';return a>=100?String(Math.round(n)):String(+n.toFixed(2))};
@@ -49,7 +49,7 @@ cb.chart.line=function(target,data,o){var t=el(target);o=o||{};if(!t)return;if(d
   var cw=innerWidth(t);t.__cbW=cw;
   if(!t.__cbRO&&typeof ResizeObserver!=='undefined'){t.__cbRO=new ResizeObserver(function(){if(t.__cbArgs&&Math.abs(innerWidth(t)-t.__cbW)>6)cb.chart.line(t,t.__cbArgs[0],t.__cbArgs[1])});t.__cbRO.observe(t)}
   t.__cbArgs=[data,o];if(getComputedStyle(t).position==='static')t.style.position='relative';
-  var W=Math.max(220,Math.round(cw||720)),H=o.height||220,L=46,R=14,T=10,B=22,xs=[],mn=Infinity,mx=-Infinity;
+  var W=Math.max(220,Math.round(cw||720)),H=+o.height||220,L=46,R=14,T=10,B=22,xs=[],mn=Infinity,mx=-Infinity;
   series.forEach(function(s){s.points.forEach(function(p){xs.push(p[0]);if(p[1]!=null){mn=Math.min(mn,p[1]);mx=Math.max(mx,p[1])}})});
   var x0=Math.min.apply(null,xs),x1=Math.max.apply(null,xs);if(o.zero!==false&&mn>0)mn=0;if(mx===mn)mx=mn+1;
   var X=function(x){return L+(x1===x0?0:(x-x0)/(x1-x0))*(W-L-R)},Y=function(v){return T+(1-(v-mn)/(mx-mn))*(H-T-B)};
@@ -81,11 +81,11 @@ cb.chart.line=function(target,data,o){var t=el(target);o=o||{};if(!t)return;if(d
 cb.chart.bar=function(target,items,o){var t=el(target);o=o||{};if(!t)return;if(items==null)return skel(t,o.height||120);
   if(items&&items.rows)items=items.rows.map(function(r){return{label:r[0],value:r[1]}});
   if(!items||!items.length)return empty(t);var mx=Math.max.apply(null,items.map(function(i){return i.value}))||1;
-  t.innerHTML=items.map(function(it,i){return'<div style="display:grid;grid-template-columns:minmax(80px,30%) 1fr 56px;gap:10px;align-items:center;margin:5px 0;font-size:12px"><span class="dim" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(it.label)+'</span><div class="bar"><i style="width:'+Math.max(1,it.value/mx*100)+'%;background:'+(it.color||PAL[i%PAL.length])+'"></i></div><span class="mono" style="text-align:right">'+num(it.value)+'</span></div>'}).join('')};
+  t.innerHTML=items.map(function(it,i){return'<div style="display:grid;grid-template-columns:minmax(80px,30%) 1fr 56px;gap:10px;align-items:center;margin:5px 0;font-size:12px"><span class="dim" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(it.label)+'</span><div class="bar"><i style="width:'+Math.max(1,it.value/mx*100)+'%;background:'+esc(it.color||PAL[i%PAL.length])+'"></i></div><span class="mono" style="text-align:right">'+num(it.value)+'</span></div>'}).join('')};
 // chart.donut(el, [{label,value,color?}], {center})
 cb.chart.donut=function(target,items,o){var t=el(target);o=o||{};if(!t)return;if(items==null)return skel(t,o.height||160);var tot=(items||[]).reduce(function(a,i){return a+i.value},0);if(!tot)return empty(t);
-  var r=52,c=2*Math.PI*r,off=0,g='';items.forEach(function(it,i){var f=it.value/tot*c;g+='<circle cx="70" cy="70" r="'+r+'" fill="none" stroke="'+(it.color||PAL[i%PAL.length])+'" stroke-width="16" stroke-dasharray="'+f+' '+(c-f)+'" stroke-dashoffset="'+(-off)+'" transform="rotate(-90 70 70)"/>';off+=f});
-  t.innerHTML='<div class="row" style="gap:18px"><svg width="140" height="140" viewBox="0 0 140 140">'+g+'<text x="70" y="75" text-anchor="middle" font-size="20" font-weight="650" style="fill:var(--text)">'+esc(o.center!=null?o.center:num(tot))+'</text></svg><div>'+items.map(function(it,i){return'<div style="font-size:12px;margin:3px 0"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;background:'+(it.color||PAL[i%PAL.length])+'"></i>'+esc(it.label)+' <span class="dim mono">'+num(it.value)+'</span></div>'}).join('')+'</div></div>'};"#
+  var r=52,c=2*Math.PI*r,off=0,g='';items.forEach(function(it,i){var f=it.value/tot*c;g+='<circle cx="70" cy="70" r="'+r+'" fill="none" stroke="'+esc(it.color||PAL[i%PAL.length])+'" stroke-width="16" stroke-dasharray="'+f+' '+(c-f)+'" stroke-dashoffset="'+(-off)+'" transform="rotate(-90 70 70)"/>';off+=f});
+  t.innerHTML='<div class="row" style="gap:18px"><svg width="140" height="140" viewBox="0 0 140 140">'+g+'<text x="70" y="75" text-anchor="middle" font-size="20" font-weight="650" style="fill:var(--text)">'+esc(o.center!=null?o.center:num(tot))+'</text></svg><div>'+items.map(function(it,i){return'<div style="font-size:12px;margin:3px 0"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;background:'+esc(it.color||PAL[i%PAL.length])+'"></i>'+esc(it.label)+' <span class="dim mono">'+num(it.value)+'</span></div>'}).join('')+'</div></div>'};"#
 
 /// Gives text a colour that can be read, where it was picked for the other look.
 const READABLE: str = r#"(function(){

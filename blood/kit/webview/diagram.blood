@@ -1,17 +1,17 @@
 /// `clawban.diagram(el, spec)`: boxes and arrows to pan, zoom, look into and walk through. A part of the script in runtime.blood.
 namespace kit
 
-/// It uses `cb`, `el` and `empty` of `RUNTIME`.
+/// It uses `cb`, `el` and `empty` of `RUNTIME`. What the spec says goes onto the page by `textContent`; `innerHTML` gets only our own words and numbers.
 const DIAGRAM: str = r#"var SC={done:'#4DCC85',running:'#5C85FF',review:'#B37AFA',todo:'var(--faint)',blocked:'#F56161',warn:'#FAB838'};
 var SL={done:'Done',running:'Running',review:'In review',todo:'Not started',blocked:'Blocked',warn:'Needs attention'};
 var flowSeq=0,calm=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches),NSV='http://www.w3.org/2000/svg';
 function fq(r,s){return Array.prototype.slice.call(r.querySelectorAll(s))}
 function fnorm(n,i){var s=String(n.status||'');return{id:String(n.id!=null?n.id:'n'+i),label:String(n.label!=null?n.label:(n.id!=null?n.id:'')),sub:n.sub!=null?String(n.sub):'',
-  detail:n.detail!=null?String(n.detail):'',status:SC[s]?s:'',group:n.group!=null&&n.group!==''?String(n.group):''}}
+  detail:n.detail!=null?String(n.detail):'',status:Object.keys(SC).indexOf(s)>=0?s:'',group:n.group!=null&&n.group!==''?String(n.group):''}}
 cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
  var lr=(spec.direction||'LR')!=='TB',nodes=(spec.nodes||[]).map(fnorm);
  if(!nodes.length)return empty(t,'Empty diagram');
- var by={},edges=[],uid='cbf'+(++flowSeq);
+ var by=Object.create(null),edges=[],uid='cbf'+(++flowSeq);
  nodes.forEach(function(n,i){if(by[n.id]){n.id=n.id+'#'+i}by[n.id]=n;n._in=[];n._out=[];n._l=0;n._i=i});
  (spec.edges||[]).forEach(function(e){var o=Array.isArray(e)?{from:e[0],to:e[1],label:e[2]}:e,a=by[o.from],b=by[o.to];
   if(a&&b&&a!==b){edges.push({a:a,b:b,label:o.label?String(o.label):'',dashed:!!o.dashed,live:!!o.live});a._out.push(b);b._in.push(a)}});
@@ -25,7 +25,7 @@ cb.diagram=function(target,spec){var t=el(target);if(!t)return;spec=spec||{};
   L.sort(function(a,b){return a._b-b._b||a._p-b._p})}
  for(var it=0;it<3;it++){for(var i1=1;i1<layers.length;i1++){layers[i1-1].forEach(function(n,k){n._p=k});sweep(layers[i1],'_in')}
   for(var i2=layers.length-2;i2>=0;i2--){layers[i2+1].forEach(function(n,k){n._p=k});sweep(layers[i2],'_out')}}
- var gorder={},gn=0;nodes.forEach(function(n){if(n.group&&gorder[n.group]==null)gorder[n.group]=gn++});
+ var gorder=Object.create(null),gn=0;nodes.forEach(function(n){if(n.group&&gorder[n.group]==null)gorder[n.group]=gn++});
  if(gn)layers.forEach(function(L){L.forEach(function(n,k){n._p=k});L.sort(function(a,b){var ga=a.group?gorder[a.group]:-1,gb=b.group?gorder[b.group]:-1;return ga-gb||a._p-b._p})});
  var anyLab=edges.some(function(e){return e.label});
  nodes.forEach(function(n){n.w=Math.max(150,Math.min(214,n.label.length*7.2+46));n.h=n.sub?64:48});
