@@ -66,7 +66,7 @@ line here is open**, that is until every line says "merged".
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | in PR #596 | 180 / 50 |
-| Where a `clawban://` link and Back and Forward lead | 8 | 6c | being built | 120 / 40 |
+| Where a `clawban://` link and Back and Forward lead | 8 | 6c | in PR #600 | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
