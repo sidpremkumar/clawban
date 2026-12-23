@@ -3,11 +3,14 @@
 namespace outside
 
 pub struct Known {
+    pub hooks: Map<str, data.HookState> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
     pub names: Vec<(data.Source, Vec<data.Named>)> = []
+    /// What `news` gives, from its front. With none left it doesn't know since when.
+    pub news: Vec<AgentNews> = []
     /// What `start`, `save`, `make` and `query` give, each from its front.
-    pub started: Vec<data.Agent> = [], pub saved: Vec<data.IssueLink> = [], pub made: Vec<str> = [], pub series: Vec<data.Series> = []
+    pub started: Vec<data.Agent> = [], pub saved: Vec<data.SavedIssue> = [], pub made: Vec<str> = [], pub series: Vec<data.Series> = []
     /// What fails, by how its line in `asked` begins, and why.
     pub fails: Vec<(str, Failed)> = []
     /// A line each, such as `github.act https://example.com/7 {"Merge":{…}}`.
@@ -41,6 +44,10 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
         }
         out
     }
+    fn news(since: str) -> AgentNews fails { Failed } {
+        let _ = told(state, "agents.news $since")?
+        Shared.with_mutex(state) { mut k => k.news.try_remove(0) ?? AgentNews { stamp: "", threads: .None } }
+    }
     fn start(launch: Launch) -> data.Agent fails { Failed } {
         let _ = told(state, "agents.start ${launch.title}")?
         Shared.with_mutex(state) { mut k => first(mut k.started, "a start")? }
@@ -60,13 +67,20 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
 }
 
+pub layer FakeRexHooks(state: Shared<std.sync.Mutex<Known>>): RexHooks {
+    fn hook(cli: data.RexCli) -> data.HookState fails { Failed } {
+        told(state, "hooks.hook ${std.json.encode(cli)}")?.hooks.lookup(std.json.encode(cli)) ?? data.HookState.Missing
+    }
+    fn set_hook(cli: data.RexCli, on: bool) fails { Failed } { let _ = told(state, "hooks.set ${std.json.encode(cli)} $on")? }
+}
+
 /// `issues` gives all it has, whatever the query.
 pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "linear", what)? }
     fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed } {
         told(state, "linear.issues ${std.json.encode<IssueQuery>(what)}")?.issues
     }
-    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.IssueLink fails { Failed } {
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed } {
         let which: str = if issue is .Some(id) { id.text.clone() } else { "new" }
         let _ = told(state, "linear.save $which ${std.json.encode<data.IssueChange>(change)}")?
         Shared.with_mutex(state) { mut k => first(mut k.saved, "a saved issue")? }

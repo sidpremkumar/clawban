@@ -107,6 +107,8 @@ pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     let .Some(area) = rect_of(w, b.at) else { return false }
     b.area = area
     let again = b.across.measured(w, b.at.child(ACROSS))
+    if b.fly(now_ns) { again = true }
+    if b.settle_swing(now_ns) { again = true }
     for i in 0..b.cols.len() {
         if b.cols[i].collapsed { continue }
         let id = b.list_id(i)
@@ -188,5 +190,22 @@ priv fn creep_list(mut s: kit.Scroll, speed: f32, dt: f32) -> (bool, bool) {
     (s.offset() != was, can)
 }
 
-/// When the board wants to be drawn again though nothing happened.
-pub fn Board.next_due(b: Board) -> Option<u64> { b.due }
+/// A pointer that rests lets the claw hang straight. True when it does so now.
+priv fn Board.settle_swing(mut b: Board, now_ns: u64) -> bool {
+    if b.swing.lean == 0.0 { return false }
+    let since = b.rests ?? now_ns
+    b.rests = .Some(since)
+    if now_ns < since + RESTS_NS { return false }
+    b.swing.lean = 0.0
+    true
+}
+
+/// When the board wants to be drawn again though nothing happened: while it scrolls by itself, the claw has a card, or it leans.
+pub fn Board.next_due(b: Board) -> Option<u64> {
+    let first = b.due
+    let sooner: Vec<u64> = []
+    if b.flights.len() > 0 { sooner.push(b.clock + CREEP_NS) }
+    if b.swing.lean != 0.0 && b.rests is .Some(since) { sooner.push(since + RESTS_NS) }
+    for at in sooner { first = .Some(std.num.min(first ?? at, at)) }
+    first
+}
