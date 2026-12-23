@@ -99,6 +99,8 @@ priv fn hears(what: str) -> str needs { data.Engine } {
     try {
         match what {
             "send" => { let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Send { thread: thread_id("t"), text: "Water", deliver: .Steer }) })? }
+            // The engine keeps what came of this one, so it may be asked again.
+            "answer" => { let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Answer { thread: thread_id("t"), request: "r", picked: [], text: .None }) })? }
             "start" => {
                 let how: data.Start = data.Start {}
                 let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Start { card: FIRST, how }) })?
@@ -115,8 +117,8 @@ test "every call comes back, and what does something outside is done once, whate
     provide { std.sys.Host, Codes, Titles, std.tasks.PoolTasks } {
         // What is asked, what the engine does with each connection, what the caller hears, and how often it was done outside.
         let cases: Vec<(str, Vec<Plays>, str, u64)> = [
-            ("send", [Plays.Answers], "answered", 1), ("send", [.Dies, .Answers], "answered", 1), ("send", [.Halves, .Answers], "answered", 1), ("send", [.Other, .Answers], "answered", 1)
-            ("send", [.Dies, .Dies], "may have", 1), ("send", [.Deaf], "may have", 1), ("send", [.Stalls], "may have", 1), ("send", [.Silent], "nothing", 0), ("start", [.Dies], "may have", 0), ("secret", [.Dies], "may have", 0)
+            ("answer", [Plays.Answers], "answered", 1), ("answer", [.Dies, .Answers], "answered", 1), ("answer", [.Halves, .Answers], "answered", 1), ("answer", [.Other, .Answers], "answered", 1)
+            ("answer", [.Dies, .Dies], "may have", 1), ("answer", [.Deaf], "may have", 1), ("answer", [.Stalls], "may have", 1), ("answer", [.Silent], "nothing", 0), ("start", [.Dies], "may have", 0), ("send", [.Dies], "may have", 1), ("secret", [.Dies], "may have", 0)
             ("read", [.Dies, .Answers], "answered", 0), ("read", [.Deaf], "nothing", 0), ("read", [.Halves, .Stalls], "nothing", 0), ("news", [.Answers], "answered", 0), ("news", [.Dies], "nothing", 0)
         ]
         for (what, script, want, times) in cases {

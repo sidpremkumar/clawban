@@ -74,6 +74,8 @@ test "an answer is on the disk, and whoever waits hears what changed" {
         send(other, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .News { engine: "one", after: 0, wait_ms: 60_000 } })}\n")?
         b.server.turn(mut b.hub, listener)?
         let .Did(answer) = b.ask(listener, app, .Act(asking("a", "Prune")))? else { assert false; return }
+        // The rules know the hour on the user's Mac.
+        assert b.server.owner.seen.zone_minutes == 125
         assert answer.notes == ["Prune"] && std.sys.Fs.read_text(dir.join(FILE)?)?.contains("\"Prune\"")
         let .News(news) = std.json.decode<Says>(b.line(listener, other)?)?.reply else { assert false; return }
         assert news.last == 2 && news.events == [.Changed(.Card(FIRST)), .Changed(.Board(HOME))]
@@ -112,7 +114,7 @@ test "nobody but the app speaks for the user, whatever it says it is" {
 }
 
 test "the rules hear who asks just as the MCP server says it, and nobody else gets that far" {
-    provide { std.sys.Host, TitleRules, Syncs, Hears, Plain, OnThisMac, Stranger, Quiet, NoBearers } {
+    provide { std.sys.Host, TitleRules, Syncs, Hears, Plain, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

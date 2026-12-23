@@ -36,12 +36,8 @@ fn pulls_of(card: Option<data.Card>) -> Vec<data.PullRequest> {
     if card is .Some(there) && there.agent is .Some(agent) { agent.value.pull_requests.map { p => p.value.clone() } } else { [] }
 }
 
-/// The pull request to show for a card: the last open one, else the last.
 fn shown_pull(card: Option<data.Card>) -> Option<data.PullRequest> {
-    let all: Vec<data.PullRequest> = pulls_of(card)
-    let out: Option<data.PullRequest> = .None
-    for pull in all { if pull.state == .Some(.Open) { out = .Some(pull.clone()) } }
-    if out.is_some() { out } else if all.is_empty() { .None } else { .Some(all[all.len() - 1].clone()) }
+    if card is .Some(there) && there.agent is .Some(agent) { agent.value.shown_pull() } else { .None }
 }
 
 /// Merged when the card is in a Done column, or when a pull request merged and none is open or unknown.

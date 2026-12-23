@@ -44,10 +44,6 @@ pub enum Out {
 @derive(Copy)
 pub enum In { Pick { tab: Tab, focus: Option<ui.Id> }, Edge { what: kit.EdgeIn }, Close, Back, ShowCard, Start, PickThread, Settings, OpenApp }
 
-/// How a command ended. An engine that only shows what it would do started nobody: that is `Refused`, or the button would wait for a
-/// captain that never comes.
-pub enum How { Done, Refused(data.Refused), Gone(data.Gone) }
-
 /// How a coordinator or an agent is doing.
 @derive(Copy, Eq) pub enum Standing { Unseen, Ready, Starting, Working, NeedsUser, Failed, Interrupted, Gone }
 
@@ -252,7 +248,7 @@ priv fn Panel.asks(mut s: Panel, board: base.Id<base.of.Board>, seat: data.Seat)
 }
 
 /// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
-pub fn Panel.went(mut s: Panel, n: u64, how: How) -> bool {
+pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
     let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
     let board = s.asked[i].board
     if how is .Done && !(s.known is .Some(k) && k.id == board && k.is_taken()) {
