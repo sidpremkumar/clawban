@@ -4,6 +4,8 @@ import csv
 import sys
 
 rows = [tuple(map(int, r)) for r in list(csv.reader(open(f"{sys.argv[1]}/frames.csv")))[1:]]
+if len(rows) < 2:
+    sys.exit(f"window: {len(rows)} frames")
 
 
 def line(name, values):

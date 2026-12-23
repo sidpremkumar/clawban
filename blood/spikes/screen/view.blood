@@ -2,6 +2,11 @@ namespace screen
 
 /// The native text view's slot in the drawing.
 pub const DRAFT_SLOT: u32 = 1
+/// The native spinner's, when that is the one that shows.
+pub const SPIN_SLOT: u32 = 2
+/// Clawban's spinner: 9 points wide, two thirds of a ring 1.5 points thick, once round in 0.9 seconds.
+pub const SPIN: f32 = 9.0
+priv const SPIN_LINE: f32 = 1.5
 /// Room for the window's own three buttons, which Blood draws under.
 priv const LIGHTS: f32 = 84.0
 
@@ -150,11 +155,27 @@ priv fn draw_code(id: u64, block: u64, text: str, rows: u64, s: f32, k: Inks, mu
     }
 }
 
+priv fn draw_spinner(busy: Busy, k: Inks, mut v: ui.View<Msg>) {
+    let side = SPIN + SPIN_LINE
+    if busy == .Layer {
+        v.surface("spinner", SPIN_SLOT, pt(side), pt(side))
+        return
+    }
+    let color = ui.Color.from_rgb(k.link, 1.0)
+    v.canvas("spinner", ui.Size { w: side, h: side }, |mut c, _| {
+        let turn = ui.motion.TAU
+        let st = ui.canvas.StrokeStyle { width: SPIN_LINE, ink: color, caps: ui.CAP_ROUND, drift: .Spin { rad_per_s: turn / 0.9 } }
+        c.arc(ui.canvas.Pt.new(side * 0.5, side * 0.5), SPIN * 0.5, turn * 0.12, turn * 0.78, st)
+    })
+    v.decorative()
+}
+
 priv fn draw_note(a: App, k: Inks, mut v: ui.View<Msg>) {
     let faint = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: ink(k.faint) })
     let link = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: ink(k.link), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
-    v.row("note", ui.Box { h: pt(NOTE), align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-        v.text_box("words", a.note_now(), .Fill, .Hug, faint)
+    v.row("note", ui.Box { h: pt(NOTE), align: .Center, gap: 6.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        if a.busy != .No { draw_spinner(a.busy, k, mut v) }
+        v.text_box("words", if a.busy == .No { a.note_now() } else { "The captain is working…" }, .Fill, .Hug, faint)
         if !a.talk.at_end { v.button_styled("latest", "Jump to the latest", link, .Latest) }
     }
 }

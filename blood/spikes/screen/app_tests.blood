@@ -199,3 +199,14 @@ test "on screen: a long line of code is cut off, not broken into the next" {
     let .Some(r) = w.rect_of(line) else { assert false; return }
     assert r.h < CODE_LINE * a.scale * 1.5
 }
+
+test "on screen: Blood's spinner keeps asking for frames, the native one and no spinner ask for none" {
+    for busy in [Busy.No, .Blood, .Calm, .Layer] {
+        let a = App.new(50, 560.0, 820.0)
+        a.busy = busy
+        let w = ui.Scene.open<Msg>(4096, 560.0, 820.0)
+        let _ = settle(mut a, mut w)
+        assert w.wants_frame_now() == (busy == .Blood || busy == .Calm)
+        assert w.surface(SPIN_SLOT).is_some() == (busy == .Layer)
+    }
+}

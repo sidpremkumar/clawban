@@ -26,6 +26,18 @@ pub enum Ask {
     Announce { text: str }
 }
 
+/// Who turns the spinner that says an agent is working.
+@derive(Copy, Eq, Show)
+pub enum Busy {
+    No
+    /// Blood, at the display's own rate, as its kit's spinner does.
+    Blood
+    /// Blood, at 30 frames a second, as Clawban's does in Rune.
+    Calm
+    /// A layer of Core Animation's over a slot in the drawing (native/spinner.m).
+    Layer
+}
+
 pub struct App {
     talk: Talk
     w: f32
@@ -39,6 +51,7 @@ pub struct App {
     note: str = "Made-up talk. No agent is on the other end."
     /// Whether a reply came while the talk was scrolled up.
     unread: bool = false
+    busy: Busy = .No
     asks: Vec<Ask> = []
     now_ns: u64 = 0
     reply_at: Option<u64> = .None

@@ -11,6 +11,7 @@ extern service Native {
     fn composer_wants_send() -> u64 = "screen_composer_wants_send";
     fn composer_go() -> i64 = "screen_composer_go";
     fn composer_focus() = "screen_composer_focus";
+    fn spinner_place(host: u64, x: f32, y: f32, side: f32, dark: u64) = "screen_spinner_place";
     fn look_watch() = "screen_look_watch";
     fn look_contrast() -> u64 = "screen_look_contrast";
     fn drive(host: u64) = "screen_drive";
@@ -39,8 +40,9 @@ pub fn frame(mut a: App, mut w: ui.Scene<Msg>, mut sh: ui.Window) -> ui.engine.F
 }
 
 /// Puts the native text view where the frame about to be shown has its slot.
-priv fn place(w: ui.Scene<Msg>) needs { Native } {
+priv fn place(a: App, w: ui.Scene<Msg>, host: u64) needs { Native } {
     if w.surface(DRAFT_SLOT) is .Some(p) && p.visible { Native.composer_place(p.rect.x, p.rect.y, p.rect.w, p.rect.h) }
+    if w.surface(SPIN_SLOT) is .Some(p) { Native.spinner_place(host, p.rect.x, p.rect.y, p.rect.w, if a.dark { 1 } else { 0 }) }
 }
 
 /// Reads what changed outside Blood: the clock, the window's size, the draft and the contrast setting.
@@ -82,19 +84,21 @@ priv fn take_draft(mut a: App) needs { Native } {
 }
 
 /// How long to wait for the next event: not at all while something moves, else until the reply is due, else a long time.
+/// The calm spinner is the exception: its next frame is a thirtieth of a second away.
 priv fn wait_ms(a: App, w: ui.Scene<Msg>) -> u64 {
-    if w.wants_frame_now() { return 0 }
+    if w.wants_frame_now() { return if a.busy == .Calm { 33 } else { 0 } }
     let due = a.reply_at ?? 0
     if due == 0 { return 60_000 }
     if due <= a.now_ns { 0 } else { (due - a.now_ns) / 1_000_000 + 1 }
 }
 
-priv fn run_window() -> u8 needs { ui.WindowHost, Native, std.sys.Clock } {
+priv fn run_window(busy: Busy) -> u8 needs { ui.WindowHost, Native, std.sys.Clock } {
     let sh = ui.Window.open(WIN_W, WIN_H, "Chat trial", .Light, .Standard)
     if !sh.is_open() { return 2 }
     defer sh.close()
     let _ = sh.set_min_size(360.0, 420.0)
     let a = App.new(COUNT, WIN_W, WIN_H)
+    a.busy = busy
     let w = ui.Scene.open<Msg>(4096, WIN_W, WIN_H)
     let host = sh.host_handle()
     Native.composer_open(host)
@@ -113,9 +117,16 @@ priv fn run_window() -> u8 needs { ui.WindowHost, Native, std.sys.Clock } {
             w.invalidate()
             if look_around(mut a, w) { w.invalidate() }
         }
+        // Blood's time moves with the display's ticks, and the calm spinner has turned those off.
+        if a.busy == .Calm {
+            w.input_with(mut a, .Tick { now_ns: a.now_ns }, draw, { a, move m, move cmds =>
+                update(mut a, m)
+                cmds
+            })
+        }
         let kind = frame(mut a, mut w, mut sh)
-        place(w)
-        let _ = sh.present(mut w, kind, w.wants_frame_now())
+        place(a, w, host)
+        let _ = sh.present(mut w, kind, w.wants_frame_now() && a.busy != .Calm)
         if !driven {
             driven = true
             Native.drive(host)
@@ -145,7 +156,10 @@ pub fn main() -> u8 {
         match std.sys.Env.arg(0) ?? "chat" {
             "bench" => bench()
             "fields" => run_fields()
-            _ => run_window()
+            "spinner" => run_window(.Blood)
+            "spinner-calm" => run_window(.Calm)
+            "spinner-layer" => run_window(.Layer)
+            _ => run_window(.No)
         }
     }
 }

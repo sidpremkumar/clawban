@@ -6,7 +6,7 @@
 //   type TEXT · key CODE [cmd,shift,opt,ctrl] · click X Y [COUNT] · drag X0 Y0 X1 Y1 · wheel X Y DY [TIMES] [MS APART]
 //   mark TEXT · commit TEXT (what an input method calls) · size W H · wait MS · say WORDS
 //   draft (prints the composer's text and selection) · clip WORDS / clip? (the pasteboard; the user's is put back at quit)
-//   contrast on|off (pretends) · frames FILE (once to start, again to write) · shot NAME · ax NAME · press LABEL · quit
+//   contrast on|off (pretends) · frames FILE (once to start, again to write) · shot NAME · ax NAME · press LABEL · hide (⌘H) · quit
 #import "screen.h"
 #include <pthread.h>
 #include <time.h>
@@ -21,6 +21,7 @@ uint64_t screen_cpu_ns(void) { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME
 enum { MAX_FRAMES = 40000, OURS = 74205 };
 static struct { uint64_t at_ns, cpu_ns; } g_frames[MAX_FRAMES];
 static uint32_t g_frame_count;
+static bool g_counting;
 
 // Blood calls this once for each frame it encodes, on the thread that does.
 static void on_frame(void *ctx, void *d, void *b, void *t, uint32_t w, uint32_t h, float s) {
@@ -92,7 +93,8 @@ static void wheel(double x, double y, double dy) {
 static const char *out_dir(void) { return getenv("SCREEN_OUT") ?: "."; }
 
 static void frames(const char *name) {
-    if (!g_frame_count) return blood_mac_set_post_pass(g_host, on_frame, NULL);
+    g_counting = !g_counting;
+    if (g_counting) return blood_mac_set_post_pass(g_host, on_frame, NULL);
     blood_mac_set_post_pass(g_host, NULL, NULL);
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", out_dir(), name);
@@ -101,6 +103,7 @@ static void frames(const char *name) {
     fprintf(f, "at_ns,cpu_ns\n");
     for (uint32_t i = 0; i < g_frame_count; i++) fprintf(f, "%llu,%llu\n", g_frames[i].at_ns, g_frames[i].cpu_ns);
     fclose(f);
+    fprintf(stderr, "drive: %u frames\n", g_frame_count);
     g_frame_count = 0;
 }
 
@@ -207,6 +210,7 @@ static void run_line(char *line) {
         } else if IS("size") [g_win setContentSize:NSMakeSize(a, b)];
         else if IS("contrast") screen_look_pretend(!strcmp(words, "on"));
         else if IS("frames") frames(words);
+        else if IS("hide") [NSApp hide:nil];
         else if IS("quit") quit();
         else fprintf(stderr, "drive: no command %s\n", name);
     });
