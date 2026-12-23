@@ -311,17 +311,16 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
     }
 }
 
-priv fn bit(on: bool) -> u32 { if on { 1 } else { 0 } }
-
 priv fn slot_at<Msg>(w: ui.Scene<Msg>, i: u64) -> SlotAt {
     let s = w.surfaces()[i]
     let node = w.slab.v.decl.surfaces[i].node
     let part = ui.engine.clip_to(s.clip, s.rect)
     let under = w.slab.out.hits.view_of().any({ h => h.blocks && h.node > node && ui.engine.clip_to(h.at, part) == part })
     let (cut, light): (ui.Rect, f32) = if s.overlay { covered(w, node.to_u64(), part) } else { (ui.Rect.zero(), 1.0) }
+    let is: u32 = (if s.visible { 1 } else { 0 }) + (if s.overlay { 2 } else { 0 }) + (if under { 4 } else { 0 })
     SlotAt {
-        id: s.slot_id, shown: bit(s.visible), x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h
-        clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl, over: bit(s.overlay), under: bit(under)
+        id: s.slot_id, is, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h
+        clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl
         cut_x: cut.x, cut_y: cut.y, cut_w: cut.w, cut_h: cut.h, light
     }
 }
