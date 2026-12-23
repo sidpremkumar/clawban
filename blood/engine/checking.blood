@@ -87,7 +87,7 @@ priv fn note_address(address: str) needs { outside.Secrets } fails { outside.Fai
 /// again, so a token without an address is sent nowhere from then on.
 pub fn note_grafana(address: str) needs { outside.Secrets } fails { outside.Failed } {
     if outside.Secrets.get(data.GRAFANA_ADDRESS)?.is_some() { return }
-    note_address(if outside.Secrets.get(data.GRAFANA_TOKEN)?.is_some() && data.web_address(address).is_some() { address.trim() } else { NOWHERE })?
+    note_address(if outside.Secrets.get(data.GRAFANA_TOKEN)?.is_some() && base.web_address(address).is_some() { address.trim() } else { NOWHERE })?
 }
 
 priv fn service_of(name: str) -> data.Service { if name == data.GRAFANA_TOKEN { .Grafana } else if name == data.T3_TOKEN { .T3 } else { .Linear } }
@@ -97,7 +97,7 @@ priv fn try_and_keep(name: str, address: str, key: str) -> SetUp needs { SetsUp 
     if key.is_empty() { fail not_that("That key is empty.") }
     // It goes into a header, where a line's end would begin another one.
     if key.len() > LONGEST_KEY || std.bytes.of_str(key).any({ c => c <= ' ' || c > '~' }) { fail not_that("That is no key: it is too long, or has spaces or special characters in it.") }
-    if name == data.GRAFANA_TOKEN && data.web_address(address).is_none() { fail not_that("Save Grafana's address first.") }
+    if name == data.GRAFANA_TOKEN && base.web_address(address).is_none() { fail not_that("Save Grafana's address first.") }
     outside.Secrets.may_set()?
     let service: data.Service = service_of(name)
     let whose: Result<str, outside.Failed> = try outside.Accounts.whose(name, address, outside.Secret.new(key))

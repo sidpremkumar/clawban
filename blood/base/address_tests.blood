@@ -1,4 +1,4 @@
-namespace data
+namespace base
 
 test "a token's server is known by scheme, host and port, and what is no address is no server" {
     let kept: str = "https://grafana.example.com"
@@ -9,5 +9,5 @@ test "a token's server is known by scheme, host and port, and what is no address
         std.test.assert_eq(other, is_same_server(kept, other), same)
         assert is_same_server(other, kept) == same
     }
-    for none in ["", "?", "https://", "a b"] { std.test.assert_eq(none, is_same_server(none, none), false) }
+    for none in ["", "?", "https://", "a b", "https:///grafana.example.com", "https://grafana\n.example.com"] { std.test.assert_eq(none, is_same_server(none, none), false) }
 }

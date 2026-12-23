@@ -193,7 +193,7 @@ test "a Grafana token is only ever beside the address it was entered for, wherev
     for (keeps, token, stands) in [(0u64, "the old one", true), (1, "the old one", false), (2, KEY, false), (3, KEY, true)] {
         let (came, ring) = at_ring([key(data.GRAFANA_TOKEN)], KeyRing { keeps, secrets: both.clone() })
         assert came[0].is_ok() == (keeps == 3) && ring.secrets.lookup(data.GRAFANA_TOKEN) == .Some(token.clone())
-        std.test.assert_eq("after $keeps", data.is_same_server(ring.secrets.lookup(data.GRAFANA_ADDRESS) ?? "", GRAFANA), stands)
+        std.test.assert_eq("after $keeps", base.is_same_server(ring.secrets.lookup(data.GRAFANA_ADDRESS) ?? "", GRAFANA), stands)
     }
     let (_, ring) = at_ring([key(data.GRAFANA_TOKEN, .None)], KeyRing { secrets: both })
     assert ring.secrets.lookup(data.GRAFANA_TOKEN).is_none() && ring.secrets.lookup(data.GRAFANA_ADDRESS) == .Some(NOWHERE)

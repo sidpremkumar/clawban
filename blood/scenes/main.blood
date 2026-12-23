@@ -165,11 +165,11 @@ impl shell.App<Win, Msg> for Scenes {
             .Show { scene } => s.show(scene)
             .Look { is } => {
                 s.theme = kit.Theme.new(is, .Mac, s.theme.zoom)
-                if s.settings.len() > 0 { s.settings[0].dress(s.theme) }
+                if s.settings.len() > 0 { dress_settings(mut s.settings[0], s.theme) }
             }
             .Zoom { to } => {
                 s.theme = kit.Theme.new(s.theme.look, .Mac, to)
-                if s.settings.len() > 0 { s.settings[0].dress(s.theme) }
+                if s.settings.len() > 0 { dress_settings(mut s.settings[0], s.theme) }
             }
             .Board { what } => {
                 let asked = ui.Cmds.new<board.In>()
