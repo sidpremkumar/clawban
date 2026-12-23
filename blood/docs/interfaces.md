@@ -495,8 +495,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
   from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
-- The bridge starts one program, `/usr/bin/open` with the full path of the installed app it lies in (`opening` decides), and not through `outside.DryRun`: a dry run is a setting of
-  the engine, which isn't there yet when the bridge opens its app.
+- The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
+  which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
+  opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
+  its app.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 
