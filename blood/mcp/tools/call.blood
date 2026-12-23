@@ -76,7 +76,14 @@ pub fn Call.flag(call: Call, name: str) -> Option<bool> fails { data.Refused } {
 
 pub fn Call.number(call: Call, name: str) -> Option<i64> fails { data.Refused } {
     let .Some(found) = call.given(name) else { return .None }
-    .Some(found.as_i64() ?? { fail call.wrong(name, "a whole number") })
+    .Some(whole(found) ?? { fail call.wrong(name, "a whole number") })
+}
+
+/// Some agents write 2.0 for 2.
+fn whole(found: std.json.Value) -> Option<i64> {
+    if found.as_i64() is .Some(number) { return .Some(number) }
+    let number: f64 = found.as_f64()?
+    if number.floor() == number && number.abs() < 1e15 { .Some(number.to_i64()) } else { .None }
 }
 
 /// A list, or one text for a list of one. An empty list isn't the same as none.

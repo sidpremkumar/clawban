@@ -225,6 +225,7 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                     for i in 0..c.draft.pictures.len() { kit.button(mut v, "picture$i", "Picture ${i + 1}", kit.ButtonLook { icon: "photo", tip: "Take it out again" }, t, .Detach { ix: i }) }
                 }
             }
+            if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }
             if c.unread { v.text("unread", UNREAD, t.words(mut v, .Meta, .AmberText)) }
             let stops = c.running && !c.sendable()
             let dress = kit.composer.Dress { slot: slot_of(s.now), button: if stops { .Stop } else { .Send }, sendable: c.sendable() }
@@ -262,7 +263,7 @@ priv fn Screen.draw_names(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
 priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     let .Some(ix) = c.waiting() else { return }
-    let .Question { text, choices, .. } = c.items[ix].body else { return }
+    let .Question { text, choices, many, url, secret, .. } = c.items[ix].body else { return }
     let fill = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.06)) })
     v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.5)) }) })
     v.decorative()
@@ -270,8 +271,10 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 8.0 }) { mut v =>
             v.text("needs", "The agent needs your answer to continue", t.strong(mut v, .Meta, .AmberText))
             v.text_box("question", text, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+            if !url.is_empty() { kit.button(mut v, "page", "Open the page", kit.ButtonLook { icon: "arrow.up.right.square", tip: url.clone() }, t, .Open { url: url.clone() }) }
+            if many { v.text("many", "Pick one or more.", t.words(mut v, .Meta, .TextDim)) }
             for i in 0..choices.len() {
-                let on = c.picked == .Some(i)
+                let on = c.picked.contains(i)
                 v.stack_at("choice", i, ui.Box { w: .Fill }) { mut v =>
                     let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), border: .Some(t.color(if on { .Amber } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 7.0) }
                     v.col("press", ui.Box { w: .Fill, gap: 2.0, style: v.style(look) }) { mut v =>
@@ -279,7 +282,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                         v.describe(if on { ui.CHECKED } else { 0u8 }, "${choices[i].label}. ${choices[i].says}")
                         v.row("label", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                             v.decorative()
-                            kit.symbol(mut v, "mark", if on { "largecircle.fill.circle" } else { "circle" }, t.icon(.Meta), t.color(if on { .Amber } else { .TextDim }))
+                            kit.symbol(mut v, "mark", if many { if on { "checkmark.square.fill" } else { "square" } } else if on { "largecircle.fill.circle" } else { "circle" }, t.icon(.Meta), t.color(if on { .Amber } else { .TextDim }))
                             v.text("words", choices[i].label, t.strong(mut v, .Meta, .Text))
                         }
                         if !choices[i].says.is_empty() {
@@ -291,7 +294,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                     }
                 }
             }
-            kit.field(mut v, "own", "Your own answer", c.own, kit.FieldLook { hint: "Or type your own answer" }, t, { move what => .Own { what: move what } })
+            kit.field(mut v, "own", "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what } })
             v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare }, t, .Aside { on: true })
                 v.space()
