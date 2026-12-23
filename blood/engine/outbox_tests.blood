@@ -124,3 +124,16 @@ test "nothing goes out that couldn't be noted, and a list nobody can read is lef
         assert o.boards.extras == [odd] && titles(o) == ["Mow", "Weed"] && o.due(later(99)).is_empty() && troubles(o)?.len() == 1
     }
 }
+
+test "in a dry run a message isn't tried again, and the user is told once" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        for text in ["tell one", "tell two"] {
+            let _ = o.act(asking(text, text), AT)?
+            o.sent(o.due(AT)[0].id, .DryRun, AT)
+            assert letters(opened("two")?)?.is_empty() && o.due(later(9_999)).is_empty() && o.next_due().is_none()
+            assert troubles(o)?.len() == 1 && troubles(o)?[0].starts_with("Nothing was changed, this is a dry run")
+        }
+    }
+}

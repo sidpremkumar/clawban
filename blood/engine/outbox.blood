@@ -36,6 +36,8 @@ pub enum Sent {
     NotNow
     /// It may have arrived all the same.
     Failed { why: str }
+    /// Nothing goes out in a dry run. It isn't kept either, or all of them would go at once on the first real day.
+    DryRun
 }
 
 /// 30 seconds, then twice as long each time, and never more than five minutes.
@@ -109,11 +111,15 @@ pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, S
 /// How a message went that `due` gave out.
 pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) needs { Rules, Saves } {
     let was_out: bool = o.on_way.remove(id) ?? return
+    if how is .DryRun {
+        if o.dry_run is .None { o.dry_run = .Some(at) }
+        o.tell([.Health])
+    }
     let next: json.Kept<data.Workspace> = o.boards.clone()
     let letters: Vec<Letter> = own_list<Letter>(next, OUTBOX) catch { data.Refused { .. } => return }
     let i: u64 = letters.find_index({ l => l.id == id }) ?? return
     match how {
-        .Arrived => { letters = letters.filter({ l => l.id != id }) }
+        .Arrived | .DryRun => { letters = letters.filter({ l => l.id != id }) }
         .NotNow => {
             letters[i].is_out = was_out
             letters[i].at = at.plus(base.Span.seconds(60))

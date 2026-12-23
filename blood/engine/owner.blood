@@ -23,6 +23,8 @@ pub struct Owner {
     priv folder: files.Folder
     /// Messages somebody is sending for this engine, by their ids, and whether they may have been there before.
     on_way: Map<str, bool> = Map.new()
+    /// Since when messages weren't sent because this is a dry run.
+    dry_run: Option<base.Moment> = .None
     /// No message goes before this, since the last one couldn't be noted.
     not_before: base.Moment = base.Moment { ms: 0 }
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -236,6 +238,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Health => {
             let troubles: Vec<data.Trouble> = []
             if o.trouble is .Some(trouble) { troubles.push(trouble.clone()) }
+            if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing was changed, this is a dry run: messages to captains, minions and mission mates aren't sent." }) }
             for trouble in undelivered(o.boards) { troubles.push(trouble.clone()) }
             return .Health(troubles)
         }
