@@ -90,6 +90,8 @@ impl shell.App<Win, Msg> for Mac {
 }
 
 extern service Live {
+    @c_symbol("clawban_live_parts")
+    fn parts() -> std.ffi.CFn<ui.LiveEventCAbi>
     @c_symbol("clawban_live_frame")
     fn frame() -> std.ffi.CFn<ui.LiveEventCAbi>
 }
@@ -99,9 +101,13 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
     shell.live_frame<Mac, Win, Msg>(host, ev, place)
 }
 
-/// `mac [light|dark]`. Without a word it looks like the rest of the Mac.
+/// `mac [light|dark]`, or `mac parts [light|dark]` for the scene viewer. Without a word it looks like the rest of the Mac.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, shell.Native, Live } {
+        if std.sys.Env.arg(0) is .Some(what) && what == "parts" {
+            open_parts(if std.sys.Env.arg(1) is .Some(look) && look == "light" { .Light } else { .Dark })
+            return 0
+        }
         let a = Mac { theme: kit.Theme.new(.Dark) }
         match std.sys.Env.arg(0) ?? "" {
             "light" => a.menu.mode = .Light
