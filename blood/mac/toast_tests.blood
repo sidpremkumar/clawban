@@ -22,7 +22,7 @@ test "the toast lies inside the window, and the box to write in gets the focus b
     let (x, y) = (toast.x + toast.w - 24.0, toast.y + 20.0)
     for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {
         w.input_with(mut a, ev, page, { s, move m, move cmds =>
-            shell.App.update(mut s, move m, mut cmds)
+            shell.App.update(mut s, m, mut cmds)
             shell.App.update(mut s, Msg.Text { it: .Typed { heard: .Focus } }, mut cmds)
             cmds
         })
