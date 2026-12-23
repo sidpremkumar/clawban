@@ -9,13 +9,13 @@ const MODEL: str = "t3.model"
 const PROVIDER: str = "t3.provider"
 const MODELS: str = "t3.models"
 
-/// T3 Code's models as the engine gave them last, and why it couldn't.
-struct Models { all: Option<Vec<data.Named>> = .None, why: str = "" }
+/// T3 Code's models as the engine gave them last, and why it couldn't. `picks` is the default model that is on its way into the settings.
+struct Models { all: Option<Vec<data.Named>> = .None, why: str = "", picks: Option<data.T3Model> = .None }
 
 /// The page to ask the engine for, while the models show. Its answer goes to `Screen.show_models`, or `Screen.no_models`.
 pub fn Screen.reads(s: Screen) -> Vec<data.Read> { if s.page == "t3" { [.Sources(.Models(.T3))] } else { [] } }
 
-pub fn Screen.show_models(mut s: Screen, all: Vec<data.Named>) { s.models = Models { all: .Some(all.clone()) } }
+pub fn Screen.show_models(mut s: Screen, all: Vec<data.Named>) { s.models = Models { all: .Some(all.clone()), picks: s.models.picks.clone() } }
 
 /// What is chosen stays, and so does the list from before.
 pub fn Screen.no_models(mut s: Screen, why: str) { s.models.why = why.clone() }
@@ -35,10 +35,12 @@ fn Screen.model_for(s: Screen, kind: str) -> Option<data.T3Model> {
 
 fn Screen.pick_model(mut s: Screen, kind: str, id: str) {
     let picked = screens.pick.model_of(id)
-    if s.model_for(kind) == picked { return }
+    if s.shown_for(kind) == picked { return }
     if kind == DEFAULT {
-        s.set(PROVIDER, if picked is .Some(m) { std.json.encode<str>(m.provider) } else { "null" })
-        s.set(MODEL, if picked is .Some(m) { std.json.encode<str>(m.model) } else { "null" })
+        s.models.picks = picked.clone()
+        if picked is .Some(_) { return s.go_on_picking() }
+        s.set(PROVIDER, "null")
+        s.set(MODEL, "null")
         return
     }
     let all = s.by_role()
@@ -47,8 +49,29 @@ fn Screen.pick_model(mut s: Screen, kind: str, id: str) {
     s.set(MODELS, std.json.encode(all))
 }
 
+/// The default model is two settings, saved one after the other. The next goes only once the one before is saved, and in between there is no
+/// provider: whatever is refused or lost, nobody starts with one's provider and another's model.
+priv fn Screen.go_on_picking(mut s: Screen) {
+    let .Some(m) = s.models.picks.clone() else { return }
+    if s.waits.get_cloned_str(PROVIDER).is_some() || s.waits.get_cloned_str(MODEL).is_some() { return }
+    if s.model_for(DEFAULT) == .Some(m.clone()) { s.models.picks = .None }
+    else if s.text(MODEL) == m.model { s.set(PROVIDER, std.json.encode<str>(m.provider)) }
+    else if s.text(PROVIDER) == "" { s.set(MODEL, std.json.encode<str>(m.model)) }
+    else { s.set(PROVIDER, "null") }
+}
+
+/// How the engine took `key`.
+fn Screen.model_answered(mut s: Screen, key: str, why: str) {
+    if key != PROVIDER && key != MODEL { return }
+    if why != "" { s.models.picks = .None }
+    s.go_on_picking()
+}
+
+/// What the menu says is chosen, also while it is being saved.
+priv fn Screen.shown_for(s: Screen, kind: str) -> Option<data.T3Model> { if kind == DEFAULT && s.models.picks is .Some(m) { .Some(m.clone()) } else { s.model_for(kind) } }
+
 fn Screen.models_menu(s: Screen, kind: str) -> Menu {
-    let rows = screens.pick.models(s.models.all ?? [], s.model_for(kind), if kind == DEFAULT { "Automatic" } else { "Same as default" })
+    let rows = screens.pick.models(s.models.all ?? [], s.shown_for(kind), if kind == DEFAULT { "Automatic" } else { "Same as default" })
     let now = ""
     let choices: Vec<(str, str)> = []
     for row in rows {
