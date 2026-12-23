@@ -117,7 +117,7 @@ test "a key that was just typed goes to its own service alone, with no redirect,
             let town: Town = Town {}
             let _ = town.says.remove(5)?
             if sources is .Some(list) { town.says.push(("https://g.example.com/api/datasources", 200, list.clone())) }
-            assert came(town.clone(), grafana).0 == [wants]
+            assert came(town.clone(), grafana).0 == [wants.clone()]
         }
         // It leads elsewhere, and nobody follows.
         let moved: Town = Town { says: [("https://g.example.com/api/org", 302, "")] }
