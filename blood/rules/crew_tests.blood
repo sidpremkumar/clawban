@@ -155,7 +155,7 @@ test "only somebody who sits there can be replaced" {
     let mates: data.Seat = .MissionMate(n<base.of.Mission>(1))
     for (seat, name) in [(data.Seat.Captain, "captain"), (data.Seat.Minion, "minion"), (mates, "mission mate")] {
         let w: data.Workspace = staffed(true, true)
-        let command: data.CrewCommand = .Replace { board, seat }
+        let command: data.CrewCommand = .Replace { board, seat, without_handoff: name == "captain" }
         assert crew_does(mut w, command, .User) == ("", [.Crew(command.clone())])
         let empty: data.Workspace = staffed(false, false)
         empty.missions = std.Map.new()
@@ -223,8 +223,24 @@ test "who sits where is said by the user, and for a captain by an agent of their
             }
         }
         for seat in [data.Seat.Captain, .Minion, mates] {
+            for without_handoff in [false, true] {
+                let w: data.Workspace = staffed(true, true)
+                assert crew_does(mut w, .Replace { board, seat, without_handoff }, by).0 == if without_handoff && by == .Clawban { ONLY_THE_USER } else { replace }
+            }
+        }
+    }
+}
+
+test "whoever hears of new instructions is noted to know them, but nobody who came since" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let mates: data.Seat = .MissionMate(n<base.of.Mission>(1))
+    for (seat, name) in [(data.Seat.Captain, "captain"), (data.Seat.Minion, "minion"), (mates, "mate")] {
+        for (thread, version) in [(name.clone(), Option<u32>.Some(28)), ("somebody", .None)] {
             let w: data.Workspace = staffed(true, true)
-            assert crew_does(mut w, .Replace { board, seat }, by).0 == replace
+            let before: data.Workspace = w.clone()
+            assert noticed(mut w, .Instructed { board, seat, thread: text_of(thread), version: 28 }, now())?.next.is_empty()
+            let .Some(one) = sits(w, board, seat) else { assert false; return }
+            assert one.instructions_version == version && one.thread_id.text == name && (w == before) == version.is_none()
         }
     }
 }

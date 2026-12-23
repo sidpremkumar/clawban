@@ -210,12 +210,16 @@ pub struct CardDraft {
 /// user has the chat open and can be asked now.
 @derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, Presented }
 
+/// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
+/// earlier one, or none, is sent the whole once.
+pub const INSTRUCTIONS: u32 = 28
+
 @derive(std.Json, Eq) pub enum CrewCommand {
     Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
     /// Gives the seat to a thread that is there, or empties it.
     Seat { board: base.Id<base.of.Board>, seat: Seat, thread: Option<base.TextId<base.of.Thread>> }
-    /// A new thread takes over with the old one's handoff.
-    Replace { board: base.Id<base.of.Board>, seat: Seat }
+    /// A new thread takes over with the old one's handoff, or `without_handoff` when the old one can't write any, as its thread is gone.
+    Replace { board: base.Id<base.of.Board>, seat: Seat, without_handoff: bool = false }
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
     /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
     /// `Noticed.Heard` for the others.
@@ -420,9 +424,15 @@ pub struct CardDraft {
     /// from this look. Both are one change: when the look isn't taken, because the card has another agent by now, nobody is told.
     Agent { card: base.Id<base.of.Card>, agent: Option<Agent>, happened: Vec<Happening> }
     StartFailed { card: base.Id<base.of.Card>, why: str }
+    /// A new agent runs for that card. `was` is the thread the card had when the start began. When it is refused, the card isn't the one
+    /// the agent was started for any more, and whoever started it stops it. Said again it changes nothing. `by_user` is whether the user
+    /// asked for the start, `worktree` whether the agent got one of its own, and with `waits_for_title` T3 still makes up a title.
+    Started { card: base.Id<base.of.Card>, was: Option<base.TextId<base.of.Thread>>, agent: Agent, waits_for_title: bool, by_user: bool, worktree: bool }
     /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
     /// it is refused.
     Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
+    /// The thread that sits there knows its instructions as of this version.
+    Instructed { board: base.Id<base.of.Board>, seat: Seat, thread: base.TextId<base.of.Thread>, version: u32 }
     /// Those that were read and are new or changed, with what follows for their cards. `pulls` can be empty: that one is ready for a
     /// review is said two minutes after it was read.
     Pulls { pulls: Vec<Pull>, happened: Vec<Happened> }
