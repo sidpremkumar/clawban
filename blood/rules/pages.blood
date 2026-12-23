@@ -199,9 +199,7 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         row.says = .Some(says(board, card, agent, turn))
         row.settled = agent.settled ?? false
         if agent.needs_input() { row.asks_for = agent.waiting_kind }
-        if agent.loop_guard is .Some(guard) && (guard.value.paused_at.is_some() || is_of_the_mac(guard.value.kind)) {
-            row.stuck = .Some(data.LoopGuard { seen_attempt_keys: [], last_failure_signature: .None, ..guard.value.clone() })
-        }
+        if agent.stuck() is .Some(guard) { row.stuck = .Some(data.LoopGuard { seen_attempt_keys: [], last_failure_signature: .None, ..guard }) }
     }
     row
 }

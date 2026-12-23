@@ -94,7 +94,7 @@ test "a key that opens a card approves nothing, and a secret is typed again" {
     r.has(["That can't be said:", "a quoted line"])
 }
 
-test "a page an agent names is opened by a press, and only on the web" {
+test "a page an agent names, a ticket and a pull request are opened by a press, and only on the web" {
     let r = asking(data.Request { url: .Some("https://sign.example/in"), ..question("l1", .Link, []) })
     r.has(["Answer it in T3 Code"])
     r.press("Open Page")
@@ -105,6 +105,9 @@ test "a page an agent names is opened by a press, and only on the web" {
         // Nor when something asks for it all the same.
         r.tell(.Act { act: .Page { url: bad.clone() } })
         r.tell(.Pulls { what: .Open { url: bad.clone() } })
+        assert r.outs() == ""
+        r = rig({ mut m => m.page.card.linear = .Some(json.keep(data.IssueLink { url: bad.clone(), ..issue("HRB-12").value.clone() })) })
+        r.press("HRB-12")
         assert r.outs() == ""
     }
 }

@@ -25,7 +25,7 @@ priv fn Owner.tell_card(mut o: Owner, card: base.Id<base.of.Card>) {
 /// `ticket` is the card's issue as it was read for `how.from_ticket`. The card may be about another one by now, and an agent isn't
 /// told of an issue that isn't its card's.
 fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready needs { std.sys.Random } fails { data.Refused } {
-    let .Some(at) = o.boards.value.cards.find_index({ c => c.value.id == card }) else { fail data.Refused { why: "That card no longer exists." } }
+    let .Some(at) = o.boards.value.cards.find_index({ c => c.value.id == card }) else { fail data.Refused { why: data.CARD_GONE } }
     let there: data.Card = o.boards.value.cards[at].value.clone()
     if how.from_ticket && ticket is .Some(read) {
         if !(crew.issue_of(there) is .Some(issue) && issue.issue_id == read.link.issue_id) { fail data.Refused { why: "The card isn't about ${read.link.identifier} any more. Nothing was started." } }
