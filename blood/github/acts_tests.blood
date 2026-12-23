@@ -76,8 +76,10 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         (.Merge { head: HEAD, method: .Squash, as_admin: false }, bad("Pull request is not mergeable"), "GitHub refused that.", "Pull request is not mergeable")
         (.Resolve { thread: "T1", resolved: true }, ok(r#"{"data":{"resolveReviewThread":null},"errors":[{"type":"FORBIDDEN","message":"No access."}]}"#), "GitHub refused that.", "No access.")
         (.Comment { text: "x" }, bad("gh: Validation Failed (HTTP 422)", r#"{"message":"Validation Failed"}"#), "GitHub refused that.", "gh: Validation Failed (HTTP 422)")
-        (.Labels { add: ["ai"], remove: [] }, bad("could not add label: 'ai' not found"), "GitHub has no label \"ai\".", "")
-        (.Labels { add: ["rate limit"], remove: [] }, bad("could not add label: 'rate limit' not found"), "GitHub has no label \"rate limit\".", "")
+        (.Labels { add: ["ai"], remove: [] }, bad("could not add label: 'ai' not found"), "GitHub has no such label.", "ai")
+        (.Labels { add: ["rate limit"], remove: [] }, bad("could not add label: 'rate limit' not found"), "GitHub has no such label.", "rate limit")
+        (.Labels { add: ["ai", "help wanted"], remove: [] }, bad("labels not found: ai, help wanted"), "GitHub has no such label.", "ai\nhelp wanted")
+        (.Labels { add: ["ai"], remove: [] }, bad("GraphQL: Could not resolve to a PullRequest with the number of 4."), "GitHub has nothing there, or you can't see it.", "")
         (.Labels { add: ["x"], remove: [] }, bad("error connecting to api.github.com\ncheck your internet connection"), "GitHub refused that.", "error connecting to api.github.com")
         (.Labels { add: ["x"], remove: [] }, bad(""), "GitHub refused that.", "gh ended with status 1.")
     ] {
@@ -85,7 +87,7 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         defer Desk.close(move d)
         provide { Desks, Hub(d.wire), Gh(d.held) } {
             let said = failure(try outside.GitHub.act(PULL, act))
-            assert said.fault is .Refused && said.why == why && said.quoted == quoted && d.runs().len() == 1
+            assert said.fault == (if why.starts_with("GitHub has no") { outside.Fault.NotFound } else { .Refused }) && said.why == why && said.quoted == quoted && d.runs().len() == 1
             check(d.held)?
             let unsure = outside.Failed { fault: .TimedOut, why: "gh took too long and was ended. Clawban doesn't know whether it did what it was asked to." }
             Shared.with_mutex(d.wire) { mut w => w.fails = .Some(unsure.clone()) }
