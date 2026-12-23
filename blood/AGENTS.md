@@ -6,9 +6,10 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ## Commands
 
 ```sh
-blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
+blood/scripts/check.sh                                       # what every change has to pass; names the slow steps that it left out
+blood/scripts/check.sh --all                                 # with all of them
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
-blood/scripts/engine/check.sh                                # after a change to engine or store: kills the real engine 100 times while it saves, 20 seconds
+blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the real engine 100 times while it saves, 20 seconds
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the app's empty window
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
@@ -168,7 +169,10 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
-- `check.sh` runs them plain, with `--asan` and with `--ubsan`. They don't run Objective-C: play a case for that.
+- `check.sh` always runs the facts, `blood check`, lint and all tests. It goes by what changed since the branch left `feat/blood-port`
+  (`--base REF` for another): with `--asan` and `--ubsan` it runs the changed packages that have native code, and the native scripts and
+  `engine/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+- Tests don't run Objective-C: play a case for that.
 
 ## The user's Mac
 

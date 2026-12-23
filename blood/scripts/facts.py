@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
 each step has, and which Rust tests are covered. facts.py busy [check | timed | measurement] | deps | lines | map [STEP] | lint
-facts.py alone COMMAND.. runs COMMAND when no other Blood check runs."""
+facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --base REF] is what check.sh runs."""
 import fcntl
 import json
 import os
@@ -20,6 +20,15 @@ KEEPS_OUT = {
     "check": ("a measurement",),
     "timed": ("a measurement", "the Rust check"),
     "measurement": ("a measurement", "the Rust check", "a Blood check"),
+}
+# The steps of check.sh that only some changes need: the folders and files each one is about. Bar, drain, frame and box build
+# parts of `shell`.
+ABOUT = {
+    "hands": ("scripts/measure", "scripts/drive", "scripts/facts.py"),
+    "bar": ("scripts/bar_test.sh", "shell"),
+    "drain": ("scripts/drain_test.sh", "shell"),
+    "frame": ("scripts/frame_test.sh", "shell"),
+    "box": ("scripts/drive", "shell"),
 }
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
@@ -138,6 +147,85 @@ def deps():
     return bad
 
 
+def lies_in(file, place):
+    return file == place or file.startswith(place + "/")
+
+
+def packages():
+    """The workspace's: name -> (folder, whether it has native code, what it is built from)."""
+    members = re.search(r"members:\s*\[(.*?)\]", (ROOT / "workspace.blood").read_text(), re.S)
+    found = {}
+    for folder in re.findall(r'"([^"]+)"', members[1]):
+        text = re.sub(r"//.*", "", (ROOT / folder / "package.blood").read_text())
+        found[re.search(r'\bname:\s*"([^"]+)"', text)[1]] = (folder, bool(re.search(r"\bffi:", text)), split_deps(text)[1])
+    return found
+
+
+def changed(base):
+    """What differs from where this branch left `base`, also what isn't committed. None when that can't be told, or when it is
+    another Blood, which can change everything."""
+    git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    toolchain = lambda text: re.search(r'toolchain:\s*"[^"]*"', text)[0]
+    try:
+        start = git("merge-base", "HEAD", base).strip()
+        if toolchain(git("show", f"{start}:./workspace.blood")) != toolchain((ROOT / "workspace.blood").read_text()):
+            return None
+        return sorted({*git("diff", "--name-only", "--no-renames", "--relative", start).splitlines(), *git("ls-files", "-o", "--exclude-standard").splitlines()})
+    except (subprocess.CalledProcessError, OSError, TypeError):
+        return None
+
+
+def owner(file, have):
+    """The package that a file belongs to."""
+    return max((name for name in have if lies_in(file, have[name][0])), key=lambda name: len(have[name][0]), default=None)
+
+
+def strangers(files, have):
+    """Code that no package and no script has, so nobody knows what it changes. The trials and proofs have checks of their own."""
+    known = ("scripts", "spikes", "proofs", "workspace.blood")
+    return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in known)]
+
+
+def choose(files, have):
+    """The steps that a change of `files` needs, or all for None: name -> its packages, or none for all of them. And the others,
+    with why not."""
+    every = {name: [] for name in ("asan", "ubsan", *ABOUT, "build", "engine")}
+    if files is None:
+        return every, {}
+    touched = {owner(f, have) for f in files} - {None}
+    native = sorted(name for name in touched if have[name][1])
+    built, more = set(), ["engine.rounds"]
+    while more:
+        name = more.pop()
+        if name in have and name not in built:
+            built.add(name)
+            more += have[name][2]
+    left = {} if native else dict.fromkeys(("asan", "ubsan", "build"), "no package with native code changed")
+    left |= {step: f"nothing changed in {' or '.join(about)}" for step, about in ABOUT.items() if not any(lies_in(f, a) for f in files for a in about)}
+    if not touched & built and "scripts/engine/check.sh" not in files:
+        left["engine"] = "nothing changed that its program is built from"
+    return {step: native if step in ("asan", "ubsan") else [] for step in every if step not in left}, left
+
+
+def chosen(*args):
+    """For check.sh: "run STEP PACKAGES.." and "left STEP: WHY", a line each."""
+    base = args[args.index("--base") + 1] if "--base" in args else "origin/feat/blood-port"
+    have, files = packages(), None
+    if "--all" not in args:
+        files = changed(base)
+        if files is None:
+            print(f"note everything runs: what changed against {base} can't be told")
+        elif new := strangers(files, have):
+            print(f"note everything runs: no package has {', '.join(new)}")
+            files = None
+    run, left = choose(files, have)
+    for step, names in run.items():
+        print("run", step, *names)
+    for step, why in left.items():
+        print(f"left {step}: {why}")
+    return []
+
+
 def is_test(f):
     """Tests, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app will take
     over, such as a script that uploads it, is product."""
@@ -252,7 +340,7 @@ def lint():
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint}
+    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint, "chosen": chosen}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)

@@ -107,6 +107,80 @@ class Deps(unittest.TestCase):
                         self.assertEqual(facts.deps(), found)
 
 
+class Chosen(unittest.TestCase):
+    # `a` is what the engine's program is built from, `b` is beside it, and `shell` has native code, as has `a.c`.
+    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"])}
+    ALL = {"asan", "ubsan", "build", "engine", *facts.ABOUT}
+
+    def test_a_change_runs_what_it_can_have_broken(self):
+        native = {"asan", "ubsan", "build"}
+        for files, steps, names in (
+            (["docs/a.md", "b/b.blood"], set(), []),
+            (["a/x.blood"], {"engine"}, []),
+            (["a/c/x.blood"], native, ["a.c"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box"}, ["a.c", "shell"]),
+            (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
+            (["scripts/bar_test.sh"], {"bar"}, []),
+            (["scripts/engine/check.sh"], native | {"engine"}, ["engine.rounds"]),
+            (None, self.ALL, []),
+        ):
+            with self.subTest(files=files):
+                run, left = facts.choose(files, self.HAVE)
+                self.assertEqual(set(run), steps)
+                self.assertEqual(set(left), self.ALL - steps)
+                self.assertTrue(all(left.values()))
+                self.assertEqual((run.get("asan", []), run.get("ubsan", [])), (names, names))
+
+    def test_code_that_nobody_has_is_named(self):
+        files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "proofs/x/x.m", "workspace.blood"]
+        self.assertEqual(facts.strangers(files, self.HAVE), ["gone/x.blood", "c.m"])
+
+    def test_everything_runs_when_it_cant_tell(self):
+        for args, files, says in (((), ["a/x.blood"], ""), ((), None, "can't be told"), ((), ["gone/x.blood"], "no package has gone/x.blood"), (("--all",), ["a/x.blood"], "")):
+            with self.subTest(args=args, files=files), contextlib.redirect_stdout(io.StringIO()) as said:
+                with mock.patch.multiple(facts, packages=lambda: self.HAVE, changed=lambda _base, files=files: files):
+                    self.assertEqual(facts.chosen(*args), [])
+                self.assertIn(says, said.getvalue())
+                self.assertEqual("left " in said.getvalue(), args == () and files == ["a/x.blood"])
+                self.assertEqual("note " in said.getvalue(), bool(says))
+
+    def test_what_changed_is_all_since_the_branch_began(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder) / "blood"
+            root.mkdir()
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *args], cwd=root, check=True, capture_output=True)
+            put = lambda name, text: (root / name).write_text(text)
+            version = lambda n: put("workspace.blood", f'Workspace {{ members: [], toolchain: "{n}" }}\n')
+            version("1")
+            for name in ("moved", "gone", "same", "edited"):
+                put(name, f"{name} has some words of its own\n")
+            git("init", "-q", "-b", "main")
+            git("add", ".")
+            git("commit", "-qm", "a")
+            git("checkout", "-qb", "ours")
+            git("mv", "moved", "here")
+            git("rm", "-q", "gone")
+            git("commit", "-qm", "b")
+            # What the base got since isn't ours.
+            git("checkout", "-q", "main")
+            put("theirs", "x")
+            git("add", ".")
+            git("commit", "-qm", "c")
+            git("checkout", "-q", "ours")
+            put("edited", "x")
+            put("new", "x")
+            with mock.patch.object(facts, "ROOT", root):
+                self.assertEqual(facts.changed("main"), ["edited", "gone", "here", "moved", "new"])
+                self.assertIsNone(facts.changed("nowhere"))
+                version("2")
+                self.assertIsNone(facts.changed("main"))
+
+    def test_the_real_packages_are_all_read(self):
+        have = facts.packages()
+        self.assertTrue(have["shell"][1] and not have["base"][1])
+        self.assertLessEqual({"engine", "store"}, set(have["engine.rounds"][2]))
+
+
 class Colours(unittest.TestCase):
     def test_no_package_thins_a_finished_colour(self):
         table = "| `a` | none | no |\n"

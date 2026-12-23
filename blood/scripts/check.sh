@@ -1,5 +1,7 @@
 #!/bin/bash
-# Everything a change under blood/ has to pass. The slow steps run side by side, each with a database of its own.
+# What a change under blood/ has to pass: always the facts, `blood check`, lint and all tests, and the slow steps that the change
+# against the base needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --base REF]
+# The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -10,10 +12,21 @@ WANTED="blood 0.0.19 "
 have="$(blood --version 2>/dev/null)"
 case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found ${have:-no blood}"; exit 1 ;; esac
 # One Blood check at a time on this Mac, and under `nice`, so that a Rust check beside it keeps most of the machine.
-[ "${1:-}" = --alone ] || exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone
+if [ "${1:-}" != --alone ]; then
+    case "$#${1:-}" in 0|1--all|2--base) ;; *) echo "usage: check.sh [--all | --base REF]"; exit 2 ;; esac
+    exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone "$@"
+fi
+shift
 if ! why="$(scripts/facts.py busy check)"; then echo "FAIL  busy: $why"; exit 1; fi
 beside="$(scripts/facts.py busy timed)"
 echo "ok    version: $have${beside:+, beside the Rust check}"
+[ -z "$(git status --porcelain .)" ] || changes=", and what isn't committed"
+echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
+chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
+grep -v '^run ' <<<"$chosen"
+# Whether the step NAME is to run, and with which packages.
+runs() { grep -Eq "^run $1( |$)" <<<"$chosen"; }
+packages="$(sed -n 's/^run asan//p' <<<"$chosen")"
 
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
@@ -21,6 +34,7 @@ lint() { blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lin
 names=() pids=()
 # step NAME COMMAND.. starts one; the results are read below, in this order.
 step() { local name="$1"; shift; "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
+some() { ! runs "$1" || step "$@"; }
 # Whether only tests with "(timed)" in their name failed, and that beside a Rust check, which may be why.
 only_timed() {
     [ -n "$beside" ] || beside="$(scripts/facts.py busy timed)"
@@ -33,16 +47,18 @@ step lines scripts/facts.py lines
 step map scripts/facts.py map
 step guard scripts/facts_tests.py
 hands() { scripts/measure/usage_tests.py && scripts/drive/play_tests.sh; }
-step hands hands
-step bar scripts/bar_test.sh
-step drain scripts/drain_test.sh
-step frame scripts/frame_test.sh
+some hands hands
+some bar scripts/bar_test.sh
+some drain scripts/drain_test.sh
+some frame scripts/frame_test.sh
 step check blood --db build/db/check check
 step lint lint
-tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1"; fi; }
-for kind in test asan ubsan; do step $kind tests $kind; done
-step box scripts/drive/box_tests.sh
-step build blood --db build/db/build build mac.main -o build/mac
+# shellcheck disable=SC2086 # the packages are a list
+tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1" $packages; fi; }
+step test tests test
+for kind in asan ubsan; do some $kind tests $kind; done
+some box scripts/drive/box_tests.sh
+some build blood --db build/db/build build mac.main -o build/mac
 
 failed=0 again=()
 for i in "${!names[@]}"; do
@@ -70,4 +86,12 @@ for name in ${again[@]+"${again[@]}"}; do
         failed=1; echo "FAIL  $name, alone"; tail -40 "$logs/$name-again.log" | sed 's/^/        /'
     fi
 done
+
+# It kills its engine again and again and has the same database as the build, so it comes last.
+if runs engine; then
+    if scripts/engine/check.sh >"$logs/engine.log" 2>&1; then echo "ok    engine: $(tail -1 "$logs/engine.log")"; else
+        failed=1; echo "FAIL  engine"; tail -40 "$logs/engine.log" | sed 's/^/        /'
+    fi
+fi
+echo "      exit $failed"
 exit $failed
