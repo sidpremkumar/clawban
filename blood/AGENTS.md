@@ -28,12 +28,13 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 
 | Package | May depend on | Native code | What it is |
 | --- | --- | --- | --- |
-| `base` | nothing | no | Dates and ids. Plain values |
+| `base` | nothing | no | Dates, ids and the marks round text from outside. Plain values |
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
-| `scenes` | `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
+| `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
+| `scenes` | `board`, `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes |
@@ -48,8 +49,9 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
   package needs, and each function says what it uses with `needs`. `base` and `kit` have `caps: []`, so they can't.
-- A package that uses `shell` writes `caps: [.Fs, .Random]` on that line of its `package.blood`: pasted pictures are saved
-  through `files`. Without it `blood check` says that it "hands 'shell' the capability 'Fs' it may not reach".
+- A package that uses `shell` writes `caps: [.Fs, .Random]` on that line of its `package.blood` and for itself, and so does one
+  that uses `board`: pasted pictures are saved through `files`. Without it `blood check` says that it "hands 'shell' the
+  capability 'Fs' it may not reach". `needs` still shows which function uses them, and none in `board` does.
 - **Nothing reads the time by itself.** Take a `base.Moment`, or a clock, as a parameter.
 - Missing things are Objective-C in `shell`, through `ffi`. Don't use Blood's `objc` package (it fails `blood check`), nor
   its crypto or TLS.
@@ -71,6 +73,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows |
 | `t.scaled(32.0)` | A height that has to grow with the text |
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
+| `base.Fence` | Marks round text from outside for an agent: `Fence.new(uuid)` for each message, `.instruction()`, `.block(text)` |
 | `base.LookMode`, `kit.Look` | What Settings holds: System, Dark, Light; and what is drawn, by `Look.of(mode, system_dark)` |
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's |
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
