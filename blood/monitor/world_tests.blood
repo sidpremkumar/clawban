@@ -127,6 +127,26 @@ pub struct Morning { pub wakes: u64, pub reads: u64, pub asks: Vec<data.Ask>, pu
 /// How often something was asked, by how its line begins.
 pub fn Morning.count(m: Morning, start: str) -> u64 { m.asked.count { line => line.starts_with(start) } }
 
+/// A night whose rounds the test makes itself.
+struct ByHand { w: Watcher, night: Night, known: outside.Known }
+
+fn by_hand(w: Watcher, there: data.Workspace, known: outside.Known) -> ByHand { ByHand { w: w.clone(), night: Night { boards: there.clone(), ends_s: 60 }, known: known.clone() } }
+
+/// A round with these boards, at a second. Or only the look after what Clawban did.
+fn ByHand.round(mut h: ByHand, on: data.Workspace, second: i64, only_acts: bool = false) -> Option<base.Moment> needs { std.sys.Clock } fails { data.Gone } {
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(h.night.clone())
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(h.known.clone())
+    defer Shared.release_mutex<outside.Known>(move known)
+    let next: Option<base.Moment> = .None
+    provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        if only_acts { h.w.look_after_acts(on, at(second))? } else { next = h.w.round(on, at(second))? }
+    }
+    h.night = Shared.with_mutex(night) { mut n => n.clone() }
+    h.known = Shared.with_mutex(known) { mut k => k.clone() }
+    next
+}
+
 /// Without a place the app isn't in front.
 fn looking_at(at: Option<data.Place>) -> data.Page { .Looking { at: at.clone(), board: .None, chat: .None, since: .None } }
 

@@ -147,7 +147,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Prompt(who) => {
             o.seen.at = at
             if sitter(o.boards.value, who).is_none() { return .Words("") }
-            .Words(if who.seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings, o.seen, who.board, who.seat) })
+            .Words(if who.seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, who.board, who.seat) })
         }
         .Hold { who, leaves } => match (try o.lend(who, leaves, at)) { .Ok(there) => .Sits(there.clone()), .Err(why) => .Not(why.clone()) }
         .Free { who, has_left } => { o.take_back(who, has_left, at); .Done }

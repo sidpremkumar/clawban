@@ -64,6 +64,14 @@ static struct program *use(uint64_t id) {
     return p;
 }
 
+// Ends all that is left of a program's group. A child that is just being made can miss the signal, so it goes again until nobody
+// is there, for two seconds at most. The group's number is ours only until the program is reaped, so its caller reaps it later.
+// A group in which all have exited counts as empty: `kill` fails with EPERM then.
+static void end_group(pid_t pid) {
+    uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 2000000000;
+    while (!kill(-pid, SIGKILL) && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) nanosleep(&(struct timespec){0, 1000000}, NULL);
+}
+
 // The last one to leave reaps it, and ends it first when it still runs.
 static void leave(struct program *p) {
     pthread_mutex_lock(&list_lock);
@@ -71,7 +79,7 @@ static void leave(struct program *p) {
     pthread_mutex_unlock(&list_lock);
     if (left) return;
     int32_t status;
-    if (!has_exited(p->pid, 0, &status)) kill(-p->pid, SIGKILL);
+    if (!has_exited(p->pid, 0, &status)) end_group(p->pid);
     while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR) {}
     shut(&p->out); shut(&p->errors); shut(&p->input); shut(&p->queue);
     pthread_mutex_destroy(&p->lock);
@@ -237,7 +245,7 @@ void work_end(uint64_t id, uint64_t grace_ms) {
     kill(-p->pid, SIGTERM);
     // Fails once nothing in the group runs. One that has exited and isn't reaped doesn't count on macOS.
     for (uint64_t waited = 0; waited < grace_ms && !kill(-p->pid, 0); waited += 10) nanosleep(&(struct timespec){0, 10000000}, NULL);
-    kill(-p->pid, SIGKILL);
+    end_group(p->pid);
     leave(p);
 }
 
