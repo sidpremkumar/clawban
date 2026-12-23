@@ -1,28 +1,5 @@
 namespace engine
 
-/// Opening the mission's tab, or planning it, starts its mate when it has none: the rules know no more.
-layer Wants: data.MissionRules {
-    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        let next: Vec<data.Command> = [seating(.MissionMate(MISSION))]
-        if command is .Mission(.Cancel { .. }) { boards.boards[0].value.name = "spoilt" }
-        data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
-    }
-    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
-    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
-    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
-}
-
-/// Passes on what it is asked for, as `rules` does.
-layer PassesOn: data.BoardRules {
-    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] }
-    }
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
-    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
-}
-
 fn titling(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(SECOND, "Weed $change") } }
 fn seating(seat: data.Seat) -> data.Command {
     .Crew(.Start { board: HOME, seat, how: data.Start {} })
@@ -32,7 +9,7 @@ fn open_tab(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .U
 fn press(change: str, seat: data.Seat) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: seating(seat) } }
 
 test "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" {
-    provide { files.Fake, PassesOn, Wants, Syncs, Plain, OnThisMac } {
+    provide { files.Fake, Boards(.PassesOn), Missions(.SeatsAMate), Syncs, Plain, OnThisMac } {
         let mate: data.Seat = .MissionMate(MISSION)
         // In one batch, or one after the other.
         let o: Owner = opened("one")?
@@ -48,7 +25,7 @@ test "two starts for one seat close together give one agent, and a failed one is
 }
 
 test "whoever asks for a start itself gets it at once after a failure, but no second one beside the first" {
-    provide { files.Fake, PassesOn, Wants, Syncs, Plain, OnThisMac } {
+    provide { files.Fake, Boards(.PassesOn), Missions(.SeatsAMate), Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let both: Vec<Errand> = o.act_all([press("a", .Captain), press("b", .Captain), press("c", .Minion)], AT).after
         assert both.map({ e => e.command.clone() }) == [seating(.Minion), seating(.Captain)] && o.seats(HOME) == [data.SeatRow { seat: .Captain, starting: true }, data.SeatRow { seat: .Minion, starting: true }]
@@ -64,7 +41,7 @@ test "whoever asks for a start itself gets it at once after a failure, but no se
 }
 
 test "a start that wasn't saved with its change isn't under way" {
-    provide { files.Fake, PassesOn, Wants, Syncs, Plain, OnThisMac } {
+    provide { files.Fake, Boards(.PassesOn), Missions(.SeatsAMate), Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?
         std.sys.Fs.remove_tree(FOLDER)?
         let cancel: data.Ask = data.Ask { change: "a", by: .User, command: .Mission(.Cancel { mission: MISSION, delete_unstarted: false }) }

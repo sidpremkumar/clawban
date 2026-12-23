@@ -157,11 +157,9 @@ fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: 
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
     provide { Titles, From(.Some(.App)), Quiet, NoBearers, outside.FakeAgents(state), Passed(state) } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         seat_somebody(mut b.server.owner)
         let pane = data.RexPane {
             agent_id: base.TextId<base.of.Agent> { text: "cb_1" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
@@ -178,7 +176,7 @@ fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: 
             scope {
                 let path: str = b.path.clone()
                 let loop_of_crew = fork { kept(path, what, who) }
-                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                let _ = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
                 desk.close()
                 std.tasks.Task.join_ok(move loop_of_crew)
             }

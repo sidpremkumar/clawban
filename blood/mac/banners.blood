@@ -1,0 +1,85 @@
+/// What is wrong with the services of the board on show, over its columns, and there the offer to use Rex.
+namespace mac
+
+/// `rules.first_board` names it so.
+priv const FIRST: str = "Chores"
+
+/// What the board's own page says of its services.
+@derive(Copy, Eq) struct Uses { t3: bool = false, rex: bool = false, is_first: bool = false }
+
+fn uses_of(board: data.Board) -> Uses {
+    let (t3, rex) = (board.t3.is_some(), board.rex.is_some())
+    // The board that a first launch makes, while nothing runs its agents.
+    Uses { t3, rex, is_first: !t3 && !rex && board.linear is .None && board.name == FIRST }
+}
+
+@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss }
+
+@derive(Eq) struct Banner {
+    id: str, says: str, icon: str, tone: kit.Tone = .Amber
+    /// The words of its button.
+    button: str = "", does: BannerDo = .OpenRex
+}
+
+fn banners_for(row: data.BoardRow, uses: Uses, known: data.Connections, is_away: bool) -> Vec<Banner> {
+    let out: Vec<Banner> = []
+    if known.offers_rex && uses.is_first && !is_away {
+        out.push(Banner { id: "offer", says: "Rex detected on this Mac. Enable Rex Runtime to launch and import active Rex sessions.", icon: "terminal", tone: .Accent, button: "Enable Rex…", does: .EnableRex })
+    }
+    if row.linear {
+        // One that nobody asked yet counts as connected.
+        if stands(known, .Linear) is .Some(r) && r.state is .Off | .NeedsSetup {
+            out.push(Banner { id: "linear", says: "Connect Linear in Settings (⌘,) to sync this board.", icon: "key.fill" })
+        } else if row.trouble is .Some(why) {
+            out.push(Banner { id: "linear", says: if why.contains("Linear refused") { why.clone() } else { "Linear sync failed: $why" }, icon: "exclamationmark.triangle.fill" })
+        }
+    }
+    // One of them is enough to act on.
+    if uses.rex && stands(known, .Rex) is .Some(r) && is_silent(r) {
+        out.push(Banner { id: "agents", says: "Rex: ${r.says}", icon: "exclamationmark.octagon.fill", tone: .Red, button: rex_words(r.says) })
+    } else if uses.t3 && stands(known, .T3) is .Some(r) && is_silent(r) {
+        out.push(Banner { id: "agents", says: "T3 Code: ${r.says}", icon: "exclamationmark.octagon.fill", tone: .Red })
+    }
+    out
+}
+
+priv fn stands(known: data.Connections, service: data.Service) -> Option<data.ServiceRow> { known.rows.find({ r => r.service == service }) }
+priv fn is_silent(r: data.ServiceRow) -> bool { r.state is .NeedsSetup | .Refused | .Unreadable }
+
+/// What opening Rex's app does about it, if that helps.
+priv fn rex_words(says: str) -> str {
+    let why = std.text.ascii_lower_str(says)
+    if why.contains("remote control") { return "Enable Remote Control" }
+    if ["not running", "isn't running", "not reachable", "connect", "daemon"].any({ w => why.contains(w) }) { "Start Rex" } else { "" }
+}
+
+fn Window.banners(w: Window) -> Vec<Banner> {
+    let .Some(row) = w.board() else { return [] }
+    let uses = if w.page is .Some((page, _)) { uses_of(page.board) } else { Uses {} }
+    banners_for(row, uses, w.services, w.left.value.dismissed.value.rex_banner)
+}
+
+/// What isn't there yet is named.
+fn Window.heed_banner(mut w: Window, does: BannerDo) -> str {
+    match does {
+        .OpenRex => "Opening Rex"
+        .EnableRex => "Clawban's settings"
+        .Dismiss => {
+            w.left.value.dismissed.value.rex_banner = true
+            w.rests += 1
+            ""
+        }
+    }
+}
+
+fn draw_banners(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    for b in w.banners() {
+        let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(b.tone), 0.1)), pad: ui.Insets.xy(kit.SPACE_LG, 7.0) })
+        v.row("banner-${b.id}", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center, style }) { mut v =>
+            kit.symbol(mut v, "icon", b.icon, t.icon(.Body), t.color(b.tone))
+            v.col("words", ui.Box { w: .Fill }) { mut v => v.text("says", b.says, t.words(mut v, .Body, .Text)) }
+            if b.button != "" { kit.button(mut v, "do", b.button, kit.ButtonLook {}, t, .Banner { does: b.does }) }
+            if b.does is .EnableRex { kit.icon_button(mut v, "dismiss", "Dismiss", "xmark", kit.ButtonLook {}, t, .Banner { does: .Dismiss }) }
+        }
+    }
+}

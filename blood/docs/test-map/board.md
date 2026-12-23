@@ -137,8 +137,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/goldens.rs` `a_column_held_past_the_next` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `an_empty_column` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_board_still_loading` | later: step 8: the states of a board that is being read |
-| `mac/src/screens/board/goldens.rs` `a_board_linear_isnt_connected_for` | later: step 8: the banner over the board |
-| `mac/src/screens/board/goldens.rs` `a_board_that_failed_to_sync` | later: step 8: the banner over the board |
+| `mac/src/screens/board/goldens.rs` `a_board_linear_isnt_connected_for` | `mac/banners_tests.blood` "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" |
+| `mac/src/screens/board/goldens.rs` `a_board_that_failed_to_sync` | `mac/banners_tests.blood` "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" |
 | `mac/src/screens/board/goldens.rs` `a_card_whose_thread_is_missing` | not covered: it is the failed state of an agent, which `scripts/drive/cases/board/drag.txt` shows |
 | `mac/src/screens/board/goldens.rs` `an_agent_being_started` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_columns_color` | not covered: the colours are entries of the column's menu, `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
