@@ -1,0 +1,210 @@
+/// The records of `workspace.json`, as `clawban-domain` types them. A field's own parts (a card's agent, a board's
+/// columns) are `raw`: checked to be JSON and written back as they were. The fields stand in the order of their names in
+/// the file, which is the order the Rust app writes them in.
+namespace storage
+
+/// A hyphenated UUID, in capitals as Clawban writes it.
+@derive(Eq, Hash)
+pub struct Id {
+    pub text: str
+}
+
+pub fn Id.parse(text: str) -> Option<Id> {
+    let b: [u8] = text
+    if b.len() != 36 { return .None }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(36)
+    for i in 0..36u64 {
+        let c: u8 = b[i]
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return .None }
+            out.push_byte(c)
+        } else if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') {
+            out.push_byte(c)
+        } else if c >= 'a' && c <= 'f' {
+            out.push_byte(c - 32)
+        } else {
+            return .None
+        }
+    }
+    .Some(Id { text: out.to_str() ?? "" })
+}
+
+impl std.Json for Id {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, x.text) }
+    fn from_json(bytes: [u8], mut at: u64) -> Id fails { std.json.Bad } {
+        let start: u64 = at
+        let text: str = std.json.get_str(bytes, mut at)?
+        let .Some(id) = Id.parse(text) else { fail std.json.Bad { at: start, expected: "a UUID", found: .Str } }
+        id
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Id fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+    fn absent() -> Id fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a UUID", found: .Missing } }
+}
+
+/// A place in an order. A whole number is written `3.0`, as serde does: `3` would read back as another JSON number.
+@derive(Copy, Eq)
+pub struct Order {
+    pub value: f64 = 0.0
+}
+
+impl std.Json for Order {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let text: str = std.json.encode(x.value)
+        if !text.contains(".") && !text.contains("e") { text.push(".0") }
+        std.json.put(mut out, mut at, text)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Order fails { std.json.Bad } {
+        Order { value: std.Json.from_json(bytes, mut at)? }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Order fails { std.json.Bad } {
+        Order { value: std.Json.from_json(bytes, mut at)? }
+    }
+    fn absent() -> Order fails { std.json.Bad } { Order { value: 0.0 } }
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "camelCase")
+pub enum ColumnRole { Triage, Backlog, Todo, InProgress, Review, Done, Canceled }
+
+/// What a card's move needs to know of a column.
+@derive(std.Json, Eq)
+pub struct ColumnView {
+    pub id: Id
+    pub name: str
+    pub role: ColumnRole
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "camelCase")
+pub enum MissionPhase { Proposed, Planning, Approve, Build, Checks, Done, Cancelled }
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "snake_case")
+pub enum MissionAutonomy { PauseEachStage, RunToEnd }
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "camelCase")
+pub enum Origin { Own, ImportedFromReal }
+
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Section {
+    pub id: Id
+    pub name: str
+    pub sort_order: Order
+}
+
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Board {
+    @std.Json(omit_empty: true) pub auto_settle_on_done: Option<bool>
+    @std.Json(raw: true, omit_empty: true, rename: "canvases") pub linked_canvases: str
+    @std.Json(raw: true, omit_empty: true) pub captain: str
+    @std.Json(omit_empty: true) pub captain_instructions: Option<str>
+    @std.Json(raw: true) pub columns: str
+    @std.Json(omit_empty: true) pub completed_at: Option<Moment>
+    @std.Json(omit_empty: true) pub create_ticket_for_sessions: Option<bool>
+    pub created_at: Moment
+    @std.Json(raw: true, omit_empty: true) pub crew_messages: str
+    @std.Json(raw: true, omit_empty: true) pub due_today: str
+    @std.Json(raw: true, omit_empty: true) pub handoff_digest: str
+    @std.Json(raw: true, omit_empty: true) pub icon: str
+    pub id: Id
+    @std.Json(raw: true, omit_empty: true) pub inbox: str
+    @std.Json(omit_empty: true, rename: "lastTaskProjectID") pub last_task_project_id: Option<str>
+    @std.Json(raw: true, omit_empty: true) pub linear: str
+    @std.Json(omit_empty: true, rename: "liveMissionID") pub live_mission_id: Option<Id>
+    @std.Json(raw: true, omit_empty: true) pub local_canvases: str
+    @std.Json(raw: true, omit_empty: true) pub minion: str
+    @std.Json(raw: true, omit_empty: true) pub minion_handoff_digest: str
+    @std.Json(raw: true, omit_empty: true) pub models: str
+    pub name: str
+    @std.Json(omit_empty: true) pub notify_captain: Option<bool>
+    @std.Json(omit_empty: true) pub pr_label_error: Option<str>
+    @std.Json(omit_empty: true) pub pr_labels: Vec<str>
+    @std.Json(raw: true, omit_empty: true) pub review: str
+    @std.Json(raw: true, omit_empty: true) pub rex: str
+    @std.Json(omit_empty: true, rename: "sectionID") pub section_id: Option<Id>
+    pub sort_order: Order
+    pub symbol: str = "square.grid.3x1.below.line.grid.1x2"
+    @std.Json(raw: true, omit_empty: true) pub t3: str
+    @std.Json(raw: true, omit_empty: true, rename: "watchedPRs") pub watched_prs: str
+}
+
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Card {
+    @std.Json(raw: true, omit_empty: true) pub agent: str
+    @std.Json(omit_empty: true) pub allow_slash_passthrough: Option<bool>
+    @std.Json(omit_empty: true) pub auto_move: Option<bool>
+    @std.Json(omit_empty: true) pub auto_move_off_by_move: Option<bool>
+    @std.Json(rename: "boardID") pub board_id: Id
+    @std.Json(rename: "columnID") pub column_id: Id
+    pub created_at: Moment
+    pub dirty: bool = false
+    @std.Json(omit_empty: true) pub due_date: Option<Moment>
+    @std.Json(omit_empty: true) pub hands_off: Option<bool>
+    pub id: Id
+    @std.Json(raw: true, omit_empty: true) pub imported_from: str
+    @std.Json(omit_empty: true, rename: "labelledPRs") pub labelled_prs: Vec<str>
+    @std.Json(default: true) pub labels: Vec<str>
+    @std.Json(raw: true, omit_empty: true) pub last_move: str
+    @std.Json(raw: true, omit_empty: true) pub linear: str
+    @std.Json(omit_empty: true) pub local_only: Option<bool>
+    @std.Json(omit_empty: true, rename: "missionID") pub mission_id: Option<Id>
+    pub notes: str = ""
+    @std.Json(omit_empty: true, rename: "parentCardID") pub parent_card_id: Option<Id>
+    @std.Json(omit_empty: true) pub parent_identifier: Option<str>
+    @std.Json(omit_empty: true, rename: "pastThreadIDs") pub past_thread_ids: Vec<str>
+    pub pending_archive: bool = false
+    @std.Json(omit_empty: true) pub pr_label_override: Option<Vec<str>>
+    @std.Json(omit_empty: true) pub pr_labels: Vec<str>
+    pub priority: u8 = 0
+    @std.Json(raw: true, omit_empty: true) pub rehome: str
+    @std.Json(raw: true, omit_empty: true) pub rex: str
+    pub sort_order: Order
+    @std.Json(raw: true, omit_empty: true) pub t3: str
+    pub title: str
+    @std.Json(omit_empty: true) pub title_follows_thread: Option<bool>
+    pub updated_at: Moment
+}
+
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Mission {
+    @std.Json(raw: true, omit_empty: true) pub acceptance: str
+    @std.Json(default: true) pub agent_defaults: Vec<str>
+    @std.Json(raw: true, omit_empty: true) pub amendments: str
+    pub autonomy: MissionAutonomy = MissionAutonomy.PauseEachStage
+    @std.Json(omit_empty: true) pub base_branch: Option<str>
+    @std.Json(omit_empty: true, rename: "canvasID") pub canvas_id: Option<str>
+    @std.Json(omit_empty: true) pub check_requested_at: Option<Moment>
+    @std.Json(raw: true) pub checks: str = "[]"
+    pub created_at: Moment = Moment { ms: 0 }
+    @std.Json(raw: true) pub decisions: str = "[]"
+    @std.Json(omit_empty: true) pub effective_plan_digest: Option<str>
+    @std.Json(raw: true, omit_empty: true) pub escapes: str
+    @std.Json(omit_empty: true) pub frozen_at: Option<Moment>
+    pub goal: str
+    @std.Json(raw: true, omit_empty: true) pub handoff_digest: str
+    pub id: Id
+    @std.Json(raw: true, omit_empty: true) pub linear: str
+    @std.Json(omit_empty: true) pub linear_note: Option<str>
+    @std.Json(raw: true, omit_empty: true) pub mate: str
+    @std.Json(omit_empty: true) pub milestone: Option<str>
+    @std.Json(omit_empty: true) pub notes: Option<str>
+    @std.Json(omit_empty: true) pub original_plan_digest: Option<str>
+    pub phase: MissionPhase = MissionPhase.Proposed
+    @std.Json(omit_empty: true) pub plan: Option<str>
+    @std.Json(omit_empty: true) pub plan_revision: Option<u32>
+    @std.Json(raw: true) pub questions: str = "[]"
+    @std.Json(raw: true, omit_empty: true) pub review: str
+    @std.Json(omit_empty: true) pub review_requested_at: Option<Moment>
+    @std.Json(raw: true, omit_empty: true) pub scoping: str
+    @std.Json(raw: true) pub stages: str = "[]"
+    pub sync_to_linear: bool = false
+    pub title: str
+    pub updated_at: Moment = Moment { ms: 0 }
+}

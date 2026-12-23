@@ -1,0 +1,133 @@
+/// The trial's commands, for the scripts that set Blood against the Rust store. Each works on the folder in
+/// `CLAWBAN_HOME` and stops when that is empty.
+namespace storage
+
+const USAGE: str = "open | copy | edit CARD COLUMN BOARD NAME | hold | stall | churn CARD COLUMN COLUMN | time RUNS | t3 FILE\n"
+
+/// What went wrong, for a person to read.
+pub struct Failed {
+    pub why: str
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    let args: Vec<str> = std.os.args()
+    try {
+        run(args)?
+        0
+    } catch {
+        Failed { why } => {
+            std.sys.Stdio.eprintln(why)
+            1
+        },
+    }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out("$line\n")
+}
+
+priv fn run(args: Vec<str>)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Failed } {
+    if args.is_empty() { fail Failed { why: USAGE } }
+    if args[0] == "t3" && args.len() == 2 { return read_t3(args[1])? }
+    let root: Root = Root.from_env() catch { e => fail Failed { why: "can't use CLAWBAN_HOME: $e" } }
+    let folder: Locked = Locked.acquire(root) catch { e => fail Failed { why: "refused: $e" } }
+    let failed: Option<Failed> = try {
+        run_in(folder, args)?
+        .None
+    } catch { e => .Some(e) }
+    folder.release()
+    if failed is .Some(e) { fail Failed { why: e.why.clone() } }
+}
+
+priv fn run_in(folder: Locked, args: Vec<str>)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Failed } {
+    if args[0] == "hold" {
+        say("held by ${std.os.current_pid()}")
+        return wait_for_end()
+    }
+    if args[0] == "time" && args.len() == 2 { return time_it(folder, std.num.parse_u64(args[1]) ?? 1)? }
+    let w: Workspace = open(folder)?
+    if args[0] == "open" {
+        say("${w.boards.len()} boards, ${w.cards.len()} cards, ${w.sections.len()} sections, ${w.unknown_count()} unknown keys")
+    } else if args[0] == "copy" {
+        store(folder, w)?
+    } else if args[0] == "edit" && args.len() == 5 {
+        move_card(mut w, args[1], args[2])?
+        let board: Id = id(args[3])?
+        w.rename_board(board, args[4]) catch { e => fail Failed { why: "can't rename the board: $e" } }
+        store(folder, w)?
+        say("moved the card and renamed the board")
+    } else if args[0] == "stall" {
+        // The new file is whole and synced and not in its place yet. Whoever started this kills it here.
+        let bytes: std.bytes.Bytes = w.encode() catch { _ => fail Failed { why: "can't encode" } }
+        let staged: Staged = stage(folder.root.workspace(), bytes) catch { e => fail Failed { why: "can't stage: $e" } }
+        say("staged")
+        wait_for_end()
+        staged.abandon()
+    } else if args[0] == "churn" && args.len() == 4 {
+        // Saves for as long as it lives, with the card in one column and then the other.
+        say("saving")
+        let n: u64 = 0
+        while n < 1_000_000 {
+            move_card(mut w, args[1], args[2 + n % 2])?
+            store(folder, w)?
+            n += 1
+        }
+    } else {
+        fail Failed { why: USAGE }
+    }
+}
+
+priv fn id(text: str) -> Id fails { Failed } {
+    let .Some(id) = Id.parse(text) else { fail Failed { why: "not an id: $text" } }
+    id
+}
+
+priv fn open(folder: Locked) -> Workspace needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Failed } {
+    let found: Option<Workspace> = load(folder) catch { e => fail Failed { why: "can't open the boards: $e" } }
+    let .Some(w) = found else { fail Failed { why: "no workspace.json" } }
+    w
+}
+
+priv fn store(folder: Locked, w: Workspace) needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    save(folder, w) catch {
+        SaveError.Encode => fail Failed { why: "can't encode the boards" },
+        SaveError.Write { error } => fail Failed { why: "can't save the boards: $error" },
+    }
+}
+
+priv fn move_card(mut w: Workspace, card: str, column: str) fails { Failed } {
+    let which: Id = id(card)?
+    let to: Id = id(column)?
+    w.move_card(which, to) catch { e => fail Failed { why: "can't move the card: $e" } }
+}
+
+priv fn wait_for_end() needs { std.sys.Stdio } {
+    let ignored: std.bytes.Bytes = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut ignored) ?? 0) > 0 { ignored.clear() }
+}
+
+/// The middle of `runs` loads and saves.
+priv fn time_it(folder: Locked, runs: u64)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Failed } {
+    let loads: Vec<u64> = []
+    let encodes: Vec<u64> = []
+    let saves: Vec<u64> = []
+    for _ in 0..runs {
+        let start: u64 = std.sys.Clock.now()
+        let w: Workspace = open(folder)?
+        let loaded: u64 = std.sys.Clock.now()
+        let _ = w.encode() catch { _ => fail Failed { why: "can't encode" } }
+        let encoded: u64 = std.sys.Clock.now()
+        store(folder, w)?
+        loads.push(loaded - start)
+        encodes.push(encoded - loaded)
+        saves.push(std.sys.Clock.now() - encoded)
+    }
+    loads.sort()
+    encodes.sort()
+    saves.sort()
+    let mid: u64 = runs / 2
+    say("blood: load ${loads[mid] / 1000} us, save ${saves[mid] / 1000} us; encoding alone ${encodes[mid] / 1000} us (middle of $runs)")
+}
