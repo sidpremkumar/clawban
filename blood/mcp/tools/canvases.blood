@@ -175,24 +175,9 @@ fn get_canvases(call: Call) -> Said needs { data.Engine } fails { data.Refused, 
     with_links(if count == 0 { "No canvas is linked to \"${board.name}\" yet. Link one with clawban_link_canvas." } else { "$count canvas(es) linked to \"${board.name}\"." }, board)?
 }
 
-/// The id of a page elsewhere: alone, or in a link such as `https://…/c/<id>`.
-priv fn page_id(text: str) -> Option<base.TextId<base.of.Canvas>> {
-    let id: str = text.trim()
-    if id.contains("/") {
-        // The host comes first, after `https:` when that is there.
-        let path: Vec<str> = parts_of(id)
-        let from: u64 = if id.contains("://") { 2 } else { 1 }
-        let at: Option<u64> = .None
-        for i in from..path.len() { if path[i] == "c" { at = .Some(i + 1); break } }
-        id = path.get_cloned(at?)?
-    }
-    if id.len() < 3 || id.len() > 100 || id.contains(".") || !data.is_repo_part(id) { return .None }
-    .Some(base.TextId<base.of.Canvas> { text: id })
-}
-
 fn link_canvas(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let id: base.Id<base.of.Board> = call.board_or_own()?.board.id
-    let canvas: base.TextId<base.of.Canvas> = page_id(call.or_blank("canvas")?) ?? { fail refused("`canvas` must be a Studio canvas link (https://studio.vitalize.build/c/<id>) or a canvas id.") }
+    let canvas: base.TextId<base.of.Canvas> = data.LinkedCanvas.id_in(call.or_blank("canvas")?) ?? { fail refused("`canvas` must be a Studio canvas link (https://studio.vitalize.build/c/<id>) or a canvas id.") }
     let _ = call.act("link", .Canvas(.Link { board: id, canvas: canvas.clone(), title: call.text("title")? }))?
     let board: data.Board = board_page(id)?.board
     let title: str = if linked_info(board).find({ page => page.id == canvas.text }) is .Some(page) { page.title.clone() } else { canvas.text.clone() }
@@ -201,7 +186,7 @@ fn link_canvas(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
 
 fn unlink_canvas(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let board: data.Board = call.board_or_own()?.board
-    let canvas: Option<base.TextId<base.of.Canvas>> = page_id(call.or_blank("canvas")?)
+    let canvas: Option<base.TextId<base.of.Canvas>> = data.LinkedCanvas.id_in(call.or_blank("canvas")?)
     let .Some(id) = canvas else { fail not_linked(board) }
     if !board.linked_canvases.any({ page => page.value.id == id }) { fail not_linked(board) }
     let _ = call.act("unlink", .Canvas(.Unlink { board: board.id, canvas: id }))?
