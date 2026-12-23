@@ -33,7 +33,8 @@ line here is open**, that is until every line says "merged".
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
-| The captain's chat: messages that wait, pasted pictures, and links that open | 8 | 3b | being built | 400 / 150 |
+| The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
+| The captain's chat: sending pasted pictures | 8 | 3b | being built | |
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
@@ -63,14 +64,15 @@ line here is open**, that is until every line says "merged".
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | in PR #607 | 110 / 60 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | not begun | 40 / – |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
-| Pull requests: their pages and lists | 8 | 6d | not begun | 3,000 / 889 |
-| Quick task, search and import | 8 | 6e, 6f | being built | 1,200 / 343 |
+| Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
+| Quick add from the menu bar, with the board picked in it | 8 | 6e | in PR #610 | 234 / 152 |
+| Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |

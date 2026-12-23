@@ -33,7 +33,7 @@ pub layer Beside(path: str, build: str, patience: Patience): data.Engine needs {
         match reply_to(path, build, .Act(ask.clone()), ms, patience)? { .Did(answer) => answer.clone(), .Refused(why) => fail why.clone(), _ => fail data.Gone { may_have_acted: true } }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
-        match reply_to(path, build, .Read(what.clone()), patience.call_ms, patience)? { .Page(page) => page.clone(), .Refused(why) => fail why.clone(), _ => fail data.Gone { may_have_acted: false } }
+        match reply_to(path, build, .Read(what.clone()), if is_far(what) { patience.long_ms } else { patience.call_ms }, patience)? { .Page(page) => page.clone(), .Refused(why) => fail why.clone(), _ => fail data.Gone { may_have_acted: false } }
     }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         match reply_to(path, build, .News { engine: engine.clone(), after, wait_ms }, wait_ms + patience.call_ms, patience)? { .News(news) => news.clone(), _ => fail data.Gone { may_have_acted: false } }
