@@ -72,4 +72,9 @@ line here is open**, that is until every line says "merged".
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | not begun | 500 / 167 |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
+| The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
+| What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |
+| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
+| VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
+| The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |
