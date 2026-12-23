@@ -13,7 +13,7 @@ use clawban_domain::mission::model::{Progress, progress};
 use clawban_domain::pr::PullRequestRef;
 use clawban_domain::subtask::{Relations, relations};
 
-use super::{Seen, View};
+use super::{Seen, View, scans};
 
 /// The sidebar's boards, each group in its order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,6 +87,7 @@ pub struct CanvasList<'v> {
 impl View {
     /// Every board in the user's order.
     pub fn boards(&self) -> Vec<&Board> {
+        scans::workspace();
         let mut boards: Vec<_> = self.work.boards.iter().collect();
         boards.sort_by(|a, b| a.sort_order.total_cmp(&b.sort_order));
         boards

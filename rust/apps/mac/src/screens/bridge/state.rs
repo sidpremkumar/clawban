@@ -13,6 +13,7 @@ use rune::{TextEdit, Tx};
 use super::queue::row_key;
 use super::requests::Requests;
 use crate::shell::drafts::is_typed;
+use crate::shell::kept::{Kept, Made};
 use crate::shell::state::AppState;
 
 /// What the user has done to an item's form.
@@ -31,9 +32,17 @@ pub struct Bridge {
     answers: HashMap<ItemId, Answer>,
     pub requests: HashMap<ThreadId, Requests>,
     pub chat: ChatState,
+    /// By the revision of the items, and whether they stand one board at a time.
+    ordered: Kept<(u64, bool), Vec<Item>>,
 }
 
 impl Bridge {
+    /// How often the items were put in order.
+    #[cfg(test)]
+    pub fn count(&self) -> u64 {
+        self.ordered.count()
+    }
+
     /// Whether an answer is typed or picked that wasn't sent. The inbox and the missions have the same forms.
     pub fn has_draft(&self) -> bool {
         let mut answers = self.answers.values();
@@ -53,10 +62,15 @@ pub fn display_order(items: Vec<Item>, is_by_board: bool) -> Vec<Item> {
 }
 
 impl AppState {
-    /// What waits on the user, in the order it is listed.
-    pub(super) fn bridge_items(&self) -> Vec<Item> {
-        let items = self.view().map(|view| view.bridge(self.seen()));
-        display_order(items.unwrap_or_default(), self.ui().bridge.group_by_board)
+    /// What waits on the user, in the order it is listed. Ordered again when any of it changed, or the order was.
+    pub(super) fn bridge_items(&self) -> Made<Vec<Item>> {
+        let (all, bridge) = (self.on_the_bridge(), self.bridge());
+        let Some((all, bridge)) = all.zip(bridge) else {
+            return Kept::default().get((), |()| Vec::new());
+        };
+        let from = (all.revision, self.ui().bridge.group_by_board);
+        let ordered = |from: &(u64, bool)| display_order(all.to_vec(), from.1);
+        bridge.ordered.get(from, ordered)
     }
 
     pub fn bridge(&self) -> Option<&Bridge> {

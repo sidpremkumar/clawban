@@ -9,18 +9,15 @@ mod scenes;
 mod state;
 mod switcher;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 mod tray;
 
 use clawban_domain::board::Board;
-use clawban_domain::bridge::WaitingAgent;
-use clawban_engine::query::View;
 use clawban_kit::theme::Theme;
 use rune::{Cx, El, col};
 
-use self::counts::Items;
 use self::page::Shown;
-use self::state::Inbox;
+use self::state::{Inbox, Listed};
 use super::{Screen, ScreenStates, captain, missions};
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
@@ -37,11 +34,13 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
     let width = captain::panel_width(app);
     captain::tab(app, |layer| {
         let view = app.view();
-        let Some((view, board)) = view.as_ref().and_then(|v| Some((v, app.board(v)?))) else {
+        let on_show = view.as_ref().and_then(|v| Some((v, app.board(v)?)));
+        let Some(((view, board), inbox)) = on_show.zip(app.inbox()) else {
             return col();
         };
-        let shows_posts = app.inbox().is_some_and(|inbox| inbox.shows_posts);
-        let shown = shown(view, board);
+        let shows_posts = inbox.shows_posts;
+        let listed = inbox.listed(view, board);
+        let shown = shown(&listed, board);
         let page = if shows_posts {
             missions::crew::view(app, &theme, (view, board), width, layer)
         } else {
@@ -56,11 +55,11 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
     })
 }
 
-fn shown<'a>(view: &View, board: &'a Board) -> Shown<'a> {
+fn shown<'a>(listed: &'a Listed, board: &'a Board) -> Shown<'a> {
     Shown {
         board,
-        waiting: WaitingAgent::among(view.cards_on(board.id)),
-        items: Items::of(board),
+        waiting: &listed.waiting,
+        items: listed.items.on(board),
     }
 }
 
@@ -68,5 +67,6 @@ fn shown<'a>(view: &View, board: &'a Board) -> Shown<'a> {
 pub fn dock(app: &AppState, theme: &Theme, width: f32, tallest: f32) -> Option<El> {
     let view = app.view()?;
     let board = app.board(&view)?;
-    tray::view(app, theme, &shown(&view, board), width, tallest)
+    let listed = app.inbox()?.listed(&view, board);
+    tray::view(app, theme, &shown(&listed, board), width, tallest)
 }

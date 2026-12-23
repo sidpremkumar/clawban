@@ -25,8 +25,6 @@ pub enum Command {
     SwitchUpdateTrack,
     Settings(Option<Service>),
     Diagnostics,
-    /// The Swift app's data as it was before this app took it over.
-    ShowBackup,
     GettingStarted,
     Quit,
 

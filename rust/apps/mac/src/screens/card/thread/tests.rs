@@ -1,5 +1,7 @@
 use clawban_domain::card::Card;
 use clawban_domain::ids::{CardId, ThreadId};
+use clawban_engine::command::CardCommand;
+use clawban_engine::query::scans;
 use clawban_kit::ui::DryRunNotice;
 use rune::Key;
 
@@ -92,4 +94,39 @@ fn every_state_looks_as_it_did() {
     for name in scenes_of("card/thread") {
         golden("card/thread", name);
     }
+}
+
+#[test]
+fn a_redraw_or_an_arrow_key_looks_for_no_thread_again() {
+    let mut rig = Rig::new();
+    let id = show(&mut rig);
+    let was = scans::so_far().workspace;
+    let made = |rig: &Rig| {
+        rig.app()
+            .screens
+            .get::<super::State>()
+            .unwrap()
+            .rows
+            .count()
+    };
+    let before = made(&rig);
+    rig.key(Key::Down, NONE);
+    rig.redraw();
+    assert_eq!(
+        (scans::so_far().workspace - was, made(&rig) - before),
+        (0, 0)
+    );
+
+    // Another card takes one of them.
+    let rows = |rig: &Rig| super::shown(rig.app()).unwrap().0.share();
+    let first = rows(&rig)[0].clone();
+    let view = rig.app().view().unwrap();
+    let mut cards = view.cards_on(rig.app().selected.unwrap());
+    let other = cards.find(|card| card.id != id && card.agent.is_none());
+    let (other, now) = (other.unwrap().id, rig.app().now());
+    rig.update(|app, tx| {
+        let agent = Some(Box::new(first.agent(now)));
+        app.apply(CardCommand::SetAgent(other, agent), tx).unwrap();
+    });
+    assert!(rows(&rig).iter().all(|row| row.id != first.id));
 }

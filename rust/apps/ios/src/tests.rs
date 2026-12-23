@@ -82,6 +82,49 @@ fn a_mission_chip_opens_its_chat_and_the_plan_unfolds() {
     assert!(rt.find("stage-CLW-201").is_some());
 }
 
+/// What VoiceOver reads first of each message in the open chat: who it is from, or your own words.
+fn first_words(rt: &Runtime<App>) -> Vec<String> {
+    fn log(node: &serde_json::Value) -> Option<&serde_json::Value> {
+        if node["role"] == "log" {
+            return Some(node);
+        }
+        node["children"].as_array()?.iter().find_map(log)
+    }
+    fn first(node: &serde_json::Value) -> Option<&str> {
+        let own = node["name"].as_str();
+        own.or_else(|| node["children"].as_array()?.iter().find_map(first))
+    }
+    let tree = rt.accessibility_json().to_string();
+    let tree = serde_json::from_str(&tree).expect("json");
+    let rows = log(&tree).expect("a chat")["children"].as_array();
+    let rows = rows.expect("messages").iter();
+    rows.map(|row| first(row).unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_message_is_headed_by_who_it_is_from() {
+    let mut rt = phone();
+    let captain = ["Captain"; 4];
+    assert_eq!(first_words(&rt)[0], "Where are we?");
+    assert_eq!(first_words(&rt)[1..], captain);
+
+    tap(&mut rt, "thread-chat-review-gate");
+    assert_eq!(first_words(&rt), ["Mission mate"]);
+    type_into(&mut rt, "captain-composer", "Ship it");
+    tap(&mut rt, "captain-composer-send");
+    let chat = Chat::Mission("review-gate".into());
+    while rt.state.store.messages(&chat).len() < 3 {
+        settle(&mut rt);
+    }
+    settle(&mut rt);
+    let said = ["Mission mate", "Ship it", "Mission mate"];
+    assert_eq!(first_words(&rt), said);
+
+    tap(&mut rt, "thread-chat");
+    assert_eq!(first_words(&rt)[1..], captain);
+}
+
 #[test]
 fn text_follows_dynamic_type() {
     let mut rt = phone();

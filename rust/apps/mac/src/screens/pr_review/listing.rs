@@ -1,14 +1,18 @@
-//! What the queue on the left lists: its repos and their pull requests, made again only when they changed.
+//! What the queue on the left lists, its repos and their pull requests, and the tree of a pull request's files. Each is made
+//! again only when what it is of changed.
 
 #[cfg(test)]
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use clawban_domain::ids::BoardId;
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::query::View;
-use clawban_integrations::github::review::PrSummary;
+use clawban_integrations::github::review::{ChangedFile, PrSummary};
+use clawban_integrations::github::tree::{self, Node};
 use clawban_store::settings::Settings;
 
 use super::rules;
@@ -33,6 +37,45 @@ impl Lists {
     #[cfg(test)]
     pub fn count(&self) -> u64 {
         self.last.count()
+    }
+}
+
+type Files = Vec<ChangedFile>;
+
+/// The tree of a pull request's files.
+#[derive(Default)]
+pub struct Trees {
+    /// By the files as they were read, and what is typed to find some.
+    nodes: Kept<(Same<Files>, String), Vec<Node>>,
+    folders: Kept<Same<Files>, HashMap<String, Vec<String>>>,
+}
+
+impl Trees {
+    /// What the filter leaves of the files.
+    pub fn nodes(&self, files: &Arc<Files>, filter: &str) -> Made<Vec<Node>> {
+        let from = (Same::of(files), filter.to_owned());
+        let build = |from: &(_, String)| tree::build(&tree::filtered(files, &from.1));
+        self.nodes.get(from, build)
+    }
+
+    /// The files under each folder, whatever the filter leaves.
+    pub fn folders(&self, files: &Arc<Files>) -> Made<HashMap<String, Vec<String>>> {
+        self.folders.get(Same::of(files), |_| {
+            let mut out: HashMap<String, Vec<String>> = HashMap::new();
+            for path in files.iter().map(|file| &file.path) {
+                for (end, _) in path.match_indices('/') {
+                    let folder = out.entry(path[..end].to_owned()).or_default();
+                    folder.push(path.clone());
+                }
+            }
+            out
+        })
+    }
+
+    /// How often each was made.
+    #[cfg(test)]
+    pub fn counts(&self) -> [u64; 2] {
+        [self.nodes.count(), self.folders.count()]
     }
 }
 
