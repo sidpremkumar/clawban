@@ -12,7 +12,7 @@ case "$have" in "$WANTED"*) ;; *) echo "FAIL  version: wanted ${WANTED% }, found
 # One Blood check at a time on this Mac, and under `nice`, so that a Rust check beside it keeps most of the machine.
 [ "${1:-}" = --alone ] || exec scripts/facts.py alone "$PWD/scripts/check.sh" --alone
 if ! why="$(scripts/facts.py busy check)"; then echo "FAIL  busy: $why"; exit 1; fi
-beside="$(scripts/facts.py busy)"
+beside="$(scripts/facts.py busy timed)"
 echo "ok    version: $have${beside:+, beside the Rust check}"
 
 logs=build/check
@@ -23,7 +23,7 @@ names=() pids=()
 step() { local name="$1"; shift; "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 # Whether only tests with "(timed)" in their name failed, and that beside a Rust check, which may be why.
 only_timed() {
-    [ -n "$beside" ] || beside="$(scripts/facts.py busy)"
+    [ -n "$beside" ] || beside="$(scripts/facts.py busy timed)"
     local all timed
     all="$(grep -c '^ *rerun: ' "$1")" timed="$(grep -c "^ *rerun: .*(timed)[^']*'" "$1")"
     [ -n "$beside" ] && [ "$timed" -gt 0 ] && [ "$timed" = "$all" ] && grep -q " failed=$timed .*refused=0" "$1"
@@ -60,7 +60,7 @@ done
 end=$((SECONDS + 1200))
 for name in ${again[@]+"${again[@]}"}; do
     echo "wait  $name again, when the Mac is free"
-    while ! why="$(scripts/facts.py busy)" && [ $SECONDS -lt $end ]; do sleep 2; done
+    while ! why="$(scripts/facts.py busy timed)" && [ $SECONDS -lt $end ]; do sleep 2; done
     if [ -n "$why" ]; then
         failed=1; echo "FAIL  $name: not repeated within 20 minutes: $why"
     elif tests "$name" >"$logs/$name-again.log" 2>&1; then

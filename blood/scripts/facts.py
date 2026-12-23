@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
-each step has, and which Rust tests are covered. facts.py busy [check | measurement] | deps | lines | map [STEP] | lint
+each step has, and which Rust tests are covered. facts.py busy [check | timed | measurement] | deps | lines | map [STEP] | lint
 facts.py alone COMMAND.. runs COMMAND when no other Blood check runs."""
 import fcntl
 import json
@@ -18,6 +18,7 @@ LOCK = pathlib.Path.home() / "Library/Caches/clawban-blood-trials/check.lock"
 KEEPS_OUT = {
     "window": ("a measurement",),
     "check": ("a measurement",),
+    "timed": ("a measurement", "the Rust check"),
     "measurement": ("a measurement", "the Rust check", "a Blood check"),
 }
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}

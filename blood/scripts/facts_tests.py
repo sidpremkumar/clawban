@@ -49,6 +49,7 @@ class Beside(unittest.TestCase):
     def test_a_check_may_run_beside_the_rust_check_but_nothing_beside_a_measurement(self):
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["window"])
+        self.assertIn("the Rust check", facts.KEEPS_OUT["timed"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
         self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
 
