@@ -124,7 +124,7 @@ one() {
     local with=(MEASURE_SCENE="$screen" MEASURE_DATA="$out/data") command=("$program")
     if [ "$kind" = whole ]; then
         cp -R "$out/data/whole/$screen/" "$own/"
-        with=(HOME="$own/home" CLAWBAN_HOME="$own/clawban")
+        with=(HOME="$own/home" CLAWBAN_HOME="$own/clawban" CLAWBAN_REOPEN=off)
     fi
     if [ "$1" = drag ] && [[ "$(key MeasuredStandIns)" == *board* ]]; then echo "drag round $2 not started: this app's board is a stand-in and can't drag" >&2; return 1; fi
     if in_its_way; then echo "$1 round $2 not started: 47822 is taken, or the update lab runs" >&2; return 1; fi

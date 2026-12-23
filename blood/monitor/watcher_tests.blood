@@ -1,0 +1,239 @@
+namespace monitor
+
+const HOUR: i64 = 3600
+/// Rust's timer for agents, in an hour. It has a second one like it for pull requests, and some that are faster.
+const RUST_WAKES: u64 = 720
+
+priv fn noticed(m: Morning) -> Vec<data.Noticed> {
+    let out: Vec<data.Noticed> = []
+    for ask in m.asks { if ask.command is .Noticed(what) { out.push(what.clone()) } }
+    out
+}
+
+priv fn pulls_said(m: Morning) -> u64 { noticed(m).count { w => w is .Pulls(_) } }
+
+test "an hour with nothing to watch has no wake-up at all" {
+    let filed: data.Agent = data.Agent { settled: .Some(true), ..in_rex(an_agent("t-2", .Completed)) }
+    let cases: Vec<Vec<data.Agent>> = [[], [an_agent("t-1", .Missing), filed]]
+    for agents in cases {
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, outside.Known {}, true)
+            assert m.wakes == 0 && m.reads == 1 && m.asked.is_empty() && m.asks.is_empty()
+        }
+    }
+}
+
+test "wake-ups in an hour are counted, and never more than Rust's" {
+    let done: Vec<data.Agent> = [an_agent("t-$i", .Completed) for i in 0..200]
+    let merged: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 7, .Merged)]
+    let open: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 8, .Open)]
+    let runs: Vec<data.Agent> = [an_agent("t-1", .Running), in_rex(an_agent("t-2", .Running))]
+    // The agents, whether the app is in front, and how often it wakes.
+    let cases: Vec<(Vec<data.Agent>, bool, u64)> = [(done, true, 59), (merged, true, 5), (open, true, 59), (runs.clone(), false, 179), (runs, true, 719)]
+    for (agents, in_front, want) in cases {
+        let known: outside.Known = outside.Known { agents: agents.clone(), pulls: [a_pull(7, .Merged, .Passing), a_pull(8, .Open, .Passing)] }
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, known, in_front)
+            std.test.assert_eq("wake-ups", m.wakes, want)
+            assert m.wakes <= RUST_WAKES
+            // What it says once, it doesn't say again.
+            let first: u64 = agents.len() + pulls_said(m)
+            assert m.asks.len() == first && pulls_said(m) <= 1
+        }
+    }
+}
+
+test "agents of one app are looked at together, and those of the other beside them" {
+    let agents: Vec<data.Agent> = [an_agent("t-1", .Running), in_rex(an_agent("r-1", .Running)), an_agent("t-2", .Running)]
+    let known: outside.Known = outside.Known { agents: agents.clone() }
+    known.fails.push(("agents.look [\"r-1\"]", outside.Failed { fault: .Unreachable, why: "Rex isn't there." }))
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 8 }, known, true)
+        assert m.count("agents.look [\"r-1\"]") == 2 && m.count("agents.look [\"t-1\",\"t-2\"]") == 2
+        assert noticed(m) == [
+            .Agent { card: n<base.of.Card>(1), agent: .Some(an_agent("t-1", .Running)) }, .Agent { card: n<base.of.Card>(3), agent: .Some(an_agent("t-2", .Running)) }
+        ]
+    }
+}
+
+test "an agent that can't be read isn't gone, and hides no other" {
+    let agents: Vec<data.Agent> = [in_rex(an_agent("r-1", .Running)), in_rex(an_agent("r-2", .Running))]
+    let known: outside.Known = outside.Known { agents: agents.clone() }
+    known.fails.push(("agents.sees r-1", outside.Failed { fault: .TimedOut, why: "Rex took too long." }))
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 8 }, known, true)
+        assert noticed(m) == [.Agent { card: n<base.of.Card>(2), agent: .Some(agents[1].clone()) }]
+        assert m.count("agents.look [\"r-1\",\"r-2\"]") == 2
+    }
+}
+
+test "an agent that is gone is said once, also when the engine refuses" {
+    for refuses in [false, true] {
+        provide { std.sys.Clock.Test } {
+            let night: Night = Night { boards: boards([an_agent("t-1", .Running)]), ends_s: 60, refuses }
+            assert noticed(sleep_through(night, outside.Known {}, true)) == [.Agent { card: n<base.of.Card>(1), agent: .None }]
+        }
+    }
+}
+
+test "a new card is looked at at once, and other news wake nobody's agents" {
+    let first: data.Agent = an_agent("t-1", .Completed)
+    let both: Vec<data.Agent> = [first.clone(), an_agent("t-2", .Completed)]
+    let night: Night = Night { boards: boards([first.clone()]), ends_s: 30 }
+    night.later = [(10, boards([first.clone()]), .Changed(.Settings)), (20, boards(both), .Changed(.Board(n<base.of.Board>(1))))]
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(night, outside.Known { agents: both.clone(), news: quiet(9, []) }, true)
+        assert m.wakes == 2 && m.count("agents.look") == 2 && m.asked[3] == "agents.look [\"t-2\"]"
+    }
+}
+
+test "a card that changed is told again what its agent does" {
+    let runs: data.Agent = an_agent("t-1", .Running)
+    let night: Night = Night { boards: boards([runs.clone()]), ends_s: 19 }
+    night.later = [(7, boards([data.Agent { branch: .Some("b"), ..runs.clone() }]), .Changed(.Card(n<base.of.Card>(1))))]
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(night, outside.Known { agents: [runs.clone()] }, true)
+        assert m.count("agents.look") == 4 && m.asks.len() == 2 && m.asks[0].change != m.asks[1].change
+    }
+}
+
+test "an update time that moved a little is not said, anything else is" {
+    let on: OnCard = OnCard { card: n<base.of.Card>(1), agent: an_agent("t", .Running) }
+    let was: data.Agent = data.Agent { updated_at: .Some(at(100)), ..on.agent.clone() }
+    let w: Watcher = Watcher {}
+    assert w.is_news(on, .Some(was.clone()))
+    let _ = w.looks.put(on.card.text(), Look { at: .Some(at(100)), said: .Some((.Some(was.clone()), on.agent.clone())) })
+    let moves: Vec<(i64, bool)> = [(100, false), (105, false), (41, false), (159, false), (160, true), (40, true)]
+    for (seconds, is_news) in moves {
+        assert w.is_news(on, .Some(data.Agent { updated_at: .Some(at(seconds)), ..was.clone() })) == is_news
+    }
+    assert w.is_news(on, .Some(data.Agent { updated_at: .None, ..was.clone() })) && w.is_news(on, .None)
+    assert w.is_news(on, .Some(data.Agent { status: .Completed, ..was.clone() }))
+    assert w.is_news(OnCard { agent: an_agent("t", .Completed), ..on.clone() }, .Some(was))
+}
+
+/// The user writes to the agent while it is looked at, so the boards read after the look aren't those before it.
+test "a look from before a message is thrown away and made again" {
+    let (asks, runs): (data.Agent, data.Agent) = (in_rex(an_agent("r-1", .Waiting)), in_rex(an_agent("r-1", .Running)))
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([runs.clone()]), ends_s: 60 })
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [asks.clone()] })
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        let w: Watcher = Watcher { in_front: true }
+        // The round begins with the boards from before the message, and finds the ones after it.
+        assert w.round(boards([asks.clone()]), at(100))? == .Some(at(105))
+        assert Shared.with_mutex(night) { mut n => n.asks.is_empty() }
+        Shared.with_mutex(known) { mut k => k.agents = [runs.clone()] }
+        let _ = w.round(boards([runs.clone()]), at(105))?
+        assert Shared.with_mutex(night) { mut n => n.asks.len() == 1 }
+    } }
+}
+
+test "open pull requests are read first and each once" {
+    let agents: Vec<data.Agent> = [
+        with_pull(with_pull(an_agent("t-1", .Completed), 1, .Merged), 3, .Open), with_pull(with_pull(an_agent("t-2", .Running), 2, .Open), 3, .Open)
+    ]
+    let all: data.Workspace = boards(agents)
+    let watch: data.PrWatch = data.PrWatch { number: 9, since: at(0), thread_id: base.TextId<base.of.Thread> { text: "c" }, url: "u/9" }
+    all.boards[0].value.watched_prs.push(json.keep(watch))
+    assert to_read(all) == ["u/3", "u/2", "u/9", "u/1"]
+    let working: std.Set<str> = worked_on(all)
+    assert working.len() == 2 && working.contains("u/2") && working.contains("u/3")
+    all.boards[0].value.completed_at = .Some(at(1))
+    assert !to_read(all).contains("u/9")
+}
+
+test "a pull request that couldn't be read waits five minutes, and all wait while GitHub says so" {
+    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Missing), 7, .Open)]
+    let busy: outside.Failed = outside.Failed { fault: .Busy { until: .Some(at(900)) }, why: "Later." }
+    let down: outside.Failed = outside.Failed { fault: .Unreachable, why: "No network." }
+    // What fails, and when it is read within twenty minutes.
+    let cases: Vec<(Option<outside.Failed>, u64)> = [(.None, 4), (.Some(down), 4), (.Some(busy), 2)]
+    for (fault, times) in cases {
+        let known: outside.Known = outside.Known {}
+        if fault is .Some(why) { known.fails.push(("github.look", why.clone())) }
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 1200 }, known, true)
+            std.test.assert_eq("reads", m.count("github.look u/7"), times)
+            assert m.wakes == times - 1 && m.asks.is_empty()
+        }
+    }
+}
+
+test "a clock that was set back holds nothing up" {
+    let runs: data.Agent = an_agent("t-1", .Running)
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([runs.clone()]), ends_s: 60 })
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [runs.clone()] })
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        let w: Watcher = Watcher { in_front: true }
+        assert w.round(boards([runs.clone()]), at(5000))? == .Some(at(5005))
+        assert w.round(boards([runs.clone()]), at(1400))? == .Some(at(1405))
+        assert Shared.with_mutex(known) { mut k => k.asked.count { line => line.starts_with("agents.look") } == 2 }
+    } }
+}
+
+/// T3 answers so often that nothing is new, and then whatever comes after that.
+priv fn quiet(times: u64, then: Vec<outside.AgentNews>) -> Vec<outside.AgentNews> {
+    let out: Vec<outside.AgentNews> = [outside.AgentNews { stamp: "$i", threads: .Some([]) } for i in 0..times]
+    for news in then { out.push(news.clone()) }
+    out
+}
+
+test "while T3 is quiet two hundred finished agents cost one question a minute, and a look every ten" {
+    let agents: Vec<data.Agent> = [an_agent("t-$i", .Completed) for i in 0..200]
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
+        assert m.wakes == 59 && m.count("agents.news") == 60 && m.count("agents.look") == 6
+        assert m.asked[0] == "agents.news " && m.asked[2] == "agents.news 0"
+    }
+}
+
+test "an agent at work is looked at once a minute while T3 is quiet" {
+    let agents: Vec<data.Agent> = [an_agent("t-1", .Running)]
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 120 }, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
+        assert m.count("agents.news") == 24 && m.count("agents.look") == 2
+    }
+}
+
+test "news of one thread has that one looked at, and not knowing since when has all looked at once" {
+    let agents: Vec<data.Agent> = [an_agent("t-1", .Completed), an_agent("t-2", .Completed)]
+    let one: outside.AgentNews = outside.AgentNews { stamp: "x", threads: .Some([base.TextId<base.of.Thread> { text: "t-2" }]) }
+    let lost: outside.AgentNews = outside.AgentNews { stamp: "y", threads: .None }
+    let news: Vec<outside.AgentNews> = [quiet(1, [])[0].clone(), one, lost]
+    for left in quiet(9, []) { news.push(left.clone()) }
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 400 }, outside.Known { agents, news }, true)
+        let looks: Vec<str> = m.asked.filter { line => line.starts_with("agents.look") }
+        let both: str = "agents.look [\"t-1\",\"t-2\"]"
+        assert looks == [both.clone(), "agents.look [\"t-2\"]", both]
+    }
+}
+
+test "a look that failed is made again although T3 is quiet" {
+    let known: outside.Known = outside.Known { news: quiet(99, []) }
+    known.fails.push(("agents.look", outside.Failed { fault: .Unreachable, why: "T3 is busy." }))
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: boards([an_agent("t-1", .Running)]), ends_s: 20 }, known, true)
+        assert m.count("agents.look") == 4 && m.asks.is_empty()
+    }
+}
+
+test "after the Mac slept each overdue thing is done once" {
+    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Running), 7, .Open)]
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards(agents), ends_s: 60 })
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: agents.clone(), pulls: [a_pull(7, .Open, .Passing)] })
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        let w: Watcher = Watcher { in_front: true }
+        let _ = w.round(boards(agents), at(100))?
+        // Eight hours later, one round, and the next is no sooner than ever.
+        assert w.round(boards(agents), at(28_900))? == .Some(at(28_905))
+        let asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
+        assert asked == ["agents.news ", "agents.look [\"t-1\"]", "github.look u/7", "agents.news ", "agents.look [\"t-1\"]", "github.look u/7"]
+    } }
+}

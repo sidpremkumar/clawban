@@ -1,0 +1,48 @@
+/// Web pages in the slots of a window, such as a canvas: HTML an agent wrote, shown by WebKit (native/page.m). A page can't load
+/// anything, leave or open a window, and what it says is only ever text for the app to judge.
+namespace shell
+
+/// One page an app shows. It draws the slot itself, with `v.surface`, as big as the page should be.
+@derive(Copy, Eq, Show)
+pub struct Page {
+    pub slot: u32
+    /// Another number loads the page again, with the HTML the app has then.
+    pub version: u64
+    /// How many times its own size it is drawn.
+    pub zoom: f32 = 1.0
+    /// Whether the window shows where the page paints nothing. Else that is white, as in a browser.
+    pub clear: bool = false
+}
+
+@derive(Eq, Show)
+pub enum PageEvent {
+    /// The page is there. `height` is its content's in points at a zoom of 1, or the slot's if that is more.
+    Loaded { height: f32 }
+    /// It isn't, or it stopped. Another `Page.version` tries again.
+    Failed { why: str }
+    /// It posted this to `webkit.messageHandlers.clawban`. Any script in the page can, so it says nothing about the user.
+    Said { text: str }
+    /// The user pressed something in the page, and that leads to this `https`, `http` or `clawban` address. Nothing has opened it.
+    Link { url: str }
+    /// It tried something a page may not do: an address it wanted to go to, or a message that isn't one.
+    Refused { what: str }
+}
+
+priv struct PageSaid { host: u64, slot: u32, it: PageEvent }
+
+/// The oldest thing a page did that nobody has heard of yet.
+priv fn next_page_event() -> Option<PageSaid> needs { Native } {
+    let head: [u64; 4] = [0; 4]
+    if Native.page_next(mut head) == 0 { return .None }
+    let bytes: Vec<u8> = std.Vec.filled<u8>(head[3], 0)
+    Native.page_take(mut bytes)
+    let text = std.text.from_utf8(bytes) ?? ""
+    let it: PageEvent = match head[0] {
+        1 => .Loaded { height: (std.num.parse_f64(text) ?? 0.0).to_f32() }
+        2 => .Failed { why: text }
+        3 => .Said { text }
+        4 => .Link { url: text }
+        _ => .Refused { what: text }
+    }
+    .Some(PageSaid { host: head[1], slot: head[2].to_u32(), it: move it })
+}

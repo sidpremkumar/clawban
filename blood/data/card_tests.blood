@@ -1,0 +1,20 @@
+/// Where an agent and a coordinator run, also in a file that doesn't say.
+namespace data
+
+test "an agent and a coordinator with a pane run in Rex, unless their record says otherwise" {
+    let id: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t-1" }
+    let pane: RexPane = RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }
+    // What the record says, whether it has a pane, and where that is.
+    let cases: Vec<(Option<Runtime>, bool, Runtime)> = [
+        (.None, false, .T3), (.None, true, .Rex), (.Some(.T3), true, .T3), (.Some(.Rex), false, .Rex)
+    ]
+    for (runtime, has_pane, is_in) in cases {
+        let rex: Option<json.Kept<RexPane>> = if has_pane { .Some(json.keep(pane.clone())) } else { .None }
+        let at: base.Moment = base.Moment { ms: 0 }
+        assert Agent { rex: rex.clone(), runtime, started_at: at, status: .Idle, thread_id: id.clone() }.runs_in() == is_in
+        assert Coordinator { rex, runtime, started_at: at, thread_id: id.clone() }.runs_in() == is_in
+    }
+}
