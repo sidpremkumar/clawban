@@ -35,6 +35,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let watch: Command = .Pull(.Unwatch { board: board(), pull: "p", thread: .None })
     let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
     let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+    let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), sent: AgreedIssue { title: "Water" } }))
     // A call, and whether it may come from the app and from the MCP server.
     let cases: Vec<(Call, bool, bool)> = [
         (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
@@ -44,6 +45,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
         (asks(.Agent, watch), false, true), (asks(.User, watch), true, false), (asks(.Clawban, watch), false, false),
         (asks(.User, gone), false, false), (asks(.Agent, gone), false, false),
         (asks(.User, follow), false, false), (asks(.Agent, follow), false, false), (asks(.Clawban, follow), false, false),
+        (asks(.User, push), false, false), (asks(.Agent, push), false, false), (asks(.Clawban, push), false, false),
         (asks(.Agent, .App(.SetSecret { name: "n", value: .None })), false, false),
     ]
     for (call, app, server) in cases {

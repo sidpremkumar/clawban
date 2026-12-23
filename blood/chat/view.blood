@@ -46,35 +46,24 @@ priv fn Screen.draw_header(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     v.decorative()
 }
 
-/// A row of the list. While the pointer drags from a row that was scrolled away, the row at that end takes its key: Blood takes
-/// the pointer from a view that isn't there any more, and the drag would end.
+/// A row of the list. The one the pointer drags from is drawn even once it is scrolled away (`Scroll.kept`): Blood takes the
+/// pointer from a view that isn't there any more, and the drag would end.
 priv fn Screen.draw_row(s: Screen, i: u64, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     let row = c.rows[i]
-    let shown = c.scroll.shown()
-    let key = row.key()
-    let grip: Option<u64> = .None
-    if c.sel.grip is .Some((seq, part, bit)) {
-        let ix = c.row_of(seq, part)
-        if ix < shown.first && i == shown.first || ix >= shown.end && i + 1 == shown.end {
-            key = seq * 65536 + part.to_u64()
-            grip = .Some(bit.to_u64())
-        }
-    }
     let kept = c.near_of(row)
     // Not laid out yet: the pass after this one has it.
-    let h = if kept is .Some(k) { c.near[k].h + c.under(i) } else { c.scroll.top(i + 1) - c.scroll.top(i) }
-    v.stack_ix(key, ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
+    let h = if kept is .Some(k) { c.near[k].h + c.under(i) } else { c.scroll.size(i) }
+    v.stack_ix(row.key(), ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
         if kept is .Some(k) {
             let left = std.num.max(((s.view.w - c.laid_for.w) / 2.0).round(), 0.0)
             let top = c.scroll.offset() - c.scroll.top(i)
             s.draw_near(c.near[k], if s.view.w > 0.0 { left } else { EDGE }, top, t, mut v)
-        }
-        if grip is .Some(bit) && (kept is .None || kept is .Some(k) && c.near[k].bits.len() <= bit) { s.draw_grip(bit, t, mut v) }
+        } else if c.scroll.kept == .Some(i) && c.sel.grip is .Some((_, _, bit)) { s.draw_grip(bit.to_u64(), t, mut v) }
     }
 }
 
-/// Holds the pointer for a text that isn't in the row that took its key.
+/// Holds the pointer for a text that isn't laid out while its row is away.
 priv fn Screen.draw_grip(_s: Screen, bit: u64, t: kit.Theme, mut v: ui.View<In>) {
     let none: Vec<kit.text.Band> = []
     v.col_at("bit", bit, ui.Box { w: kit.pt(1.0) }) { mut v =>
@@ -102,6 +91,8 @@ priv fn hear(n: Near, bit: u64, dragging: bool, e: ui.InputEvent) -> ui.Reply<In
         .Move | .Up { .. } | .Cancel => if dragging { held(e) } else { .Pass }
         // Blood gives a wheel to one view only, so what isn't for the code under it is handed to the list from here.
         .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Hand { it: .Slide { x, y, by: dx } }) } else { .Send(.Scroll { what: .Wheel { by: dy, t_ns: e.time_ns, precise } }) }
+        .Focus => .Send(.Hand { it: .Focus { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
+        .Blur => .Send(.Hand { it: .Blur { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
         .Key { key, .. } if key == .Char { ch: 'c' } && e.mods.cmd => .Send(.Hand { it: .Copy })
         .Key { key, .. } if key == .Char { ch: 'a' } && e.mods.cmd => .Send(.Hand { it: .All { seq: n.row.seq } })
         _ => .Pass
@@ -133,6 +124,7 @@ priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, 
         let paint = kit.text.Paint {
             bands: b.bands, top: top - b.y, bottom: top - b.y + std.num.max(c.scroll.view(), 1.0)
             copied: if s.copied.row == n.row.key() && s.copied.bit.to_u64() == i { s.copied.pane } else { 0 }
+            focused: s.focused == .Some((n.row.seq, n.row.part, i.to_u32()))
         }
         v.col_at("bit", i, ui.Box { w: kit.pt(left + b.x + b.w), pad: at(left + b.x, b.y) }) { mut v =>
             b.laid.draw(paint, t, b.w, mut v, { act => .Did { seq: n.row.seq, part: n.row.part, bit: i.to_u32(), act } }, { move e => hear(n, i, c.sel.dragging, e) })
@@ -230,11 +222,12 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 6.0 }) { mut v =>
             if s.listed.len() > 0 { s.draw_names(t, mut v) }
             if c.waiting() is .Some(_) { kit.button(mut v, "back", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Aside { on: false }) }
-            if c.attached.len() > 0 {
+            if c.draft.pictures.len() > 0 {
                 v.row("attached", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    for i in 0..c.attached.len() { kit.button(mut v, "picture$i", file_of(c.attached[i]), kit.ButtonLook { icon: "photo", tip: "Take it out again" }, t, .Detach { ix: i }) }
+                    for i in 0..c.draft.pictures.len() { kit.button(mut v, "picture$i", "Picture ${i + 1}", kit.ButtonLook { icon: "photo", tip: "Take it out again" }, t, .Detach { ix: i }) }
                 }
             }
+            if c.unread { v.text("unread", UNREAD, t.words(mut v, .Meta, .AmberText)) }
             let stops = c.running && !c.sendable()
             let dress = kit.composer.Dress { slot: slot_of(s.now), button: if stops { .Stop } else { .Send }, sendable: c.sendable() }
             c.draft.draw("box", dress, t, mut v, { on => .Press { on } }) { mut v => v.space() }
