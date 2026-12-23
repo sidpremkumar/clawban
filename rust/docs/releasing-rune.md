@@ -69,6 +69,9 @@ The app is signed with the same Apple Development identity as today, from the lo
   key that doesn't match it. To check by hand, from the repo's root on the build Mac:
   `scripts/rune/manifest-key.sh ~/.clawban-release/sparkle-ed25519.key` must print `release key SHA256:…`. It never prints the key.
 
+Every run of `publish-update.sh`, dry runs included, says which key signed the manifests: `lab key`, or
+`release key SHA256:…`. A dry run that says `lab key` proves nothing about a release. A real run refuses it.
+
 **The trade-off**: one key now signs for both updaters, so losing or leaking it affects both.
 
 - **Lost**: no installed copy can update any more, Swift or Rune. Each trusts only the key in its own bundle, so everyone
@@ -84,11 +87,9 @@ A Sparkle key file is base64 of a 32-byte seed or, from older versions of Sparkl
 Manifests need the seed, which can't be worked out from the 96 bytes. If the build Mac has that form, `publish-update.sh`
 stops before building, in a dry run too, and says so. Then the manifests need a key of their own: make one there with
 `"$(rust/scripts/bundle-mac.sh --tool rune-update-sign)" keygen --out <file>`, put the `public_key_base64` it prints in
-`scripts/rune/manifest-key.pub`, and set `CLAWBAN_MANIFEST_KEY_FILE` to the file. Once Rune copies are out, they trust only
-the key they were built with, so that is for before the first release.
-
-Every run of `publish-update.sh`, dry runs included, says which key signed the manifests: `lab key`, or
-`release key SHA256:…`. A dry run that says `lab key` proves nothing about a release. A real run refuses it.
+`scripts/rune/manifest-key.pub`, and set `CLAWBAN_MANIFEST_KEY_FILE` to the file (for CI, in
+the runner's `.env`). Installed Rune copies trust only the key they were
+built with, so that is for before the first release.
 
 ## A dry run
 
