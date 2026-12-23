@@ -64,7 +64,7 @@ fn a_pull(number: u64, state: Option<data.PrState> = .None) -> json.Kept<data.Pu
 fn World.pages(w: World) -> Vec<(data.Read, data.Page)> {
     let rows: Vec<data.BoardRow> = [data.BoardRow { completed: board.completed_at.is_some(), id: board.id, name: board.name.clone(), symbol: "" } for board in w.boards]
     let open: Option<base.Id<base.of.Board>> = if w.open is .Some(number) { .Some(n<base.of.Board>(number)) } else { .None }
-    let pages: Vec<(data.Read, data.Page)> = [(.Boards, .Boards(data.BoardsPage { boards: rows })), (.Looking, .Looking { at: .None, board: open, chat: .None, since: .None })]
+    let pages: Vec<(data.Read, data.Page)> = [(.Boards, .Boards(data.BoardsPage { boards: rows })), (.Looking, .Looking { at: .None, board: open, chat: .None, since: .None }), (.Inbox(.None), .Inbox(w.inbox.clone()))]
     for board in w.boards {
         let here: Vec<data.Card> = w.cards.filter({ card => card.board_id == board.id && !card.pending_archive })
         pages.push((.Board(board.id), .Board(data.BoardPage { board: board.clone(), cards: [w.rows.find({ row => row.id == card.id }) ?? row_of(card) for card in here] })))

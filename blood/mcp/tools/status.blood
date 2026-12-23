@@ -118,7 +118,7 @@ fn Call.crew(call: Call, r: Report, inbox: Vec<data.InboxItem>, mut lines: Vec<s
 fn Call.standing(call: Call, board: data.Board, mut lines: Vec<str>) needs { data.Engine } fails { data.Refused, data.Gone } {
     if board.linear is .Some(link) && link.value.last_sync_error is .Some(why) { lines.push("Linear sync error: ${call.fence.inline(why)}") }
     if !board.linked_canvases.is_empty() {
-        lines.push("Board canvas (the tracking page; keep it current): ${listed(["${one.value.title} ${canvas_link(one.value.id)}" for one in board.linked_canvases])}")
+        lines.push("Board canvas (the tracking page; keep it current): ${listed(["${one.value.title} ${one.value.address()}" for one in board.linked_canvases])}")
     }
     let (everywhere, here): (str, str) = (settings()?.captain.value.instructions.trim(), (board.captain_instructions ?? "").trim())
     let rules: str = if everywhere.is_empty() || here.is_empty() { "$everywhere$here" } else { "For every board:\n$everywhere\n\nFor this board:\n$here" }
@@ -132,7 +132,7 @@ fn Call.standing(call: Call, board: data.Board, mut lines: Vec<str>) needs { dat
 
 /// On one line, and at most that long.
 priv fn one_line(text: str, most: u64) -> str {
-    let line: str = std.text.join([word.clone() for word in text.split_whitespace()], " ")
+    let line: str = base.one_line(text)
     if base.first_chars(line, most) == line { line } else { "${base.first_chars(line, most - 1)}…" }
 }
 

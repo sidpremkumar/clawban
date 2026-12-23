@@ -6,15 +6,16 @@ pub const WIDTH: f32 = 1400.0
 pub const HEIGHT: f32 = 900.0
 
 @derive(Copy, Eq, Show)
-pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Settings, Missions }
+pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, Missions }
 
 /// The word that picks each scene, and what it shows.
-priv const SCENES: [(Scene, str, str); 7] = [
+priv const SCENES: [(Scene, str, str); 8] = [
     (.Board, "board", "Columns of cards, each scrolling by itself"),
     (.Chat, "chat", "The captain's chat, at its end"),
     (.Spinner, "spinner", "The same chat with a turn running"),
     (.Sidebar, "sidebar", "Boards in sections, to drag, rename and right-click"),
     (.Both, "both", "The sidebar, a board and its captain's chat in one window"),
+    (.Bridge, "bridge", "All that waits on the user, over all boards"),
     (.Settings, "settings", "The pages of Settings, with rows from the table"),
     (.Missions, "missions", "A plan to approve, a build that waits and a proposal, as they stand over the chat"),
 ]
@@ -44,6 +45,7 @@ pub enum Msg {
     Next { what: board.NextIn }
     List { what: board.ListIn }
     Panel { what: screens.captain.In }
+    Bridge { what: screens.bridge.In }
     Nothing
     Settings { what: screens.settings.In }
     Missions { what: screens.missions.In }
@@ -75,13 +77,14 @@ pub struct Scenes {
     asks: Vec<shell.Ask<Win, Msg>> = []
     sidebar: SidebarScene
     both: Both
+    bridge: BridgeScene
     /// Settings, while it shows.
     settings: Vec<screens.settings.Screen> = []
     missions: MissionsScene
 }
 
 pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), missions: MissionsScene.new(), picks }
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), picks }
     s.show(scene)
     s
 }
@@ -173,6 +176,7 @@ impl shell.App<Win, Msg> for Scenes {
                 .Some(.Board) => draw_board(s.theme, s.board, mut v)
                 .Some(.Sidebar) => draw_sidebar(s.theme, s.sidebar, mut v)
                 .Some(.Both) => draw_both(s, mut v)
+                .Some(.Bridge) => v.scope("scene", { move what => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "bridge", s.bridge.s, s.theme) }
                 .Some(.Settings) => draw_settings(s.theme, s.settings[0], mut v)
                 .Some(.Missions) => s.missions.draw(s.theme, mut v)
                 .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v) })
@@ -218,6 +222,7 @@ impl shell.App<Win, Msg> for Scenes {
                 s.both.panel.on(what, mut asked)
                 asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Panel { what } })) })
             }
+            .Bridge { what } => s.bridge.on(what, mut cmds)
             .Nothing => {}
             .AgentMoves => agent_moves(mut s.board)
             // The scene may have been left since.
@@ -236,6 +241,7 @@ impl shell.App<Win, Msg> for Scenes {
                 s.board.less_motion = less_motion
                 s.board.bars = bars
                 s.sidebar.s.bars = bars
+                s.bridge.s.bars = bars
                 s.both.list.bars = bars
                 s.bars = bars
                 s.missions.s.bars = bars
@@ -293,6 +299,7 @@ impl shell.App<Win, Msg> for Scenes {
             if s.both.next.measured(scene) { again = true }
             if s.both.list.measured(scene) { again = true }
         }
+        if s.scene is .Some(.Bridge) && s.bridge.s.measured(scene) { again = true }
         if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }
         if s.settings.len() > 0 && s.settings[0].measured(scene, now_ns) { again = true }
         if s.scene is .Some(.Missions) && s.missions.s.measured(scene, now_ns) { again = true }
@@ -303,6 +310,7 @@ impl shell.App<Win, Msg> for Scenes {
 
     fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         s.both.panel.room = size.w - s.sidebar.s.wide()
+        s.bridge.s.width = size.w
         if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
     }
     fn typed(_s: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> {
@@ -315,7 +323,7 @@ impl shell.App<Win, Msg> for Scenes {
 pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> Scenes needs { std.sys.Fs } fails { NoData } {
     let name = measured ?? picked ?? ""
     let scene = scene_named(name)
-    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat, spinner, sidebar, both, settings and missions" } }
+    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat, spinner, sidebar, both, bridge, settings and missions" } }
     if measured is .None { return Scenes.new(scene, few_columns(), true) }
     let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
     if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, false) }
