@@ -22,6 +22,8 @@ pub enum Out {
     ColumnRenamed { column: str, name: str }
     Coloured { column: str, to: kit.Srgb }
     Collapsed { column: str, is: bool }
+    /// Issues from Linear are to come into this column.
+    Imports { column: str }
 }
 
 /// What only the main loop can do: open a menu at a point of the window, or have VoiceOver say something.
@@ -52,6 +54,7 @@ pub enum In {
     Rename { on: Part }
     Collapse { col: u64, is: bool }
     Add { col: u64 }
+    Import { col: u64 }
     /// The field that is open.
     Field { what: kit.FieldIn }
 }
@@ -701,6 +704,7 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
         .Rename { on } => if b.is_free() && b.has(on) { b.rename(on, mut cmds) }
         .Collapse { col, is } => if b.is_free() && col < b.cols.len() { b.collapse(col, is) }
         .Add { col } => if b.is_free() && col < b.cols.len() { b.add(col, mut cmds) }
+        .Import { col } => if b.is_free() && col < b.cols.len() { b.outs.push(.Imports { column: b.cols[col].id.clone() }) }
         .Field { what } => b.typed(what, mut cmds)
     }
 }

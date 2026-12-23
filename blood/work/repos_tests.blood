@@ -110,7 +110,12 @@ test "a repository's branches, files and default branch are git's" {
             let files = outside.Repos.names(.Files { folder: "${y.app}/src" })?
             assert [f.id.clone() for f in files] == ["README.md", "src/été a.txt"]
             let branches = [b.id.clone() for b in outside.Repos.names(.Branches { folder: y.app.clone() })?]
-            assert branches.len() == 2 && branches.contains("main") && branches.contains("feat/export")
+            assert branches == ["feat/export", "main"]
+            // The remote's word counts more than what is checked out.
+            let _ = by_hand(y.app, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])?
+            let named = outside.Repos.names(.Branches { folder: y.app.clone() })?
+            assert [(b.id.clone(), b.more.clone()) for b in named] == [("main", "default"), ("feat/export", "")]
+            let _ = by_hand(y.app, ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"])?
             // Without a word from the remote it is the one that is checked out, and none when no branch is.
             y.say("clove repos", "[{\"path\":\"~/app\"}]")
             assert outside.Repos.repo("${y.app}/src")? == outside.Repo { path: y.app.clone(), default_branch: .Some("feat/export"), layout: .Plain, in_clove: true }

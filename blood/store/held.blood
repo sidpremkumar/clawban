@@ -140,13 +140,13 @@ fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// The folder of the canvases' pages, the icons, the logs or the handoffs, made when it isn't there. A link in its place is refused, also later. `files.Folder`
+/// The folder of the canvases' pages, the icons, the logs, the handoffs or the pictures of canvases, made when it isn't there. A link in its place is refused, also later. `files.Folder`
 /// takes no name that leads out of it. It is ours only as long as the data folder is.
 pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    let name = match which { .Canvases => "canvases", .Icons => "icons", .Logs => "logs", .Digests => "digests" }
+    let name = match which { .Canvases => "canvases", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders" }
     let path = "${h.place.path()}/$name"
     if !h.folder.is_same() { fail files.Failed { doing: .Open, name, why: .Gone } }
     files.Folder.open(path)?.known_by(h.lock.0, h.lock.1).unlinked()?
 }
 
-@derive(Copy, Eq) pub enum Inner { Canvases, Icons, Logs, Digests }
+@derive(Copy, Eq) pub enum Inner { Canvases, Icons, Logs, Digests, Renders }

@@ -55,7 +55,7 @@ impl App<Two, Told> for Pair {
         if !a.open.contains(.First) { a.draft.close() }
         a.hand_over()
     }
-    fn hear(_a: Self, event: Event<Two>) -> Option<Told> { if event is .CloseAsked { .. } { .Some(.Close) } else { .None } }
+    fn hear(_a: Self, event: Event<Two>) -> Option<Told> { if event is .CloseAsked { .. } { .Some(.Close) } else if event is .Front { is: false } { .Some(.Open) } else { .None } }
     fn asks(mut a: Self) -> Vec<Ask<Two, Told>> { std.mem.replace(mut a.asks, []) }
     fn laid_out(mut _a: Self, _win: Two, _scene: ui.Scene<Told>, _now_ns: u64) -> bool { false }
     fn due(_a: Self) -> Option<u64> { .None }
@@ -100,6 +100,20 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
             l.do_asks()
             assert !std.sys.Fs.exists(sent)?
         }
+    }
+}
+
+test "an app that isn't in front hears so first thing, and not again" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: [.Second], draft: kit.composer.Draft.new("") }
+        let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: move app, win: .None } }
+        l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+        l.look_around()
+        assert l.seat.app.open == [Two.Second]
+        l.seat.app.open = [.First]
+        l.look_around()
+        assert l.seat.app.open == [Two.First]
+        l.close_gone()
     }
 }
 

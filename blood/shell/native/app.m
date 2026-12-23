@@ -105,6 +105,8 @@ static void read_system(void) {
 
 uint64_t shell_system(void) { return g_system; }
 
+uint64_t shell_front(void) { return NSApp.isActive; }
+
 @interface ShellWatcher : NSObject
 @end
 @implementation ShellWatcher
@@ -127,6 +129,9 @@ void shell_start(void) {
         object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSPreferredScrollerStyleDidChangeNotification
         object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
+    for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
+    }
     read_system();
     shell_drain();
 }
