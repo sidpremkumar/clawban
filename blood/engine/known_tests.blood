@@ -58,6 +58,11 @@ test "who calls is known by its token, else by a pane or a thread that is on a b
             let who: data.Known = known(staffed()?, if token == "" { .None } else { .Some(token.clone()) }, if block_name == "" { .None } else { .Some(block(block_name)) }, if thread == "" { .None } else { .Some(thread_id(thread)) })
             std.test.assert_eq("$token/$block_name/$thread", seen_as(who), want)
         }
+        // A token doesn't say who it is once its card is gone or being deleted, also before it is ended.
+        let (leaving, gone): (data.Workspace, data.Workspace) = (staffed()?, staffed()?)
+        leaving.cards[1].value.pending_archive = true
+        gone.cards.retain({ c => c.value.id != SECOND })
+        for boards in [leaving, gone] { assert known(boards, .Some("h"), .None, .None) == .Nobody }
         // Only an agent in T3 Code that Clawban started is held to its card. An older file says so by the title.
         for (launched, titled, is_held) in [(Option.Some(false), Option.Some(true), false), (.None, .Some(false), true), (.None, .None, false)] {
             let boards: data.Workspace = staffed()?
@@ -65,6 +70,8 @@ test "who calls is known by its token, else by a pane or a thread that is on a b
             assert seen_as(known(boards, .None, .None, .Some(thread_id("t-1")))) == (if is_held { "card 1 confined" } else { "card 1" })
         }
     }
+    // The same goes for a board.
+    provide { Holds(.Pane { agent: base.TextId<base.of.Agent> { text: "cb_9" }, block: block("b-9"), board: HOME, seat: .Seat(.Captain) }, none) } { assert known(data.Workspace {}, .Some("h"), .None, .None) == .Nobody }
     provide { Holds(.NotYet, none) } { assert known(staffed()?, .Some("h"), .None, .None) == .NotYet }
 }
 

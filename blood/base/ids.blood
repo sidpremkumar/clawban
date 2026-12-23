@@ -80,6 +80,11 @@ pub fn is_branch_name(name: str) -> bool {
     true
 }
 
+/// Whether Clawban passes it on as the name of a model. It can't be read as an option or as two words.
+pub fn is_model(name: str) -> bool {
+    !name.is_empty() && name.len() <= 80 && std.text.is_ascii_alnum(name.byte(0)) && std.bytes.of_str(name).all({ b => std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == ':' || b == '/' || b == '-' })
+}
+
 /// What an id can be of. Nothing is ever made of these.
 namespace base.of
 

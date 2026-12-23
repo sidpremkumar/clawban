@@ -23,6 +23,8 @@ fn shown_with(boards: data.Workspace, news: Set<str>) -> (Vec<data.Topic>, Set<s
     for c in boards.cards {
         for pull in pulls(c.value) {
             let key: str = data.pull_key(pull.value.url)
+            // The page of the card above it shows it, too.
+            if news.contains_str(key) && data.parent_of(boards, c.value) is .Some(at) { topics.add(.Card(boards.cards[at].value.id)) }
             if news.contains_str(key) { for topic in [data.Topic.Card(c.value.id), .Board(c.value.board_id), .Missions(c.value.board_id), .Pulls(c.value.board_id), .Pull(pull.value.url.clone())] { topics.add(topic) } }
             let _ = keys.insert(key)
         }
@@ -60,22 +62,22 @@ priv fn Topics.cards(mut t: Topics, old: data.Workspace, new: data.Workspace) {
         let at: Option<u64> = if is_moved { places.remove(new.cards[i].value.id) } else { .Some(i) }
         if at is .Some(was) {
             if old.cards[was].value == new.cards[i].value { continue }
-            t.card(old.cards[was].value)
+            t.card(old, old.cards[was].value)
             t.pulls(old.cards[was].value.board_id, pulls(old.cards[was].value), new.cards[i].value.board_id, pulls(new.cards[i].value))
         } else { t.pulls(new.cards[i].value.board_id, pulls(new.cards[i].value), new.cards[i].value.board_id, []) }
-        t.card(new.cards[i].value)
+        t.card(new, new.cards[i].value)
     }
     for i in places.values_view() {
-        t.card(old.cards[i].value)
+        t.card(old, old.cards[i].value)
         t.pulls(old.cards[i].value.board_id, pulls(old.cards[i].value), old.cards[i].value.board_id, [])
     }
 }
 
 /// Everybody who shows this card.
-priv fn Topics.card(mut t: Topics, card: data.Card) {
+priv fn Topics.card(mut t: Topics, boards: data.Workspace, card: data.Card) {
     t.add(.Card(card.id))
     t.add(.Board(card.board_id))
-    if card.parent_card_id is .Some(parent) { t.add(.Card(parent)) }
+    if data.parent_of(boards, card) is .Some(at) { t.add(.Card(boards.cards[at].value.id)) }
     if card.mission_id.is_some() { t.add(.Missions(card.board_id)) }
     if card.agent is .Some(agent) { t.add(.Chat(agent.value.thread_id.clone())) }
 }

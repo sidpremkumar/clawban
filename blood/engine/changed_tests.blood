@@ -18,6 +18,20 @@ test "a card tells of itself, its board and the card above it, wherever it was o
     assert changed(old, fewer) == [.Card(FIRST), .Board(HOME)] && changed(fewer, old) == changed(old, fewer)
 }
 
+test "a part that knows the card above it only by its issue tells of that card, too, also with news of its pull request" {
+    let old: data.Workspace = boards()?
+    old.cards[0].value.linear = .Some(json.keep(link("5")))
+    old.cards[1].value.parent_identifier = .Some("eng-5")
+    let pull: data.PullRequest = data.PullRequest { number: 7, url: "https://example.com/pull/7" }
+    old.cards[1].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: thread_id("t"), pull_requests: [json.keep(pull.clone())] }))
+    let new: data.Workspace = old.clone()
+    new.cards[1].value.title = "Weed twice"
+    assert changed(old, new).contains(.Card(FIRST)) && changed(new, old).contains(.Card(FIRST))
+    let news: Set<str> = Set.new()
+    let _ = news.insert(data.pull_key(pull.url))
+    assert shown_with(old, news).0.contains(.Card(FIRST))
+}
+
 test "a board tells of itself, and with it comes and goes what is on it" {
     let (old, new): (data.Workspace, data.Workspace) = (boards()?, boards()?)
     new.boards[0].value.name = "Orchard"

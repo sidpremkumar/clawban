@@ -27,6 +27,7 @@ layer Passed(state: Shared<std.sync.Mutex<outside.Known>>): Passes {
         let _ = outside.told(state, "passes.activate ${agent.text} ${block.text}") catch { e => fail data.Refused { why: e.why.clone() } }
     }
     fn revoke(agent: base.TextId<base.of.Agent>) { let _ = (try outside.told(state, "passes.revoke ${agent.text}")).is_ok() }
+    fn end_on(board: base.Id<base.of.Board>) { let _ = (try outside.told(state, "passes.end_on")).is_ok() }
     fn clean(text: str) -> str { text.replace("xoxb-1", "…") }
 }
 
@@ -197,7 +198,7 @@ test "once a message got through the engine hears that the user wrote, or that s
         for fault in [Option<outside.Fault>.None, .Some(.Refused), .Some(.TimedOut), .Some(.DryRun)] {
             let came: Seen = does([Errand { command: send.clone(), by_user, asked_by, turn: 7 }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
             // However it went, the next can go to that thread now.
-            assert came.asked.len() == 2 && came.asked[1] == "chairs.sent 7" && came.failed.is_empty() == fault.is_none()
+            assert came.asked.len() == (if fault is .None | .Some(.TimedOut) { 3 } else { 2 }) && came.asked[1] == "chairs.sent 7" && came.failed.is_empty() == fault.is_none()
             assert if fault.is_none() { came.told == heard } else { came.told.is_empty() }
         }
     }
@@ -217,6 +218,27 @@ test "a paused loop goes on after the user wrote to the agent, and not when the 
             let came: Seen = does_on(.Everything(o.boards.value.clone()), done.after, known.clone())?
             for what in came.told { let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, AT)? }
             assert came.asked.filter({ a => a.starts_with("agents.act") }).len() == 1 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
+        }
+    }
+}
+
+test "what is new in the Inbox goes along with the user's words, counts as heard only once they got through, and goes once for one change" {
+    provide { files.Fake, rules.Rules, Syncs, NoMissions, Plain, OnThisMac } {
+        for (known, hears) in [(outside.Known {}, true), (failing("agents.act", .Unreachable), false), (failing("agents.act", .TimedOut), false)] {
+            let o: Owner = opened("one")?
+            let (captain, minion): (base.TextId<base.of.Thread>, base.TextId<base.of.Thread>) = (base.TextId<base.of.Thread> { text: "captain" }, base.TextId<base.of.Thread> { text: "minion" })
+            let .Everything(boards) = with_agent(false)? else { assert false; return }
+            boards.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: captain.clone() }))
+            boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: minion }))
+            boards.boards[0].value.inbox = [json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Fyi, summary: "Planted" })]
+            o.boards.value = boards.clone()
+            let ask: data.Ask = data.Ask { change: "a", by: .User, command: .Agent(.Send { thread: captain, text: "Go on.", deliver: .Steer }) }
+            let came: Seen = does_on(.Everything(o.boards.value.clone()), o.act_all([ask.clone()], AT).after, known.clone())?
+            assert came.asked.len() == 2 && came.asked[1] == "chairs.sent captain" && came.asked[0].contains("Go on.\\n\\n${data.NOTE_NEW} (") && came.asked[0].contains("ib-1") && came.told.len() == if hears { 1 } else { 0 }
+            // The app may ask again when the answer got lost, before the engine heard how it went, and after.
+            assert o.act_all([ask.clone()], AT).after.is_empty()
+            for what in came.told { let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, AT)? }
+            assert o.act_all([ask], AT).after.is_empty() && o.boards.value.boards[0].value.inbox[0].value.digested_at.is_some() == hears
         }
     }
 }
@@ -295,6 +317,8 @@ test "after an act that may have changed something outside, whoever watches it l
         (.Agent(.Answer { thread: text_id("t"), request: "r", picked: [], text: .None }), "LookAtThread"), (.Agent(.SetModel { thread: text_id("t"), model: data.T3Model { model: "small", provider: "codex" }, options: [] }), "")
         (.Pull(.Act { pull: "t", act: .Merge { head: "h", method: .Squash, as_admin: false } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Labels { add: ["a"], remove: [] } }), "LookAtPull")
         (.Pull(.Act { pull: "t", act: .Comment { text: "Hi" } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Reply { thread: "x", text: "Hi" } }), "LookAtPull")
+        (.Pull(.Act { pull: "t", act: .Review { head: "h", verdict: .Approve, text: "", comments: [] } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .Reviewers { add: ["a"], remove: [] } }), "LookAtPull")
+        (.Agent(.Send { thread: text_id("t"), text: "Hi", deliver: .Steer }), "LookAtThread")
         (.Pull(.Act { pull: "t", act: .Resolve { thread: "x", resolved: true } }), "LookAtPull"), (.Pull(.Act { pull: "t", act: .RerunFailed { check: "c" } }), "")
     ]
     // How it fails, and whether it may have happened all the same.

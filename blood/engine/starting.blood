@@ -9,6 +9,8 @@ pub shareable service Passes {
     fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused };
     fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused };
     fn revoke(agent: base.TextId<base.of.Agent>);
+    /// For everybody on a board that is gone.
+    fn end_on(board: base.Id<base.of.Board>);
     /// `text` without any secret there is now: `keys.Redactor.clean`.
     fn clean(text: str) -> str;
 }
@@ -19,6 +21,7 @@ pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.
     }
     fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } { Shared.with_mutex(tokens) { mut t => t.activate(agent, block)? } }
     fn revoke(agent: base.TextId<base.of.Agent>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.revoke([agent.clone()], mut r) } } }
+    fn end_on(board: base.Id<base.of.Board>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.end_on(board, mut r) } } }
     fn clean(text: str) -> str { Shared.with_mutex(redactor) { mut r => r.clean(text) } }
 }
 

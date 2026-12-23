@@ -24,7 +24,7 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
     let asker: Option<data.Seat> = if what.any({ one => one is .Finished | .Stopped | .Failed }) { answer_for(mut boards, card, agent, now.seen.at) } else { .None }
     for one in what {
         let .Some((title, text)) = for_user(card, agent, one) else { continue }
-        out.next.push(.Crew(.NotifyUser { board, card: .Some(card.id), mission: .None, title, text, action: .None }))
+        out.next.push(.Crew(.NotifyUser { board: .Some(board), card: .Some(card.id), mission: .None, title, text, action: .None }))
     }
     let fence: base.Fence = a_fence(now)?
     let .Some(hears) = heard_by(boards, boards.boards[b].value, card, agent) else {
@@ -75,12 +75,12 @@ priv fn for_user(card: data.Card, agent: data.Agent, what: data.Happening) -> Op
     }
 }
 
-priv fn label(card: data.Card) -> str { "${if issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }}${card.title}" }
+priv fn label(card: data.Card) -> str { "${if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }}${card.title}" }
 priv fn number_of(url: str) -> str { if data.pull_parts(url) is .Some(parts) { "${parts.1}" } else { "?" } }
 
 /// `[Clawban] PLA-1 "Title": <text>. Card: clawban://card/<id>.`
 priv fn card_line(card: data.Card, text: str) -> str {
-    let issue: str = if issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }
+    let issue: str = if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }
     "[Clawban] $issue\"${cap(one_line(card.title), 60)}\": $text. Card: clawban://card/${card.id.text()}."
 }
 
