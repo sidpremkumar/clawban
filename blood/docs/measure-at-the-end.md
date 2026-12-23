@@ -12,6 +12,8 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   Open: the same in a window. Wait 10 seconds before the last reading, as the graphics driver keeps some for a while.
 - **2c, selecting text in a chat:** CPU of a frame while selecting and while scrolling, and memory, with 2,000 messages and with 10.
   No script for it yet.
+- **2b, the wait for the frame before** (#405): the loop waits up to 10 ms before every frame, also one without native views. Look at frame
+  times while scrolling and dragging with a busy GPU. If it shows, wait only where slots or the front view change.
 - **2d, scrolling the list of 2,000 rows:** CPU a frame, slow and fast, three rounds, no window, 2 to 3 minutes. The goal is under 4 ms at p99.
   No figure yet: tried only with a stand-in app. It is commit `bdc630ae3456c23e8e7daeb4f9eea64319cd6c1c` on the local branch
   `clawban/blood-build-2d-scrolling-and-the-basic-s-71c4`, which adds only `spikes/list-sweep/`, with a README on how to run it.

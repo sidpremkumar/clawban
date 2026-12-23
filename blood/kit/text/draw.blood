@@ -19,6 +19,9 @@ pub struct Paint {
     pub bottom: f32
     /// The pane whose code was just copied, so its button says so; 0 is none.
     pub copied: u32 = 0
+    /// Whether the keyboard is on the text, from the `Focus` and `Blur` that `hear` gets. Only then does this one stop hold all of the
+    /// words: a screen reader that goes there by Tab hears them, and one that reads on its own doesn't hear each message twice.
+    pub focused: bool = false
 }
 
 priv fn Paint.hides(p: Paint, y: f32, h: f32) -> bool { y > p.bottom || y + h < p.top }
@@ -45,9 +48,9 @@ pub fn Laid.draw<Msg>(l: Laid, paint: Paint, t: kit.Theme, width: f32, mut v: ui
             }
         }
         // Over the links, which are there for the keyboard, and under the buttons.
-        v.rect("paper", ui.Box { w: pt(width), h: pt(l.h) })
+        v.text_box("paper", "", pt(width), pt(l.h), v.style(ui.Style { skip_text_measure: true }))
         v.on_input(hear)
-        v.decorative()
+        if paint.focused { v.describe(ui.READ_ONLY, l.text) } else { v.decorative() }
         for i in 0..l.panes.len() {
             let p = l.panes[i].at
             if l.panes[i].code is .None || paint.hides(p.y, p.h) { continue }
