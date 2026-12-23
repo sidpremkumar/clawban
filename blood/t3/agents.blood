@@ -93,7 +93,7 @@ priv fn asked_too(state: Shared<std.sync.Mutex<Known>>, seen: Vec<outside.Sight>
             let told = Shared.with_mutex(state) { mut known => known.told.lookup(id) }
             let is_known = if told is .Some((at, _)) { at == agent.updated_at } else { false }
             if !is_known && !id.starts_with("-") {
-                let said = parsed((try t3(["thread", "show", "--messages", "1", "--json", id.clone()], "", due, .Look)).ok() ?? "")
+                let said = json.parsed((try t3(["thread", "show", "--messages", "1", "--json", id.clone()], "", due, .Look)).ok() ?? "")
                 let status = if said.get_view("thread") is .Some(thread) { status_of(json.text_in(thread, "status") ?? "") } else { data.AgentStatus.Unknown }
                 told = .Some((agent.updated_at, status))
                 Shared.with_mutex(state) { mut known => known.told.insert(id.clone(), (agent.updated_at, status)) }

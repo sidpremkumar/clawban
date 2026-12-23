@@ -7,7 +7,7 @@
 | `clawban-engine/src/crew/tests.rs` `whoever_runs_the_agents_knows_of_subtasks` | `rules/captain_tests.blood` "each seat is told its own part" |
 | `clawban-engine/src/crew/tests.rs` `a_captain_knows_how_missions_run` | `rules/captain_tests.blood` "each seat is told its own part", `rules/captain_tests.blood` "every tool the prompts name is on the list" |
 | `clawban-engine/src/crew/tests.rs` `whoever_talks_to_the_user_keeps_it_to_two_sentences` | `rules/captain_tests.blood` "each seat is told its own part" |
-| `clawban-engine/src/crew/tests.rs` `version_10_tells_every_role_about_descriptions_and_favorites` | later: step 6: `monitor`: what coordinators are told anew |
+| `clawban-engine/src/crew/tests.rs` `version_10_tells_every_role_about_descriptions_and_favorites` | `crew/upkeep_tests.blood` "one version below, a coordinator hears all of its instructions, and at the version or above nothing", `rules/captain_tests.blood` "each seat is told its own part" |
 | `clawban-engine/src/crew/tests.rs` `each_role_is_told_what_it_is` | `rules/captain_tests.blood` "each seat is told its own part" |
 | `clawban-engine/src/crew/tests.rs` `captains_ask_with_a_picker_and_the_minion_never_does` | `rules/captain_tests.blood` "each seat is told its own part" |
 | `clawban-engine/src/crew/tests.rs` `captains_brief_the_user_before_a_question` | `rules/captain_tests.blood` "each seat is told its own part" |

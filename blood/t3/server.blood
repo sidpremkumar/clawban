@@ -28,7 +28,7 @@ priv fn not_running() -> outside.Failed { failed(.Unreachable, "T3 Code isn't ru
 
 /// The port in T3's `server-runtime.json`. The host in it is never used: Clawban only talks to this Mac.
 fn port_in(runtime: str) -> Option<u64> {
-    let known = parsed(runtime)
+    let known = json.parsed(runtime)
     let port: u64 = 0
     if known.get_view("port") is .Some(said) { port = said.as_u64()? } else {
         let origin = std.url.parse(json.text_in(known, "origin")?) catch { std.Malformed { .. } => return .None }
@@ -74,7 +74,7 @@ fn call(folder: str, method: str, payload: str, whole: Due) needs { outside.Sock
         let .Some(text) = heard else { continue }
         quiet = Due.within(PING_MS)
         pinged = false
-        match reply_in(parsed(text)) {
+        match reply_in(json.parsed(text)) {
             .Some(.Done) => return,
             .Some(.No(why)) => fail outside.Failed { fault: .Refused, why: "T3 Code refused it.", quoted: why },
             .None => {}
@@ -164,7 +164,7 @@ pub fn link(folder: str) -> Link needs { outside.Web, outside.Secrets, outside.O
 
 /// T3 answers with the status 200 also without a token.
 fn link_in(session: str) -> Link {
-    let said = parsed(session)
+    let said = json.parsed(session)
     if !said.is_object() { return .Unreadable }
     if !flag_in(said, "authenticated") { return .TokenRejected }
     if said.get_view("scopes") is .Some(scopes) {
