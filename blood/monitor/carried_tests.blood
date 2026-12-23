@@ -139,6 +139,26 @@ test "a pull request that appears on a thread is labelled once, and one that cam
     }
 }
 
+test "the user has a board's open pull requests labelled again, whether they had their labels or not" {
+    let agent: data.Agent = with_pull(with_pull(an_agent("t-1", .Completed), 6, .Merged), 7, .Open)
+    // Not in Done, or it would be settled first.
+    let w: data.Workspace = boards([agent.clone()])
+    w.boards[0].value.pr_labels = ["agent"]
+    w.cards[0].value.labelled_prs = ["u/7"]
+    let known: outside.Known = outside.Known { agents: [agent], pulls: [a_pull(7, .Open, .Passing)] }
+    // The board, how it ends, how often it was tried by then, and the answer. A second try after ten minutes says nothing more.
+    let cases: Vec<(u64, Option<outside.Fault>, Vec<i64>, data.LabelsWent)> = [
+        (1, .None, [10], data.LabelsWent { labelled: 1 }), (1, .Some(.DryRun), [10], data.LabelsWent { failed: 1, why: .Some("No.") })
+        (1, .Some(.Unreachable), [10, 610], data.LabelsWent { failed: 1, why: .Some("No.") }), (2, .None, [], data.LabelsWent {})
+    ]
+    for (board, end, times, went) in cases {
+        let night: Night = Night { boards: w.clone(), ends_s: 700, later: [(10, w.clone(), .LabelNow { board: n<base.of.Board>(board) })], ends: [if end is .Some(fault) { failed(fault, "") } else { .None }] }
+        let m: Morning = provide { std.sys.Clock.Test } { sleep_through(night, known.clone(), true) }
+        assert [when for (when, command) in m.carried if command == .Pull(.Act { pull: "u/7", act: .Labels { add: ["agent"], remove: [] } })] == times
+        assert [ask.command.clone() for ask in m.asks if ask.command is .Noticed(.PullsLabelled { .. })] == [data.Command.Noticed(.PullsLabelled { board: n<base.of.Board>(board), went: went.clone() })]
+    }
+}
+
 test "a pull request is labelled once GitHub was read, and never when it is over" {
     let (before, after): (data.Agent, data.Agent) = (an_agent("t-1", .Running), with_pull(an_agent("t-1", .Running), 7, .Open))
     let draft: data.PullPage = a_pull(7, .Open, .Passing)
@@ -205,5 +225,78 @@ test "another agent on a card is looked at and settled as if it were the first" 
             std.test.assert_eq("settled at", seconds(m), [0, 10])
             assert m.count("agents.look") == 2
         }
+    }
+}
+
+test "a pull request on the branch of an agent in Rex is found within half a minute, said once and labelled" {
+    let agents: Vec<data.Agent> = [data.Agent { branch: .Some("sow"), ..in_rex(an_agent("r-1", .Running)) }, data.Agent { branch: .Some("reap"), ..in_rex(an_agent("r-2", .Running)) }, data.Agent { branch: .Some("sow"), ..an_agent("t-3", .Running) }, data.Agent { branch: .Some("mow"), ..in_rex(an_agent("r-4", .Running)) }]
+    let there: data.Workspace = in_done(agents)
+    there.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/repo", repo_title: "repo" }))
+    there.cards[1].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/own", repo_title: "own" }))
+    let h: ByHand = by_hand(Watcher { in_front: true }, there, outside.Known { agents: agents.clone() })
+    let (page, down): (data.PullPage, outside.Failed) = (a_pull(7, .Open, .Passing), outside.Failed { fault: .Unreachable, why: "No network." })
+    page.pull.branch = .Some("sow")
+    // When, how often each repository was searched by then, how often a pull request was said to be there, and what was labelled.
+    for (when, searches, said, labels) in [(100i64, 1u64, 0u64, 0u64), (110, 1, 0, 0), (130, 2, 1, 0), (160, 3, 1, 1), (165, 3, 1, 1)] {
+        h.known.fails = if when == 160 { [("github.find", down.clone()), ("github.find", down.clone())] } else { [] }
+        provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
+        h.known.pulls = [data.PullPage { pull: data.Pull { merged_at: .Some(at(-60)), number: 3, state: .Merged, url: "u/3", ..page.pull.clone() } }, page.clone()]
+        for repo in ["/repo sow mow", "/own reap"] { std.test.assert_eq("$repo by $when", h.known.asked.count({ line => line == "github.find $repo" }), searches) }
+        let (opened, last): (Vec<data.Agent>, u64) = ([], 0)
+        for ask in h.night.asks {
+            let .Noticed(.Agent { card, agent: .Some(agent), happened }) = ask.command else { continue }
+            if card == n<base.of.Card>(1) { last = agent.pull_requests.len() } else { assert agent.pull_requests.is_empty() }
+            if happened.contains(.PullOpened { pull: "u/7" }) { opened.push(agent.clone()) }
+        }
+        assert opened.len() == said && last == said && h.night.carried.len() == labels
+        // As the rules put it on the card.
+        if when == 130 { there.cards[0].value.agent = .Some(json.keep(opened[0].clone())); h.night.boards = there.clone() }
+    }
+}
+
+test "a pull request on the branch of an agent is its own only while it is open, or when it was merged after the agent began" {
+    let agent: data.Agent = data.Agent { branch: .Some("sow"), started_at: at(10), ..an_agent("r-1", .Running) }
+    for (branch, state, merged, is_its) in [
+        (Option<str>.Some("sow"), data.PrState.Open, Option<base.Moment>.None, true), (.Some("reap"), .Open, .None, false), (.None, .Open, .None, false), (.Some("sow"), .Closed, .None, false)
+        (.Some("sow"), .Merged, .Some(at(9)), false), (.Some("sow"), .Merged, .Some(at(10)), true), (.Some("sow"), .Merged, .Some(at(11)), true), (.Some("sow"), .Merged, .None, false)
+    ] { std.test.assert_eq("${branch ?? "no branch"} ${std.json.encode<data.PrState>(state)}", is_from(data.Pull { branch: branch.clone(), merged_at: merged, ..a_pull(7, state, .Passing).pull }, agent), is_its) }
+    assert !is_from(a_pull(7, .Open, .Passing).pull, an_agent("r-1", .Running))
+}
+
+test "T3 is asked once for a better title, which gets the board's mark, and nothing is waited for" {
+    let (ours, new, mine): (str, str, str) = ("[🦞 Garden] Fix the login", "Mend the loop", "Mine")
+    let marked: str = "[🦞 Garden] Mend the loop"
+    // When, the title there, how a rename ends, and what is asked of T3. Each began at 0.
+    let nights: Vec<Vec<(i64, u64, Option<outside.Fault>, str)>> = [
+        [(1, 0, .None, "ask"), (30, 0, .None, ""), (40, 1, .None, "mark"), (45, 2, .None, ""), (400, 3, .None, "")]
+        // It never comes, or only after a while.
+        [(1, 0, .Some(.NotReady), "ask"), (239, 0, .None, ""), (900, 0, .None, ""), (901, 1, .None, "mark")]
+        [(1, 0, .None, "ask"), (40, 1, .Some(.Unreachable), "mark"), (219, 1, .None, ""), (220, 1, .Some(.TimedOut), "mark"), (400, 1, .Some(.Refused), "mark"), (900, 1, .None, "")]
+        [(1, 0, .Some(.DryRun), "ask"), (40, 1, .Some(.DryRun), "mark"), (900, 1, .None, "")]
+        // The clock went back, so it isn't known when the last try was.
+        [(1, 0, .None, "ask"), (200, 1, .Some(.Unreachable), "mark"), (30, 1, .None, "mark")]
+        // Clawban began anew in between.
+        [(239, 1, .None, "mark"), (241, 1, .None, "")], [(240, 1, .None, "")], [(240, 0, .None, "")]
+    ]
+    for night in nights {
+        let there: data.Workspace = boards([])
+        let h: ByHand = by_hand(Watcher { in_front: true }, there, outside.Known {})
+        for (when, name, end, wanted) in night {
+            let titles: Vec<str> = [ours.clone(), new.clone(), marked.clone(), mine.clone()]
+            let agent: data.Agent = data.Agent { launched_by_clawban: .Some(true), thread_title: .Some(titles[name].clone()), ..an_agent("t-1", .Running) }
+            // Beside it one in Rex, one that Clawban didn't start, one whose card has a name of its own, and one whose card is the user's.
+            h.known.agents = [agent.clone(), in_rex(agent), data.Agent { launched_by_clawban: .None, ..agent.clone() }, data.Agent { thread_id: base.TextId<base.of.Thread> { text: "t-4" }, ..agent.clone() }, data.Agent { thread_id: base.TextId<base.of.Thread> { text: "t-5" }, ..agent.clone() }]
+            there.cards = boards(h.known.agents).cards
+            for i in [0u64, 1, 2, 4] { there.cards[i].value.title_follows_thread = .Some(true) }
+            there.cards[4].value.hands_off = .Some(true)
+            h.night.carried = []
+            h.night.ends = [if end is .Some(fault) { failed(fault, "") } else { .None }]
+            provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
+            let asked: Vec<str> = [if command is .Agent(.Rename { title, .. }) { title.clone() ?? "ask" } else { "?" } for (_, command) in h.night.carried]
+            std.test.assert_eq("at $when", asked, if wanted.is_empty() { [] } else { [if wanted == "ask" { "ask" } else { marked.clone() }] })
+        }
+        there.cards = []
+        provide { std.sys.Clock.Test } { let _ = h.round(there, 1000)? }
+        assert h.w.naming.is_empty()
     }
 }
