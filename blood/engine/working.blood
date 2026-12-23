@@ -157,8 +157,8 @@ priv fn do_job(work: Work) needs { Reach, Posts, SettingUp } {
         .Errands(errands) => {
             let failed: Vec<(u64, outside.Failed)> = carry_out(errands) catch { data.Gone { .. } => [] }
             for (i, why) in failed {
-                // A start says itself why it failed and what is left of it. Of a dry run one line says it all.
-                if why.fault == .DryRun { Posts.held_back() } else if !(errands[i].command is .Crew(.Start { .. } | .Replace { .. }) || errands[i].command is .Agent(.Start { .. })) { Posts.failed(safely(why)) }
+                // A start says itself why it failed and what is left of it, and of a picture only whoever asked hears. Of a dry run one line says it all.
+                if why.fault == .DryRun { Posts.held_back() } else if !(errands[i].command is .Crew(.Start { .. } | .Replace { .. }) || errands[i].command is .Agent(.Start { .. }) || errands[i].command is .Canvas(.Draw { .. })) { Posts.failed(safely(why)) }
             }
         }
         .Letter(m) => Posts.went(m.id, sent_to(m))

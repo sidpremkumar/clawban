@@ -1,8 +1,9 @@
 namespace mcp.tools
 
 fn noted() -> data.Pretend { data.Pretend { answers: [data.Answer { made: [], notes: ["It waits until T3 Code is back."] }] } }
+/// In Rex it is the seat's own new session, in the place of who sits there.
 fn crew_start(seat: data.Seat, rex: Option<data.RexChoice> = .None) -> data.Command {
-    .Crew(.Start { board: garden(), seat, how: data.Start { prompt: .None, runtime: if rex.is_some() { .Some(.Rex) } else { .None }, model: .None, rex: rex.clone(), base_branch: .None, branch: .None, worktree: .None } })
+    .Crew(.Start { board: garden(), seat, how: data.Start { runtime: if rex.is_some() { .Some(.Rex) } else { .None }, rex: rex.clone(), replace: rex.is_some() } })
 }
 
 test "a board gets a captain and a minion, but not a second crew" {
