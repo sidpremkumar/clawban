@@ -311,9 +311,9 @@ These points differ from the text the user approved, and count in its place:
 
   **It applies only if the count of pictures proves that they cause the jumps.** `scripts/measure/README.md` says what proves it. If the
   count refutes it, the old rule stays until the reason is known. If there is no jump in five rounds, nor in up to five more, nothing is
-  proven or refuted: then the old rule counts together with part 3, because without jumps the old rule works. There is no second change to the rule once Blood figures exist. All runs stay in the table, the one of 95 MB too. Until the five
-  Rust rounds with the count are complete, these Rust figures are called "partly measured" wherever they are quoted. The verdict comes
-  from the script, not by hand.
+  proven or refuted: then the old rule counts together with part 3, because without jumps the old rule works. There is no second change to
+  the rule once Blood figures exist. All runs stay in the table, the one of 95 MB too. Until the five Rust rounds with the count are
+  complete, these Rust figures are called "partly measured" wherever they are quoted. The verdict comes from the script, not by hand.
 
 ### The margins
 
