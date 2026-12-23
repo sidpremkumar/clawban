@@ -35,7 +35,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | --- | --- | --- | --- |
 | `base` | nothing | no | Dates, ids, the marks round text from outside, and what `rex` and its hook both have to say of a pane. Plain values |
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
-| `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
+| `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `chat`, `data`, `engine`, `hands`, `json`, `kit`, `recover`, `screens.board`, `screens.captain`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
@@ -72,7 +72,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `screens.captain` | `base`, `data`, `hands`, `json`, `kit`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went`. `hands` only for its tests |
 | `screens.card` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | A card's page from the pages `Card` and `Board`: title, facts, due date, notes and menu. `Screen.show`, `close`, `save`, `went`, `draw`, `draw_over`; what only the window can do is a `Wish`. `hands` only for its tests |
 | `screens.pick` | `data` | no | What to pick from, as rows for whoever draws them, and what a picked row stands for. T3's models, and how hard one thinks: `models`, `model_of`, `thinking`, `think`, `kept` |
-| `screens.theme` | `base`, `data`, `hands`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. `hands` only for its tests |
+| `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following` |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
@@ -82,12 +82,12 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
 | `engine.trial` | `base`, `data`, `engine`, `engine.main`, `json`, `linear`, `missions`, `monitor`, `outside`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
 | `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
-| `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
+| `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
-| `ios` | `base`, `data`, `json`, `kit`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view calls |
+| `ios` | `base`, `data`, `hands`, `json`, `kit`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view calls. `hands` only for its tests |
 | `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
 | `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
