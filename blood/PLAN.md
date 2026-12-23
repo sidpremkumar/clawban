@@ -59,12 +59,12 @@ The last two columns are filled in as each step closes.
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
 | [2 Window](#2-window) | 15,000 | 6,500 | | |
-| [3 Board and chat](#3-board-and-chat) | 10,000 | 3,930 | | |
+| [3 Board and chat](#3-board-and-chat) | 10,000 | 3,610 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 450 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,450 | 3,720 | up to 5,750 | up to 3,850 |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 24,100 | 21,340 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 4,422 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 4,742 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 1,000 | 0 | | |
@@ -157,7 +157,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 10,000 lines, 3,930 of tests.*
+*Budget: 10,000 lines, 3,610 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 
@@ -222,7 +222,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 16,000 lines, 4,422 of tests.*
+*Budget: 16,000 lines, 4,742 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
