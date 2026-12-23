@@ -69,19 +69,19 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests.rs` `the_switch_goes_to_the_cards_and_back` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `each_state_says_what_is_wrong` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `trying_again_reads_what_failed` | later: step 8: the button that reads GitHub again, which no command does yet |
-| `mac/src/screens/pr_review/tests.rs` `a_long_diff_shows_more_when_asked` | later: step 8: the files and diffs of a pull request |
+| `mac/src/screens/pr_review/tests.rs` `a_long_diff_shows_more_when_asked` | `screens/review/files_tests.blood` "of a very long diff only what is near the view is drawn, and what is read again keeps the place". All its lines are there at once, so there is no button for more |
 | `mac/src/screens/pr_review/tests.rs` `what_was_read_stays_when_the_next_read_fails` | `screens/review/page_tests.blood` "it says why it can't be read, and keeps what it knew" |
 | `mac/src/screens/pr_review/tests.rs` `the_arrows_go_through_the_queue_and_mark_it_seen` | later: step 8: the queue of a review board |
-| `mac/src/screens/pr_review/tests.rs` `the_files_go_above_a_diff_without_room_beside_it` | later: step 8: the files and diffs of a pull request |
+| `mac/src/screens/pr_review/tests.rs` `the_files_go_above_a_diff_without_room_beside_it` | `screens/review/files_tests.blood` "without room beside it the tree goes above the diffs, and a page without files says so" |
 | `mac/src/screens/pr_review/tests.rs` `the_plain_scene_shows_a_review_board` | later: step 8: the queue of a review board |
-| `mac/src/screens/pr_review/tests.rs` `return_keeps_the_tab_on_show` | later: step 8: the files and diffs of a pull request |
+| `mac/src/screens/pr_review/tests.rs` `return_keeps_the_tab_on_show` | later: step 8: the queue of a review board, from which Return goes to the page |
 | `mac/src/screens/pr_review/tests.rs` `the_bridge_takes_the_keyboard_from_a_field` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `the_search_narrows_the_queue` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `hiding_one_takes_it_out_and_adding_it_brings_it_back` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `a_repo_is_put_first_and_hidden` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `a_command_press_names_it_in_the_chat` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests.rs` `lines_are_picked_and_commented_with_the_keyboard` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `a_file_is_marked_viewed_from_the_tree` | later: step 8: the files and diffs of a pull request |
+| `mac/src/screens/pr_review/tests.rs` `a_file_is_marked_viewed_from_the_tree` | later: step 8: the queue of a review board, which keeps what was viewed |
 | `mac/src/screens/pr_review/tests.rs` `a_place_in_an_answer_leads_to_its_line` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests.rs` `a_ticket_in_a_description_opens_where_the_user_has_them_open` | later: step 8: the window sends a link to Linear where the settings say |
 | `mac/src/screens/pr_review/tests.rs` `another_pull_request_opens_at_its_top` | later: step 8: the queue of a review board |
@@ -126,8 +126,8 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests/chat.rs` `a_command_press_on_a_link_in_a_review_chat_names_it_there` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests/chat.rs` `the_demo_has_words_in_a_review_chat` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests/chat.rs` `the_model_menus_of_two_chats_open_at_their_own_buttons` | later: step 8: the chat beside a pull request |
-| `mac/src/screens/pr_review/tests/chat.rs` `files_that_are_read_late_open_as_on_the_board_they_were_asked_on` | later: step 8: the files and diffs of a pull request |
-| `mac/src/screens/pr_review/tests/diff_keys.rs` `the_arrow_keys_share_the_diff` | later: step 8: the files and diffs of a pull request |
+| `mac/src/screens/pr_review/tests/chat.rs` `files_that_are_read_late_open_as_on_the_board_they_were_asked_on` | later: step 8: the queue of a review board, which keeps what was viewed |
+| `mac/src/screens/pr_review/tests/diff_keys.rs` `the_arrow_keys_share_the_diff` | later: step 8: what the user does with a pull request, as the arrows pick lines to write about |
 | `mac/src/screens/pr_review/tests/drafts.rs` `what_is_written_about_a_pull_request_is_a_draft` | later: step 8: what the user has begun to write about a pull request |
 | `mac/src/screens/pr_review/tests/drafts.rs` `a_question_is_a_draft_while_its_board_is_there` | later: step 8: what the user has begun to write about a pull request |
 | `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_goes_with_its_deleted_board` | later: step 8: what the user has begun to write about a pull request |
@@ -146,8 +146,8 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests/lists.rs` `a_redraw_looks_for_no_first_pull_request_again` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests/lists.rs` `a_row_shows_what_changed_behind_it` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests/lists.rs` `a_dragged_repo_marks_only_where_it_lands` | later: step 8: the queue of a review board |
-| `mac/src/screens/pr_review/tests/lists.rs` `a_redraw_builds_no_tree_of_files_again` | later: step 8: the files and diffs of a pull request |
-| `mac/src/screens/pr_review/tests/lists.rs` `a_folder_counts_the_files_that_are_viewed` | later: step 8: the files and diffs of a pull request |
+| `mac/src/screens/pr_review/tests/lists.rs` `a_redraw_builds_no_tree_of_files_again` | `screens/review/files_tests.blood` "files stand in their folders, folders first, and a folder with nothing but one folder shares its row". The tree is built when the page, a fold or the filter changes, never by drawing |
+| `mac/src/screens/pr_review/tests/lists.rs` `a_folder_counts_the_files_that_are_viewed` | later: step 8: the queue of a review board, which keeps what was viewed |
 | `mac/src/screens/pr_review/tests/rules.rs` `a_board_without_a_review_reads_back` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests/rules.rs` `a_boards_cards_seed_the_queue` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests/rules.rs` `an_answer_points_at_lines` | later: step 8: the chat beside a pull request |

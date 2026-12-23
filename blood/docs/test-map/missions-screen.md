@@ -15,12 +15,12 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/state.rs` `a_new_review_opens_on_its_own_worst_lens` | `screens/missions/missions_tests.blood` "a review opens on its worst lens, and a new one on its own" |
 | `mac/src/screens/missions/overview.rs` `the_details_say_how_much_they_hold` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
 | `mac/src/screens/missions/stages.rs` `a_long_scope_keeps_its_ends` | `screens/missions/missions_tests.blood` "the sentences count what they speak of" |
-| `mac/src/screens/missions/crew.rs` `a_long_board_shows_its_newest_messages_and_earlier_ones_on_request` | later: step 8: `screens.inbox`: the message board between the coordinators |
-| `mac/src/screens/missions/crew_tests.rs` `a_message_stays_on_the_board_and_goes_to_the_captain` | later: step 8: `screens.inbox`: the message board between the coordinators |
-| `mac/src/screens/missions/crew_tests.rs` `a_message_to_a_missions_mate_is_tagged_with_the_mission` | later: step 8: `screens.inbox`: the message board between the coordinators |
-| `mac/src/screens/missions/crew_tests.rs` `a_blank_message_is_neither_kept_nor_sent` | later: step 8: `screens.inbox`: the message board between the coordinators |
-| `mac/src/screens/missions/crew_tests.rs` `a_message_that_couldnt_be_sent_comes_back_to_the_box` | later: step 8: `screens.inbox`: the message board between the coordinators |
-| `mac/src/screens/missions/crew_tests.rs` `the_tab_opens_the_message_board_and_another_tab_closes_it` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/crew.rs` `a_long_board_shows_its_newest_messages_and_earlier_ones_on_request` | `screens/inbox/crew_tests.blood` "a long message board shows its newest, earlier ones on request, and stays where the user reads" |
+| `mac/src/screens/missions/crew_tests.rs` `a_message_stays_on_the_board_and_goes_to_the_captain` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `mac/src/screens/missions/crew_tests.rs` `a_message_to_a_missions_mate_is_tagged_with_the_mission` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `mac/src/screens/missions/crew_tests.rs` `a_blank_message_is_neither_kept_nor_sent` | `screens/inbox/crew_tests.blood` "a message goes once to the captain or to a mission's mate, and only to one who is there" |
+| `mac/src/screens/missions/crew_tests.rs` `a_message_that_couldnt_be_sent_comes_back_to_the_box` | `screens/inbox/crew_tests.blood` "a message that couldn't be sent stays in the box, and so does what is typed after it or on another board" |
+| `mac/src/screens/missions/crew_tests.rs` `the_tab_opens_the_message_board_and_another_tab_closes_it` | `screens/inbox/crew_tests.blood` "the message board shows who told whom, about which mission, and says when there is nothing" |
 | `mac/src/screens/missions/tests.rs` `a_mission_goes_from_its_proposal_to_an_approved_plan` | `screens/missions/missions_tests.blood` "only the plan that stood before the user is approved or sent back" |
 | `mac/src/screens/missions/tests.rs` `a_proposal_runs_as_picked_or_is_declined` | `screens/missions/missions_tests.blood` "a proposal runs as picked or is declined, and nothing begins by itself" |
 | `mac/src/screens/missions/tests.rs` `a_plan_goes_back_with_what_is_missing` | `screens/missions/missions_tests.blood` "what the user typed stays until the engine has it" |
@@ -45,7 +45,7 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/tests.rs` `tab_reaches_a_plan_to_approve` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_an_amendment` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_closing_checks` | `screens/missions/missions_tests.blood` "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
-| `mac/src/screens/missions/tests.rs` `tab_reaches_the_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/tests.rs` `tab_reaches_the_message_board` | `screens/inbox/crew_tests.blood` "Tab reaches the message board, and its box and menu can be left by the keyboard" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_what_is_asked_first` | `screens/missions/missions_tests.blood` "a question is answered once, by a click, its number or own words, and a refusal is beside it" |
 | `mac/src/screens/missions/tests.rs` `a_popover_opens_and_closes_with_the_keyboard` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
 | `mac/src/screens/missions/workbench/bay.rs` `the_bay_says_what_the_mate_does_before_what_it_waits_for` | later: step 8: the workbench with the canvas beside the decisions |
@@ -78,8 +78,8 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/goldens.rs` `an_amendment_and_stale_proof` | `screens/missions/missions_tests.blood` "a change to an approved plan is the user's, one by one, and nothing presses it twice", "a build shows its stages, what was proven, and all that a Continue starts" |
 | `mac/src/screens/missions/goldens.rs` `the_closing_checks` | `screens/missions/missions_tests.blood` "the closing checks run again, or the user finishes without them after a question" |
 | `mac/src/screens/missions/goldens.rs` `cancelling_a_mission` | `screens/missions/missions_tests.blood` "a mission is cancelled from its menu, after it said what that touches" |
-| `mac/src/screens/missions/goldens.rs` `the_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |
-| `mac/src/screens/missions/goldens.rs` `an_empty_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/goldens.rs` `the_message_board` | `screens/inbox/crew_tests.blood` "the message board shows who told whom, about which mission, and says when there is nothing" |
+| `mac/src/screens/missions/goldens.rs` `an_empty_message_board` | `screens/inbox/crew_tests.blood` "the message board shows who told whom, about which mission, and says when there is nothing" |
 | `mac/src/screens/missions/goldens.rs` `approving_without_the_review` | `screens/missions/missions_tests.blood` "a plan is only approved without its review after asking" |
 | `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_canvas` | later: step 8: the workbench, a page of its own |
 | `mac/src/screens/missions/goldens.rs` `the_workbench_with_decisions_in_a_queue` | later: step 8: the workbench, a page of its own |
