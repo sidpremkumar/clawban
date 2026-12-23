@@ -28,9 +28,15 @@ pub struct SlotAt {
     light: f32
 }
 
+/// For threads beside the main one, which has all the rest of this. The loop's wait ends, now or as soon as it begins, and `Loop.turn`
+/// comes back: put what the main thread shall find there first.
+pub shareable extern service Waker { fn wake() = "shell_wake"; }
+
 pub extern service Native {
     fn start() = "shell_start";
     fn wake() = "shell_wake";
+    /// 1 while the app is the one in front.
+    fn front() -> u64 = "shell_front";
     /// Lets go of what AppKit handed out since the last time.
     fn drain() = "shell_drain";
     /// Lets the next events in. They wait for this after a press that the app has to answer first.

@@ -121,7 +121,7 @@ test "a pull request that appears on a thread is labelled once, and one that cam
     let after: data.Agent = with_pull(before, 7, .Open)
     let act: data.Command = .Pull(.Act { pull: "u/7", act: .Labels { add: ["agent"], remove: [] } })
     let on_card: data.Workspace = in_done([after.clone()])
-    on_card.cards[0].value.labelled_prs = ["u/7"]
+    on_card.cards[0].value.labelled_prs = ["U/7"]
     let own: data.Workspace = in_done([after.clone()])
     own.cards[0].value.pr_label_override = .Some([])
     // The boards once it is there, how each try ends, when it was tried, and what is said.
@@ -178,6 +178,8 @@ test "what is known of a card outlives its deletion for a while, as that may be 
     let _ = w.settled.put(key.clone(), "t-0")
     let _ = w.settling.put(key.clone(), Tries.over())
     let _ = w.looks.put(key.clone(), Look { at: .Some(at(100)), thread: "t-1" })
+    let _ = w.told.put(key.clone(), Told { said: ["asks"], thread: "t-1" })
+    let _ = w.heard.put(key.clone(), Heard { answer: "a-1", thread: "t-1" })
     w.labels = [Label { card: n<base.of.Card>(1), url: "u/7", again: .Some(at(700)) }]
     let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: in_done([]), ends_s: 60 })
     defer Shared.release_mutex<Night>(move night)
@@ -191,7 +193,7 @@ test "what is known of a card outlives its deletion for a while, as that may be 
             // A card that is gone has nobody wake up.
             assert next.is_some() == (boards.cards.len() > 0)
         } }
-        for (what, count) in [("looks", w.looks.len()), ("tries", w.settling.len()), ("settled", w.settled.len()), ("left alone", w.left_alone.len()), ("labels", w.labels.len())] {
+        for (what, count) in [("looks", w.looks.len()), ("told", w.told.len()), ("heard", w.heard.len()), ("tries", w.settling.len()), ("settled", w.settled.len()), ("left alone", w.left_alone.len()), ("labels", w.labels.len())] {
             std.test.assert_eq("$what at $when", count, left)
         }
     }

@@ -59,6 +59,7 @@ impl App<Two, Told> for Pair {
         match event {
             .CloseAsked { .. } => .Some(.Close)
             .Folder { win: .Second, path: "/work/Gärten" } => .Some(.Open)
+            .Front { is: false } => .Some(.Open)
             _ => .None
         }
     }
@@ -133,6 +134,20 @@ test "a folder the user picked is told once, to the window that is still there" 
         let none: [u64; 2] = [0; 2]
         assert l.seat.app.open.len() == 1 && Native.folder_next(mut none) == 0
         for p in mut l.panes { p.gone = true }
+        l.close_gone()
+    }
+}
+
+test "an app that isn't in front hears so first thing, and not again" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: [.Second], draft: kit.composer.Draft.new("") }
+        let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: move app, win: .None } }
+        l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+        l.look_around()
+        assert l.seat.app.open == [Two.Second]
+        l.seat.app.open = [.First]
+        l.look_around()
+        assert l.seat.app.open == [Two.First]
         l.close_gone()
     }
 }

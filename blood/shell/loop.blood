@@ -42,6 +42,8 @@ pub struct Loop<A, Win, Msg> {
     priv panes: Vec<Pane<Win, Msg>> = []
     /// What AppKit was last told, so that it hears only of changes.
     priv system: Option<System> = .None
+    /// What the app was last told.
+    priv front: Option<bool> = .None
     priv tints: Vec<f32> = []
     priv bar: Menu<Msg>
     /// Whether the app may want another menu bar than `bar`.
@@ -247,13 +249,18 @@ priv fn system_of(bits: u64) -> System {
 }
 
 /// Tells the app what changed around it.
-priv fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     let bits = Native.system()
     let is = system_of(bits)
     if l.system is .None || l.system is .Some(was) && was != is {
         l.system = .Some(is)
         for p in mut l.panes { p.scene.prefer(motion_of(is)) }
         l.hear(.System { is })
+    }
+    let front = Native.front() == 1
+    if l.front != .Some(front) {
+        l.front = .Some(front)
+        l.hear(.Front { is: front })
     }
     for i in 0..l.panes.len() {
         let host = l.panes[i].shell.host_handle()

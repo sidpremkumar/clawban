@@ -1,0 +1,90 @@
+/// The engine with the real rules of boards and missions.
+namespace engine
+
+bundle Real = { files.Fake, rules.Rules, missions.Rules, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes }
+const OTHERS: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 9 } }
+const BRIEF: str = "**Goal** Keep the beds wet all summer without anybody carrying water to them.\n**Context** Mission Grow, first stage.\n**Steps** 1. Add Beds in Sources/Garden/Beds.swift. 2. Open the tap each morning at six. 3. Close it once the soil is wet.\n**Done when**\n- [ ] The beds are wet at seven\n**Verify** Run the app, set the clock to six, and look at the beds at seven.\n**Out of scope** Seeds.\n**Proof** Run the app, wait until seven; save a screenshot of the wet beds to /tmp/beds.png."
+
+/// The board has a captain and two missions with a mate each. The first waits for an answer.
+fn with_missions() -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad, data.Refused } {
+    let o: Owner = opened("one")?
+    seat_somebody(mut o)
+    o.seen.files = .Some([])
+    o.boards.value.boards[0].value.columns = [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, name: "Todo", role: .Todo })]
+    let all: Vec<json.Kept<data.Mission>> = []
+    for (id, name) in [(MISSION, "mate"), (OTHERS, "other")] {
+        let mate: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: name.clone() } }
+        all.push(json.keep(data.Mission { goal: "Grow", id, mate: .Some(json.keep(mate)), phase: .Planning, title: "Grow $name" }))
+    }
+    all[0].value.questions = [json.keep(data.Question { id: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, question: "How deep?" })]
+    o.boards.value.missions.insert(HOME.text(), all)
+    let _ = o.act(asked_by(.User, .Edit { mission: MISSION, edits: [.Notes("Begun")] }), AT)?
+    o
+}
+fn on_disk() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("$FOLDER/$FILE")? }
+
+test "the user's word on a mission is passed on by its own mate and its board's captain, and by nobody else" {
+    let away: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+    let may: Vec<data.Caller> = [.User, .MissionMate { board: HOME, mission: MISSION }, .Captain { board: HOME }]
+    let others: Vec<data.Caller> = [.MissionMate { board: HOME, mission: OTHERS }, .Captain { board: away }, .Minion { board: HOME }, .CardAgent { board: HOME, card: FIRST }, .Agent, .Clawban]
+    provide { Real } {
+        for by in others {
+            let o: Owner = with_missions()?
+            let (file, boards): (str, json.Kept<data.Workspace>) = (on_disk()?, o.boards.clone())
+            for what in passed_on() {
+                let done: Done = o.act_all([asked_by(by, what), asked_by(by, .Together([what.clone()]))], AT)
+                assert done.answers.all({ a => a.is_err() }) && done.after.is_empty()
+            }
+            assert o.boards == boards && on_disk()? == file
+        }
+        for by in may {
+            let o: Owner = with_missions()?
+            let _ = o.act(asked_by(by, passed_on()[0]), AT)?
+            let m: data.Mission = o.boards.value.missions.values_view()[0][0].value.clone()
+            assert m.questions.is_empty() && m.decisions.len() == 1 && on_disk()?.contains("How deep?")
+        }
+    }
+}
+
+test "a plan that was changed since the user read it isn't approved, and the right one goes into Build in one save with its cards" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        let mate: data.Caller = .MissionMate { board: HOME, mission: MISSION }
+        let _ = o.act(asked_by(.User, passed_on()[0]), AT)?
+        for plan in ["Dig.", "Dig deeper."] {
+            let stage: data.StageDraft = data.StageDraft { brief: BRIEF, id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 7, lo: 1 } }, title: "Beds" }
+            let _ = o.act(asked_by(mate, .Submit { mission: MISSION, plan: plan.clone(), stages: [stage], edits: [] }), AT)?
+        }
+        let (file, boards): (str, json.Kept<data.Workspace>) = (on_disk()?, o.boards.clone())
+        let old: Done = o.act_all([asked_by(.User, .Approve { mission: MISSION, plan_revision: .Some(1), skip_review: true })], AT)
+        assert old.answers[0].is_err() && old.after.is_empty() && o.boards == boards && on_disk()? == file
+        // With the folder gone it can't be saved, and then there is neither.
+        let yes: data.Ask = asked_by(.User, .Approve { mission: MISSION, plan_revision: .Some(2), skip_review: true })
+        std.sys.Fs.remove_tree(FOLDER)?
+        assert o.act_all([yes.clone()], AT).answers[0].is_err() && o.boards == boards
+        std.sys.Fs.make_dir_all(FOLDER)?
+        let _ = o.act(yes, AT)?
+        let saved: data.Workspace = std.json.decode<json.Kept<data.Workspace>>(on_disk()?)?.value
+        let m: data.Mission = saved.missions.values_view()[0][0].value.clone()
+        assert m.phase == .Build && saved.cards.len() == 3 && saved.cards[2].value.title == "Beds" && m.stages[0].value.card_id == .Some(saved.cards[2].value.id)
+    }
+}
+
+test "when the user completes or reopens a board, its threads are settled as by the user, and no worktree goes" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t" } }))
+        for (done, count) in [(true, 4u64), (false, 3)] {
+            let came: Done = o.act_all([data.Ask { change: "done $done", by: .User, command: .Board(.Complete { board: HOME, done }) }], AT)
+            assert came.answers[0].is_ok() && came.after.len() == count && came.after.all({ e => e.by_user })
+            assert came.after.all({ e => e.command is .Crew(.Settle { settled, .. }) && settled == done || done && e.command == .Agent(.Settle { card: FIRST, settled: true, remove_worktree: false }) })
+        }
+    }
+    let answer: data.Answer = data.Answer { made: [], notes: [] }
+    let away: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+    let others: Vec<data.Command> = [
+        .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true }), .Agent(.Settle { card: FIRST, settled: false, remove_worktree: false }), .Agent(.Detach { card: FIRST })
+        .Crew(.Settle { board: away, seat: .Captain, settled: true }), .Crew(.Settle { board: HOME, seat: .Captain, settled: false })
+    ]
+    for command in others { assert !is_the_ask(.Board(.Complete { board: HOME, done: true }), answer, command) }
+}

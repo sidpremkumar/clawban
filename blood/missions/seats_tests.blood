@@ -22,6 +22,15 @@ priv fn World.links(mut w: World, project: str) {
         .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: project.clone() }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "T", team_name: "Team" }))
     }
 }
+/// A mission that syncs with the milestones of "p-1".
+priv fn synced() -> World fails { std.json.Bad } {
+    let w: World = World.new()?
+    w.links("p-1")
+    let m: data.Mission = w.m()
+    m.sync_to_linear = true
+    w.set(m)
+    w
+}
 /// A mission the user just started planning.
 priv fn fresh() -> World fails { std.json.Bad } {
     let w: World = World.new()?
@@ -39,11 +48,19 @@ test "a new mission's mate is told, and so is the captain" {
     assert w.told().ends_with("captain: [Clawban] Mission \"Offline mode\" started planning with its own mate.\n")
     // One that was started beside it, or after somebody else, doesn't get the mission. One that takes over from it does.
     for was in ["", "t-0"] { assert w.seats(seated("t-2"), was).contains("Somebody else took that mission over") && w.mate() == "t-1" }
-    assert w.seats(seated("t-3"), "t-1") == "" && w.mate() == "t-3" && w.told() == ""
+    // What the one before left stays on the mission, the next goes on watching its pull requests, and one that is refused changes nothing.
+    let left: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "/tmp/m.md", session_id: seated("t-1").thread_id, written_at: LATER }
+    w.boards.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: LATER, thread_id: seated(who).thread_id, url: "https://github.com/o/r/pull/7" }) for who in ["mcp:T-1", "captain"]]
+    for (was, taken) in [("t-0", false), ("t-1", true)] {
+        let took: str = w.notices(.Crew { board: board_id(), seat: .MissionMate(mission_id()), was: .Some(seated(was).thread_id), now: seated("t-3"), handoff: .Some(left.clone()) })
+        assert took.is_empty() == taken && w.m().handoff_digest == (if taken { .Some(json.keep(left.clone())) } else { .None })
+        assert [watch.value.thread_id.text.clone() for watch in w.boards.boards[0].value.watched_prs] == [if taken { "t-3" } else { "mcp:T-1" }, "captain"]
+    }
+    assert w.mate() == "t-3" && w.told() == ""
     // It goes only when the mission is over.
     let gone: data.Coordinator = data.Coordinator { settled: .Some(true), ..seated("t-3") }
-    w.gets_mate(gone)
-    assert w.mate() == "t-3"
+    assert w.seats(gone, "") == "" && w.mate() == "t-3"
+    assert w.notices(.Crew { board: board_id(), seat: .MissionMate(nil<base.of.Mission>()), was: .None, now: seated("t-4"), handoff: .None }).contains("That mission was deleted")
     for over in [data.Phase.Cancelled, .Done] { w.phase(over); assert w.seats(seated("t-4"), "t-3").contains("That mission was over") && w.mate() == "t-3" }
     w.gets_mate(seated("t-3"))
     w.gets_mate(gone)
@@ -86,7 +103,7 @@ test "a mate that couldn't start is asked for again when the same tab is opened,
 }
 
 test "a change in Linear is taken over, unless the mission changed too" {
-    let w: World = World.new()?
+    let w: World = synced()?
     assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == "" && w.m().title == "Offline mode"
     assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Goal("Trails open offline")] }) == ""
     let read: data.MissionLinear = data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Offline trails", ..as_written() }
@@ -109,7 +126,7 @@ test "a change in Linear is taken over, unless the mission changed too" {
 }
 
 test "a change in Linear waits while the user reads the plan" {
-    let w: World = World.new()?
+    let w: World = synced()?
     assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == "" && w.does(mate(), submitting(numbered(2), [])) == ""
     let there: data.Noticed = .MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Theirs", ..as_written() } }
     let before: data.Mission = w.m()
@@ -118,6 +135,32 @@ test "a change in Linear waits while the user reads the plan" {
     for what in [data.MissionCommand.Approve { mission: mission_id(), plan_revision: .Some(1), skip_review: true }, .SendBack { mission: mission_id(), plan_revision: .Some(1), note: .None }] {
         let own: World = w.clone()
         assert own.does(.User, what) == "" && own.notices(there) == "" && own.m().goal == "Their goal" && own.m().title == "Theirs"
+    }
+}
+
+test "what a sync says too late changes nothing, and a new milestone is noted while the user reads" {
+    let w: World = synced()?
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == ""
+    let (known, new): (data.MissionLinear, data.MissionLinear) = (data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Theirs", ..as_written() }, data.MissionLinear { milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms-2" }, pushed_goal: "Cut off", ..as_written() })
+    // The board's project by now, whether the mission syncs, whether an amendment waits, what comes, and what is left of it.
+    let cases: Vec<(str, bool, bool, data.MissionLinear, str)> = [
+        ("p-2", true, false, known.clone(), "ms-1 Offline mode"), ("", true, false, known.clone(), "ms-1 Offline mode"), ("p-1", false, false, known.clone(), "ms-1 Offline mode")
+        ("p-1", true, true, known.clone(), "ms-1 Offline mode"), ("p-1", true, true, new.clone(), "ms-2 Offline mode"), ("p-1", true, false, new, "ms-2 Offline mode"), ("p-1", true, false, known, "ms-1 Theirs")
+    ]
+    for (project, syncs, amended, linear, want) in cases {
+        let own: World = w.clone()
+        own.links(project)
+        let m: data.Mission = own.m()
+        m.sync_to_linear = syncs
+        if amended { m.amendments = [json.keep(data.Amendment { reason: "rain", seq: 1, summary: "" })] }
+        own.set(m)
+        assert own.notices(.MilestoneSaved { mission: mission_id(), linear: linear.clone() }) == "" && own.last.log == []
+        let after: data.Mission = own.m()
+        let .Some(to) = after.linear.clone() else { assert false; return }
+        std.test.assert_eq("$project $syncs $amended", "${to.value.milestone_id.text} ${after.title}", want)
+        // All else is as it was. A goal that Linear cut short isn't taken for a change made there.
+        if want == "ms-1 Offline mode" { assert after == m }
+        if want == "ms-2 Offline mode" { assert data.Mission { linear: m.linear.clone(), ..after } == m }
     }
 }
 
@@ -133,4 +176,31 @@ test "what waits on the user goes along with their words" {
     assert w.reminds(.MissionMate(mission_id())).starts_with("\n\n[Clawban] Question cards still waiting on the user") && w.reminds(.MissionMate(mission_id())).ends_with("\n- Q1 Which edit wins?")
     w.phase(.Cancelled)
     assert w.reminds(.Captain) == ""
+}
+
+/// A handoff that `thread` left this many minutes ago.
+priv fn left(place: str, thread: str, minutes: i64) -> Option<json.Kept<data.HandoffDigest>> {
+    .Some(json.keep(data.HandoffDigest { path_or_canvas: place.clone(), session_id: base.TextId<base.of.Thread> { text: thread.clone() }, written_at: base.Moment { ms: LATER.ms - minutes * 60_000 } }))
+}
+
+test "the notes a coordinator writes count as its handoff, and short ones don't replace a whole one it just left" {
+    let whole: str = "**Goal:** Trails open offline\n**State:** S1 merged\n**Open:** S2\n**Next:** Start S2\n**Blockers:** none"
+    // Who writes what, the handoff that is there, who is the mission's mate, and whether the notes count.
+    let rows: Vec<(data.Caller, data.MissionEdit, Option<json.Kept<data.HandoffDigest>>, data.Coordinator, bool)> = [
+        (mate(), .Notes("S1 is done"), .None, seated("t-1"), true), (.Captain { board: board_id() }, .Notes("S1 is done"), .None, seated("t-1"), true)
+        (mate(), .Notes("S1 is done"), left("canvas:c-1", "t-1", 5), seated("t-1"), false), (.Captain { board: board_id() }, .Notes("S1 is done"), left("canvas:c-1", "t-cap", 120), seated("t-1"), false)
+        (mate(), .Notes(whole.clone()), left("canvas:c-1", "t-1", 5), seated("t-1"), true), (.Captain { board: board_id() }, .Notes("S1 is done"), left("canvas:c-1", "t-cap", 121), seated("t-1"), true)
+        (mate(), .Notes("S1 is done"), left("canvas:c-1", "t-old", 5), seated("t-1"), true), (mate(), .Notes(" "), .None, seated("t-1"), false), (mate(), .Goal(whole.clone()), .None, seated("t-1"), false)
+        (.User, .Notes(whole.clone()), .None, seated("t-1"), false), (.Agent, .Notes(whole.clone()), .None, seated("t-1"), false), (mate(), .Notes(whole.clone()), .None, data.Coordinator { settled: .Some(true), ..seated("t-1") }, false)
+        (.MissionMate { board: nil<base.of.Board>(), mission: mission_id() }, .Notes(whole.clone()), .None, seated("t-1"), false)
+    ]
+    for (by, change, before, sits, counts) in rows {
+        let w: World = World.new()?
+        w.set(data.Mission { mate: .Some(json.keep(sits.clone())), handoff_digest: before.clone(), ..w.m() })
+        w.boards.boards[0].value.handoff_digest = before.clone()
+        assert w.does(by, .Edit { mission: mission_id(), edits: [change.clone()] }) == ""
+        let new: Option<json.Kept<data.HandoffDigest>> = if counts { left("mission-notes:$MISSION", if by is .Captain { .. } { "t-cap" } else { "t-1" }, 0) } else { before.clone() }
+        let (of_board, of_mission): (Option<json.Kept<data.HandoffDigest>>, Option<json.Kept<data.HandoffDigest>>) = if by is .Captain { .. } { (new, before.clone()) } else { (before.clone(), new) }
+        assert w.boards.boards[0].value.handoff_digest.clone() == of_board && w.m().handoff_digest == of_mission
+    }
 }
