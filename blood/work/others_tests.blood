@@ -28,7 +28,7 @@ test "a file is made, replaced with its mode, and removed, and a link stays a li
         provide { OtherFiles } {
             assert outside.Others.load(file)?.is_none()
             outside.Others.save(file, .None, bytes("old"))?
-            assert outside.Others.load(file)? == bytes("old") && std.sys.Fs.lstat(file)?.mode & 511 == 420
+            assert outside.Others.load(file)? == bytes("old") && std.sys.Fs.lstat(file)?.mode & 511 == 384
             for mode in [416u32, 438, 384] {
                 allow(file, mode)?
                 outside.Others.save(file, bytes("old"), bytes("new"))?

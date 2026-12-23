@@ -3,8 +3,8 @@
 namespace work
 
 const MOST_FILE: u64 = 16_777_216
-/// Readable by all, as an editor makes a file. One that is there keeps its own.
-const NEW_FILE_MODE: u32 = 420 // 0644
+/// For the user alone: a new file can be the copy of one with keys in it. One that is there keeps its own.
+const NEW_FILE_MODE: u32 = 384 // 0600
 
 pub layer OtherFiles: outside.Others needs { Sys, std.os.Libc, std.sys.Fs, std.sys.Random } {
     fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { whole(path)? }
