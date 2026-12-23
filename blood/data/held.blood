@@ -1,0 +1,74 @@
+/// What the app keeps of the engine's pages, so that a keystroke or a redraw asks for nothing and goes through no boards.
+namespace data
+
+/// A page as the engine gave it, never changed in place. When it reads differently, it has another `revision`.
+pub struct Held { pub read: Read, pub revision: u64, pub page: Page }
+
+/// The pages on screen. A screen draws from `held[i]`, with `i` from `find`. Only `refresh` asks the engine.
+pub struct Pages {
+    pub held: Vec<Held> = []
+    priv stale: Vec<Read> = []
+    priv revision: u64 = 0
+}
+
+/// What a screen made of a page, such as a sorted list. It is good until the page's revision changes, and the minute where
+/// the clock matters; else `minute` is always 0.
+@derive(Copy) pub struct Made<T> { pub revision: u64, pub minute: i64, pub value: T }
+
+pub fn Made.is_current<T>(made: Made<T>, revision: u64, minute: i64) -> bool { made.revision == revision && made.minute == minute }
+
+pub fn Pages.find(pages: Pages, what: Read) -> Option<u64> {
+    for i in 0..pages.held.len() { if pages.held[i].read == what { return .Some(i) } }
+    .None
+}
+
+/// Notes which pages are old. It asks for nothing yet.
+pub fn Pages.heard(mut pages: Pages, news: News) {
+    for held in pages.held {
+        let is_old: bool = news.missed
+        for event in news.events {
+            if event is .Changed(topic) { is_old = is_old || held.read.shows(topic) }
+        }
+        if is_old && !pages.stale.contains(held.read) { pages.stale.push(held.read.clone()) }
+    }
+}
+
+/// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing.
+pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>) needs { Engine } fails { Refused, Gone } {
+    pages.held.retain { h => shown.contains(h.read) }
+    pages.stale.retain { r => shown.contains(r) }
+    for what in shown {
+        let at: Option<u64> = pages.find(what)
+        if at.is_some() && !pages.stale.contains(what) { continue }
+        let page: Page = Engine.read(what)?
+        pages.stale.retain { r => r != what }
+        if at is .Some(i) {
+            if pages.held[i].page == page { continue }
+            pages.revision += 1
+            pages.held[i] = Held { read: what.clone(), revision: pages.revision, page }
+        } else {
+            pages.revision += 1
+            pages.held.push(Held { read: what.clone(), revision: pages.revision, page })
+        }
+    }
+}
+
+/// Whether a page has to be read again when `topic` changed. Lists to choose from and searches are read when they open.
+pub fn Read.shows(what: Read, topic: Topic) -> bool {
+    match what {
+        .Boards => topic == .Boards
+        .Board(board) => topic == .Board(board)
+        .Card(card) => topic == .Card(card)
+        .Inbox(.Some(board)) => topic == .Inbox(board)
+        .Inbox(.None) => topic is .Inbox(_)
+        .Missions(board) => topic == .Missions(board)
+        .Bridge => (topic is .Boards || topic is .Card(_) || topic is .Inbox(_) || topic is .Missions(_))
+        .Pulls(board) => topic == .Pulls(board)
+        .Pull(url) => topic == .Pull(url.clone())
+        .Canvas { canvas, .. } => topic == .Canvas(canvas.clone())
+        .Chat { thread, .. } => topic == .Chat(thread.clone())
+        .Settings => topic is .Settings
+        .Health => topic is .Health
+        _ => false
+    }
+}
