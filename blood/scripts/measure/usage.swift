@@ -8,7 +8,7 @@
 // Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
 // frames, the processes, what the window server used and what everything but the app used (% of one core), and why the run is
 // spoiled ("-" when it isn't). SAMPLES gets one line a second. The first touch ends the app at once, and the line says "thrown away";
-// not with $MEASURE_USED. $MEASURE_FAKE is a test's file of facts, such as "idle 400 mic 1"; no window is waited for, and the run is spoiled.
+// $MEASURE_FAKE is a test's file of facts, such as "idle 400 mic 1"; no window is waited for, and the run is spoiled.
 // ACTION: none | hide | roll:X,Y (the wheel, 40 points 120 times a second, two seconds down and two up) | drag:X,Y,TOX (takes
 // the card at X,Y and sweeps it up and down the column at TOX, 120 moves a second). X and Y count from the window's top left.
 // The events go to the app's own window, never through the real pointer. From blood/spikes/board/scripts/usage.swift.
@@ -153,6 +153,8 @@ if a.count == 3, a[1] == "touched" || a[1] == "end", let pid = pid_t(a[2]), pid 
 }
 guard a.count > 9, a[1] == "run" || a[1] == "try", let dashes = a.firstIndex(of: "--") else { fail("see the top of usage.swift") }
 let settle = Double(a[5])!, seconds = Int(a[6])!, action = a[7], command = Array(a[(dashes + 1)...])
+// So that no real window ever gets past the rule on a test's word.
+if faked("idle") != nil, FileManager.default.contents(atPath: command[0])?.starts(with: Data("#!".utf8)) != true { fail("made-up facts are for a test's script, not for an app") }
 
 struct Shared { var frames: UInt64 = 0, active: UInt64 = 0, covered: UInt64 = 0, changes: UInt64 = 0 }
 FileManager.default.createFile(atPath: a[2], contents: Data(count: 4096))
@@ -247,15 +249,13 @@ func act(on pid: pid_t) {
 }
 
 var spoiled = Set(busy().map { "\($0) ran" })
-if ProcessInfo.processInfo.environment["MEASURE_USED"] == nil {
-    Thread.detachNewThread {
-        _ = waitToStop()
-        gate.lock()
-        // The app, and whoever takes its picture.
-        below(getpid()).forEach { kill($0, SIGKILL) }
-        print("0\t0\t0\t0\t0\t0\t-\t0\t0\tthrown away")
-        exit(0)
-    }
+Thread.detachNewThread {
+    _ = waitToStop()
+    gate.lock()
+    // The app, and whoever takes its picture.
+    below(getpid()).forEach { kill($0, SIGKILL) }
+    print("0\t0\t0\t0\t0\t0\t-\t0\t0\tthrown away")
+    exit(0)
 }
 let began = now(), pid = start()
 while window(of: pid) == nil {

@@ -69,6 +69,7 @@ with tempfile.TemporaryDirectory() as place:
         slowest = max(slowest, time.monotonic() - touched)
         assert not alive(seconds), f"{when}: left 5 s after the touch: {alive(seconds)}"
         ended(run, 0, "thrown away")
+    ended(usage("idle 400 window 1", "try", *["-"] * 3, 1, 1, "none", "-", "--", "/usr/bin/true")[1], 2, "not for an app")
     app = subprocess.Popen(["/bin/bash", "-c", f"/bin/sleep 62.{os.getpid()} & wait"])
     file, guard = usage("idle 400", "end", app.pid)
     time.sleep(0.3)
@@ -76,4 +77,4 @@ with tempfile.TemporaryDirectory() as place:
     file.write_text("idle 400 locked 1")
     ended(guard, 0, "the screen is locked")
     assert app.wait(5) == -9 and not alive(f"62.{os.getpid()}"), "usage end left something"
-print(f"OK: {len(MAY)} answers to may, 4 to touched, 1 to end, and a touch at {len(RUNS)} moments of a run, all gone after {slowest:.2f} s at most")
+print(f"OK: {len(MAY)} answers to may, 4 to touched, 1 to end, no real app on made-up facts, and a touch at {len(RUNS)} moments of a run, all gone after {slowest:.2f} s at most")

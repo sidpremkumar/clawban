@@ -24,10 +24,11 @@ over 100% of a core runs (20% for `replayd`, `shot` and `eyes`), nor the whole a
 
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
-asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display awake, as a film does (`caffeinate`, `powerd` and
-Caffeine don't count). The first touch ends the app at once, any other of these reasons within a second, and that run is thrown away. It is made again once the Mac has been
-left alone for another 5 minutes, and the finished ones stay. The table says how many were thrown away. `--try` keeps to this too, unless
-`--while-used` says otherwise.
+asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display
+awake, as a film does (`caffeinate`, `powerd` and Caffeine don't count). The first touch ends the app at once, any other of these reasons
+within a second, and that run is thrown away. It is made again once the Mac has been left alone for another 5 minutes, and the finished
+ones stay. The table says how many were thrown away. `--try` keeps to this too, and nothing turns it off: to try the script while
+someone is at the Mac, there is `usage_tests.py`, which opens no window.
 
 Other scripts can use the same commands. They need nothing else from here: `swiftc -O usage.swift -o usage`. Each prints one line
 with the reason, and nothing when a window may open:
