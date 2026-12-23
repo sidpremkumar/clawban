@@ -101,7 +101,10 @@ test "no agent takes a card out of an open mission, or puts it into one, by edit
     let ways: Vec<Option<base.Id<base.of.Mission>>> = [.None, .Some(mission_id())]
     for to in ways {
         let edits: Vec<data.CardEdit> = [.Notes("n"), .Mission(to)]
-        for what in [data.Command.Card(.Edit { card, edits: edits.clone() }), .Card(.Add { board, cards: [data.CardDraft { title: "t", column: .None, local_only: false, edits: edits.clone(), id: .None }] })] {
+        let edit: data.CardCommand = .Edit { card, edits: edits.clone() }
+        let add: data.CardCommand = .Add { board, cards: [data.CardDraft { title: "t", column: .None, local_only: false, edits: edits.clone(), id: .None }] }
+        let part: data.CardCommand = .Together([.Edit { card, edits: [.Notes("n")] }, edit.clone()])
+        for what in [data.Command.Card(edit), .Card(add), .Card(part)] {
             for by in [mate(), data.Caller.Agent, .Captain { board }, .Minion { board }, .CardAgent { board, card }] { assert w.leaves(by, what).starts_with("An agent puts cards into a mission") }
             assert w.leaves(.User, what) == "" && w.leaves(.Clawban, what) == ""
         }

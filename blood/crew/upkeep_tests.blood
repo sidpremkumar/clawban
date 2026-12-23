@@ -150,6 +150,10 @@ priv fn crewed(captain: Option<u32>, minion: Option<u32>) -> data.Workspace {
     w.boards[0].value.minion = knows("min", minion)
     w
 }
+priv fn sits_in_rex() -> Option<json.Kept<data.Coordinator>> {
+    .Some(json.keep(data.Coordinator { runtime: .Some(.Rex), started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "rex:block:1" } }))
+}
+priv fn is_idle(id: str, filled: Option<data.Filled>) -> Found { Found { thread: base.TextId<base.of.Thread> { text: id.clone() }, filled, status: .Some(.Idle) } }
 /// Both know all, and their sessions have the tools of this build.
 priv fn at_rest() -> data.Workspace { crewed(.Some(data.INSTRUCTIONS), .Some(data.INSTRUCTIONS)) }
 priv fn current() -> Sessions {
@@ -276,9 +280,19 @@ test "a thread is gone once T3 said so twice, later when it knows none of them, 
     }
     // One that can't be read isn't gone, and one that is there again isn't any more.
     let unread: Vec<(str, outside.Failed)> = [("agents.sees min", outside.Failed { fault: .Unreadable, why: "No." })]
-    assert (provide { std.sys.Clock.Test } { live(House { boards: at_rest() }, outside.Known { agents: both(), fails: unread }, current()) }).house.saw.is_empty()
+    assert gone_since(provide { std.sys.Clock.Test } { live(House { boards: at_rest() }, outside.Known { agents: both(), fails: unread }, current()) }).is_empty()
     let back: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later: [(100, .Threads(both()))] }, outside.Known { agents: [thread("cap", .Idle)] }, current()) }
-    assert gone_since(back) == [(60, "min")] && back.house.saw.len() == 2 && back.house.saw[1] == (120, [])
+    assert gone_since(back) == [(60, "min")] && back.house.saw.len() == 3 && back.house.saw[1].1[1].status == .Some(.Missing)
+    assert back.house.saw[2] == (120, [is_idle("cap", .None), is_idle("min", .None)])
+}
+
+test "how a coordinator's thread is, and whether it asks the user, is said when it changes" {
+    let asks: data.Agent = thread("cap", .Waiting)
+    asks.waiting_request = .Some("Which?")
+    let later: Vec<(i64, Step)> = [(100, .Threads([thread("cap", .Running), thread("min", .Idle)])), (200, .Threads([asks, thread("min", .Idle)])), (300, .Threads([thread("min", .Idle)]))]
+    let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later }, outside.Known { agents: both() }, current()) }
+    let told: Vec<(i64, Option<data.AgentStatus>, bool)> = [(one.0, one.1[0].status, one.1[0].needs_user) for one in e.house.saw]
+    assert told == [(0i64, .Some(.Idle), false), (120, .Some(.Running), false), (240, .Some(.Waiting), true), (360, .Some(.Missing), false)]
 }
 
 test "a session is measured while the user sees its board, and only after news of it" {
@@ -289,8 +303,7 @@ test "a session is measured while the user sees its board, and only after news o
     ]
     let known: outside.Known = outside.Known { agents: both(), filled: by_key([("cap", size(9))]) }
     let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later }, known, current()) }
-    let cap: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "cap" }
-    assert [one.1.clone() for one in e.house.saw] == [[Found { thread: cap.clone(), filled: .Some(size(tokens)) }] for tokens in [9u64, 150_000, 160_000]]
+    assert [one.1.clone() for one in e.house.saw] == [[is_idle("cap", .Some(size(tokens))), is_idle("min", .None)] for tokens in [9u64, 150_000, 160_000]]
     assert e.count("agents.filled") == 5 && e.house.saw[2].0 == 900
 }
 
@@ -331,13 +344,15 @@ test "a mission's own mate hears of new instructions, and coordinators in Rex ar
     assert (provide { std.sys.Clock.Test } { live(House { boards: w, ends_s: 50 }, outside.Known { agents }, current()) }).house.did == ["0 tell mm all", "0 knows mm"]
     let rex: data.Workspace = crewed(.None, .None)
     rex.boards[0].value.minion = .None
-    let pane: data.Coordinator = data.Coordinator { runtime: .Some(.Rex), started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "rex:block:1" } }
-    rex.boards[0].value.captain = .Some(json.keep(pane))
+    rex.boards[0].value.captain = sits_in_rex()
     let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: rex, ends_s: 170 }, outside.Known {}, Sessions {}) }
     assert e.house.did.is_empty() && e.asked.len() == 3 && e.count("agents.filled") == 3
 }
 
-test "what the user clicks asks nobody outside anything, but another board is looked at right away" {
+test "what the user clicks asks neither T3 nor Rex anything, but another board is looked at right away" {
+    // One of the two is in Rex, which has no news and is measured less often.
+    let mixed: data.Workspace = at_rest()
+    mixed.boards[0].value.minion = sits_in_rex()
     // T3 has something new of the captain all the while. The engine has ten events between two questions, and the next isn't put off by them.
     let writes: Vec<(i64, Step)> = [(80, .Writes("cap"))]
     let clicks: Vec<(i64, Step)> = writes.clone()
@@ -345,13 +360,13 @@ test "what the user clicks asks nobody outside anything, but another board is lo
     let evenings: Vec<Evening> = []
     for later in [writes, clicks] {
         let known: outside.Known = outside.Known { agents: both(), filled: by_key([("cap", size(9))]) }
-        evenings.push(provide { std.sys.Clock.Test } { live(House { boards: at_rest(), ends_s: 110, later: later.clone() }, known, current()) })
+        evenings.push(provide { std.sys.Clock.Test } { live(House { boards: mixed.clone(), ends_s: 110, later: later.clone() }, known, current()) })
     }
     assert evenings[1].house.wakes == evenings[0].house.wakes + 10 && evenings[1].count("agents.news") == 8
     std.test.assert_eq("what it asked", evenings[1].asked, evenings[0].asked)
-    // The last question was five seconds ago.
+    // The last question was five seconds ago. The first look was at the captain's title.
     let opened: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false, ends_s: 70, later: [(65, .Shows(true))] }, outside.Known { agents: both(), filled: by_key([("cap", size(9))]) }, current()) }
-    assert opened.house.saw.len() == 1 && opened.house.saw[0].0 == 65
+    assert [one.0 for one in opened.house.saw] == [0i64, 65]
     let at: base.Moment = base.Moment { ms: 100_000 }
     for (now_ms, due) in [(100_000i64, false), (114_999, false), (115_000, true), (99_999, true)] { assert is_due(.Some(at), MEASURED, base.Moment { ms: now_ms }) == due }
 }

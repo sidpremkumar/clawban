@@ -61,6 +61,10 @@ test "a thread's card has its link, its agent and its project" {
     let w: data.Workspace = world()
     let _ = with_issues(mut w, taking("x", .None, GARDEN), saw([a_thread("x", .Idle, [])]), data.Settings {})?
     assert w.cards[0].value.notes == "Imported from T3: thread x" && w.cards[0].value.t3.is_none()
+    // A name of its own stays, whatever the thread is called later.
+    let own_name: data.Command = .Agent(.Import { board: n<base.of.Board>(GARDEN), thread: text_of("y"), card: .None, column: .None, ticket: .None, hands_off: false, title: .Some("Mine") })
+    let _ = with_issues(mut w, own_name, saw([a_thread("y", .Idle, [])]), data.Settings {})?
+    assert w.cards[1].value.title == "Mine" && w.cards[1].value.title_follows_thread.is_none()
 }
 
 test "a session has an issue if that is asked for, else if the board says so" {
@@ -211,6 +215,12 @@ test "a pane of the user's gets a card of its own, once, and always hands-off" {
     assert place.value.repo_path == "/work/trailhead" && place.value.repo_title == "trailhead" && agent.value.worktree_path == .Some("/work/trailhead")
     assert agent.value.thread_id == text_of("rex:block:1") && agent.value.runs_in() == .Rex && agent.value.status == .Running
     assert pane.value.agent_id.text == "cb_00000000000000010000000000000001" && pane.value.worktree_kind == .None && pane.value.cli == .Codex
+
+    // Whoever brings it in may know better what it is.
+    let better: data.Workspace = world()
+    let called: data.Command = .Agent(.Import { board: n<base.of.Board>(GARDEN), thread: text_of("rex:block:1"), card: .None, column: .None, ticket: .None, hands_off: false, title: .Some(" Paths "), cli: .Some(.Agy) })
+    let _ = with_issues(mut better, called, saw([a_pane("block:1")]), data.Settings {})?
+    assert better.cards[0].value.title == "Paths" && better.cards[0].value.agent is .Some(theirs) && theirs.value.rex is .Some(seen) && seen.value.cli == .Agy
 
     // What is wrong with the pane, and what is said.
     let on_card: str = "That Rex pane is on a card already. [Explore]"
