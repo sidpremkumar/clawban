@@ -11,7 +11,7 @@ test "in a dry run a request passes when it is a GET or says that it reads" {
     defer Shared.release_mutex<System>(move state)
     provide { FakeSystem(state) } { provide { DryRun } {
         assert Web.ask(Request { url: "a" })?.status == 200 && Web.ask(Request { method: "POST", url: "b", reads: true })?.status == 200
-        for method in ["POST", "PUT", "PATCH", "DELETE", "get"] { assert (try Web.ask(Request { method, url: "c" })).is_err() }
+        for method in ["POST", "PUT", "PATCH", "DELETE", "get"] { assert (try Web.ask(Request { method: method.clone(), url: "c" })).is_err() }
     } }
     assert asked(state) == ["GET a", "POST b"]
 }
