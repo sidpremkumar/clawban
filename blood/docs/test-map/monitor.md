@@ -349,21 +349,21 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/crew/tests.rs` `the_chosen_number_of_stages_at_once_is_said_everywhere` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `the_users_instructions_come_last` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_new_captain_takes_the_seat_and_knows_the_instructions` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | `crew/seats_tests.blood` "no coordinator starts without a place, in the other app, or for a mission that is over" |
 | `clawban-engine/src/crew/tests.rs` `a_dry_run_seats_nobody` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `the_minion_starts_first_so_the_captain_knows_of_it` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_captain_that_runs_is_told_of_its_new_minion` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_rex_captain_is_let_go_of_only_once_its_successor_runs` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_captain_can_start_in_another_cli_than_the_boards` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/tests.rs` `a_captain_can_start_in_another_cli_than_the_boards` | `crew/seats_tests.blood` "in Rex a coordinator gets a pane for its seat, in the command line for it" |
 | `clawban-engine/src/crew/tests.rs` `an_emptied_seat_lets_go_of_its_rex_pane_and_leaves_a_t3_thread` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_mission_handed_over_is_announced` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/tests.rs` `each_coordinator_gets_the_model_the_board_has_for_it` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/tests.rs` `each_coordinator_gets_the_model_the_board_has_for_it` | `crew/seats_tests.blood` "a coordinator starts in the project's folder, under its mark and with the model for its seat" |
 | `clawban-engine/src/crew/tests.rs` `a_board_keeps_the_minion_it_has` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_minion_stays_when_the_captain_cant_start` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_mission_mate_is_told_of_its_own_mission_and_no_other` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/tests.rs` `a_mate_that_takes_over_is_told_where_the_mission_stands` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/tests.rs` `a_mission_that_is_gone_gets_no_mate` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/tests.rs` `a_mission_that_is_gone_gets_no_mate` | `crew/seats_tests.blood` "no coordinator starts without a place, in the other app, or for a mission that is over" |
 | `clawban-engine/src/crew/upkeep/tests.rs` `instruction_updates_go_to_the_shown_board_and_others_wait_their_turn` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/upkeep/tests.rs` `old_sessions_restart_once_per_build_before_the_message` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/upkeep/tests.rs` `without_leave_no_session_is_restarted_and_nothing_is_sent` | later: step 6: starting and keeping coordinators |
@@ -396,11 +396,11 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_of_another_project_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_behind_a_link_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_pane_without_a_transcript_is_estimated_from_its_lines` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `sections_go_by_many_names` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `the_session_is_named_near_the_top` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `a_canvas_is_read_as_lines` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `only_a_whole_new_digest_by_the_live_session_will_do` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `a_noted_path_outside_the_folder_is_not_read` | later: step 6: handing a full chat over |
+| `clawban-engine/src/recycle/tests.rs` `sections_go_by_many_names` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `the_session_is_named_near_the_top` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `a_canvas_is_read_as_lines` | `crew/handoff_tests.blood` "a handoff's sections go by many names, and one with nothing under it is missing" |
+| `clawban-engine/src/recycle/tests.rs` `only_a_whole_new_digest_by_the_live_session_will_do` | `crew/handoff_tests.blood` "only a whole new handoff by the session that sits there will do, and else it is asked for one" |
+| `clawban-engine/src/recycle/tests.rs` `a_noted_path_outside_the_folder_is_not_read` | `crew/handoff_tests.blood` "a noted handoff counts by where it is: a canvas, the notes of a mission or the board's file, and nowhere else" |
 | `clawban-engine/src/recycle/tests.rs` `a_new_session_takes_over_everything_at_once` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `whoever_got_the_seat_meanwhile_keeps_it` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_captain_is_retired_only_after_its_successor_has_the_seat` | later: step 6: handing a full chat over |

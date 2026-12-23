@@ -1,0 +1,216 @@
+/// The handoff a coordinator writes for the one that takes over, and whether it will do. Nothing is read here: the engine reads the
+/// board's file `digests/<board id>.md` in the data folder and the canvas of [[noted_canvas]], and gives their text.
+namespace crew
+
+/// How old a handoff may be, and how far ahead of our clock.
+const MAX_AGE: i64 = 7_200_000
+const CLOCK_SLACK: i64 = 300_000
+/// The first lines, in one of which it says which session wrote it.
+const HEADER_LINES: u64 = 17
+/// How many letters of it the new session is given. It can read the rest itself.
+const TOLD: u64 = 4000
+/// Whose a file is that doesn't say.
+const NOBODY: str = "unattributed-file"
+
+/// What a handoff has to say, and the headings that count as each.
+const SECTIONS: [(str, Vec<str>); 5] = [
+    ("Goal", ["goal", "objective"]), ("Current state", ["current state", "state", "status", "where things stand"])
+    ("Open items", ["open items", "open work", "in progress", "remaining", "open"]), ("Next action", ["next action", "next step", "next steps", "next"])
+    ("Blockers", ["blockers", "blocked", "risks", "waiting on"])
+]
+
+/// The tags that start a line of a canvas.
+const BLOCKS: Vec<str> = ["br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+/// The board's file, as the engine found it.
+pub struct LeftFile { pub path: str, pub text: Option<str>, pub at: base.Moment }
+
+pub enum Handover {
+    /// The one that sits there has to write one first: send it `text`. `why` is for the user.
+    Ask { text: str, why: str }
+    /// A new one can start. `words` go after its prompt, and `digest` into `Noticed.Crew`.
+    Ready { digest: data.HandoffDigest, words: str }
+}
+
+/// The canvas that was noted as the seat's handoff, for the engine to read. `.None` when none was, or it isn't the board's.
+pub fn noted_canvas(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat) -> Option<base.TextId<base.of.Canvas>> {
+    let .Ok(board) = try board_of(boards, id) else { return .None }
+    let .Some(digest) = noted(board, missions_for(boards, id, seat), seat) else { return .None }
+    let name: str = if digest.path_or_canvas.starts_with("canvas:") { digest.path_or_canvas["canvas:".len()..].clone() } else { digest.path_or_canvas.clone() }
+    for canvas in board.canvases { if canvas.value.id.text == name { return .Some(canvas.value.id.clone()) } }
+    .None
+}
+
+priv fn noted(board: data.Board, missions: Vec<data.Mission>, seat: data.Seat) -> Option<data.HandoffDigest> {
+    let kept: Option<json.Kept<data.HandoffDigest>> = match seat {
+        .Captain => board.handoff_digest.clone(), .Minion => board.minion_handoff_digest.clone()
+        .MissionMate(_) => if missions.is_empty() { .None } else { missions[0].handoff_digest.clone() }
+    }
+    if kept is .Some(one) { .Some(one.value.clone()) } else { .None }
+}
+
+/// Whether a new session can take over from the one in the seat, or what that one is asked for first. `page` is the canvas of
+/// [[noted_canvas]] as it was published. Only who wrote the handoff, when, and what it says count, not whether a mission has changed.
+pub fn handover(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, file: LeftFile, page: Option<str>, now: base.Moment) -> Handover fails { data.Refused } {
+    let board: data.Board = board_of(boards, id)?
+    let missions: Vec<data.Mission> = missions_for(boards, id, seat)
+    let .Some(old) = sitting(board, missions, seat) else { fail no("There is no ${seat_name(seat)} whose work a new one could take over.") }
+    let live: base.TextId<base.of.Thread> = old.thread_id.clone()
+    let known: Option<data.HandoffDigest> = noted(board, missions, seat)
+    let found: Vec<(data.HandoffDigest, str)> = []
+    if known.clone() is .Some(digest) {
+        // The file is looked at below, by what is in it now. Any other path was named by an agent, and isn't read.
+        let text: Option<str> = if page is .Some(html) { .Some(text_of(html)) } else { notes_at(digest.path_or_canvas, boards, id) }
+        if filled(text) is .Some(words) { found.push((digest.clone(), words.clone())) }
+    }
+    if filled(file.text) is .Some(text) { found.push((digest_of(file, text, known), text.clone())) }
+    let best: Option<(data.HandoffDigest, str)> = .None
+    for (digest, text) in found {
+        let is_better: bool = if best.clone() is .Some((other, _)) {
+            let (own, its): (bool, bool) = (digest.session_id == live, other.session_id == live)
+            if own != its { own } else { digest.written_at.ms >= other.written_at.ms }
+        } else { true }
+        if is_better { best = .Some((digest.clone(), text.clone())) }
+    }
+    let ask: str = request(missions, seat, live.text, file.path)
+    let .Some((digest, text)) = best else { return .Ask { text: ask, why: "No handoff digest written by this session yet." } }
+    if digest.session_id != live { return .Ask { text: ask, why: "Latest digest was written by an older session (${digest.session_id.text}), not the live session." } }
+    let age: i64 = now.ms - digest.written_at.ms
+    if age > MAX_AGE || age < -CLOCK_SLACK {
+        let minutes: i64 = std.num.max<i64>(age / 60_000, 1)
+        return .Ask { text: ask, why: "Latest digest is ${if minutes >= 120 { "${minutes / 60}h ${minutes % 60}m" } else { "${minutes}m" }} old (must be within 2h)." }
+    }
+    let missing: Vec<str> = missing_sections(text)
+    if !missing.is_empty() { return .Ask { text: ask, why: "Digest is missing required sections: ${std.text.join(missing, ", ")}." } }
+    .Ready { words: handed_over(digest, text, missions), digest }
+}
+
+/// A mission's notes, when they were noted as the handoff.
+priv fn notes_at(place: str, boards: data.Workspace, board: base.Id<base.of.Board>) -> Option<str> {
+    if !place.starts_with("mission-notes:") { return .None }
+    for kept in boards.missions.lookup(board.text()) ?? [] { if place == "mission-notes:${kept.value.id.text()}" { return kept.value.notes.clone() } }
+    .None
+}
+
+/// Who wrote the file and when: as it says, else as it was noted.
+priv fn digest_of(file: LeftFile, text: str, known: Option<data.HandoffDigest>) -> data.HandoffDigest {
+    let out: data.HandoffDigest = data.HandoffDigest { path_or_canvas: file.path.clone(), session_id: base.TextId<base.of.Thread> { text: NOBODY.clone() }, written_at: file.at }
+    if session_of(text) is .Some(session) { out.session_id = base.TextId<base.of.Thread> { text: session.clone() }; return out }
+    if known is .Some(noted) {
+        if noted.path_or_canvas == file.path {
+            out.session_id = noted.session_id.clone()
+            if noted.written_at.ms > file.at.ms { out.written_at = noted.written_at }
+        }
+    }
+    out
+}
+
+/// The session a handoff says wrote it.
+fn session_of(text: str) -> Option<str> {
+    let lines: Vec<str> = text.split("\n")
+    for i in 0..std.num.min<u64>(lines.len(), HEADER_LINES) {
+        let line: str = lines[i].replace("**", "").replace("`", "").trim().clone()
+        for name in ["session:", "session_id:", "session id:", "digest_session_id:"] {
+            if !std.text.lower(line).starts_with(name) { continue }
+            return filled(.Some(line[name.len()..].clone()))
+        }
+    }
+    .None
+}
+
+/// The sections `text` doesn't have, or has nothing under.
+fn missing_sections(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for line in text.split("\n") { if !line.trim().is_empty() { lines.push(line.trim().clone()) } }
+    let found: std.Set<str> = std.Set.new()
+    for i in 0..lines.len() {
+        let .Some((section, says_more)) = heading(lines[i]) else { continue }
+        let is_followed: bool = i + 1 < lines.len() && !lines[i + 1].starts_with("#") && heading(lines[i + 1]).is_none()
+        if says_more || is_followed { let _ = found.insert(section) }
+    }
+    let out: Vec<str> = []
+    for (name, _) in SECTIONS { if !found.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+/// The section a line starts, and whether the line itself says something of it.
+priv fn heading(line: str) -> Option<(str, bool)> {
+    let is_marked: bool = line.starts_with("#") || line.starts_with("**") || line.starts_with("__")
+    let words: str = without(line, ["#", "-", "*", "•", " ", "\t", "__"])
+    for (name, aliases) in SECTIONS {
+        for alias in aliases {
+            if !std.text.lower(words).starts_with(alias) { continue }
+            // The bold may end before the colon or after it.
+            let rest: str = without(words[alias.len()..].clone(), ["**", "__"])
+            for mark in [":", " —", " -"] {
+                if !rest.starts_with(mark) { continue }
+                let more: str = rest[mark.len()..].clone().replace("*", "").replace("_", "")
+                return .Some((name.clone(), !more.trim().is_empty()))
+            }
+            // "In progress" by itself is as likely to be what a section says.
+            if rest.trim().is_empty() && (is_marked || alias == std.text.lower(name)) { return .Some((name.clone(), false)) }
+        }
+    }
+    .None
+}
+
+/// `text` without any of `marks` at its start.
+priv fn without(text: str, marks: Vec<str>) -> str {
+    let rest: str = text.clone()
+    while marks.any({ m => rest.starts_with(m) }) { for mark in marks { if rest.starts_with(mark) { rest = rest[mark.len()..].clone() } } }
+    rest
+}
+
+/// The words of a canvas, with a line for each block.
+fn text_of(html: str) -> str {
+    let out: str = ""
+    let parts: Vec<str> = html.split("<")
+    out.push(parts[0])
+    for i in 1..parts.len() {
+        let end: Option<u64> = try parts[i].find(">")
+        let .Some(at) = end else { out.push("<"); out.push(parts[i]); continue }
+        let tag: str = std.text.lower(parts[i][..at]).replace("/", " ").trim().clone()
+        let name: str = tag.split(" ")[0].clone()
+        out.push(if BLOCKS.contains(name) { "\n" } else { " " })
+        out.push(parts[i][at + 1..])
+    }
+    out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// What asks the one in the seat for a handoff.
+priv fn request(missions: Vec<data.Mission>, seat: data.Seat, live: str, path: str) -> str {
+    let queued: str = "[Clawban] Context is high and you're queued for recycle: write a fresh handoff digest"
+    let covering: str = "covering Goal, Current state, Open items, Next action, and Blockers."
+    if seat is .MissionMate(_) {
+        return "$queued for \"${if missions.is_empty() { "this mission" } else { missions[0].title.clone() }}\" in mission notes (`clawban_update_mission`), your mission canvas (`clawban_canvas_publish`), or `$path` (with `Session: $live`) $covering"
+    }
+    "$queued to `$path` (include `Session: $live`) or update the board canvas (`clawban_canvas_publish`) $covering"
+}
+
+/// What the new session is told on top of the usual: the handoff, and what the user has decided, which must not be asked again.
+priv fn handed_over(digest: data.HandoffDigest, text: str, missions: Vec<data.Mission>) -> str {
+    let source: str = digest.path_or_canvas.clone()
+    let kept: str = ""
+    let letters: u64 = 0
+    for c in text.trim().chars() {
+        if letters == TOLD { kept.push("\n… (truncated; read full source at $source)"); break }
+        kept.push_char(c)
+        letters += 1
+    }
+    let out: str = "## Session Recycle Handoff\nRead and continue from the handoff digest/canvas (`$source`), written by session `${digest.session_id.text}` at ${digest.written_at.text()}.\n\n### Handoff Digest\n$kept"
+    let known: Vec<str> = []
+    for m in missions {
+        let parts: Vec<str> = []
+        if !m.decisions.is_empty() { parts.push("Decisions:") }
+        for d in m.decisions { parts.push("- D${d.value.number}: ${d.value.question} -> ${d.value.answer}") }
+        if filled(m.notes) is .Some(notes) { parts.push("Notes:\n$notes") }
+        if !parts.is_empty() { known.push("#### Mission: ${m.title} (${phase_name(m.phase)})\n${std.text.join(parts, "\n")}") }
+    }
+    if !known.is_empty() { out.push("\n\n### Active Mission Decisions & Notes\n${std.text.join(known, "\n\n")}") }
+    out
+}
+
+/// As in `missions`, which `crew` doesn't know.
+priv fn phase_name(phase: data.Phase) -> str {
+    match phase { .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => "Build", .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled" }
+}
