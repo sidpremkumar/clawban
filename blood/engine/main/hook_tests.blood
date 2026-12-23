@@ -9,6 +9,8 @@ test "the folder the hook is told to write to is the one its states are read fro
         defer held.release()
         let setup: rex.Setup = hook_of("/A.app/Contents/MacOS", place, "/Users/sam")
         assert setup.program == "/A.app/Contents/MacOS/clawban-rex-hook"
+        // Of the bridge only the installed app tells an agent's command line.
+        assert bridge_of("/A.app/Contents/MacOS", true) == .Some("/A.app/Contents/MacOS/clawban-mcp") && bridge_of("/work/build", false).is_none()
         let (agent, block): (str, str) = ("cb_0123456789abcdef0123456789abcdef", "block:01")
         let states: files.Folder = held.inner(.States)?
         std.sys.write_text("${setup.states}/${base.state_file(agent, block)}", "{\"agent_id\":\"$agent\",\"block_id\":\"$block\",\"state\":\"running\",\"updated_at_epoch\":1.5}")?
