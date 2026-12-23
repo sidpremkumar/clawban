@@ -260,7 +260,7 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
   too, and so is the user's word inside a record: an amendment that says it is approved. A new inbox item is an `InboxDraft`, which
-  has no room for what became of it. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
+  has no room for what became of it, and a canvas is published as a `CanvasDraft`, without version and date. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
   that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
   `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.

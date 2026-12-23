@@ -2,27 +2,27 @@
 namespace rules
 
 priv fn canvas_id(text: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: text.clone() } }
-priv fn a_canvas(id: str, title: str) -> data.Canvas { data.Canvas { id: canvas_id(id), title: title.clone(), updated_at: NOW } }
+priv fn a_canvas(id: str, title: str) -> data.CanvasDraft { data.CanvasDraft { id: .Some(canvas_id(id)), title: .Some(title.clone()) } }
 priv fn canvas_does(mut w: data.Workspace, command: data.CanvasCommand) -> str { run(mut w, .Canvas(command.clone()), .User) }
-priv fn put_up(mut w: data.Workspace, board: u64, canvas: data.Canvas) -> str {
+priv fn put_up(mut w: data.Workspace, board: u64, canvas: data.CanvasDraft) -> str {
     canvas_does(mut w, .Publish { board: n<base.of.Board>(board), canvas: canvas.clone(), html: "<p>" })
 }
 
 test "the next version of a canvas keeps what isn't given" {
     let w: data.Workspace = world()
-    let first: data.Canvas = a_canvas("plan", " ")
+    let first: data.CanvasDraft = a_canvas("plan", " ")
     first.summary = .Some("  Plan\nand status  ")
     first.favorite = .Some(true)
-    first.mission_id = .Some(n<base.of.Mission>(1))
-    first.queries.insert("up", json.keep(data.CanvasQuery { datasource: "prom", expr: .Some("up") }))
+    first.mission = .Some(n<base.of.Mission>(1))
+    first.queries.insert("up", data.CanvasQuery { datasource: "prom", expr: .Some("up") })
     assert put_up(mut w, GARDEN, first) == ""
     w.boards[0].value.canvases[0].extras.push(json.Extra { key: "later", raw: "1" })
     assert w.boards[0].value.canvases[0].value.title == "Canvas" && w.boards[0].value.canvases[0].value.queries.contains("up")
-    let cleared: data.Canvas = a_canvas("plan", "")
+    let cleared: data.CanvasDraft = a_canvas("plan", "")
     cleared.summary = .Some("")
     cleared.favorite = .Some(false)
-    cleared.mission_id = .Some(n<base.of.Mission>(2))
-    let steps: Vec<(data.Canvas, str, Option<str>, Option<bool>)> = [
+    cleared.mission = .Some(n<base.of.Mission>(2))
+    let steps: Vec<(data.CanvasDraft, str, Option<str>, Option<bool>)> = [
         (a_canvas("plan", "Status"), "Status", .Some("Plan and status"), .Some(true)), (cleared, "Status", .None, .None)
     ]
     let version: u32 = 1
@@ -43,7 +43,7 @@ test "a new canvas gets an id of its own, and a mission mate's is its mission's"
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let by: data.Caller = .MissionMate { board, mission: n<base.of.Mission>(4) }
     provide { Rules } {
-        let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Canvas(.Publish { board, canvas: a_canvas("", "Plan"), html: "" }), by, now())?
+        let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Canvas(.Publish { board, canvas: data.CanvasDraft { title: .Some("Plan") }, html: "" }), by, now())?
         assert came.answer.made == [.Canvas(canvas_id("0000000000"))]
     }
     assert w.boards[0].value.canvases[0].value.id == canvas_id("0000000000") && w.boards[0].value.canvases[0].value.mission_id == .Some(n<base.of.Mission>(4))
@@ -71,7 +71,7 @@ test "a refused canvas command says why and changes nothing" {
 
 test "an id with other letters that is in the file already gets its next version" {
     let w: data.Workspace = world()
-    w.boards[0].value.canvases = [json.keep(a_canvas("plané", "Plan"))]
+    w.boards[0].value.canvases = [json.keep(data.Canvas { id: canvas_id("plané"), title: "Plan", updated_at: NOW })]
     assert put_up(mut w, GARDEN, a_canvas("plané", "Status")) == "" && w.boards[0].value.canvases.len() == 1
     let kept: view data.Canvas = w.boards[0].value.canvases[0].value
     assert kept.id == canvas_id("plané") && kept.version == 2 && kept.title == "Status"
