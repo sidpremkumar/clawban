@@ -315,6 +315,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             }
             .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
+            .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.folder_ask(host) } }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
@@ -333,6 +334,16 @@ priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std
         let .Some(i) = l.panes.view_of().find_index({ p => p.shell.host_handle() == host }) else { continue }
         l.hear(picture_of(l.panes[i].win, is))
     }
+}
+
+/// Tells the app of the folder that was picked. The window may be gone since.
+fn Loop.hear_folder<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let is: [u64; 2] = [0; 2]
+    if Native.folder_next(mut is) == 0 { return }
+    let text = Vec.zeroed_u8(is[1])
+    Native.folder_take(mut text)
+    let host = is[0]
+    if l.panes.view_of().find_index({ p => p.shell.host_handle() == host && !p.gone }) is .Some(i) { l.hear(.Folder { win: l.panes[i].win, path: std.text.from_utf8_lossy(text) }) }
 }
 
 /// Reads what `shell_picture_next` in `native/picture.m` says.
@@ -478,6 +489,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         l.answer(i, [], events[0..n])
     }
     l.hear_pictures()
+    l.hear_folder()
     loop {
         let line = Native.bar_picked()
         if line < 0 { break }
