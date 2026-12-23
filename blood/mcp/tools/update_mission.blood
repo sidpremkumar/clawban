@@ -105,7 +105,7 @@ fn Call.escapes(call: Call) -> Vec<data.EscapeDraft> fails { data.Refused } {
 fn Call.decided(call: Call, m: data.Mission) -> Vec<(base.Id<base.of.Question>, str)> fails { data.Refused } {
     let out: Vec<(base.Id<base.of.Question>, str)> = []
     for one in call.records("decided")? ?? [] {
-        let number: Option<i64> = if one.given("question") is .Some(value) { value.as_i64() } else { .None }
+        let number: Option<i64> = if one.given("question") is .Some(value) { whole(value) } else { .None }
         let name: str = if number is .Some(n) { "Q$n" } else { one.or_blank("question")?.trim() }
         let .Some(id) = question_named(name, m) else {
             if m.questions.is_empty() { fail refused("No question cards wait on the user for \"${m.title}\".") }

@@ -1,9 +1,6 @@
 /// A mission as the tools show it. A field with nothing to say is left out.
 namespace mcp.tools
 
-const PERFORMANCE: str = "Performance sweep (`performance`): look at the mission's merged PRs for regressions (main-thread work, extra redraws, repeated network or disk work, unbounded lists, memory), and measure in the running app where you can; report numbers when you have them."
-const BUGS: str = "Bug sweep (`bugs`): read every merged PR's diff together for bugs, edge cases and error paths, and for how the stages fit together; run the tests."
-
 @derive(std.Json) struct MissionInfo {
     id: str, title: str, goal: str, phase: data.Phase, autonomy: data.Autonomy, link: str
     @std.Json(omit_empty: true) milestone: Option<str>
@@ -145,7 +142,7 @@ fn mission_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
 fn plan_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
     let info: MissionInfo = mission_info(row, cards)
     info.plan_revision = .Some(info.plan_revision ?? 0)
-    info.expected_lenses = .Some([.Product, .Architecture, .Design, .Devex, .Security])
+    info.expected_lenses = .Some([lens for lens in data.LENSES])
     info.scoping = .Some(info.scoping ?? [])
     info.acceptance = .Some(info.acceptance ?? [])
     for i in 0..info.stages.len() {
@@ -158,7 +155,7 @@ fn plan_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
 /// With what the closing checks read: every pull request of its stages, and what each check looks for.
 fn build_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
     let info: MissionInfo = mission_info(row, cards)
-    info.sweeps = [SweepInfo { check: .Performance, means: PERFORMANCE }, SweepInfo { check: .Bugs, means: BUGS }]
+    info.sweeps = [SweepInfo { check: .Performance, means: data.CheckKind.Performance.means() }, SweepInfo { check: .Bugs, means: data.CheckKind.Bugs.means() }]
     for i in 0..info.stages.len() {
         info.stages[i].prs = .Some([])
         let .Some(card) = cards.find({ card => row.stages[i].stage.card_id == .Some(card.id) }) else { continue }

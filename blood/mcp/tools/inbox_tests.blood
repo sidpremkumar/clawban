@@ -26,7 +26,7 @@ fn Did.for_the_inbox(did: Did) -> Option<data.InboxCommand> {
 test "what the minion needs goes to the inbox of the user" {
     let p: Plot = crewed()
     let call: Call = a_call("tell_mate", r##"{"message":"# Need a login\nfor the shed","summary":" Login ","card":"mend the fence","options":["Make one",{"label":" Skip\n it ","detail":"for now"}],"pick":"skip it","html":"<p>x</p>"}"##, MINION, false)
-    let id: base.TextId<base.of.InboxItem> = ib("ib-${base.Id<base.of.Card> { uuid: call.made_id("item") }.text()[30..]}")
+    let id: base.TextId<base.of.InboxItem> = base.inbox_item_id(call.made_id("item"))
     p.w.inbox = [an_item(id.text, "Login")]
     let did: Did = p.does(call)
     assert id.text.len() == 9
@@ -43,13 +43,13 @@ test "what the minion says has to make sense" {
     for (args, why) in [
         (r#"{}"#, "Missing `message`."), (r#"{"message":" "}"#, "Missing `message`."), (r#"{"message":"x","kind":"shout"}"#, "`kind` must be one of decision, action, fyi")
         (r#"{"message":"x","pick":0}"#, "`pick` needs `options` to pick from."), (r#"{"message":"x","options":["a"],"pick":1}"#, "`pick` must be an option's 0-based index (0…0) or its exact label.")
-        (r#"{"message":"x","options":["a","b"],"pick":"c"}"#, "(0…1)"), (r#"{"message":"x","options":["a"],"pick":-1}"#, "`pick` must be"), (r#"{"message":"x","options":[{"detail":"a"}]}"#, "Each of `options` needs a `label`.")
+        (r#"{"message":"x","options":["a","b"],"pick":"c"}"#, "(0…1)"), (r#"{"message":"x","options":["a"],"pick":-1}"#, "`pick` must be"), (r#"{"message":"x","options":["a"],"pick":0.5}"#, "`pick` must be"), (r#"{"message":"x","options":[{"detail":"a"}]}"#, "Each of `options` needs a `label`.")
         (r#"{"message":"x","options":[" "]}"#, "needs a `label`"), (r#"{"message":"x","options":"a"}"#, "`options` must be"), (r#"{"message":"x","sketch":{"blocks":[]}}"#, "can't draw a sketch"), (r#"{"message":"x","card":"Paint the door"}"#, "Paint the door")
     ] {
         let did: Did = p.by(MINION, "tell_mate", args)
         assert did.why.contains(why) && did.asks.is_empty()
     }
-    for (args, pick) in [(r#"{"message":"x","options":["a","b"],"pick":1}"#, 1u32), (r#"{"message":"x","options":["a","b"],"pick":"0"}"#, 0u32)] {
+    for (args, pick) in [(r#"{"message":"x","options":["a","b"],"pick":1}"#, 1u32), (r#"{"message":"x","options":["a","b"],"pick":"0"}"#, 0u32), (r#"{"message":"x","options":["a","b"],"pick":1.0}"#, 1u32)] {
         let .Some(.Add { item, .. }) = p.by(MINION, "tell_mate", args).for_the_inbox() else { assert false; return }
         assert item.pick == .Some(pick) && item.kind == .Decision && item.summary == "" && item.card.is_none()
     }
