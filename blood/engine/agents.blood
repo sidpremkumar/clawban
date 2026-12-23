@@ -34,6 +34,7 @@ fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: 
     seen.starting.retain({ one => one != card })
     // T3 isn't asked for a title until somebody puts the card's mark on it afterwards.
     let launch: outside.Launch = crew.card_launch(o.boards.value, o.settings.value, seen, card, how, ticket, base.Fence.new(new_ids(1)?[0]), false)?
+    if launch.works_in is .Rex { .. } { o.needs_rex()? }
     let place: Option<json.Kept<data.RexWorkspace>> = there.rex.clone()
     for b in o.boards.value.boards { if b.value.id == there.board_id && place.is_none() { place = b.value.rex.clone() } }
     Ready { launch, was: if there.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }, steps: by_user && place is .Some(rex) && rex.value.approve_clove_steps == .Some(true) }

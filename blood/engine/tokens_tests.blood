@@ -3,17 +3,20 @@ namespace engine
 /// `swift-registry.json` of the Rust app's tests. It has the hashes of `sample-captain`, `sample-card` and `sample-pending`.
 const SWIFTS: str = r#"[{"agentID":"cb_captain","blockID":"block-1","boardID":"0A000000-0000-4000-8000-0000000000AB","createdAt":806976000.123456,"role":"mate","status":"active","tokenHash":"c33e30917e3852c8413c0f1013ff95dde0d8e23edb160d3ac21bb37785eb5fcc"},{"agentID":"cb_card","blockID":"block-2","boardID":"0A000000-0000-4000-8000-0000000000AB","cardID":"0C000000-0000-4000-8000-0000000000CD","createdAt":806976000.123456,"role":"card","status":"active","tokenHash":"3fff3128518cbe1cd3511065a5fd472380e1c16734bb0317f8e695e613410719"},{"agentID":"cb_pending","boardID":"0A000000-0000-4000-8000-0000000000AB","createdAt":806976000.123456,"role":"minion","status":"pending","tokenHash":"0487088666d98186abd8bbf88077b7de806280ac3623b7d3f7192fd8754d20c3"}]"#
 
-/// Its board, with a mission whose mate is in that pane.
-fn with_mate(pane: str) -> data.Workspace {
-    let rex: data.RexPane = data.RexPane {
-        agent_id: base.TextId<base.of.Agent> { text: "cb_captain" }, block_id: block(pane), cli: .Claude, session_id: base.TextId<base.of.RexSession> { text: "s" }
-        window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+/// Its board, as the engine writes the key, whatever letters the list has.
+fn listed_home() -> base.Id<base.of.Board> { base.Id.parse<base.of.Board>("0a000000-0000-4000-8000-0000000000ab") ?? HOME }
+
+/// Two boards, `board` and one more, with somebody in the pane "block-1" of the first or, for `.None`, nobody.
+fn seated_at(board: base.Id<base.of.Board>, seat: Option<data.Seat>, pane: str = "block-1") -> data.Workspace fails { std.json.Bad } {
+    let boards: data.Workspace = std.json.decode<data.Workspace>(START)?
+    let who: json.Kept<data.Coordinator> = json.keep(sits_at("rex:s", pane))
+    boards.boards[0].value.id = board
+    match seat {
+        .Some(.Captain) => { boards.boards[0].value.captain = .Some(who) }
+        .Some(.Minion) => { boards.boards[0].value.minion = .Some(who) }
+        .Some(.MissionMate(mission)) => { boards.missions.insert(board.text(), [json.keep(data.Mission { goal: "Grow", id: mission, mate: .Some(who), title: "Grow" })]) }
+        .None => {}
     }
-    let mate: data.Coordinator = data.Coordinator { rex: .Some(json.keep(rex)), started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "rex:s" } }
-    let boards: data.Workspace = data.Workspace {}
-    // As the engine writes the key, whatever letters the list has.
-    let board: base.Id<base.of.Board> = base.Id.parse<base.of.Board>("0a000000-0000-4000-8000-0000000000ab") ?? HOME
-    boards.missions.insert(board.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(mate)), title: "Grow" })])
     boards
 }
 
@@ -31,7 +34,7 @@ fn works(t: Tokens, tokens: Vec<str>) -> Vec<bool> needs { outside.Hashes } {
 test "a pane's token works from its start until it is ended, and it is only in its file" {
     provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
         let folder: files.Folder = files.Folder.open("/boards/tokens")?
-        let boards: data.Workspace = data.Workspace {}
+        let boards: data.Workspace = seated_at(HOME, .Some(.Captain), "b")?
         for seat in [outside.PaneRole.Card(FIRST), .Seat(.Captain), .Seat(.Minion), .Seat(.MissionMate(MISSION))] {
             let redactor: keys.Redactor = keys.Redactor.new()
             let t: Tokens = Tokens.open(folder, mut redactor)
@@ -97,7 +100,7 @@ test "agents that the Swift app started keep their tokens, one broken file stops
         folder.save("cb_card.token", std.bytes.of_str("sample-card\n"))?
         let redactor: keys.Redactor = keys.Redactor.new()
         let t: Tokens = Tokens.open(folder, mut redactor)
-        assert seat_in(t.whose(hash_of("sample-captain"), data.Workspace {})) == .Some(.Seat(.Captain)) && seat_in(t.whose(hash_of("sample-card"), data.Workspace {})) == base.Id.parse<base.of.Card>("0c000000-0000-4000-8000-0000000000cd").map({ move card => outside.PaneRole.Card(card) })
+        assert seat_in(t.whose(hash_of("sample-captain"), seated_at(listed_home(), .Some(.Captain))?)) == .Some(.Seat(.Captain)) && seat_in(t.whose(hash_of("sample-card"), data.Workspace {})) == base.Id.parse<base.of.Card>("0c000000-0000-4000-8000-0000000000cd").map({ move card => outside.PaneRole.Card(card) })
         assert t.whose(hash_of("sample-pending"), data.Workspace {}) == .Nobody && !redactor.clean("sample-card").contains("sample")
         let wrong: Vec<data.Refused> = t.troubles()
         assert wrong.len() == 1 && wrong[0].quoted == "cb_captain.token" && folder.load("cb_captain.token", 9)? == .Some([255, 254])
@@ -106,15 +109,32 @@ test "agents that the Swift app started keep their tokens, one broken file stops
     }
 }
 
-test "a mission's mate whom the list has as a captain is known by its pane, and is no captain" {
+test "without a mission in its entry a token is the captain's only while the captain sits in that pane" {
     provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
         let folder: files.Folder = files.Folder.open("/boards/tokens")?
         folder.save(LIST, std.bytes.of_str(SWIFTS))?
         let redactor: keys.Redactor = keys.Redactor.new()
         let t: Tokens = Tokens.open(folder, mut redactor)
-        for (pane, seat) in [("block-1", data.Seat.MissionMate(MISSION)), ("block-9", .Captain)] {
-            let boards: data.Workspace = with_mate(pane)
-            assert seat_in(t.whose(hash_of("sample-captain"), boards)) == .Some(.Seat(seat))
-        }
+        let hash: str = hash_of("sample-captain")
+        for seat in [data.Seat.Captain, .MissionMate(MISSION)] { assert seat_in(t.whose(hash, seated_at(listed_home(), .Some(seat))?)) == .Some(.Seat(seat)) }
+        // A mate whose mission names another pane by now, or none, is no captain, whoever is the captain elsewhere.
+        for boards in [seated_at(listed_home(), .None)?, seated_at(listed_home(), .Some(.MissionMate(MISSION)), "block-9")?, seated_at(listed_home(), .Some(.Captain), "block-9")?] { assert t.whose(hash, boards) == .NotYet }
+        // The pane is the minion's, a card's, or the captain's of another board.
+        let of_card: data.Workspace = seated_at(listed_home(), .None)?
+        of_card.cards[0].value.agent = .Some(json.keep(data.Agent { rex: sits_at("rex:c", "block-1").rex, started_at: AT, status: .Running, thread_id: thread_id("rex:c") }))
+        for boards in [seated_at(listed_home(), .Some(.Minion))?, of_card, seated_at(HOME, .Some(.Captain))?] { assert t.whose(hash, boards) == .Nobody }
+    }
+}
+
+test "a captain who is just starting gets in once it is seated" {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+        let redactor: keys.Redactor = keys.Redactor.new()
+        let t: Tokens = Tokens.open(files.Folder.open("/boards/tokens")?, mut redactor)
+        let (agent, path) = t.issue(HOME, .Seat(.Captain), AT, mut redactor)?
+        let hash: str = hash_of(std.sys.Fs.read_text(path)?)
+        let (empty, seated): (data.Workspace, data.Workspace) = (seated_at(HOME, .None)?, seated_at(HOME, .Some(.Captain))?)
+        assert t.whose(hash, seated) == .NotYet
+        t.activate(agent, block("block-1"))?
+        assert t.whose(hash, empty) == .NotYet && seat_in(t.whose(hash, seated)) == .Some(.Seat(.Captain))
     }
 }

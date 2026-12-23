@@ -86,10 +86,14 @@ priv fn tracked(folder: str) -> Vec<str> needs { outside.Repos } fails { outside
 fn unread(why: outside.Failed) -> data.Refused needs { Passes } { data.Refused { why: Passes.clean("${why.why} Nothing was changed."), quoted: Passes.clean(why.quoted) } }
 
 /// Whether something is read outside for the ask first. Then its answer comes later. One that was made before is only answered
-/// again. Who may do it the rules say, once it is read: whoever is refused hears nothing of what was found.
+/// again. The rules judge it before that, as far as they can without what is read, and once more with it.
 fn Server.looks_first(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, at: base.Moment) -> bool needs { Serves } {
     let what: Vec<Lookup> = lookups(s.owner.boards.value, ask.command, at.plus(base.Span.minutes(s.owner.seen.zone_minutes)).day())
     if what.is_empty() || ask.change.is_empty() || s.owner.boards.value.changes.any({ c => c.value.id == ask.change }) { return false }
+    if s.owner.refuses(ask, at) is .Some(why) {
+        say(mut hub, id, .Refused(why), false)
+        return true
+    }
     if s.waits(mut hub, id, ask) {
         s.late[s.late.len() - 1].ask = .Some(ask.clone())
         Outside.after([Errand { command: ask.command.clone(), by_user: false, change: ask.change.clone(), looks: what }])
