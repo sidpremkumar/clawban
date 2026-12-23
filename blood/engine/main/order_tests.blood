@@ -43,6 +43,22 @@ layer Told(home: str, user: str): std.sys.Env needs { std.sys.Env } {
     fn var(name: str) -> Option<str> { if name == "CLAWBAN_HOME" { .Some(home.clone()) } else if name == "HOME" { .Some(user.clone()) } else { .None } }
     ..
 }
+
+test "a development build gets no home that is the user's own, however it is written" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("home")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (top, real): (str, str) = (dir.path(), "${dir.path()}/Someone")
+        for name in ["Someone", "Other"] { std.sys.Fs.make_dir_all("$top/$name")? }
+        std.sys.Fs.symlink(real, "$top/link")?
+        std.sys.Fs.symlink("$top/link", "$top/again")?
+        for home in [real.clone(), "$real/", "$top//./Other/../Someone", "$top/SOMEONE", "$top/link", "$top/again"] { assert !is_made_for_it(home, real) }
+        assert is_made_for_it("$top/Other", real) && is_made_for_it("$top/none", real)
+        // macOS names none, or one that isn't there.
+        for unknown in ["", "$top/gone"] { assert !is_made_for_it("$top/Other", unknown) && !is_made_for_it("$top/none", unknown) }
+    }
+}
+
 /// Nobody comes, so the time is up at once.
 layer Skips(night: Shared<std.sync.Mutex<Night>>): std.sys.Poll needs { std.sys.Poll } {
     fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout: Option<u64>) -> u64 fails { std.sys.IoError } {

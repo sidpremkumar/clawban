@@ -554,7 +554,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   from a real refusal by that, never by the text, and doesn't try again. Our own folder isn't behind this gate.
 - **Where the engine lies decides whether it is a dry run, and nothing it is told**: in the installed app everything is real, and every
   other build is a dry run. When nobody can tell, it doesn't begin. No argument, variable or switch changes that in either direction. A dry run
-  still reads `$HOME/.t3` and the like, so nobody starts a development build with the user's own `HOME`: a trial gives it a throwaway folder.
+  still reads `$HOME/.t3` and the like, so a development build refuses the user's own `HOME`, and a trial gives it a throwaway folder.
 - The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
   which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
   opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
