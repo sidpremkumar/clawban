@@ -1,0 +1,170 @@
+/// The C functions UIKit calls. `blood_ios_*` are the four that Blood's own `BloodViewController` expects;
+/// `spike_ios_*` are the extra ones our view needs. Everything runs on the main thread.
+namespace iosspike.host
+
+pub struct Host {
+    state: iosspike.State
+    surface: ui.ios.Surface<iosspike.Msg>
+}
+
+/// Cards on the made-up board.
+pub const CARDS: u64 = 120
+
+/// How much text Blood's own field takes, in bytes.
+priv const FIELD_BYTES: u32 = 200
+
+/// `spike_ios_slots` writes this many numbers.
+pub const SLOT_FLOATS: u64 = 21
+
+pub fn Host.new(native_field: bool) -> iosspike.host.Host {
+    let state = iosspike.State.sample(CARDS)
+    state.native_field = native_field
+    Host { state: move state, surface: ui.ios.Surface.new<iosspike.Msg>(1024, .Dark) }
+}
+
+/// One event, then the frame it asks for.
+pub fn Host.turn(mut h: iosspike.host.Host, handle: u64, ev: ui.engine.HostEvent, reduced: bool, text: [u8]) -> u32 needs { ui.WindowHost } {
+    h.surface.window.prefer(if reduced { .Reduced } else { .Full })
+    let typing = !h.state.native_field && h.surface.window.eph.focus == iosspike.field_id()
+    if ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT {
+        // UIKit sends the whole text each time, not what was typed.
+        if typing {
+            h.state.draft = std.text.from_utf8_lossy(text)
+            h.surface.window.invalidate()
+        }
+    } else {
+        ui.ios.route(mut h.surface.window, mut h.state, ev)
+    }
+    h.surface.frame(h.state, handle)
+    let still = !h.state.native_field && h.surface.window.eph.focus == iosspike.field_id()
+    h.surface.requests(if still { FIELD_BYTES } else { 0 }, false)
+}
+
+/// Shows the scrolling part from `offset` down, as far as it goes.
+pub fn Host.scroll_to(mut h: iosspike.host.Host, handle: u64, offset: f32, t_ns: u64) -> u32 needs { ui.WindowHost } {
+    let id = h.state.scroller()
+    if h.surface.window.rect_of(id) is .Some(r) {
+        let dy = offset - h.surface.window.scroll_of(id)
+        let at = ui.Input.Wheel { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0, dy, precise: true }
+        h.surface.window.input(mut h.state, .Tick(t_ns))
+        h.surface.window.input(mut h.state, at)
+    }
+    h.surface.frame(h.state, handle)
+    h.surface.requests(0, false)
+}
+
+pub fn Host.set_look(mut h: iosspike.host.Host, look: iosspike.Look) {
+    if h.state.look == look { return }
+    h.state.look = look
+    h.surface.shell.core.theme = if look.dark { .Dark } else { .Light }
+    h.surface.window.invalidate()
+}
+
+priv fn put(mut out: [f32], at: u64, r: ui.Rect) {
+    out[at] = r.x
+    out[at + 1] = r.y
+    out[at + 2] = r.w
+    out[at + 3] = r.h
+}
+
+/// Where the native views go: the field (rect, visible), the canvas (rect, visible, clip), the scrolling part
+/// (rect, how far it scrolls, where it is), and which card is open.
+pub fn Host.slots(h: iosspike.host.Host, mut out: [f32]) -> u64 {
+    if out.len() < SLOT_FLOATS { return 0 }
+    for i in 0..SLOT_FLOATS { out[i] = 0.0 }
+    let w = h.surface.window
+    if w.surface(iosspike.SLOT_FIELD) is .Some(p) {
+        put(mut out, 0, p.rect)
+        if p.visible { out[4] = 1.0 }
+    }
+    if w.surface(iosspike.SLOT_CANVAS) is .Some(p) {
+        put(mut out, 5, p.rect)
+        if p.visible { out[9] = 1.0 }
+        put(mut out, 10, ui.engine.clip_to(p.clip, p.rect))
+    }
+    let id = h.state.scroller()
+    if w.rect_of(id) is .Some(r) {
+        put(mut out, 14, r)
+        if w.scroll_range(r.x + r.w / 2.0, r.y + r.h / 2.0) is .Some(range) { out[18] = range.most }
+        out[19] = w.scroll_of(id)
+    }
+    out[20] = h.state.open.to_f32()
+    SLOT_FLOATS
+}
+
+@export("blood_ios_open")
+pub fn open(snapshot: [u8]) -> u64 {
+    // The board is made up, so there is nothing to restore.
+    let _ = snapshot.len()
+    std.hot.box_new<Host>(Host.new(false))
+}
+
+@export("spike_ios_open")
+pub fn open_native() -> u64 { std.hot.box_new<Host>(Host.new(true)) }
+
+@export("blood_ios_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Host>(handle) }
+
+@export("blood_ios_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduced: bool, text: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost } {
+        h.turn(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns }, reduced, text)
+    }
+}
+
+@export("blood_ios_snapshot")
+pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let _ = handle
+    let _ = out.len()
+    0
+}
+
+@export("spike_ios_scroll")
+pub fn scroll(handle: u64, offset: f32, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost } { h.scroll_to(handle, offset, t_ns) }
+}
+
+/// Changes how the next frame looks. It draws nothing itself.
+@export("spike_ios_look")
+pub fn look(handle: u64, dark: bool, text: f32, left: f32, top: f32, right: f32, bottom: f32) {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.set_look(iosspike.Look { dark, text, left, top, right, bottom })
+}
+
+/// What the native field holds now. Answers how many drafts have become cards.
+@export("spike_ios_draft")
+pub fn draft(handle: u64, text: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.state.draft = std.text.from_utf8_lossy(text)
+    h.surface.window.invalidate()
+    h.state.taken
+}
+
+/// Makes a card of the draft, as the Add button does. Answers how many drafts have become cards.
+@export("spike_ios_add")
+pub fn add(handle: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    if h.state.add() { h.surface.window.invalidate() }
+    h.state.taken
+}
+
+@export("spike_ios_taken")
+pub fn taken(handle: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.state.taken
+}
+
+@export("spike_ios_slots")
+pub fn slots(handle: u64, mut out: [f32]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.slots(mut out)
+}
