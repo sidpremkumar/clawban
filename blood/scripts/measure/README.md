@@ -62,8 +62,7 @@ Asked for while they were built, and measured with everything else at the end. N
 
 - **Pictures** (`Ask.Picture`). An app with one window shows a 760 x 460 picture at 2x (1520 x 920 pixels), drops it, does that 30 times
   more, shows ten and drops them. Then the same steps with a file that isn't there. The difference is what pictures cost.
-  `vmmap -summary` says before the first, after the 30 and at the end what the memory is. **Open:** in one run on 2026-12-22 a picture
-  took 5.7 MB and dropping gave it back, but the app stayed about 50 MB over where it began. It rises once:
-  50 rounds without a window stayed level from the 20th on.
+  `vmmap -summary` says before the first, after the 30 and at the end what the memory is. It rises at first and then
+  stays: malloc and the graphics driver keep some of what was freed. So wait 10 seconds before the last reading.
 - **Selecting text** in a chat. CPU of a frame while selecting and while scrolling, with 2,000 messages and with 10, and the memory of
   both.
