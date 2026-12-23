@@ -57,7 +57,8 @@ pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<s
         if still_waits(request) { if request_of(row.text(0) ?? "", kind, request, mask) is .Some(open) { page.requests.push(open) } }
     }
     for queued in db.queue(thread)?.waiting {
-        let (words, pictures) = without_paths(queued.text)
+        // Taken back, these are the user's words again, so nothing that Clawban added is among them.
+        let (words, pictures) = without_paths(without_notes(queued.text))
         let (by, text) = spoken(mask(words), true)
         page.waiting.push(data.ChatItem { by, id: queued.run.clone(), pictures: [data.ChatPicture { name: mask(p.name), path: p.path.clone() } for p in pictures], text })
     }

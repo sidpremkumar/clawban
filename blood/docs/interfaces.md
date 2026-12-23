@@ -130,6 +130,7 @@ where its packages' rows add up to more.
   the user's message may have any. The engine refuses the whole message over a link, another file or one that is missing, and else
   puts a line with each path under the words. **What was sent stays**, as the agent opens it later. The app removes one that the user
   takes off a message, or gives up with it before anything was sent.
+  Take back puts the paths of a waiting message's pictures into the box, and sent again the app copies them anew, under new names.
 - **What the boards need from outside first**, a project for `CreateForProject` or an icon from an `https` address
   (`BoardCommand.asks_first`): the rules check the whole command, change nothing and give it back. `engine.first` makes or fetches it
   on the errands' thread and asks for the same with what it has, `by: .Clawban`, in one save; whoever asked is answered then. A picture

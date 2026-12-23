@@ -281,6 +281,10 @@ impl shell.App<Win, Msg> for Mac {
         std.mem.replace(mut a.asks, [])
     }
 
+    fn shown(mut a: Self, win: Win, now_ns: u64) {
+        if win is .Main { a.window.timings.shown(a.window.on_show(), if a.window.page is .Some(it) { it.0.cards.len() } else { 0 }, now_ns) }
+    }
+
     fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
         if win is .Quick {
             a.window.quick.laid_out(scene)
@@ -332,11 +336,12 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -
 }
 
 /// The window in front of an engine, until the app quits.
-fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str) needs { Screen, shell.Links, shell.Notices, std.sys.Clock, std.sys.Env } {
+fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, times: std.sync.Channel<(Timing, u64)>, trouble: str) needs { Screen, shell.Links, shell.Notices, std.sys.Clock, std.sys.Env } {
     let minute: i64 = 0
     let says = trouble.clone()
     while turn(mut l, mut s, { mut a =>
         a.window.hand_over(link)
+        a.window.timings.hand_on(a.window.on_show(), ui.WindowHost.now_ns(), times)
         // A file that wasn't read is never written.
         if prefs is .Some(from) { says = a.window.save(held, from) }
     }) {
@@ -357,25 +362,30 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
     wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
-) needs { Screen, shell.Links, shell.Notices, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
+    logs: Option<files.Folder>, times: std.sync.Channel<(Timing, u64)>
+) needs { Screen, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
         let threads = fork { run_link(build, wants, orders, said, keys, long, came, tries) }
-        run_window(mut l, mut s, link, held, prefs, trouble)
+        shell.Watch.begin()
+        let watching = fork { if logs is .Some(folder) { keep_logs(folder, build, times) } }
+        run_window(mut l, mut s, link, held, prefs, times, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
         link.close()
+        times.close()
         ForApp.quit()
         // One that doesn't end hangs, and is alone once this program is gone.
         let _ = (try data.EngineHost.end()).is_ok()
         // All is saved. What a thread still asks would wait ten seconds for an engine to come back, and the app with it.
         std.sys.Process.exit(0)
         std.tasks.Task.join_ok(move threads)
+        std.tasks.Task.join_ok(move watching)
     }
 }
 
 /// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
 /// started. A second copy shows the first and is over, before it writes anything down about how it ran.
-priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Waker } {
+priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Waker, shell.Watch } {
     let place = store.Place.for_program(std.sys.Process.self_path() ?? "", std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
@@ -392,14 +402,17 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let (socket, folder) = ("${place.path()}/${engine.SOCKET}", std.path.parent(std.sys.Process.self_path() ?? "") ?? "")
     let link = Link.new()
     defer link.release()
+    let times = std.sync.Channel.unbounded<(Timing, u64)>()
+    defer times.release()
+    let logs: Option<files.Folder> = (try held.inner(.Logs)).ok()
     let (a, s) = began(word)
     a.has_tray = !is_played()
     if prefs is .Some(p) { a.restore_left(p.file) }
     shell.Links.start()
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments)) } {
-        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.keys, link.long, link.came, link.tries)
+    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments)), OnMain } {
+        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.keys, link.long, link.came, link.tries, logs, times)
     }
 }
 
@@ -427,7 +440,7 @@ priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Waker, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""
