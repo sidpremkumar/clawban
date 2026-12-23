@@ -124,7 +124,7 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 - A list or an answer that comes after the board was unlinked, or linked to something else, changes nothing.
 - An empty list of milestones by the tools is a failure of its own (`NotFound`), as it may be a reply that wasn't understood.
 
-### Missions' milestones, still to build
+### Missions' milestones
 
 A plan waits in `Approve`, and while an amendment is pending. Each point has its cases in a table:
 
@@ -137,21 +137,46 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
 - A goal changed on both sides: none of the two is written and `pushed_goal` stays. `Synced.trouble` names the mission and says that
   its goal was changed in both places, until the two are the same again.
 - A name changed on both sides: the mission's title wins.
+- A milestone just like the mission that no mission has is taken instead of a second one: it was made by an earlier try whose answer
+  got lost.
+- One that isn't in the list counts as deleted only when the list was whole: read to its end by the tools, and shorter than the 100
+  that come at once by the key.
+
+### Which missions, and their cards
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-domain/src/mission/tests/linear.rs` `off_by_default` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync", `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `no_project_or_no_linear_syncs_nothing` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
+| `clawban-domain/src/mission/tests/linear.rs` `only_missions_from_build_on_sync` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync", `monitor/milestones_tests.blood` "while a plan waits nothing is written or taken over, and a goal changed in Linear meanwhile isn't forgotten" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_local_rename_is_pushed` | `monitor/milestones_tests.blood` "a goal or title goes to the side that didn't change it, and nothing is written over a goal changed in Linear" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_remote_rename_is_pulled` | `monitor/milestones_tests.blood` "a goal or title goes to the side that didn't change it, and nothing is written over a goal changed in Linear" |
+| `clawban-domain/src/mission/tests/linear.rs` `when_both_changed_the_mission_wins_field_by_field` | `monitor/milestones_tests.blood` "a goal or title goes to the side that didn't change it, and nothing is written over a goal changed in Linear". The mission wins only with its title: a goal changed on both sides is written on neither |
+| `clawban-domain/src/mission/tests/linear.rs` `a_milestone_deleted_in_linear_turns_sync_off` | later: step 6: `missions`: what `MilestoneGone` does to the mission. That a sync says it is in `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_card_joining_or_leaving_a_mission_moves_its_issue` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `an_edited_card_that_left_a_synced_mission_clears_the_milestone` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_card_follows_its_issue_between_milestones` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_move_to_an_unmirrored_milestone_wins_even_when_none_was_known` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_mission_that_doesnt_sync_ignores_milestones` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-domain/src/mission/tests/linear.rs` `a_milestone_in_another_project_is_not_the_missions` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
+| `clawban-domain/src/mission/tests/linear.rs` `old_missions_decode_with_sync_off` | `monitor/milestones_tests.blood` "a mission gets one milestone, also when an answer got lost, and one that Linear deleted ends the sync" |
 
 ## Links and Donzo
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/linear/urls.rs` `identifier_from_issue_url` | later: step 6: `linear`: links and Donzo |
-| `clawban-integrations/src/linear/urls.rs` `app_url_mapping` | later: step 6: `linear`: links and Donzo |
-| `clawban-integrations/src/linear/urls.rs` `donzo_target_opens_the_task` | later: step 6: `linear`: links and Donzo |
-| `clawban-integrations/src/linear/urls.rs` `linear_app_target_and_fallbacks` | later: step 6: `linear`: links and Donzo |
-| `clawban-integrations/src/linear/urls.rs` `default_target_prefers_installed_app` | later: step 6: `linear`: links and Donzo |
-| `clawban-integrations/src/linear/donzo.rs` `a_ticket_is_looked_up_in_donzos_database` | later: step 6: `linear`: links and Donzo |
-| `clawban-integrations/src/linear/donzo.rs` `a_database_donzo_is_writing_to_has_no_answer` | later: step 6: `linear`: links and Donzo |
+| `clawban-integrations/src/linear/urls.rs` `identifier_from_issue_url` | `linear/links_tests.blood` "an issue is known by its address, and Linear's app opens what it can show" |
+| `clawban-integrations/src/linear/urls.rs` `app_url_mapping` | `linear/links_tests.blood` "an issue is known by its address, and Linear's app opens what it can show" |
+| `clawban-integrations/src/linear/urls.rs` `donzo_target_opens_the_task` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
+| `clawban-integrations/src/linear/urls.rs` `linear_app_target_and_fallbacks` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
+| `clawban-integrations/src/linear/urls.rs` `default_target_prefers_installed_app` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
+| `clawban-integrations/src/linear/donzo.rs` `a_ticket_is_looked_up_in_donzos_database` | `linear/links_tests.blood` "Donzo's task is looked up without changing anything, and no answer is none". Donzo's database is read with macOS's `sqlite3 -readonly`; a missing file or a table it doesn't know ends that with an error, as a locked one does |
+| `clawban-integrations/src/linear/donzo.rs` `a_database_donzo_is_writing_to_has_no_answer` | `linear/links_tests.blood` "Donzo's task is looked up without changing anything, and no answer is none" |
 | `clawban-integrations/src/linear/status.rs` `linear` | later: step 8: `screens.settings`: what the Settings window says of Linear |
 
 ## When it syncs
+
+The tests of `clawban-engine/src/sync` are in `monitor.md`.
 
 | Rust test | Blood |
 | --- | --- |
@@ -159,29 +184,3 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
 | `clawban-integrations/src/linear/sync/schedule.rs` `a_burst_of_edits_is_sent_together` | `monitor/linear_tests.blood` "a board syncs at once, then a minute after each pass, and soon after an edit" |
 | `clawban-integrations/src/linear/sync/schedule.rs` `an_edit_during_a_pass_needs_another` | `monitor/linear_tests.blood` "an edit during a pass, or the user's word, means another one after it and never one beside it" |
 | `clawban-integrations/src/linear/sync/schedule.rs` `it_leaves_linear_alone_for_as_long_as_it_asked` | `monitor/linear_tests.blood` "a pass that fails is over, says why, and the next one runs when Linear lets it" |
-| `clawban-engine/src/sync/suggest.rs` `projects_without_a_board_are_suggested_until_they_are_dismissed` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/suggest.rs` `a_failure_keeps_the_last_ones_and_no_key_clears_them` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/suggest.rs` `a_new_board_takes_the_workspace_of_the_newest_board_on_the_projects_team` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/suggest.rs` `a_repo_for_rex_is_taken_over_only_while_rex_is_turned_on` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `it_syncs_at_once_then_a_minute_later_and_soon_after_an_edit` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_pass_that_panics_is_over_and_the_next_one_runs` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `whoever_shows_the_sync_hears_when_it_starts_and_ends` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_dry_run_follows_linear_and_writes_down_once_what_it_would_send` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `what_linear_refuses_is_shown_until_the_next_clean_pass` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_board_that_cant_be_read_says_why_and_keeps_its_cards` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `it_leaves_linear_alone_for_as_long_as_linear_asked` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_teams_key_is_remembered` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `nothing_is_synced_while_linear_isnt_connected` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_mission_gets_a_milestone_once_and_both_follow_each_others_edits` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_milestone_deleted_in_linear_turns_its_missions_sync_off_and_says_so` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_card_moved_in_linear_goes_to_the_top_and_keeps_moving_by_itself` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `an_issue_follows_the_card_that_refers_to_it` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_move_that_panics_takes_no_other_with_it` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_dry_run_moves_no_issue` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `the_days_board_is_made_only_if_wanted_and_then_topped_up` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_new_days_board_with_instructions_gets_a_captain_through_the_gate` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_new_days_board_takes_over_a_rex_workspace_and_its_models` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `deleted_tickets_are_offered_again_and_no_linear_is_said` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_session_linked_to_a_ticket_never_makes_a_second_one` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_days_board_that_panics_can_be_asked_for_again` | later: step 6: `monitor`: the loop that runs a sync |
-| `clawban-engine/src/sync/tests.rs` `a_days_board_that_panics_by_itself_is_tried_again_at_its_next_time` | later: step 6: `monitor`: the loop that runs a sync |

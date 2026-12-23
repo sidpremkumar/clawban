@@ -152,7 +152,7 @@ pub fn Passes.failed(mut p: Passes, board: base.Id<base.of.Board>, why: outside.
     p.boards.insert(board.text(), pass)
     if why.fault is .NotReady { p.is_off = true }
     if why.fault is .Busy { until } { p.held = later(p.held, until ?? now.plus(BETWEEN)) }
-    .Synced { board, trouble: .Some(if why.quoted.is_empty() { why.why.clone() } else { "${why.why} ${why.quoted}" }) }
+    .Synced { board, trouble: .Some(words(why)) }
 }
 
 /// Forgets the boards that aren't linked any more, once their pass is over.
@@ -164,23 +164,15 @@ fn Passes.keep(mut p: Passes, linked: Vec<base.Id<base.of.Board>>) {
     }
 }
 
-/// Whether one of the board's missions follows a milestone of that project.
-priv fn follows(boards: data.Workspace, board: base.Id<base.of.Board>, project: base.TextId<base.of.LinearProject>) -> bool {
-    let missions: Vec<json.Kept<data.Mission>> = boards.missions.get_cloned_str(board.text()) ?? []
-    missions.any { m => m.value.sync_to_linear && m.value.phase != .Cancelled && (if m.value.linear is .Some(to) { to.value.project_id == project } else { false }) }
-}
-
-/// All that a pass needs of Linear, or a failure: with a part of it cards would go. Only milestones may be missing, which then change
-/// nothing. `.None` when the board isn't linked.
-pub fn read_linear(boards: data.Workspace, board: base.Id<base.of.Board>) -> Option<data.Noticed> needs { outside.Linear, std.sys.Clock } fails { outside.Failed } {
+/// All that a pass needs of Linear, or a failure: with a part of it cards would go. `milestones` are those that
+/// `sync_missions` just read; without them no card changes its mission. `.None` when the board isn't linked.
+pub fn read_linear(boards: data.Workspace, board: base.Id<base.of.Board>, milestones: Option<Vec<data.Named>>) -> Option<data.Noticed> needs { outside.Linear, std.sys.Clock } fails { outside.Failed } {
     let .Some(on) = boards.boards.find({ b => b.value.id == board }) else { return .None }
     let .Some(kept) = on.value.linear else { return .None }
     let link: data.LinearLink = kept.value
     // From before the first request, so that nothing newer than the list is taken for gone.
     let read_at: base.Moment = base.Moment.at(std.sys.Clock.wall())
     let states: Vec<data.Named> = outside.Linear.names(.LinearStates { team: link.team_id.text.clone() })?
-    let milestones: Option<Vec<data.Named>> = .None
-    if link.project_id is .Some(project) && follows(boards, board, project) { milestones = (try outside.Linear.names(.LinearMilestones { project: project.text.clone() })).ok() }
     let issues: Vec<data.Issue> = outside.Linear.issues(.Of { team: link.team_id.text.clone(), project: link.project_id.clone().map({ move p => p.text }) })?
-    .Some(.Issues { board, team: link.team_id, project: link.project_id, issues, states, milestones, read_at })
+    .Some(.Issues { board, team: link.team_id, project: link.project_id, issues, states, milestones: milestones.clone(), read_at })
 }

@@ -166,42 +166,38 @@ test "a pause or a missing sign-in stops the boards that are left, and only the 
     }
 }
 
-/// The board, linked to the team `t` and to `project`, with a mission that follows a milestone of `p`.
-priv fn linked(project: str, follows: bool) -> data.Workspace {
+/// The board, linked to the team `t` and to `project`, with a mission in Build that knows the milestone `ms` of `p`.
+priv fn linked(project: str, syncs: bool) -> data.Workspace {
     let w: data.Workspace = boards([])
     let id: Option<base.TextId<base.of.LinearProject>> = if project.is_empty() { .None } else { .Some(base.TextId<base.of.LinearProject> { text: project.clone() }) }
     w.boards[0].value.linear = .Some(json.keep(data.LinearLink { project_id: id, team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
     let to: data.MissionLinear = data.MissionLinear {
-        milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms" }, project_id: base.TextId<base.of.LinearProject> { text: "p" }, pushed_goal: "", pushed_name: "Rain"
+        milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms" }, project_id: base.TextId<base.of.LinearProject> { text: "p" }, pushed_goal: "Old goal", pushed_name: "Rain"
     }
-    w.missions.insert(ONE.text(), [json.keep(data.Mission { goal: "", id: n<base.of.Mission>(5), linear: .Some(json.keep(to)), phase: .Build, sync_to_linear: follows, title: "Rain" })])
+    w.missions.insert(ONE.text(), [json.keep(data.Mission { goal: "Old goal", id: n<base.of.Mission>(5), linear: .Some(json.keep(to)), phase: .Build, sync_to_linear: syncs, title: "Rain" })])
     w
 }
 
-test "a board is read whole or not at all, but for its milestones" {
+test "a board is read whole or not at all" {
     let gone: outside.Failed = outside.Failed { fault: .Unreachable, why: "Linear can't be reached." }
-    let (team, plain, all): (str, str, str) = ("linear.names {\"LinearStates\"", "linear.names {\"LinearMilestones\"", "linear.issues")
-    // The project, whether a mission follows it, what fails, how often Linear is asked, and whether there are issues and milestones.
-    for (project, follows, fails, asks, issues, milestones) in [
-        ("p", true, "", 3u64, true, true), ("p", false, "", 2, true, false), ("q", true, "", 2, true, false), ("", true, "", 2, true, false)
-        ("p", true, plain, 3, true, false), ("p", true, team, 1, false, false), ("p", true, all, 3, false, false)
-    ] {
-        let known: outside.Known = outside.Known { names: [(.LinearStates { team: "t" }, [data.Named { id: "s", name: "Todo" }]), (.LinearMilestones { project: "p" }, [data.Named { id: "ms", name: "Rain" }])] }
+    // The project, what fails, and how often Linear is asked.
+    for (project, fails, asks) in [("p", "", 2u64), ("", "", 2), ("p", "linear.names", 1), ("p", "linear.issues", 2)] {
+        let known: outside.Known = outside.Known { names: [(.LinearStates { team: "t" }, [data.Named { id: "s", name: "Todo" }])] }
         if !fails.is_empty() { known.fails.push((fails.clone(), gone.clone())) }
         let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(known)
         defer Shared.release_mutex<outside.Known>(move state)
         provide { outside.FakeLinear(state), std.sys.Clock.Test } {
-            let got: Result<Option<data.Noticed>, outside.Failed> = try read_linear(linked(project, follows), ONE)
+            let got: Result<Option<data.Noticed>, outside.Failed> = try read_linear(linked(project, true), ONE, .Some([data.Named { id: "ms", name: "Rain" }]))
             assert Shared.with_mutex(state) { mut k => k.asked.len() } == asks
             match got {
-                .Ok(.Some(.Issues { board, team: of, project: in_it, states, milestones: found, read_at, .. })) => {
-                    assert issues && board == ONE && of.text == "t" && (if in_it is .Some(p) { p.text == project } else { project.is_empty() })
-                    assert states.len() == 1 && found.is_some() == milestones && read_at == base.Moment.at(std.sys.Clock.wall())
+                .Ok(.Some(.Issues { board, team: of, project: in_it, states, milestones, read_at, .. })) => {
+                    assert fails.is_empty() && board == ONE && of.text == "t" && (if in_it is .Some(p) { p.text == project } else { project.is_empty() })
+                    assert states.len() == 1 && milestones.is_some() && read_at == base.Moment.at(std.sys.Clock.wall())
                 }
                 .Ok(_) => { assert false }
-                .Err(why) => { assert !issues && why == gone }
+                .Err(why) => { assert !fails.is_empty() && why == gone }
             }
-            assert read_linear(boards([]), ONE)? is .None
+            assert read_linear(boards([]), ONE, .None)? is .None
         }
     }
 }
