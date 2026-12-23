@@ -92,6 +92,8 @@ def alone(*command, lock=LOCK, minutes=30):
     # Now, as closing it later would give the lock away.
     if opened != file:
         os.close(opened)
+    # When it was opened as 9 already, `dup2` leaves it as it is, and it would be closed for COMMAND.
+    os.set_inheritable(file, True)
     end, said = time.monotonic() + minutes * 60, None
     while True:
         try:

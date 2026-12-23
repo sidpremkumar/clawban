@@ -258,8 +258,8 @@ class Alone(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.lock = pathlib.Path(folder.name) / "check.lock"
 
-    def start(self, *command, minutes=1):
-        code = "import facts, pathlib, sys; print(*facts.alone(*sys.argv[3:], lock=pathlib.Path(sys.argv[1]), minutes=float(sys.argv[2])))"
+    def start(self, *command, minutes=1, first="pass"):
+        code = first + "; import facts, pathlib, sys; print(*facts.alone(*sys.argv[3:], lock=pathlib.Path(sys.argv[1]), minutes=float(sys.argv[2])))"
         args = [sys.executable, "-B", "-c", code, str(self.lock), str(minutes), *command]
         process = subprocess.Popen(args, cwd=pathlib.Path(__file__).parent, stdout=subprocess.PIPE, text=True)
         self.addCleanup(process.stdout.close)
@@ -267,9 +267,9 @@ class Alone(unittest.TestCase):
         self.addCleanup(process.kill)
         return process
 
-    def owner(self):
+    def owner(self, **how):
         """Has the lock, and a child that outlives it."""
-        process = self.start("/bin/bash", "-c", "sleep 30 >/dev/null & echo $!; wait")
+        process = self.start("/bin/bash", "-c", "sleep 30 >/dev/null & echo $!; wait", **how)
         child = int(process.stdout.readline())
         self.addCleanup(os.kill, child, signal.SIGKILL)
         return process
@@ -282,6 +282,13 @@ class Alone(unittest.TestCase):
         self.assertIsNone(second.poll())
         first.terminate()
         self.assertEqual(second.stdout.readline(), "in\n")
+
+    def test_a_lock_that_is_opened_as_file_9_is_kept_as_well(self):
+        self.owner(first="import os; [os.dup2(0, n) for n in range(3, 9)]")
+        second = self.start("/bin/echo", "in")
+        self.assertIn("for the Blood check of process", second.stdout.readline())
+        time.sleep(1.5)
+        self.assertIsNone(second.poll())
 
     def test_the_lock_of_a_killed_check_is_free_though_its_child_lives(self):
         first = self.owner()
