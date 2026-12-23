@@ -13,6 +13,9 @@ pub enum Msg {
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
     Bridge { what: screens.bridge.In }
+    Missions { what: screens.missions.In }
+    /// A number key, which answers the question on show.
+    MissionKey { key: ui.KeyIn, mods: ui.Mods, down: bool }
     /// A line of the item in the menu bar.
     Tray { what: TrayIn }
     Quick { it: QuickIn }
@@ -163,6 +166,7 @@ impl shell.App<Win, Msg> for Mac {
         if win is .Quick { return }
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.bridge.width = a.window.panel.room
+        a.window.missions.screen.room = size.h - kit.TOP_BAR
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
     }
 
@@ -185,6 +189,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.system = is
                 a.window.side.bars = is.bars
                 a.window.bridge.bars = is.bars
+                a.window.missions.screen.bars = is.bars
                 a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
@@ -202,6 +207,8 @@ impl shell.App<Win, Msg> for Mac {
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
+            .Missions { what } => a.on_missions(what.clone(), mut cmds)
+            .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
             .Banner { does } => {
@@ -216,7 +223,10 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.stand = .Starting
                 a.window.orders.push(.Again)
             }
-            .Front { is } => a.window.is_front = is
+            .Front { is } => {
+                a.window.is_front = is
+                if !is { a.window.missions.screen.left_front() }
+            }
             .Now { at } => {
                 a.window.side.now = at
                 a.window.count_waiting()
@@ -249,6 +259,8 @@ impl shell.App<Win, Msg> for Mac {
         }
         let unmade = a.window.heed_bridge()
         if unmade != "" { a.not_yet(unmade, mut cmds) }
+        let unready = a.window.heed_missions()
+        if unready != "" { a.not_yet(unready, mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
         let later = a.window.heed_panel()
@@ -265,6 +277,9 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => .Some(.Reopened)
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
+            // A key that is let go counts wherever it went down.
+            .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || a.window.has_missions()) { .Some(.MissionKey { key, mods, down }) } else { .None }
+            .Key { .. } => .None
             .Page { .. } | .Folder { .. } => .None
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
@@ -281,7 +296,7 @@ impl shell.App<Win, Msg> for Mac {
         std.mem.replace(mut a.asks, [])
     }
 
-    fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
+    fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
         if win is .Quick {
             a.window.quick.laid_out(scene)
             return false
@@ -289,6 +304,7 @@ impl shell.App<Win, Msg> for Mac {
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
         if a.window.side.on is .Bridge && a.window.bridge.measured(scene) { moved = true }
+        if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
@@ -299,7 +315,7 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
-    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { .None } else { .Some(a.window.asked) } }
+    fn due(a: Self) -> Option<u64> { if !a.window.orders.is_empty() { .Some(a.window.asked) } else if a.window.has_missions() { a.window.missions.screen.next_due() } else { .None } }
 }
 
 extern service Live {

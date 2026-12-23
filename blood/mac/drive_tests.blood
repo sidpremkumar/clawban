@@ -14,11 +14,14 @@ test "the engine that the window cases play with speaks the app's words" {
             data.EngineHost.start()?
             let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
             let .Board(first) = data.Engine.read(.Board(page.boards[0].id))? else { assert false; return }
+            // The cases begin with the captain's chat of both boards open.
+            let left = std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?
+            for b in page.boards { assert left.value.boards.value.captain_panels.get(b.id.text())?.value.open }
             let thread = chat_of("captain-1")
             assert first.board.captain is .Some(who) && who.value.thread_id == thread
             let read: data.Read = .Chat { thread: thread.clone(), most: 10, before: .None }
             let .Chat(before) = data.Engine.read(read)? else { assert false; return }
-            assert page.boards.len() == 2 && data.Engine.read(.Bridge)? is .Bridge(_) && data.Engine.read(.Inbox(.Some(page.boards[0].id)))? is .Inbox(_) && before.more && before.items.len() == 10
+            assert page.boards.len() == 2 && data.Engine.read(.Bridge)? is .Bridge(_) && data.Engine.read(.Connections)? is .Connections(_) && data.Engine.read(.Settings)? is .Settings(_) && data.Engine.read(.Inbox(.Some(page.boards[0].id)))? is .Inbox(_) && before.more && before.items.len() == 10
             let .Chat(older) = data.Engine.read(.Chat { thread: thread.clone(), most: 100, before: .Some(before.items[0].id.clone()) })? else { assert false; return }
             assert !older.more && older.items.len() == 51
             let last = data.Engine.news("", 0, 0)?
