@@ -311,6 +311,24 @@ test "the last words of a program that was ended are read from both streams, how
     }
 }
 
+test "the two streams are read in turn, an exit is told of at once, and the one still open gets every look" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let id = start(mac(h.path, "echo 0123456789; echo why >&2; echo > ready; exec sleep 86400")?, rex([]), false)?
+        defer Sys.forget(id)
+        while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(5)) }
+        // Two bytes at a time, so each has more to say at the next look.
+        let buffer: [u8; 2] = [0u8; 2]
+        let (length, number): (u64, i32) = (0, 0)
+        let before: Vec<i32> = [Sys.take(id, mut buffer, mut length, mut number) for _ in 0..2]
+        Sys.end(id, 0)
+        // Its exit is the very next thing, though both still have some. Once the errors are at their end, the output gets every look.
+        let after: Vec<i32> = [Sys.take(id, mut buffer, mut length, mut number) for _ in 0..8]
+        assert before == [OUTPUT, ERRORS] && after == [EXITED, OUTPUT, ERRORS, OUTPUT, OUTPUT, OUTPUT, OUTPUT, CLOSED]
+    }
+}
+
 test "a child that is made just when its program is ended goes too" {
     provide { Tests } {
         let h = Home.new()?
