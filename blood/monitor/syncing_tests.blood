@@ -76,6 +76,8 @@ test "what a night brings: no timer without a sign-in, a sync that is refused, a
         let known: outside.Known = outside.Known { names: [(.LinearTeams, teams.clone())], fails: if is_on { [] } else { [("linear.", NO_LINEAR)] } }
         let got: Synced = provide { std.sys.Clock.Test } { sync_through(Night { boards: w.clone(), ends_s, settings: page, refuses: !takes }, known) }
         std.test.assert_eq("told", std.text.join(got.told, ", "), told)
+        // Without a sign-in no issues are asked for.
+        assert is_on || !got.asked.any({ line => line.starts_with("linear.issues") })
         assert got.wakes == wakes && (wakes != 1 || got.asked.count({ line => line.contains("LinearTeams") }) == 1) && (wakes != 3 || got.asked.len() == 4)
     }
     // With another sign-in all starts again.
