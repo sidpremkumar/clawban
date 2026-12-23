@@ -126,13 +126,13 @@
 | `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | later: step 6: `monitor`: labelling pull requests |
-| `clawban-domain/src/pr/tests/watches.rs` `changes` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
-| `clawban-domain/src/pr/tests/watches.rs` `message` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
-| `clawban-domain/src/pr/tests/watches.rs` `first_sighting_tells_only_what_needs_acting` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
-| `clawban-domain/src/pr/tests/watches.rs` `ready_to_merge` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `changes` | `rules/watched_tests.blood` "what a watcher hears is what changed since it was last told, and at first what needs somebody" |
+| `clawban-domain/src/pr/tests/watches.rs` `message` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
+| `clawban-domain/src/pr/tests/watches.rs` `first_sighting_tells_only_what_needs_acting` | `rules/watched_tests.blood` "what a watcher hears is what changed since it was last told, and at first what needs somebody" |
+| `clawban-domain/src/pr/tests/watches.rs` `ready_to_merge` | `rules/watched_tests.blood` "a pull request can be merged once nothing stands in its way" |
 | `clawban-domain/src/pr/tests/watches.rs` `card_pr_ready_to_merge_goes_to_the_events_thread` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
 | `clawban-domain/src/pr/tests/watches.rs` `is_due` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
-| `clawban-domain/src/pr/tests/watches.rs` `a_fenced_reason_brings_its_instruction` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
-| `clawban-domain/src/pr/tests/watches.rs` `messages_match_swift` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `a_fenced_reason_brings_its_instruction` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
+| `clawban-domain/src/pr/tests/watches.rs` `messages_match_swift` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
 | `clawban-domain/src/pr/tests/watches.rs` `canonical_url` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
 | `clawban-domain/src/pr/tests/watches.rs` `the_log_reports_each_role_newest_first` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |

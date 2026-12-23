@@ -10,6 +10,16 @@ pub fn Subtasks.words(s: Subtasks) -> str {
     if s.all > 0 && s.done == s.all { "$noun · all done" } else { "$noun · ${s.done} done" }
 }
 
+/// The first letters of the first two words.
+pub fn Person.initials(p: Person) -> str {
+    let out = ""
+    let left: u64 = 2
+    for word in p.name.split_whitespace() { if left > 0 { out.push(std.text.upper(word[0..word.next_grapheme(0)])); left -= 1 } }
+    out
+}
+
+pub fn Agent.works(a: Agent) -> bool { a is .Starting | .Working { .. } }
+
 /// Someone could look at it now.
 pub fn Pull.open(p: Pull) -> bool { p.state is .Open | .Draft }
 
@@ -67,6 +77,7 @@ pub fn Agent.words(a: Agent) -> str {
         .None { .. } => ""
         .Starting => "Starting agent"
         .Working { .. } => "Agent working"
+        .Holding { says } => says.clone()
         .Waiting { asks, detail } => if detail == "" { asks.clone() } else { "$asks: $detail" }
         .Failed { why, detail } => if detail == "" { why.clone() } else { "$why: $detail" }
         .Quiet { says } => says.clone()

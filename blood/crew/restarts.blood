@@ -1,0 +1,59 @@
+/// When a coordinator's session is restarted: once for each build of Clawban, as a session keeps the tools it found when it started,
+/// and when it lost Clawban's tools. An agent never tries a tool server again that failed at the start of its session.
+namespace crew
+
+/// What the agent is told after its session was restarted for lost tools.
+const RESTARTED: str = "[Clawban] Your Clawban tools failed to load in your last session, so Clawban restarted it. The clawban_* tools are back; pick up where you left off."
+
+/// A session that lost its tools is restarted at most once in this time, and this often in a day.
+const COOLDOWN: base.Span = base.Span { ms: 600_000 }
+const PER_DAY: u64 = 3
+const DAY: base.Span = base.Span { ms: 86_400_000 }
+
+const SERVER: str = "mcp server \"clawban\""
+/// How far behind the server's name its failure may stand, in characters.
+const NEAR: u64 = 160
+
+/// Whether `text` says that Clawban's own server failed. Another server's failure doesn't count, nor does talk about Clawban.
+fn says_lost(text: str) -> bool {
+    // It is often quoted out of JSON.
+    let plain: str = std.text.ascii_lower_str(text.replace("\\\"", "\""))
+    let parts: Vec<str> = plain.split(SERVER)
+    for i in 1..parts.len() {
+        let near: str = base.first_chars(parts[i], NEAR)
+        if near.contains("timed out") || near.contains("failed") { return true }
+    }
+    let lists: Vec<str> = plain.split("failed_mcp_servers")
+    lists.len() > 1 && lists[1].split("]")[0].contains("\"clawban\"")
+}
+
+/// Whether a tool, a notice or the agent itself said so after `since`. What was written to the agent doesn't count.
+fn lost_tools(items: Vec<data.ChatItem>, since: Option<base.Moment>) -> bool {
+    for item in items {
+        if since is .Some(last) { if item.at is .Some(at) { if at.ms <= last.ms { continue } } else { continue } }
+        let said: bool = match item.body {
+            .Call { input, output, .. } => says_lost(input) || says_lost(output) || says_lost(item.text)
+            .Words => item.by == .Agent && says_lost(item.text), .Notice { .. } => says_lost(item.text), .Thought | .Question { .. } => false
+        }
+        if said { return true }
+    }
+    false
+}
+
+/// The last day's restarts for lost tools. One that is still to come, by a clock that was set back, counts.
+priv fn today(known: data.Restarted, now: base.Moment) -> Vec<base.Moment> { known.recovered.filter { at => now.since(at).ms < DAY.ms } }
+
+fn may_recover(known: data.Restarted, now: base.Moment) -> bool {
+    let last: Vec<base.Moment> = today(known, now)
+    last.len() < PER_DAY && last.all { at => now.since(at).ms >= COOLDOWN.ms }
+}
+
+fn recovered(known: data.Restarted, now: base.Moment) -> data.Restarted {
+    let last: Vec<base.Moment> = today(known, now)
+    last.push(now)
+    data.Restarted { build: known.build.clone(), last: .Some(now), recovered: last }
+}
+
+fn renewed(known: data.Restarted, build: str, now: base.Moment) -> data.Restarted {
+    data.Restarted { build: .Some(build.clone()), last: .Some(now), recovered: known.recovered.clone() }
+}

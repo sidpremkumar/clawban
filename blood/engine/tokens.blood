@@ -37,7 +37,7 @@ pub struct Tokens { priv folder: files.Folder, priv panes: Vec<json.Kept<PaneTok
 
 priv fn refused(e: files.Failed) -> data.Refused { data.Refused { why: "Clawban couldn't keep an agent's token. ${e.text()}" } }
 
-priv fn hash_of(token: str) -> str needs { outside.Hashes } { std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(token))) }
+fn hash_of(token: str) -> str needs { outside.Hashes } { std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(token))) }
 
 /// Its name, which holds nothing but what Clawban's own ids do.
 priv fn token_file(agent: base.TextId<base.of.Agent>) -> str fails { data.Refused } {
@@ -147,12 +147,11 @@ pub fn Tokens.end_on(mut t: Tokens, board: base.Id<base.of.Board>, mut redactor:
     t.revoke(gone, mut redactor)
 }
 
-/// Whose token it is. Hashes are compared, which gives away nothing about a token.
+/// Whose token has this hash. Hashes are compared, which gives away nothing about a token.
 ///
 /// A mission's mate from the Rust app, or whose list that app has written since, stands there as a captain. The pane says
 /// which mission it is, and without that look the mate could do what only the captain may.
-pub fn Tokens.whose(t: Tokens, token: str, boards: data.Workspace) -> Bearer needs { outside.Hashes } {
-    let hash: str = hash_of(token)
+pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
     for one in t.panes {
         let p: view PaneToken = one.value
         if p.token_hash != hash { continue }

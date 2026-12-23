@@ -123,6 +123,13 @@ test "what a sync sends and what came of it read back, and an old issue says no 
     assert issue.milestone_known && issue.sort_order.is_none() && issue.created_at.is_none()
 }
 
+test "who waits for an answer, and whose words a letter has, are only in a file that has some" {
+    let bare: Workspace = std.json.decode<Workspace>("{\"schema\":3}")?
+    assert bare.asked.is_empty() && !std.json.encode<Workspace>(bare).contains("asked")
+    let line: LetterLine = std.json.decode<LetterLine>("{\"text\":\"t\"}")?
+    assert line.by_user is .None && std.json.encode<LetterLine>(line) == "{\"text\":\"t\"}"
+}
+
 test "rows from before review boards, sync troubles and addresses still read" {
     let row = std.json.decode<BoardRow>("{\"id\":\"00000000-0000-4000-8000-0000000000B1\",\"name\":\"Garden\",\"symbol\":\"leaf\"}")?
     assert row.name == "Garden" && row.review is .None && row.trouble is .None
