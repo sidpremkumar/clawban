@@ -19,8 +19,8 @@ Both are `screens.tour`. The watchdog and the timings, which write the two logs,
 | `mac/src/screens/tour/tests.rs` `how_each_step_looks` | `screens/tour/tour_tests.blood` "the picture moves with the time, and holds still when nothing may move" |
 | `mac/src/screens/tour/tests.rs` `a_filmed_step_moves_and_a_held_one_stands_still` | `screens/tour/tour_tests.blood` "the picture moves with the time, and holds still when nothing may move" |
 | `mac/src/screens/tour/tests.rs` `the_script_films_every_step_for_one_loop` | later: step 12: the film for the README is made from this tour then |
-| `mac/src/screens/diagnostics/logs.rs` `a_line_has_only_labels_and_numbers` | later: step 8: whoever writes `logs/perf.log` |
-| `mac/src/screens/diagnostics/logs.rs` `a_log_makes_its_folder_and_stays_under_its_limit` | later: step 8: whoever writes `logs/perf.log` |
+| `mac/src/screens/diagnostics/logs.rs` `a_line_has_only_labels_and_numbers` | later: step 2: what writes `logs/perf.log` |
+| `mac/src/screens/diagnostics/logs.rs` `a_log_makes_its_folder_and_stays_under_its_limit` | later: step 2: what writes `logs/perf.log` |
 | `mac/src/screens/diagnostics/logs.rs` `what_the_watchdog_wrote_is_read_back_newest_first` | `screens/tour/tour_tests.blood` "a log of hangs is read back as it was written, newest first" |
 | `mac/src/screens/diagnostics/mod.rs` `how_each_state_looks` | `screens/tour/tour_tests.blood` "Diagnostics says how it stands, and opens one stack at a time" |
 | `mac/src/screens/diagnostics/mod.rs` `every_control_has_a_name_and_is_reached_with_tab` | `screens/tour/tour_tests.blood` "Diagnostics says how it stands, and opens one stack at a time" |

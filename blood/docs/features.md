@@ -73,5 +73,6 @@ line here is open**, that is until every line says "merged".
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | being built | 500 / 167 |
+| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 2 | 6e | not begun | 180 / 60 |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |
