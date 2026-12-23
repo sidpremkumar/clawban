@@ -1,0 +1,143 @@
+/// What an agent may not do to these boards. `has_tool` in `data` says which commands an agent has at all, and sees no boards.
+/// The user and Clawban itself may do all of it.
+namespace rules
+
+priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Caller, seen: data.Seen) fails { data.Refused } {
+    if by is .User | .Clawban { return }
+    if by is .CardAgent { .. } && command is .Card(.SetAutoMove { .. }) { fail no("A card's agent can't say whether the card moves by itself.") }
+    for kept in boards.cards[..] {
+        let card: view data.Card = kept.value
+        if (card.hands_off ?? false) && is_about(card, command) {
+            fail no_for("The user handles this card themselves, so no agent may touch it. Leave it alone, and tell the user if it needs attention.", card.title)
+        }
+    }
+    match command {
+        .Card(.Edit { card, edits }) => {
+            let old: view data.Card = boards.cards[card_at(boards, card)?].value
+            let board: view data.Board = boards.boards[board_at(boards, old.board_id)?].value
+            let chosen: Vec<WorkPlace> = spots(old.t3, old.rex)
+            for also in spots(board.t3, board.rex) { chosen.push(also.clone()) }
+            check_spots(card_spots(edits), chosen)?
+        }
+        .Card(.Add { board, cards }) => {
+            let there: view data.Board = boards.boards[board_at(boards, board)?].value
+            for draft in cards { check_spots(card_spots(draft.edits), spots(there.t3, there.rex))? }
+        }
+        .Board(.Edit { board, edits }) => {
+            let there: view data.Board = boards.boards[board_at(boards, board)?].value
+            let (t3, rex): (bool, bool) = (spots(there.t3, .None).any({ s => s.in_folder }), spots(.None, there.rex).any({ s => s.in_folder }))
+            for spot in board_spots(edits) { if spot.in_folder != (if spot.is_rex { rex } else { t3 }) { fail only_folder() } }
+        }
+        .Board(.Create { edits, .. }) | .Board(.DueToday { edits, .. }) => check_spots(board_spots(edits), [])?
+        .Agent(.Start { card, how }) => {
+            let there: view data.Card = boards.cards[card_at(boards, card)?].value
+            check_start(.Some(there.to_owned()), boards.boards[board_at(boards, there.board_id)?].value, how)?
+        }
+        .Agent(.QuickTask { board, how, .. }) => {
+            let there: view data.Board = boards.boards[board_at(boards, board)?].value
+            check_start(.None, there, how)?
+        }
+        .Board(.Delete { board }) => {
+            let there: view data.Board = boards.boards[board_at(boards, board)?].value
+            if there.linear.is_some() { fail no_for("That board follows Linear, so only the user can delete it, in the app.", there.name) }
+            for card in boards.cards[..] {
+                if card.value.board_id == board && (seen.starting.contains(card.value.id) || is_live(card.value)) {
+                    fail no_for("An agent is still at work on a card of that board. Stop it before you delete the board.", card.value.title)
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the command changes this card, takes it away, or speaks to its agent or for its pull request.
+priv fn is_about(card: data.Card, command: data.Command) -> bool {
+    match command {
+        // Its cards go with it.
+        .Board(.Delete { board }) => board == card.board_id
+        .Card(what) => match what {
+            .Edit { card: id, .. } | .Move { card: id, .. } | .MoveToBoard { card: id, .. } | .Delete { card: id } | .CreateTicket { card: id } => id == card.id
+            .LinkIssue { card: id, .. } | .SetParent { card: id, .. } | .SetAutoMove { card: id, .. } | .SetHandsOff { card: id, .. } => id == card.id
+            .DismissTurn { card: id, .. } | .MarkRead { card: .Some(id) } => id == card.id
+            .MarkRead { card: .None } | .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } => false
+        }
+        .Agent(what) => match what {
+            .Start { card: id, .. } | .Settle { card: id, .. } | .Detach { card: id } => id == card.id
+            .Import { card: id, thread, .. } => id == .Some(card.id) || has_thread(card, thread)
+            .Send { thread, .. } | .Unsend { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .SetModel { thread, .. } => has_thread(card, thread)
+            .QuickTask { .. } => false
+        }
+        .Crew(.Seat { thread: .Some(thread), .. }) => has_thread(card, thread)
+        .Pull(.Watch { pull, thread, .. }) => has_pull(card, pull) || has_thread(card, thread)
+        .Pull(.Unwatch { pull, .. }) | .Pull(.Act { pull, .. }) | .Canvas(.Draw { pull: .Some(pull), .. }) => has_pull(card, pull)
+        _ => false
+    }
+}
+
+/// T3's threads go by more than one name. Rex's ids are its own.
+priv fn has_thread(card: data.Card, thread: base.TextId<base.of.Thread>) -> bool {
+    let .Some(agent) = card.agent.clone() else { return false }
+    if runtime_of(agent.value) == .T3 { thread_key(agent.value.thread_id) == thread_key(thread) } else { agent.value.thread_id == thread }
+}
+
+priv fn has_pull(card: data.Card, pull: str) -> bool {
+    let .Some(agent) = card.agent.clone() else { return false }
+    agent.value.pull_requests.any({ own => pull_key(own.value.url) == pull_key(pull) })
+}
+
+/// Agents that work in the project's own folder, and not in a worktree, could undo each other's work. So that is the user's choice.
+priv fn only_folder() -> data.Refused { no("Only the user can say whether agents work in the project's own folder.") }
+
+/// Where agents work: a T3 project or a repo in Rex, and whether in its own folder.
+@derive(Eq) struct WorkPlace { is_rex: bool, place: str, in_folder: bool }
+
+priv fn t3_spot(at: data.T3Workspace) -> WorkPlace { WorkPlace { is_rex: false, place: at.project_id.text.clone(), in_folder: at.project_folder ?? false } }
+priv fn rex_spot(at: data.RexWorkspace) -> WorkPlace { WorkPlace { is_rex: true, place: at.repo_path.clone(), in_folder: at.project_folder ?? false } }
+
+priv fn spots(t3: Option<json.Kept<data.T3Workspace>>, rex: Option<json.Kept<data.RexWorkspace>>) -> Vec<WorkPlace> {
+    let all: Vec<WorkPlace> = []
+    if t3 is .Some(at) { all.push(t3_spot(at.value)) }
+    if rex is .Some(at) { all.push(rex_spot(at.value)) }
+    all
+}
+
+priv fn card_spots(edits: Vec<data.CardEdit>) -> Vec<WorkPlace> {
+    let all: Vec<WorkPlace> = []
+    for edit in edits { match edit { .T3(.Some(at)) => { all.push(t3_spot(at)) }, .Rex(.Some(at)) => { all.push(rex_spot(at)) }, _ => {} } }
+    all
+}
+
+priv fn board_spots(edits: Vec<data.BoardEdit>) -> Vec<WorkPlace> {
+    let all: Vec<WorkPlace> = []
+    for edit in edits { match edit { .T3(.Some(at)) => { all.push(t3_spot(at)) }, .Rex(.Some(at)) => { all.push(rex_spot(at)) }, _ => {} } }
+    all
+}
+
+/// The project's folder is fine for an agent to name where the user chose it: on this card, or on its board.
+priv fn check_spots(asked: Vec<WorkPlace>, chosen: Vec<WorkPlace>) fails { data.Refused } {
+    for spot in asked { if spot.in_folder && !chosen.contains(spot) { fail only_folder() } }
+}
+
+/// The same for an agent that is to start without a worktree. It works where its card says, else its board.
+priv fn check_start(card: Option<data.Card>, board: data.Board, how: data.Start) fails { data.Refused } {
+    if how.worktree != .Some(false) { return }
+    let (t3, rex): (Option<json.Kept<data.T3Workspace>>, Option<json.Kept<data.RexWorkspace>>) = (.None, .None)
+    let runtime: Option<data.Runtime> = how.runtime
+    if card is .Some(own) {
+        t3 = own.t3.clone()
+        rex = own.rex.clone()
+        if runtime.is_none() { if own.agent is .Some(agent) { runtime = .Some(runtime_of(agent.value)) } }
+        if runtime.is_none() && own.rex.is_some() { runtime = .Some(.Rex) }
+        if runtime.is_none() && own.t3.is_some() { runtime = .Some(.T3) }
+    }
+    if t3.is_none() { t3 = board.t3.clone() }
+    if rex.is_none() { rex = board.rex.clone() }
+    let in_rex: bool = rex.is_some() && (runtime ?? (if board.rex.is_some() { .Rex } else { .T3 })) == .Rex
+    for spot in spots(if in_rex { .None } else { t3 }, if in_rex { rex } else { .None }) { if !spot.in_folder { fail only_folder() } }
+}
+
+/// Its agent is at work, or waits, on the user or on what it started.
+priv fn is_live(card: data.Card) -> bool {
+    let .Some(agent) = card.agent.clone() else { return false }
+    is_active(agent.value.status) || agent.value.status == .Waiting || needs_input(agent.value)
+}

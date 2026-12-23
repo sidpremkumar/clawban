@@ -10,7 +10,7 @@ priv fn due_today(
     edits: Vec<data.BoardEdit>, by: data.Caller, now: data.Now
 ) -> data.Outcome fails { data.Refused } {
     let day: str = asked.clone() ?? today(now.seen)
-    let .Some(noon_there) = day_at(day) else { fail no_for("That is no day. Write it like 2026-03-14.", day) }
+    let .Some(noon_there) = base.Moment.of_day(day) else { fail no_for("That is no day. Write it like 2026-03-14.", day) }
     let there: Option<u64> = boards.boards.find_index({ board => if board.value.due_today is .Some(link) { link.value.day == day } else { false } })
     let include_overdue: bool = settings.due_today.value.include_overdue
     if there is .Some(b) { if boards.boards[b].value.due_today is .Some(link) { include_overdue = link.value.include_overdue } }
@@ -22,7 +22,7 @@ priv fn due_today(
     if there.is_none() && due.is_empty() { fail no("No open tickets assigned to you are due today.") }
     let picture: Option<str> = if there.is_none() { picture_in(edits, by)? } else { .None }
     let board: json.Kept<data.Board> = if there is .Some(b) { boards.boards[b].clone() } else {
-        json.keep(day_board(boards, settings, day, day_name(noon_there), include_overdue, edits, now)?)
+        json.keep(day_board(boards, settings, day, "Due ${noon_there.short_day()}", include_overdue, edits, now)?)
     }
 
     let link: json.Kept<data.DueToday> = board.value.due_today.clone() ?? json.keep(data.DueToday { day: day.clone() })
@@ -144,20 +144,6 @@ priv fn merged<T: std.Clone>(over: Option<data.ByRole<T>>, under: Option<json.Ke
     if asked.captain.is_some() { all.value.captain = asked.captain.clone() }
     if asked.minion.is_some() { all.value.minion = asked.minion.clone() }
     .Some(all)
-}
-
-/// Noon of a day such as `2026-03-14`, whatever the zone.
-priv fn day_at(day: str) -> Option<base.Moment> { if day.len() == 10 { base.Moment.parse("${day}T12:00:00Z") } else { .None } }
-
-/// "Due Thu, Dec 10".
-priv fn day_name(noon: base.Moment) -> str {
-    let days: Vec<str> = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
-    let months: Vec<str> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    let text: str = noon.text()
-    let month: u64 = std.text.parse_u64(text[5..7]) ?? 1
-    let day: u64 = std.text.parse_u64(text[8..10]) ?? 1
-    // 1970 began on a Thursday.
-    "Due ${days[(noon.ms / 86_400_000 % 7).to_u64()]}, ${months[month - 1]} $day"
 }
 
 /// Linear's colour for the states with this name: the first team's that has one.
