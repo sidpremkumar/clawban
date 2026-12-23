@@ -19,13 +19,19 @@ LEFT JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id
 WHERE t.thread_id = ?1 AND t.deleted_at IS NULL"
 
 /// One action on one thread. The database is its own, so one that takes long keeps nobody from looking.
-struct Errand { folder: str, thread: str, db: Db, due: Due }
+struct Errand {
+    folder: str, thread: str, db: Db, due: Due
+    /// Whether it may ask T3 for a token when Clawban has none. Without that it fails as `NotReady`.
+    connects: bool
+}
 
 /// Does it, within 75 seconds. **When it fails as `TimedOut` it may have happened all the same**: then look at the thread again,
-/// and don't do it twice. With every other failure nothing has changed. `folder` is T3's, `~/.t3`.
-pub fn act(folder: str, thread: base.TextId<base.of.Thread>, what: outside.AgentAct)
+/// and don't do it twice. With every other failure nothing has changed. `folder` is T3's, `~/.t3`. Only what the user did
+/// connects Clawban first, and neither a new title nor a restart does.
+pub fn act(folder: str, thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool)
     needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
-    let e = Errand { folder: folder.clone(), thread: thread.text.clone(), db: Db.at("$folder/userdata/statev2.sqlite"), due: Due.within(ACT_MS) }
+    let connects = by_user && !(what is .Rename(_) | .Restart)
+    let e = Errand { folder: folder.clone(), thread: thread.text.clone(), db: Db.at("$folder/userdata/statev2.sqlite"), due: Due.within(ACT_MS), connects }
     let done = try e.do_it(what)
     e.db.close()
     done?
@@ -40,19 +46,20 @@ priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
             .Interrupt => e.interrupt(text)?,
         },
         .Unsend { message } => {
-            if !e.queue()?.holds(message) { fail failed(.NotFound, "That message isn't queued any more: the agent has already picked it up.") }
+            if !e.queue()?.holds(message) { fail picked_up() }
             e.tell("queued-run.cancel", [("runId", quoted(message))])?
         }
-        .Push { .. } => fail failed(.Refused, "Clawban can't push a waiting message to T3 Code yet. Nothing was changed."),
+        .Push { message, deliver } => e.push(message, deliver)?,
         .Answer { request, picked, text } => e.answer(request, picked, text)?,
         .Stop => if e.queue()?.active is .Some(run) { e.stop(run, "Stopped by the user", true)? },
         .SetModel { model, options } => {
-            if !options.is_empty() { fail failed(.Refused, "Clawban can't set a model's options in T3 Code yet. Nothing was changed.") }
+            let set = checked(e.folder, model, options)?
             let rows = e.rows(PROVIDER)?
             let now: str = if rows.is_empty() { "" } else { rows[0].text(0) ?? "" }
-            let choice = object([("instanceId", quoted(model.provider)), ("model", quoted(model.model))])
+            let choice: Vec<(str, str)> = [("instanceId", quoted(model.provider)), ("model", quoted(model.model))]
+            if !set.is_empty() { choice.push(("options", "[${std.text.join([object([("id", quoted(id)), ("value", raw.clone())]) for (id, raw) in set], ",")}]")) }
             let same = now == "" || now == model.provider
-            e.tell(if same { "thread.model-selection.set" } else { "provider.switch" }, [("modelSelection", choice)])?
+            e.tell(if same { "thread.model-selection.set" } else { "provider.switch" }, [("modelSelection", object(choice))])?
         }
         .Settle(true) => {
             if e.is_running() { fail failed(.Refused, "This thread is still running. Settle it once the agent has finished.") }
@@ -84,21 +91,15 @@ priv fn Errand.show(e: Errand) needs { outside.Programs, outside.Desktop, std.sy
     let said = parsed(t3(["thread", "show", "--messages", "1", "--json", e.thread.clone()], "", e.due, .Look)?)
     let link: str = (if said.get_view("thread") is .Some(thread) { text_in(thread, "link") } else { Option<str>.None }) ?? ""
     // Any other kind of address could start something the user doesn't expect.
-    if !is_web(link) { fail failed(.Refused, "T3 gave no web address for this thread, so Clawban didn't open it.") }
+    if !base.is_web(link) { fail failed(.Refused, "T3 gave no web address for this thread, so Clawban didn't open it.") }
     if outside.Desktop.grant(.HasApp(APP))? { if outside.Desktop.grant(.Show { what: link.clone(), app: .Some(APP) })? { return } }
     if !outside.Desktop.grant(.Show { what: link, app: .None })? { fail failed(.NotReady, "No app opens that link.") }
 }
 
-priv fn is_web(link: str) -> bool {
-    for start in ["https://", "http://"] {
-        if link.starts_with(start) { return link.len() > start.len() && !link[start.len()..].starts_with("/") && link.trim() == link && !link.contains(" ") && !link.contains("\n") }
-    }
-    false
-}
-
 /// Sends a command of `kind` for the thread, with a new id that T3 knows it by.
 fn Errand.tell(e: Errand, kind: str, more: Vec<(str, str)>)
-    needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    needs { outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    e.connected()?
     let fields = more.clone()
     for (key, value) in [("type", quoted(kind)), ("threadId", quoted(e.thread)), ("commandId", quoted(new_id()?))] { fields.push((key.clone(), value.clone())) }
     call(e.folder, "orchestration.dispatchCommand", object(fields), e.due)?
@@ -135,7 +136,7 @@ priv fn Errand.say(e: Errand, text: str) needs { outside.Programs, std.sys.Clock
 }
 
 /// Into the running turn: the agent reads it between two steps. An idle thread starts a turn with it.
-fn Errand.steer(e: Errand, text: str) needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+fn Errand.steer(e: Errand, text: str) needs { outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     e.tell("message.dispatch", [
         ("attachments", "[]"), ("createdBy", quoted("agent")), ("creationSource", quoted("mcp")), ("deliveryIntent", quoted("steer")),
         ("dispatchMode", object([("type", quoted("queue_after_active"))])), ("messageId", quoted(new_id()?)), ("text", quoted(text)),
@@ -144,7 +145,7 @@ fn Errand.steer(e: Errand, text: str) needs { outside.Sockets, outside.Secrets, 
 
 /// With `hold` nothing that is queued starts, as with T3's own Stop.
 priv fn Errand.stop(e: Errand, run: str, why: str, hold: bool)
-    needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    needs { outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let fields: Vec<(str, str)> = [("runId", quoted(run)), ("reason", quoted(why))]
     if hold { fields.push(("holdQueue", "true")) }
     e.tell("run.interrupt", fields)?
@@ -156,7 +157,7 @@ priv fn Errand.interrupt(mut e: Errand, text: str)
     let before = e.queue()?
     let idle = before == Queue {}
     // Better no message than one that can't stop the turn.
-    if !idle { let _ = token()? }
+    if !idle { e.connected()? }
     e.say(text)?
     if idle { return }
     e.put_first(text) catch { why => fail outside.Failed {
@@ -165,7 +166,7 @@ priv fn Errand.interrupt(mut e: Errand, text: str)
 }
 
 priv fn Errand.put_first(mut e: Errand, text: str)
-    needs { Sqlite, outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let shows = e.due.sooner(SHOWS_MS)
     let queue = e.queue()?
     let run = queue.newest_with(text)
@@ -176,12 +177,41 @@ priv fn Errand.put_first(mut e: Errand, text: str)
         queue = e.queue()?
         run = queue.newest_with(text)
     }
-    let mine = run ?? ""
+    let began = false
+    e.go_next(queue, run ?? "", mut began)?
+}
+
+priv fn picked_up() -> outside.Failed { failed(.NotFound, "That message isn't queued any more: the agent has already picked it up.") }
+
+/// Has the queued run `run` go into the turn, or in its place. With no turn it starts.
+priv fn Errand.push(mut e: Errand, run: str, deliver: data.Deliver)
+    needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    let queue = e.queue()?
+    if !queue.holds(run) { fail picked_up() }
+    // It waits for the end of the turn already.
+    if deliver == .AfterTurn { return }
+    if queue.active is .Some(active) {
+        if deliver == .Steer { return e.tell("queued-message.promote-to-steer", [("queuedRunId", quoted(run)), ("targetRunId", quoted(active))])? }
+    }
+    let began = false
+    e.go_next(queue, run, mut began) catch { why => {
+        if !began { fail why.clone() }
+        fail outside.Failed { fault: .TimedOut, why: "The message is the first in T3's queue now, but the rest didn't work. ${why.why}", quoted: why.quoted.clone() }
+    } }
+}
+
+/// Stops the turn so that the queued run `mine` comes next. `began` once T3 has changed something.
+priv fn Errand.go_next(mut e: Errand, queue: Queue, mine: str, mut began: bool)
+    needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
     let .Some(active) = queue.active else { return e.tell("queued-run.start", [("runId", quoted(mine))])? }
     // T3 starts no queued run while another goes, so this one has to be the first when the turn ends.
     let head = queue.waiting[0].run.clone()
-    if head != mine { e.tell("queued-run.reorder", [("runId", quoted(mine)), ("beforeRunId", quoted(head))])? }
+    if head != mine {
+        e.tell("queued-run.reorder", [("runId", quoted(mine)), ("beforeRunId", quoted(head))])?
+        began = true
+    }
     e.stop(active, "Interrupted to send a message now", false)?
+    began = true
     let ends = e.due.sooner(STOP_MS)
     while ends.left() > 0 {
         std.sys.Clock.sleep(PAUSE)
