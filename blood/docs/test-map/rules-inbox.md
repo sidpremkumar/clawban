@@ -49,7 +49,7 @@
 | `clawban-engine/src/command/tests/canvases.rs` `a_bad_id_and_a_huge_page_are_refused` | `rules/canvases_tests.blood` "a refused canvas command says why and changes nothing" |
 | `clawban-engine/src/command/tests/canvases.rs` `no_canvas_takes_the_page_of_another` | `rules/canvases_tests.blood` "a refused canvas command says why and changes nothing" |
 | `clawban-engine/src/command/tests/canvases.rs` `a_studio_page_is_linked_once` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/coordinators.rs` `a_new_link_keeps_the_instructions_version_and_a_new_thread_does_not` | later: step 6: `rules` |
+| `clawban-engine/src/command/tests/coordinators.rs` `a_new_link_keeps_the_instructions_version_and_a_new_thread_does_not` | `rules/crew_tests.blood` "a thread takes a seat, and leaves it with the digest for the next" |
 | `clawban-engine/src/command/tests/coordinators.rs` `a_thread_that_got_new_instructions_is_stamped_wherever_it_sits` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/coordinators.rs` `a_seat_is_emptied_and_leaves_a_digest_for_the_next` | later: step 6: `rules` |
-| `clawban-engine/src/command/tests/coordinators.rs` `a_message_is_posted_to_the_board` | later: step 6: `rules` |
+| `clawban-engine/src/command/tests/coordinators.rs` `a_seat_is_emptied_and_leaves_a_digest_for_the_next` | `rules/crew_tests.blood` "a thread takes a seat, and leaves it with the digest for the next" |
+| `clawban-engine/src/command/tests/coordinators.rs` `a_message_is_posted_to_the_board` | `rules/crew_tests.blood` "a note says who left it, and the captain hears what a mission's mate posts" |
