@@ -93,7 +93,7 @@ test "a start is dropped when somebody sits there by then, unless it is to repla
         assert chair_of(mut o, seating(.Captain), true)? is .NotNeeded
         let instead: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: data.Start { replace: true } })
         assert chair_of(mut o, instead, true)? is .Free { launch, was: .Some(old), handoff: .None, has_minion: false } && old.thread_id.text == "captain"
-            && launch.prompt == data.BoardRules.prompt(o.boards.value, o.settings, o.seen, HOME, .Captain) && !launch.prompt.is_empty()
+            && launch.prompt == data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, HOME, .Captain) && !launch.prompt.is_empty()
         assert chair_of(mut o, seating(.Minion), false)? is .Free { was: .None, .. }
         // Its mate has left: the rule's own words count, and without any those for one that carries on.
         o.boards.value.missions.with_value_mut(0) { mut all => all[0].value.mate = .None }
