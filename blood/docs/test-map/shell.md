@@ -54,4 +54,6 @@ New here, without a Rust test because Rune does it:
 - `scripts/drive/cases/windows/covered.txt`: a window nobody can see isn't woken by the display.
 - `shell/press_tests.blood`: a press outlives a repeated frame and a resize. Played in `scripts/drive/cases/mac/press.txt`.
 - `shell/menu_tests.blood`: menus as text for AppKit.
+- `scripts/drain_test.sh`: closed windows, menus, boxes to write in and views in slots don't outlive the turn. Without a window on
+  the screen; the loop's own call is only looked for in its source.
 - `scripts/drive/cases/mac/scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.
