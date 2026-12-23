@@ -91,7 +91,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,000 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,300 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
 | `themes` | T3 Code's theme as our tones | `json`, `data`, `outside`, `files` | 6 | 500 | 200 |
@@ -138,12 +138,15 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   - `files` is the repo's when a plan is submitted (`Submit`). For a board without a repo the engine passes `.Some([])`: with
     `.None` every plan is refused, as nobody can tell whether two stages would write the same file.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
-- **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues`, `Noticed.IssuePushed` and
-  `CardCommand.PushIssue`. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
+- **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues` and
+  `Noticed.IssuePushed`; `Noticed.Synced` is `BoardRules`'. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
   - A pass reads Linear first, then says `Issues` once. What has to be sent comes back in `Outcome.next` as a `PushIssue` for each
     card, and is sent after the save, one after the other. How each went comes back as `IssuePushed`.
   - After `Went.Refused` the next one still goes. After `NotSent` or `Unknown` the rest isn't sent: each comes back as `NotSent`.
-  - `PushIssue` comes only from `Outcome.next`, like `MoveIssue`.
+  - `PushIssue` comes only from `Outcome.next`, like `MoveIssue`. The engine sends it after the save, with `outside.Linear`; all
+    rules refuse it, whoever gives it.
+  - What `outside.Linear` fails with says how it went: `Refused` and `NotFound` are `Went.Refused`; `Busy`, `NotReady` and `DryRun`
+    are `NotSent`; all else is `Unknown`, since the request may have got there.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
   What follows from a command isn't asked about: the rules made that themselves.

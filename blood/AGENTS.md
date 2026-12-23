@@ -49,6 +49,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `missions` | `base`, `data`, `json`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules` |
 | `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
 | `engine` | `base`, `data`, `files`, `json`, `keys`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
+| `linear` | `base`, `data`, `json`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`. `rules` only for its tests |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `rex` | `base`, `data`, `files`, `json`, `keys`, `outside` | no | Rex: its panes, events and the state files its hook writes. Its words and JSON stay in here |
 | `t3` | `base`, `data`, `json`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
