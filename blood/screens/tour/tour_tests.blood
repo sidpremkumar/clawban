@@ -45,10 +45,14 @@ fn Rig.says(r: Rig) -> str {
     out
 }
 
-fn Rig.press(mut r: Rig, name: str) {
+priv fn Rig.named(r: Rig, name: str) -> ui.Id {
     let at = ui.Id.none()
     for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
-    let .Some(q) = r.w.rect_of(at) else { assert false; return }
+    at
+}
+
+fn Rig.press(mut r: Rig, name: str) {
+    let .Some(q) = r.w.rect_of(r.named(name)) else { assert false; return }
     let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
     r.input(.Move { x, y })
     r.input(.Down { x, y })
@@ -92,8 +96,11 @@ test "what is set up in Settings is done here, and the rest is set up with its c
     r = rig(data.Settings {}, [])
     r.press("Connect Linear")
     r.press("Use a personal API key")
-    r.press("Linear API key")
+    // It may lie below what the list shows.
+    r.input(.Focus { id: r.named("Linear API key") })
+    let empty = r.says()
     r.input(.Commit { text: "ab" })
+    assert r.says() != empty
     r.input(.Key { key: .Left, mods: ui.Mods {} })
     assert r.a.s.step is .Linear
     r.press("Skip for Now")
