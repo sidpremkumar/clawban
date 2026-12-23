@@ -71,8 +71,8 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,122 lines of product and 3,520 of tests, 122
-and 380 over, if every package there fills its share. The captain accepted up to 5,282 of product. The PR that goes over says so.
+budget in `scripts/budget.txt`, but for step 5's product: 5,122 lines, 122
+over, if every package there fills its share. The captain accepted up to 5,282. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
@@ -99,15 +99,15 @@ and 380 over, if every package there fills its share. The captain accepted up to
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,610 |
-| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 875 |
-| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,075 |
-| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 635 |
-| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 340 |
-| `screens.bridge` | The Bridge | the same | 8 | 900 | 340 |
-| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 245 |
-| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 415 |
-| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 200 |
+| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,513 |
+| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 823 |
+| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,011 |
+| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 597 |
+| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 320 |
+| `screens.bridge` | The Bridge | the same | 8 | 900 | 320 |
+| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 230 |
+| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 390 |
+| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 188 |
 | `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
@@ -186,8 +186,10 @@ taken for a new user. `store` looks at the folder first and answers with one cas
 | `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
 
 The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
-the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal(folder)` has the
+the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. So a folder of the Rust app's
+where somebody began empty and changed only a setting is `Missing`: rare, and nothing is lost. `Opened.refusal(folder)` has the
 words. Whoever wants to begin anew moves the sign away as well.
+After `New`, a `workspace.json` that turns up before the first save makes that save refuse: nobody has read it.
 `store`'s card tests each case on a real disk.
 
 ### A folder with only the old Swift data
