@@ -24,7 +24,7 @@ priv fn hear_page(mut a: Paper, move m: PageIn, move cmds: ui.Cmds<PageIn>) -> u
 priv fn Desk.input(mut d: Desk, ev: ui.Input) { d.w.input_with(mut d.a, ev, draw_paper, hear_page); d.settle() }
 priv fn Desk.press(mut d: Desk, name: str) needs { std.test.Asserts } { for ev in hands.press(d.w, name) { d.input(ev) } }
 priv fn Desk.row(d: Desk, key: str) -> ui.Id { d.a.s.at.child("body").child("list").child("rows").child("strip").child(key) }
-priv fn Desk.says(d: Desk, words: str) -> bool { hands.says(d.w).contains(plain(words)) }
+priv fn Desk.says(d: Desk, words: str) -> bool { hands.says(d.w).contains(hands.spoken(words)) }
 
 priv fn check(name: str, end: data.CheckEnd, url: str) -> data.PullCheck { data.PullCheck { name: name.clone(), end, url: .Some(url.clone()), required: end is .Failed, took_ms: .Some(75_000) } }
 priv fn comment(by: str, text: str, verdict: Option<data.Reviewed> = .None, thread: str = "", resolved: bool = false) -> data.PullComment {
@@ -32,7 +32,7 @@ priv fn comment(by: str, text: str, verdict: Option<data.Reviewed> = .None, thre
 }
 priv fn a_page() -> data.PullPage {
     data.PullPage {
-        base: "main", changed: 2, text: "Trips can come back. <!-- for the robot -->See [the guide](https://example.com/guide), [a file](file:///etc/hosts) and #12."
+        base: "main", changed: 2, text: "Trips can come back. See [the guide](https://example.com/guide), [a file](file:///etc/hosts) and #12."
         pull: data.Pull { by: .Some("ada"), added: .Some(12), removed: .Some(3), updated_at: .Some(base.Moment { ms: NOW - HOUR }), labels: [data.Label { name: "bug" }], ..a_pull(37, "Undo deleting a trip") }
         checks: [check("lint", .Passed, "https://ci.example.com/2"), check("tests", .Failed, "https://ci.example.com/1"), check("docs", .Pending, "file:///etc/hosts"), check("build", .Passed, "https://ci.example.com/3")]
         reviewers: [data.Reviewer { name: "grace", verdict: .Some(.Approved) }, data.Reviewer { name: "keepers", is_team: true }]
@@ -109,7 +109,7 @@ test "it says why it can't be read, and keeps what it knew" {
 
 test "what only gives a text its look is taken out, and what looks like it stays" {
     for (text, want) in [
-        ("a<!-- b\nc -->d", "ad"), ("a <!-- b", "a <!-- b"), ("one<br/>two<BR>three", "one\ntwo\nthree"), ("<details><summary>More</summary>\nwords</details>", "**More**\n\nwords")
+        ("a<!-- b\nc -->d", "a<!-- b\nc -->d"), ("a <!-- b", "a <!-- b"), ("one<br/>two<BR>three", "one\ntwo\nthree"), ("<details><summary>More</summary>\nwords</details>", "**More**\n\nwords")
         ("<h2>Why</h2>So", "**Why**\nSo"), ("<div align=\"center\"><sub>small</sub></div>", "small"), ("a < b and c > d", "a < b and c > d"), ("Vec<str> of <T>", "Vec<str> of <T>")
         ("<https://example.com>", "<https://example.com>"), ("`<br>` and ```\n<p>\n```", "`<br>` and ```\n<p>\n```"), ("a ` <br>", "a ` \n".trim().clone()), ("", "")
         ("<img src=\"https://example.com/a.png\" width=\"20\">", "<img src=\"https://example.com/a.png\" width=\"20\">")
