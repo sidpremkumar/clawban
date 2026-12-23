@@ -18,6 +18,7 @@ priv const ROOM: u64 = 256
 priv struct Pane<Win, Msg> {
     win: Win
     title: str
+    lights: Option<(f32, f32)> = .None
     shell: ui.Window
     scene: ui.Scene<Msg>
     /// Whether the app wants it on screen, whether it has been put there, and whether anyone can see it.
@@ -127,7 +128,6 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             if !sh.is_open() { continue }
             for f in kit.text.slanted() { let _ = sh.font(f.0, f.1, 0) }
             Native.watch(sh.host_handle())
-            if spec.lights is .Some((x, y)) { Native.lights(sh.host_handle(), x, y) }
             l.opened += 1
             let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, spec.w, spec.h)
             if l.system is .Some(is) { scene.prefer(motion_of(is)) }
@@ -139,6 +139,11 @@ priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clo
             if p.title != spec.title {
                 p.title = spec.title.clone()
                 let _ = p.shell.set_title(spec.title)
+            }
+            if p.lights != spec.lights {
+                p.lights = spec.lights
+                let (x, y) = spec.lights ?? (0.0, 0.0)
+                Native.lights(p.shell.host_handle(), x, y)
             }
             // It comes up in `Pane.frame`, with its first frame already in it.
             p.wanted = spec.shown

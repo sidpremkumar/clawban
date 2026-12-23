@@ -111,6 +111,62 @@ test "a program is trusted only where nobody else could have put or changed it" 
         }
         allow("$home/real", 448)?
         assert trusted(real, me).is_some()
+        // Whoever may write a folder further up can change the one below for another, but not in one like /tmp.
+        script("$home/up/on/bin", "tool", 493, "exit 0")?
+        for (mode, is_fine) in [(511u32, false), (503, false), (1023, true), (509, true), (493, true)] { for folder in ["up", "up/on"] {
+            allow("$home/$folder", mode)?
+            assert trusted("$home/up/on/bin/tool", me).is_some() == is_fine
+            allow("$home/$folder", 493)?
+        } }
+    }
+}
+
+/// One folder that others may write with a good program in it, and one the other way round, take the same place in turn.
+test "what is trusted is one program, and never put together of two that swap places" {
+    provide { Tests, std.tasks.PoolTasks } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        for (name, folder, file) in [("a", 511u32, 448u32), ("b", 448, 511)] {
+            script("$home/$name", "tool", 493, "exit 0")?
+            allow("$home/$name/tool", file)?
+            allow("$home/$name", folder)?
+            assert trusted("$home/$name/tool", Sys.user()).is_none()
+        }
+        let is_over = Shared.new_mutex<bool>(false)
+        defer Shared.release_mutex<bool>(move is_over)
+        let (seen, swaps): (u64, u64) = (0, 0)
+        scope {
+            let swapping = fork { swapped(home, is_over) }
+            for _ in 0..20_000 { if trusted("$home/a/tool", Sys.user()).is_some() { seen += 1 } }
+            Shared.with_mutex(is_over) { mut o => o = true }
+            swaps = std.tasks.Task.join_ok(move swapping)
+        }
+        assert swaps > 100 && seen == 0
+    }
+}
+
+/// Lets `a` and `b` change places until it is over, each time in one step, and says how often.
+fn swapped(home: str, is_over: Shared<std.sync.Mutex<bool>>) -> u64 needs { std.os.Libc } {
+    let count: u64 = 0
+    loop {
+        let ends: bool = Shared.with_mutex(is_over) { mut o => o }
+        if ends || (try std.os.exchange("$home/a", "$home/b")).is_err() { return count }
+        count += 1
+    }
+}
+
+test "links are followed one by one, and a round of them ends" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        script("$home/real", "tool", 493, "exit 0")?
+        std.sys.Fs.make_dir_all("$home/bin")?
+        std.sys.Fs.symlink("$home/real", "$home/bin/folder")?
+        for (to, link) in [("../real/tool", "one"), ("one", "two"), ("$home/bin/two", "three"), ("folder/tool", "four"), ("round", "back"), ("back", "round"), ("../real", "five"), ("nothing", "six")] { std.sys.Fs.symlink(to, "$home/bin/$link")? }
+        for name in ["one", "two", "three", "four"] { assert trusted("$home/bin/$name", Sys.user()) == .Some("$home/real/tool") }
+        for name in ["back", "five", "six"] { assert trusted("$home/bin/$name", Sys.user()).is_none() }
     }
 }
 
@@ -151,15 +207,14 @@ test "a program gets its words, folder and input, and no shell reads them" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        let home = h.path.clone()
-        let mac = mac(home, r#"cd "$OLDPWD"; echo "$1|$(pwd -P)|$(cat)"; echo oops >&2; exit 3"#)?
-        std.sys.Fs.make_dir_all("$home/a b")?
+        let mac = mac(h.path, r#"cd "$OLDPWD"; echo "$1|$(pwd -P)|$(cat)"; echo oops >&2; exit 3"#)?
+        std.sys.Fs.make_dir_all("${h.path}/a b")?
         provide { ThisMac(mac, h.state) } {
             let run = rex([r#"$HOME; `id`"#])
-            run.folder = .Some("$home/a b")
+            run.folder = .Some("${h.path}/a b")
             run.input = "typed"
             let ran = outside.Programs.run(run)?
-            assert ran.output == "${run.args[0]}|$home/a b|typed\n"
+            assert ran.output == "${run.args[0]}|${h.path}/a b|typed\n"
             assert ran.errors == "oops\n" && ran.status == 3
         }
     }
@@ -213,14 +268,13 @@ test "a program that ignores being asked is ended, and one that has closed its s
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        let home = h.path.clone()
-        provide { ThisMac(mac(home, r#"trap '' TERM; echo $$ > pid; while :; do :; done"#)?, h.state) } {
-            assert timed_out("$home/pid").fault is .TimedOut
-            wait_until_gone("$home/pid")?
+        provide { ThisMac(mac(h.path, r#"trap '' TERM; echo $$ > pid; while :; do :; done"#)?, h.state) } {
+            assert timed_out("${h.path}/pid").fault is .TimedOut
+            wait_until_gone("${h.path}/pid")?
         }
-        provide { ThisMac(mac(home, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.5; echo > late; exec sleep 86400"#)?, h.state) } {
-            assert timed_out("$home/late").fault is .TimedOut
-            wait_until_gone("$home/pid")?
+        provide { ThisMac(mac(h.path, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.5; echo > late; exec sleep 86400"#)?, h.state) } {
+            assert timed_out("${h.path}/late").fault is .TimedOut
+            wait_until_gone("${h.path}/pid")?
         }
     }
 }
@@ -229,12 +283,11 @@ test "what a program started gets time to tidy up too" {
     provide { Tests } {
         let h = Home.new()?
         defer Home.close(move h)
-        let home = h.path.clone()
-        let mac = mac(home, "(trap 'sleep 0.3; echo > tidied; exit' TERM; echo up > ready; while :; do sleep 0.05; done) &\nexec sleep 86400")?
+        let mac = mac(h.path, "(trap 'sleep 0.3; echo > tidied; exit' TERM; echo up > ready; while :; do sleep 0.05; done) &\nexec sleep 86400")?
         // It is over as soon as the child is.
         mac.grace_ms = PATIENT_MS
         provide { ThisMac(mac, h.state) } {
-            assert timed_out("$home/ready").fault is .TimedOut && std.sys.Fs.exists("$home/tidied")?
+            assert timed_out("${h.path}/ready").fault is .TimedOut && std.sys.Fs.exists("${h.path}/tidied")?
         }
     }
 }

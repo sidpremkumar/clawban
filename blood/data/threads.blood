@@ -23,6 +23,9 @@ namespace data
 /// `Waiting`: for the user.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ChatState { Done, Running, Waiting, Failed, Stopped }
 
+/// A picture in a message. `path` comes from what somebody else wrote, so it may be anything. A web address there is never fetched. Only
+/// a plain file is read, only through `outside.Others`, up to a limit, and shown only when its first bytes are a picture's. For
+/// anything else there is the name alone. The same goes for a Markdown picture in an entry's `text`, which the screen loads itself.
 @derive(std.Json, Eq) pub struct ChatPicture { pub name: str, pub path: str }
 
 /// A page that an agent drew in the chat. `path` is another program's file: it is read only through `outside.Others`, only below the
@@ -256,8 +259,17 @@ pub fn Named.column_role(state: Named) -> ColumnRole {
     }
 }
 
+/// Whether a canvas may read this source of Grafana's: logs and SQL databases can hold what isn't for one.
+pub fn Named.canvas_may_read(source: Named) -> bool {
+    source.more == "prometheus" || source.more == "grafana-clickhouse-datasource" || source.more == "vertamedia-clickhouse-datasource"
+}
+
 @derive(std.Json, Eq) pub struct Series {
     pub columns: Vec<str> = []
     /// The first column of a time series is the time in milliseconds.
     pub rows: Vec<Vec<str>> = []
+    /// A time series, so every cell that isn't empty is a number.
+    pub timed: bool = false
+    /// There were more rows than these.
+    pub cut: bool = false
 }

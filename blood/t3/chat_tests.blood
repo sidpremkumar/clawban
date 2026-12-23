@@ -1,0 +1,201 @@
+namespace t3
+
+/// A turn item of the thread `t`: its type, its status and its payload.
+priv fn rows_of(items: Vec<(str, str, str)>) -> str {
+    let rows: Vec<str> = []
+    for i in 0..items.len() {
+        let (kind, status, payload) = items[i].clone()
+        rows.push("('i$i', 't', ${i + 1}, '$kind', '$status', '2026-12-07T10:00:00.000Z', '${payload.replace("'", "''")}')")
+    }
+    "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"m\",\"options\":[{\"id\":\"effort\",\"value\":\"low\"}]}}');
+    INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES ${std.text.join(rows, ", ")};"
+}
+
+/// The chat of a thread of the sample database, after `sql`. Files are those in `there`, below the folder `/t3`.
+priv fn page_of(id: str, sql: str, most: u32 = 100, before: Option<str> = .None, there: Vec<str> = []) -> data.ChatPage
+    needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed, outside.Failed } {
+    let home = std.r#test.TempDir.with_prefix("t3-")?
+    defer std.r#test.TempDir.close(move home)?
+    write_once(home.join("s.db")?, "${sample(true)?}$sql")?
+    let files: Map<str, Vec<u8>> = Map.new()
+    let found: Vec<outside.Found> = []
+    for name in there {
+        files.insert("/t3/userdata/attachments/$name", [1])
+        found.push(outside.Found { name: name.clone(), is_folder: false, bytes: 1, changed_at: base.Moment { ms: 0 } })
+    }
+    let folders: Map<str, Vec<outside.Found>> = Map.new()
+    folders.insert("/t3/userdata/attachments", found)
+    let system = Shared.new_mutex<outside.System>(outside.System { files, folders })
+    defer Shared.release_mutex<outside.System>(move system)
+    let db = Db.at(home.join("s.db")?)
+    let page = provide { outside.FakeSystem(system) } { try db.chat("/t3", id, most, before) { text => text.replace("hunter2hunter2", "[REDACTED]") } }
+    db.close()
+    page?
+}
+
+/// Whether there is a chat of a thread that isn't there.
+priv fn page_exists(sql: str) -> bool needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } {
+    let _ = page_of("gone", sql) catch { outside.Failed { fault, .. } => return fault != .NotFound, std.sys.IoError { .. } => return true, std.Malformed { .. } => return true }
+    true
+}
+
+/// An entry in one line: who, how far, what it is, and its text.
+priv fn entry_line(i: data.ChatItem) -> str {
+    let body: str = match i.body {
+        .Words => "words",
+        .Thought => "thought",
+        .Notice { error } => if error { "error" } else { "notice" },
+        .Call { tool, input, output, .. } => "${std.json.encode<data.ChatTool>(tool)} ($input) ($output)",
+        .Question { choices, answer, .. } => "question [${std.text.join([c.label.clone() for c in choices], ", ")}] ($answer)",
+    }
+    "${std.json.encode<data.Speaker>(i.by)} ${std.json.encode<data.ChatState>(i.state)} $body: ${i.text}".replace("\"", "")
+}
+
+test "every kind of entry says what it is, how far it is and what it is about" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let picked = "\"questions\":[{\"id\":\"a\",\"question\":\"Merge?\",\"options\":[{\"label\":\"Now\"},{\"label\":\"Later\"}]},{\"id\":\"b\",\"question\":\"Where?\",\"multiSelect\":true,\"options\":[{\"label\":\"dev\"}]}]"
+        let cases: Vec<(str, str, str, str)> = [
+            ("assistant_message", "completed", "{\"text\":\"Moved **3 cards**\"}", "agent done words: Moved **3 cards**"),
+            ("assistant_message", "completed", "{\"text\":\"Mo\",\"streaming\":true}", "agent running words: Mo"),
+            ("reasoning", "interrupted", "{\"text\":\"Hm\"}", "agent stopped thought: Hm"),
+            ("command_execution", "completed", "{\"input\":\"echo `a`\\nls\",\"output\":\"a\"}", "agent done command (echo `a`\nls) (a): Ran `echo 'a'…`"),
+            ("command_execution", "pending", "{\"input\":\"make\"}", "agent running command (make) (): Ran `make`"),
+            ("file_change", "completed", "{\"fileName\":\"/w/Foo.txt\",\"diffStr\":\"--- /w/Foo.txt\"}", "agent done edit (/w/Foo.txt) (--- /w/Foo.txt): Edited `Foo.txt`"),
+            ("file_change", "failed", "{\"fileName\":\"a/b/\",\"diffStr\":\"--- /dev/null\"}", "agent failed edit (a/b/) (--- /dev/null): Created `b`"),
+            ("file_search", "completed", "{\"title\":\"t\",\"pattern\":\"TODO\",\"results\":[{\"fileName\":\"a\"},{},{\"fileName\":\"b\"}]}", "agent done search (TODO) (a\nb): Searched `TODO`"),
+            ("web_search", "completed", "{\"patterns\":[\"charts\"],\"results\":[{\"title\":\"One\",\"url\":\"https://example.com\"}]}", "agent done web (charts) (One  https://example.com): Searched the web for `charts`"),
+            ("subagent", "completed", "{\"title\":\"Look\",\"prompt\":\"p\",\"result\":\"r\"}", "agent done subagent (p) (r): Subagent: Look"),
+            ("dynamic_tool", "completed", "{\"toolName\":\"mcp__app__status\",\"input\":\"x\",\"output\":[{\"type\":\"text\",\"text\":\"1\"},{\"text\":\"2\"}]}", "agent done mcp (x) (1\n2): Called status"),
+            ("mcp_tool_call", "completed", "{\"title\":\"Get\",\"output\":{\"a\":1}}", "agent done mcp () ({a:1}): Called Get"),
+            ("error", "failed", "{\"title\":\"T\",\"failure\":{\"message\":\"boom\"}}", "agent failed error: boom"),
+            ("run_interrupt_result", "completed", "{}", "agent done error: Interrupted"),
+            ("notification", "completed", "{\"summary\":\"Done\"}", "agent done notice: Done"), ("compaction", "completed", "{}", "agent done notice: Context compacted"),
+            ("system_notice", "completed", "{\"message\":\" \",\"title\":\"N\"}", "agent done notice: N"),
+            // These show nothing: one without words, a checkpoint and one that isn't JSON.
+            ("notification", "completed", "{\"summary\":\" \"}", ""), ("checkpoint", "completed", "{}", ""), ("reasoning", "completed", "not json", ""),
+            ("user_input_request", "waiting", "{$picked}", "agent waiting question [1. Now, 1. Later, 2. dev] (): 1. Merge?\n\n2. Where?"),
+            ("user_input_request", "completed", "{$picked,\"questionAnswer\":{\"answers\":{\"a\":\"Later\",\"b\":[\"dev\",\" staging too \"]}}}", "agent done question [1. Now, 1. Later, 2. dev] (1. Later\n2. dev, staging too): 1. Merge?\n\n2. Where?"),
+            ("approval_request", "waiting", "{\"prompt\":\"make\\nall\"}", "agent waiting question [Approve, Decline] (): Approval needed: `make…`"),
+            ("secret_request", "waiting", "{\"label\":\"API key\",\"secretStatus\":\"saved\"}", "agent done question [] (): Asked for API key (saved)"),
+            ("link_request", "waiting", "{\"url\":\"https://example.com\"}", "agent waiting question [] (): Asked to link an environment: https://example.com"),
+        ]
+        let page = page_of("t", rows_of([(kind.clone(), status.clone(), payload.clone()) for (kind, status, payload, _) in cases]))?
+        for i in 0..cases.len() {
+            let (kind, _, payload, want) = cases[i].clone()
+            let said = ""
+            for item in page.items { if item.id == "i$i" { said = entry_line(item) } }
+            std.test.assert_eq("$kind $payload", said, want)
+        }
+        assert page.items.len() == cases.len() - 3 && !page.more && page.thread.id == thread("t")
+        assert page.model == .Some(data.T3Model { model: "m", provider: "codex" }) && page.options == [option("effort", "low")]
+    }
+}
+
+test "a chat comes in pages, the newest first, each from the oldest to the newest" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let sql = rows_of([("assistant_message", "completed", "{\"text\":\"$i\"}") for i in 0..5])
+        let none: Option<str> = .None
+        for (before, want, more) in [(none, "3 4", true), (.Some("i3"), "1 2", true), (.Some("i1"), "0", false), (.Some("i0"), "", false)] {
+            let page = page_of("t", sql, 2, before)?
+            std.test.assert_eq(before ?? "the newest", std.text.join([i.text.clone() for i in page.items], " "), want.clone())
+            assert page.more == more
+        }
+        assert !page_exists(sql)
+        // A page isn't endless either, and still has at least one entry.
+        let huge = "{\"text\":\"${std.text.join(["0123456789012345678901234567890123456789" for i in 0..60_000], "")}\"}"
+        let page = page_of("t", rows_of([("assistant_message", "completed", huge.clone()) for i in 0..3]))?
+        assert page.items.len() == 1 && page.more
+    }
+}
+
+test "what an agent is given and gives is cut, and secrets go before that" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        assert capped("") == "" && capped("short") == "short"
+        let long = std.text.join(["é" for i in 0..6_005], "")
+        assert capped(long).ends_with("é\n… (5 more characters)")
+        // The secret lies across the place where the output is cut, and where a line is.
+        let output = "${std.text.join(["y" for i in 0..5_992], "")} hunter2hunter2"
+        let command = "curl ${std.text.join(["x" for i in 0..58], "")} hunter2hunter2"
+        // A line for an approval is cut after 200 characters.
+        let asks = "${std.text.join(["x" for i in 0..190], "")} hunter2hunter2"
+        let page = page_of("t", rows_of([
+            ("command_execution", "completed", object([("input", quoted(command)), ("output", quoted(output))])),
+            ("approval_request", "waiting", object([("requestId", quoted("r")), ("prompt", quoted(asks)), ("reason", quoted("It sends hunter2hunter2."))])),
+            ("user_message", "completed", "{\"createdBy\":\"user\",\"text\":\"It is hunter2hunter2\"}"),
+        ]))?
+        assert !std.json.encode<data.ChatPage>(page).contains("hunter")
+        assert page.requests.len() == 1 && page.requests[0].text.ends_with("[REDACTED]\n\nIt sends [REDACTED].") && page.items[2].text == "It is [REDACTED]"
+    }
+}
+
+test "what waits can be answered here, unless only T3 can take the answer" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let page = page_of("t", rows_of([
+            ("approval_request", "waiting", "{\"requestId\":\"r\",\"prompt\":\"make\"}"), ("approval_request", "completed", "{\"requestId\":\"r\",\"prompt\":\"old\"}"), ("approval_request", "waiting", "{\"prompt\":\"no id\"}"),
+            ("user_input_request", "waiting", "{\"requestId\":\"r\",\"questions\":[{\"id\":\"q\",\"question\":\"Why?\",\"multiSelect\":true,\"options\":[{\"label\":\"A\",\"description\":\"d\"}]}]}"),
+            ("user_input_request", "waiting", "{\"questions\":[{\"id\":\"q\",\"question\":\"No id?\"}]}"), ("link_request", "waiting", "{\"url\":\"https://example.com\"}"),
+            ("secret_request", "waiting", "{\"label\":\"Key\",\"url\":\"https://example.com/keys\",\"secretStatus\":\"pending\"}"), ("secret_request", "waiting", "{\"label\":\"Key\",\"secretStatus\":\"saved\"}"),
+            ("secret_request", "waiting", "{\"label\":\"Odd\",\"url\":\"javascript:alert(1)\"}"),
+        ]))?
+        assert ["${r.id} ${r.text} ${r.many} ${r.url ?? ""}" for r in page.requests] == ["i0 make false ", "i3 Why? true ", "i6 Key false https://example.com/keys", "i8 Odd false "]
+        assert page.requests[1].choices == [data.InboxOption { label: "A", detail: .Some("d") }]
+        // The sample: a question that waits, and a message behind a turn.
+        assert page_of("thread-maps", "")?.requests.len() == 1 && page_of("thread-maps", "")?.items.len() == 8
+        let waiting = page_of("t", BUSY)?.waiting
+        assert [w.id.clone() for w in waiting] == ["r2", "r3"] && waiting[0].text == "first"
+    }
+}
+
+test "a message says who it is from, and only what came through Clawban can be somebody else's" {
+    for (text, by_agent, by, said) in [
+        ("[Minion] FYI: done.${HINTS[0]}", true, data.Speaker.Minion, "FYI: done."), ("[Captain] Start it.${HINTS[1]}", true, .Captain, "Start it."), (" [Mate]\tShip it", true, .MissionMate, "Ship it"),
+        ("[Clawban] PLA-1: agent finished.", true, .Clawban, "PLA-1: agent finished."), ("[Inbox] Which one?$BROUGHT …)", true, .Inbox, "Which one?"),
+        ("You are the **minion** for the board", true, .Instructions, "You are the **minion** for the board"), ("Can you look at it?", true, .User, "Can you look at it?"),
+        ("[Minion] typed by hand", false, .User, "[Minion] typed by hand"), ("See [Captain]", true, .User, "See [Captain]"),
+    ] {
+        let (who, words) = spoken(text, by_agent)
+        std.test.assert_eq(text, words, said.clone())
+        assert who == by
+    }
+    provide { std.sys.Host, Sqlite, Writer } {
+        // Threads from before captains were called captains. What the user typed stays as it was.
+        let old = page_of("thread-captain", "")?.items
+        assert old[0].by == .Instructions && old[0].text.starts_with("You are the **captain** of the Trailhead board.")
+        assert old[1].by == .Captain && old[1].text == "The sharing card is ready for review."
+        let typed = page_of("t", rows_of([("user_message", "completed", "{\"createdBy\":\"user\",\"text\":\"[Master] hi\"}")]))?.items
+        assert typed[0].by == .User && typed[0].text == "[Master] hi"
+    }
+}
+
+test "pictures come out of a message's text, each once, and only from T3's folder" {
+    let attached = "\"attachments\":[{\"type\":\"image\",\"id\":\"a-1\",\"name\":\"shot.PNG\",\"mimeType\":\"image/png\"}]"
+    let record = "\"context\":{\"records\":[{\"kind\":\"image\",\"contextId\":\"c\",\"attachmentId\":\"a-1\",\"label\":\"Shot\",\"mimeType\":\"image/jpeg\"}]}"
+    let cases: Vec<(str, str, str, str)> = [
+        ("Look", attached.clone(), "Look", "shot.PNG=/t3/userdata/attachments/a-1.png"),
+        ("Wrong?\n\n${IMAGE_PATH}/tmp/a b.png]", "", "Wrong?", "a b.png=/tmp/a b.png"),
+        ("this\n![x](t3-context://v1/image/c)", "$attached,$record", "this", "shot.PNG=/t3/userdata/attachments/a-1.png"),
+        ("a\n\n![x](t3-context://v1/image/c)\n\nb", record.replace("a-1", "b-2"), "a\n\nb", "Shot=/t3/userdata/attachments/b-2.jpg"),
+        // One that nothing is known of stays to be seen, unless it can be one of those attached.
+        ("a ![x](t3-context://v1/image/z)", record.clone(), "a ![x](t3-context://v1/image/z)", ""), ("a ![x](t3-context://v1/image/z)", attached.clone(), "a", "shot.PNG=/t3/userdata/attachments/a-1.png"),
+        ("Look", "\"attachments\":[{\"type\":\"image\",\"id\":\"../../secret\",\"name\":\"x.png\"},{\"type\":\"file\",\"id\":\"b\"}]", "Look", ""),
+        // The ending isn't what the name says, so it is looked up.
+        ("Look", "\"attachments\":[{\"type\":\"image\",\"id\":\"moved\",\"name\":\"x.png\"}]", "Look", "x.png=/t3/userdata/attachments/moved.webp"),
+        // Notes that Clawban adds aren't the user's words.
+        ("Retry?\n\n${IMAGE_PATH}/tmp/s.png]\n\n${NOTES[0]}:\n- x\n${IMAGE_PATH}/tmp/t.png]", "", "Retry?", "s.png=/tmp/s.png t.png=/tmp/t.png"),
+    ]
+    provide { std.sys.Host, Sqlite, Writer } {
+        for (text, more, said, pictures) in cases {
+            let payload = "{\"createdBy\":\"user\",\"text\":${quoted(text)}${if more == "" { "" } else { ",$more" }}}"
+            let item = page_of("t", rows_of([("user_message", "completed", payload)]), 100, .None, ["a-1.png", "moved.webp"])?.items[0].clone()
+            std.test.assert_eq(text, item.text, said.clone())
+            std.test.assert_eq("its pictures: $text", std.text.join(["${p.name}=${p.path}" for p in item.pictures], " "), pictures.clone())
+        }
+    }
+}
+
+test "a page that an agent drew is found wherever the result has it, and only in T3's folder" {
+    let drew = "{\"htmlRender\":{\"attachmentId\":\"page-1\",\"title\":\"Plan\",\"height\":320}}"
+    let want: Option<data.ChatDrawn> = .Some(data.ChatDrawn { height: 320, path: "/t3/userdata/attachments/page-1.html", title: "Plan" })
+    for output in [drew.clone(), quoted(drew), "{\"structuredContent\":$drew}", "{\"content\":${quoted(drew)}}", "{\"content\":[{\"type\":\"text\",\"text\":${quoted(drew)}}]}"] { assert drawn_in("/t3", parsed(output), { t => t.clone() }) == want }
+    for id in ["../../etc/passwd", "a/b", "a.b", ""] { assert drawn_in("/t3", parsed(drew.replace("page-1", id)), { t => t.clone() }).is_none() }
+}

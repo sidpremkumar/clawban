@@ -178,6 +178,9 @@ pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who
 /// Its run goes on, or is about to.
 pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
 
+/// What an agent of T3 has as its failure when T3 gave no reason. A card doesn't repeat it.
+pub const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."
+
 /// It can't go on until the user answers. A T3 agent that waits without a request watches something, such as its checks.
 pub fn Agent.needs_input(agent: Agent) -> bool {
     agent.pending_request_count > 0 || agent.waiting_request.is_some() || (agent.runs_in() == .Rex && agent.status == .Waiting)

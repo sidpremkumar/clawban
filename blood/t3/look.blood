@@ -96,7 +96,7 @@ priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -
         let ran = runs.lookup(id) ?? []
         let agent = agent_of(id, thread, run_status(ran))
         for run in ran { agent.last_finished_at = later(agent.last_finished_at, run.completed_at) }
-        if !(agent.status is .Preparing | .Queued | .Starting | .Running) {
+        if !agent.status.is_active() {
             let tasks: Vec<std.json.Value> = []
             let active = row.text(2)
             for provider in providers {
@@ -104,7 +104,7 @@ priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -
                 tasks.append_move(objects_in(parsed(provider.text(2) ?? ""), "pendingBackgroundTasks"))
             }
             if background_work(thread, subagents.lookup(id) ?? [], tasks) is .Some(work) {
-                agent.background_work = .Some(start_of(mask(work), LONGEST))
+                agent.background_work = .Some(base.first_chars(mask(work), LONGEST))
             }
         }
         found.insert(id, agent)

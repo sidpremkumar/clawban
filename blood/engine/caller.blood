@@ -6,13 +6,22 @@
 /// 1. The engine speaks first. Who sent something before it was looked at is hung up on.
 /// 2. After each line the process has to be the one from the start. It gets another token when it becomes another program.
 ///
-/// Our programs do their part: they never use a connection they were started with, not even as their output.
+/// Our programs do their part: they never use a connection they were started with, not even as their output (`begins_clean`).
+///
+/// A program of ours counts only with the hardened runtime. So builds for tests are signed for it too, without a certificate:
+/// `codesign --force --options runtime --sign - <program>`. There is no switch for them in here.
 namespace engine
+
+/// The app's program and the MCP server's, in the folder of the engine's own.
+pub const APP: str = "Clawban"
+pub const SERVER: str = "clawban-mcp"
 
 pub shareable extern service Codes {
     fn token(fd: i32, mut out: [u8]) -> i32 = "engine_caller_token";
     fn caller(token: [u8], mut out: [u8]) -> i32 = "engine_caller_code";
     fn program(path: [u8], mut out: [u8]) -> i32 = "engine_program_code";
+    fn own_path(mut out: [u8]) -> u64 = "engine_own_path";
+    fn begins_clean() -> i32 = "engine_begins_clean";
 }
 
 /// A process while it is one program.
@@ -21,7 +30,21 @@ pub shareable extern service Codes {
 /// The code of the app's programs. It is read once at the start, so one that is put in their place later isn't taken for them.
 pub struct Own { priv app: Option<Vec<u8>>, priv server: Option<Vec<u8>> }
 
-pub fn Own.read(app: str, server: str) -> Own needs { Codes } { Own { app: code_at(app), server: code_at(server) } }
+/// Those beside the engine's own program. Where that is only macOS says. When it doesn't, nobody gets in.
+pub fn Own.read() -> Own needs { Codes } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let length: u64 = Codes.own_path(mut out)
+    if length == 0 { return Own { app: .None, server: .None } }
+    let folder: str = std.path.parent(std.text.from_utf8_lossy(out.slice(0, length))) ?? "/"
+    Own.at(std.path.join(folder, APP), std.path.join(folder, SERVER))
+}
+
+fn Own.at(app: str, server: str) -> Own needs { Codes } { Own { app: code_at(app), server: code_at(server) } }
+
+/// The first thing in `main` of the app and of the MCP server, before anything else is opened: closes all that the program was
+/// started with but its input and its two outputs. On false it has to end at once: one of those leads to the engine, and
+/// somebody else may speak on it in our name.
+pub fn begins_clean() -> bool needs { Codes } { Codes.begins_clean() == 1 }
 
 priv fn code_at(path: str) -> Option<Vec<u8>> needs { Codes } {
     let out: Vec<u8> = Vec.filled(20, 0)

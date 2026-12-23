@@ -72,7 +72,6 @@ pub fn media_at(raw: str, alt: view str) -> Option<Media> {
     if raw.len() > LONGEST { return .None }
     let .Some(dest) = destination(raw) else { return .None }
     if Web.parse(dest) is .Some(web) {
-        if dest.contains(" ") || dest.contains("\t") { return .None }
         let path = "/${web.path}"
         if is_one_of(path, SOUNDS_AND_DOCUMENTS) { return .None }
         return .Some(Media { kind: if is_one_of(path, VIDEOS) { .Video } else { .Image }, alt: alt.to_owned(), at: dest, remote: true })

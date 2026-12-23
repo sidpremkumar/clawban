@@ -15,6 +15,12 @@ test "an entry is one line in the Rust app's words, without secrets, and a full 
             logs.save(LOG, "x".repeat(MOST_LOG - 9))?
             Entry.of("detach", pane()).note(w.known, w.secrets, logs)
             assert w.log().contains("\"event\":\"detach\"") && !w.log().contains("x") && logs.load("$LOG.1", MOST_LOG)?.is_some()
+            // Nothing is written through a link in the folder's place.
+            let at = "${w.home.path()}/logs"
+            std.sys.Fs.rename(at, "$at-moved")?
+            std.sys.Fs.symlink("$at-moved", at)?
+            Entry.of("send", pane()).note(w.known, w.secrets, logs)
+            assert !std.sys.Fs.read_text("$at-moved/$LOG")?.contains("\"send\"")
         }
     }
 }
