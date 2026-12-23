@@ -68,14 +68,6 @@ static bool needs_answer(NSEvent *e) {
     return e.type == NSEventTypeKeyDown && ((e.modifierFlags & NSEventModifierFlagCommand) || ![e.window.firstResponder isKindOfClass:NSTextView.class]);
 }
 
-// Return that stays down presses nothing twice. What it opened may have the keyboard at a button of its own by then, such as the one
-// that starts an agent, and Blood doesn't say of a key that it repeats. Boxes and pages get theirs: there it makes lines.
-uint64_t shell_drops(NSEvent *e, NSResponder *first) {
-    enum { RETURN = 36, ENTER = 76 };
-    if (e.type != NSEventTypeKeyDown || !e.isARepeat || (e.keyCode != RETURN && e.keyCode != ENTER)) return false;
-    return ![first isKindOfClass:NSTextView.class] && ![NSStringFromClass(first.class) hasPrefix:@"WK"];
-}
-
 // Every event leaves the queue here. A monitor would be too late: Blood drops a right click over a popover before that.
 @interface ShellApplication : NSApplication
 @end
@@ -86,7 +78,6 @@ uint64_t shell_drops(NSEvent *e, NSResponder *first) {
     NSEvent *e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue];
     // A key that waited while its window closed was for no other window.
     if (ours && (e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp) && e.windowNumber > 0 && !e.window) return nothing();
-    if (ours && shell_host(e.window) && shell_drops(e, e.window.firstResponder)) return nothing();
     if (ours && shell_host(e.window) && needs_answer(e)) shell_hold();
     if (ours) shell_slots_raise(e.window);
     bool right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp

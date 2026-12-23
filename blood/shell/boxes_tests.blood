@@ -7,22 +7,23 @@ priv enum Side { Left, Right }
 priv enum Wrote { In { win: Side, ends: bool }, Send }
 
 /// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
-priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], sent_after: Vec<u64> = [], prepared: u64 = 0 }
+priv struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], has_field: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
 
 impl App<Side, Wrote> for Desk {
     fn theme(a: Self) -> view kit.Theme { a.theme }
     fn menus(_a: Self) -> Menu<Wrote> { Menu.new<Wrote>() }
     fn windows(a: Self) -> Vec<Spec<Side>> { [Spec { win, title: "", w: 300.0, h: 200.0 } for win in a.open] }
-    fn draw(_a: Self, _win: Side, mut v: ui.View<Wrote>) {
+    fn draw(a: Self, _win: Side, mut v: ui.View<Wrote>) {
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.button("write", "Write", .Send)
             v.button("next", "Next", .Send)
+            if a.has_field { v.text_field("field", "Name", ui.TextField {}, ui.FieldSpec {}, { _ => .Send }) }
         }
     }
     fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
         let .In { win, ends } = msg else { return a.sent_after.push(a.heard.len()) }
         a.heard.push(win)
-        if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(write_id()) }
+        if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(if a.has_field { ui.key("page").child("field") } else { write_id() }) }
     }
     fn hear(_a: Self, _event: Event<Side>) -> Option<Wrote> { .None }
     fn asks(mut _a: Self) -> Vec<Ask<Side, Wrote>> { [] }
@@ -88,6 +89,35 @@ test "Tab in the same turn as Focus goes on from the box" {
         l.answer(0, [(1, .Focus)], tab)
         l.outline(0)
         assert l.panes[0].scene.focused() == next_id()
+    }
+}
+
+test "Return and Space that are held down press a button once, and a field gets its spaces" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.panes[0].seen = false
+        // The button has the keyboard.
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        let (first, again) = (0i32, ui.engine.MOD_REPEAT)
+        let presses: u64 = 0
+        for a in [ui.engine.HOST_KEY_ENTER, 32] {
+            // Held for a while, and then pressed once more.
+            for mods in [first, again, again, again, first] {
+                if mods == first { presses += 1 }
+                l.route(0, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a, b: 0, t_ns: 0 })
+                l.outline(0)
+                assert l.seat.app.sent_after.len() == presses
+                if mods == first { l.route(0, ui.engine.HostEvent { kind: ui.engine.EV_KEY_UP, mods, a, b: 0, t_ns: 0 }) }
+            }
+        }
+        // Another key repeats as it did.
+        assert !is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 0 })
+        l.seat.app.has_field = true
+        l.outline(0)
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        for (a, is_kept) in [(ui.engine.HOST_KEY_ENTER, true), (32, false)] { assert is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a, b: 0, t_ns: 0 }) == is_kept }
     }
 }
 
