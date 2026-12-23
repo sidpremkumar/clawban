@@ -253,24 +253,40 @@ void work_forget(uint64_t id) {
 
 uint32_t work_user(void) { return getuid(); }
 
-// The real path of `path`, which ends with a NUL, when nobody but `user` or root could have put the program there or changed
-// it: a link belongs to one of them, and the file it leads to and that file's folder do too and can be written by no one else.
-// 0 when there is no such program.
-int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t *out, size_t size) {
-    char real[PATH_MAX], folder[PATH_MAX];
-    struct stat link, file, above;
-    if (!length || path[0] != '/' || !realpath((const char *)path, real) || lstat((const char *)path, &link) || lstat(real, &file)) return 0;
-    strcpy(folder, real);
-    char *end = strrchr(folder, '/');
-    end[end == folder] = 0;
-    if (lstat(folder, &above)) return 0;
 #define OWNED(s) ((s).st_uid == user || (s).st_uid == 0)
 #define SAFE(s) (OWNED(s) && !((s).st_mode & (S_IWGRP | S_IWOTH)))
-    if (!OWNED(link) || !S_ISREG(file.st_mode) || !SAFE(file) || !SAFE(above) || access(real, X_OK)) return 0;
-    size_t n = strlen(real);
-    if (n > size) return 0;
-    memcpy(out, real, n);
-    return (int64_t)n;
+
+// The real path of `path`, which ends with a NUL, when nobody but `user` or root could have put the program there or changed
+// it: each link on the way belongs to one of them, and the file they lead to and that file's folder do too and can be written by no
+// one else. 0 when there is no such program. All of it is asked of what was opened, a file only through its opened folder, so
+// nothing can take a place between two questions.
+int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t *out, size_t size) {
+    char next[PATH_MAX], real[PATH_MAX], target[PATH_MAX];
+    if (!length || path[0] != '/' || strlcpy(next, (const char *)path, sizeof next) >= sizeof next) return 0;
+    for (int links = 0; links < 16; links++) {
+        char *name = strrchr(next, '/');
+        *name++ = 0;
+        int folder = realpath(*next ? next : "/", real) ? open(real, O_SEARCH | O_NOFOLLOW_ANY | O_CLOEXEC) : -1;
+        if (folder < 0) return 0;
+        struct stat above, seen;
+        // Opens only what may be run, and no link.
+        int file = openat(folder, name, O_EXEC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        int link = file < 0 && errno == ELOOP ? openat(folder, name, O_RDONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC) : -1;
+        int is_safe = file >= 0 && !fstat(folder, &above) && !fstat(file, &seen) && S_ISREG(seen.st_mode) && SAFE(seen) && SAFE(above);
+        ssize_t to = link >= 0 && !fstat(link, &seen) && S_ISLNK(seen.st_mode) && OWNED(seen) ? freadlink(link, target, sizeof target - 1) : -1;
+        close(folder);
+        if (file >= 0) close(file);
+        if (link >= 0) close(link);
+        if (is_safe) {
+            int n = snprintf((char *)out, size, "%s/%s", strcmp(real, "/") ? real : "", name);
+            return n < 0 || (size_t)n >= size ? 0 : n;
+        }
+        if (to <= 0) return 0;
+        target[to] = 0;
+        int n = *target == '/' ? snprintf(next, sizeof next, "%s", target) : snprintf(next, sizeof next, "%s/%s", real, target);
+        if (n < 0 || (size_t)n >= sizeof next) return 0;
+    }
+    return 0;
 }
 
 // Opens what lies at `below` in the folder `above`, and looks at it. Links on the way to `above` are followed; a link anywhere after
