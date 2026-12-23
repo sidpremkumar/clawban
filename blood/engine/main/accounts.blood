@@ -1,0 +1,66 @@
+/// `outside.Accounts` for real: a key that was just typed is tried at its own service and nowhere else, and each service says how it stands.
+/// No key is in anything that goes back. All it does goes through the services below it, so a dry run holds it back there. It lies over `linear.Live`, so that all who use a sign-in share its refresh.
+namespace engine.main
+
+/// `folder` is T3 Code's.
+layer OwnAccounts(folder: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>): outside.Accounts
+    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, outside.Linear, std.sys.Net, std.sys.Random, std.sys.Clock } {
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
+        hide(secrets, key.expose())
+        match name {
+            data.LINEAR_KEY => linear.try_key(key)?
+            data.GRAFANA_TOKEN => {
+                let organisation: str = github.organisation_by(address, key)?
+                "$organisation${told_sources(try github.sources_by(address, key))}"
+            }
+            _ => fail outside.Failed { fault: .Refused, why: "That token isn't typed in. Connect to T3 Code in Settings instead." }
+        }
+    }
+    fn sign_in() -> outside.SignedIn fails { outside.Failed } {
+        let mine: u64 = Shared.with_mutex(signing_in) { mut s => s.last }
+        let (keep, name): (outside.Secret, str) = linear.sign_in({ Shared.with_mutex(signing_in) { mut s => s.last == mine } })?
+        hide(secrets, keep.expose())
+        outside.SignedIn { keep: move keep, name }
+    }
+    fn connect_t3() fails { outside.Failed } { t3.connect()? }
+    fn stands(service: data.Service) -> data.ServiceRow {
+        let (state, says): (data.ServiceState, str) = match service {
+            .T3 => if !is_found(.T3) { (.NeedsSetup, "T3 Code's command wasn't found (~/.t3/bin/t3).") } else {
+                match t3.link(folder) {
+                    .Connected => (.Works, "Connected")
+                    .NotConnected => (.NeedsSetup, "Clawban can see threads but can't settle or rename them until you connect it.")
+                    .NotRunning => (.Refused, "Not reachable. Is T3 Code running?")
+                    other => (.Refused, other.label())
+                }
+            }
+            .Rex => {
+                let lacks: str = rex.lacks(secrets)
+                if lacks.is_empty() { (.Works, "Connected") } else { (.NeedsSetup, lacks) }
+            }
+            .Linear => said_by([data.LINEAR_SIGN_IN, data.LINEAR_KEY], { outside.Linear.who()? })
+            .Grafana => said_by([data.GRAFANA_TOKEN], { github.organisation((outside.Secrets.get(data.GRAFANA_ADDRESS)? ?? outside.Secret.new("")).expose())? })
+        }
+        data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }
+    }
+    fn is_here(app: data.Runtime) -> bool { is_found(app) }
+}
+
+priv fn is_found(app: data.Runtime) -> bool needs { outside.Programs } { outside.Programs.find(if app == .Rex { "rex" } else { "t3" }).is_some() }
+
+priv fn hide(secrets: Shared<std.sync.Mutex<keys.Redactor>>, key: str) { Shared.with_mutex(secrets) { mut r => r.register(key) } }
+
+/// Behind the organisation's name. A token whose sources can't be read now works all the same.
+priv fn told_sources(count: Result<u32, outside.Failed>) -> str {
+    match count { .Ok(0) => ": no data sources", .Ok(1) => ": 1 data source for canvases", .Ok(n) => ": $n data sources for canvases", .Err(_) => ". Its data sources couldn't be read" }
+}
+
+/// How a service stands by whose the key for it is, one of `names`. Without any it is only off.
+priv fn said_by(names: Vec<str>, whose: || -> str fails { outside.Failed }) -> (data.ServiceState, str) needs { outside.Secrets } {
+    let has: bool = false
+    for name in names { match (try outside.Secrets.get(name)) { .Ok(kept) => { has = has || kept.is_some() }, .Err(why) => return (.Unreadable, why.why.clone()) } }
+    if !has { return (.Off, "Not set up") }
+    match (try whose()) {
+        .Ok(who) => (.Works, "Connected as $who.")
+        .Err(why) => (if why.fault == .NotReady { .NeedsSetup } else { .Refused }, why.why.clone())
+    }
+}
