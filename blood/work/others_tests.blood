@@ -132,9 +132,7 @@ test "a folder is listed by name with sizes and times, with links only when they
         provide { OtherFiles } {
             let changed_at = base.Moment { ms: 1_700_000_000_123 }
             let both = [outside.Found { name: "Sub", is_folder: true, bytes: 0, changed_at }, outside.Found { name: "one two\nthree", is_folder: false, bytes: 5, changed_at }]
-            let found = outside.Others.list("$under/a b", under, 2, false)? ?? fail refused("no folder")
-            assert found == both
-            assert failure(try outside.Others.list("$under/a b", under, 1, false)).fault is .Refused
+            assert outside.Others.list("$under/a b", under, 2, false)? == .Some(both.to_vec()) && failure(try outside.Others.list("$under/a b", under, 1, false)).fault is .Refused
             assert outside.Others.list(under, under, 9, false)?.map({ move all => all.len() }) == .Some(1) && outside.Others.list("$under/none", under, 9, false)?.is_none()
             // Asked for, a link is told as what it leads to, wherever that is, over all links on the way.
             std.sys.write_text("${h.path}/far", "far off")?
@@ -218,11 +216,9 @@ test "a link that takes a file's place while it is read is never followed" {
             let swapping = fork { swapped(logs, is_over) }
             for _ in 0..5_000 {
                 let got = try outside.Others.part("$logs/a", logs, 0, 99)
-                match got {
-                    .Ok(.Some(part)) => { if part.bytes == std.bytes.of_str("one") { read += 1 } else { other += 1 } }
-                    .Ok(.None) => { other += 1 }
-                    .Err(why) => { if !(why.fault is .Refused) { other += 1 } }
-                }
+                if got is .Ok(.Some(part)) { if part.bytes == std.bytes.of_str("one") { read += 1; continue } }
+                if got is .Err(why) { if why.fault is .Refused { continue } }
+                other += 1
             }
             Shared.with_mutex(is_over) { mut o => o = true }
             swaps = std.tasks.Task.join_ok(move swapping)
