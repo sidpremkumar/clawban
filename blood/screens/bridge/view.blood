@@ -202,9 +202,9 @@ priv fn draw_card(mut v: ui.View<In>, s: Bridge, key: str, card: data.CardRow, t
         v.row("buttons", ui.Box { gap: SIDE }) { mut v =>
             kit.button(mut v, "main", if card.can_chat { "Open Chat" } else { "Open Card" }, kit.ButtonLook { kind: .Primary }, t, .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) }))
             if card.can_chat { kit.button(mut v, "card", "Open Card", kit.ButtonLook {}, t, .Show(.Card(card.id))) }
-            if !failed { kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { busy: s.is_sent(key), tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
+            if !failed { kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { busy: s.sent.is_busy(key), tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
         }
-        if s.trouble is .Some(it) && it.key == key {
+        if s.sent.trouble_of(key) is .Some(it) {
             v.text("trouble", it.why, t.words(mut v, .Meta, .RedText))
             if it.quoted != "" { v.text("quoted", it.quoted, t.words(mut v, .Meta, .TextDim)) }
         }
