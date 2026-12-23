@@ -1,0 +1,105 @@
+/// The MCP tools: what an agent reads about each, and who may use it. The server's list, its check of the arguments and the
+/// docs come from here. What a tool does is in `mcp.tools`, a function each.
+namespace tables
+
+pub enum Kind {
+    Text
+    Flag
+    Count { min: Option<i64>, max: Option<i64> }
+    TextOrCount
+    OneOf(Vec<str>)
+    ListOf(Box<Kind>)
+    /// `open` when it may have other members too.
+    Record { members: Vec<Arg>, open: bool }
+    /// Any names, each with one of these.
+    ByName(Box<Kind>)
+}
+
+pub struct Arg { pub name: str, pub kind: Kind, pub about: str = "", pub needed: bool = false }
+
+/// Who may use it, besides the user's own agents, which have all.
+@derive(Copy, Eq) pub struct Who { pub captain: bool = false, pub mate: bool = false, pub minion: bool = false, pub card: bool = false }
+
+const CREW: Who = Who { captain: true, mate: true, minion: true }
+
+@derive(Copy, Eq, Show) pub enum Family { Boards, Cards, Agents, Coordinators, Missions, Canvases, Grafana }
+
+pub struct Tool {
+    /// Without `clawban_`.
+    pub name: str
+    pub family: Family
+    pub who: Who
+    pub about: str
+    pub args: Vec<Arg>
+}
+
+const BOARD: str = "Board id (UUID), clawban://board/<id> link, or the board's name (case-insensitive)."
+const CARD: str = "Card id (UUID), Linear identifier like ENG-12, the card's exact title, or a GitHub PR URL (https://github.com/owner/repo/pull/12, or owner/repo#12) or branch URL to find the card whose agent opened it."
+
+/// Three of the 55; step 7 adds the others.
+pub fn tools() -> Vec<Tool> {
+    [
+        Tool {
+            name: "list_boards", family: .Boards, who: Who {},
+            about: "List every Clawban board: id, name, kind (personal or linear), linked Linear team/project, linked T3 project, captain thread, card counts per column, and a clawban:// deep link.",
+            args: [],
+        },
+        Tool {
+            name: "settle_thread", family: .Agents, who: CREW,
+            about: "Settle a card's T3 thread: mark it done in T3 Code so it leaves the active thread list (the same as Settle in T3). Use it once the card's work is finished, e.g. its PRs merged. Pass settled: false to unsettle. Refused while the agent is still running, and on hands-off cards.",
+            args: [
+                Arg { name: "board", kind: .Text, about: "Optional board to narrow the card lookup." },
+                Arg { name: "card", kind: .Text, about: CARD, needed: true },
+                Arg { name: "settled", kind: .Flag, about: "true (default) settles; false unsettles." },
+            ],
+        },
+        Tool {
+            name: "watch_pr", family: .Cards, who: CREW,
+            about: "Captain or minion: have Clawban watch a GitHub PR and message you (\"[Clawban] Watched PR update\") when it changes in a way that matters: approved or changes requested, checks passing or failing, merge conflicts, merge queue, ready to merge, merged or closed. Changes are told once they settle, and a message for the captain waits until its chat is quiet. Works for any PR, on a card or not. Use it whenever you tell the user you'll report back on a PR, instead of promising to check later. Watching ends when the PR merges or closes, after 14 days, or with stop: true. Without `pr`, lists the PRs you watch.",
+            args: [
+                Arg { name: "board", kind: .Text, about: BOARD },
+                Arg { name: "pr", kind: .Text, about: "The PR: its GitHub URL, owner/repo#123, or a number (with `repo`, or when one card on the board has that PR)." },
+                Arg { name: "repo", kind: .Text, about: "owner/repo, when `pr` is a bare number." },
+                Arg { name: "stop", kind: .Flag, about: "Stop watching this PR." },
+                Arg { name: "why", kind: .Text, about: "One line on what you promised, e.g. \"tell the user when it's ready to merge\"." },
+            ],
+        },
+    ]
+}
+
+priv fn quoted(text: str) -> str { std.json.encode<str>(text) }
+
+priv fn members(args: Vec<Arg>, open: bool) -> str {
+    let (props, needed): (Vec<str>, Vec<str>) = ([], [])
+    for a in args {
+        let about: str = if a.about.is_empty() { "" } else { ",\"description\":${quoted(a.about)}" }
+        props.push("${quoted(a.name)}:{${a.kind.schema()}$about}")
+        if a.needed { needed.push(quoted(a.name)) }
+    }
+    let must: str = if needed.is_empty() { "" } else { ",\"required\":[${std.text.join(needed, ",")}]" }
+    let more: str = if open { ",\"additionalProperties\":true" } else { "" }
+    "\"type\":\"object\",\"properties\":{${std.text.join(props, ",")}}$must$more"
+}
+
+/// The inside of its JSON schema.
+priv fn Kind.schema(k: Kind) -> str {
+    match k {
+        .Text => "\"type\":\"string\"",
+        .Flag => "\"type\":\"boolean\"",
+        .TextOrCount => "\"type\":[\"integer\",\"string\"]",
+        .Count { min, max } => {
+            let low: str = if min is .Some(n) { ",\"minimum\":$n" } else { "" }
+            let high: str = if max is .Some(n) { ",\"maximum\":$n" } else { "" }
+            "\"type\":\"integer\"$low$high"
+        },
+        .OneOf(words) => "\"type\":\"string\",\"enum\":${std.json.encode<Vec<str>>(words)}",
+        .ListOf(each) => "\"type\":\"array\",\"items\":{${Kind.schema(each.view())}}",
+        .ByName(each) => "\"type\":\"object\",\"additionalProperties\":{${Kind.schema(each.view())}}",
+        .Record { members: own, open } => members(own, open),
+    }
+}
+
+/// What `tools/list` says of it.
+pub fn Tool.definition(t: Tool) -> str {
+    "{\"name\":\"clawban_${t.name}\",\"description\":${quoted(t.about)},\"inputSchema\":{${members(t.args, false)}}}"
+}

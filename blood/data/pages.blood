@@ -1,0 +1,146 @@
+/// What the screens and the reading tools get: one page for a screen, with what the engine's rules found out about it, so
+/// that no screen needs the rules. `Topic` says when to read one again. What only a clock changes ("3h ago", a due date
+/// passing) is worked out by the screen from the moments in the page.
+namespace data
+
+@derive(std.Json, Eq) pub enum Read {
+    /// The sidebar.
+    Boards
+    Board(base.Id<base.of.Board>)
+    Card(base.Id<base.of.Card>)
+    /// Of one board, or of all.
+    Inbox(Option<base.Id<base.of.Board>>)
+    Missions(base.Id<base.of.Board>)
+    /// Every card that waits on the user, and every agent at work.
+    Bridge
+    /// The pull requests of a board's cards, or those of a review board.
+    Pulls(base.Id<base.of.Board>)
+    Pull(str)
+    /// A canvas's page, with what its queries found over the last `minutes`.
+    Canvas { canvas: base.TextId<base.of.Canvas>, minutes: u32 }
+    /// The newest `most` entries, or those before an entry.
+    Chat { thread: base.TextId<base.of.Thread>, most: u32, before: Option<str> }
+    /// Boards and cards that fit the words, then the threads and Linear's issues.
+    Search(str)
+    SearchThreads(str)
+    SearchIssues(str)
+    /// What can be put on a board: T3's threads, Rex's panes, Linear's issues.
+    Sources(Source)
+    Settings
+    /// One of Grafana's sources, asked once.
+    Query { query: CanvasQuery, minutes: u32 }
+    Health
+    /// All the boards. Only within the engine's process, for the watchers.
+    Everything
+}
+
+/// A list to choose from.
+@derive(std.Json, Eq) pub enum Source {
+    Projects, Repos, Files { folder: str }, Branches { folder: str }, Skills { folder: str }, Models(Runtime), Labels { folder: str }
+    LinearTeams, LinearProjects { team: Option<str> }, LinearStates { team: str }, LinearMilestones { project: str }, GrafanaSources
+    /// These three have pages of their own kind.
+    Threads { project: Option<base.TextId<base.of.Project>> }, Panes, DueIssues { overdue: bool }
+}
+
+@derive(std.Json, Eq) pub enum Page {
+    Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<CardRow>)
+    Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
+    Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
+}
+
+/// Why a card is under "Your Turn".
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Needs { Answer, Review, Look, Failed }
+
+/// A card as boards, the Bridge and search show it.
+@derive(std.Json, Eq) pub struct CardRow {
+    pub agent: Option<AgentStatus> = .None, pub board: base.Id<base.of.Board>, pub canvases: Vec<base.TextId<base.of.Canvas>> = []
+    pub column: base.Id<base.of.Column>, pub due: Option<base.Moment> = .None, pub hands_off: bool = false
+    pub id: base.Id<base.of.Card>, pub issue: Option<str> = .None, pub labels: Vec<str> = []
+    pub mission: Option<base.Id<base.of.Mission>> = .None, pub needs: Option<Needs> = .None, pub order: json.Order
+    pub parent: Option<base.Id<base.of.Card>> = .None, pub priority: u8 = 0, pub pulls: Vec<Pull> = [], pub runtime: Option<Runtime> = .None
+    /// What the card's face says of its agent, or what the captain asks.
+    pub says: Option<str> = .None
+    /// How many of its subtasks are done, and how many there are.
+    pub subtasks: Vec<u32> = [], pub title: str, pub waiting_since: Option<base.Moment> = .None
+}
+
+@derive(std.Json, Eq) pub struct BoardRow {
+    pub at_work: u32 = 0, pub completed: bool = false, pub icon: Option<BoardIcon> = .None, pub id: base.Id<base.of.Board>
+    pub linear: bool = false, pub name: str, pub needs_user: u32 = 0, pub open: u32 = 0
+    pub section: Option<base.Id<base.of.Section>> = .None, pub symbol: str
+}
+
+@derive(std.Json, Eq) pub struct BoardsPage {
+    pub boards: Vec<BoardRow> = [], pub sections: Vec<Section> = []
+    /// Linear projects the user might want a captain for.
+    pub suggested: Vec<Named> = []
+}
+
+/// The board without what other pages have: inbox, canvases' pages, crew messages.
+@derive(std.Json, Eq) pub struct BoardPage {
+    pub board: Board, pub cards: Vec<CardRow> = []
+    /// Cards whose agent is being started.
+    pub starting: Vec<base.Id<base.of.Card>> = []
+}
+
+@derive(std.Json, Eq) pub struct CardPage {
+    pub card: Card, pub children: Vec<CardRow> = []
+    /// What the agent waits with.
+    pub requests: Vec<Request> = [], pub row: CardRow
+}
+
+@derive(std.Json, Eq) pub struct InboxRow { pub board: base.Id<base.of.Board>, pub item: InboxItem, pub needs_user: bool }
+
+@derive(std.Json, Eq) pub struct StageRow {
+    pub card: Option<CardRow> = .None, pub stage: Stage
+    /// Proof or criteria that no longer fit the head of the pull request, in words.
+    pub stale: Option<str> = .None, pub tag: str
+    /// Whether everything it depends on is done.
+    pub unblocked: bool
+}
+
+@derive(std.Json, Eq) pub struct MissionRow {
+    pub done: u32, pub mission: Mission
+    /// What the user can do now, as the buttons say it.
+    pub next: Vec<str> = [], pub stages: Vec<StageRow> = []
+}
+
+@derive(std.Json, Eq) pub struct MissionsPage { pub crew: Vec<CrewMessage> = [], pub missions: Vec<MissionRow> = [] }
+
+@derive(std.Json, Eq) pub struct PullRow {
+    pub card: Option<base.Id<base.of.Card>> = .None
+    /// Which group of a review board it is in.
+    pub group: str = "", pub pull: Pull
+}
+
+@derive(std.Json, Eq) pub struct PullPage {
+    pub comments: Vec<PullComment> = [], pub files: Vec<PullFile> = [], pub pull: Pull, pub reviewers: Vec<str> = []
+}
+
+@derive(std.Json, Eq) pub struct CanvasPage {
+    pub canvas: Canvas, pub html: str, pub results: Map<str, Series> = Map.new()
+    /// By the query's name, why it found nothing.
+    pub troubles: Map<str, str> = Map.new()
+}
+
+@derive(std.Json, Eq) pub struct ChatPage {
+    pub items: Vec<ChatItem> = []
+    /// Whether there are older ones.
+    pub more: bool = false, pub requests: Vec<Request> = [], pub thread: Thread
+    /// Messages that wait for the agent's turn to end.
+    pub waiting: Vec<ChatItem> = []
+}
+
+@derive(std.Json, Eq) pub struct SearchPage { pub boards: Vec<BoardRow> = [], pub cards: Vec<CardRow> = [] }
+
+@derive(std.Json, Eq) pub struct SettingsPage {
+    /// By service, tool or secret: whether it is there. Never a secret's value.
+    pub ready: Map<str, bool> = Map.new(), pub settings: Settings
+    /// The theme in use, hex colours by the name of the kit's tone.
+    pub theme: Map<str, str> = Map.new()
+}
+
+@derive(std.Json, Eq) pub struct Trouble {
+    /// Which setting mends it, by its key.
+    pub setting: Option<str> = .None, pub since: base.Moment, pub text: str
+}
