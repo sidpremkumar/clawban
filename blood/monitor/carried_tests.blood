@@ -1,0 +1,216 @@
+/// What is carried out, and what is said of it, through nights on a made-up clock. The boards change only by what a night says.
+namespace monitor
+
+/// Cards in Done for these agents, on a board that labels pull requests.
+priv fn in_done(agents: Vec<data.Agent>) -> data.Workspace {
+    let w: data.Workspace = boards(agents)
+    w.boards[0].value.columns = [json.keep(data.Column { id: n<base.of.Column>(1), name: "Done", role: .Done }), json.keep(data.Column { id: n<base.of.Column>(2), name: "In Review", role: .Review })]
+    w.boards[0].value.pr_labels = ["agent"]
+    w
+}
+
+priv fn hands_off(w: data.Workspace) -> data.Workspace {
+    let out: data.Workspace = w.clone()
+    out.cards[0].value.hands_off = .Some(true)
+    out
+}
+
+priv fn failed(fault: outside.Fault, quoted: str) -> Option<outside.Failed> { .Some(outside.Failed { fault, why: "No.", quoted: quoted.clone() }) }
+priv fn seconds(m: Morning) -> Vec<i64> { [when for (when, _) in m.carried] }
+priv fn settled(m: Morning) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for ask in m.asks { if ask.command is .Noticed(.SettledInDone { on, .. }) { out.push(on) } }
+    out
+}
+priv fn labelled(m: Morning) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for ask in m.asks { if ask.command is .Noticed(.Labelled { missing, .. }) { out.push(missing.clone()) } }
+    out
+}
+priv fn changed() -> data.Event { .Changed(.Board(n<base.of.Board>(1))) }
+
+test "a finished thread in Done is settled once, in T3 and in Rex, and failures are tried three times" {
+    // How the tries end, when it was tried, and whether it is said to be settled.
+    let cases: Vec<(Vec<Option<outside.Failed>>, Vec<i64>, bool)> = [
+        ([], [0], true), ([failed(.Unreachable, "")], [0, 180], true), ([failed(.TimedOut, ""), failed(.Refused, ""), failed(.Unreadable, "")], [0, 180, 360], false)
+        // Without a connection to T3 it wasn't tried.
+        ([failed(.NotReady, ""), failed(.NotReady, ""), failed(.NotReady, ""), failed(.NotReady, "")], [0, 180, 360, 540, 720], true)
+        ([failed(.DryRun, "")], [0], false)
+    ]
+    for agent in [an_agent("t-1", .Completed), in_rex(an_agent("t-1", .Completed))] {
+        for (ends, times, is_settled) in cases {
+            provide { std.sys.Clock.Test } {
+                let night: Night = Night { boards: in_done([agent.clone()]), ends_s: 1800, ends: ends.clone() }
+                let m: Morning = sleep_through(night, outside.Known { agents: [agent.clone()] }, true)
+                std.test.assert_eq("seconds", seconds(m), times)
+                assert settled(m) == (if is_settled { [true] } else { [] })
+                assert m.carried.all { did => did.1 == .Agent(.Settle { card: n<base.of.Card>(1), settled: true, remove_worktree: false }) }
+            }
+        }
+    }
+}
+
+test "after a try that got no answer in time the thread is looked at before the next one" {
+    let agent: data.Agent = an_agent("t-1", .Completed)
+    provide { std.sys.Clock.Test } {
+        let night: Night = Night { boards: in_done([agent.clone()]), ends_s: 30, ends: [failed(.TimedOut, "")] }
+        let m: Morning = sleep_through(night, outside.Known { agents: [agent.clone()], news: quiet(99, []) }, true)
+        assert m.count("agents.look") == 2 && m.carried.len() == 1
+    }
+}
+
+test "each stay in Done counts anew, also after it was given up" {
+    let agent: data.Agent = an_agent("t-1", .Completed)
+    let away: data.Workspace = in_done([agent.clone()])
+    away.cards[0].value.column_id = n<base.of.Column>(2)
+    let night: Night = Night { boards: in_done([agent.clone()]), ends_s: 1200, ends: [failed(.Refused, ""), failed(.Refused, ""), failed(.Refused, "")] }
+    night.later = [(900, away, changed()), (910, in_done([agent.clone()]), changed())]
+    provide { std.sys.Clock.Test } { std.test.assert_eq("seconds", seconds(sleep_through(night, outside.Known { agents: [agent.clone()] }, true)), [0, 180, 360, 910]) }
+    // The stay that was noted on the card is over, and that is said.
+    let noted: data.Workspace = in_done([data.Agent { done_settle_handled: .Some(true), ..agent.clone() }])
+    noted.cards[0].value.column_id = n<base.of.Column>(2)
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: noted, ends_s: 4 }, outside.Known { agents: [agent] }, true)
+        assert settled(m) == [false] && m.carried.is_empty()
+    }
+}
+
+test "a hands-off card in Done is left alone, which is said once, and one that went hands-off meanwhile too" {
+    let agent: data.Agent = an_agent("t-1", .Completed)
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: hands_off(in_done([agent.clone()])), ends_s: 600 }, outside.Known { agents: [agent.clone()] }, true)
+        assert m.carried.is_empty() && settled(m) == [true]
+    }
+    // The round began before the user took the card.
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: hands_off(in_done([agent.clone()])), ends_s: 60 })
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [agent.clone()] })
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        let w: Watcher = Watcher { in_front: true }
+        let _ = w.round(in_done([agent.clone()]), at(100))?
+        assert Shared.with_mutex(night) { mut n => n.carried.is_empty() }
+    } }
+    // And one the rules still refuse isn't said to be settled.
+    provide { std.sys.Clock.Test } {
+        let m: Morning = sleep_through(Night { boards: in_done([agent.clone()]), ends_s: 60, refuses: true }, outside.Known { agents: [agent.clone()] }, true)
+        assert m.carried.len() == 1 && settled(m).is_empty()
+    }
+}
+
+test "a worktree goes with its pane only where the card or its board says so, and the work merged" {
+    let done: data.Agent = in_rex(an_agent("r-1", .Completed))
+    let agents: Vec<(data.Agent, bool)> = [
+        (with_pull(done, 7, .Merged), true), (with_pull(with_pull(done, 7, .Merged), 8, .Open), false), (with_pull(done, 7, .Closed), false), (done.clone(), false)
+        (with_pull(an_agent("t-1", .Completed), 7, .Merged), false)
+    ]
+    // What the board says, what the card says, and whether that is a yes.
+    let places: Vec<(Option<bool>, Option<bool>, bool)> = [(.Some(true), .None, true), (.Some(false), .None, false), (.None, .None, false), (.Some(true), .Some(false), false), (.Some(false), .Some(true), true)]
+    for (agent, is_merged) in agents {
+        for (on_board, on_card, says) in places {
+            let w: data.Workspace = in_done([agent.clone()])
+            if on_board is .Some(on) { w.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/repo", repo_title: "repo", auto_remove_clean_worktree: .Some(on) })) }
+            if on_card is .Some(on) { w.cards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/own", repo_title: "own", auto_remove_clean_worktree: .Some(on) })) }
+            assert loses_worktree(w, n<base.of.Card>(1)) == (is_merged && says)
+        }
+    }
+}
+
+test "a pull request that appears on a thread is labelled once, and one that came with its thread isn't" {
+    let before: data.Agent = with_pull(an_agent("t-1", .Running), 6, .Open)
+    let after: data.Agent = with_pull(before, 7, .Open)
+    let act: data.Command = .Pull(.Act { pull: "u/7", act: .Labels { add: ["agent"], remove: [] } })
+    let on_card: data.Workspace = in_done([after.clone()])
+    on_card.cards[0].value.labelled_prs = ["u/7"]
+    let own: data.Workspace = in_done([after.clone()])
+    own.cards[0].value.pr_label_override = .Some([])
+    // The boards once it is there, how each try ends, when it was tried, and what is said.
+    let none: Vec<str> = []
+    let cases: Vec<(data.Workspace, Vec<Option<outside.Failed>>, Vec<i64>, Vec<Vec<str>>)> = [
+        (in_done([after.clone()]), [], [10], [none.clone()]), (hands_off(in_done([after.clone()])), [], [10], [none.clone()])
+        (in_done([after.clone()]), [failed(.Unreachable, "")], [10, 610], [none])
+        (in_done([after.clone()]), [failed(.NotFound, "agent\nbug")], [10], [["agent", "bug"]])
+        (in_done([after.clone()]), [failed(.DryRun, "")], [10], []), (on_card, [], [], []), (own, [], [], [])
+        // Another thread, with pull requests of its own.
+        (in_done([data.Agent { thread_id: base.TextId<base.of.Thread> { text: "t-2" }, ..after.clone() }]), [], [], [])
+    ]
+    for (then, ends, times, says) in cases {
+        let night: Night = Night { boards: in_done([before.clone()]), ends_s: 1800, ends: ends.clone() }
+        night.later = [(10, then.clone(), changed())]
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(night, outside.Known { agents: [after.clone()], pulls: [a_pull(6, .Open, .Passing), a_pull(7, .Open, .Passing)] }, true)
+            std.test.assert_eq("seconds", seconds(m), times)
+            assert labelled(m) == says && (m.carried.all { did => did.1 == act })
+        }
+    }
+}
+
+test "a pull request is labelled once GitHub was read, and never when it is over" {
+    let before: data.Agent = an_agent("t-1", .Running)
+    for state in [data.PrState.Open, .Merged, .Closed] {
+        let after: data.Agent = with_pull(before, 7, .Open)
+        let night: Night = Night { boards: in_done([before.clone()]), ends_s: 60, later: [(10, in_done([after.clone()]), changed())] }
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(night, outside.Known { agents: [after.clone()], pulls: [a_pull(7, state, .Passing)] }, true)
+            assert m.carried.len() == (if state == .Open { 1 } else { 0 })
+        }
+        // GitHub can't be reached.
+        let dark: Night = Night { boards: in_done([before.clone()]), ends_s: 60, later: [(10, in_done([after.clone()]), changed())] }
+        provide { std.sys.Clock.Test } { assert sleep_through(dark, outside.Known { agents: [after.clone()] }, true).carried.is_empty() }
+    }
+}
+
+test "a card's labels are its own, or the board's and its own together" {
+    let w: data.Workspace = in_done([an_agent("t-1", .Running)])
+    let (card, board): (data.Card, data.Board) = (w.cards[0].value.clone(), w.boards[0].value.clone())
+    board.pr_labels = ["bug, Agent", "agent"]
+    card.pr_labels = ["BUG", " mine "]
+    assert labels_for(card, board) == ["bug", "Agent", "mine"]
+    card.pr_label_override = .Some(["only"])
+    assert labels_for(card, board) == ["only"]
+}
+
+test "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" {
+    let agent: data.Agent = with_pull(an_agent("t-1", .Completed), 7, .Open)
+    let key: str = n<base.of.Card>(1).text()
+    let w: Watcher = Watcher {}
+    let _ = w.left_alone.put(key.clone(), true)
+    let _ = w.settled.put(key.clone(), "t-0")
+    let _ = w.settling.put(key.clone(), Tries.over())
+    let _ = w.looks.put(key.clone(), Look { at: .Some(at(100)), thread: "t-1" })
+    w.labels = [Label { card: n<base.of.Card>(1), url: "u/7", again: .Some(at(700)) }]
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: in_done([]), ends_s: 60 })
+    defer Shared.release_mutex<Night>(move night)
+    let (there, gone): (data.Workspace, data.Workspace) = (in_done([agent]), in_done([]))
+    // When, the boards then, and how much of it is left. After ten minutes with its card there, all of it still is.
+    let rounds: Vec<(i64, data.Workspace, u64)> = [(100, there.clone(), 1), (101, gone.clone(), 1), (102, there.clone(), 1), (699, gone.clone(), 1), (701, gone, 0)]
+    for (when, boards, left) in rounds {
+        provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night) } {
+            w.tidy(boards, at(when))
+            let next: Option<base.Moment> = w.label(boards, at(when))?
+            // A card that is gone has nobody wake up.
+            assert next.is_some() == (boards.cards.len() > 0)
+        } }
+        for (what, count) in [("looks", w.looks.len()), ("tries", w.settling.len()), ("settled", w.settled.len()), ("left alone", w.left_alone.len()), ("labels", w.labels.len())] {
+            std.test.assert_eq("$what at $when", count, left)
+        }
+    }
+    w = Watcher {}
+    let _ = w.settling.put(key, Tries.over())
+    for when in [100i64, 800] { w.tidy(there, at(when)) }
+    assert w.settling.len() == 1
+}
+
+test "another agent on a card is looked at and settled as if it were the first" {
+    let first: data.Agent = an_agent("t-1", .Completed)
+    let second: data.Agent = an_agent("t-2", .Completed)
+    let pairs: Vec<Vec<data.Agent>> = [[first.clone(), second.clone()], [in_rex(first), in_rex(second)]]
+    for agents in pairs {
+        provide { std.sys.Clock.Test } {
+            let night: Night = Night { boards: in_done([agents[0].clone()]), ends_s: 40, later: [(10, in_done([agents[1].clone()]), changed())] }
+            let m: Morning = sleep_through(night, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
+            std.test.assert_eq("settled at", seconds(m), [0, 10])
+            assert m.count("agents.look") == 2
+        }
+    }
+}
