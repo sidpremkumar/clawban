@@ -444,6 +444,9 @@ fn Screen.sheet_id(s: Screen) -> ui.Id { s.above.child("place").child("raised").
 fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("body").child("mission") }
 fn Screen.tabs_id(s: Screen) -> ui.Id { s.at.child("tabs").child("missions") }
 
+/// The window calls it when it is no longer in front: a key that is let go then is never heard of.
+pub fn Screen.left_front(mut s: Screen) { s.held = .None }
+
 /// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let again = s.list.measured(w, s.list_id())
