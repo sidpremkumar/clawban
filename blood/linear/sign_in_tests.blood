@@ -2,7 +2,7 @@
 namespace linear
 
 /// Opens the redirect as a browser would, and says how the page answered by itself later on.
-struct Browser { fds: Vec<i32> = [], shown: Vec<str> = [], extra: str = "", opens: bool = true }
+struct Browser { fds: Vec<i32> = [], shown: Vec<str> = [], extra: str = "", opens: bool = true, late: Option<u64> = .None, waits: u64 = 0, rest: str = "" }
 
 priv fn dial(port: u16, text: str) -> i32 needs { std.sys.Net } {
     let .Ok(fd) = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) else { return -1 }
@@ -18,7 +18,10 @@ priv fn tell(raw: i32, text: str) needs { std.sys.Net } {
 /// All that comes until the other end closes.
 priv fn page(raw: i32) -> str needs { std.sys.Net } {
     let (fd, got): (std.os.Fd, std.bytes.Bytes) = (std.os.from_raw(raw), std.bytes.Bytes.new())
-    loop { if (std.sys.Net.recv(fd, mut got) ?? 0) == 0 { break } }
+    loop {
+        let count: u64 = std.sys.Net.recv(fd, mut got) catch { e => { got.push_str("[broke off: ${e.kind}]"); 0 } }
+        if count == 0 { break }
+    }
     std.sys.Net.close_quiet(move fd)
     std.text.from_utf8_lossy(got)
 }
@@ -43,9 +46,25 @@ layer Opens(state: Shared<std.sync.Mutex<Browser>>): outside.Desktop needs { std
             b.shown.push(what.clone())
             let back: str = field(what, "redirect_uri")
             let port: u16 = (std.num.parse_i64(back[17..back.len() - 9]) ?? 0).to_u16()
-            b.fds.push(dial(port, get("/callback?${b.extra}&state=${field(what, "state")}")))
+            let request: str = get("/callback?${b.extra}&state=${field(what, "state")}")
+            b.fds.push(dial(port, if b.late.is_some() { "" } else { request }))
+            b.rest = request
             b.opens
         }
+    }
+}
+
+/// The bytes of a real browser come when they come, so the waits for them don't count here. A `late` one speaks only in that wait.
+layer Still(state: Shared<std.sync.Mutex<Browser>>): std.sys.Clock needs { std.sys.Net } {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {
+        let says: Option<(i32, str)> = Shared.with_mutex(state) { mut b =>
+            b.waits += 1
+            if b.late == .Some(b.waits) { .Some((b.fds[b.fds.len() - 1], b.rest.clone())) } else { .None }
+        }
+        if says is .Some((fd, text)) { tell(fd, text) }
     }
 }
 
@@ -61,31 +80,34 @@ priv fn told_who() -> str needs { outside.Linear } { match (try outside.Linear.w
 priv fn paths(state: Shared<std.sync.Mutex<Server>>) -> str { Shared.with_mutex(state) { mut s => std.text.join([u["POST https://mcp.linear.app".len()..].clone() for u in s.urls], " ") } }
 
 test "signing in trades the browser's code for tokens, and only the one who opened the page can bring it" {
-    let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(signed_in("old", HOUR)), Shared.new_mutex<Browser>(Browser { extra: "code=abc%2B1" }))
-    defer Shared.release_mutex<Server>(move state)
-    defer Shared.release_mutex<Browser>(move browser)
-    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Test, Made(state) } { provide { Opens(browser) } {
-        let (tokens, name): (outside.Secret, str) = sign_in({ => true })?
-        assert name == "Ada" && tokens.expose() == r#"{"accessToken":"fresh","expiresAt":"1970-01-01T01:00:00Z","clientID":"client-9"}"#
-        // It isn't kept yet: the user may have called it off.
-        let (kept, bodies): (str, Vec<str>) = Shared.with_mutex(state) { mut s => (s.secrets.lookup("linear-oauth") ?? "", s.bodies.clone()) }
-        assert kept.contains("refresh-1") && paths(state) == "/register /token /mcp"
-        let (shown, fd): (str, i32) = Shared.with_mutex(browser) { mut b => (b.shown[0].clone(), b.fds[0]) }
-        let answer: str = page(fd)
-        assert answer.starts_with("HTTP/1.1 200 OK\r\n") && answer.contains("Signed in to Linear") && !answer.contains("abc")
-        assert shown.starts_with("https://mcp.linear.app/authorize?") && field(shown, "client_id") == "client-9" && field(shown, "code_challenge_method") == "S256"
-        assert field(shown, "resource") == "https://mcp.linear.app/mcp" && field(shown, "scope") == "read write" && field(shown, "response_type") == "code"
-        let (redirect, verifier): (str, str) = (field(shown, "redirect_uri"), field(bodies[1], "code_verifier"))
-        assert redirect.starts_with("http://127.0.0.1:") && redirect.ends_with("/callback") && bodies[0].contains("\"redirect_uris\":[\"$redirect\"]") && bodies[0].contains("\"token_endpoint_auth_method\":\"none\"")
-        assert field(bodies[1], "grant_type") == "authorization_code" && field(bodies[1], "code") == "abc+1" && field(bodies[1], "redirect_uri") == redirect
-        // 48 and 16 random bytes, and the page has only the hash of the first.
-        assert verifier.len() == 64 && field(shown, "state").len() == 22 && !shown.contains(verifier)
-        assert field(shown, "code_challenge") == std.enc.base64_str(outside.Hashes.sha256(std.bytes.of_str(verifier)), .UrlNoPad)
-        // A browser that can't be opened ends it at once.
-        Shared.with_mutex(browser) { mut b => b.opens = false }
-        assert told_failure((try sign_in({ => true })).error()?) == "NotReady: Clawban couldn't open your browser for the Linear sign-in."
-        std.sys.Net.close_quiet(std.os.from_raw(Shared.with_mutex(browser) { mut b => b.fds[1] }))
-    } }
+    for late in [Option<u64>.None, .Some(60)] {
+        let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(signed_in("old", HOUR)), Shared.new_mutex<Browser>(Browser { extra: "code=abc%2B1", late }))
+        defer Shared.release_mutex<Server>(move state)
+        defer Shared.release_mutex<Browser>(move browser)
+        provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, Still(browser), Made(state) } { provide { Opens(browser) } {
+            let (tokens, name): (outside.Secret, str) = sign_in({ => true })?
+            assert name == "Ada" && tokens.expose() == r#"{"accessToken":"fresh","expiresAt":"1970-01-01T01:00:00Z","clientID":"client-9"}"#
+            // It isn't kept yet: the user may have called it off.
+            let (kept, bodies): (str, Vec<str>) = Shared.with_mutex(state) { mut s => (s.secrets.lookup("linear-oauth") ?? "", s.bodies.clone()) }
+            assert kept.contains("refresh-1") && paths(state) == "/register /token /mcp"
+            let (shown, fd): (str, i32) = Shared.with_mutex(browser) { mut b => (b.shown[0].clone(), b.fds[0]) }
+            assert Shared.with_mutex(browser) { mut b => b.waits } >= (late ?? 0)
+            let answer: str = page(fd)
+            assert answer.starts_with("HTTP/1.1 200 OK\r\n") && answer.contains("Signed in to Linear") && !answer.contains("abc")
+            assert shown.starts_with("https://mcp.linear.app/authorize?") && field(shown, "client_id") == "client-9" && field(shown, "code_challenge_method") == "S256"
+            assert field(shown, "resource") == "https://mcp.linear.app/mcp" && field(shown, "scope") == "read write" && field(shown, "response_type") == "code"
+            let (redirect, verifier): (str, str) = (field(shown, "redirect_uri"), field(bodies[1], "code_verifier"))
+            assert redirect.starts_with("http://127.0.0.1:") && redirect.ends_with("/callback") && bodies[0].contains("\"redirect_uris\":[\"$redirect\"]") && bodies[0].contains("\"token_endpoint_auth_method\":\"none\"")
+            assert field(bodies[1], "grant_type") == "authorization_code" && field(bodies[1], "code") == "abc+1" && field(bodies[1], "redirect_uri") == redirect
+            // 48 and 16 random bytes, and the page has only the hash of the first.
+            assert verifier.len() == 64 && field(shown, "state").len() == 22 && !shown.contains(verifier)
+            assert field(shown, "code_challenge") == std.enc.base64_str(outside.Hashes.sha256(std.bytes.of_str(verifier)), .UrlNoPad)
+            // A browser that can't be opened ends it at once.
+            Shared.with_mutex(browser) { mut b => b.opens = false }
+            assert told_failure((try sign_in({ => true })).error()?) == "NotReady: Clawban couldn't open your browser for the Linear sign-in."
+            std.sys.Net.close_quiet(std.os.from_raw(Shared.with_mutex(browser) { mut b => b.fds[1] }))
+        } }
+    }
 }
 
 test "every sign-in has a check value and a verifier of its own, and nothing listens any more however it ends" {
@@ -309,7 +331,7 @@ test "only a request with the right check value ends the wait, and the page repe
         }
         // After the answer nobody gets a word, though the request is as good.
         let (pages, got): (Vec<str>, str) = catches(clock, [good.clone(), get("/callback?code=second&state=xyz")], TICK, true)
-        assert got == "abc" && !pages[0].is_empty() && pages[1].is_empty()
+        assert got == "abc" && pages[0].contains("HTTP/1.1") && !pages[1].contains("HTTP/1.1")
     } }
 }
 
@@ -326,6 +348,6 @@ test "a slow, silent or endless request holds up nobody, and the wait has an end
         // The rest came in time to be read, and still too late.
         assert catches(clock, ["GET /callback?code=half"], PATIENCE_NS, true).1 == LATE_NOW && catches(clock, [], PATIENCE_NS / 3, true).1 == LATE_NOW
         let (pages, got): (Vec<str>, str) = catches(clock, [good], TICK, false)
-        assert got == "NotReady: The Linear sign-in was called off." && pages[0].is_empty()
+        assert got == "NotReady: The Linear sign-in was called off." && !pages[0].contains("HTTP/1.1")
     } }
 }

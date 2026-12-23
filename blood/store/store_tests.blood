@@ -386,7 +386,7 @@ test "a folder that was moved away, and one put in its place, get nothing" {
                 // Before the settings are read, of which it keeps a copy when they don't.
                 assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.prefs<data.Settings>("settings", now())?; "read" } catch { e => e.text() } }?
                 assert said == "settings.json can't be read: its folder is gone."
-                for which in [Inner.Canvases, Inner.Icons, Inner.Logs, Inner.Renders] {
+                for which in [Inner.Canvases, Inner.Icons, Inner.Logs, Inner.Digests, Inner.Renders] {
                     assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.inner(which)?; "opened" } catch { e => e.text() } }?
                     assert said.contains("its folder is gone")
                 }

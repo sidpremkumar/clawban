@@ -235,21 +235,21 @@ test "a link that takes a file's place while it is read is never followed" {
         std.sys.write_text("$logs/a", "one")?
         std.sys.write_text("${h.path}/secret", "a-secret")?
         std.sys.Fs.symlink("${h.path}/secret", "$logs/b")?
-        let is_over = Shared.new_mutex<bool>(false)
-        defer Shared.release_mutex<bool>(move is_over)
-        let (read, other, swaps): (u64, u64, u64) = (0, 0, 0)
+        let swaps = Shared.new_mutex<Swaps>(Swaps {})
+        defer Shared.release_mutex<Swaps>(move swaps)
+        let (read, other): (u64, u64) = (0, 0)
         provide { OtherFiles } { scope {
-            let swapping = fork { swapped(logs, is_over) }
-            for _ in 0..5_000 {
+            let swapping = fork { swap(logs, swaps) }
+            while go_on(swaps, 5_000) {
                 let got = try outside.Others.part("$logs/a", logs, 0, 99)
                 if got is .Ok(.Some(part)) { if part.bytes == std.bytes.of_str("one") { read += 1; continue } }
                 if got is .Err(why) { if why.fault is .Refused { continue } }
                 other += 1
             }
-            Shared.with_mutex(is_over) { mut o => o = true }
-            swaps = std.tasks.Task.join_ok(move swapping)
+            std.tasks.Task.join_ok(move swapping)
         } }
-        assert swaps > 100 && read > 0 && other == 0
+        assert other == 0
+        assert Shared.with_mutex(swaps) { mut s => s.count } > 100 && read > 0
     }
 }
 

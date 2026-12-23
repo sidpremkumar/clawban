@@ -15,9 +15,10 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
 /// there, "complete" completes the board, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside. What a thread heard is in the board's name, except an "untold" pull request.
 layer TitleRules: data.BoardRules {
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside { text: if seat is .Captain { " [I1]" } else { "" } } }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        if command is .Agent(.Answer { .. } | .Send { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
+        if command is .Agent(.Answer { .. } | .Send { .. }) || command is .Canvas(.Draw { .. }) || command is .Crew(.Tell { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
+        if command is .Agent(.Stop { thread }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [.Agent(.Unsend { thread: thread.clone(), message: "m" })] } }
         if command is .Board(.Edit { board, edits }) {
             // As `rules` does it, which refuses before it changes anything.
             if edits.any({ e => e is .IconFrom { .. } }) && !(by is .User | .Agent) { fail data.Refused { why: "Only the user can have a file read." } }
@@ -109,12 +110,17 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         let _ = std.sys.Fs.stat(home) catch { _ => fail data.Refused { why: "Nothing was changed. The folder is gone." } }
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
+        try { files.Folder.open(home)?.save("settings.json", std.bytes.of_str(std.json.encode<json.Kept<data.Settings>>(settings)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+    }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
-        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Renders => std.path.join(home, "renders") }) catch { e => fail data.Refused { why: e.text() } }
+        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders") }) catch { e => fail data.Refused { why: e.text() } }
     }
 }
 
-bundle Titles = { TitleRules, NoMissions, Syncs, Plain, OnThisMac }
+/// The Mac is two hours and five minutes ahead of UTC.
+layer Ahead: Zone { fn minutes() -> i64 { 125 } }
+bundle Titles = { TitleRules, NoMissions, Syncs, Plain, OnThisMac, Ahead }
 
 fn titled(card: base.Id<base.of.Card>, title: str) -> data.Command { .Card(.Edit { card, edits: [.Title(title.clone())] }) }
 fn asking(change: str, title: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(FIRST, title) } }
@@ -352,7 +358,7 @@ layer Rewrites: data.BoardRules {
         let next: Vec<data.Command> = [.Agent(.Start { card: SECOND, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Agent(.Start { card: FIRST, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Minion, how: how.clone() }), .App(.Open { at: .Card(SECOND) })]
         data.Outcome { answer: data.Answer { made: if command is .Agent(_) { [.Card(SECOND)] } else { [] }, notes: [] }, next }
     }
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
@@ -360,14 +366,27 @@ layer Rewrites: data.BoardRules {
 test "a start that the rules put in another form is still the user's, and nothing else that follows from it" {
     let quick: data.Command = .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: digs(.Some("Dig")) })
     let crew: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: digs(.Some("Dig")) })
-    for (command, theirs) in [(quick, 0u64), (crew, 1)] {
+    for (command, theirs) in [(quick, 1u64), (crew, 2)] {
         for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Clawban] {
             provide { files.Fake, Rewrites, NoMissions, Syncs, Plain, OnThisMac } {
                 let o: Owner = opened("one")?
                 let done: Done = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
+                // The minion's comes first.
                 assert done.after.len() == 5
                 for i in 0..5u64 { assert done.after[i].by_user == (by == .User && i == theirs) }
             }
+        }
+    }
+}
+
+test "only the user answers approvals, whoever else asks" {
+    let answer: data.Command = .Agent(.Answer { thread: base.TextId<base.of.Thread> { text: "t" }, request: "r", picked: ["Approve"], text: .None })
+    let callers: Vec<data.Caller> = agents()
+    callers.push(.User)
+    for by in callers {
+        provide { files.Fake, Titles } {
+            let o: Owner = opened("one")?
+            assert o.act_all([data.Ask { change: "a", by, command: answer.clone() }], AT).after == [Errand { command: answer.clone(), by_user: by == .User, asked_by: seat_as(by) }]
         }
     }
 }
@@ -384,5 +403,46 @@ test "an answer says that it was a dry run, and the same change again says what 
         // And the other way round.
         o.is_dry_run = true
         assert o.act(asking("b", "Sow"), AT)?.dry_run.is_none()
+    }
+}
+
+test "the engine knows which coordinator asked something of an agent, and which message comes from the user" {
+    provide { files.Fake, Titles } {
+        let seats: Vec<(data.Caller, Option<(base.Id<base.of.Board>, data.Seat)>)> = [
+            (.User, .None), (.Agent, .None), (.CardAgent { board: HOME, card: FIRST }, .None), (.Captain { board: HOME }, .Some((HOME, .Captain)))
+            (.Minion { board: HOME }, .Some((HOME, .Minion))), (.MissionMate { board: HOME, mission: MISSION }, .Some((HOME, .MissionMate(MISSION))))
+        ]
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        for i in 0..seats.len() {
+            let (by, seat) = seats[i]
+            let name: str = "agent$i"
+            let send: data.Command = .Agent(.Send { thread: text_id(name), text: "Go.", deliver: .Steer })
+            let sent: Vec<Errand> = o.act_all([data.Ask { change: "send $name", by, command: send }], AT).after
+            // Never the words without the pictures.
+            let shown: data.Command = .Agent(.Send { thread: text_id(name), text: "Look.", deliver: .Steer, pictures: ["/p.png"] })
+            assert why(try o.act(data.Ask { change: "show $name", by, command: shown }, AT)).contains("can't send pictures yet")
+            assert sent.len() == 1 && sent[0].asked_by == seat && sent[0].by_user == (by == .User)
+            o.boards.value.outbox = []
+            let _ = o.act(data.Ask { change: "tell $name", by, command: titled(FIRST, "tell $name") }, AT)?
+            assert o.boards.value.outbox[0].value.lines[0].value.by_user == (if by == .User { .Some(true) } else { .None })
+        }
+    }
+}
+
+test "nothing goes out to an agent that waits for the user's answer, unless the user or Clawban itself sends it" {
+    let thread: base.TextId<base.of.Thread> = text_id("t")
+    for deliver in [data.Deliver.AfterTurn, .Steer, .Interrupt] {
+        for command in [data.Command.Agent(.Send { thread: thread.clone(), text: "Go on", deliver }), .Agent(.Push { thread: thread.clone(), message: "m", deliver })] {
+            for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .Minion { board: HOME }, .CardAgent { board: HOME, card: SECOND }, .Clawban] {
+                provide { Real } {
+                    let o: Owner = opened("one")?
+                    o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { pending_request_count: 1, started_at: AT, status: .Waiting, thread_id: thread.clone() }))
+                    let done: Done = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
+                    let may: bool = by is .User | .Clawban
+                    assert done.answers[0].is_ok() == may && done.after.len() == (if may { 1 } else { 0 }) && o.waiting.is_empty()
+                }
+            }
+        }
     }
 }

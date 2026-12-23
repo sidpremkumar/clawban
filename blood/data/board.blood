@@ -148,11 +148,11 @@ pub struct LinkedCanvas { pub added_at: base.Moment, pub id: base.TextId<base.of
 pub fn LinkedCanvas.address(canvas: LinkedCanvas) -> str { "https://studio.vitalize.build/c/${canvas.id.text}" }
 
 /// The id of a page elsewhere: alone, or in an address such as `https://…/c/<id>`.
-pub fn linked_page(text: str) -> Option<base.TextId<base.of.Canvas>> {
+pub fn LinkedCanvas.id_in(text: str) -> Option<base.TextId<base.of.Canvas>> {
     let id: str = text.trim()
     if id.contains("/") {
         // The host comes first, after `https:` when that is there.
-        let path: Vec<str> = [part.clone() for part in id.split("?")[0].split("#")[0].split("/") if !part.is_empty()]
+        let path: Vec<str> = address_parts(id)
         let at: Option<u64> = .None
         for i in (if id.contains("://") { 2u64 } else { 1u64 })..path.len() { if path[i] == "c" { at = .Some(i + 1); break } }
         id = path.get_cloned(at?)?
@@ -160,6 +160,9 @@ pub fn linked_page(text: str) -> Option<base.TextId<base.of.Canvas>> {
     if id.len() < 3 || id.len() > 100 || id.contains(".") || !is_repo_part(id) { return .None }
     .Some(base.TextId<base.of.Canvas> { text: id })
 }
+
+/// The parts of an address between slashes, without what is asked of it.
+pub fn address_parts(address: str) -> Vec<str> { [part.clone() for part in address.split("?")[0].split("#")[0].split("/") if !part.is_empty()] }
 
 /// What agents are told about the pages a board is linked to.
 pub const LINKED_CANVAS_USE: str = "A linked canvas is the board's living tracking page on Vitalize Studio. Read it with the Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id keeps the link and bumps the version; only the canvas's owner can change it); add PRs or issues to it with canvas__link {id, refs}."
@@ -199,6 +202,8 @@ pub const LINKED_CANVAS_USE: str = "A linked canvas is the board's living tracki
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct ReviewAction { pub command: str, pub id: str, @std.Json(omit_empty: true) pub symbol: Option<str> = .None, pub title: str }
+/// What its command can mention of the pull request: `{url}`, or `$PR_URL`, and so on.
+pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_NUMBER"), ("repo", "REPO"), ("owner", "OWNER"), ("name", "REPO_NAME"), ("head", "HEAD_BRANCH"), ("base", "BASE_BRANCH"), ("title", "PR_TITLE")]
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct ReviewBuddy {
     pub created_at: base.Moment
@@ -293,4 +298,15 @@ pub fn Board.hand_watches(mut board: Board, old: base.TextId<base.of.Thread>, ne
         kept.push(own)
     }
     board.watched_prs = kept
+}
+
+/// Without a leading "[decision]", "[action]" or "[fyi]", which agents write although the item has a kind.
+pub fn without_tag(text: str) -> str {
+    let start: str = text.trim_start()
+    for tag in ["[decision]", "[action]", "[fyi]"] {
+        if !std.text.ascii_lower_str(start).starts_with(tag) { continue }
+        let rest: str = start[tag.len()..]
+        return (if rest.starts_with(":") { rest[1..] } else { rest }).trim_start()
+    }
+    text.clone()
 }

@@ -1,0 +1,20 @@
+/// The addresses a token may go to. Whoever sends one, keeps one or asks for one compares them here.
+namespace base
+
+/// Typed without `https://`, it gets that. `.None` when it isn't a web address, or has a name or password in it.
+pub fn web_address(typed: str) -> Option<std.url.Url> {
+    let bare: str = typed.trim()
+    let full: str = if bare.contains("://") { bare.clone() } else { "https://$bare" }
+    if !is_web(full) { return .None }
+    let url: std.url.Url = (try std.url.parse(full)).ok()?
+    if !url.userinfo.is_empty() { return .None }
+    .Some(move url)
+}
+
+/// Whether both are the same server: scheme, host and port, whatever comes after. What is no address equals nothing, not even itself.
+pub fn is_same_server(a: str, b: str) -> bool {
+    let (.Some(one), .Some(other)) = (web_address(a), web_address(b)) else { return false }
+    one.scheme == other.scheme && std.text.ascii_lower_str(one.host) == std.text.ascii_lower_str(other.host) && port_of(one) == port_of(other)
+}
+
+priv fn port_of(url: std.url.Url) -> u32 { if url.port is .Some(p) { p.to_u32() } else if url.scheme == "https" { 443 } else { 80 } }

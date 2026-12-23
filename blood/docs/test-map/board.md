@@ -63,10 +63,10 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/moving_tests.rs` `its_frames_stay_where_the_columns_rest` | not covered: no frames are kept beside the layout: a drop goes by the rows it had last |
 | `clawban-kit/src/board/moving_tests.rs` `a_column_held_near_a_side_scrolls_the_board` | `board/board_tests.blood` "the board scrolls sideways to columns out of sight, for a card and for a column" |
 | `clawban-kit/src/board/moving_tests.rs` `a_column_that_is_gone_moves_nothing` | `board/board_tests.blood` "a column in hand: others may go or come before it, and it may go itself" |
-| `clawban-kit/src/board/next_bar.rs` `it_drops_what_matters_least_as_it_narrows` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-kit/src/board/next_bar.rs` `a_failed_sync_is_said_at_every_width_and_nothing_runs_over_the_edge` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-kit/src/board/next_bar.rs` `the_first_card_and_the_others_are_a_press_away` | later: step 8: the bar over the board, with its counts and popovers |
-| `clawban-kit/src/board/next_bar.rs` `what_comes_and_goes_moves_nothing_else` | later: step 8: the bar over the board, with its counts and popovers |
+| `clawban-kit/src/board/next_bar.rs` `it_drops_what_matters_least_as_it_narrows` | `board/bars_tests.blood` "the line drops what matters least as it narrows, and says a failed sync at every width without its ends meeting" |
+| `clawban-kit/src/board/next_bar.rs` `a_failed_sync_is_said_at_every_width_and_nothing_runs_over_the_edge` | `board/bars_tests.blood` "the line drops what matters least as it narrows, and says a failed sync at every width without its ends meeting" |
+| `clawban-kit/src/board/next_bar.rs` `the_first_card_and_the_others_are_a_press_away` | `board/bars_tests.blood` "the first card, the others and the counts are a press away" |
+| `clawban-kit/src/board/next_bar.rs` `what_comes_and_goes_moves_nothing_else` | not covered: each part of the line has a name of its own, by which Blood finds it again |
 | `clawban-kit/src/board/pr.rs` `one_pull_request` | `board/words_tests.blood` "one pull request in words" |
 | `clawban-kit/src/board/pr.rs` `several_pull_requests_and_the_compact_form` | `board/words_tests.blood` "several pull requests, the short form, and the icon of the most pressing one" |
 | `clawban-kit/src/board/pr.rs` `the_icon_is_the_most_pressing_state` | `board/words_tests.blood` "several pull requests, the short form, and the icon of the most pressing one" |
@@ -110,10 +110,10 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/view_tests.rs` `rune_lets_one_element_hear_a_click_and_a_drag` | not covered: about Rune. Here one handler tells them apart, `board/board_tests.blood` "a click opens a card and moves nothing, and a pointer that barely moves is a click" |
 | `clawban-kit/src/board/view_tests.rs` `escape_works_after_an_edge_scroll_took_the_cards_row_away` | `board/board_tests.blood` "Escape works after scrolling took the card's old place out of sight" |
 | `mac/src/screens/board/speed_tests.rs` `large_boards_keep_their_frames_short` | not covered: card 3c times both apps; `board/board_tests.blood` "two thousand cards draw no more than two hundred, at the top and far down" checks why it can be short |
-| `mac/src/screens/board/ref_tests.rs` `the_cards_are_these_in_this_order` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/ref_tests.rs` `a_redraw_lists_no_cards_again` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/ref_tests.rs` `the_popover_shows_what_changed_behind_it` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/ref_tests.rs` `time_alone_makes_a_row_again` | later: step 8: the bar over the board, with its counts and popovers |
+| `mac/src/screens/board/ref_tests.rs` `the_cards_are_these_in_this_order` | `board/lists_tests.blood` "the cards behind a count are by column, those at work in one list, and a mission has only its own" |
+| `mac/src/screens/board/ref_tests.rs` `a_redraw_lists_no_cards_again` | not covered: drawing lists nothing: the rows are made in `List.show` and when a tab is picked |
+| `mac/src/screens/board/ref_tests.rs` `the_popover_shows_what_changed_behind_it` | `board/lists_tests.blood` "the keys go through the rows, copy and open one, and Escape gives the keyboard back" |
+| `mac/src/screens/board/ref_tests.rs` `time_alone_makes_a_row_again` | not covered: a row says what its card says, which whoever keeps the cards works out again when the time changes it |
 | `mac/src/screens/board/header_drag.rs` `a_column_lands_past_those_whose_middle_it_passed` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands" |
 | `mac/src/screens/board/header_drag.rs` `a_column_that_ends_where_it_was_moves_nothing` | `board/board_tests.blood` "a column that ends where it was, or hardly moved, moves nothing" |
 | `mac/src/screens/board/header_drag.rs` `a_column_let_go_of_outside_the_board_goes_home` | `board/board_tests.blood` "a column is dragged past those whose middle it passed, and the gap is where it lands" |
@@ -128,10 +128,10 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/desk_tests.rs` `a_pasted_pull_request_names_its_card_once_github_answers` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `a_pull_request_pasted_in_the_menu_bar_names_its_card_too` | later: step 6: agents, GitHub and triage |
 | `mac/src/screens/board/desk_tests.rs` `a_rex_that_is_not_running_can_be_started_from_the_banner` | later: step 6: agents, GitHub and triage |
-| `mac/src/screens/board/pull_tests.rs` `the_boards_pull_requests_are_these_in_this_order` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/pull_tests.rs` `a_redraw_lists_no_pull_requests_again` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/pull_tests.rs` `the_popover_shows_what_changed_behind_it` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/pull_tests.rs` `a_pull_request_of_two_cards_is_kept_for_each` | later: step 8: the bar over the board, with its counts and popovers |
+| `mac/src/screens/board/pull_tests.rs` `the_boards_pull_requests_are_these_in_this_order` | `board/lists_tests.blood` "pull requests are by card, the most urgent first, and one of two cards is there for each" |
+| `mac/src/screens/board/pull_tests.rs` `a_redraw_lists_no_pull_requests_again` | not covered: drawing lists nothing: the rows are made in `List.show` and when a tab is picked |
+| `mac/src/screens/board/pull_tests.rs` `the_popover_shows_what_changed_behind_it` | `board/lists_tests.blood` "the keys go through the rows, copy and open one, and Escape gives the keyboard back" |
+| `mac/src/screens/board/pull_tests.rs` `a_pull_request_of_two_cards_is_kept_for_each` | `board/lists_tests.blood` "pull requests are by card, the most urgent first, and one of two cards is there for each" |
 | `mac/src/screens/board/goldens.rs` `a_board_with_agents` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_card_held_over_another_column` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_column_held_past_the_next` | `scripts/drive/cases/board/drag.txt` |
@@ -160,7 +160,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/menu_tests.rs` `a_columns_plus_opens` | later: step 8: the plus's menu, with a new session and the imports. For now it opens the field for a new card. The import button after "Add card" is in `board/board_tests.blood` "Linear is asked for by the button after Add card" |
 | `mac/src/screens/board/menu_tests.rs` `a_columns_menu_opens_on_its_header` | `board/board_tests.blood` "a right click, or a click with Control, asks for the menu of what is under it" |
 | `mac/src/screens/board/menu_tests.rs` `a_cards_menu_opens_on_the_card` | `board/board_tests.blood` "a right click, or a click with Control, asks for the menu of what is under it" |
-| `mac/src/screens/board/menu_tests.rs` `a_cards_menu_opens_on_its_row_behind_a_count` | later: step 8: the menus of the window, the sidebar and the popovers |
+| `mac/src/screens/board/menu_tests.rs` `a_cards_menu_opens_on_its_row_behind_a_count` | `board/lists_tests.blood` "a row says its card and its agent, its buttons do what they say, and an empty list says why" |
 | `mac/src/screens/board/menu_tests.rs` `a_pull_requests_menu_opens_on_its_row` | later: step 8: the menus of the window, the sidebar and the popovers |
 | `mac/src/screens/board/menu_tests.rs` `every_menu_offers_to_sync_only_where_linear_is_connected` | later: step 8: the menus of the window, the sidebar and the popovers |
 | `mac/src/screens/board/next.rs` `failed_cards_come_before_questions` | later: step 8: the bar over the board, with its counts and popovers |
@@ -175,28 +175,28 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `a_click_opens_a_card_and_a_click_beside_the_columns_closes_it` | later: step 8: the click beside the columns, with the card's screen. The other is in `board/board_tests.blood` "a click opens a card and moves nothing, and a pointer that barely moves is a click" |
 | `mac/src/screens/board/tests.rs` `a_new_card_is_typed_into_the_to_do_column` | later: step 8: the New Card command. Typing one is in `board/board_tests.blood` "new cards are typed one after another" |
 | `mac/src/screens/board/tests.rs` `a_pasted_pull_request_names_the_card_after_itself` | later: step 8: the search, the new-card sheet, the counts and the demo |
-| `mac/src/screens/board/tests.rs` `the_search_narrows_the_board_and_showing_a_card_clears_it` | later: step 8: the search, the new-card sheet, the counts and the demo |
+| `mac/src/screens/board/tests.rs` `the_search_narrows_the_board_and_showing_a_card_clears_it` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it", and `board/bars_tests.blood` "the filter finds cards by title, issue and label, and Escape clears it" |
 | `mac/src/screens/board/tests.rs` `every_entry_of_a_cards_menu_does_something` | later: step 8: the entries for other boards, hands-off, moving by itself and settling. Those there are, are in `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
 | `mac/src/screens/board/tests.rs` `a_cards_menu_changes_the_card_through_the_engine` | later: step 6: the engine. What the board asks for is in `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
 | `mac/src/screens/board/tests.rs` `a_right_click_opens_the_menu_of_what_is_under_it` | `board/board_tests.blood` "a right click, or a click with Control, asks for the menu of what is under it", `board/board_tests.blood` "a menu's entry is about the card or column it was opened on, wherever that is by then"; played in `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/tests.rs` `starting_and_settling_an_agent_in_the_demo_say_nothing_was_sent` | later: step 8: the search, the new-card sheet, the counts and the demo |
 | `mac/src/screens/board/tests.rs` `a_columns_menu_moves_colours_and_folds_it` | `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
-| `mac/src/screens/board/tests.rs` `the_counts_open_their_cards_and_return_shows_one` | later: step 8: the search, the new-card sheet, the counts and the demo |
-| `mac/src/screens/board/tests.rs` `the_pull_requests_open_from_their_button` | later: step 8: the search, the new-card sheet, the counts and the demo |
+| `mac/src/screens/board/tests.rs` `the_counts_open_their_cards_and_return_shows_one` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it", `board/lists_tests.blood` "the keys go through the rows, copy and open one, and Escape gives the keyboard back" |
+| `mac/src/screens/board/tests.rs` `the_pull_requests_open_from_their_button` | `board/lists_tests.blood` "the keys go through the rows, copy and open one, and Escape gives the keyboard back" |
 | `mac/src/screens/board/tests.rs` `everything_on_the_board_is_reached_with_tab_and_has_a_name` | `board/board_tests.blood` "Tab reaches every card in sight, the headers and their buttons", `board/board_tests.blood` "what a screen reader hears of columns, cards and their buttons" |
 | `mac/src/screens/board/tests.rs` `a_card_that_moves_on_its_own_is_carried_and_the_flight_ends` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
 | `mac/src/screens/board/tests.rs` `nothing_is_on_show_once_another_app_is_in_front` | later: step 8: popovers and the bar's lists |
 | `mac/src/screens/board/tests.rs` `the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once` | later: step 6: times are words the engine makes. That a hidden window draws nothing is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_screen_that_times_nothing_costs_nothing` | later: step 8: the other screens. The board at rest is in `board/board_tests.blood` "a card at work has a claw and a light on its edge, and a board without one draws no frame by itself" |
-| `mac/src/screens/board/tests.rs` `showing_a_card_deep_in_a_long_column_scrolls_to_it` | later: step 8: the search and the bar's lists, which jump to a card |
+| `mac/src/screens/board/tests.rs` `showing_a_card_deep_in_a_long_column_scrolls_to_it` | `board/board_tests.blood` "a card that a strip names is opened, shown and focused, also from a column out of the way" |
 | `mac/src/screens/board/tests.rs` `a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short` | not covered: card 3c times both apps. The drag is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_card_that_is_jumped_to_has_a_ring` | later: step 8: the search, which jumps to a card |
-| `mac/src/screens/board/tests.rs` `a_card_the_bar_shows_has_a_ring` | later: step 8: the bar over the board, with its counts and popovers |
+| `mac/src/screens/board/tests.rs` `a_card_the_bar_shows_has_a_ring` | `scenes/both_tests.blood` "the line over the board names the card that failed first, and a press shows it" |
 | `mac/src/screens/board/tests.rs` `a_card_a_notification_is_about_has_a_ring` | later: step 8: notifications |
 | `mac/src/screens/board/tests.rs` `another_board_starts_without_the_search` | later: step 8: the search, the new-card sheet, the counts and the demo |
 | `mac/src/screens/board/tests.rs` `no_kind_of_column_is_amber_or_red_by_itself` | later: step 6: the kinds of columns and their first colours are stored data |
-| `mac/src/screens/board/tool_tests.rs` `the_boards_tools_are_in_the_windows_toolbar_while_the_board_is_on_show` | later: step 8: the board's tools in the title bar |
-| `mac/src/screens/board/tool_tests.rs` `the_tools_fit_the_smallest_window` | later: step 8: the board's tools in the title bar |
+| `mac/src/screens/board/tool_tests.rs` `the_boards_tools_are_in_the_windows_toolbar_while_the_board_is_on_show` | `board/bars_tests.blood` "the tools fit the smallest window, in their order, and a menu opens under its button" |
+| `mac/src/screens/board/tool_tests.rs` `the_tools_fit_the_smallest_window` | `board/bars_tests.blood` "the tools fit the smallest window, in their order, and a menu opens under its button" |
 | `mac/src/screens/board/tool_tests.rs` `what_a_columns_plus_makes_goes_into_that_column` | later: step 8: what is picked from the plus's menu |
 | `mac/src/screens/board/tool_tests.rs` `a_synced_board_is_synced_by_hand_and_a_dry_run_sends_nothing` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says` | later: step 8: the board's tools in the title bar |
