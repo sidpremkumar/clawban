@@ -57,22 +57,24 @@ The last two columns are filled in as each step closes.
 
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
-| [1 Measuring](#1-measuring) | 0 | 1,175 | | |
+| [1 Measuring](#1-measuring) | 0 | 1,300 | | |
 | [2 Window](#2-window) | 15,000 | 5,000 | | |
 | [3 Board and chat](#3-board-and-chat) | 10,000 | 4,000 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 1,000 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,000 | 3,140 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 32,000 | 14,000 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 5,735 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 5,610 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 1,000 | 0 | | |
 | **Total** | **94,000** | **41,050** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
-and 40,000 stands. Another 125 came from step 8's tests, for measuring only when nobody is at the Mac, which was asked for
-later. Step 5 got 140 more from there, for a test of each thing an agent may not ask for.
+and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
+on a busy Mac, the pictures an app holds and the verdict on memory. That is step 1's last increase. The verdict's lines aren't used yet: its
+script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
+Step 5 got 140 more from there, for a test of each thing an agent may not ask for.
 
 The captain also agreed that step 5 may end at up to 5,282 lines of product. The PR that takes it over 5,000 adds the line to
 `blood/scripts/budget.txt`; the plan's total stays.
@@ -125,7 +127,7 @@ For every step, "done" also means its Blood tests pass plain and with Blood's sa
 
 ### 1 Measuring
 
-*Budget: no product code, 1,175 lines of tests, which is where scripts count.*
+*Budget: no product code, 1,300 lines of tests, which is where scripts count.*
 
 This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust baseline and the margins.
 
@@ -214,7 +216,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 16,000 lines, 5,735 of tests.*
+*Budget: 16,000 lines, 5,610 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
@@ -278,7 +280,7 @@ moved into the real packages.
   and time and half a percentage point of a core for CPU. These numbers go into the tables below by PR before this comparison takes any
   Blood figure.
 - **Then at least three Blood runs a scene**, comparing the middle values. "No worse" is within noise of Rust. "Better" is lower than
-  Rust by more than twice the noise and by at least 10%.
+  Rust by more than twice the noise and by at least 10%. For memory, see also "The window-sized pictures" below.
 - **It passes if** memory at rest, visible and hidden, is better, and no other scene is worse. If the frames drawn differ by more than 5%,
   CPU is compared per frame.
 - **The checkpoint doesn't stop the build.** Each scene that is worse than Rust gets a card with an owner, and the other work goes on. The
@@ -299,6 +301,23 @@ These points differ from the text the user approved, and count in its place:
 - **The runs of a baseline:** five a scene, 60 seconds or less each, one scene after the other, about 30 to 40 minutes in all.
 - **The 30-minute scene isn't in either baseline.** It gets one run on each side, at step 11 or overnight. So what it shows **rests on a
   single run**, with no margin from runs of its own.
+- **The window-sized pictures (2026-12-22, before any Blood figure).** An app holds one to three pictures as large as its window, of 19.6 MB
+  each at 1400 x 900. In the first ten Rust runs the same scene jumped by about that much from one start to the next, 72 or 95 MB for the
+  visible board. As noise, that would ask Blood to stay under about 26 MB instead of 65 there, and would let the long chat grow by 19 MB
+  and still be "no worse". So memory is judged in three parts:
+  1. **Memory without these pictures**, by the rule as it stands: better is lower by more than twice the noise and by at least 10%. The
+     noise is taken from that same figure.
+  2. **Pictures held:** Blood's middle count may not be higher than Rust's.
+  3. **The total still counts:** Blood's middle total must be below Rust's middle total, over at least five runs a side, taken in turn
+     (A B A B). No noise factor, but the range is printed beside it.
+
+  "Better" for a scene needs all three. "No worse" means that 1 is within the noise, 2 holds, and the total is at most 2 MB above Rust's.
+
+  **It applies only if the count of pictures proves that they cause the jumps.** `scripts/measure/README.md` says what proves it. If the
+  count refutes it, the old rule stays until the reason is known. If there is no jump in five rounds, nor in up to five more, nothing is
+  proven or refuted: then the old rule counts together with part 3, because without jumps the old rule works. There is no second change to
+  the rule once Blood figures exist. All runs stay in the table, the one of 95 MB too. Until the five Rust rounds with the count are
+  complete, these Rust figures are called "partly measured" wherever they are quoted. The verdict comes from a script, not by hand.
 
 ### The margins
 
@@ -308,13 +327,25 @@ Card 1b measures both baselines and fills these from its five runs a scene. "Rus
 
 | Scene | Average CPU: Rust | Noise | Peak CPU: Rust | Noise | Memory: Rust | Noise | Frames drawn: Rust | Time: Rust | Noise |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Idle, visible | | | | | | | | n/a | n/a |
-| Idle, hidden | | | | | | | | n/a | n/a |
+| Idle, visible | | | | | 72.2 MB, partly measured | 23.3 | 0 | n/a | n/a |
+| Idle, hidden | | | | | 52.0 MB, partly measured | 3.9 | 0 | n/a | n/a |
 | One spinner | | | | | | | | n/a | n/a |
 | Scrolling a 2,000-card board | | | | | | | | n/a | n/a |
 | A drag | | | | | | | | n/a | n/a |
-| A long chat | | | | | | | | n/a | n/a |
+| A long chat | | | | | 90.3 MB, partly measured | 19.4 | 0 | n/a | n/a |
 | Start | | | | | | | | | |
+
+**Partly measured** means: these are all ten runs there are, of 2026-12-22, without the count of the pictures held. They stopped in round 4,
+when the user came back. They are no baseline, and the five rounds with the count replace them. The noise here is that of the old rule.
+
+| Scene | Memory of each run, MB | Peak memory, MB | Frames drawn | Rest of the Mac, % of one core |
+| --- | --- | --- | --- | --- |
+| Idle, visible, 20 s | 72.3, 72.1, 95.4, 72.2 | 72.6, 72.4, 95.6, 72.5 | 0, 0, 0, 0 | 325, 224, 346, 328 |
+| Idle, hidden, 20 s | 51.9, 52.0, 55.8 | 52.1, 52.3, 56.1 | 0, 0, 0 | 253, 308, 342 |
+| A long chat, 15 s | 90.4, 90.3, 71.0 | 90.6, 90.6, 71.2 | 0, 0, 0 | 277, 242, 347 |
+
+The Mac was busy: another heavy app used 49 to 167% of a core. So CPU and start weren't taken, and swap or memory pressure would have
+spoiled a run; none was. The window was 1400 x 900 in every run. Mac15,7 (Apple M3 Pro), macOS 26.5 (25F71).
 
 **For steps 6 and 11: the whole app, Rust 0.1.514 as published**, without F23's spinner change, so with no native spinner layer.
 
