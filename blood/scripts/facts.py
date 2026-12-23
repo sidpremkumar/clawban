@@ -124,9 +124,12 @@ def is_test(f):
 
 
 def lines():
-    steps, paths, count, generated, bad, lasting = [], {}, {}, 0, [], [0, 0]
+    steps, paths, count, generated, bad, lasting, accepted = [], {}, {}, 0, [], [0, 0], {}
     for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
-        if row and not row.startswith("#"):
+        if row.startswith("accepted "):
+            _, step, product, tests, why = row.split(maxsplit=4)
+            accepted[step] = (int(product), int(tests), why)
+        elif row and not row.startswith("#"):
             step, product, tests, *own = row.split()
             steps.append((step, int(product), int(tests)))
             count[step] = [0, 0]
@@ -144,11 +147,17 @@ def lines():
             else:
                 bad.append(f"{f} belongs to no step in scripts/budget.txt")
     for step, *most in steps:
-        for have, limit, kind in zip(count[step], most, ("product", "tests")):
-            if have > limit:
-                bad.append(f"step {step} has {have} lines of {kind}, {have - limit} over its budget")
+        *agreed, why = accepted.pop(step, (0, 0, ""))
+        if why and all(have <= limit for have, limit in zip(count[step], most)):
+            bad.append(f"step {step} is within its budget again: take its accepted line out of scripts/budget.txt")
+        for have, limit, also, kind in zip(count[step], most, agreed, ("product", "tests")):
+            if have > max(limit, also):
+                bad.append(f"step {step} has {have:,} lines of {kind}, {have - limit:,} over its budget" + (f", accepted up to {also:,}" if also > limit else ""))
+            elif have > limit:
+                print(f"step {step}: OVER BUDGET by {have - limit:,} lines of {kind}, accepted up to {also:,}: {why}")
         if any(count[step]):
             print("step {}: product {:,} of {:,}, tests {:,} of {:,}".format(step, count[step][0], most[0], count[step][1], most[1]))
+    bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
     print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, tests {lasting[1]:,}")
     print(f"generated: {generated:,}")
     return bad

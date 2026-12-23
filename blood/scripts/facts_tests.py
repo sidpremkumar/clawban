@@ -56,6 +56,32 @@ class Lines(unittest.TestCase):
         for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
             self.assertFalse(facts.is_test(file), file)
 
+    def test_an_accepted_overrun_is_printed_and_ends_at_its_number(self):
+        line = "accepted 4 12 7 the captain said so"
+        for have, accepted, printed, fails in (
+            ((10, 5), "", "", ""),
+            ((12, 5), "", "", "2 over its budget"),
+            ((12, 5), line, "OVER BUDGET by 2 lines of product, accepted up to 12: the captain said so", ""),
+            ((10, 7), line, "OVER BUDGET by 2 lines of tests, accepted up to 7: the captain said so", ""),
+            ((13, 5), line, "", "3 over its budget, accepted up to 12"),
+            ((12, 6), "accepted 4 12 0 why", "OVER BUDGET by 2 lines of product", "6 lines of tests, 1 over its budget"),
+            ((10, 5), line, "", "step 4 is within its budget again"),
+            ((10, 5), "accepted 5 12 7 why", "", "step 5, which it doesn't have"),
+        ):
+            with self.subTest(have=have, accepted=accepted), tempfile.TemporaryDirectory() as folder:
+                root, said = pathlib.Path(folder), io.StringIO()
+                (root / "scripts").mkdir()
+                (root / "scripts/budget.txt").write_text(f"4 10 5 a\n{accepted}\n")
+                (root / "a").mkdir()
+                for name, lines in zip(("a/b.blood", "a/b_tests.blood"), have):
+                    (root / name).write_text("x\n" * lines)
+                with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a/b.blood", "a/b_tests.blood"]), contextlib.redirect_stdout(said):
+                    found = "".join(facts.lines())
+                self.assertEqual(bool(found), bool(fails))
+                self.assertIn(fails, found)
+                self.assertEqual("OVER" in said.getvalue(), bool(printed))
+                self.assertIn(printed, said.getvalue())
+
 
 class Map(unittest.TestCase):
     def problems(self, says, *closing):
