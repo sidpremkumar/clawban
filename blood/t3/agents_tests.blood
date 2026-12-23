@@ -40,6 +40,16 @@ test "the service reads and lists what T3 has with one database, and no secret i
             let page = outside.Agents.chat(thread("thread-cleanup"), 100, .None)?
             assert !std.json.encode<data.ChatPage>(page).contains("old-photos") && page.requests.len() == 1
             assert outside.Agents.threads(.None)?.len() > 3 && outside.Agents.names(.Projects)?.len() > 1 && outside.Agents.names(.Models(.T3))?.len() == 4
+            // One model by another name, one that the user hid, one that two providers have, and one that nobody has.
+            let models: Vec<(str, Option<str>, str)> = [
+                ("OPUS", .Some("claudeAgent"), "claudeAgent/opus-1"), ("old-1", .None, "claudeAgent/old-1"), ("codex/a/b", .None, "codex/a/b")
+                ("opus", .None, "Several of T3's providers offer \"opus\". Say which: claudeAgent, codex."), ("nope", .None, "T3 Code has no model \"nope\". It has claudeAgent/opus-1,")
+            ]
+            for (name, provider, want) in models {
+                let found = try outside.Agents.names(.Model { name: name.clone(), provider: provider.clone() })
+                let got: str = match found { .Ok(one) => std.text.join([m.id.clone() for m in one], ", "), .Err(why) => why.why.clone() }
+                assert got.starts_with(want)
+            }
             assert outside.Agents.runs([thread("thread-maps")])? == [.Some(data.Run.Active)] && outside.Agents.filled([thread("thread-maps")])?[0].is_some()
             assert !std.json.encode(outside.Agents.said([thread("thread-cleanup")])?).contains("old-photos")
             assert failure(try outside.Agents.names(.Repos)).fault == .Refused && failure(try outside.Agents.chat(thread("gone"), 1, .None)).fault == .NotFound
