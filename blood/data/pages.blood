@@ -256,7 +256,6 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 @derive(std.Json, Copy, Eq) pub enum Stand { NotStarted, Working, PrOpen, Merged }
 
 @derive(std.Json, Eq) pub struct StageRow {
-    pub card: Option<CardRow> = .None
     /// The stages it builds on directly that haven't merged, by their tags.
     pub after: Vec<str> = []
     /// The last commit of its pull request, while that is open.
@@ -291,9 +290,11 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
     pub done: u32, pub cards: u32 = 0, pub mission: Mission
     /// The next step first.
     pub next: Vec<Press> = [], pub stages: Vec<StageRow> = []
+    /// The `Continue` they pressed already, while some of its stages haven't started.
+    pub let_go: Option<Press> = .None
     /// By the id of a passing criterion, how far its pull request has moved on since: `abc1234 → def5678`.
     pub stale: Map<str, str> = Map.new()
-    /// What counts of the review: the worst of its own verdict and its lenses'.
+    /// What counts of the review: the worst of its own verdict and its lenses'. None when it was of an earlier plan and doesn't block.
     pub verdict: Option<Verdict> = .None
 }
 
@@ -374,8 +375,25 @@ pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
 /// Clawban's hook in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
 @derive(std.Json, Eq) pub struct HookRow { pub cli: RexCli, pub state: Option<HookState> = .None, pub trouble: Option<str> = .None }
 
+// The secrets, by their names in `SettingsPage.ready`, `AppCommand.SetSecret` and the file of keys.
+pub const LINEAR_KEY: str = "linear-api-key"
+/// The tokens of the sign-in, as JSON.
+pub const LINEAR_SIGN_IN: str = "linear-oauth"
+pub const GRAFANA_TOKEN: str = "grafana-api-key"
+pub const T3_TOKEN: str = "t3-token"
+
+/// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
+/// Clawban's tools in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
+@derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None }
+
 @derive(std.Json, Eq) pub struct SettingsPage {
-    pub hooks: Vec<HookRow> = []
+    pub hooks: Vec<HookRow> = [], pub services: Vec<ServiceRow> = [], pub tools: Vec<ToolsRow> = []
+    /// The whole path of the bridge that agents' command lines start, for one that Clawban can't tell itself.
+    pub bridge: str = ""
+    /// The review buttons of the first board with its own, for as long as `review.actions` was never set. The first change saves the
+    /// whole list.
+    pub board_actions: Vec<json.Kept<ReviewAction>> = []
     /// By service, tool or secret: whether it is there. Never a secret's value.
     pub ready: Map<str, bool> = Map.new(), pub settings: Settings
     /// The theme in use, hex colours by the name of the kit's tone.

@@ -1,5 +1,6 @@
 /// `clawban-engine` for trials: the same order from `engine.main`, and everything outside is made up. Nobody answers there, so no T3 Code,
 /// Rex, GitHub or Linear is ever asked. The folder in `CLAWBAN_HOME` is a throwaway one. What an agent would be told is written to standard error instead.
+/// With `WITH_SERVER` it keeps the MCP server running beside it, for `scripts/mcp/check.sh`.
 /// Linear is asked at once and never answers, as an app in trouble does. A message to `trap` is a mistake of ours that ends the engine.
 namespace engine.trial
 
@@ -62,6 +63,7 @@ layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes 
     fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } { fail data.Refused { why: nothing().why } }
     fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } {}
     fn revoke(agent: base.TextId<base.of.Agent>) {}
+    fn end_on(board: base.Id<base.of.Board>) {}
     fn clean(text: str) -> str { text.clone() }
 }
 layer NoWeb: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() } }
@@ -82,9 +84,19 @@ priv fn begin() -> u8 needs { Needs } {
             return 1
         } }
         provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoLinear, NoRepos, NoWeb, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
-            provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } { engine.main.run(mut b) }
+            provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
+                scope {
+                    let server = fork { with_server(b.place) }
+                    engine.main.run(mut b)
+                    std.tasks.Task.join_ok(move server)
+                }
+            }
         }
         b.release()
     }
     0
+}
+
+priv fn with_server(place: store.Place) needs { std.sys.Env, engine.Codes, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if std.sys.Env.var("WITH_SERVER").is_some() { engine.keep_server(place, std.sys.Env.var("HOME") ?? "") }
 }

@@ -205,3 +205,7 @@ uint64_t shell_seen(uint64_t host) {
     if (!window.isVisible || window.isMiniaturized) return 0;
     return window.isKeyWindow || (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
+
+void shell_show_other(uint64_t pid) {
+    @autoreleasepool { [[NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid] activateWithOptions:NSApplicationActivateAllWindows]; }
+}

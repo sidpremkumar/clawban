@@ -102,8 +102,8 @@ where its packages' rows add up to more.
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
-| `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
+| `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
+| `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
@@ -293,7 +293,7 @@ where its packages' rows add up to more.
 | `canvases/<id>.html` | the page | the engine | the engine |
 | `renders/<name>.png` | a canvas's picture nobody named a file for | the app, where `engine.draw` says | who asked for it |
 | `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
-| `mcp.json`, 0600 | port and token | the MCP server | the bridge |
+| `mcp.json`, 0600 | port and token, while the server runs | the MCP server | the bridge |
 
 - **A key nobody knows stays where it was, at every level.** Each object in a file is a `json.Kept<T>`: the record in
   `.value`, the unknown keys in `.extras`. Change `.value` in place. Never build a new `Kept` from an old one's value, or its
@@ -374,7 +374,8 @@ Blood doesn't take over the Swift app's data; the Rust app does. When a folder h
 
 `store` finds it out before anything else (`Opened.OldSwift`) and has the test: a folder with only `store.json` is byte for byte the same
 afterwards and gives that refusal; with both files `workspace.json` counts; with neither it is a new user, who gets the first
-board. The engine then ends, `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
+board. The engine then writes a `data.Refused` as one line of JSON to its standard output, where it writes nothing
+else, and ends. No path with the user's name and no token stands in it. The app always sets `CLAWBAN_HOME` and passes on nothing but 0, 1 and 2. `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
 boards, with a button to quit. That screen is `update`'s, in step 10.
 A `workspace.json` of an older schema than 3 is refused in the same way.
 
@@ -481,6 +482,8 @@ Three things have to hold before any app starts the engine:
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
 3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is
    (`Own.read`): no argument, environment or link does.
+4. **The bridge shows no token before the server has proved to be the one that wrote `mcp.json`**, at each request: after a crash another
+   program can have its port. The proof is `outside.server_proof`, over a question that is new each time and the port.
 
 `scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's
 own files.
@@ -551,6 +554,12 @@ shows both keeps them apart, and `mcp` marks the second as data.
   from a real refusal by that, never by the text, and doesn't try again. Our own folder isn't behind this gate.
 - **Where the engine lies decides whether it is a dry run, and nothing it is told**: in the installed app everything is real, and every
   other build is a dry run. No argument, variable or switch changes that in either direction.
+- The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
+  which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
+  opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
+  its app.
+- The app's guard, in `recover`, opens the app again after a fault: for the installed app `/usr/bin/open` with the bundle that
+  `store.installed_app` names, an empty environment, and `CLAWBAN_HOME` in `--env` alone. It opens nothing when it can't tell which app it is in.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 
@@ -700,7 +709,7 @@ Sparkle's two settings (look for updates, install them by itself) stay in the pr
 | `mcp`: `registry`, `schemas`, `guides` | The tools and how agents should use them | `tables`; the guides in `mcp.tools` |
 | `mcp`: `server`, `auth`, `authz`, `fencing`, `profile` | The local server, tokens, who may do what, marks round outside text | `mcp`; what a caller may do in `engine` |
 | `mcp`: `tools` | The 55 tools | `mcp.tools` |
-| `mcp`: `setup`; `bins/clawban-mcp-bridge` | Telling the agents' command lines of Clawban; the bridge | `mcp.bridge` |
+| `mcp`: `setup`; `bins/clawban-mcp-bridge` | Telling the agents' command lines of Clawban; the bridge | `mcp`; `mcp.bridge` |
 | `kit`, `apps/workbench` | Parts of the screens, Markdown, the chat, web views; scenes | `kit`, `shell` and `scenes` (steps 2, 3) |
 | `apps/mac`: `board`, sidebar | The board and the sidebar | step 3 |
 | `apps/mac`: other `screens` | As their names say | `screens.*` |

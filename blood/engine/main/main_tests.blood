@@ -1,17 +1,22 @@
 namespace engine.main
 
 /// The bundles are only in memory.
-test "only a program of the installed app acts for real" {
+test "only a program of the installed app acts for real, and one that can't tell doesn't begin" {
     provide { files.Fake } {
         for (id, wants) in [("com.sidpremkumar.clawban", true), ("com.sidpremkumar.clawban.dev", false), ("com.example.made-up", false)] {
             std.sys.Fs.make_dir_all("/A.app/Contents/MacOS")?
             std.sys.write_text("/A.app/Contents/MacOS/clawban-engine", "")?
             std.sys.write_text("/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id</string>")?
-            assert is_real("/A.app/Contents/MacOS/clawban-engine") == wants
+            assert is_real("/A.app/Contents/MacOS/clawban-engine")? == wants
+        }
+        // When nobody can tell which app it is, it isn't a dry run either: it doesn't begin, and gets no folder.
+        std.sys.write_text("/A.app/Contents/Info.plist", "half a <key>CFBundleId")?
+        for program in ["/A.app/Contents/MacOS/clawban-engine", ""] {
+            assert (try is_real(program)) == .Err(data.Refused { why: store.BadPlace.NoInfo.text() }) && (try store.Place.for_program(program, .Some("/data"), "/me")).is_err()
         }
         std.sys.Fs.make_dir_all("/work/build")?
         std.sys.write_text("/work/build/clawban-engine", "")?
-        assert !is_real("/work/build/clawban-engine") && !is_real("")
+        assert !is_real("/work/build/clawban-engine")?
     }
 }
 

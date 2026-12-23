@@ -35,14 +35,14 @@ priv fn refused(why: data.Refused) -> u8 needs { std.sys.Stdio } {
 
 /// What the live services keep between two calls, and where they keep files.
 linear struct Own {
-    home: str, folder: files.Folder, logs: files.Folder, places: rex.Places, hook: rex.Setup, mac: work.Mac
+    is_real: bool, home: str, folder: files.Folder, logs: files.Folder, places: rex.Places, hook: rex.Setup, mac: work.Mac
     redactor: Shared<std.sync.Mutex<keys.Redactor>>, tokens: Shared<std.sync.Mutex<engine.Tokens>>, denials: std.sync.Channel<data.Denial>, denied: std.sync.Sink<data.Denial>
     threads: Shared<std.sync.Mutex<t3.Known>>, panes: Shared<std.sync.Mutex<rex.Known>>, restarts: Shared<std.sync.Mutex<Map<str, data.Restarted>>>
     followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>>, github: Shared<std.sync.Mutex<github.Held>>
 }
 
 fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own needs { std.sys.Fs, std.sys.Env, std.sys.Random, engine.Codes, work.Sys } fails { data.Refused } {
-    let home: str = std.sys.Env.var("HOME") ?? ""
+    let (is_real, home): (bool, str) = (is_real(engine.own_program() ?? "")?, std.sys.Env.var("HOME") ?? "")
     let beside: str = engine.own_folder() ?? { fail data.Refused { why: "macOS doesn't say where Clawban's engine lies." } }
     let found: Result<Vec<files.Folder>, files.Failed> = Shared.with_mutex(held) { mut h =>
         try { [h.folder.clone(), h.inner(.Logs)?, h.inner(.States)?, h.inner(.Prompts)?, h.inner(.Tokens)?] }
@@ -55,7 +55,7 @@ fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own n
     if tokens.blocks().is_empty() && !troubles.is_empty() { fail troubles[0].clone() }
     let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
     Own {
-        folder: folders[0].clone(), logs: folders[1].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
+        is_real, folder: folders[0].clone(), logs: folders[1].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
         places: rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[1].clone(), home: home.clone() }
         redactor: Shared.new_mutex<keys.Redactor>(redactor), tokens: Shared.new_mutex<engine.Tokens>(tokens), denied: denials.sink(), denials: move denials
         threads: Shared.new_mutex<t3.Known>(t3.Known.new("$home/.t3")), panes: Shared.new_mutex<rex.Known>(rex.Known.new()), restarts: Shared.new_mutex<Map<str, data.Restarted>>(Map.new())
@@ -76,8 +76,8 @@ fn Own.release(move o: Own) {
     Shared.release_mutex<github.Held>(move github)
 }
 
-/// Whether `program`, which is this one, belongs to the installed app.
-fn is_real(program: str) -> bool needs { std.sys.Fs } { store.installed_app(program).is_some() }
+/// Whether `program`, which is this one, belongs to the installed app. When nobody can tell, the engine doesn't begin, as in `Place.for_program`.
+fn is_real(program: str) -> bool needs { std.sys.Fs } fails { data.Refused } { (store.installed_app(program) catch { e => fail data.Refused { why: e.text() } }).is_some() }
 
 /// The Mac itself. Each layer sees those around it.
 priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes } {
@@ -85,7 +85,7 @@ priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, 
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed) } { provide { web.Apple } {
         // `o.redactor` has each once it was read.
         for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN] { let _ = (try outside.Secrets.get(name)).is_ok() }
-        b.server.owner.is_dry_run = !is_real(engine.own_program() ?? "")
+        b.server.owner.is_dry_run = !o.is_real
         if b.server.owner.is_dry_run { provide { outside.DryRun } { serve_over(mut b, o) } } else { serve_over(mut b, o) }
     } } }
 }

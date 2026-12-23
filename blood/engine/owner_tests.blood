@@ -383,7 +383,7 @@ test "only the user answers approvals, whoever else asks" {
     for by in callers {
         provide { files.Fake, Titles } {
             let o: Owner = opened("one")?
-            assert o.act_all([data.Ask { change: "a", by, command: answer.clone() }], AT).after == [Errand { command: answer.clone(), by_user: by == .User }]
+            assert o.act_all([data.Ask { change: "a", by, command: answer.clone() }], AT).after == [Errand { command: answer.clone(), by_user: by == .User, asked_by: seat_as(by) }]
         }
     }
 }
