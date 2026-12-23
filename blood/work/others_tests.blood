@@ -1,0 +1,164 @@
+/// On a real disk in temporary folders, with made-up files.
+namespace work
+
+/// A disk that fails to sync files, or folders.
+priv layer NoSync(folders: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        if folders { std.sys.Fs.sync(fd, how)? } else { fail std.sys.io_of(std.os.ENOSPC, "") }
+    }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    ..
+}
+
+priv fn names(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } { [e.name.clone() for e in std.sys.Fs.list(folder)?] }
+
+priv fn bytes(text: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(text)) }
+
+priv fn append(file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+}
+
+test "a file is made, replaced with its mode, and removed, and a link stays a link" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let file = "${h.path}/t3.json"
+        provide { OtherFiles } {
+            assert outside.Others.load(file)?.is_none()
+            outside.Others.save(file, .None, bytes("old"))?
+            assert outside.Others.load(file)? == bytes("old") && std.sys.Fs.lstat(file)?.mode & 511 == 420
+            for mode in [416u32, 438, 384] {
+                allow(file, mode)?
+                outside.Others.save(file, bytes("old"), bytes("new"))?
+                outside.Others.save(file, bytes("new"), bytes("old"))?
+                assert std.sys.Fs.lstat(file)?.mode.to_u32() & 511 == mode
+            }
+            std.sys.Fs.make_dir_all("${h.path}/elsewhere")?
+            let link = "${h.path}/elsewhere/t3.json"
+            std.sys.Fs.symlink(file, link)?
+            outside.Others.save(link, bytes("old"), bytes("newer"))?
+            assert std.sys.Fs.lstat(link)?.kind is .Symlink && std.sys.Fs.read_text(file)? == "newer"
+            assert names(h.path)? == ["elsewhere", "t3.json"] && names("${h.path}/elsewhere")? == ["t3.json"]
+            std.sys.Fs.remove(link)?
+            outside.Others.save(file, bytes("newer"), .None)?
+            outside.Others.save(file, .None, .None)?
+            assert names(h.path)? == ["elsewhere"]
+        }
+    }
+}
+
+test "what somebody else wrote meanwhile is never written over or removed" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let file = "${h.path}/t3.json"
+        provide { OtherFiles } {
+            std.sys.write_text(file, "theirs")?
+            for was in [bytes("ours"), .None] {
+                for now in [bytes("new"), .None] {
+                    if was == now { continue }
+                    let why = failure(try outside.Others.save(file, was, now))
+                    assert why.fault is .Refused && why.why == CHANGED && std.sys.Fs.read_text(file)? == "theirs"
+                }
+            }
+            // One that has gone isn't made again.
+            std.sys.Fs.remove(file)?
+            assert failure(try outside.Others.save(file, bytes("theirs"), bytes("new"))).why == CHANGED && names(h.path)?.is_empty()
+            // Neither a folder nor a pipe is a file, and a path has to be whole.
+            for path in [h.path.clone(), "t3.json"] { assert failure(try outside.Others.load(path)).fault is .Refused }
+        }
+    }
+}
+
+test "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let file = "${h.path}/t3.json"
+        std.sys.write_text(file, "old")?
+        provide { NoSync(false) } { provide { OtherFiles } {
+            let why = failure(try outside.Others.save(file, bytes("old"), bytes("new")))
+            assert why == outside.Failed { fault: .Refused, why: "The file can't be changed.", quoted: "No space left on device" }
+        } }
+        assert std.sys.Fs.read_text(file)? == "old" && names(h.path)? == ["t3.json"]
+        provide { NoSync(true) } { provide { OtherFiles } { outside.Others.save(file, bytes("old"), bytes("new"))? } }
+        assert std.sys.Fs.read_text(file)? == "new" && names(h.path)? == ["t3.json"]
+    }
+}
+
+test "a file that grows is read in parts, and one that takes its place is told apart" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        // The way to `under` may lead over a link.
+        std.sys.Fs.make_dir_all("${h.path}/real/logs/a")?
+        std.sys.Fs.symlink("${h.path}/real", "${h.path}/way")?
+        let (under, file) = ("${h.path}/way/logs", "${h.path}/way/logs/a/1.jsonl")
+        std.sys.write_text(file, "one")?
+        provide { OtherFiles } {
+            let first = outside.Others.part(file, under, 1, 9)? ?? fail refused("no file")
+            assert first.bytes == std.bytes.of_str("ne") && first.size == 3 && outside.Others.part(file, under, 1, 9)? == .Some(first.clone())
+            for (from, most, size) in [(0u64, 2u64, 2u64), (0, 0, 0), (3, 9, 0), (99, 9, 0), (0, 18_446_744_073_709_551_615, 3), (18_446_744_073_709_551_615, 9, 0)] {
+                assert outside.Others.part(file, under, from, most)?.map({ move p => p.bytes.len() }) == .Some(size)
+            }
+            // Its program writes on, in the same file.
+            append(file, " two")?
+            let grown = outside.Others.part(file, under, 3, 9)? ?? fail refused("no file")
+            assert grown.bytes == std.bytes.of_str(" two") && grown.file == first.file && grown.modified_ns > first.modified_ns
+            // Replaced between two reads, by one of the same size.
+            std.sys.write_text("$file.new", "ONE TWO")?
+            std.sys.Fs.rename("$file.new", file)?
+            let other = outside.Others.part(file, under, 3, 9)? ?? fail refused("no file")
+            assert other.bytes == std.bytes.of_str(" TWO") && other.file != first.file && other.size == grown.size
+            for path in ["$under/a/2.jsonl", "$under/b/1.jsonl"] { assert outside.Others.part(path, under, 0, 9)?.is_none() }
+        }
+    }
+}
+
+test "no part is read over a link, of another user's file, or of what is no file" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        std.sys.Fs.make_dir_all("$home/logs/a")?
+        std.sys.write_text("$home/logs/a/1", "one")?
+        std.sys.write_text("$home/secret", "a-secret")?
+        std.sys.Fs.symlink("$home/logs", "$home/linked")?
+        std.sys.Fs.symlink("$home/logs/a", "$home/logs/b")?
+        std.sys.Fs.symlink("$home/secret", "$home/logs/a/2")?
+        std.sys.Fs.symlink("$home/nothing", "$home/logs/a/3")?
+        let refusals = [
+            // `under` is a link, a folder below it is one, the file is one, and one that leads nowhere.
+            ("$home/linked/a/1", "$home/linked"), ("$home/logs/b/1", "$home/logs"), ("$home/logs/a/2", "$home/logs"), ("$home/logs/a/3", "$home/logs")
+            // Not below it.
+            ("$home/logs/../secret", "$home/logs"), ("$home/secret", "$home/logs"), ("$home/logs", "$home/logs"), ("logs/a/1", "logs")
+            // A folder, and a file of the system's.
+            ("$home/logs/a", "$home/logs"), ("/private/etc/hosts", "/private/etc")
+        ]
+        provide { OtherFiles } {
+            assert outside.Others.part("$home/logs/a/1", "$home/logs", 0, 9)?.is_some()
+            for (path, under) in refusals { assert failure(try outside.Others.part(path, under, 0, 9)).fault is .Refused }
+        }
+    }
+}
+
+test "a dry run starts nothing that doesn't say it reads, and changes no file" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let mac = mac(h.path, "echo > ran; echo hi")?
+        let ran = "${h.path}/ran"
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        provide { outside.FakeSystem(system) } { provide { ThisMac(mac, h.state), OtherFiles } { provide { outside.DryRun } {
+            let run = rex([])
+            run.reads = false
+            assert failure(try outside.Programs.run(run)).fault is .DryRun && failure(try outside.Programs.follow(run)).fault is .DryRun
+            assert failure(try outside.Others.save("${h.path}/new", .None, bytes("x"))).fault is .DryRun
+            assert !std.sys.Fs.exists(ran)? && !std.sys.Fs.exists("${h.path}/new")?
+            assert outside.Programs.run(rex([]))?.output == "hi\n" && std.sys.Fs.exists(ran)?
+        } } }
+    }
+}

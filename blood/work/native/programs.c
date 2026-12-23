@@ -1,0 +1,302 @@
+// Starting programs and seeing them to their end. Each leads a process group of its own, so that what it started can be ended
+// with it, and stays unreaped until it is forgotten here: until then nobody else can get its id, and a signal can't hit a stranger.
+//
+// Nothing here waits but `work_end`. A program is a number, and a queue of the system's says when there is something to take, so
+// Blood waits in its own poller and no thread is held.
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/event.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+// What `work_take` found. The same names are in `programs.blood`.
+enum { NOTHING = 0, OUTPUT = 1, ERRORS = 2, EXITED = 3, CLOSED = 4, GONE = 5 };
+
+struct program {
+    uint64_t id;
+    struct program *next;
+    pthread_mutex_t lock; // Around the streams.
+    int uses;             // The list's and one for each call that is under way. Under `list_lock`.
+    pid_t pid;
+    int queue, out, errors, input;
+    uint8_t *typed; // What its input still gets.
+    size_t length, at;
+    int is_leaving, exited, told;
+};
+
+static pthread_mutex_t list_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct program *list;
+static uint64_t last_id;
+
+static void shut(int *fd) {
+    if (*fd >= 0) close(*fd);
+    *fd = -1;
+}
+
+// Whether it has exited, and leaves it to be reaped. A look that fails says no: then the time limit decides. The system tells
+// of an exit a moment before it can be seen here. For one that `is_leaving` this waits that moment, as nothing tells of it again.
+static int has_exited(pid_t pid, int is_leaving, int32_t *status) {
+    siginfo_t info = {0};
+    int seen;
+    do seen = waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT | (is_leaving ? 0 : WNOHANG)); while (seen && errno == EINTR);
+    if (seen || info.si_pid != pid) return 0;
+    *status = info.si_code == CLD_EXITED ? info.si_status : -info.si_status;
+    return 1;
+}
+
+static struct program *use(uint64_t id) {
+    pthread_mutex_lock(&list_lock);
+    struct program *p = list;
+    while (p && p->id != id) p = p->next;
+    if (p) p->uses++;
+    pthread_mutex_unlock(&list_lock);
+    return p;
+}
+
+// The last one to leave reaps it, and ends it first when it still runs.
+static void leave(struct program *p) {
+    pthread_mutex_lock(&list_lock);
+    int left = --p->uses;
+    pthread_mutex_unlock(&list_lock);
+    if (left) return;
+    int32_t status;
+    if (!has_exited(p->pid, 0, &status)) kill(-p->pid, SIGKILL);
+    while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR) {}
+    shut(&p->out); shut(&p->errors); shut(&p->input); shut(&p->queue);
+    pthread_mutex_destroy(&p->lock);
+    free(p->typed);
+    free(p);
+}
+
+// A pipe whose end `ours` stays here and doesn't block.
+static int piped(int ends[2], int ours) {
+    if (pipe(ends)) return errno;
+    if (fcntl(ends[0], F_SETFD, FD_CLOEXEC) || fcntl(ends[1], F_SETFD, FD_CLOEXEC) || fcntl(ends[ours], F_SETFL, O_NONBLOCK)) return errno;
+    // Writing to a program that has stopped reading must not end us.
+    return fcntl(ends[ours], F_SETNOSIGPIPE, 1) ? errno : 0;
+}
+
+// The texts between the NULs of `bytes`, as a list that ends with NULL.
+static char **texts(const uint8_t *bytes, size_t length) {
+    size_t count = 0, at = 0;
+    for (size_t i = 0; i < length; i++) count += !bytes[i];
+    char **out = calloc(count + 1, sizeof *out);
+    for (size_t i = 0; out && i < count; i++) {
+        out[i] = (char *)bytes + at;
+        at += strlen(out[i]) + 1;
+    }
+    return out;
+}
+
+// macOS 26 has it under another name and still takes this one, which older ones know.
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static int spawned(pid_t *pid, char **words, char **env, const char *folder, int in, int out, int errors) {
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t how;
+    sigset_t none, all;
+    sigemptyset(&none);
+    sigfillset(&all);
+    int bad = posix_spawn_file_actions_init(&actions);
+    if (bad) return bad;
+    if ((bad = posix_spawnattr_init(&how))) { posix_spawn_file_actions_destroy(&actions); return bad; }
+    // It gets the three streams and no other file that is open here, and none of our signal settings.
+    if (!(bad = posix_spawnattr_setflags(&how, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        && !(bad = posix_spawnattr_setpgroup(&how, 0)) && !(bad = posix_spawnattr_setsigdefault(&how, &all))
+        && !(bad = posix_spawnattr_setsigmask(&how, &none)) && !(bad = posix_spawn_file_actions_adddup2(&actions, in, 0))
+        && !(bad = posix_spawn_file_actions_adddup2(&actions, out, 1)) && !(bad = posix_spawn_file_actions_adddup2(&actions, errors, 2))
+        && !(bad = *folder ? posix_spawn_file_actions_addchdir_np(&actions, folder) : 0))
+        bad = posix_spawn(pid, words[0], &actions, &how, words, env);
+    posix_spawnattr_destroy(&how);
+    posix_spawn_file_actions_destroy(&actions);
+    return bad;
+}
+
+static void watch(struct program *p) {
+    struct kevent wanted[4];
+    int n = 0;
+    EV_SET(&wanted[n++], p->pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+    EV_SET(&wanted[n++], p->out, EVFILT_READ, EV_ADD, 0, 0, NULL);
+    if (p->errors >= 0) EV_SET(&wanted[n++], p->errors, EVFILT_READ, EV_ADD, 0, 0, NULL);
+    if (p->input >= 0) EV_SET(&wanted[n++], p->input, EVFILT_WRITE, EV_ADD, 0, 0, NULL);
+    // One that is exiting already can't be watched for that.
+    for (int i = 0; i < n; i++) if (kevent(p->queue, &wanted[i], 1, NULL, 0, NULL) && !i && errno == ESRCH) p->is_leaving = 1;
+}
+
+// Starts `words`, whose first is the program's whole path. `words`, `env` and `folder` end each text with a NUL. With
+// `is_followed` its errors go nowhere. 0 and the errno when it can't be started.
+uint64_t work_start(const uint8_t *words, size_t words_length, const uint8_t *env, size_t env_length, const uint8_t *folder, size_t folder_length,
+                    const uint8_t *typed, size_t length, uint32_t is_followed, int32_t *error) {
+    int out[2] = {-1, -1}, errors[2] = {-1, -1}, in[2] = {-1, -1}, bad = 0, null = open("/dev/null", O_RDWR | O_CLOEXEC);
+    char **argv = texts(words, words_length), **variables = texts(env, env_length);
+    struct program *p = calloc(1, sizeof *p);
+    uint8_t *kept = length ? malloc(length) : NULL;
+    uint64_t id = 0;
+    int queue = kqueue();
+    if (!argv || !variables || !p || (length && !kept)) bad = ENOMEM;
+    else if (null < 0 || queue < 0) bad = errno;
+    else if (!folder_length || !words_length) bad = EINVAL;
+    if (!bad) bad = piped(out, 0);
+    if (!bad && !is_followed) bad = piped(errors, 0);
+    if (!bad && length) bad = piped(in, 1);
+    if (!bad) bad = spawned(&p->pid, argv, variables, (const char *)folder, length ? in[0] : null, out[1], is_followed ? null : errors[1]);
+    shut(&null); shut(&out[1]); shut(&errors[1]); shut(&in[0]);
+    free(argv);
+    free(variables);
+    if (bad) {
+        shut(&out[0]); shut(&errors[0]); shut(&in[1]); shut(&queue);
+        free(p);
+        free(kept);
+        *error = bad;
+        return 0;
+    }
+    if (length) memcpy(kept, typed, length);
+    pthread_mutex_init(&p->lock, NULL);
+    p->uses = 1;
+    p->queue = queue; p->out = out[0]; p->errors = errors[0]; p->input = in[1];
+    p->typed = kept; p->length = length;
+    watch(p);
+    pthread_mutex_lock(&list_lock);
+    p->id = id = ++last_id;
+    p->next = list;
+    list = p;
+    pthread_mutex_unlock(&list_lock);
+    return id;
+}
+
+// A file descriptor that can be read when there is something to take. It is the caller's to `work_unwatch`, and stays good when
+// somebody else forgets the program. -1 when there is none: `error` is 0 when the program is gone, else why.
+int32_t work_watch(uint64_t id, int32_t *error) {
+    struct program *p = use(id);
+    *error = 0;
+    if (!p) return -1;
+    int fd = fcntl(p->queue, F_DUPFD_CLOEXEC, 0);
+    if (fd < 0) *error = errno;
+    leave(p);
+    return fd;
+}
+
+void work_unwatch(int32_t fd) { close(fd); }
+
+static void type(struct program *p) {
+    while (p->input >= 0) {
+        ssize_t n = write(p->input, p->typed + p->at, p->length - p->at);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno == EAGAIN) return;
+        // One that doesn't read it all closes the pipe, which is its own business.
+        if (n > 0) p->at += (size_t)n;
+        if (n < 0 || p->at == p->length) shut(&p->input);
+    }
+}
+
+// Some of what the stream has. At its end it is closed.
+static ssize_t some(int *fd, uint8_t *buffer, size_t size) {
+    if (*fd < 0) return 0;
+    ssize_t n;
+    do n = read(*fd, buffer, size); while (n < 0 && errno == EINTR);
+    if (n == 0 || (n < 0 && errno != EAGAIN)) shut(fd);
+    return n > 0 ? n : 0;
+}
+
+// Takes what there is without waiting. EXITED comes once, with the status in `number`: less than nothing for the signal that
+// ended it. CLOSED repeats: both streams are at their end.
+int32_t work_take(uint64_t id, uint8_t *buffer, size_t size, uint64_t *length, int32_t *number) {
+    struct program *p = use(id);
+    if (!p) return GONE;
+    pthread_mutex_lock(&p->lock);
+    struct kevent events[4];
+    int n = kevent(p->queue, NULL, 0, events, 4, &(struct timespec){0, 0});
+    for (int i = 0; i < n; i++) p->is_leaving |= events[i].filter == EVFILT_PROC;
+    type(p);
+    int found = NOTHING;
+    if (!p->exited) p->exited = has_exited(p->pid, p->is_leaving, number);
+    if (p->exited && !p->told) p->told = 1, found = EXITED;
+    else if ((*length = (uint64_t)some(&p->out, buffer, size))) found = OUTPUT;
+    else if ((*length = (uint64_t)some(&p->errors, buffer, size))) found = ERRORS;
+    else if (p->out < 0 && p->errors < 0) found = CLOSED;
+    pthread_mutex_unlock(&p->lock);
+    leave(p);
+    return found;
+}
+
+// Ends the program and all it started: asks first, and after `grace_ms` ends whatever is left. What it had printed can
+// still be taken.
+void work_end(uint64_t id, uint64_t grace_ms) {
+    struct program *p = use(id);
+    if (!p) return;
+    kill(-p->pid, SIGTERM);
+    // Fails once nothing in the group runs. One that has exited and isn't reaped doesn't count on macOS.
+    for (uint64_t waited = 0; waited < grace_ms && !kill(-p->pid, 0); waited += 10) nanosleep(&(struct timespec){0, 10000000}, NULL);
+    kill(-p->pid, SIGKILL);
+    leave(p);
+}
+
+// Forgets the program. One that still runs is ended; what a finished one left running stays.
+void work_forget(uint64_t id) {
+    pthread_mutex_lock(&list_lock);
+    struct program **at = &list, *p;
+    while (*at && (*at)->id != id) at = &(*at)->next;
+    if ((p = *at)) *at = p->next;
+    pthread_mutex_unlock(&list_lock);
+    if (p) leave(p);
+}
+
+uint32_t work_user(void) { return getuid(); }
+
+// The real path of `path`, which ends with a NUL, when nobody but `user` or root could have put the program there or changed
+// it: a link belongs to one of them, and the file it leads to and that file's folder do too and can be written by no one else.
+// 0 when there is no such program.
+int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t *out, size_t size) {
+    char real[PATH_MAX], folder[PATH_MAX];
+    struct stat link, file, above;
+    if (!length || path[0] != '/' || !realpath((const char *)path, real) || lstat((const char *)path, &link) || lstat(real, &file)) return 0;
+    strcpy(folder, real);
+    char *end = strrchr(folder, '/');
+    end[end == folder] = 0;
+    if (lstat(folder, &above)) return 0;
+#define OWNED(s) ((s).st_uid == user || (s).st_uid == 0)
+#define SAFE(s) (OWNED(s) && !((s).st_mode & (S_IWGRP | S_IWOTH)))
+    if (!OWNED(link) || !S_ISREG(file.st_mode) || !SAFE(file) || !SAFE(above) || access(real, X_OK)) return 0;
+    size_t n = strlen(real);
+    if (n > size) return 0;
+    memcpy(out, real, n);
+    return (int64_t)n;
+}
+
+// Reads up to `size` bytes, from byte `from`, of a plain file that belongs to `user`. The first `above` bytes of `path` are a
+// folder whose links are followed; a link anywhere after them is refused by the system itself, so none can be slipped in.
+// Both texts end with a NUL. `facts`: bytes read, size, device, number of the file, and when it was changed, in nanoseconds.
+// Gives `errno`.
+int32_t work_part(const uint8_t *above, size_t above_length, const uint8_t *below, size_t below_length, uint32_t user, uint64_t from,
+                  uint8_t *buffer, size_t size, uint64_t *facts, size_t facts_length) {
+    char path[PATH_MAX];
+    if (!above_length || !below_length || facts_length < 5) return EINVAL;
+    if (!realpath((const char *)above, path)) return errno;
+    if (strlcat(path, "/", sizeof path) >= sizeof path || strlcat(path, (const char *)below, sizeof path) >= sizeof path) return ENAMETOOLONG;
+    // One that nobody writes to would hold an ordinary `open` for ever, if it is a pipe.
+    int fd = open(path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return errno;
+    struct stat file = {0};
+    int error = fstat(fd, &file) ? errno : S_ISREG(file.st_mode) && file.st_uid == user ? 0 : EPERM;
+    uint64_t length = error ? 0 : (uint64_t)file.st_size, at = 0;
+    // What is added from here on belongs to the next look, whose size and time say so.
+    uint64_t want = from >= length ? 0 : length - from < size ? length - from : size;
+    while (!error && at < want) {
+        ssize_t n = pread(fd, buffer + at, want - at, (off_t)(from + at));
+        if (n == 0) break;
+        if (n > 0) at += (uint64_t)n;
+        else if (errno != EINTR) error = errno;
+    }
+    close(fd);
+    facts[0] = at, facts[1] = length, facts[2] = (uint64_t)file.st_dev, facts[3] = file.st_ino;
+    facts[4] = (uint64_t)file.st_mtimespec.tv_sec * 1000000000 + (uint64_t)file.st_mtimespec.tv_nsec;
+    return error;
+}
