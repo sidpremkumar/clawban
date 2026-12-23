@@ -19,6 +19,7 @@ line here is open**, that is until every line says "merged".
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
+| A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | in review | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
