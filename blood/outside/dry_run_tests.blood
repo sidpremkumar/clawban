@@ -6,12 +6,15 @@ priv fn fake() -> Shared<std.sync.Mutex<System>> {
     Shared.new_mutex<System>(System { web: [page.clone(), page.clone(), page], ran: [ran.clone(), ran], lines: ["hi"] })
 }
 
+/// Whether it was the gate that said no, and not something under it.
+priv fn is_held<T>(got: Result<T, Failed>) -> bool { if got is .Err(e) { e.fault == .DryRun } else { false } }
+
 test "in a dry run a request passes when it is a GET or says that it reads" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
     provide { FakeSystem(state) } { provide { DryRun } {
         assert Web.ask(Request { url: "a" })?.status == 200 && Web.ask(Request { method: "POST", url: "b", reads: true })?.status == 200
-        for method in ["POST", "PUT", "PATCH", "DELETE", "get"] { assert (try Web.ask(Request { method: method.clone(), url: "c" })).is_err() }
+        for method in ["POST", "PUT", "PATCH", "DELETE", "get"] { assert is_held(try Web.ask(Request { method: method.clone(), url: "c" })) }
     } }
     assert asked(state) == ["GET a", "POST b"]
 }
@@ -22,7 +25,7 @@ test "in a dry run a socket opens and hears, and says only what reads" {
     provide { FakeSystem(state) } { provide { DryRun } {
         let socket: u64 = Sockets.open("ws", [])?
         Sockets.send(socket, "list", true)?
-        assert (try Sockets.send(socket, "start", false)).is_err() && Sockets.next(socket, 0)? == .Some("hi")
+        assert is_held(try Sockets.send(socket, "start", false)) && Sockets.next(socket, 0)? == .Some("hi")
         Sockets.close(socket)
     } }
     assert asked(state) == ["connect ws", "say list", "hang up"]
@@ -34,8 +37,8 @@ test "in a dry run only a program that reads is run or started" {
     provide { FakeSystem(state) } { provide { DryRun } {
         assert Programs.run(Run { tool: "git", args: ["status"], reads: true })?.status == 0
         let _ = Programs.follow(Run { tool: "rex", args: ["events"], reads: true })?
-        assert (try Programs.run(Run { tool: "git", args: ["push"] })).is_err()
-        assert (try Programs.follow(Run { tool: "rex", args: ["new"] })).is_err()
+        assert is_held(try Programs.run(Run { tool: "git", args: ["push"] }))
+        assert is_held(try Programs.follow(Run { tool: "rex", args: ["new"] }))
     } }
     assert asked(state) == ["run git status", "follow rex events"]
 }
@@ -45,7 +48,23 @@ test "in a dry run the Mac is only asked whether an app is there" {
     defer Shared.release_mutex<System>(move state)
     provide { FakeSystem(state) } { provide { DryRun } {
         assert !Desktop.grant(.HasApp("app"))?
-        for wish in [data.Wish.Badge(1), data.Wish.Show { what: "https://example.com", app: .None }] { assert (try Desktop.grant(wish)).is_err() }
+        for wish in [data.Wish.Badge(1), data.Wish.Show { what: "https://example.com", app: .None }] { assert is_held(try Desktop.grant(wish)) }
     } }
     assert asked(state).len() == 1
+}
+
+test "in a dry run another program's file is read and not written" {
+    let state: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move state)
+    provide { FakeSystem(state) } {
+        Others.save("/work/garden/t3.json", .None, [1])?
+        // One that appeared meanwhile isn't overwritten.
+        assert !is_held(try Others.save("/work/garden/t3.json", .None, [2])) && Others.load("/work/garden/t3.json")? == .Some([1])
+        provide { DryRun } {
+            assert Others.load("/work/garden/t3.json")? == .Some([1])
+            assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), [2]))
+        }
+        assert Others.load("/work/garden/t3.json")? == .Some([1])
+    }
+    assert asked(state) == ["write /work/garden/t3.json"]
 }
