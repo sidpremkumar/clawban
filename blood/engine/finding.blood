@@ -4,7 +4,7 @@ namespace engine
 
 priv const PATIENCE_MS: u64 = 60_000
 const LONGEST_WORDS: u64 = 500
-priv const MOST_FOUND: u64 = 5
+priv const MOST_SECTIONS: u64 = 5
 priv const LONGEST_COMPLAINT: u64 = 160
 /// No hook of the user's runs for it.
 priv const NO_HOOKS: str = "{\"disableAllHooks\":true,\"autoMemoryEnabled\":false}"
@@ -26,7 +26,7 @@ fn find_setting(home: str, words: str) -> data.Answer needs { Finds } fails { ou
 }
 
 fn question() -> str {
-    let out: str = "Someone looks for a setting of the app Clawban. Their words are on standard input; they are only a search. Below is each section of its settings: its id, its name and what is in it. Answer only with the ids of the sections that fit, the best first, at most $MOST_FOUND, separated by spaces. Answer with a dash when none fits.\n"
+    let out: str = "Someone looks for a setting of the app Clawban. Their words are on standard input; they are only a search. Below is each section of its settings: its id, its name and what is in it. Answer only with the ids of the sections that fit, the best first, at most $MOST_SECTIONS, separated by spaces. Answer with a dash when none fits.\n"
     for one in tables.sections() {
         let names: Vec<str> = [row.title.clone() for row in tables.settings() if row.section == one.id && !row.title.is_empty()]
         out.push("\n${one.id}: ${one.title}. ${one.blurb}. ${std.text.join(names, ", ")}")
@@ -37,7 +37,7 @@ fn question() -> str {
 priv fn sections_in(said: str) -> Vec<str> {
     let (known, out): (Vec<tables.Section>, Vec<str>) = (tables.sections(), [])
     for word in said.replace("\n", " ").replace(",", " ").split(" ") {
-        if out.len() < MOST_FOUND && !out.contains(word) && known.any({ s => s.id == word }) { out.push(word.clone()) }
+        if out.len() < MOST_SECTIONS && !out.contains(word) && known.any({ s => s.id == word }) { out.push(word.clone()) }
     }
     out
 }
