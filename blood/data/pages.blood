@@ -32,7 +32,7 @@ namespace data
     /// One of Grafana's sources, asked once.
     Query { query: CanvasQuery, minutes: u32 }
     Health
-    /// How the services do that this Mac has or uses, in the order of [[Service]].
+    /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
     /// All the boards. Only within the engine's process, for the watchers.
     Everything
@@ -53,7 +53,7 @@ namespace data
 @derive(std.Json, Eq) pub enum Source {
     /// Of the branches, the one that new work starts from comes first, with `default` in `more`.
     Projects, Repos, Files { folder: str }, Branches { folder: str }, Models(Runtime), Labels { folder: str }
-    /// The one model somebody names, also by another name or when the user hid it. Its id is `provider/model`.
+    /// One model of T3 Code's, also by another name or when the user hid it. `name` may be `provider/model`, as its id is.
     Model { name: str, provider: Option<str> }
     /// What to choose from after a `/`, for an agent of this runtime. `folder`: the project's, if there is one.
     Skills { folder: Option<str>, runtime: Runtime }
@@ -68,7 +68,7 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Pushing), Cards(Vec<Card>), Connections(Vec<ServiceRow>), Who(Known)
+    Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
 }
@@ -387,6 +387,8 @@ pub const LINEAR_KEY: str = "linear-api-key"
 pub const LINEAR_SIGN_IN: str = "linear-oauth"
 pub const GRAFANA_TOKEN: str = "grafana-api-key"
 pub const T3_TOKEN: str = "t3-token"
+/// No secret: the address that Grafana's token was entered for, beside it in the file. The token goes to no other server.
+pub const GRAFANA_ADDRESS: str = "grafana-address"
 
 /// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
@@ -414,6 +416,9 @@ pub const T3_TOKEN: str = "t3-token"
 
 /// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
 @derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
+
+/// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
+@derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.

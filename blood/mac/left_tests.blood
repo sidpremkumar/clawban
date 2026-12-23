@@ -8,7 +8,7 @@ priv fn after(text: Option<str>, do_it: |mut Mac|) -> str needs { std.sys.Fs, st
     defer held.release()
     if text is .Some(old) { std.sys.write_text("/home/data/ui-state.json", old)? }
     let prefs = held.prefs<Left>("ui-state", base.Moment { ms: 0 })?
-    let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new(), shows_window: true }
+    let a = Mac { theme: kit.Theme.new(.Dark) }
     a.restore_left(prefs.file)
     do_it(mut a)
     let cmds = ui.Cmds.new<Msg>()
@@ -38,7 +38,7 @@ test "what couldn't be saved is saved at the quit, and nothing tries before" {
         let held = store.Held.take(store.Place.new("/home/data")?, .App)?
         defer held.release()
         let prefs = held.prefs<Left>("ui-state", base.Moment { ms: 0 })?
-        let (a, cmds) = (Mac { theme: kit.Theme.new(.Dark), page: TextPage.new(), shows_window: true }, ui.Cmds.new<Msg>())
+        let (a, cmds) = (Mac { theme: kit.Theme.new(.Dark) }, ui.Cmds.new<Msg>())
         std.sys.Fs.make_dir_all("/home/data/ui-state.json")?
         for msg in [Msg.Do { it: .TextBigger }, .Rested { n: 1 }] { shell.App.update(mut a, msg, mut cmds) }
         assert a.window.save(held, prefs) != "" && a.window.save(held, prefs) == ""
@@ -49,7 +49,7 @@ test "what couldn't be saved is saved at the quit, and nothing tries before" {
 }
 
 test "a drag is saved once, a moment after its last change" {
-    let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new(), shows_window: true }
+    let a = Mac { theme: kit.Theme.new(.Dark) }
     assert a.window.side.folded.completed
     let cmds = ui.Cmds.new<Msg>()
     for _ in 0..3 { shell.App.update(mut a, Msg.Do { it: .TextBigger }, mut cmds) }

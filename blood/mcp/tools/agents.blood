@@ -40,13 +40,6 @@ priv fn Call.card_now(call: Call, words: str, answer: data.Answer, card: data.Ca
 
 fn with_notes(words: str, answer: data.Answer) -> str { if answer.notes.is_empty() { words.clone() } else { "$words ${std.text.join(answer.notes, " ")}" } }
 
-/// Whether an agent on it works in Rex: as the last one did, else by the card's own place, else by the board's.
-priv fn is_in_rex(card: data.Card, board: data.Board) -> bool {
-    if card.rex.is_none() && board.rex.is_none() { return false }
-    if card.agent is .Some(agent) { return agent.value.runs_in() == .Rex }
-    card.rex.is_some() || (card.t3.is_none() && board.rex.is_some())
-}
-
 /// A card whose parts have cards of their own has its work done there.
 priv fn Call.check_parent(call: Call, card: data.Card, board: data.Board) needs { data.Engine } fails { data.Refused, data.Gone } {
     if call.flag("parent_ok")? ?? false { return }
@@ -70,7 +63,7 @@ priv fn start_agent(call: Call) -> Said needs { data.Engine } fails { data.Refus
     let (named, provider): (Option<str>, Option<str>) = (call.words("model")?, call.words("provider")?)
     let place: Option<data.T3Workspace> = .None
     let model: str = ""
-    if is_in_rex(card, board) {
+    if card.runs_in(board) == .Rex {
         if named is .Some(name) { model = ", model $name" }
         if named.is_some() || call.words("cli")?.is_some() {
             let usual: data.RexChoice = data.RexChoice { cli: settings()?.rex.value.default_cli.value.card }
