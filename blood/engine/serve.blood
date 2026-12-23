@@ -59,15 +59,16 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
 fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
-/// For the rules. The user may have come to another zone since the last time.
-fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone } {
+/// For the rules and the log. The user may have come to another zone since the last time, or added a key.
+fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers } {
+    s.owner.redactor = Bearers.secrets()
     s.owner.seen.zone_minutes = Zone.minutes()
     today()
 }
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
 pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
-    s.owner.take_rusts(today())
+    s.owner.take_rusts(s.now())
     let waits: Vec<Waiting> = []
     let came: Result<(), std.sys.IoError> = try {
         while !s.is_over() {

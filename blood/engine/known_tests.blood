@@ -4,6 +4,11 @@ namespace engine
 layer Holds(bearer: Bearer, denied: Shared<std.sync.Mutex<Vec<data.Denial>>>): Bearers {
     fn whose(hash: str, boards: data.Workspace) -> Bearer { if hash == "h" { bearer.clone() } else { .Nobody } }
     fn denied(what: data.Denial) { Shared.with_mutex(denied) { mut all => all.push(what.clone()) } }
+    fn secrets() -> keys.Redactor {
+        let all: keys.Redactor = keys.Redactor.new()
+        all.register("made-up-secret")
+        all
+    }
 }
 priv fn at(thread: str, pane: str) -> data.Coordinator {
     let who: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: AT, thread_id: thread_id(thread) }
@@ -86,4 +91,22 @@ test "only the MCP server hears who somebody is, and gets a refusal written down
         }
     }
     assert Shared.with_mutex(denied) { mut all => all.len() } == 1
+}
+
+test "a secret that somebody else in the process learned stays out of the log" {
+    let denied: Shared<std.sync.Mutex<Vec<data.Denial>>> = Shared.new_mutex<Vec<data.Denial>>([])
+    defer Shared.release_mutex<Vec<data.Denial>>(move denied)
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, Holds(.Nobody, denied) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let app: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(listener, app, .Hello { build: "7" })?
+        assert b.ask(listener, app, .Act(asking("a", "to made-up-secret")))? is .Did(_)
+        let log: str = std.sys.Fs.read_text(dir.join("logs/moves.log")?)?
+        assert log.contains("To Do") && !log.contains("made-up-secret")
+    }
 }
