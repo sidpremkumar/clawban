@@ -48,7 +48,7 @@
 | `clawban-domain/src/card/threads.rs` `remember_keeps_order_dedupes_and_drops_current` | `rules/threads_tests.blood` "another thread on a card leaves it where it is and remembers the old one" |
 | `clawban-domain/src/card/threads.rs` `candidates_same_title_or_past_running_first_never_others` | later: step 8: the session sheets come with the import screen |
 | `clawban-domain/src/card/threads.rs` `key_and_thread_reference` | later: step 8: the session sheets come with the import screen |
-| `clawban-domain/src/card/threads.rs` `rows_hide_captains_and_sub_threads_and_mark_threads_on_cards` | later: step 8: the session sheets come with the import screen |
+| `clawban-domain/src/card/threads.rs` `rows_hide_captains_and_sub_threads_and_mark_threads_on_cards` | `rules/importable_tests.blood` "a thread or a pane is offered when it can be imported, and one that is on a card says on which", `engine/importable_tests.blood` "what a board can take in is read from one app alone, and a failure is said and never an empty list"; finding one by its words later: step 8: the import screen |
 | `clawban-domain/src/card/threads.rs` `column_follows_thread_state` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
 | `clawban-domain/src/card/threads.rs` `the_agent_and_the_notes_of_a_card_come_from_its_thread` | `rules/threads_tests.blood` "a thread's card has its link, its agent and its project" |
 | `clawban-domain/src/card/threads.rs` `a_card_named_after_a_thread_carries_no_mark` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |

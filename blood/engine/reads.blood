@@ -22,13 +22,14 @@ struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [] }
 struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.PullsPage }
 
 /// Whether it may be read outside, which takes long.
-fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) }
+fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .Sources(_) || what is .Importable { .. } || what is .AllPulls || what is .Pulls(_) }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let out: Needed = Needed {}
     match what {
         .Pull(_) | .SearchIssues(_) => return .Some(out)
+        .Importable { from, board } => return o.wants_importable(from, board)
         .Sources(source) => {
             if source is .DueIssues { .. } { out.from.push(at.plus(base.Span.minutes(o.seen.zone_minutes)).day()) }
             return .Some(out)
@@ -138,6 +139,7 @@ fn Server.has_read(mut s: Server, mut hub: Hub, what: data.Read, wants: Needed, 
 /// Keeps it if it is a list, and gives the page for whoever asked.
 priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) -> data.Page needs { Serves } fails { data.Refused } {
     let page: data.Page = came.clone()?
+    if what is .Importable { .. } { return s.owner.importable(what, page)? }
     let .AllPulls(list) = page.clone() else { return page }
     // A board's rows have no place for it.
     let nothing: bool = what is .Pulls(_) && list.rest.is_empty()
@@ -152,10 +154,11 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
     match what {
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
+        .Importable { from, .. } => read_importable(from, wants)?
         .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants))
         .Sources(source) => match source {
-            .Threads { project } => .Threads(outside.Agents.threads(project)?.filter({ t => t.runtime == .T3 }))
-            .Panes => .Threads(outside.Agents.threads(.None)?.filter({ t => t.runtime == .Rex }))
+            .Threads { project } => .Threads(outside.Agents.threads(project, .Some(.T3))?)
+            .Panes => .Threads(outside.Agents.threads(.None, .Some(.Rex))?)
             .DueIssues { overdue } => .Issues(outside.Linear.issues(.Due { day: wants.from[0].clone(), overdue })?)
             .Projects | .Models(_) | .Model { .. } | .StartsWith { .. } => .Named(outside.Agents.names(source)?)
             .Repos | .Files { .. } | .Branches { .. } => .Named(outside.Repos.names(source)?)

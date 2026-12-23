@@ -99,17 +99,17 @@ priv fn new_card(boards: data.Workspace, b: u64, column: base.Id<base.of.Column>
     card
 }
 
-/// A thread or a Rex pane is on one card, or a coordinator's. A card on its way out holds no thread, but has its pane until it is gone.
+/// A thread or a Rex pane is on one card, or a coordinator's.
 priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, pane: Option<json.Kept<data.RexPane>>, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
-    for (board, one) in coordinators(boards) {
-        if one.runs_in() == .T3 && data.same_thread(one.thread_id, thread) { fail no_for("That thread coordinates a board, so it can't be on a card.", board) }
-        if is_pane(pane, one.rex) { fail no_for("That Rex pane coordinates a board, so it can't be on a card.", board) }
-    }
-    for card in boards.cards {
-        if but == .Some(card.value.id) { continue }
-        let .Some(agent) = card.value.agent.clone() else { continue }
-        if is_pane(pane, agent.value.rex) { fail no_for("That Rex pane is on a card already.", card.value.title) }
-        if !card.value.pending_archive && agent.value.runs_in() == .T3 && data.same_thread(agent.value.thread_id, thread) { fail no_for("That thread is on a card already.", card.value.title) }
+    let held: Held = held(boards, but)
+    if pane is .Some(mine) { if held.panes.lookup(pane_key(mine.value)) is .Some(one) { fail is_held(boards, one, "Rex pane") } }
+    if held.threads.lookup(data.thread_key(thread)) is .Some(one) { fail is_held(boards, one, "thread") }
+}
+
+priv fn is_held(boards: data.Workspace, by: Holder, what: str) -> data.Refused {
+    match by {
+        .Seat(board) => no_for("That $what coordinates a board, so it can't be on a card.", board)
+        .Card(i) => no_for("That $what is on a card already.", boards.cards[i].value.title)
     }
 }
 
@@ -199,10 +199,6 @@ priv fn is_rex_id(text: str, kind: str) -> bool {
     let bytes: [u8] = text[kind.len()..]
     for b in bytes { if !(b == 45 || (b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return false } }
     true
-}
-
-priv fn is_pane(pane: Option<json.Kept<data.RexPane>>, other: Option<json.Kept<data.RexPane>>) -> bool {
-    if pane is .Some(mine) && other is .Some(one) { one.value.session_id == mine.value.session_id && one.value.block_id == mine.value.block_id } else { false }
 }
 
 /// Where the thread works. The board's own project keeps the board's settings.

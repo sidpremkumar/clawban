@@ -65,8 +65,8 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
         for page in told(state, "agents.chat ${thread.text}")?.chats { if page.thread.id == thread { return page.clone() } }
         fail Failed { fault: .NotFound, why: "The fake has no such chat." }
     }
-    fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed } {
-        [t.clone() for t in told(state, "agents.threads")?.threads if project.is_none() || t.project == project]
+    fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { Failed } {
+        [t.clone() for t in told(state, "agents.threads")?.threads if (project.is_none() || t.project == project) && (runtime ?? t.runtime) == t.runtime]
     }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
     fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { Failed } { each(told(state, "agents.said ${std.json.encode(threads)}")?.said, threads) }
