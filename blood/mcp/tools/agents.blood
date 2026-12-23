@@ -62,7 +62,7 @@ priv fn start_agent(call: Call) -> Said needs { data.Engine } fails { data.Refus
     call.leave_alone(card)?
     let board: data.Board = board_page(card.board_id)?.board
     let before: str = if card.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" }
-    if card.agent is .Some(agent) && agent.value.status.is_active() {
+    if card.agent is .Some(agent) && agent.value.is_live() {
         fail refused("An agent is already working on \"${card.title}\" (${call.state_of(agent.value)}, thread $before). Don't start another: message it with clawban_send_to_agent, or open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.")
     }
     call.check_parent(card, board)?

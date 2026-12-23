@@ -45,10 +45,10 @@ test "only a chat with the user asks, and only somebody who is there" {
         for args in [hi.clone(), r#"{"board":"house","question":"Hi?"}"#, r#"{"mission":"spring","question":"Hi?"}"#] { assert asks(crewed(), args, [], by).is_no("clawban_ask_board_mate is for chats with the user") }
     }
     let bare: World = crewed()
-    bare.missions = [(GARDEN, a_mission(1, "Spring")), (HOUSE, a_mission(2, "Spring roof")), (HOUSE, a_mission(3, "Spring roof"))]
+    bare.missions = [(GARDEN, a_mission(1, "Spring")), (GARDEN, left(4, "Pond")), (HOUSE, a_mission(2, "Spring roof")), (HOUSE, a_mission(3, "Spring roof"))]
     for (args, why) in [
         (r#"{"board":"garden"}"#, "Missing `question`."), (r#"{"question":"Hi?"}"#, "Missing `board`."), (r#"{"board":"house","question":"Hi?"}"#, "\"House\" has no captain to ask.")
-        (r#"{"mission":"spring","question":"Hi?"}"#, "Mission \"Spring\" has no mate of its own yet"), (r#"{"mission":"roof","question":"Hi?"}"#, "Several missions match \"roof\".")
+        (r#"{"mission":"spring","question":"Hi?"}"#, "Mission \"Spring\" has no mate of its own yet"), (r#"{"mission":"pond","question":"Hi?"}"#, "Mission \"Pond\" has no mate of its own yet"), (r#"{"mission":"roof","question":"Hi?"}"#, "Several missions match \"roof\".")
         (r#"{"mission":"00000000-0000-4000-8000-000000000000","question":"Hi?"}"#, "No open mission"), (r#"{"mission":"roof","board":"garden","question":"Hi?"}"#, "No open mission \"roof\" on \"Garden\".")
     ] { assert asks(bare, args).is_no(why) }
     assert asks(crewed(), hi, [], .Agent, "t-captain").why.starts_with("That's this chat's own thread")

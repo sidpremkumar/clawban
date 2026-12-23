@@ -46,8 +46,8 @@ priv fn Call.expert(call: Call) -> Expert needs { data.Engine } fails { data.Ref
         on = try { .Some(call.board(named)?.board) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
     }
     let (board, mission) = open_mission(text, on)?
-    let .Some(mate) = mission.mate.clone() else { fail refused("Mission \"${mission.title}\" has no mate of its own yet (it starts when the user starts planning). Ask the board's captain instead, or tell the user.") }
-    Expert { name: "the mate of mission \"${mission.title}\" on \"${board.name}\"", seat: .MissionMate(mission.id), sits: mate.value, mission_link: .Some(mission_link(mission.id)), board }
+    let mate: data.Coordinator = if mission.mate is .Some(one) && mission.has_mate() { one.value.clone() } else { fail refused("Mission \"${mission.title}\" has no mate of its own yet (it starts when the user starts planning). Ask the board's captain instead, or tell the user.") }
+    Expert { name: "the mate of mission \"${mission.title}\" on \"${board.name}\"", seat: .MissionMate(mission.id), sits: mate, mission_link: .Some(mission_link(mission.id)), board }
 }
 
 priv fn ask_board_mate(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
@@ -57,7 +57,7 @@ priv fn ask_board_mate(call: Call) -> Said needs { data.Engine, std.sys.Clock } 
     let (board, name): (data.Board, str) = (expert.board.clone(), expert.name.clone())
     let thread: base.TextId<base.of.Thread> = expert.sits.thread_id.clone()
     if call.thread is .Some(own) && data.same_thread(own, thread) { fail refused("That's this chat's own thread; you can't ask yourself.") }
-    let is_in_rex: bool = expert.sits.rex.is_some()
+    let is_in_rex: bool = expert.sits.runs_in() == .Rex
     // Without what it said before, an old message could pass for the answer.
     let before: Vec<str> = if is_in_rex { [] } else {
         let page: data.ChatPage = chat(thread, LOOKED_AT) catch {

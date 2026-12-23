@@ -86,7 +86,7 @@ priv fn tell_mission_mate(call: Call) -> Said needs { data.Engine } fails { data
     let .Captain { board: own } = call.by else { fail refused("clawban_tell_mission_mate is for the board's captain. A mission mate reports with clawban_post_to_board.") }
     if own != board.id { fail refused("clawban_tell_mission_mate is for \"${board.name}\"'s captain: the thread the user talks to.") }
     let mission: data.Mission = call.mission(.Some(call.needed("mission")?), board)?
-    if mission.mate.is_none() { fail refused("\"${mission.title}\" has no mate of its own yet (it starts when the user starts planning, or when they open the mission's tab). Until then you run it: use the mission tools yourself.") }
+    if !mission.has_mate() { fail refused("\"${mission.title}\" has no mate of its own yet (it starts when the user starts planning, or when they open the mission's tab). Until then you run it: use the mission tools yourself.") }
     let answer: data.Answer = call.act("tell", .Crew(.Tell { board: board.id, seat: .MissionMate(mission.id), card: .None, text, notes: [] }))?
     said(with_notes("Passed on to the mate of \"${mission.title}\" and kept on the message board.", answer), ToldMateInfo { mission: mission.title, thread_id: seat_of(mission.mate) })?
 }

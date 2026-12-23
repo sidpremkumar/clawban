@@ -34,8 +34,8 @@ test "an agent starts where the card or its board says, or in the project that i
     w.boards[0].t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, project_folder: .Some(true), ..t3_place("s") }))
     assert start(w, r#","project":"garden""#).commands()[0] == .Card(.Edit { card: fence().id, edits: [.T3(.Some(data.T3Workspace { auto_move_cards: false, ..place.clone() }))] })
     assert start(w, "").commands() == [starting({ how => how.clone() })]
-    let busy: Did = start(staffed(.Running), "")
-    assert busy.asks.is_empty() && busy.why.contains("already working on \"Mend the fence\"") && busy.why.contains("clawban_send_to_agent")
+    w.cards[0].agent = .Some(json.keep(data.Agent { background_work: .Some("Watching PR #7"), ..an_agent(.Completed) }))
+    for one in [staffed(.Running), staffed(.Waiting), w.clone()] { let busy: Did = start(one, ""); assert busy.asks.is_empty() && busy.why.contains("already working on \"Mend the fence\"") && busy.why.contains("clawban_send_to_agent") }
 }
 
 test "an agent in Rex starts with the command line that is asked for" {

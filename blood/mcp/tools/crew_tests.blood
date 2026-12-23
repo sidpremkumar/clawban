@@ -79,8 +79,8 @@ test "a captain tells its minion and a mission's mate, and the mate posts to the
     assert does(w, "tell_minion", r#"{"message":"x"}"#, mate).why.contains("report to the board with clawban_post_to_board") && does(w, "tell_mission_mate", r#"{"board":"garden","mission":"spring","text":"x"}"#, .Agent).asks.is_empty()
     w.boards[0].minion = .None
     w.boards[0].captain = .None
-    w.missions = [(GARDEN, a_mission(1, "Spring"))]
-    assert does(w, "tell_minion", r#"{"message":"x"}"#, captain).why.contains("has no minion") && does(w, "tell_mission_mate", r#"{"mission":"spring","text":"x"}"#, captain).why.contains("has no mate of its own yet")
+    w.missions = [(GARDEN, a_mission(1, "Spring")), (GARDEN, left(2, "Pond"))]
+    assert does(w, "tell_minion", r#"{"message":"x"}"#, captain).why.contains("has no minion") && ["spring", "pond"].all({ one => does(w, "tell_mission_mate", "{\"mission\":\"$one\",\"text\":\"x\"}", captain).why.contains("has no mate of its own yet") })
     assert does(w, "post_to_board", r#"{"text":"x"}"#, mate).at("delivered") == "false"
 }
 

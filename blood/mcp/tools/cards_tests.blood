@@ -108,8 +108,8 @@ test "a board is deleted only by its exact name, and when no agent is at work on
     let done: Did = delete(w, " Garden ")
     assert done.words() == "Deleted board \"Garden\" and its 2 card(s)." && done.commands() == [.Board(.Delete { board: n<base.of.Board>(GARDEN) })]
     // Also one on a card that the user handles.
-    for (agent, needs, stops) in [(data.AgentStatus.Running, Option<data.Needs>.None, true), (.Waiting, .None, true), (.Completed, .Some(.Answer), true), (.Completed, .Some(.Review), false)] {
-        w.rows = [data.CardRow { agent: .Some(agent), needs, hands_off: true, ..row_of(w.cards[0]) }]
+    for (agent, needs, background, stops) in [(data.AgentStatus.Running, Option<data.Needs>.None, false, true), (.Waiting, .None, false, true), (.Completed, .Some(.Answer), false, true), (.Completed, .None, true, true), (.Completed, .Some(.Review), false, false)] {
+        w.rows = [data.CardRow { agent: .Some(agent), needs, background, hands_off: true, ..row_of(w.cards[0]) }]
         let did: Did = delete(w, "Garden")
         assert did.asks.is_empty() == stops && did.why.contains("still working on \"Mend the fence\"") == stops
     }
