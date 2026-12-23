@@ -26,8 +26,11 @@ pub fn is_led_astray() -> bool needs { engine.Codes } { !engine.begins_clean() }
 pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
     let home: str = std.sys.Env.var("CLAWBAN_HOME") ?? ""
     if home.is_empty() { fail data.Refused { why: "Clawban's engine wasn't told which data folder is meant." } }
+    let user: str = std.sys.Env.var("HOME") ?? ""
+    // Without it nobody could say which folder is the installed app's, or where the user's other apps have theirs.
+    if user.is_empty() { fail data.Refused { why: "Clawban's engine wasn't told the user's home folder." } }
     // Only macOS says which program this is. The installed app's folder is for that app's own engine, whatever `home` says.
-    let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(home), std.sys.Env.var("HOME") ?? "") catch { e => fail data.Refused { why: e.text() } }
+    let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(home), user) catch { e => fail data.Refused { why: e.text() } }
     let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(taken(place, LEAVING_MS)?)
     errdefer let_go(move held)
     provide { engine.InStore(place, held) } {

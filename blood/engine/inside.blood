@@ -17,8 +17,10 @@ pub linear struct Desk { priv questions: std.sync.Channel<Question>, pub door: s
 /// It waits for what comes after this event, or for what the app says to the wish of this number.
 @derive(Copy) enum Awaits { News(u64), App(u64) }
 linear struct Waiting { back: std.sync.Sink<Told>, what: Awaits, until: u64 }
-/// How long the app may take. It draws a canvas in that time, too.
+/// How long the app may take. Drawing a canvas it gives up by itself after a minute, and says why.
 const WISH_MS: u64 = 30_000
+const DRAW_MS: u64 = 75_000
+fn patience(wish: data.Wish) -> u64 { if wish is .Draw { .. } { DRAW_MS } else { WISH_MS } }
 
 pub fn Desk.open(mut hub: Hub) -> Desk fails { std.sys.IoError } {
     let bell: std.sys.Waker = hub.bell()?
@@ -111,8 +113,9 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             .App(wish) => {
                 if s.has_app() {
                     s.wishes += 1
+                    let until: u64 = std.sys.Clock.now() + patience(wish) * MS
                     s.owner.say(.Wished { number: s.wishes, wish })
-                    waits.push(Waiting { back: move back, what: .App(s.wishes), until: std.sys.Clock.now() + WISH_MS * MS })
+                    waits.push(Waiting { back: move back, what: .App(s.wishes), until })
                 } else { give(move back, .App(.Ok(false))) }
                 continue
             }
