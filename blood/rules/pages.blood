@@ -10,6 +10,10 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             .Some(.Board(board_page(boards, boards.boards[b].value, seen)))
         }
         .Card(id) => card_page(boards, id, seen)
+        .Cards { board } => {
+            let .Ok(b) = try board_at(boards, board) else { return .None }
+            .Some(.Cards(whole_cards(boards, boards.boards[b].value)))
+        }
         .Inbox(id) => .Some(.Inbox(inbox_rows(boards, id)))
         .Bridge => .Some(.Bridge(bridge_rows(boards, seen)))
         .Pulls(id) => {
@@ -76,6 +80,17 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
     data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), starting }
+}
+
+/// In the order of the board's page. Of a card the user handles nobody hears what its agent does.
+priv fn whole_cards(boards: data.Workspace, board: data.Board) -> Vec<data.Card> {
+    let cards: Vec<data.Card> = []
+    for column in board.columns { for i in in_column(boards, column.value.id) {
+        let card: data.Card = boards.cards[i].value.clone()
+        if card.hands_off ?? false { card.agent = .None }
+        cards.push(card)
+    } }
+    cards
 }
 
 priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.Seen) -> Option<data.Page> {

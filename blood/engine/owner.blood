@@ -295,9 +295,9 @@ pub fn is_outside(command: data.Command) -> bool {
             // Of these the rules change the card, and the sync with Linear does the rest.
             .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } => false
             .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .Delete { .. } | .SetParent { .. } | .SetAutoMove { .. } => false
-            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } => false
+            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_) => false
         }
-        .Board(what) => what is .Sync { .. }
+        .Board(what) => what is .Sync { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }
         .Mission(_) | .Inbox(_) | .Noticed(_) => false
     }

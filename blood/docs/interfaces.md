@@ -119,6 +119,10 @@ budget in `scripts/budget.txt`.
   in `next`, alone in its `Edit`. The engine keeps that one to itself: it reads the file, puts it into `icons` under a new name, and has
   the rules set `Icon` instead, in the same save. If the picture can't be read, is over 5 MB or is no PNG, JPEG, GIF or WebP, the whole
   command is refused and nothing is written. The path is a whole one: whoever takes a `~/` from the user writes it out.
+- **What the boards need from outside first**, a project for `CreateForProject` or an icon from an `https` address
+  (`BoardCommand.asks_first`): the rules check the whole command, change nothing and give it back. `engine.first` makes or fetches it
+  on the errands' thread and asks for the same with what it has, `by: .Clawban`, in one save; whoever asked is answered then. A picture
+  waits in memory (`Pocket`) for the engine. A board's agents may name an address, but no file.
 - **What was seen outside comes in as `data.Seen`**, to `page` and, in `Now`, to `apply`: the moment, the time zone, issues,
   threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
   - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no
@@ -525,14 +529,15 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 
 | Tool, without `clawban_` | Becomes |
 | --- | --- |
-| `list_boards`, `board_status` | `Read.Boards`, `Read.Board` |
-| `get_board` | `Read.Board`, `Read.Inbox`, `Read.Missions` |
-| `create_board`, `update_board` | `BoardCommand.Create`, `Edit` |
+| `list_boards`, `board_status` | `Read.Boards`, `Read.Looking`; `Read.Board`, `Read.Cards` |
+| `get_board` | `Read.Board`, `Read.Cards`, `Read.Inbox`, `Read.Missions` |
+| `create_board`, `update_board` | `BoardCommand.Create`, `CreateForProject`, `Edit` |
 | `create_due_today_board` | `BoardCommand.DueToday` |
 | `delete_board`, `set_board_icon` | `BoardCommand.Delete`, `Edit` |
-| `show_board`, `open` | `AppCommand.Open` |
+| `show_board` | `Read.Board`, `Read.Cards`. The tool makes the page and the server saves it: beside `mcp.json` in a folder of its own that only the user can open, under a random name, and pages older than a day go with the next one. It loads nothing, and all that comes from cards is escaped |
+| `open` | `AppCommand.Open` |
 | `list_repos`, `list_t3_projects`, `list_linear_teams`, `list_linear_projects` | `Read.Sources` |
-| `add_cards`, `update_card` | `CardCommand.Add`; `Edit`, `Move`, `SetParent`, `SetAutoMove` |
+| `add_cards`, `update_card` | `CardCommand.Add`; `Edit`, `Move`, `SetParent`, `SetAutoMove`, in one `Together` |
 | `import_linear_issue` | `CardCommand.ImportIssue` |
 | `import_t3_thread`, `import_rex_session` | `AgentCommand.Import`, always onto a new card; only here may an agent say hands-off |
 | `set_pr_labels` | `BoardCommand.Edit` |

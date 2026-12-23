@@ -107,6 +107,22 @@ test "a board's page has its cards by column, with their family and pull request
     assert page_for(w, .Card(n<base.of.Card>(99)), seen).is_none() && page_for(w, .Board(n<base.of.Board>(99)), seen).is_none() && page_for(w, .Health, seen).is_none()
 }
 
+test "a board's whole cards come by column, and nobody hears what the agent of a card does that the user handles" {
+    let w: data.Workspace = world()
+    for (number, at) in [(1u64, 1u64), (2, 0), (3, 0)] {
+        let i: u64 = with_card(mut w, number, GARDEN, at, "Card $number")
+        w.cards[i].value.agent = .Some(json.keep(an_agent("t-$number", .Running)))
+    }
+    let _ = with_card(mut w, 4, HOUSE, 0, "Elsewhere")
+    w.cards[0].value.hands_off = .Some(true)
+    w.cards[2].value.pending_archive = true
+    let .Some(.Cards(cards)) = page_for(w, .Cards { board: n<base.of.Board>(GARDEN) }, now().seen) else { assert false; return }
+    let mine: data.Card = w.cards[0].value.clone()
+    mine.agent = .None
+    assert cards == [w.cards[1].value.clone(), mine] && cards[1].hands_off == .Some(true)
+    assert page_for(w, .Cards { board: n<base.of.Board>(99) }, now().seen).is_none()
+}
+
 test "a card is part of the one it names, by id or by its issue, and never of itself or of one elsewhere" {
     let first: Option<base.Id<base.of.Card>> = .Some(c(1))
     // The parent's id and its issue, and the card that is it.

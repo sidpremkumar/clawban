@@ -35,12 +35,16 @@ namespace data
     /// The cards of a board of which something is on its way to Linear and has no answer yet: a pass of the sync is over once there
     /// is none. Only within the engine's process, too. The next engine begins with none.
     Pushes { board: base.Id<base.of.Board> }
+    /// A board's whole cards, by column. Only within the engine's process and for the MCP server. A card the user handles comes without
+    /// its agent.
+    Cards { board: base.Id<base.of.Board> }
     /// The app's last `Look`. Only within the engine's process and for the MCP server, whose `list_boards` says which board is open.
     Looking
 }
 
 /// A list to choose from.
 @derive(std.Json, Eq) pub enum Source {
+    /// Of the branches, the one that new work starts from comes first, with `default` in `more`.
     Projects, Repos, Files { folder: str }, Branches { folder: str }, Models(Runtime), Labels { folder: str }
     /// What to choose from after a `/`, for an agent of this runtime. `folder`: the project's, if there is one.
     Skills { folder: Option<str>, runtime: Runtime }
@@ -55,7 +59,7 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Vec<base.Id<base.of.Card>>)
+    Pushes(Vec<base.Id<base.of.Card>>), Cards(Vec<Card>)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
 }
