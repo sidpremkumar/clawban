@@ -77,7 +77,7 @@ priv fn text_of(path: str) -> str needs { outside.Others } { std.text.from_utf8_
 
 /// What is in `folder` and isn't hidden, in the order of the names. `.None` when there is no such folder.
 priv fn entries(folder: str) -> Option<Vec<str>> needs { outside.Others } {
-    let found = (outside.Others.list(folder, folder, MOST_SKILLS) catch { outside.Failed { .. } => .None })?
+    let found = (outside.Others.list(folder, folder, MOST_SKILLS, false) catch { outside.Failed { .. } => .None })?
     .Some([f.name.clone() for f in found if !f.name.starts_with(".")])
 }
 

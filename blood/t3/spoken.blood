@@ -156,7 +156,7 @@ priv fn stored(folder: str, id: str, record: std.json.Value) -> data.ChatPicture
     let path = "$all/$id.$ending"
     let there = try outside.Others.part(path, all, 0, 0)
     if there is .Ok(.None) {
-        for file in (outside.Others.list(all, all, MOST_FILES) catch { outside.Failed { .. } => .None }) ?? [] {
+        for file in (outside.Others.list(all, all, MOST_FILES, false) catch { outside.Failed { .. } => .None }) ?? [] {
             if file.name.starts_with("$id.") { path = "$all/${file.name}" }
         }
     }
