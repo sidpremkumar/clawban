@@ -104,9 +104,12 @@ test "a coordinator is found by any of its thread's names, and one in Rex only b
         assert seat_of(o.boards.value, other) == .Some((HOME, .Captain))
         if o.boards.value.boards[0].value.captain.clone() is .Some(who) {
             who.value.runtime = .Some(.Rex)
+            who.value.thread_id = base.TextId<base.of.Thread> { text: "rex:Captain" }
             o.boards.value.boards[0].value.captain = .Some(who)
         }
-        assert seat_of(o.boards.value, other).is_none()
+        for (id, is_theirs) in [("local:Captain", false), ("rex:captain", false), ("rex:Captain", true)] {
+            assert seat_of(o.boards.value, base.TextId<base.of.Thread> { text: id.clone() }).is_some() == is_theirs
+        }
     }
 }
 

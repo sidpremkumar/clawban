@@ -24,7 +24,7 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
     let asker: Option<data.Seat> = if what.any({ one => one is .Finished | .Stopped | .Failed }) { answer_for(mut boards, card, agent, now.seen.at) } else { .None }
     for one in what {
         let .Some((title, text)) = for_user(card, agent, one) else { continue }
-        out.next.push(.Crew(.NotifyUser { board, card: .Some(card.id), mission: .None, title, text, action: .None }))
+        out.next.push(.Crew(.NotifyUser { board: .Some(board), card: .Some(card.id), mission: .None, title, text, action: .None }))
     }
     let fence: base.Fence = a_fence(now)?
     let .Some(hears) = heard_by(boards, boards.boards[b].value, card, agent) else {

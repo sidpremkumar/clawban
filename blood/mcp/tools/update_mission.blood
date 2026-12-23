@@ -47,7 +47,7 @@ fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused
     if !made.is_empty() && !is_dry && hears != .Caller { words.push(" Passed on to $who.") }
     if goes_on is .Some(asked) {
         let label: str = asked.clone()
-        for press in row.next { if press.starts_with("Continue ") { label = press["Continue ".len()..].clone() } }
+        for press in row.next { if press is .Continue { wave, stages, .. } { label = if stages.len() > 1 { "Wave $wave (${listed(stages)})" } else { listed(stages) } } }
         words.push(" Pressed Continue to $label")
         words.push(if hears == .Caller { ". ${answer.notes.get_cloned(0) ?? ""}" } else if is_dry { "." } else { "; $who has been told to start it." })
     }

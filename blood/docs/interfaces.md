@@ -53,8 +53,10 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
    trap takes about 0.1 s. Nobody has to call at intervals, so both sleep while nothing happens.
 3. **When the engine dies, the app starts it again** and reads all it shows anew (`News.missed`). An `Answer` comes only
    after the save, so nothing confirmed is lost; what wasn't confirmed is asked again with the same `change`.
-4. **Both say their build first**, with `Hello`. The app ends an engine of any other build, older or newer, and starts its
-   own. The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
+4. **Both say their build first**, with `Hello`. The app asks nothing of an engine of any other build, older or
+   newer, but to `Quit`. An engine takes that only from the app it lies beside, whose code it read at its start. So one that an
+   update left behind refuses it, and ends by itself 30 seconds after its own app is gone. The app waits for that, and then starts
+   its own. The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
    isn't running.
 5. **One engine for a data folder**, whichever copy of the app starts it. It takes the folder's lock (`store`) before it reads
    anything, and ends at once when another has it. The app then talks to that one, if it is of its build.
@@ -87,12 +89,13 @@ where its packages' rows add up to more.
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside` (only `Hashes`), `prompts` | 6 | 3,050 | 2,190 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they may name, from `tables` | `tables` | 6 | 131 | 52 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 3,680 | 4,350 |
+| `engine.main` | The engine's program, in `engine/main`: T3 Code and Rex as one `outside.Agents`, and `outside.Restarts` in its file. Its lines are among `engine`'s | what `engine` may, all of step 6 and the live packages | 6 | | |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,526 | 1,710 |
 | `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 950 | 990 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside`, `keys` (only its `Redactor`) | 6 | 2,595 | 1,935 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 1,880 | 1,511 |
 | `skills` | The skills and slash commands to choose from after a `/`, the same for T3 Code and Rex: `skills.skills(places, runtime)`, which the engine asks for `Source.Skills`. `Agents.names` doesn't answer for them | `json`, `data`, `outside` | 6 | 260 | 125 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync; `linear` and `milestones` in `monitor`, with their tests, count here | `json`, `data`, `outside` | 6 | 1,900 | 2,060 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,520 | 867 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,560 | 1,173 |
 | `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 508 | 240 |
@@ -186,7 +189,11 @@ where its packages' rows add up to more.
     a merge can be told a second time when the hearer's own message ended the watch.
   - `Noticed.Clock` says only that time went by: every 15 seconds while a board with a captain and a minion has something in its Inbox
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
-    count reminders and notices themselves, so one that changes nothing is neither saved nor told.
+    count reminders and notices themselves, so one that changes nothing is neither saved nor told. What the captain left open is
+    brought up in its chat only while the user has that chat and the item's card before them, so the clock wakes at `Topic.Looking` too.
+  - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
+    20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
+    nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
 - **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
   coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
   only while its chat is open, and nobody is notified of what they see. Only the app says it. The watchers within the engine's process
@@ -194,6 +201,18 @@ where its packages' rows add up to more.
   the app's connections have ended. `board` is the board that place is on, and
   `crew.Keeps.shown()` is answered with it. `Topic.Looking` says that the place or the chat is another one than before, or
   none, as when the app goes to the back or ends. The same `Look` again says nothing, and over the socket nobody hears of it.
+- **A thread gets one thing at a time**, whether from the outbox, from somebody's `Agent.Send` or from `crew`. The rest waits in its order, in
+  memory, and other threads wait for none of it. `crew` gets at a thread only through `crew.Keeps`, which `engine.InKeeps` fills in: it fails
+  as `NotFound` when the thread has lost its seat, and as `Busy` while something else is done with it. `carry_out` says with
+  `Chairs.sent` that an `Agent.Send` is over; without that, as after a trap, the thread is free again after three minutes. A mate that was let go of gets
+  nothing more until `crew` has reported it as settled.
+- **A coordinator starts** from the boards as they are when it is its turn: whoever carries out a `Crew.Start` or a `Crew.Replace` asks
+  `Chairs` for the start, and says there when it is over. Nobody else is started for the seat meanwhile. Whoever sits there keeps the seat
+  until the new one runs; then its token ends, and its pane goes on
+  without Clawban, or its thread is put aside when it left a handoff. A minion that
+  starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
+- **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
+  ticket it starts only when the issue that was read is still the card's.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -289,6 +308,8 @@ either program works with the other app.
   `updated_at` (`2026-12-15T12:00:00Z`), `updated_at_epoch` (seconds, with a fraction).
 - `rex` reads at most 256 KB, only an ordinary file, and only when the ids in it are those of its name. It goes with its agent, or
   after a week.
+- A notification of Claude Code's whose kind nobody here knows counts as `waiting`, like an approval.
+- Only the user answers approvals: for a message the user didn't type, `rex` looks at the file, and once more right before it types.
 
 ### Opening the folder
 
@@ -360,10 +381,10 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
 other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`. Every call through it comes back: after 30 seconds,
-or five and a half minutes for a start, a picture and a new ticket. A connection that breaks is tried once more, a command with the
+or five and a half minutes for what `Command.takes_long` names: a start, a picture, a new ticket, signing in, a project in Linear and an icon from the web. A connection that breaks is tried once more, a command with the
 same `change`, and an engine that isn't there is waited for up to 10 seconds. After a time limit nothing is asked again: `Gone` says
-that it may have happened. A start, a picture and a new ticket aren't asked again either: they are
-answered only once something outside is done, and the next engine wouldn't know them. Tests of screens, tools and watchers take `data.FakeEngine`.
+that it may have happened. What takes long isn't asked again either: it is
+answered only once something outside is done, and the next engine wouldn't know it. Nor is a key or token. Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
@@ -596,7 +617,8 @@ agent can start that program too; the engine decides what they may do. Neither t
 
 ## The settings
 
-A row in `tables/settings.blood` has a setting's key, kind, first value, title and words. `blood run tables.make.main` writes
+A row in `tables/settings.blood` has a setting's key, kind, first value, title and words, the section of the Settings window it
+is in (none when it is set elsewhere) and what its menu offers. The sections stand there too. `blood run tables.make.main` writes
 `data/generated/settings.blood` from it, and the docs. Of the 57 keys in `rust/docs/settings-keys.md`
 
 - 41 are choices and have a row; `t3.models` is one row for three of them;

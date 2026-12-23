@@ -70,7 +70,7 @@ test "each tool for missions, canvases, inbox and Grafana holds a call to its sc
         let mission: data.MissionRow = beds(match tool.name { "review_plan" => .Approve, "check_result" => .Checks, "stage_proof" => .Build, _ => .Planning })
         mission.mission.questions = [a_question(1, "x")]
         let e: Easel = easel([a_canvas("plan", "Plan")])
-        e.w.inbox = [an_item("x", "Login")]
+        e.w.inbox = [an_inbox_row("x", "Login")]
         e.pages = on_garden([mission])
         slips.tries(tool) { one =>
             let args: str = one.args.replace("\"deps\":[\"x\"]", "\"deps\":[]").replace("\"blocks\":[{}]", "\"blocks\":[{\"type\":\"note\",\"text\":\"x\"}]").replace("\"canvas\":\"x\"", "\"canvas\":\"page-1\"")

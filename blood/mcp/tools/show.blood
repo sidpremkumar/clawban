@@ -168,6 +168,9 @@ priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<data
     .None
 }
 
+/// Whether its column is one where work ends.
+pub fn is_over(board: data.Board, card: data.Card) -> bool { if column_at(board, card.column_id) is .Some(column) { column.role is .Done | .Canceled } else { false } }
+
 pub fn priority_name(priority: u8) -> str { match priority { 1 => "urgent", 2 => "high", 3 => "medium", 4 => "low", _ => "none" } }
 
 /// Names of labels, also when one text has several with commas: each once, whatever its case.

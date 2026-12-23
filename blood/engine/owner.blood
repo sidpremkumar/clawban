@@ -41,6 +41,11 @@ pub struct Owner {
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// What the app said last of what the user looks at. In memory only.
     looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
+    /// Threads that something is done with, and the messages of others that wait for one of those.
+    holds: Vec<Hold> = []
+    waiting: Vec<Errand> = []
+    /// What `crew` saw last of the coordinators' threads.
+    found: Vec<crew.Found> = []
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -80,17 +85,20 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
         let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
+        let seen: data.Seen = o.seen.clone()
         let is_spoilt: bool = for i in 0..asks.len() {
             if refused.lookup(i) is .Some(why) {
                 answers.push(.Err(why))
                 continue
             }
             let made: bool = false
-            let came = try { make(mut next, o.settings, asks[i], o.seen, o.is_dry_run, mut made, mut after, mut moves)? }
+            let came = try { make(mut next, o.settings, asks[i], seen, o.is_dry_run, mut made, mut after, mut moves)? }
             if came is .Err(why) {
                 refused.insert(i, why.clone())
                 if made { break true }
             }
+            // The rules see it at the next ask: no two agents start in one folder side by side.
+            for errand in after { if errand.command is .Agent(.Start { card, .. }) && !seen.starting.contains(card) { seen.starting.push(card) } }
             answers.push(move came)
         } else { false }
         if is_spoilt { continue }
@@ -98,7 +106,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         if next == o.boards {
             // What a rule left out it says also when that was all.
             let _ = moves.write(o.home)
-            return Done { answers, after: o.begin(move after, asks, at) }
+            return Done { after: o.begin(move after, asks, mut answers, at), answers }
         }
         let failed: Option<data.Refused> = if (try moves.save_pictures(o.home, next.value)) is .Err(why) { .Some(why) } else { o.commit(next, at) }
         if failed is .Some(why) {
@@ -109,7 +117,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             return Done { answers: none, after: [] }
         }
         let _ = moves.write(o.home)
-        return Done { answers, after: o.begin(move after, asks, at) }
+        return Done { after: o.begin(move after, asks, mut answers, at), answers }
     }
 }
 
@@ -183,7 +191,10 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             let now: data.Now = data.Now { seen: seen.clone(), ids: new_ids(ids)? }
             // Before the rule has its hands on the boards: nothing says that one that refuses left them alone.
             made = true
+            let had: Option<data.Coordinator> = if i == 0 && command is .Crew(.Seat { board, seat, .. }) { seated(kept.value, board, seat).0 } else { .None }
             let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
+            // Its pane would stay, with a token that still speaks for the seat.
+            if had is .Some(who) && who.rex.is_some() { after.push(Errand { command: command.clone(), by_user: ask.by == .User, leaver: had }) }
             moves.look(mut kept.value, at)
             for line in came.log { moves.log(at, line) }
             if i == 0 { answer = came.answer }
@@ -379,6 +390,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
             if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
             if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing was changed, this is a dry run: messages to captains, minions and mission mates aren't sent." }) }
             for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
+            for trouble in o.unseated() { troubles.push(trouble.clone()) }
             return .Health(troubles)
         }
         _ => ()
@@ -386,6 +398,11 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
     let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings, what, o.seen)
     if data.BoardRules.page(o.boards.value, o.settings, what, o.seen) is .Some(page) {
         if page is .Bridge(rows) && missions is .Some(.Bridge(paused)) { return .Bridge(with_paused(rows, paused)) }
+        if page is .Board(it) {
+            let own: data.BoardPage = it.clone()
+            own.seats = o.seats(it.board.id)
+            return .Board(own)
+        }
         return page
     }
     if missions is .Some(page) { return page }

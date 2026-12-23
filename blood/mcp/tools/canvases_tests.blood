@@ -3,14 +3,14 @@ namespace mcp.tools
 
 const PLAN: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { text: "plan" }
 
-fn page_of(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
-fn a_canvas(id: str, title: str, hours_ago: i64 = 0) -> data.Canvas { data.Canvas { id: page_of(id), title: title.clone(), updated_at: base.Moment { ms: NOW.ms - hours_ago * 3_600_000 } } }
+fn a_page(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
+fn a_canvas(id: str, title: str, hours_ago: i64 = 0) -> data.Canvas { data.Canvas { id: a_page(id), title: title.clone(), updated_at: base.Moment { ms: NOW.ms - hours_ago * 3_600_000 } } }
 
 /// What the engine shows, and what it refuses.
 struct Easel { w: World, pages: Vec<(data.Read, data.Page)> = [], unread: Vec<(data.Read, data.Refused)> = [], keeps: Vec<(str, data.Refused)> = [], made: Vec<data.Place> = [], notes: Vec<str> = [] }
 
 fn easel(canvases: Vec<data.Canvas>) -> Easel {
-    let w: World = crewed().w
+    let w: World = crewed_plot().w
     w.boards[0].canvases = [json.keep(canvas.clone()) for canvas in canvases]
     Easel { w }
 }
@@ -145,27 +145,6 @@ test "slow queries are checked for a minute in all, and the rest are named" {
     }
 }
 
-/// Every query takes that many seconds.
-layer Slow(takes: i64): data.Engine needs { std.sys.Clock } {
-    fn act(_ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
-    fn read(_what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
-        std.sys.Clock.sleep(std.time.seconds(takes))
-        .Query(data.Series { columns: ["time"], rows: [["1"]], timed: true })
-    }
-    fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
-}
-
-test "slow queries are checked for a minute in all, and the rest are named" {
-    let queries: Map<str, data.CanvasQuery> = Map.new()
-    for name in ["a", "b", "c"] { queries.insert(name.clone(), up(name)) }
-    for (takes, rest) in [(29i64, ""), (30, "\"c\""), (60, "\"b\", \"c\""), (20, "")] {
-        provide { std.sys.Clock.Test } { provide { Slow(takes) } {
-            let warnings: Vec<str> = a_call("canvas_publish", "{}", CAPTAIN, false).try_queries(queries)
-            assert warnings == (if rest.is_empty() { [] } else { ["The queries took a minute. Not checked after that: $rest."] })
-        } }
-    }
-}
-
 test "a canvas is read by its id, its link, or as the latest" {
     let e: Easel = easel([a_canvas("old", "Old", 5), a_canvas("plan", "Plan", 1), a_canvas("mid", "Mid", 3)])
     e.w.boards[0].canvases[1].value.summary = .Some("Where it stands")
@@ -216,7 +195,7 @@ test "several canvases go at once, and what stays says why" {
     let kept: str = "\"Main\" (main): That canvas is a favorite. ${a_call("", "{}", .Agent, false).fence.inline("Main")}"
     assert did.words() == "Deleted 2 canvases: \"A\", \"B\". \"Garden\" has 1 canvas left.\nKept:\n- $kept\n- nope: no such canvas"
     assert did.at("id") == "a" && did.at("deleted") == r#"["a","b"]"# && did.at("kept.1") == "nope: no such canvas" && did.at("remaining") == "1"
-    assert did.drawn() == [.Delete { board: garden, canvas: page_of("a") }, .Delete { board: garden, canvas: page_of("b") }]
+    assert did.drawn() == [.Delete { board: garden, canvas: a_page("a") }, .Delete { board: garden, canvas: a_page("b") }]
     // Each is a change of its own.
     assert did.asks[0].change != did.asks[1].change
     let nothing: Did = e.captain("canvas_delete", r#"{"id":"main"}"#)
@@ -224,7 +203,7 @@ test "several canvases go at once, and what stays says why" {
     assert e.captain("canvas_delete", r#"{"ids":[]}"#).why == "Pass `id`, or `ids` for several (see clawban_canvas_list)."
     e.keeps = []
     let main: Did = e.captain("canvas_delete", r#"{"id":"main","include_favorites":true}"#)
-    assert main.words() == "Deleted canvas \"Main\". \"Garden\" has 2 canvases left." && main.drawn() == [.Delete { board: garden, canvas: page_of("main"), with_favorite: true }]
+    assert main.words() == "Deleted canvas \"Main\". \"Garden\" has 2 canvases left." && main.drawn() == [.Delete { board: garden, canvas: a_page("main"), with_favorite: true }]
 }
 
 test "a page elsewhere is linked, shown and unlinked" {
@@ -232,7 +211,7 @@ test "a page elsewhere is linked, shown and unlinked" {
     let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let none: Did = e.captain("get_canvases", "{}")
     assert none.words() == "No canvas is linked to \"Garden\" yet. Link one with clawban_link_canvas." && none.at("canvases") == "[]" && none.at("how_to_use") == data.LINKED_CANVAS_USE
-    e.w.boards[0].linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: page_of("zz9"), title: "Backlog" })]
+    e.w.boards[0].linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: a_page("zz9"), title: "Backlog" })]
     let shown: Did = e.captain("get_canvases", "{}")
     assert shown.words() == "1 canvas(es) linked to \"Garden\"." && shown.at("canvases.0") == r#"{"id":"zz9","title":"Backlog","link":"https://studio.vitalize.build/c/zz9"}"#
     for link in ["zz9", " https://studio.vitalize.build/c/zz9?x=1 ", "studio.vitalize.build/c/zz9", "https://example.com/team/c/zz9/edit"] {
@@ -240,9 +219,9 @@ test "a page elsewhere is linked, shown and unlinked" {
         for by in [CAPTAIN, .CardAgent { board: garden, card: n<base.of.Card>(11) }] {
             let did: Did = e.by(by, "link_canvas", "{\"canvas\":\"$link\",\"title\":\"Backlog\"}")
             assert did.words() == "Linked canvas \"Backlog\" to \"Garden\". ${open_in_clawban(board_link(garden))}" && did.at("canvases.0.id") == "zz9"
-            assert did.drawn() == [.Link { board: garden, canvas: page_of("zz9"), title: .Some("Backlog") }]
+            assert did.drawn() == [.Link { board: garden, canvas: a_page("zz9"), title: .Some("Backlog") }]
         }
-        assert e.captain("unlink_canvas", "{\"canvas\":\"$link\"}").drawn() == [.Unlink { board: garden, canvas: page_of("zz9") }]
+        assert e.captain("unlink_canvas", "{\"canvas\":\"$link\"}").drawn() == [.Unlink { board: garden, canvas: a_page("zz9") }]
     }
     for bad in ["", "no good", "ab", "https://studio.vitalize.build/x/zz9", "https://c/zz9", "https://studio.vitalize.build/c", "a.b.c"] {
         let did: Did = e.captain("link_canvas", "{\"canvas\":\"$bad\"}")

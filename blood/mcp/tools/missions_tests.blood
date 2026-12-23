@@ -195,7 +195,7 @@ test "a question the user answered in the chat is named by its place, its id or 
 test "an update says what was recorded and who hears of it" {
     let m: data.Mission = planned(1, "Beds")
     m.questions = [a_question(5, "How deep?")]
-    let p: Plot = plot([data.MissionRow { next: ["Continue S2", "Cancel mission…"], ..row(m) }])
+    let p: Plot = plot([data.MissionRow { next: [.Continue { wave: 2, stages: ["S2"], shared: true }, .Cancel(data.CancelPreview {})], ..row(m) }])
     p.after[0].mission.decisions = [a_decision(1, "How deep?", "30 cm")]
     let args: str = r#"{"continue":"s2","decided":[{"question":"Q1","answer":"30 cm"}],"pending_amendment":{"reason":"r","summary":"s"},"escapes":[{"stage":"S1","kind":"plan","description":"d"}]}"#
     p.answer.notes = ["Start S2 now.", "Proposed pending Amendment #1.", "Recorded 1 escape.", "[Clawban] Decision D1"]
@@ -219,6 +219,8 @@ test "an update says what was recorded and who hears of it" {
     p.after[0].mission.mate = .Some(json.keep(settled))
     p.answer.notes = []
     assert p.by(MATE, "update_mission", r#"{"continue":"S2"}"#).words().ends_with("Pressed Continue to S2; the board's captain has been told to start it.")
+    p.before[0].next = [.Continue { wave: 2, stages: ["S2", "S3"], shared: true }]
+    assert p.by(MATE, "update_mission", r#"{"continue":"S2"}"#).words().ends_with("Pressed Continue to Wave 2 (S2, S3); the board's captain has been told to start it.")
 }
 
 test "a plan goes in with its stages in order, and names what it builds on" {
