@@ -30,7 +30,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Import, t: kit.Theme) {
             screens.pick.trouble(mut v, s.trouble, t)
         }
     }, { mut v =>
-        screens.pick.foot(mut v, screens.pick.Foot { words: s.foot(), close: if s.is_first { "Done" } else { "Cancel" }, go: s.verb(), can_go: s.can_go(), busy: s.sent.is_some() }, t, .Close, .Go)
+        kit.foot(mut v, kit.Foot { words: s.foot(), close: if s.is_first { "Done" } else { "Cancel" }, go: s.verb(), can_go: s.can_go(), busy: s.sent.is_some() }, t, .Close, .Go)
     })
 }
 
@@ -109,9 +109,9 @@ priv fn draw_found(mut v: ui.View<In>, s: Import, t: kit.Theme) {
     let what: screens.pick.Found = match s.found {
         .Looking => .Looking { title: looking }
         .Failed { why } => .Failed { title: failed, why: why.clone() }
-        .Here => if shown.is_empty() { .Nothing { icon, title: none } } else { .Here }
+        .Here => if shown.is_empty() { .Nothing { icon, title: none, why: "" } } else { .Here }
     }
-    screens.pick.found(mut v, "Results", s.find, what, t, finds) { mut v, i => draw_line(mut v, s, shown[i], t) }
+    screens.pick.results(mut v, "Results", s.find.rows, what, t, finds) { mut v, i => draw_line(mut v, s, shown[i], t) }
 }
 
 /// The one at that place in `issues` or `all`.
@@ -126,7 +126,7 @@ priv fn draw_line(mut v: ui.View<In>, s: Import, at: u64, t: kit.Theme) {
 priv fn draw_issue(mut v: ui.View<In>, s: Import, issue: data.Issue, t: kit.Theme) {
     let (name, on) = (issue.link.identifier.clone(), s.has_issue(issue))
     let l = screens.pick.Line { at_once: true, key: issue_key(issue), title: issue.title.clone(), spoken: "$name ${issue.title}${if on { ", on this board" } else { "" }}", help: if on { "Already on this board: selects its card" } else { "Import $name" } }
-    screens.pick.line(mut v, l, s.find, t, finds, { mut v => kit.badge(mut v, "id", name, kit.BadgeLook { as_: .Mono }, t) }, { mut v =>
+    screens.pick.line(mut v, l, s.find.rows, t, finds, { mut v => kit.badge(mut v, "id", name, kit.BadgeLook { as_: .Mono }, t) }, { mut v =>
         if on { kit.badge(mut v, "on", "On board", kit.BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
     })
 }
@@ -159,7 +159,7 @@ priv fn draw_thread(mut v: ui.View<In>, s: Import, one: data.Importable, thread:
             help: if one.on is .Some(on) { "Already on ${on.name}: selects its card" } else { "Double-click or press Return to import" }
         }
     }
-    screens.pick.line(mut v, l, s.find, t, finds, { mut v =>
+    screens.pick.line(mut v, l, s.find.rows, t, finds, { mut v =>
         if thread.pane.is_some() { kit.symbol(mut v, "icon", "terminal", t.icon(.Body), t.color(.TextDim)) }
     }, { mut v =>
         if on != "" { kit.badge(mut v, "on", on, kit.BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
