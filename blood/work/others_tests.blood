@@ -28,7 +28,7 @@ test "a file is made, replaced with its mode, and removed, and a link stays a li
         provide { OtherFiles } {
             assert outside.Others.load(file)?.is_none()
             outside.Others.save(file, .None, bytes("old"))?
-            assert outside.Others.load(file)? == bytes("old") && std.sys.Fs.lstat(file)?.mode & 511 == 420
+            assert outside.Others.load(file)? == bytes("old") && std.sys.Fs.lstat(file)?.mode & 511 == 384
             for mode in [416u32, 438, 384] {
                 allow(file, mode)?
                 outside.Others.save(file, bytes("old"), bytes("new"))?
@@ -68,6 +68,32 @@ test "what somebody else wrote meanwhile is never written over or removed" {
             assert failure(try outside.Others.save(file, bytes("theirs"), bytes("new"))).why == CHANGED && names(h.path)?.is_empty()
             // Neither a folder nor a pipe is a file, and a path has to be whole.
             for path in [h.path.clone(), "t3.json"] { assert failure(try outside.Others.load(path)).fault is .Refused }
+        }
+    }
+}
+
+test "what is missing of a folder is made for the user alone, below one that is there" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let at = h.path.clone()
+        for way in ["elsewhere", "open"] { std.sys.Fs.create_dir_mode("$at/$way", 493)? } // 0755
+        std.sys.Fs.symlink("$at/elsewhere", "$at/link")?
+        std.sys.Fs.symlink("$at/nowhere", "$at/dead")?
+        std.sys.write_text("$at/file", "x")?
+        std.sys.Fs.symlink("$at/file", "$at/filed")?
+        provide { OtherFiles } {
+            // Twice, and also a link and below one.
+            for folder in ["a/b", "a/b", "open", "open/c", "link", "link/config"] { outside.Others.make_folder("$at/$folder", at)? }
+            for (folder, mode) in [("a", 448u16), ("a/b", 448), ("open", 493), ("open/c", 448), ("elsewhere", 493), ("elsewhere/config", 448)] {
+                assert std.sys.Fs.lstat("$at/$folder")?.mode & 511 == mode
+            }
+            assert std.sys.Fs.lstat("$at/link")?.kind is .Symlink
+            let before = names(at)?
+            for (folder, under) in [("$at/dead", at.clone()), ("$at/filed", at.clone()), ("$at/file", at.clone()), ("$at/file/d", at.clone()), (at.clone(), at.clone()), ("$at/a/../d", at.clone()), ("$at/gone/d", "$at/gone")] {
+                assert failure(try outside.Others.make_folder(folder, under)).fault is .Refused
+            }
+            assert names(at)? == before
         }
     }
 }
@@ -239,7 +265,7 @@ test "a dry run starts nothing that doesn't say it reads, and changes no file" {
             let run = rex([])
             run.reads = false
             assert failure(try outside.Programs.run(run)).fault is .DryRun && failure(try outside.Programs.follow(run)).fault is .DryRun
-            assert failure(try outside.Others.save("${h.path}/new", .None, bytes("x"))).fault is .DryRun
+            assert failure(try outside.Others.save("${h.path}/new", .None, bytes("x"))).fault is .DryRun && failure(try outside.Others.make_folder("${h.path}/new", h.path)).fault is .DryRun
             assert !std.sys.Fs.exists(ran)? && !std.sys.Fs.exists("${h.path}/new")?
             assert outside.Programs.run(rex([]))?.output == "hi\n" && std.sys.Fs.exists(ran)?
         } } }

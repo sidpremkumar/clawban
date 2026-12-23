@@ -75,7 +75,7 @@ budget in `scripts/budget.txt`.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
-| `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
+| `json` | `Kept` and what else `std.json` lacks. `edit.blood` changes one part of somebody else's JSON file and no other byte, for the hooks and `t3.json`; `reading.blood` reads odd JSON a field at a time. Both count in step 6 | | 5 | 110 | 40 |
 | `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,200 | 590 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 480 | 555 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 30 |
@@ -421,7 +421,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
-  lines' tools. `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
+  lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
+  `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
   (`Desktop`).
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to

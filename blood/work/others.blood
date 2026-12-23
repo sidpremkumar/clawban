@@ -3,8 +3,9 @@
 namespace work
 
 const MOST_FILE: u64 = 16_777_216
-/// Readable by all, as an editor makes a file. One that is there keeps its own.
-const NEW_FILE_MODE: u32 = 420 // 0644
+/// For the user alone: a new file can be the copy of one with keys in it. One that is there keeps its own.
+const NEW_FILE_MODE: u32 = 384 // 0600
+const NEW_FOLDER_MODE: u32 = 448 // 0700
 
 pub layer OtherFiles: outside.Others needs { Sys, std.os.Libc, std.sys.Fs, std.sys.Random } {
     fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { whole(path)? }
@@ -15,6 +16,24 @@ pub layer OtherFiles: outside.Others needs { Sys, std.os.Libc, std.sys.Fs, std.s
             std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "The file can't be changed.", quoted: kind.message() },
             _ => ?
         }
+    }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } {
+        try { make(folder, under)? } catch {
+            std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "The folder can't be made.", quoted: kind.message() },
+            _ => ?
+        }
+    }
+}
+
+priv fn make(folder: str, under: str) needs { std.sys.Fs } fails { outside.Failed, std.sys.IoError } {
+    if !outside.is_below(folder, under) { fail refused("That isn't a folder below $under.") }
+    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(under))?.kind is .Dir) { fail refused("$under isn't a folder.") }
+    let at = under.clone()
+    for name in folder[under.len() + 1..].clone().split("/") {
+        at = "$at/$name"
+        std.sys.Fs.create_dir_mode(at, NEW_FOLDER_MODE) catch { e => if !(e.kind is .Exists) { fail e } }
+        // What is there already may be something else. A link will do when it leads to a folder.
+        if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))?.kind is .Dir) { fail refused("$at isn't a folder.") }
     }
 }
 
