@@ -25,7 +25,8 @@ app itself: a scene that is always disturbed by "a busy Mac" while the Mac is qu
 over 100% of a core runs (20% for `replayd`, `shot` and `eyes`), nor the whole app while the update lab runs or 47822 is taken.
 
 **With `--memory`** only memory and frames at rest are measured (idle, hidden, long chat), so that a busy Mac doesn't matter. Fixed on
-2026-12-22, before the first of these runs. The limits on compilers and load above don't count here. A run is spoiled instead by any of these,
+2026-12-22, before the first of these runs. The limits on compilers and load above don't count here. It still doesn't start beside a Rust or
+Blood check, which can make the Mac swap. A run is spoiled instead by any of these,
 from the first second to the last:
 - the Mac's memory pressure isn't normal, its swap grows or shrinks, or a page is swapped in or out;
 - the window changes its size. The table gives the size of every scene, and rounds of another size aren't compared;
