@@ -131,3 +131,58 @@ fn a_dragged_repo_marks_only_where_it_lands() {
     };
     assert_eq!(redone(&mut rig, over), (0, 1));
 }
+
+/// What the tree of changed files lists, top to bottom.
+fn tree(rig: &Rig) -> Vec<String> {
+    let elements = rig.rt.elements();
+    let rows = elements.iter().filter(|e| e.role == "treeitem");
+    rows.filter_map(|e| e.accessible_name.clone()).collect()
+}
+
+/// How often the tree was built, and the files under each folder listed.
+fn trees(rig: &Rig) -> [u64; 2] {
+    pull(rig).tree.counts()
+}
+
+#[test]
+fn a_redraw_builds_no_tree_of_files_again() {
+    let mut rig = scene("pr_review/files");
+    let (all, before) = (tree(&rig), trees(&rig));
+    assert!(all.len() > 2);
+    rig.redraw();
+    assert_eq!(trees(&rig), before, "drawn again");
+
+    let last = pull(&rig).files.last().unwrap().path.clone();
+    let on = on_show(&rig);
+    rig.update(|app, _| app.pull_mut(&on).filter = TextEdit::new(&last));
+    rig.redraw();
+    assert_eq!(trees(&rig), [before[0] + 1, before[1]], "a filter");
+    let found = tree(&rig);
+    assert!(found.len() < all.len());
+    assert!(found.iter().any(|row| row.starts_with(&last)));
+
+    // GitHub has one file less.
+    rig.update(|app, _| {
+        let pull = app.pull_mut(&on);
+        pull.filter = TextEdit::default();
+        Arc::make_mut(&mut pull.files).pop();
+    });
+    assert!(!tree(&rig).iter().any(|row| row.starts_with(&last)));
+}
+
+#[test]
+fn a_folder_counts_the_files_that_are_viewed() {
+    let mut rig = scene("pr_review/files");
+    let folder = |rig: &Rig| {
+        let rows = tree(rig).into_iter();
+        rows.filter(|row| row.ends_with(" viewed") && row.contains(" of "))
+            .collect::<Vec<_>>()
+    };
+    let before = folder(&rig);
+    let path = pull(&rig).files[0].path.clone();
+    let (made, built) = (trees(&rig), path.contains('/'));
+    assert!(built, "the scene's files are in folders");
+    rig.update(|app, tx| app.toggle_viewed(&path, tx));
+    assert_ne!(folder(&rig), before);
+    assert_eq!(trees(&rig), made, "no file changed");
+}
