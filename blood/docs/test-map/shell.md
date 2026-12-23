@@ -54,4 +54,6 @@ New here, without a Rust test because Rune does it:
 - `shell/menu_tests.blood`: menus as text for AppKit.
 - `scripts/drain_test.sh`: closed windows, menus, boxes to write in and views in slots don't outlive the turn. Without a window on
   the screen; the loop's own call is only looked for in its source.
+- `scripts/frame_test.sh`: a frame shown at once with the native views isn't covered by the one right before it, also when the GPU
+  takes too long. Core Animation draws into a picture, without a window; the loop's own call is only looked for in its source.
 - `scripts/drive/cases/mac/scroll.txt`, filmed with `scripts/drive/film.swift`: native views move with what is drawn.
