@@ -144,7 +144,8 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
     Seat { board: base.Id<base.of.Board>, seat: Seat, thread: Option<base.TextId<base.of.Thread>> }
     /// A new thread takes over with the old one's handoff.
     Replace { board: base.Id<base.of.Board>, seat: Seat }
-    Tell { board: base.Id<base.of.Board>, seat: Seat, text: str }
+    /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
+    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, to: Option<str>, text: str }
     NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, title: str, text: str, action: Option<str> }
