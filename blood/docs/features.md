@@ -24,7 +24,7 @@ line here is open**, that is until every line says "merged".
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | being built | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
-| Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
+| Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | in PR #621 | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
 | The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
 | The program keeps the MCP server running | 6 | 6a, right after the program | not begun | 10 / – |
@@ -47,7 +47,7 @@ line here is open**, that is until every line says "merged".
 | The Inbox | 8 | 6a | being built | – |
 | Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
-| Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | being built | 330 / 200, with the next one |
+| Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | in PR #625 | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | not begun |  |
 | Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
@@ -86,4 +86,9 @@ line here is open**, that is until every line says "merged".
 | The Getting Started tour, and Diagnostics | 8 | 6e | not begun | 500 / 167 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
+| The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
+| What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |
+| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
+| VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
+| The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |

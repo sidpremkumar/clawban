@@ -3,7 +3,7 @@ namespace work
 
 /// `home` is what `~` stands for: T3 Code may write a path that way. Every program that would change something, and the change of
 /// `t3.json`, go through the services below, so `outside.DryRun` between them and this holds all of it back.
-pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.Others, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
         match what {
             .Repos => clove_repos(home)?
