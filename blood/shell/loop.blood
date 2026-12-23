@@ -32,6 +32,8 @@ priv struct Pane<Win, Msg> {
     ticking: bool = false
     /// How many times in a row its newest frame didn't get on screen.
     misses: u64 = 0
+    /// The web pages as `native/page.m` has them.
+    pages: Vec<Page> = []
 }
 
 pub struct Loop<A, Win, Msg> {
@@ -43,6 +45,8 @@ pub struct Loop<A, Win, Msg> {
     priv bar: Menu<Msg>
     /// Whether the app may want another menu bar than `bar`.
     priv bar_old: bool = false
+    /// The same for web pages.
+    priv pages_old: bool = false
     priv opened: u64 = 0
     /// The last of the app's own times that was answered.
     priv looked: Option<u64> = .None
@@ -152,6 +156,7 @@ fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost,
         let at = many - 1 - i
         if !l.panes[at].gone { continue }
         if l.panes.try_remove(at) is .Some(old) {
+            Native.page_keep(old.shell.host_handle(), [])
             Native.pictures_drop(old.shell.host_handle())
             old.scene.close()
             old.shell.close()
@@ -169,6 +174,7 @@ priv fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + 
         p.scene.invalidate()
     }
     l.bar_old = true
+    l.pages_old = true
     let tints: Vec<f32> = []
     for tone in std.Variants.values<kit.Tone>() {
         let c = App.theme(l.seat.app).color(tone)
@@ -188,6 +194,39 @@ priv fn Loop.sync_bar<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>) need
     let bar = App.menus(l.seat.app)
     if bar.lines() != l.bar.lines() { Native.bar(bar.lines()) }
     l.bar = move bar
+}
+
+/// Opens, reloads and closes web pages as the app lists them now, before the frame that has their slots.
+priv fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    if !l.pages_old { return }
+    l.pages_old = false
+    for p in mut l.panes {
+        if p.gone { continue }
+        let host = p.shell.host_handle()
+        let pages = App.pages(l.seat.app, p.win)
+        for page in pages {
+            let slot = page.slot
+            let was: Option<Page> = .None
+            for old in p.pages { if old.slot == slot { was = .Some(old) } }
+            if !(was is .Some(old) && old.version == page.version) {
+                let _ = Native.page_show(host, slot, std.bytes.of_str(kit.web_document(App.page_html(l.seat.app, p.win, slot))), if page.clear { 1 } else { 0 })
+            }
+            if !(was is .Some(old) && old.zoom == page.zoom) { Native.page_zoom(host, slot, page.zoom) }
+        }
+        let slots: Vec<u32> = [page.slot for page in pages]
+        Native.page_keep(host, slots)
+        p.pages = move pages
+    }
+}
+
+/// Hands the app what its pages said.
+priv fn Loop.hear_pages<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    while next_page_event() is .Some(said) {
+        let host = said.host
+        let .Some(i) = l.panes.view_of().find_index({ p => p.shell.host_handle() == host }) else { continue }
+        let win = l.panes[i].win
+        l.hear(.Page { win, slot: said.slot, it: said.it.clone() })
+    }
 }
 
 priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Reduced } else { .Full } }
@@ -273,6 +312,9 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
+            .Tell { win, slot, name, json } => if l.panes.view_of().find_index({ p => p.win == win }) is .Some(i) {
+                Native.page_tell(l.panes[i].shell.host_handle(), slot, std.bytes.of_str(name), std.bytes.of_str(json))
+            }
         }
     }
 }
@@ -335,12 +377,10 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
     }
     let moving = p.scene.wants_frame_now()
     if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
-        let slots: Vec<SlotAt> = [slot_at(s) for s in p.scene.surfaces()]
+        let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]
         let out = Native.frame_out(p.shell.host_handle()) == 1
-        Native.slots_place(p.shell.host_handle(), slots, 0)
+        Native.slots_place(p.shell.host_handle(), slots)
         p.misses = misses_after(p.misses, p.shell.present(mut p.scene, kind, moving), out)
-        // Blood makes the view for a dialog as it shows the dialog's first frame, so what moves in it can't go in earlier.
-        if slots.view_of().any({ s => s.over == 1 }) { Native.slots_place(p.shell.host_handle(), slots, 1) }
         p.ticking = moving
     }
     if p.wanted && !p.shown {
@@ -349,14 +389,49 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
     }
 }
 
-priv fn slot_at(s: ui.engine.SurfacePlacement) -> SlotAt {
-    let shown: u32 = if s.visible { 1 } else { 0 }
-    let over: u32 = if s.overlay { 1 } else { 0 }
-    SlotAt { id: s.slot_id, shown, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h, clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl, over }
+priv fn slot_at<Msg>(w: ui.Scene<Msg>, i: u64) -> SlotAt {
+    let s = w.surfaces()[i]
+    let node = w.slab.v.decl.surfaces[i].node
+    let part = ui.engine.clip_to(s.clip, s.rect)
+    let under = w.slab.out.hits.view_of().any({ h => h.blocks && h.node > node && ui.engine.clip_to(h.at, part) == part })
+    let (cut, light): (ui.Rect, f32) = if s.overlay { covered(w, node.to_u64(), part) } else { (ui.Rect.zero(), 1.0) }
+    let is: u32 = (if s.visible { 1 } else { 0 }) + (if s.overlay { 2 } else { 0 }) + (if under { 4 } else { 0 })
+    SlotAt {
+        id: s.slot_id, is, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h
+        clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl
+        cut_x: cut.x, cut_y: cut.y, cut_w: cut.w, cut_h: cut.h, light
+    }
+}
+
+/// The piece of `part` that lies behind something solid drawn after `node`, such as a list, a menu or a second dialog's panel: one
+/// box round it if there are several. And how much light what darkens all of `part`, as a second dialog does, leaves of it.
+priv fn covered<Msg>(w: ui.Scene<Msg>, node: u64, part: ui.Rect) -> (ui.Rect, f32) {
+    let light: f32 = 1.0
+    let shown = w.slab.shown
+    let (left, top, right, bottom): (f32, f32, f32, f32) = (part.x + part.w, part.y + part.h, part.x, part.y)
+    for k in node + 1..shown.presented.len() {
+        if !shown.style[k].overlay { continue }
+        let solid = if shown.style[k].bg is .Some(bg) { bg.a * shown.alpha[k] } else { 0.0 }
+        let both = ui.engine.clip_to(ui.engine.clip_to(shown.clip[k], shown.presented[k]), part)
+        if !(solid > 0.0 && both.w > 0.0 && both.h > 0.0) { continue }
+        if solid < 0.9 {
+            if both == part { light *= 1.0 - solid }
+            continue
+        }
+        left = std.num.min(left, both.x)
+        top = std.num.min(top, both.y)
+        right = std.num.max(right, both.x + both.w)
+        bottom = std.num.max(bottom, both.y + both.h)
+    }
+    (if left < right && top < bottom { ui.Rect { x: left, y: top, w: right - left, h: bottom - top } } else { ui.Rect.zero() }, light)
 }
 
 /// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
-pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ _ => }) }
+
+/// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
+/// before any press is answered, and again when all is.
+pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
     l.refresh()
     if l.quit || l.panes.len() == 0 { return false }
     l.look_around()
@@ -364,6 +439,7 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
     l.run_timers(now)
     l.look_again(now)
     l.refresh()
+    l.sync_pages()
     let misses: u64 = 0
     let moving = false
     let due: Option<u64> = .None
@@ -391,7 +467,9 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
     for i in 0..l.panes.len() {
         // The first one's wait ends for an event of any window.
         let n = l.poll(i, if i == 0 { wait } else { 0 }, mut events)
-        l.answer(i, composed(l.panes[i].shell.host_handle()), events[0..n])
+        l.answer(i, composed(l.panes[i].shell.host_handle()), [])
+        keep(l.seat.app)
+        l.answer(i, [], events[0..n])
     }
     l.hear_pictures()
     loop {
@@ -399,6 +477,8 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
         if line < 0 { break }
         if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
     }
+    l.hear_pages()
+    keep(l.seat.app)
     !l.quit
 }
 

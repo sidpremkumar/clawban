@@ -15,6 +15,8 @@ namespace data
 
 /// Who reviewed or checked: the board's minion, or the mission's own mate.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RunBy { Minion, Mate }
+/// Whose words an answer or a Continue came in: the user's own, or those of a coordinator that passed them on.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum AnswerVoice { User, Captain, Mate }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum ProofSource { Pr, Mate }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "UPPERCASE") pub enum StageSize { Xs, S, M, L, Xl }
 
@@ -26,6 +28,8 @@ const LONG_AGO: base.Moment = base.Moment { ms: 0 }
     @std.Json(omit_empty: true, rename: "cardID") pub card_id: Option<base.Id<base.of.Card>> = .None
     @std.Json(omit_empty: true) pub checkpoint_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true) pub continued_at: Option<base.Moment> = .None
+    /// Who pressed Continue, as for `Decision.answered_by`.
+    @std.Json(omit_empty: true) pub continued_by: Option<AnswerVoice> = .None
     /// `.None` when the plan didn't say, which isn't the same as none.
     @std.Json(omit_empty: true, rename: "depStageIDs") pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
     pub id: base.Id<base.of.Stage>
@@ -41,8 +45,14 @@ const LONG_AGO: base.Moment = base.Moment { ms: 0 }
     @std.Json(omit_empty: true) pub write_scopes: Option<Vec<str>> = .None
 }
 
-@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
-pub struct Decision { pub answer: str, pub answered_at: base.Moment = LONG_AGO, pub number: u32, pub question: str }
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Decision {
+    pub answer: str
+    pub answered_at: base.Moment = LONG_AGO
+    /// `missions` sets it from who asked, never from what they say. `.None` is "not known": the Rust app drops the key.
+    @std.Json(omit_empty: true) pub answered_by: Option<AnswerVoice> = .None
+    pub number: u32
+    pub question: str
+}
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Question {
     pub asked_at: base.Moment = LONG_AGO

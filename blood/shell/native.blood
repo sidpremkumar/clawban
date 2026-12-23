@@ -1,4 +1,5 @@
-/// The Objective-C under native/. A function a card adds for its own view goes in a service of its own, not here.
+/// The Objective-C under native/. A function a card adds for its own view goes in a service of its own, not here,
+/// unless the loop calls it: then every app would have to provide it.
 namespace shell
 
 /// Where a slot is in the frame about to be shown: points from the content's top left.
@@ -6,7 +7,9 @@ namespace shell
 @derive(Copy)
 pub struct SlotAt {
     id: u32
-    shown: u32
+    /// Bits: 1 is shown, 2 is in something drawn over the rest, such as a dialog, and 4 has such a thing over it that takes its
+    /// clicks and keys.
+    is: u32
     x: f32
     y: f32
     w: f32
@@ -16,8 +19,13 @@ pub struct SlotAt {
     clip_w: f32
     clip_h: f32
     radius: f32
-    /// Whether it is in something drawn over the rest, such as a dialog.
-    over: u32
+    /// The piece of it that something later in the front hides. Nothing at all is no such piece.
+    cut_x: f32
+    cut_y: f32
+    cut_w: f32
+    cut_h: f32
+    /// How much of its light is left under a second dialog that darkens it: 1 for all.
+    light: f32
 }
 
 pub extern service Native {
@@ -33,7 +41,7 @@ pub extern service Native {
     fn seen(host: u64) -> u64 = "shell_seen";
     /// Waits until the window's last frame can't cover the next one any more. 0 if that took too long.
     fn frame_out(host: u64) -> u64 = "shell_frame_out";
-    fn slots_place(host: u64, slots: [SlotAt], after: u64) = "shell_slots_place";
+    fn slots_place(host: u64, slots: [SlotAt]) = "shell_slots_place";
     fn moving_run(host: u64, run: u64) = "shell_moving_run";
     fn tints(parts: [f32]) = "shell_tints";
     fn bar(lines: [u8]) = "shell_bar";
@@ -44,4 +52,12 @@ pub extern service Native {
     fn pictures_drop(host: u64) = "shell_pictures_drop";
     fn open_media(path: [u8]) = "shell_open_media";
     fn popup(host: u64, x: f32, y: f32, lines: [u8]) -> i64 = "shell_popup";
+    fn page_show(host: u64, slot: u32, html: [u8], clear: u64) -> u64 = "shell_page_show";
+    fn page_zoom(host: u64, slot: u32, zoom: f32) = "shell_page_zoom";
+    fn page_tell(host: u64, slot: u32, name: [u8], json: [u8]) = "shell_page_tell";
+    fn page_keep(host: u64, slots: [u32]) = "shell_page_keep";
+    fn page_next(mut head: [u64]) -> u64 = "shell_page_next";
+    fn page_take(mut text: [u8]) = "shell_page_take";
+    fn page_passes(up: u64, down: u64, dx: f64, dy: f64) -> u64 = "shell_page_passes";
+    fn page_opens(url: [u8], since: f64) -> u64 = "shell_page_opens";
 }

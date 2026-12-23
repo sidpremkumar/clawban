@@ -1,0 +1,14 @@
+/// The HTML that a web page is really given: the page as it came, behind a policy that lets it load nothing.
+namespace kit
+
+/// Scripts and styles must be in the page itself; pictures, fonts and sound may be `data:` URLs.
+pub const WEB_POLICY: str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+
+/// `html` may be a part of a page or a whole one. Ours is always the whole `<head>`, so the policy is in force before anything
+/// of the page's own, and the page is never searched for a place to put it. The browser folds a page that brings its own
+/// document into ours: its `<html>` and `<body>` add their attributes, and its styles, title and scripts work from the body.
+pub fn web_document(html: str) -> str {
+    // The last one: names in links aren't looked up ahead of a click.
+    let head = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"$WEB_POLICY\"><meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">"
+    "<!doctype html><html><head>$head</head><body>$html</body></html>"
+}
