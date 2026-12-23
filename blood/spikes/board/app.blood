@@ -1,0 +1,276 @@
+namespace board
+
+@derive(Copy, Eq, Show, Hash)
+pub enum Win { Main, Second, Page }
+
+/// What a right click, a Control-click, a More button or a key asks for: the card's menu, here.
+@derive(Copy, Eq, Show)
+pub struct MenuAsk { pub card: u64, pub at: Slot, pub x: f32, pub y: f32 }
+
+@derive(Copy, Eq, Show)
+pub enum BoardMsg {
+    Size { w: f32, h: f32 }
+    Down { x: f32, y: f32 }
+    Move { x: f32, y: f32 }
+    Up
+    /// The system took the pointer away.
+    Lost
+    /// A right click or a Control-click.
+    Context { x: f32, y: f32 }
+    More { at: Slot }
+    Wheel { x: f32, dy: f32 }
+    Frame
+    Landed { attempt: u64 }
+    Go { way: Way }
+    /// Space or Return.
+    Lift
+    Escape
+    MenuKey
+    /// A menu's "Move to": the column, for the card the menu was about.
+    Send { card: u64, col: u64 }
+    Popover { open: bool }
+}
+
+/// A point in the board, whose origin is under the toolbar.
+@derive(Copy, Eq, Show)
+pub struct Pt { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+pub struct Board {
+    pub cols: Vec<Column>
+    pub drag: Drag = .Idle
+    pub focus: Slot = Slot { col: 0, ix: 0 }
+    pub w: f32
+    pub h: f32
+    pub pointer: Pt = Pt {}
+    /// Where on the card it was pressed.
+    pub grab: Pt = Pt {}
+    priv pressed: Pt = Pt {}
+    /// Where the floating card was let go, which its landing starts from.
+    pub release: Pt = Pt {}
+    pub popover: bool = false
+    pub now_ns: u64 = 0
+    priv frame_ns: u64 = 0
+    priv attempt: u64 = 0
+    /// For the main loop to carry out: a native menu, a line for the screen reader.
+    pub menu: Option<MenuAsk> = .None
+    pub say: Option<str> = .None
+}
+
+/// How far a pressed pointer travels before the card lifts.
+priv const SLOP: f32 = 4.0
+/// Longer than both springs in view.blood take to come to rest.
+priv const LANDING_MS: u64 = 420
+
+pub fn Board.body_h(b: Board) -> f32 { (b.h - HEAD - PAD).max(0.0) }
+
+/// The held or landing card's row, taken out of its column while the card floats.
+pub fn Board.rest(b: Board, col: u64) -> Rest {
+    match b.drag.seat() {
+        .Some(s) => if s.col == col { Rest { skip: .Some(s.ix) } } else { Rest {} }
+        .None => Rest {}
+    }
+}
+
+/// Where a card at `at` is drawn in the board, the floating one taken out.
+pub fn Board.slot_xy(b: Board, at: Slot) -> Pt {
+    let col = b.cols[at.col]
+    let rest = b.rest(at.col)
+    Pt { x: col_x(at.col), y: HEAD + rest.top(col.tops, at_most(at.ix, rest.len(col.tops))) - col.scroll }
+}
+
+/// The top left of a card dragged by the pointer.
+pub fn Board.hand(b: Board) -> Pt { Pt { x: b.pointer.x - b.grab.x, y: b.pointer.y - b.grab.y } }
+
+/// The card under a point and its slot, by the same numbers `draw` places cards with.
+pub fn Board.card_at(b: Board, x: f32, y: f32) -> Option<Slot> {
+    let .Some(col) = col_at(x, b.cols.len()) else { return .None }
+    if x >= col_x(col) + COL_W || y < HEAD || y >= HEAD + b.body_h() { return .None }
+    match row_at(b.cols[col].tops, y - HEAD + b.cols[col].scroll) {
+        .Some(ix) => .Some(Slot { col, ix })
+        .None => .None
+    }
+}
+
+/// Whether a column scrolls under a held card right now, so frames have to keep coming.
+pub fn Board.scrolling(b: Board) -> bool {
+    b.drag is .Dragging { .. } && edge_speed(b.pointer.y - HEAD, b.body_h()) != 0.0
+}
+
+/// The slot under the card in hand: the column its middle is over, the row its top is at.
+priv fn aim(b: Board) -> Option<Slot> {
+    let Pt { x, y } = b.hand()
+    let .Some(col) = col_at(x + COL_W / 2.0, b.cols.len()) else { return .None }
+    if b.pointer.y < - BAR || b.pointer.y > b.h + BAR { return .None }
+    let c = b.cols[col]
+    .Some(Slot { col, ix: slot_at(c.tops, b.rest(col), y - HEAD + c.scroll) })
+}
+
+priv fn scroll_by(mut b: Board, col: u64, dy: f32) {
+    let total = b.cols[col].tops[b.cols[col].tops.len() - 1]
+    b.cols[col].scroll = clamp_scroll(b.cols[col].scroll + dy, total, b.body_h())
+}
+
+/// Scrolls the least that shows the card or gap at `at`.
+priv fn show(mut b: Board, at: Slot, h: f32) {
+    let rest = b.rest(at.col)
+    let top = rest.top(b.cols[at.col].tops, at_most(at.ix, rest.len(b.cols[at.col].tops)))
+    let scroll = reveal(b.cols[at.col].scroll, top, top + h + GAP, b.body_h())
+    b.cols[at.col].scroll = scroll.max(0.0)
+}
+
+priv fn sentence(b: Board, say: Say) -> str {
+    let (word, at) = match say {
+        .Lifted { at } => ("Picked up. ", at)
+        .Over { at } => ("", at)
+        .Dropped { at } => ("Dropped. ", at)
+        .Returned { at } => ("Put back. ", at)
+    }
+    let n = b.cols[at.col].cards.len()
+    let count = if b.drag.seat() is .Some(s) && s.col == at.col { n } else { n + 1 }
+    "$word${b.cols[at.col].name}, ${at.ix + 1} of $count"
+}
+
+/// One event through the rules in drag.blood, and what they ask for.
+priv fn drag(mut b: Board, event: DragEvent, mut cmds: ui.Cmds<BoardMsg>) {
+    let fx = drag_step(mut b.drag, event)
+    if fx.say is .Some(say) && fx.commit is .None { b.say = .Some(sentence(b, say)) }
+    if fx.commit is .Some((from, to)) {
+        move_card(mut b.cols, from, to)
+        if fx.say is .Some(say) { b.say = .Some(sentence(b, say)) }
+    }
+    if fx.settle is .Some(attempt) {
+        if b.drag is .Settling { to, .. } { b.focus = to }
+        cmds.after(std.time.millis(LANDING_MS.to_i64()), .Landed { attempt })
+    }
+}
+
+priv fn let_go(mut b: Board, cancel: bool, mut cmds: ui.Cmds<BoardMsg>) {
+    b.release = match b.drag {
+        .Lifted { target, .. } => b.slot_xy(target)
+        _ => b.hand()
+    }
+    b.attempt += 1
+    let attempt = b.attempt
+    drag(mut b, if cancel { .Cancel { attempt } } else { .Drop { attempt } }, mut cmds)
+}
+
+priv fn held_at(b: Board, at: Slot) -> Held { Held { card: b.cols[at.col].cards[at.ix].id, from: at } }
+
+priv fn ask_menu(mut b: Board, at: Slot, x: f32, y: f32) {
+    b.focus = at
+    b.menu = .Some(MenuAsk { card: b.cols[at.col].cards[at.ix].id, at, x, y })
+}
+
+/// The board's one update: it changes state and asks, and never draws or calls the system.
+pub fn update_board(mut b: Board, msg: BoardMsg, mut cmds: ui.Cmds<BoardMsg>) {
+    match msg {
+        .Size { w, h } => {
+            b.w = w
+            b.h = h
+            for i in 0..b.cols.len() { scroll_by(mut b, i, 0.0) }
+        }
+        .Down { x, y } => {
+            b.pointer = Pt { x, y }
+            if b.card_at(x, y) is .Some(at) {
+                // Its drawn place, before the press ends a landing that is still taking a row out.
+                b.focus = at
+                b.pressed = Pt { x, y }
+                drag(mut b, .Press { held: held_at(b, at) }, mut cmds)
+                let p = b.slot_xy(at)
+                b.grab = Pt { x: x - p.x, y: y - p.y }
+            }
+        }
+        .Move { x, y } => {
+            b.pointer = Pt { x, y }
+            if b.drag is .Pressed { .. } {
+                let (dx, dy) = (x - b.pressed.x, y - b.pressed.y)
+                if dx * dx + dy * dy < SLOP * SLOP { return }
+                b.frame_ns = 0
+                drag(mut b, .Start, mut cmds)
+            }
+            if b.drag is .Dragging { .. } { drag(mut b, .Aim { target: aim(b) }, mut cmds) }
+        }
+        .Up => let_go(mut b, false, mut cmds)
+        .Lost => let_go(mut b, true, mut cmds)
+        .Escape => let_go(mut b, true, mut cmds)
+        .Context { x, y } => {
+            if !(b.drag is .Idle | .Settling { .. }) { return }
+            if b.card_at(x, y) is .Some(at) { ask_menu(mut b, at, x, y) }
+        }
+        .More { at } => {
+            let Pt { x, y } = b.slot_xy(at)
+            ask_menu(mut b, at, x + COL_W - 34.0, y + b.cols[at.col].cards[at.ix].h - 6.0)
+        }
+        .MenuKey => {
+            if !(b.drag is .Idle) || b.focus.ix >= b.cols[b.focus.col].cards.len() { return }
+            let Pt { x, y } = b.slot_xy(b.focus)
+            let at = b.focus
+            ask_menu(mut b, at, x + CARD_PAD, y + LINE)
+        }
+        .Wheel { x, dy } => {
+            if col_at(x, b.cols.len()) is .Some(col) { scroll_by(mut b, col, dy) }
+            if b.drag is .Dragging { .. } { drag(mut b, .Aim { target: aim(b) }, mut cmds) }
+        }
+        .Frame => {
+            if !b.scrolling() {
+                b.frame_ns = 0
+                return
+            }
+            // A late frame scrolls further, but never more than a tenth of a second's worth.
+            let dt = if b.frame_ns == 0 || b.now_ns <= b.frame_ns { 0.0 } else { ((b.now_ns - b.frame_ns).to_f32() / 1.0e9).min(0.1) }
+            b.frame_ns = b.now_ns
+            let speed = edge_speed(b.pointer.y - HEAD, b.body_h())
+            if aim(b) is .Some(at) { scroll_by(mut b, at.col, speed * dt) }
+            drag(mut b, .Aim { target: aim(b) }, mut cmds)
+        }
+        .Landed { attempt } => drag(mut b, .Settled { attempt }, mut cmds)
+        .Go { way } => {
+            if b.drag is .Dragging { .. } | .Pressed { .. } { return }
+            let counts = [b.rest(i).len(b.cols[i].tops) for i in 0..b.cols.len()]
+            if b.drag is .Lifted { held, target } {
+                let to = step_slot(target, way, counts, 1)
+                let h = b.cols[held.from.col].cards[held.from.ix].h
+                show(mut b, to, h)
+                drag(mut b, .Step { target: to }, mut cmds)
+            } else {
+                b.focus = step_slot(b.focus, way, counts, 0)
+                let at = b.focus
+                if at.ix < b.cols[at.col].cards.len() {
+                    let h = b.cols[at.col].cards[at.ix].h
+                    show(mut b, at, h)
+                }
+            }
+        }
+        .Lift => match b.drag {
+            .Lifted { .. } => let_go(mut b, false, mut cmds)
+            .Dragging { .. } => {}
+            .Pressed { .. } => {}
+            _ => {
+                if b.focus.ix < b.cols[b.focus.col].cards.len() { drag(mut b, .Lift { held: held_at(b, b.focus) }, mut cmds) }
+            }
+        }
+        .Send { card, col } => {
+            if !(b.drag is .Idle | .Settling { .. }) { return }
+            let .Some(at) = find_card(b, card) else { return }
+            let last = if at.col == col { b.cols[col].cards.len() - 1 } else { b.cols[col].cards.len() }
+            // The menu's move is a lift, a step and a drop, so it follows the same rules.
+            let held = held_at(b, at)
+            drag(mut b, .Lift { held }, mut cmds)
+            b.release = b.slot_xy(at)
+            drag(mut b, .Step { target: Slot { col, ix: last } }, mut cmds)
+            b.attempt += 1
+            let attempt = b.attempt
+            drag(mut b, .Drop { attempt }, mut cmds)
+        }
+        .Popover { open } => b.popover = open
+    }
+}
+
+priv fn find_card(b: Board, id: u64) -> Option<Slot> {
+    for col in 0..b.cols.len() {
+        for ix in 0..b.cols[col].cards.len() {
+            if b.cols[col].cards[ix].id == id { return .Some(Slot { col, ix }) }
+        }
+    }
+    .None
+}

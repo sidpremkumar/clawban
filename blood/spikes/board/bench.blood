@@ -1,0 +1,82 @@
+namespace board
+
+priv const FRAMES: u64 = 2400
+priv const FRAME_NS: u64 = 8_333_333
+priv const BENCH_W: f32 = 1400.0
+priv const BENCH_H: f32 = 900.0
+
+/// Where the pointer is on a frame: down the first column and back every two seconds, over both scrolling edges.
+priv fn bench_pointer(frame: u64) -> Pt {
+    let phase = (frame % 240).to_f32() / 120.0
+    let y = if phase < 1.0 { phase } else { 2.0 - phase }
+    let sway = ((frame % 90).to_f32() / 45.0 - 1.0).abs()
+    Pt { x: PAD + 100.0 + sway * 40.0, y: BAR + 40.0 + y * (BENCH_H - BAR - 50.0) }
+}
+
+priv fn post(host: u64, kind: u64, p: Pt) needs { ui.WindowHost } {
+    let _ = ui.WindowHost.post_event(host, kind, 0, (p.x * 16.0).to_i64(), (p.y * 16.0).to_i64())
+}
+
+priv fn at_part(sorted: [u64], permille: u64) -> f64 {
+    sorted[(sorted.len() - 1) * permille / 1000].to_f64() / 1.0e6
+}
+
+/// A 20-second drag through the 2,000-card column with no window: one pointer move and one display tick a frame, 120
+/// frames a second. Each time is one whole turn of Blood's loop: routing, update, draw, layout and encoding the frame.
+/// Not `paced`, it goes flat out, as Rune's does; the edges then scroll less, because they go by the real clock.
+/// The wall time has the wait for the GPU in it too, as a headless Blood window draws to a picture and waits for that.
+pub fn bench(widths: [f32], space: f32, paced: bool) needs { ui.WindowHost, Native, std.sys.Clock, std.sys.Stdio } {
+    let b = Board { cols: made_up_board(true, widths, space), w: BENCH_W, h: BENCH_H - BAR }
+    let r = ui.app.Runner.open_headless<Win, BoardMsg>()
+    defer r.close()
+    let times: Vec<u64> = Vec.with_capacity<u64>(FRAMES)
+    let cpu: Vec<u64> = Vec.with_capacity<u64>(FRAMES)
+    let start: u64 = 0
+    let frame: u64 = 0
+    let moves: u64 = 0
+    let last: Option<Slot> = .None
+    loop {
+        let host = r.window_handle(.Main)
+        if host != 0 {
+            let p = bench_pointer(frame)
+            if frame == 0 {
+                post(host, 3, p)
+                post(host, 4, p)
+                start = std.sys.Clock.now()
+            }
+            post(host, 3, p)
+            post(host, 1, p)
+        }
+        let c0 = Native.cpu_ns()
+        let t0 = std.sys.Clock.now()
+        let more = r.next(mut b, { b, sh =>
+            sh.window(.Main, "Bench", BENCH_W, BENCH_H)
+            if b.scrolling() { sh.every("edge", std.time.millis(8), .Frame) }
+        }, { _, b, v => draw_board(b, mut v) }, { b, move m, cmds => update_board(mut b, m, mut cmds) })
+        let t1 = std.sys.Clock.now()
+        let c1 = Native.cpu_ns()
+        if !more { break }
+        b.now_ns = t1
+        if host == 0 { continue }
+        times.push(t1 - t0)
+        cpu.push(c1 - c0)
+        if b.drag is .Dragging { target, .. } && target != last {
+            last = target
+            moves += 1
+        }
+        frame += 1
+        if frame >= FRAMES { break }
+        let due = start + frame * FRAME_NS
+        if paced && due > t1 { std.sys.Clock.sleep(std.time.nanos(due - t1)) }
+    }
+    let took = (std.sys.Clock.now() - start).to_f64() / 1.0e9
+    std.sys.Stdio.eprintln("headless: ${times.len()} frames in $took s, $moves new slots, scroll ends at ${b.cols[0].scroll}")
+    report("CPU a frame", mut cpu)
+    report("wall time a frame, with the wait for the GPU", mut times)
+}
+
+priv fn report(name: str, mut times: Vec<u64>) needs { std.sys.Stdio } {
+    times.sort_by { a, b => a.cmp(b) }
+    let late = times.len() - [t for t in times if t <= FRAME_NS].len()
+    std.sys.Stdio.eprintln("$name: p50 ${at_part(times, 500)}  p95 ${at_part(times, 950)}  p99 ${at_part(times, 990)}  max ${at_part(times, 1000)} ms, $late over 8.33")
+}

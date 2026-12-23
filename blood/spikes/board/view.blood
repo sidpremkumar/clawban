@@ -1,0 +1,162 @@
+namespace board
+
+/// The gap opens and closes at one speed, so the two rows' springs always add up to one card.
+priv const OPEN: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.22, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.22, bounce: 0.0 }
+}
+priv const LAND: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.26, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.26, bounce: 0.0 }
+}
+/// Rows drawn beyond each edge, so a gap that opens just out of view is already moving.
+priv const OVER: f32 = 160.0
+
+/// Room for the window's own three buttons, which Blood draws under.
+pub const LIGHTS: f32 = 88.0
+
+priv fn rgb(hex: u32) -> Option<ui.Color> { .Some(ui.Color.from_rgb(hex, 1.0)) }
+
+priv fn pt(n: f32) -> ui.Sizing { .Fixed { pt: n } }
+
+pub fn draw_board(b: Board, mut v: ui.View<BoardMsg>) {
+    // A popover fills what it is declared in, so the window and what goes over it share one stack.
+    v.stack("root", ui.Box.fill()) { mut v => draw_window(b, mut v) }
+    draw_keys(b, mut v)
+}
+
+priv fn draw_window(b: Board, mut v: ui.View<BoardMsg>) {
+    v.col("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: rgb(0x16181d) }) }) { mut v =>
+        v.row("bar", ui.Box { h: pt(BAR), gap: 8.0, align: .Center, pad: ui.Insets { left: LIGHTS } }) { mut v =>
+            ui.kit.button(mut v, "popover", "Popover", ui.kit.ButtonStyle {}, .Dark, .Popover { open: !b.popover })
+        }
+        v.stack("board", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_columns(b, mut v) }
+        v.on_input { move e => read_input(e) }
+    }
+    // Not in the way of the board behind it: only the panel itself takes clicks.
+    let beside = ui.kit.PopoverConfig { side: .Top, align: .Start, width: 300.0, dismiss_on_outside: false }
+    ui.kit.popover(mut v, "over", b.popover, .Dark, beside, .Popover { open: false }) { mut v =>
+        v.col("text", ui.Box { gap: 8.0, h: pt(150.0) }) { mut v =>
+            v.text("a", "A popover over part of the first column", ui.StyleId.none())
+            ui.kit.button(mut v, "close", "Close", ui.kit.ButtonStyle {}, .Dark, .Popover { open: false })
+        }
+    }
+}
+
+priv fn draw_keys(b: Board, mut v: ui.View<BoardMsg>) {
+    let ways: [(ui.KeyIn, Way); 6] = [
+        (.Up, .Up), (.Down, .Down), (.Left, .Left), (.Right, .Right), (.Home, .First), (.End, .Last),
+    ]
+    for (key, way) in ways { v.key(key, ui.Mods {}, .Go { way }) }
+    v.key(.Space, ui.Mods {}, .Lift)
+    v.key(.Enter, ui.Mods {}, .Lift)
+    v.key(.F { n: 10 }, ui.Mods { shift: true }, .MenuKey)
+    // Only while there is something to put back, so a popover keeps its own Escape.
+    if !(b.drag is .Idle | .Settling { .. }) { v.key(.Escape, ui.Mods {}, .Escape) }
+}
+
+priv fn read_input(move e: ui.InputEvent) -> ui.Reply<BoardMsg> {
+    let (x, y) = (e.x, e.y)
+    match e.kind {
+        .Down { button, .. } => {
+            if button is .Right || (button is .Left && e.mods.ctrl) { return .Send(.Context { x, y }) }
+            if button is .Left { .Send(.Down { x, y }) } else { .Pass }
+        }
+        .Move => .Send(.Move { x, y })
+        .Up { button } => if button is .Left { .Send(.Up) } else { .Take }
+        .Cancel => .Send(.Lost)
+        .Wheel { dy, .. } => .Send(.Wheel { x, dy })
+        _ => .Pass
+    }
+}
+
+priv fn draw_columns(b: Board, mut v: ui.View<BoardMsg>) {
+    let floating = b.drag.floating()
+    v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: COL_GAP, pad: ui.Insets { left: PAD, bottom: PAD } }) { mut v =>
+        for i in 0..b.cols.len() {
+            let c = b.cols[i]
+            v.col_at("column", i, ui.Box { w: pt(COL_W), h: .Fill }) { mut v =>
+                let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: rgb(0x9aa3b2) })
+                v.text_box("name", "${c.name}  ${c.cards.len()}", .Fill, pt(HEAD), name)
+                draw_cards(b, i, floating, mut v)
+            }
+        }
+    }
+    if floating is .Some((_, target)) { draw_floating(b, target, mut v) }
+}
+
+priv fn draw_cards(b: Board, i: u64, floating: Option<(u64, Option<Slot>)>, mut v: ui.View<BoardMsg>) {
+    let c = b.cols[i]
+    let rest = b.rest(i)
+    let tops = c.tops
+    let (first, end) = rows_between(tops, rest, c.scroll - OVER, c.scroll + b.body_h() + OVER)
+    let hole = if b.drag.seat() is .Some(s) { b.cols[s.col].cards[s.ix].h + GAP } else { 0.0 }
+    let open_at: Option<u64> = match floating {
+        .Some((_, .Some(at))) => if at.col == i { .Some(at.ix) } else { .None }
+        _ => .None
+    }
+    let above = if open_at is .Some(ix) && ix < first { hole } else { 0.0 }
+    let at = ui.ListAt {
+        first, end, anchor: first, top: rest.top(tops, first) - c.scroll + above, sticky: .None, count: rest.len(tops)
+    }
+    v.list("cards", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }, at) { mut v =>
+        for j in first..end {
+            let ix = rest.index(j)
+            let card = c.cards[ix]
+            v.col_ix(card.id, ui.Box { w: .Fill }) { mut v =>
+                let focused = b.focus == Slot { col: i, ix } && floating is .None
+                // First in the block, so it marks the row and not something in it.
+                if focused { v.describe(ui.SELECTED, "") }
+                if floating is .Some(_) {
+                    let gap = v.spring("gap", if open_at is .Some(o) && o == j { hole } else { 0.0 }, OPEN)
+                    v.spacer("gap", .Fill, pt(gap))
+                }
+                draw_card(card, Slot { col: i, ix }, focused, false, mut v)
+                v.spacer("below", .Fill, pt(GAP))
+            }
+        }
+    }
+}
+
+priv fn draw_card(card: Card, at: Slot, focused: bool, lifted: bool, mut v: ui.View<BoardMsg>) {
+    let look = v.style(ui.Style {
+        bg: rgb(if lifted { 0x343b4a } else { 0x232730 }), radius: 8.0, border_w: 1.0
+        border: rgb(if focused || lifted { 0x6ea8fe } else { 0x2f3541 })
+        shadow_blur: if lifted { 18.0 } else { 0.0 }, shadow_dy: if lifted { 8.0 } else { 0.0 }
+        shadow_alpha: if lifted { 0.5 } else { 0.0 }
+    })
+    let title = v.style(ui.Style { font: ui.Font.sized(TITLE_PT, ui.FACE_REGULAR), color: rgb(0xe6e9ef) })
+    let small = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: rgb(0x7d8696) })
+    v.col("card", ui.Box { w: .Fill, h: pt(card.h), pad: ui.Insets.all(CARD_PAD), gap: 4.0, style: look }) { mut v =>
+        v.text_box("title", card.title, .Fill, pt(card.h - 44.0), title)
+        v.row("foot", ui.Box { h: pt(20.0), align: .Center }) { mut v =>
+            v.text_box("id", "No. ${card.id}", .Fill, pt(16.0), small)
+            let more = v.style(ui.Style {
+                font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: rgb(0x9aa3b2), bg: .Some(ui.Color.clear())
+                pad: ui.Insets.zero(), radius: 4.0
+            })
+            v.button_box("more", "More", pt(40.0), pt(20.0), more, .More { at })
+        }
+    }
+}
+
+/// The card in hand: under the pointer, over its keyboard slot, or on its way to where it lands.
+priv fn draw_floating(b: Board, target: Option<Slot>, mut v: ui.View<BoardMsg>) {
+    let .Some(seat) = b.drag.seat() else { return }
+    let card = b.cols[seat.col].cards[seat.ix]
+    let landing = b.drag is .Settling { .. }
+    let p = v.spring("land", if landing { 1.0 } else { 0.0 }, LAND)
+    let Pt { x, y } = if b.drag is .Dragging { .. } {
+        b.hand()
+    } else {
+        let to = b.slot_xy(target ?? b.focus)
+        if landing {
+            Pt { x: b.release.x + (to.x - b.release.x) * p, y: b.release.y + (to.y - b.release.y) * p }
+        } else {
+            Pt { x: v.spring("x", to.x, OPEN), y: v.spring("y", to.y, OPEN) }
+        }
+    }
+    v.col("held", ui.Box { w: pt(x + COL_W), h: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        draw_card(card, target ?? b.focus, false, true, mut v)
+    }
+}

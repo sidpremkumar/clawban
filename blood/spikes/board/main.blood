@@ -1,0 +1,189 @@
+namespace board
+
+/// The Apple-native code beside Blood: menu.m and page.m, and the test driver in drive.m.
+extern service Native {
+    fn start() = "board_start";
+    fn watch_window(host: u64) = "board_watch_window";
+    fn popup(host: u64, x: f32, y: f32, items: [u8]) -> i64 = "board_popup";
+    fn page_open(host: u64, html: [u8]) = "board_page_open";
+    fn page_place(x: f32, y: f32, w: f32, h: f32, cx: f32, cy: f32, cw: f32, ch: f32) = "board_page_place";
+    fn page_send(text: [u8]) = "board_page_send";
+    fn page_next(mut out: [u8]) -> u64 = "board_page_next";
+    fn drive() = "board_drive";
+    fn cpu_ns() -> u64 = "board_cpu_ns";
+}
+
+@derive(Copy)
+pub enum Msg {
+    Main(BoardMsg)
+    Second(BoardMsg)
+    Page(PageMsg)
+    Close { win: Win }
+    Quit
+}
+
+pub struct App {
+    main: Board
+    second: Board
+    page: PageState = PageState {}
+    show_main: bool
+    show_second: bool
+    show_page: bool
+}
+
+priv const WIN_W: f32 = 1090.0
+priv const WIN_H: f32 = 720.0
+
+/// `scene` is what the first argument says: board (the default), long, two or page; bench never gets here.
+priv fn new_app(scene: str, widths: [f32], space: f32) -> App {
+    let board = Board { cols: made_up_board(scene == "long", widths, space), w: WIN_W, h: WIN_H - BAR }
+    let second = Board { cols: made_up_board(false, widths, space), w: WIN_W, h: WIN_H - BAR }
+    App { main: move board, second: move second, show_main: scene != "page", show_second: scene == "two", show_page: scene == "page" }
+}
+
+priv fn shell(s: App, mut sh: ui.app.Shell<Win, Msg>) {
+    if s.show_main {
+        sh.window(.Main, "Board trial", WIN_W, WIN_H)
+        sh.on_close(.Close { win: .Main })
+        sh.on_change { info => .Main(.Size { w: info.w, h: info.h - BAR }) }
+    }
+    if s.show_second {
+        sh.window(.Second, "Board trial 2", WIN_W, WIN_H)
+        sh.on_close(.Close { win: .Second })
+        sh.on_change { info => .Second(.Size { w: info.w, h: info.h - BAR }) }
+    }
+    if s.show_page {
+        sh.window(.Page, "Page trial", 900.0, 640.0)
+        sh.on_close(.Close { win: .Page })
+    }
+    sh.on_quit(.Quit)
+    if s.main.scrolling() { sh.every("edge", std.time.millis(8), .Main(.Frame)) }
+    if s.second.scrolling() { sh.every("edge2", std.time.millis(8), .Second(.Frame)) }
+}
+
+priv fn draw(win: Win, s: App, mut v: ui.View<Msg>) {
+    match win {
+        .Main => v.scope("main", { move m => Msg.Main(m) }) { mut v => draw_board(s.main, mut v) }
+        .Second => v.scope("second", { move m => Msg.Second(m) }) { mut v => draw_board(s.second, mut v) }
+        .Page => v.scope("page", { move m => Msg.Page(m) }) { mut v => draw_page(s.page, mut v) }
+    }
+}
+
+priv fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Main(m) => cmds.scope({ move m => Msg.Main(m) }) { mut cmds => update_board(mut s.main, m, mut cmds) }
+        .Second(m) => cmds.scope({ move m => Msg.Second(m) }) { mut cmds => update_board(mut s.second, m, mut cmds) }
+        .Page(m) => update_page(mut s.page, m)
+        .Close { win } => {
+            match win {
+                .Main => s.show_main = false
+                .Second => s.show_second = false
+                .Page => s.show_page = false
+            }
+            if !(s.show_main || s.show_second || s.show_page) { cmds.quit() }
+        }
+        .Quit => cmds.quit()
+    }
+}
+
+/// What the menu shows for a card: one line for each column it can go to, then a line that does nothing.
+priv fn menu_items(b: Board, ask: MenuAsk) -> str {
+    let items = "Card No. ${ask.card}\n-"
+    for c in b.cols { items.push("\nMove to ${c.name}") }
+    items
+}
+
+/// Carries out what the update asked for: the menu, then the words for a screen reader.
+priv fn board_asks(mut b: Board, host: u64, mut cmds: Vec<BoardMsg>) needs { ui.WindowHost, Native, std.sys.Stdio } {
+    if std.mem.replace(mut b.menu, .None) is .Some(ask) {
+        std.sys.Stdio.eprintln("menu card=${ask.card} col=${ask.at.col} ix=${ask.at.ix} x=${ask.x} y=${ask.y}")
+        let items = menu_items(b, ask)
+        let picked = Native.popup(host, ask.x, ask.y + BAR, items)
+        std.sys.Stdio.eprintln("picked $picked")
+        if picked >= 2 { cmds.push(.Send { card: ask.card, col: (picked - 2).to_u64() }) }
+    }
+    if std.mem.replace(mut b.say, .None) is .Some(words) {
+        std.sys.Stdio.eprintln("say $words")
+        let _ = ui.WindowHost.a11y_announce(host, words, 1)
+    }
+}
+
+priv fn page_asks(mut p: PageState) -> bool needs { Native, std.sys.Stdio } {
+    if std.mem.replace(mut p.send, .None) is .Some(text) { Native.page_send(text) }
+    let buf: [u8; 4096] = [0; 4096]
+    let any = false
+    loop {
+        let n = Native.page_next(mut buf)
+        if n == 0 { break }
+        p.heard = std.text.from_utf8_lossy(buf[0..n])
+        std.sys.Stdio.eprintln("page: ${p.heard}")
+        any = true
+    }
+    any
+}
+
+/// Puts the web view where the last frame laid out its slot. `Runner` shows a frame and then waits for the next event
+/// before this can run, so while a frame is due it asks for a turn that doesn't wait: the page follows a frame late.
+priv fn place_page(mut r: ui.app.Runner<Win, Msg>) needs { Native } {
+    let .Some(ix) = r.find_slot(.Page) else { return }
+    let leased = r.take_slot(ix)
+    if move leased is .Some(lw) {
+        if lw.session.scene.surface(PAGE_SLOT) is .Some(p) && p.visible {
+            Native.page_place(p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.clip.x, p.clip.y, p.clip.w, p.clip.h)
+        } else {
+            Native.page_place(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        }
+        let due = lw.session.has_work() || lw.session.scene.wants_frame_now()
+        r.restore_slot(ix, move lw)
+        if due { r.wake_now() }
+    }
+}
+
+priv fn run_app(scene: str) needs { ui.WindowHost, Native, std.sys.Clock, std.sys.Stdio } {
+    Native.start()
+    let sizer = ui.Window.open(10.0, 10.0, "", .Dark, .Headless)
+    let widths: Vec<f32> = [sizer.measure_text(w, TITLE_PT, 0, "") for w in WORDS]
+    let space = sizer.measure_text(" ", TITLE_PT, 0, "")
+    sizer.close()
+    if scene == "bench" || scene == "flat-out" { return bench(widths, space, scene != "flat-out") }
+    let s = new_app(scene, widths, space)
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    let driven = false
+    while r.next(mut s, shell, draw, update) {
+        s.main.now_ns = r.now_ns()
+        s.second.now_ns = s.main.now_ns
+        let asks: Vec<BoardMsg> = []
+        let main = r.window_handle(.Main)
+        if main != 0 {
+            Native.watch_window(main)
+            board_asks(mut s.main, main, mut asks)
+            for m in asks { let _ = r.send(mut s, .Main, .Main(m), update) }
+        }
+        let second = r.window_handle(.Second)
+        if second != 0 {
+            asks.clear()
+            Native.watch_window(second)
+            board_asks(mut s.second, second, mut asks)
+            for m in asks { let _ = r.send(mut s, .Second, .Second(m), update) }
+        }
+        let page = r.window_handle(.Page)
+        if page != 0 {
+            Native.watch_window(page)
+            Native.page_open(page, HTML)
+            place_page(mut r)
+            if page_asks(mut s.page) { r.invalidate(.Page) }
+        }
+        if !driven {
+            driven = true
+            Native.drive()
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Native } {
+        run_app(std.sys.Env.arg(0) ?? "board")
+        0
+    }
+}
