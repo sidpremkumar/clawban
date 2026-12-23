@@ -345,6 +345,12 @@ test "labels and reviewers to choose from, also in a dry run" {
         }
         d.says([ok("[]")])
         assert outside.GitHub.names(labels)?.is_empty()
+        // Those of the repository that a pull request is in, wherever that is.
+        d.says([ok("[]")])
+        assert outside.GitHub.names(.PullLabels { pull: "https://github.com/o/r/pull/1" })?.is_empty()
+        let last = d.runs()[d.runs().len() - 1]
+        assert last.args.slice(6, 8) == ["--repo", "o/r"] && last.folder.is_none()
+        for wrong in ["https://u:p@github.com/o/r/pull/1", "https://example.com/o/r/pull/1", "o/r#1"] { assert failure(try outside.GitHub.names(.PullLabels { pull: wrong })).fault is .Refused }
         d.says([ok(r#"{"data":{"repository":{"assignableUsers":{"nodes":[{"login":"ann"}]}}}}"#)])
         assert outside.GitHub.names(.Reviewers { pull: "o/r#1" })? == [data.Named { id: "ann", name: "ann" }] && failure(try outside.GitHub.names(.Repos)).fault is .Refused
     } } } }

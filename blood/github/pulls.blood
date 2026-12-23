@@ -50,14 +50,18 @@ fn pull_in(data: std.json.Value, repo: str) -> Option<std.json.Value> {
     json.object_in(data.get_view(repo)?, "pullRequest")
 }
 
+fn repo_in(folder: str) -> Repo needs { outside.Programs } fails { outside.Failed } {
+    let remote = outside.Programs.run(outside.Run { tool: "git", args: ["-C", folder.clone(), "remote", "get-url", "origin"], reads: true })?
+    Repo.of_remote(remote.output) ?? fail outside.Failed { fault: .NotFound, why: "This repository isn't on GitHub." }
+}
+
 /// The five latest pull requests of each branch of the repository in `folder`, whatever became of them.
 fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<str>) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let names: Vec<str> = []
     for branch in branches { if base.is_branch_name(branch) && !names.contains(branch) { names.push(branch.clone()) } }
     if names.is_empty() { return [] }
     check(held)?
-    let remote = outside.Programs.run(outside.Run { tool: "git", args: ["-C", folder.clone(), "remote", "get-url", "origin"], reads: true })?
-    let repo = Repo.of_remote(remote.output) ?? fail outside.Failed { fault: .NotFound, why: "This repository isn't on GitHub." }
+    let repo = repo_in(folder)?
     let found = Found {}
     let from: u64 = 0
     while from < names.len() {

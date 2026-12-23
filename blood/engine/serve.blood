@@ -39,6 +39,8 @@ pub shareable service Outside {
     fn send(messages: Vec<Message>);
     /// What `is_set_up` names. `Within.SetUp` says what came of it.
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>);
+    /// `Lates.read` says what came of it.
+    fn read(what: data.Read, wants: Wants);
 }
 
 pub struct Server {
@@ -47,6 +49,8 @@ pub struct Server {
     guests: Map<u64, Guest>
     /// The commands that are answered later, the oldest first.
     late: Vec<Late> = []
+    /// What is being read outside.
+    reading: Vec<Reading> = []
     /// Since when no connection of the app's is open.
     priv alone_ms: i64
     priv has_quit: bool
@@ -191,6 +195,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
         .Read(what) => {
+            if s.reads(mut hub, id, what) { return }
             let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
             say(mut hub, id, page, false)
         }
