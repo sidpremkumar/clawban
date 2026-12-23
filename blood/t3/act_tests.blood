@@ -6,6 +6,9 @@ INSERT INTO orchestration_v2_projection_messages VALUES ('m2', '{\"text\":\"firs
 INSERT INTO orchestration_v2_projection_runs VALUES ('r1', 't', 1, 'running', NULL, '{}'),
   ('r3', 't', 3, 'queued', NULL, '{\"userMessageId\":\"m3\",\"queuePosition\":3}'), ('r2', 't', 2, 'queued', NULL, '{\"userMessageId\":\"m2\",\"queuePosition\":2}');"
 
+/// The user has answered what `thread-maps` asks in the sample.
+const ANSWERED: str = "UPDATE orchestration_v2_projection_turn_items SET status = 'completed' WHERE thread_id = 'thread-maps'; UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved';"
+
 fn set(run: str, status: str) -> str { "UPDATE orchestration_v2_projection_runs SET status = '$status' WHERE run_id = '$run'" }
 priv fn sent() -> World { World { ran: [outside.Ran { status: 0, output: "", errors: "" }] } }
 priv fn send(text: str, deliver: data.Deliver) -> outside.AgentAct { .Send { text: text.clone(), deliver } }
@@ -25,7 +28,7 @@ test "each act is the command T3 knows for it" {
             ("t", .Push { message: "r3", deliver: .Steer }, "\"queuedRunId\":\"r3\",\"targetRunId\":\"r1\",\"threadId\":\"t\",\"type\":\"queued-message.promote-to-steer\""),
             ("thread-maps", .Restart, "\"providerSessionId\":\"session-maps\",\"reason\":\"client-requested\",\"threadId\":\"thread-maps\",\"type\":\"provider-session.detach\""),
         ] {
-            let it = went(World {}, BUSY, id, what)?
+            let it = went(World {}, "$BUSY$ANSWERED", id, what)?
             assert it.failed.is_none()
             assert commands(it) == [want.clone()]
         }
@@ -67,10 +70,12 @@ test "nothing gets past a dry run" {
         ] {
             for token in [Option<str>.Some("sample-token"), .None] {
                 for by_user in [false, true] {
-                    let it = went(World { token: token.clone(), dry: true, by_user, ..sent() }, BUSY, id, what)?
+                    let it = went(World { token: token.clone(), dry: true, by_user, ..sent() }, "$BUSY${if what is .Restart { ANSWERED } else { "" }}", id, what)?
                     assert it.said.is_empty() && it.token == token
                     // Without a token some fail before the gate.
-                    if it.failed is .Some(why) { assert why.fault == .DryRun || token.is_none() && why.fault == .NotReady } else { assert false }
+                    // What is the user's alone fails before it for an agent.
+                    let theirs = !by_user && what is .Answer { .. }
+                    if it.failed is .Some(why) { assert if theirs { why.fault == .Refused } else { why.fault == .DryRun || token.is_none() && why.fault == .NotReady } } else { assert false }
                 }
             }
         }
@@ -104,6 +109,40 @@ test "a message sent past the queue comes next" {
 }
 
 fn failure_of(it: Went) -> outside.Failed { if it.failed is .Some(why) { why.clone() } else { failed(.Refused, "It didn't fail.") } }
+
+/// Something `BUSY`'s thread asks the user, of the type and status, and what T3 keeps with it.
+priv fn asks(kind: str, status: str, more: str = "") -> str { "$BUSY INSERT INTO orchestration_v2_projection_turn_items VALUES ('q', 't', 'r1', 9, '$kind', '$status', '', '{$more}');" }
+
+test "while an agent waits for the user, nobody else's words get past the queue" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let held = "$BUSY INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('q', 't', 'pending');"
+        let open = [asks("user_input_request", "waiting"), asks("approval_request", "pending"), asks("secret_request", "waiting", "\"secretStatus\":\"pending\""), asks("link_request", "waiting"), held.clone()]
+        let answered = [asks("user_input_request", "completed"), asks("approval_request", "completed"), asks("secret_request", "waiting", "\"secretStatus\":\"saved\""), asks("link_request", "waiting", "\"linkStatus\":\"linked\""), held.replace("pending", "resolved")]
+        for deliver in [data.Deliver.AfterTurn, .Steer, .Interrupt] {
+            let push: outside.AgentAct = .Push { message: "r3", deliver }
+            for sql in open {
+                let it = went(World { by_user: false, ..sent() }, sql, "t", send("second", deliver))?
+                assert it.failed.is_none() && it.said == ["t3 thread send t - < second"]
+                // One in the queue stays there, and that is no failure.
+                let left = went(World { by_user: false }, sql, "t", push)?
+                assert left.failed.is_none() && left.said.is_empty()
+                // With no turn to wait for, it would begin one.
+                let idle = went(World { by_user: false, ..sent() }, "$sql${set("r1", "completed")};", "t", send("second", deliver))?
+                assert failure_of(idle).fault == .NotReady && idle.said.is_empty()
+            }
+            // The user's own go as ever, and so do all once it is answered.
+            for what in [send("second", deliver), push] {
+                let as_ever = went(World { by_user: true, pauses: [set("r1", "interrupted")], ..sent() }, BUSY, "t", what)?.said
+                for (by_user, all) in [(true, open.clone()), (false, answered.clone())] {
+                    for sql in all { assert went(World { by_user, pauses: [set("r1", "interrupted")], ..sent() }, sql, "t", what)?.said == as_ever }
+                }
+            }
+        }
+        // What would end the question is the user's alone meanwhile.
+        for what in [outside.AgentAct.Stop, .Restart] { assert failure_of(went(World { by_user: false }, open[0], "t", what)?).fault == .NotReady }
+        assert kinds(went(World { by_user: true }, open[0], "t", .Stop)?) == ["run.interrupt"] && kinds(went(World { by_user: false }, answered[0], "t", .Stop)?) == ["run.interrupt"]
+    }
+}
 
 test "a message that waits is pushed in front, and what half worked says so" {
     provide { std.sys.Host, Sqlite, Writer } {

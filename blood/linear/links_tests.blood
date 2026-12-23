@@ -7,7 +7,7 @@ test "an issue is known by its address, and Linear's app opens what it can show"
         ("linear.review/acme/widgets/pull/42/files?diff=split#c1", "-", "review/acme/widgets/pull/42/files?diff=split#c1"), ("linear.review/about", "-", "-"), ("linear.app/oauth/authorize?client_id=1", "-", "-")
         ("mcp.linear.app/mcp", "-", "-"), ("linear.app.evil.example/x/issue/PLA-1", "-", "-"), ("user:pass@linear.app/v/project/x", "-", "-"), ("github.com/a/b/issue/PLA-1", "-", "-")
     ] {
-        assert (identifier("https://$web") ?? "-") == issue
+        assert (data.issue_named("https://$web") ?? "-") == issue
         assert app_url("https://$web") == (if app == "-" { .None } else { .Some("linear://linear.app/$app") })
     }
     assert app_url("linear://linear.app/v/issue/PLA-1").is_none()

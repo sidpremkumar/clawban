@@ -4,34 +4,21 @@ namespace engine
 
 const NOT_KNOWN: str = "Clawban doesn't know whether the picture was made. Look for it, or ask for a new one."
 
-/// Draws for `carry_out`.
-pub shareable service Drawer {
-    /// Makes the picture, and says what came of it with `Lates.over`.
-    fn draw(errand: Errand);
-}
+/// Draws for `carry_out`, and comes back by itself.
+pub shareable service Drawer { fn draw(errand: Errand) -> data.Drawn fails { outside.Failed }; }
 
 /// `user_home` is the user's own folder: no agent's picture goes right into it, or into one above it.
-pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker, user_home: str): Drawer needs { Draws, Lates } {
-    fn draw(errand: Errand) {
-        let came: Result<data.Drawn, outside.Failed> = try {
-            let .Canvas(what) = errand.command else { fail undrawn("That draws nothing.") }
-            let .Draw { board, canvas, .. } = what else { fail undrawn("That draws nothing.") }
-            let (home, it): (str, data.Canvas) = match wished(desk, bell, .Canvas { board, canvas: canvas.clone() })? { .Canvas { home, canvas } => (home, canvas), .Not(why) => fail why, _ => fail gone_now() }
-            draw(home, user_home, it, page_of(home, it.id)?, what, errand.by_user)?
-        }
-        Lates.over(errand.change, reply_of(came))
+pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker, user_home: str): Drawer needs { Draws } {
+    fn draw(errand: Errand) -> data.Drawn fails { outside.Failed } {
+        let .Canvas(what) = errand.command else { fail undrawn("That draws nothing.") }
+        let .Draw { board, canvas, .. } = what else { fail undrawn("That draws nothing.") }
+        let (home, it): (str, data.Canvas) = match wished(desk, bell, .Canvas { board, canvas: canvas.clone() })? { .Canvas { home, canvas } => (home, canvas), .Not(why) => fail why, _ => fail gone_now() }
+        draw(home, user_home, it, page_of(home, it.id)?, what, errand.by_user)?
     }
 }
 
-priv fn reply_of(came: Result<data.Drawn, outside.Failed>) -> data.Reply {
-    match came {
-        .Ok(drawn) => .Did(data.Answer { made: [], notes: [], drawn: .Some(drawn.clone()) })
-        .Err(why) => if why.fault == .DryRun { .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }) } else { .Refused(data.Refused { why: in_words(why), quoted: why.quoted.clone(), may_have_happened: may_have_happened(why) }) }
-    }
-}
-
-/// For whoever runs `carry_out`, after a trap or a time limit.
-pub fn not_known() -> data.Reply { .Refused(data.Refused { why: NOT_KNOWN, may_have_happened: true }) }
+/// For whoever asks once more when nobody knows any longer.
+fn not_known() -> data.Reply { .Refused(data.Refused { why: NOT_KNOWN, may_have_happened: true }) }
 
 priv fn page_of(home: str, canvas: base.TextId<base.of.Canvas>) -> str needs { Keeper, std.sys.Fs } fails { outside.Failed } {
     let page: Option<Vec<u8>> = try { Keeper.folder(home, .Canvases)?.load("${canvas.text}.html", MOST_BYTES)? } catch {

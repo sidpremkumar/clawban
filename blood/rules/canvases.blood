@@ -64,22 +64,22 @@ priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, 
     data.Outcome { answer: data.Answer { made, notes }, next }
 }
 
-/// Where the caller's pictures may go: into its card's own worktree, where they may take the place of others, and as new ones into the
-/// repo of its board and `/tmp`. Nowhere for one that is on no board. The user picks any place.
-priv fn draw_places(boards: data.Workspace, by: data.Caller) -> Vec<data.DrawPlace> {
+/// Where the caller's pictures may go: into its card's own worktree, the repo of its board and `/tmp`. Nowhere for one that is on no
+/// board. The user picks any place.
+priv fn draw_places(boards: data.Workspace, by: data.Caller) -> Vec<str> {
     let home: base.Id<base.of.Board> = match by { .Captain { board } | .Minion { board } | .MissionMate { board, .. } | .CardAgent { board, .. } => board, _ => return [] }
-    let out: Vec<data.DrawPlace> = []
+    let out: Vec<str> = []
     for b in boards.boards {
-        if b.value.id == home && b.value.t3 is .Some(at) { out.push(data.DrawPlace { folder: at.value.workspace_root.clone() }) }
-        if b.value.id == home && b.value.rex is .Some(at) { out.push(data.DrawPlace { folder: at.value.repo_path.clone() }) }
+        if b.value.id == home && b.value.t3 is .Some(at) { out.push(at.value.workspace_root.clone()) }
+        if b.value.id == home && b.value.rex is .Some(at) { out.push(at.value.repo_path.clone()) }
     }
     for c in boards.cards {
         if !(by is .CardAgent { card, .. } && c.value.id == card) || c.value.agent is .None { continue }
         // Rex can say a folder that is no worktree, and one that holds the repo is none, whatever says so.
         if c.value.agent is .Some(agent) && agent.value.worktree_path is .Some(tree) && !(agent.value.rex is .Some(pane) && pane.value.worktree_kind == .None)
-            && !out.any({ repo => "${repo.folder}/".starts_with("$tree/") }) { out.push(data.DrawPlace { folder: tree.clone(), may_replace: true }) }
+            && !out.any({ repo => "$repo/".starts_with("$tree/") }) { out.push(tree.clone()) }
     }
-    out.push(data.DrawPlace { folder: "/tmp" })
+    out.push("/tmp")
     out
 }
 

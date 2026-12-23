@@ -48,7 +48,8 @@ pub fn Command.has_tool(command: Command) -> bool {
             .Seat { seat, .. } => seat == .Captain
             // A note makes something count as told. Only Clawban's own rules may say so.
             .Tell { notes, .. } => notes.is_empty()
-            .Post { .. } | .NotifyUser { .. } => true
+            .Post { .. } => true
+            .NotifyUser { kind, .. } => kind != .Notice
             _ => false
         }
         .Mission(what) => what.has_tool()

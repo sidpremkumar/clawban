@@ -5,11 +5,11 @@
 | Record timings | `app.perfTimings` | false | Writes how long things take to the log in Diagnostics. |
 | Board for quick tasks | `app.quickAddBoard` | .None | Unset, it is the first personal board. |
 |  | `app.tourSeen` | false | Whether Getting Started was shown. |
-| Cards at work stand out | `appearance.loudWorkingCards` | false | Colours the whole card while its agent works. |
+| Cards at work stand out | `appearance.loudWorkingCards` | false | Colors the whole card while its agent works. |
 | Appearance | `appearance.mode` | .System | Light, dark, or as the Mac is. |
-| Column colours | `appearance.roleColors` | Map.new() | A hex colour by the column's role. |
-| Colour columns by status | `appearance.statusColors` | false |  |
-| Use Linear's status colours | `appearance.syncLinearStatusColors` | true |  |
+| Column colors | `appearance.roleColors` | Map.new() | A hex color by the column's role. |
+| Color columns by status | `appearance.statusColors` | false |  |
+| Use Linear's status colors | `appearance.syncLinearStatusColors` | true |  |
 | Theme | `appearance.theme` | "sync" | `sync` follows T3 Code's. |
 | Instructions for every captain | `captain.instructions` | "" | Each captain reads them when it starts. |
 | Make a board each morning | `dueToday.auto` | false |  |

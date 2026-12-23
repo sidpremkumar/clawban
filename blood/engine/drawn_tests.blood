@@ -13,7 +13,7 @@ priv fn collected(state: Shared<std.sync.Mutex<Vec<Errand>>>) -> Vec<Errand> { S
 priv fn drawing_of(change: str) -> data.Call {
     .Act(data.Ask { change: change.clone(), by: .User, command: .Canvas(.Draw { board: HOME, canvas: PLAN, path: .Some(PICTURE), width: 800, scale: 2, pull: .None }) })
 }
-priv fn a_picture() -> data.Drawn { data.Drawn { across: 1600, bytes: 26, down: 900, height: 450, path: PICTURE, width: 800 } }
+fn a_picture() -> data.Drawn { data.Drawn { across: 1600, bytes: 26, down: 900, height: 450, path: PICTURE, width: 800 } }
 priv fn has_plan(mut o: Owner) { o.boards.value.boards[0].value.canvases = [json.keep(data.Canvas { id: PLAN, title: "Plan", updated_at: AT })] }
 
 /// Sends a call, and what came back at once, if anything.
@@ -53,27 +53,18 @@ test "whoever asks for a picture is answered once it is there, and nobody else w
         // Others go on meanwhile, and the same ask from another connection waits along without a second drawing.
         assert b.ask(listener, two, .Read(.Boards))? is .Page(_)
         assert b.at_once(listener, two, drawing_of("a"))? == "" && collected(state).len() == 1
-        b.server.over(mut b.hub, "a", reply_of(.Ok(a_picture())))
+        b.server.over(mut b.hub, "a", .Did(data.Answer { made: [], notes: [], drawn: .Some(a_picture()) }))
         for line in [heard_now(one), heard_now(two)] { assert reply_in(line) is .Some(.Did(answer)) && answer.drawn == .Some(a_picture()) }
         // Whoever asks again hears where it is. An engine that never knew, or forgot, says so. Nothing is drawn again.
         assert b.ask(listener, one, drawing_of("a"))? is .Did(answer) && answer.drawn == .Some(a_picture())
         b.server.late = []
         for _ in 0..2u64 { assert b.ask(listener, one, drawing_of("a"))? is .Refused(why) && why.why == NOT_KNOWN && why.may_have_happened }
         assert collected(state).len() == 1
-        // What went wrong comes back in words, and a dry run says that it is one.
-        for (fault, says) in [(outside.Fault.NotReady, "No app."), (.TimedOut, "No app. It may have happened all the same")] {
-            assert b.at_once(listener, one, drawing_of(says))? == ""
-            b.server.over(mut b.hub, says, reply_of(.Err(outside.Failed { fault, why: "No app.", quoted: "q" })))
-            assert reply_in(heard_now(one)) is .Some(.Refused(why)) && why.why.starts_with(says) && why.quoted == "q" && why.may_have_happened == (fault == .TimedOut)
-        }
-        assert b.at_once(listener, one, drawing_of("dry"))? == ""
-        b.server.over(mut b.hub, "dry", reply_of(.Err(outside.Failed { fault: .DryRun, why: "Not now." })))
-        assert reply_in(heard_now(one)) is .Some(.Did(answer)) && answer.dry_run == .Some(true) && answer.drawn.is_none()
     }
 }
 
 /// Whether the app that asked for a picture reads `says`. It is drawn on this thread as `carry_out` would. Then the app quits.
-priv fn asks_for_one(path: str, says: str, state: Shared<std.sync.Mutex<Vec<Errand>>>) -> bool needs { Drawer, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+priv fn asks_for_one(path: str, says: str, state: Shared<std.sync.Mutex<Vec<Errand>>>) -> bool needs { Drawer, Lates, Passes, std.sys.Unix, std.sys.Net, std.sys.Clock } {
     let came: Option<str> = try {
         let app: std.os.Fd = std.sys.Unix.connect(path)?
         defer std.sys.Net.close_quiet(move app)
@@ -86,7 +77,10 @@ priv fn asks_for_one(path: str, says: str, state: Shared<std.sync.Mutex<Vec<Erra
             if !collected(state).is_empty() { break }
             std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
         }
-        for errand in collected(state) { Drawer.draw(errand) }
+        for errand in collected(state) {
+            let reply: data.Reply = match (try Drawer.draw(errand)) { .Ok(drawn) => .Did(data.Answer { made: [], notes: [], drawn: .Some(drawn.clone()) }), .Err(why) => .Refused(refusal(why)) }
+            Lates.over(errand.change, reply)
+        }
         let input: std.bytes.Bytes = std.bytes.Bytes.new()
         let _ = std.sys.Net.recv_upto(app, mut input, 65_536)?
         std.text.from_utf8_lossy(input)
@@ -108,7 +102,7 @@ test "the page is read when it is its turn, and what is gone by then is said" {
         defer Shared.release_mutex<outside.System>(move system)
         let known = Shared.new_mutex<outside.Known>(outside.Known {})
         defer Shared.release_mutex<outside.Known>(move known)
-        provide { std.sys.Host, Titles, From(.Some(.App)), Collects(state), NoBearers, std.tasks.PoolTasks, outside.FakeSystem(system), outside.FakeGitHub(known) } {
+        provide { std.sys.Host, Titles, From(.Some(.App)), Collects(state), NoBearers, std.tasks.PoolTasks, outside.FakeSystem(system), outside.FakeGitHub(known), Passed(known) } {
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -133,8 +127,15 @@ test "the page is read when it is its turn, and what is gone by then is said" {
     }
 }
 
-test "a drawing is no failure of the errands, for whoever asked hears of it" {
+test "whoever asked for a picture hears what came of the errand" {
     let what: data.Command = .Canvas(.Draw { board: HOME, canvas: PLAN, path: .None, width: 800, scale: 2, pull: .None })
-    let came: Seen = does([Errand { command: what, by_user: false, change: "a" }, Errand { command: .App(.SignIn), by_user: true }], false, outside.Known {})?
-    assert came.asked == ["drawer.draw a"] && came.told.is_empty() && came.failed.map({ f => f.0 }) == [1u64]
+    let cases: Vec<(outside.Known, data.Reply)> = [
+        (outside.Known {}, .Did(data.Answer { made: [], notes: [], drawn: .Some(a_picture()) }))
+        (failing("drawer.draw a", .TimedOut), .Refused(data.Refused { why: "It didn't work.", quoted: "no", may_have_happened: true }))
+        (failing("drawer.draw a", .DryRun), .Did(data.Answer { made: [], notes: [] }))
+    ]
+    for (known, reply) in move cases {
+        let came: Seen = does([Errand { command: what.clone(), by_user: false, change: "a" }], false, known)?
+        assert came.asked == ["drawer.draw a", "lates.over a ${std.json.encode<data.Reply>(reply)}"] && came.told.is_empty()
+    }
 }

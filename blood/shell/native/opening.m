@@ -1,4 +1,4 @@
-// Opens a picture or a video that a chat names, and nothing else. A path there is anyone's word, and what a file is called says
+// Opens a picture or a video that a chat names, and nothing else, and at the end has the user pick a folder. A path in a chat is anyone's word, and what a file is called says
 // little: so the file itself is looked at just before.
 #import "shell.h"
 #import <ImageIO/ImageIO.h>
@@ -63,4 +63,36 @@ void shell_open_media(const uint8_t *path, size_t n) {
             else NSBeep();
         });
     } });
+}
+
+// The folder the user picked last, until the loop takes it.
+static struct { uint64_t host; NSData *path; } g_folder;
+
+void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n) {
+    g_folder.host = host, g_folder.path = [NSData dataWithBytes:path length:n];
+    shell_wake();
+}
+
+void shell_folder_ask(uint64_t host) {
+    NSWindow *window = shell_window(host);
+    if (!window || window.attachedSheet) return;
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.canChooseFiles = NO, panel.canChooseDirectories = YES;
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse answer) {
+        const char *path = panel.URL.fileSystemRepresentation;
+        // The window has another handle, or none, if it closed under the panel.
+        if (answer == NSModalResponseOK && path && shell_window(host) == window) shell_folder_keep(host, (const uint8_t *)path, strlen(path));
+    }];
+}
+
+// 1 if a folder was picked: over which window, and how long its path is. `shell_folder_take` then gives the path, once.
+uint64_t shell_folder_next(uint64_t *head, size_t n) {
+    if (!g_folder.path || n < 2) return 0;
+    head[0] = g_folder.host, head[1] = g_folder.path.length;
+    return 1;
+}
+
+void shell_folder_take(uint8_t *text, size_t n) {
+    [g_folder.path getBytes:text length:n];
+    g_folder.path = nil;
 }

@@ -51,3 +51,40 @@ test "a late answer goes to everybody who still waits for it, and what it is abo
         assert !b.server.waits(mut b.hub, 1, ask) && std.json.decode<Says>(b.line(listener, first)?)?.reply == done
     }
 }
+
+test "what is done outside is answered once it is over, asked twice it is done once, and all else is answered at the save" {
+    let works: Works = Works.open()
+    defer works.release()
+    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let first: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move first)
+        let again: std.os.Fd = b.joined(listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move again)
+        let _ = b.ask(listener, first, .Hello { build: "7" })?
+        let _ = b.ask(listener, again, .Hello { build: "7" })?
+        let icon: data.Command = .Board(.Edit { board: HOME, edits: [.IconFrom { path: SITE }] })
+        // The second message to the thread waits for the first, and its answer with it.
+        let asks: Vec<data.Ask> = [wrote("t", "one"), wrote("t", "two"), data.Ask { change: "icon", by: .User, command: icon }]
+        for ask in asks {
+            let line: str = "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Act(ask.clone()) })}\n"
+            send(first, line)?
+            b.server.turn(mut b.hub, listener)?
+            send(again, line)?
+            b.server.turn(mut b.hub, listener)?
+            assert b.server.late.len() == 1 && b.server.late[0].guests == [1, 2]
+            b.server.over(mut b.hub, ask.change, .Did(data.Answer { made: [.Card(FIRST)], notes: ["Over."] }))
+            let said: data.Reply = .Did(data.Answer { made: [.Card(FIRST)], notes: ["Over."] })
+            assert std.json.decode<Says>(b.line(listener, first)?)?.reply == said && std.json.decode<Says>(b.line(listener, again)?)?.reply == said
+            b.server.late = []
+        }
+        let given: u64 = Shared.with_mutex(works.todo) { mut t => t.jobs.len() }
+        assert given == 2 && b.server.owner.waiting.len() == 1
+        // Refused by the rules, and one that is done with its save.
+        assert is_refused(b.ask(listener, first, .Act(asking("none", "")))?, "A card needs") && b.ask(listener, first, .Act(asking("a", "Prune")))? is .Did(_) && b.server.late.is_empty()
+    }
+}

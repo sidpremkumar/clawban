@@ -1,0 +1,303 @@
+/// The Bridge's state, and the one place that changes it. It never draws or calls the system: what the user did waits in `outs`. The
+/// engine's pages come in through `take`; which ones it wants, `reads` says.
+namespace screens.bridge
+
+/// Narrower than this, all of an item stands in the list.
+pub const TWO_PANES: f32 = 720.0
+/// What a row and an item may be high; the layout finds out how high they are.
+priv const GUESS: f32 = 48.0
+
+/// Where something lives. The window goes there, and Back leads to the Bridge again.
+@derive(Eq) pub enum Place {
+    Board(base.Id<base.of.Board>)
+    Card(base.Id<base.of.Card>)
+    /// The chat of the card's agent.
+    Chat(base.Id<base.of.Card>)
+    Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+    /// A pull request, where the user reads them.
+    Pull { url: str }
+}
+
+pub enum Out {
+    /// For the engine. `went` hears how it went, by the same number.
+    Do { n: u64, command: data.Command }
+    Show(Place)
+    /// `by_board` is another: the window keeps it.
+    Keep
+    /// For a screen reader: it stands on the screen already.
+    Say { text: str }
+}
+
+pub enum In {
+    Order { by_board: bool, focus: Option<ui.Id> }
+    Pick { key: str }
+    /// To the next item, or the one before.
+    Step { down: bool }
+    /// From the list to what answers the picked item, and back.
+    ToForm, ToList
+    /// What the picked item's main button does.
+    Submit
+    Show(Place)
+    Dismiss { key: str, card: base.Id<base.of.Card> }
+    List { what: kit.ScrollIn }
+    Pane { what: kit.ScrollIn }
+}
+
+/// A line of the list. `at` is the item's place in `rows`.
+@derive(Eq) enum Line { Heading { title: str, count: u64 }, Item { at: u64 } }
+
+/// What was sent about an item. It isn't sent again before the engine has answered and the next page is here.
+struct Sent { n: u64, key: str, is_over: bool = false }
+
+/// Why something about an item couldn't be done, where its button is.
+struct Trouble { key: str, why: str, quoted: str = "" }
+
+pub struct Bridge {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    /// One board at a time, instead of what presses most first. The window keeps it.
+    pub by_board: bool = false
+    /// The room it has. The window sets it before each layout.
+    pub width: f32 = 1000.0
+    pub bars: kit.Bars = .WhenScrolling
+    /// The boards' icons, as the sidebar has them.
+    pub icons: Vec<(base.Id<base.of.Board>, kit.BoardIcon)> = []
+    pub outs: Vec<Out> = []
+    rows: Vec<data.BridgeRow> = []
+    lines: Vec<Line> = []
+    /// The items in the order of `lines`, by their keys.
+    keys: Vec<str> = []
+    picked: str = ""
+    cards: Vec<data.CardPage> = []
+    /// The number a mission's next decision gets, by the mission's id.
+    numbers: Map<str, u32> = Map.new()
+    now: base.Moment = base.Moment { ms: 0 }
+    listed: base.Moment = base.Moment { ms: 0 }
+    list: kit.Scroll
+    pane: kit.Scroll
+    sent: Vec<Sent> = []
+    trouble: Option<Trouble> = .None
+    count: u64 = 0
+    /// The keyboard is on this screen.
+    has_keys: bool = false
+}
+
+pub fn Bridge.new(at: ui.Id) -> Bridge { Bridge { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]) } }
+
+fn Bridge.is_wide(s: Bridge) -> bool { s.width >= TWO_PANES }
+
+/// Tells an item from all others, as long as it waits.
+fn key_of(row: data.BridgeRow) -> str {
+    let what = match row.what {
+        .Card { row: card, .. } => "${if card.needs == .Some(.Answer) { "agent" } else { "card" }}-${card.id.text()}"
+        .Inbox(item) => "inbox-${item.id.text}"
+        .Question { question, .. } => "question-${question.id.text()}"
+        .Continue { mission, wave, .. } => "continue-${mission.text()}-$wave"
+    }
+    "${row.board.text()}-$what"
+}
+
+fn Bridge.item(s: Bridge, key: str) -> Option<data.BridgeRow> { s.rows.find { row => key_of(row) == key } }
+fn Bridge.page_of(s: Bridge, card: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find { page => page.card.id == card } }
+
+/// The pages it needs now. The window reads them, and gives it each new one with `take`.
+pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [.Bridge]
+    let shown = s.list.shown()
+    for i in 0..s.lines.len() {
+        let .Item { at } = s.lines[i] else { continue }
+        let row = s.rows[at].clone()
+        if row.what is .Question { .. } && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
+        // A wide window shows one item, a narrow one all that are in sight.
+        let is_open = if s.is_wide() { key_of(row) == s.picked } else { i >= shown.first && i < shown.end }
+        if is_open && row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
+    }
+    out
+}
+
+/// Takes one of those pages. When the picked item is gone, the keyboard goes on to the next with it.
+pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
+    match page {
+        .Bridge(rows) => {
+            s.rows = rows.clone()
+            s.sent.retain({ one => !one.is_over })
+            let was = s.picked.clone()
+            s.relist()
+            if s.has_keys && was != s.picked && s.picked != "" { s.to_list(mut cmds) }
+        }
+        .Card(card) => {
+            s.cards.retain({ one => one.card.id != card.card.id })
+            s.cards.push(card.clone())
+        }
+        .Missions(all) => for one in all.missions { let _ = s.numbers.insert(one.mission.id.text(), one.mission.next_decision_number()) }
+        _ => {}
+    }
+}
+
+/// The time now. A card that a coordinator has had long enough is then the user's.
+pub fn Bridge.look(mut s: Bridge, now: base.Moment) {
+    let was = s.now
+    s.now = now
+    if s.rows.any({ row => row.waits(now) != row.waits(was) }) { s.relist() }
+}
+
+/// When the window has to call `look` and draw again although nothing happened: the waits are said in minutes.
+pub fn Bridge.next_look(s: Bridge) -> Option<base.Moment> {
+    let next: Option<i64> = if s.keys.is_empty() { .None } else { .Some(s.now.ms + 60_000) }
+    for row in s.rows {
+        if row.what is .Card { row: card, .. } && card.held_until is .Some(until) && card.is_held(s.now) { next = .Some(std.num.min(next ?? until.ms + 1, until.ms + 1)) }
+    }
+    if next is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
+}
+
+/// The items in their order. By board, the boards come in the order of what presses most on them.
+priv fn Bridge.order(s: Bridge) -> Vec<u64> {
+    let waiting: Vec<u64> = [i for i in 0..s.rows.len() if s.rows[i].waits(s.now)]
+    if !s.by_board { return waiting }
+    let out: Vec<u64> = []
+    for i in waiting {
+        if out.contains(i) { continue }
+        for j in waiting { if s.rows[j].board == s.rows[i].board { out.push(j) } }
+    }
+    out
+}
+
+priv fn Bridge.relist(mut s: Bridge) {
+    let (was, top) = (s.keys.clone(), s.list.first())
+    s.keys = []
+    s.lines = []
+    let heading: u64 = 0
+    let last: Option<u64> = .None
+    for i in s.order() {
+        let row = s.rows[i].clone()
+        // Two boards can have one name.
+        let same = if last is .Some(l) { if s.by_board { s.rows[l].board == row.board } else { s.rows[l].blocking == row.blocking } } else { false }
+        if !same {
+            heading = s.lines.len()
+            s.lines.push(.Heading { title: if s.by_board { row.board_name.clone() } else if row.blocking { "Blocking work" } else { "Waiting for your review" }, count: 0 })
+        }
+        if s.lines[heading] is .Heading { title, count } { s.lines[heading] = .Heading { title: title.clone(), count: count + 1 } }
+        s.lines.push(.Item { at: i })
+        s.keys.push(key_of(row))
+        last = .Some(i)
+    }
+    let sizes: Vec<f32> = [GUESS for _ in s.lines]
+    s.list.refill(sizes, top)
+    let now = resolved(s.picked, was, s.keys)
+    if now != s.picked { s.pick(now) } else { s.list.kept = s.line_of(now) }
+    let keys = s.keys.clone()
+    if s.trouble is .Some(t) && !keys.contains(t.key) { s.trouble = .None }
+    s.cards.retain({ page => keys.any({ key => key.ends_with(page.card.id.text()) }) })
+}
+
+/// What is picked once the list changed: the same while it is there, else what came after it, else what came before.
+fn resolved(picked: str, was: Vec<str>, now: Vec<str>) -> str {
+    if now.contains(picked) { return picked.clone() }
+    let at = was.view_of().find_index({ key => key == picked }) ?? 0
+    for i in at..was.len() { if now.contains(was[i]) { return was[i].clone() } }
+    for i in 0..at { if now.contains(was[at - 1 - i]) { return was[at - 1 - i].clone() } }
+    if now.is_empty() { "" } else { now[0].clone() }
+}
+
+priv fn Bridge.line_of(s: Bridge, key: str) -> Option<u64> { s.lines.view_of().find_index({ line => if line is .Item { at } { key_of(s.rows[at]) == key } else { false } }) }
+
+/// Another item starts at its top.
+priv fn Bridge.pick(mut s: Bridge, key: str) {
+    s.picked = key.clone()
+    s.pane = kit.Scroll.new([GUESS])
+    // Its row has the keyboard, and stays when it is scrolled out of sight.
+    s.list.kept = s.line_of(key)
+}
+
+// Where things are.
+
+fn Bridge.list_id(s: Bridge) -> ui.Id { (if s.is_wide() { s.at.child("body").child("side") } else { s.at.child("body") }).child("list") }
+fn Bridge.pane_id(s: Bridge) -> ui.Id { s.at.child("body").child("pane").child("item") }
+fn Bridge.row_id(s: Bridge, key: str) -> ui.Id { s.list_id().child("rows").child("strip").child(key).child("row").child("press") }
+/// The view with all of an item: beside the list, or in its row.
+fn Bridge.whole_id(s: Bridge, key: str) -> ui.Id { (if s.is_wide() { s.pane_id() } else { s.list_id() }).child("rows").child("strip").child(key).child("whole") }
+fn Bridge.main_id(s: Bridge, key: str) -> ui.Id { s.whole_id(key).child("form").child("buttons").child("main").child("press") }
+
+/// Puts the keyboard on the picked item's row. The window calls it when it shows the Bridge.
+pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
+    if s.line_of(s.picked) is .Some(line) {
+        s.list.reveal(line)
+        cmds.focus(s.row_id(s.picked))
+    }
+}
+
+/// What an item's main button leads to.
+fn place_of(row: data.BridgeRow) -> Place {
+    match row.what {
+        .Card { row: card, .. } => if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
+        .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
+        .Question { mission, .. } | .Continue { mission, .. } => .Mission { board: row.board, mission }
+    }
+}
+
+/// Whether something about it is on its way.
+fn Bridge.is_sent(s: Bridge, key: str) -> bool { s.sent.view_of().any({ one => one.key == key }) }
+
+/// Sends something about an item, once.
+priv fn Bridge.asks(mut s: Bridge, key: str, command: data.Command) {
+    if s.is_sent(key) { return }
+    s.trouble = .None
+    s.count += 1
+    s.sent.push(Sent { n: s.count, key: key.clone() })
+    s.outs.push(.Do { n: s.count, command: command.clone() })
+}
+
+/// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
+pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
+    let .Some(i) = s.sent.view_of().find_index({ one => one.n == n }) else { return false }
+    let (why, quoted) = match how {
+        .Done => {
+            s.sent[i].is_over = true
+            return false
+        }
+        .Refused(it) => (it.why.clone(), it.quoted.clone())
+        .Gone(it) => (if it.may_have_acted { "Clawban's engine didn't answer. It may have been done all the same." } else { "Clawban's engine didn't answer." }, "")
+    }
+    let key = s.sent[i].key.clone()
+    let _ = s.sent.try_remove(i)
+    if !s.keys.contains(key) { return false }
+    s.trouble = .Some(Trouble { key, why: why.clone(), quoted })
+    s.outs.push(.Say { text: why })
+    true
+}
+
+pub fn Bridge.on(mut s: Bridge, what: In, mut cmds: ui.Cmds<In>) {
+    match what {
+        .Order { by_board, focus } => {
+            if by_board != s.by_board {
+                s.by_board = by_board
+                s.relist()
+                s.outs.push(.Keep)
+            }
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Pick { key } => if s.keys.contains(key) && key != s.picked { s.pick(key) }
+        .Step { down } => if s.keys.view_of().find_index({ key => key == s.picked }) is .Some(at) {
+            let to = if down { std.num.min(at + 1, s.keys.len() - 1) } else if at > 0 { at - 1 } else { 0 }
+            if to != at { s.pick(s.keys[to].clone()) }
+            s.to_list(mut cmds)
+        }
+        .ToForm => cmds.focus(s.main_id(s.picked))
+        .ToList => s.to_list(mut cmds)
+        .Submit => if s.item(s.picked) is .Some(row) { s.outs.push(.Show(place_of(row))) }
+        .Show(place) => s.outs.push(.Show(place.clone()))
+        .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
+        .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
+        .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    s.has_keys = if decl.find(s.at) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
+    let again = s.list.measured(w, s.list_id())
+    if s.is_wide() && s.pane.measured(w, s.pane_id()) { again = true }
+    again
+}

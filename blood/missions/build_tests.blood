@@ -128,6 +128,17 @@ test "Continue lets the next stage go, for the user or whoever they said it to" 
     assert merged_first.told() == "" && merged_first.last.answer.notes[0].contains("S1 is merged: start S2's agent now")
 }
 
+test "a Continue lets go what the user saw, and not a stage that lost its agent since" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    for i in 1..3u64 { w.agent(i, .Running) }
+    let seen: World = w.clone()
+    assert seen.does(.User, go_on(.Some("Wave 2 (S4)"))) == ""
+    for i in 0..w.boards.cards.len() { if w.boards.cards[i].value.id == w.card_id(2) { w.boards.cards[i].value.agent = .None } }
+    assert w.does(.User, go_on(.Some("Wave 2 (S4)"))).starts_with("The wave waiting on Continue is Wave 2 (S3, S4), not that one.")
+    assert w.does(.User, go_on(.Some("Wave 2 (S3, S4)"))) == ""
+}
+
 test "a pause holds after a merge, and a run to the end goes on once" {
     let w: World = World.building(numbered(3), .PauseEachStage, [])?
     w.pr(0, .Open)
@@ -217,7 +228,7 @@ test "the user chooses how many stages run at once" {
     let settings: data.Settings = data.Settings {}
     for (chosen, most) in [(0u32, 2u64), (1, 1), (5, 5), (99, 12)] {
         settings.missions.value.max_parallel_stages = chosen
-        assert side_by_side(settings) == most
+        assert data.stages_at_once(settings.missions.value.max_parallel_stages) == most
     }
     let w: World = World.building(diamond(), .RunToEnd, [])?
     w.settings.missions.value.max_parallel_stages = 3

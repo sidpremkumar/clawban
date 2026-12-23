@@ -182,23 +182,29 @@ test "a sketch doesn't take the place of a handoff the same session left a momen
     }
 }
 
-test "a picture goes where its caller works, and takes another's place only in its own worktree" {
+test "a picture goes where its caller works" {
     let w: data.Workspace = world()
     w.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-1" }, project_title: "Garden", workspace_root: "/work/garden" }))
     assert put_up(mut w, GARDEN, a_canvas("plan", "Plan")) == ""
     let (garden, agent): (base.Id<base.of.Board>, data.Agent) = (n<base.of.Board>(GARDEN), an_agent("t", .Running))
     let mine: data.Caller = .CardAgent { board: garden, card: n<base.of.Card>(1) }
     let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
-    let cases: [(data.Caller, str, str); 8] = [
+    let cases: [(data.Caller, str, Option<data.WorktreeKind>, str); 11] = [
         // The repo itself, or what it is in, is no worktree.
-        (mine, "/trees/7", "/work/garden /trees/7* /tmp "), (mine, "/work/garden", "/work/garden /tmp "), (mine, "/work", "/work/garden /tmp "), (.Captain { board: garden }, "/trees/7", "/work/garden /tmp ")
-        (.Minion { board: n<base.of.Board>(HOUSE) }, "/trees/7", "/tmp "), (.Agent, "/trees/7", ""), (.Clawban, "/trees/7", ""), (.User, "/trees/7", "")
+        (mine, "/trees/7", .None, "/work/garden /trees/7 /tmp"), (mine, "/work/garden", .None, "/work/garden /tmp"), (mine, "/work", .None, "/work/garden /tmp"), (.Captain { board: garden }, "/trees/7", .None, "/work/garden /tmp")
+        (.Minion { board: n<base.of.Board>(HOUSE) }, "/trees/7", .None, "/tmp"), (.MissionMate { board: garden, mission: n<base.of.Mission>(1) }, "/trees/7", .None, "/work/garden /tmp"), (.Agent, "/trees/7", .None, ""), (.Clawban, "/trees/7", .None, ""), (.User, "/trees/7", .None, "")
+        // What Rex says is no worktree is none.
+        (mine, "/trees/7", .Some(.Git), "/work/garden /trees/7 /tmp"), (mine, "/trees/7", .Some(.None), "/work/garden /tmp")
     ]
-    for (by, tree, places) in cases {
-        w.cards[i].value.agent = .Some(json.keep(data.Agent { worktree_path: .Some(tree.clone()), ..agent.clone() }))
+    for (by, tree, kind, places) in cases {
+        let who: data.Agent = data.Agent { worktree_path: .Some(tree.clone()), ..agent.clone() }
+        if kind is .Some(worktree_kind) {
+            who.rex = .Some(json.keep(data.RexPane { agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude, session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind }))
+        }
+        w.cards[i].value.agent = .Some(json.keep(who))
         // Whatever it asks for, the rules fill the places in.
-        let ask: data.Command = .Canvas(.Draw { board: garden, canvas: canvas_id("plan"), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None, into: [data.DrawPlace { folder: "/", may_replace: true }] })
+        let ask: data.Command = .Canvas(.Draw { board: garden, canvas: canvas_id("plan"), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None, into: ["/"] })
         let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, ask, by, now())? }
-        assert came.next.len() == 1 && came.next[0] is .Canvas(.Draw { into, .. }) && std.text.join(into.map({ at => "${at.folder}${if at.may_replace { "*" } else { "" }} " }), "") == places
+        assert came.next.len() == 1 && came.next[0] is .Canvas(.Draw { into, .. }) && std.text.join(into, " ") == places
     }
 }
