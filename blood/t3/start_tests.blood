@@ -50,6 +50,12 @@ test "a thread starts with the title, the worktree and the model, and its messag
             let (chosen, _) = started(outside.Launch { options: options.clone(), ..launch(model, .None, .None) }, "", told)?
             assert if want == "" { chosen.is_empty() } else { chosen[0].contains(want) }
         }
+        // Without a branch to begin from, nobody lands in the project's own folder who was to have a worktree.
+        for (kind, base_branch) in [(data.WorktreeKind.Clove, ""), (.Clove, " "), (.Git, "")] {
+            let (sent, refused) = started(outside.Launch { base_branch: base_branch.clone(), ..launch(.None, .None, kind) }, "", told)?
+            assert sent.is_empty() && failure(refused).fault == .Refused && failure(refused).why.contains("needs a branch")
+        }
+        assert started(outside.Launch { base_branch: "", ..launch(.None, .None, .None) }, "", told)?.0.len() == 1
     }
 }
 

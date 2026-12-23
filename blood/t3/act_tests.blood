@@ -194,3 +194,11 @@ test "a thread is shown in T3's app, or in the browser without it" {
 
 priv fn told(link: str) -> outside.Ran { outside.Ran { status: 0, output: "{\"thread\":{\"link\":${quoted(link)}}}", errors: "" } }
 priv fn wish(what: str, app: Option<str>) -> str { "wish ${std.json.encode<data.Wish>(data.Wish.Show { what: what.clone(), app: app.clone() })}" }
+
+test "only http and https with a host is a web address, without a space or a control character" {
+    for good in ["https://example.com", "HTTP://example.com:8080/a?b#c", "http://127.0.0.1:3773/x", "http://[::1]:4000", "https://a@example.com/é", "https://example.com/?u=file:///x"] { assert base.is_web(good) }
+    for bad in [
+        "", "example.com", "https://", "https:///x", "https:example.com", "https://\\x", "https://?x", "https://#x", "https://@", "https://:80", "https://a b.com", " https://example.com", "https://example.com ",
+        "https://exam\tple.com", "https://example.com/\n", "https://example.com/\r", "https://example.com/\u{7f}", "javascript:alert(1)", "file:///etc/hosts", "ftp://example.com",
+    ] { std.test.assert_eq(bad, if base.is_web(bad) { "a web address" } else { "none" }, "none") }
+}
