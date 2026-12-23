@@ -19,6 +19,8 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   The branch of 2e has the view (`shell/page.blood`); no script for this is on it yet.
 - **4a, engine and MCP server:** `quick`, `extra` and `idle`, three rounds, 75 seconds to 2.5 minutes, no window. At 200% of a core or more
   for the rest of the Mac a case is spoiled and repeated once. How: [the proof's README](../proofs/engine-mcp/README.md#still-to-measure).
+- **5b, opening the boards:** loading a file of 5,000 cards took 112 ms on a quiet Mac, Rust 33 ms; saving 37 and 33. `store` parses it twice, once
+  strictly and once into the records, so look there first. `scripts/store/check.sh` ends with both times, no window, about 3 minutes.
 - **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
   The script is `scripts/engine/measure.py` on the branch of 6c.
 
