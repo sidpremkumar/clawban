@@ -65,6 +65,8 @@ test "who calls is known by its token, else by a pane or a thread that is on a b
             assert seen_as(known(boards, .None, .None, .Some(thread_id("t-1")))) == (if is_held { "card 1 confined" } else { "card 1" })
         }
     }
+    // Nor does a token say who it is once its board is gone, also before it is ended.
+    provide { Holds(.Pane { agent: base.TextId<base.of.Agent> { text: "cb_9" }, block: block("b-9"), board: HOME, seat: .Seat(.Captain) }, none) } { assert known(data.Workspace {}, .Some("h"), .None, .None) == .Nobody }
     provide { Holds(.NotYet, none) } { assert known(staffed()?, .Some("h"), .None, .None) == .NotYet }
 }
 

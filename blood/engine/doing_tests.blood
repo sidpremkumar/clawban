@@ -27,6 +27,7 @@ layer Passed(state: Shared<std.sync.Mutex<outside.Known>>): Passes {
         let _ = outside.told(state, "passes.activate ${agent.text} ${block.text}") catch { e => fail data.Refused { why: e.why.clone() } }
     }
     fn revoke(agent: base.TextId<base.of.Agent>) { let _ = (try outside.told(state, "passes.revoke ${agent.text}")).is_ok() }
+    fn end_on(board: base.Id<base.of.Board>) { let _ = (try outside.told(state, "passes.end_on")).is_ok() }
     fn clean(text: str) -> str { text.replace("xoxb-1", "…") }
 }
 

@@ -28,6 +28,8 @@ fn known(boards: data.Workspace, token: Option<str>, block: Option<base.TextId<b
     if token is .Some(hash) {
         return match Bearers.whose(hash, boards) {
             .Pane { agent, block: its_pane, board, seat } => {
+                // Its token ends only after the save that took the board away.
+                if !boards.boards.any({ b => b.value.id == board }) { return .Nobody }
                 let by: data.Caller = match seat { .Card(card) => .CardAgent { board, card }, .Seat(seat) => caller_in(board, seat) }
                 .Is { agent: .Some(agent.clone()), block: .Some(its_pane.clone()), by, is_confined: true }
             }
