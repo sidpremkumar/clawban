@@ -139,13 +139,14 @@ fn Watcher.announce(mut w: Watcher, boards: data.Workspace, now: base.Moment) ->
             next = sooner(next, .Some(due))
             return
         }
-        let i: Option<u64> = has_pull(agents, url)
-        if i is .Some(at) && agents[at].agent.is_working() { return }
-        read.ready_since = .None
-        if i is .Some(at) && !read.announced {
-            read.announced = true
-            happened.push(data.Happened { card: agents[at].card, what: .PullReady { pull: url.clone(), title: pull.title.clone() } })
+        let i: u64 = has_pull(agents, url) ?? {
+            read.ready_since = .None
+            return
         }
+        if agents[i].agent.is_working() { return }
+        read.ready_since = .None
+        if !read.announced { happened.push(data.Happened { card: agents[i].card, what: .PullReady { pull: url.clone(), title: pull.title.clone() } }) }
+        read.announced = true
     }
     if !happened.is_empty() { let _ = w.say(.Pulls { pulls: [], happened })? }
     next

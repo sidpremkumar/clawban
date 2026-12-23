@@ -14,9 +14,9 @@ pub fn newly_typed(before: Option<data.Typed>, now: Option<data.Typed>) -> Optio
 }
 
 /// Asks what the user typed to the agents that were just looked at, and says what is new. T3 has news of a thread when they type, so
-/// this needs no time of its own.
-fn Watcher.hear_user(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) needs { data.Engine, outside.Agents } fails { data.Gone } {
-    let due: Vec<OnCard> = [on.clone() for on in agents if w.owes(on)]
+/// this needs no time of its own. What they say to a coordinator, which can be on a card too, is between the two.
+fn Watcher.hear_user(mut w: Watcher, agents: Vec<OnCard>, coordinators: Vec<base.TextId<base.of.Thread>>, now: base.Moment) needs { data.Engine, outside.Agents } fails { data.Gone } {
+    let due: Vec<OnCard> = [on.clone() for on in agents if w.owes(on) && !(coordinators.any({ one => data.same_thread(one, on.agent.thread_id) }))]
     if due.is_empty() { return }
     let threads: Vec<base.TextId<base.of.Thread>> = [on.agent.thread_id.clone() for on in due]
     // When it fails they are still owed, and asked for in the next round.

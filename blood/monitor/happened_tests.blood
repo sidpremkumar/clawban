@@ -64,6 +64,7 @@ test "what a read of a pull request says is new, and what its agent sees by itse
     let approved: data.Pull = data.Pull { review: .Approved, ..green.clone() }
     let clear: data.Pull = data.Pull { conflicts: .Some(false), ..approved.clone() }
     let sent_back: data.Pull = data.Pull { review: .ChangesRequested, ..green.clone() }
+    assert is_ready(green) && ![red.clone(), approved.clone(), sent_back.clone(), data.Pull { draft: true, ..green.clone() }].any({ pull => is_ready(pull) })
     let (merged, closed): (data.Pull, data.Pull) = (a_pull(7, .Merged, .Passing).pull, a_pull(7, .Closed, .Failing).pull)
     // What was read before, what now, whether it was there at the start, whose it is, and what is said.
     let cases: Vec<(Option<data.Pull>, data.Pull, bool, data.Agent, str)> = [
@@ -131,6 +132,8 @@ test "a pull request is ready once it stayed so for two minutes and its agent st
         [(0, works.clone(), .Pending, false, 0), (300, works.clone(), .Passing, false, 0), (500, works, .Passing, false, 0), (505, done.clone(), .Passing, false, 1)]
         // It was so when the watching began.
         [(0, done.clone(), .Passing, false, 0), (300, done.clone(), .Passing, false, 0)]
+        // It came later, and its checks had passed.
+        [(0, an_agent("t-1", .Completed), .Passing, false, 0), (300, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1)]
         // Somebody asked for changes, so the next time is news.
         [(0, done.clone(), .Pending, false, 0), (300, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1), (800, done.clone(), .Passing, true, 1), (1200, done.clone(), .Passing, false, 1), (1400, done, .Passing, false, 2)]
     ]
