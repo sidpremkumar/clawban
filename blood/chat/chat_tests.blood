@@ -863,6 +863,13 @@ test "Tab reads a message out, and only the one it is on" {
     assert tab_to(mut a, mut w, "Then I light it") && !w.a11y.speak(w.focused()).contains("lantern")
 }
 
+test "the Copy button covers none of a short piece of code that the user sent" {
+    let (a, w) = staged([talk([words("a", .You, "```\nlet x = 1\n```")])])
+    assert read_out(w).contains("Button: Copy")
+    // The code begins 10 points in, and the button takes 47 with its edge.
+    assert a.s.talks[0].near[0].bits[0].laid.panes[0].at.w >= 10.0 + wide("let x = 1") + 47.0
+}
+
 test "a bubble is as wide as its words, whichever way they run" {
     let line = "תודה! What is left?"
     let long = "שלום ".repeat(60)

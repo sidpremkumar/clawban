@@ -104,7 +104,8 @@ where its packages' rows add up to more.
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
 | `screens.captain` | The captain's panel, chat, composer; the yard. Its missions are `screens.missions` | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
-| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
+| `screens.card` | The card's panel | the same | 8 | 1,500 | 424 |
+| `screens.board_settings` | A board's settings | `data`, `kit` | 8 | 1,000 | 300 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
 | `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
@@ -642,6 +643,13 @@ same pages: `ios` gets a layer for `data.Engine` that answers from made-up ones.
 `Tell` of the crew, `Answer`, `Dismiss` and `Discuss` of the inbox, and `Approve`, `SendBack`, `Answer` and `Continue` of a
 mission. A connection later is one more layer that carries `Call` and `Reply`, with its own sign-in: `engine.sock` never
 leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since the phone heads them differently.
+
+`ios` leaves out `shell` and `board`, which are for a Mac's window. The made-up engine is `ios/made_up.blood` and stays in that
+package, so that the Mac app never has it. The real connection takes its place in one line, where `Host.new` in `ios/host.blood`
+opens the engine; until then no build of the phone app goes to users.
+
+Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
+Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.
 
 ## The tools
 

@@ -268,11 +268,11 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     }
 }
 
-/// The window, and the engine's threads beside it. Quitting ends the engine, and with that whatever a thread still waits for.
+/// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
     wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
-) needs { Screen, std.sys.Clock, Threads, std.tasks.Tasks } {
+) needs { Screen, std.sys.Clock, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
         let threads = fork { run_link(build, wants, orders, said, keys, long, came, tries) }
         run_window(mut l, mut s, link, held, prefs, trouble)
@@ -282,6 +282,8 @@ fn run_beside(
         ForApp.quit()
         // One that doesn't end hangs, and is alone once this program is gone.
         let _ = (try data.EngineHost.end()).is_ok()
+        // All is saved. What a thread still asks would wait ten seconds for an engine to come back, and the app with it.
+        std.sys.Process.exit(0)
         std.tasks.Task.join_ok(move threads)
     }
 }

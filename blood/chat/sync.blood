@@ -15,6 +15,7 @@ struct Answered { item: str, text: str, was: Item }
 
 /// The newest entries, as the engine has them now. `more`: there are older ones. What was loaded above them stays.
 pub fn Talk.show(mut c: Talk, page: [Item], more: bool) {
+    c.opening = false
     let own = [i.clone() for i in c.items if c.sent.any({ s => s.id == i.id })]
     let list = [i.clone() for i in c.items if !own.any({ o => o.id == i.id })]
     let at = if page.len() == 0 { Option<u64>.None } else { list.view_of().find_index({ i => i.id == page[0].id }) }
@@ -107,6 +108,7 @@ pub fn Screen.unsent(s: Screen) -> Vec<Unsent> {
 pub fn Screen.bring_back(mut s: Screen, all: [Unsent]) {
     for one in all {
         let c = Talk.new(one.key, "", "", [])
+        c.opening = true
         c.draft.set(one.draft)
         c.draft.pictures = one.pictures.clone()
         // There is no box yet. It gets the words once it is there.
