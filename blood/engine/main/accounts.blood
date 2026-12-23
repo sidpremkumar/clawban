@@ -2,8 +2,8 @@
 /// No key is in anything that goes back. All it does goes through the services below it, so a dry run holds it back there. It lies over `linear.Live`, so that all who use a sign-in share its refresh.
 namespace engine.main
 
-/// `folder` is T3 Code's.
-layer OwnAccounts(folder: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>): outside.Accounts
+/// `is_real`: no dry run. In one no program is started to look at.
+layer OwnAccounts(home: str, is_real: bool, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>): outside.Accounts
     needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, outside.Linear, std.sys.Net, std.sys.Random, std.sys.Clock } {
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
         hide(secrets, key.expose())
@@ -22,24 +22,30 @@ layer OwnAccounts(folder: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, s
     fn stands(service: data.Service) -> data.ServiceRow {
         let (state, says): (data.ServiceState, str) = match service {
             .T3 => if !is_found(.T3) { (.NeedsSetup, "T3 Code's command wasn't found (~/.t3/bin/t3).") } else {
-                match t3.link(folder) {
+                match t3.link("$home/.t3") {
                     .Connected => (.Works, "Connected")
                     .NotConnected => (.NeedsSetup, "Clawban can see threads but can't settle or rename them until you connect it.")
                     .NotRunning => (.Refused, "Not reachable. Is T3 Code running?")
                     other => (.Refused, other.label())
                 }
             }
-            .Rex => {
-                let lacks: str = rex.lacks(secrets)
-                if lacks.is_empty() { (.Works, "Connected") } else { (.NeedsSetup, lacks) }
-            }
+            .Rex => rex_by(if is_real { rex.needs(secrets) } else { [] })
             .Linear => if without([data.LINEAR_SIGN_IN, data.LINEAR_KEY]) is .Some(off) { off } else { by_whom(try outside.Linear.who()) }
             .Grafana => if without([data.GRAFANA_TOKEN]) is .Some(off) { off } else { by_whom(try grafana()) }
         }
         data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }
     }
+    fn needs() -> outside.Needs {
+        let rows: Vec<data.NeedRow> = if is_real { rex.needs(secrets) } else { [] }
+        let (state, says): (data.ServiceState, str) = rex_by(rows)
+        if is_real { rows.extend(work.needs(home)) }
+        Shared.with_mutex(secrets) { mut r => outside.Needs { rex: data.ServiceRow { service: .Rex, state, says: r.clean(says) }, rows: [data.NeedRow { says: r.clean(row.says), ..row } for row in rows] } }
+    }
     fn is_here(app: data.Runtime) -> bool { is_found(app) }
 }
+
+/// Rex works when all of its own things do. Otherwise the first that doesn't says why. Without any nobody looked.
+priv fn rex_by(rows: Vec<data.NeedRow>) -> (data.ServiceState, str) { if rows.is_empty() { (.Unchecked, "Not looked at in a dry run.") } else if rows.find({ row => row.state != .Works }) is .Some(row) { (.NeedsSetup, row.says) } else { (.Works, "Connected") } }
 
 priv fn is_found(app: data.Runtime) -> bool needs { outside.Programs } { outside.Programs.find(if app == .Rex { "rex" } else { "t3" }).is_some() }
 
