@@ -7,23 +7,29 @@ priv fn is_fresh(m: data.Mission) -> bool {
     m.phase == .Planning && m.decisions.is_empty() && m.questions.is_empty() && m.stages.is_empty() && filled(m.notes).is_none() && filled(m.plan).is_none()
 }
 
-/// A mission's mate was started, replaced or settled.
-fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, is_handoff: bool) {
+const TAKEN: str = "Somebody else took that mission over, or its mate left, while this one started."
+
+/// A mission's mate was started, replaced or settled. `was` is who had the mission when that began.
+fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Option<base.TextId<base.of.Thread>>) fails { data.Refused } {
     if now.settled ?? false {
         // Only the mate that is there, and only once the mission is over.
-        if m.mate is .Some(there) && there.value.thread_id == now.thread_id && !is_open(m.phase) {
+        if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) && !is_open(m.phase) {
             m.mate = .Some(json.Kept<data.Coordinator> { value: now.clone(), extras: there.extras.clone() })
         }
         return
     }
     if !is_open(m.phase) { return }
-    if has_mate(m) {
-        if m.mate is .Some(there) {
-            if there.value.thread_id == now.thread_id { m.mate = .Some(json.Kept<data.Coordinator> { value: now.clone(), extras: there.extras.clone() }) }
-            else if is_handoff { m.mate = .Some(json.keep(now.clone())) }
+    if has_mate(m) && m.mate is .Some(there) {
+        if data.same_thread(there.value.thread_id, now.thread_id) {
+            m.mate = .Some(json.Kept<data.Coordinator> { value: now.clone(), extras: there.extras.clone() })
+            return
         }
+        let is_next: bool = if was is .Some(before) { data.same_thread(there.value.thread_id, before) } else { false }
+        if !is_next { fail no(TAKEN, m.title) }
+        m.mate = .Some(json.keep(now.clone()))
         return
     }
+    if was.is_some() { fail no(TAKEN, m.title) }
     m.mate = .Some(json.keep(now.clone()))
     if !is_fresh(m) {
         step.next.push(.Crew(.Post { board: step.board.id, mission: .Some(m.id), to: .Some("mission mate: ${m.title}"), text: "Mission handed to its own mate." }))

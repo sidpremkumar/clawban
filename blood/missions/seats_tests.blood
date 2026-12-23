@@ -2,9 +2,12 @@
 namespace missions
 
 priv fn seated(thread: str) -> data.Coordinator { data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } } }
-priv fn World.gets_mate(mut w: World, now: data.Coordinator, handoff: Option<data.HandoffDigest>) {
-    assert w.notices(.Crew { board: board_id(), seat: .MissionMate(mission_id()), was: .None, now: now.clone(), handoff: handoff.clone() }) == ""
+/// `was` is the thread that had the mission when the new mate began to start, "" for none.
+priv fn World.seats(mut w: World, now: data.Coordinator, was: str) -> str {
+    let before: Option<base.TextId<base.of.Thread>> = if was == "" { .None } else { .Some(base.TextId<base.of.Thread> { text: was.clone() }) }
+    w.notices(.Crew { board: board_id(), seat: .MissionMate(mission_id()), was: before, now: now.clone(), handoff: .None })
 }
+priv fn World.gets_mate(mut w: World, now: data.Coordinator) { assert w.seats(now, "") == "" }
 priv fn World.mate(w: World) -> str { if w.m().mate is .Some(mate) { "${mate.value.thread_id.text}${if mate.value.settled ?? false { " settled" } else { "" }}" } else { "" } }
 /// Its milestone in Linear, as last written there.
 priv fn as_written() -> data.MissionLinear {
@@ -25,27 +28,26 @@ priv fn World.reminds(w: World, seat: data.Seat) -> str { provide { Folded, Rule
 
 test "a new mission's mate is told, and so is the captain" {
     let w: World = fresh()?
-    w.gets_mate(seated("t-1"), .None)
+    w.gets_mate(seated("t-1"))
     assert w.mate() == "t-1" && w.told().starts_with("to mission mate: Offline mode: Mission started; it has its own mate.\nmate: [Clawban] The user started planning")
     assert w.told().ends_with("captain: [Clawban] Mission \"Offline mode\" started planning with its own mate.\n")
-    // A second one that was started beside it doesn't get the mission, but one that takes over does.
-    w.gets_mate(seated("t-2"), .None)
-    assert w.mate() == "t-1" && w.told() == ""
-    w.gets_mate(seated("t-3"), .Some(data.HandoffDigest { path_or_canvas: "/tmp/handoff.md", session_id: base.TextId<base.of.Thread> { text: "t-1" }, written_at: LATER }))
-    assert w.mate() == "t-3" && w.told() == ""
+    // One that was started beside it, or after somebody else, doesn't get the mission. One that takes over from it does.
+    for was in ["", "t-0"] { assert w.seats(seated("t-2"), was).contains("Somebody else took that mission over") && w.mate() == "t-1" }
+    assert w.seats(seated("t-3"), "t-1") == "" && w.mate() == "t-3" && w.told() == ""
     // It goes only when the mission is over.
     let gone: data.Coordinator = data.Coordinator { settled: .Some(true), ..seated("t-3") }
-    w.gets_mate(gone, .None)
+    w.gets_mate(gone)
     assert w.mate() == "t-3"
     w.phase(.Done)
-    w.gets_mate(seated("t-4"), .None)
-    w.gets_mate(gone, .None)
+    w.gets_mate(seated("t-4"))
+    w.gets_mate(gone)
     assert w.mate() == "t-3 settled"
 }
 
 test "a mission that was under way is handed to its mate, and the captain hears so" {
     let w: World = World.new()?
-    w.gets_mate(seated("t-1"), .None)
+    assert w.seats(seated("t-1"), "t-0") != "" && w.mate() == ""
+    w.gets_mate(seated("t-1"))
     assert w.mate() == "t-1" && w.told().starts_with("to mission mate: Offline mode: Mission handed to its own mate.\ncaptain: [Clawban] \"Offline mode\" moved to its own mate.")
     assert w.told().contains("the mission's phase (Plan), decisions") && !w.told().contains("mate: [Clawban] The user started")
 }
@@ -73,7 +75,7 @@ test "a mate that couldn't start is asked for again when the same tab is opened,
     assert w.boards.boards[0].value.live_mission_id == .Some(mission_id())
     assert w.notices(.MateFailed { mission: mission_id(), why: "T3 Code isn't running." }) == ""
     assert w.does(.User, opens) == "" && w.told() == "starts a mate\n"
-    w.gets_mate(seated("t-1"), .None)
+    w.gets_mate(seated("t-1"))
     assert w.mate() == "t-1" && w.does(.User, opens) == "" && w.last.next.is_empty()
 }
 
