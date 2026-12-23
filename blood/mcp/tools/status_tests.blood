@@ -32,7 +32,7 @@ test "agents are sorted by what they are at" {
     w.agent(0, an_agent(.Waiting))
     w.agent(1, data.Agent { waiting_request: .Some("May I?"), link: .Some("https://example.com/t"), ..an_agent(.Waiting) })
     w.agent(3, data.Agent { failure: .Some("Out of\nmemory"), pull_requests: [a_pull(31, .Some(.Open)), a_pull(30, .Some(.Merged)), a_pull(29, .Some(.Closed)), a_pull(28)], ..an_agent(.RolledBack) })
-    w.agent(4, an_agent(.Running))
+    w.agent(4, data.Agent { background_work: .Some("Watching PR #31"), ..an_agent(.Completed) })
     let said: str = status(w)
     for part in [
         "Running agents (2):\n  - Mend the fence [To Do]\n  - Sow [Doing]\n", "Waiting on the user (1):\n  - Plant beans — https://example.com/t\n"
