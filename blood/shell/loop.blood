@@ -398,7 +398,7 @@ fn Pane.lay_text<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mu
 }
 
 /// Lays out what changed, puts the native views where the new frame has their slots, and then shows both at once.
-priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
+fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
     let kind: ui.engine.FrameKind = .Idle
     seat.win = .Some(p.win)
     for _pass in 0..PASSES {
@@ -410,6 +410,8 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
         p.ready = .None
         p.scene.invalidate()
     }
+    // A layout may bring a page into view, or take one out, and the app hears nothing else for it.
+    if App.pages(seat.app, p.win) != p.pages { seat.changed = true }
     let moving = p.scene.wants_frame_now()
     if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
         let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]

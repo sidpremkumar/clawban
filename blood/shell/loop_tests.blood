@@ -35,7 +35,7 @@ priv enum Two { First, Second }
 priv enum Told { Close, Open }
 
 /// Has two windows, and when one is asked to close only those in `left` stay. The first has a draft, which ends with it.
-priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, draft: kit.composer.Draft, asks: Vec<Ask<Two, Told>> = [] }
+priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, draft: kit.composer.Draft, asks: Vec<Ask<Two, Told>> = [], pages: Vec<kit.WebPage> = [], comes: bool = false }
 
 impl App<Two, Told> for Pair {
     fn theme(a: Self) -> view kit.Theme { a.theme }
@@ -64,7 +64,11 @@ impl App<Two, Told> for Pair {
         }
     }
     fn asks(mut a: Self) -> Vec<Ask<Two, Told>> { std.mem.replace(mut a.asks, []) }
-    fn laid_out(mut _a: Self, _win: Two, _scene: ui.Scene<Told>, _now_ns: u64) -> bool { false }
+    fn laid_out(mut a: Self, _win: Two, _scene: ui.Scene<Told>, _now_ns: u64) -> bool {
+        if a.comes { a.pages = [kit.WebPage { slot: 3, version: 1 }] }
+        false
+    }
+    fn pages(a: Self, _win: Two) -> Vec<kit.WebPage> { a.pages.clone() }
     fn due(_a: Self) -> Option<u64> { .None }
     fn prepare(mut _a: Self, _win: Two, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
     fn typed(_a: Self, _win: Two, _slot: u32, move _heard: kit.composer.Heard) -> Option<Told> { .None }
@@ -174,5 +178,24 @@ test "a pasted picture is a file of its own until it is forgotten, and nothing e
         assert std.sys.Fs.exists("/tmp/mine.png")? && std.sys.Fs.exists(path)?
         assert forget_picture("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
         assert keep_picture("/tmp/pasted", "").is_none() && keep_picture("no full path", "png").is_none()
+    }
+}
+
+test "a page that only a layout brings into view is loaded in the next turn, which comes at once" {
+    provide { ui.WindowHost, Native } {
+        let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new("") }, win: .None, changed: false } }
+        l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+        Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
+        assert !l.seat.changed
+        l.seat.app.comes = true
+        l.panes[0].scene.invalidate()
+        Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
+        assert l.seat.changed
+        l.seat.changed = false
+        // The shell has it now.
+        l.panes[0].pages = l.seat.app.pages.clone()
+        l.panes[0].scene.invalidate()
+        Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
+        assert !l.seat.changed
     }
 }

@@ -13,6 +13,8 @@ pub enum Msg {
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
     Bridge { what: screens.bridge.In }
+    /// What a web page in the window says.
+    Page { slot: u32, it: kit.WebEvent }
     /// A line of the item in the menu bar.
     Tray { what: TrayIn }
     Quick { it: QuickIn }
@@ -163,6 +165,7 @@ impl shell.App<Win, Msg> for Mac {
         if win is .Quick { return }
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.bridge.width = a.window.panel.room
+        a.window.bridge.pages.dress(kit.Palette.plain(a.theme.look), a.theme.scaled(1.0))
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
     }
 
@@ -173,6 +176,10 @@ impl shell.App<Win, Msg> for Mac {
             kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
         }
     }
+
+    fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if win is .Main && a.window.side.on is .Bridge { a.window.bridge.pages.web() } else { [] } }
+
+    fn page_html(a: Self, _win: Win, slot: u32) -> str { a.window.bridge.pages.web_html(slot) }
 
     fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
 
@@ -202,6 +209,7 @@ impl shell.App<Win, Msg> for Mac {
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
+            .Page { slot, it } => { let _ = a.window.bridge.pages.heard(slot, it) }
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
             .Banner { does } => {
@@ -265,7 +273,8 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => .Some(.Reopened)
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
-            .Page { .. } | .Folder { .. } => .None
+            .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
+            .Folder { .. } => .None
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)

@@ -31,7 +31,7 @@ fn one_of_each() -> Vec<data.BridgeRow> {
 }
 
 fn rig(move rows: Vec<data.BridgeRow>, width: f32) -> Rig {
-    let r = Rig { a: Shown { s: Bridge { width, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge")) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, width, 700.0), rows: move rows }
+    let r = Rig { a: Shown { s: Bridge { width, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge"), 7) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, width, 700.0), rows: move rows }
     r.w.prefer(.Instant)
     r.news()
     r.does({ mut s, mut cmds => s.to_list(mut cmds) })
@@ -220,4 +220,41 @@ test "a redraw or an arrow lists nothing again, and a card is the user's once it
     // The sidebar and the Dock count with this.
     assert data.count_waiting(r.a.s.rows, base.Moment { ms: NOW + 1000 }) == 5 && data.count_waiting(r.a.s.rows, r.a.s.now) == r.a.s.keys.len()
     assert r.a.s.keys.len() == 6 && r.on() == "How deep?" && r.a.s.next_look() == .Some(base.Moment { ms: NOW + 61_001 })
+}
+
+/// An item with a page, for each of the numbers.
+priv fn with_pages(all: [(u64, str)]) -> Vec<data.BridgeRow> {
+    [waits(1, true, 1, .Inbox(data.InboxItem { created_at: base.Moment { ms: NOW }, detail: "", html: .Some(html.clone()), id: base.TextId { text: "ib-$n" }, kind: .Decision, summary: "Which map $n?" })) for (n, html) in all]
+}
+priv fn Rig.pages(r: Rig) -> str { std.text.join([r.a.s.pages.web_html(p.slot).split("</script>")[1].clone() for p in r.a.s.pages.web()], " ") }
+
+test "the page that was drawn for an item stands in it, whole when the user wants it, and its links go to the window" {
+    let r = rig(with_pages([(1, "<p>Topo</p>"), (2, "<p>Sea</p>"), (3, " ")]), 1000.0)
+    // Only that of the picked one, though two are in the list.
+    assert r.pages() == "<p>Topo</p>" && r.says().contains("Page: Which map 1?") && r.a.s.pages.web()[0].slot == 7
+    assert r.a.s.pages.heard(7, .Loaded { height: 900.0 })
+    r.settle()
+    let flip = r.a.s.whole_id(r.a.s.picked).child("form").child("drawn").child("page").child("more").child("flip").child("press")
+    r.click(flip)
+    assert r.says().contains("Show less")
+    assert r.a.s.pages.heard(7, .Link { url: "clawban://board/1" })
+    assert r.asked() == "" && r.a.s.pages.outs == [.Follow { url: "clawban://board/1" }]
+    r.does({ mut s, mut cmds => s.on(.Step { down: true }, mut cmds) })
+    assert r.pages() == "<p>Sea</p>" && !r.says().contains("Show less")
+    r.key(.Down)
+    assert r.pages() == "" && !r.says().contains("Page:")
+}
+
+test "an item's page goes with it, loads anew when it was drawn anew, and in a narrow window all in sight have theirs" {
+    let r = rig(with_pages([(1, "<p>Topo</p>"), (2, "<p>Sea</p>")]), 600.0)
+    assert r.pages() == "<p>Topo</p> <p>Sea</p>"
+    let was = r.a.s.pages.web()
+    r.news()
+    assert r.a.s.pages.web() == was
+    r.rows = with_pages([(1, "<p>Topo</p>"), (2, "<p>Lake</p>")])
+    r.news()
+    assert r.pages() == "<p>Topo</p> <p>Lake</p>" && r.a.s.pages.web()[0] == was[0] && r.a.s.pages.web()[1].slot > was[1].slot
+    r.rows = with_pages([(2, "<p>Lake</p>")])
+    r.news()
+    assert r.pages() == "<p>Lake</p>"
 }
