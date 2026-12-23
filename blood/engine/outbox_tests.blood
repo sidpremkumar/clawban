@@ -81,6 +81,9 @@ test "a message that fails is tried five times, then the user hears of it and ca
         assert o.act(again(.User, "e"), at)?.notes == ["There is nothing to send again."]
         let out: Vec<Message> = o.due(at.plus(base.Span.hours(1)))
         assert out.map({ m => m.text.clone() }) == ["tell one"] && out[0].may_be_there
+        // It has all its tries again.
+        o.sent(out[0].id, .Failed { why: "" }, at.plus(base.Span.hours(1)))
+        assert o.next_due() == .Some(at.plus(base.Span.seconds(3_630))) && troubles(o)?.is_empty()
     }
 }
 

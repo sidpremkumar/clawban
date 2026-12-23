@@ -148,7 +148,13 @@ budget in `scripts/budget.txt`.
   again, `missions` at every `Noticed.LookAtMissions`. The engine keeps what is on its way over a restart, and never sends the same
   note beside itself. An agent can't send a note, so it can't make anything count as told. A text with notes goes in a message of
   its own, and a card that goes hands-off doesn't take it back. While nobody has the seat none is sent. After five tries it is given
-  up and shown like any other, and goes again when it is still owed an hour later.
+  up and shown like any other, and goes again when it is still owed an hour later. In a dry run it is held back once.
+- **When the engine sends a message, and when it doesn't:**
+  - What follows from something Clawban noticed waits five seconds for more; what somebody said goes at once and takes it along.
+  - New instructions go as `Deliver.AfterTurn`, and to nobody but the thread they name. All else goes into the turn.
+  - A plan's review that isn't the one asked for by now is dropped without a word.
+  - A plain message for a mission's mate goes to the captain once it was given up, or when the mission has no mate.
+  - Completing a board forgets all its messages, and opening it again brings none back.
 - **`MissionRules.reminders` go behind the user's own words** when they send to a coordinator's thread, never behind an agent's.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a

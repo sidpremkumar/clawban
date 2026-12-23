@@ -31,13 +31,13 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/outbox/tests.rs` `a_failed_send_waits_then_goes_again_with_new_lines_behind_it` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
 | `clawban-engine/src/outbox/tests.rs` `the_fifth_failure_makes_a_dead_letter` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
 | `clawban-engine/src/outbox/tests.rs` `dead_letters_go_again_ahead_of_newer_lines` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
-| `clawban-engine/src/outbox/tests.rs` `dropping_a_thread_forgets_its_batches_and_says_which_events_were_in_them` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `events_belong_to_their_own_lines` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/tests.rs` `dropping_a_thread_forgets_its_batches_and_says_which_events_were_in_them` | `engine/notes_tests.blood` "completing a board forgets its messages, and neither a send that ends later nor opening it again brings one back" |
+| `clawban-engine/src/outbox/tests.rs` `events_belong_to_their_own_lines` | `engine/notes_tests.blood` "all that a message had to say counts as told once it arrived, in the save it is gone with, and what is refused takes nothing from the rest" |
 | `clawban-engine/src/outbox/tests.rs` `a_batch_held_back_keeps_its_attempts` | `engine/outbox_tests.blood` "messages for one seat go in their order, and those that wait go together" |
 | `clawban-engine/src/outbox/tests.rs` `a_new_thread_takes_over_what_waits_for_the_old_one` | `engine/outbox_tests.blood` "a message goes to whoever has the seat then, and is given up when nobody has it" |
 | `clawban-engine/src/outbox/tests.rs` `only_the_newest_hundred_dead_letters_are_kept` | `engine/outbox_tests.blood` "the newest hundred that were given up are kept" |
 | `clawban-engine/src/outbox/tests.rs` `a_card_that_goes_hands_off_takes_back_only_its_own_lines` | `engine/outbox_tests.blood` "a card that goes hands-off takes back only its own lines, and not what is just being sent" |
-| `clawban-engine/src/outbox/tests.rs` `no_line_is_lost_or_overtaken` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/tests.rs` `no_line_is_lost_or_overtaken` | `engine/notes_tests.blood` "no line is lost or there twice, and a seat never gets two messages at once, whatever happens in between" |
 
 ## The one way out
 
