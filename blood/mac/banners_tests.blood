@@ -12,17 +12,17 @@ test "a banner says what keeps a board from Linear, and which of its apps for ag
     let failed = data.BoardRow { trouble: .Some("no answer"), ..linear.clone() }
     let (t3, both) = (Uses { t3: true }, Uses { t3: true, rex: true })
     let connect = "Connect Linear in Settings (⌘,) to sync this board."
-    let bad = [stand(.T3, .Unreadable, "T3 isn't running"), stand(.Rex, .NeedsSetup, "Rex server not running.")]
+    let bad: Vec<data.ServiceRow> = [stand(.T3, .Unreadable, "T3 isn't running"), stand(.Rex, .NeedsSetup, "Rex server not running.")]
     let cases: Vec<(data.BoardRow, Uses, Vec<data.ServiceRow>, Vec<str>)> = [
-        (plain, Uses {}, [stand(.Linear, .Off), bad[0].clone(), bad[1].clone()], [])
-        (linear, Uses {}, [stand(.Linear, .Off)], [connect]), (failed, Uses {}, [stand(.Linear, .NeedsSetup)], [connect])
-        (linear, Uses {}, [stand(.Linear, .Unchecked)], []), (linear, Uses {}, [], [])
-        (failed, Uses {}, [stand(.Linear, .Works)], ["Linear sync failed: no answer"])
+        (plain.clone(), Uses {}, [stand(.Linear, .Off), bad[0].clone(), bad[1].clone()], [])
+        (linear.clone(), Uses {}, [stand(.Linear, .Off)], [connect.clone()]), (failed.clone(), Uses {}, [stand(.Linear, .NeedsSetup)], [connect.clone()])
+        (linear.clone(), Uses {}, [stand(.Linear, .Unchecked)], []), (linear.clone(), Uses {}, [], [])
+        (failed.clone(), Uses {}, [stand(.Linear, .Works)], ["Linear sync failed: no answer"])
         (data.BoardRow { trouble: .Some("Linear refused the key."), ..linear.clone() }, Uses {}, [], ["Linear refused the key."])
-        (plain, t3, bad, ["T3 Code: T3 isn't running"]), (plain, both, bad, ["Rex: Rex server not running. [Start Rex]"])
-        (plain, both, [bad[0].clone(), stand(.Rex, .Works)], ["T3 Code: T3 isn't running"]), (plain, t3, [stand(.T3, .Unchecked)], [])
-        (plain, both, [stand(.Rex, .NeedsSetup, "Rex.app isn't connected. Enable Remote Control.")], ["Rex: Rex.app isn't connected. Enable Remote Control. [Enable Remote Control]"])
-        (plain, both, [stand(.Rex, .NeedsSetup, "Install Rex.")], ["Rex: Install Rex."])
+        (plain.clone(), t3, bad.clone(), ["T3 Code: T3 isn't running"]), (plain.clone(), both, bad.clone(), ["Rex: Rex server not running. [Start Rex]"])
+        (plain.clone(), both, [bad[0].clone(), stand(.Rex, .Works)], ["T3 Code: T3 isn't running"]), (plain.clone(), t3, [stand(.T3, .Unchecked)], [])
+        (plain.clone(), both, [stand(.Rex, .NeedsSetup, "Rex.app isn't connected. Enable Remote Control.")], ["Rex: Rex.app isn't connected. Enable Remote Control. [Enable Remote Control]"])
+        (plain.clone(), both, [stand(.Rex, .NeedsSetup, "Install Rex.")], ["Rex: Install Rex."])
     ]
     for (row, uses, rows, want) in cases { assert said(row, uses, rows) == want }
 }
