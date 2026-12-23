@@ -109,6 +109,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Tell { slot, name, json } => out.push("tell $slot $name $json\n")
             .Again(id) => out.push("again ${id.text}\n")
             .Copy { text } => out.push("copy $text\n")
+            .Ask { query, minutes } => out.push("ask ${query.expr ?? "-"} $minutes\n")
             .Menu { of, x, y } => out.push(match of { .Tab(id) => "menu ${id.text} ${x > 0.0 && y > 0.0}\n", .Options => "options ${x > 0.0 && y > 0.0}\n" })
         }
     }

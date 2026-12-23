@@ -18,7 +18,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
             return
         }
         if s.has_tabs() { draw_bar(mut v, s, id, t) }
-        v.col("page", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
+        v.stack("page", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
             if s.trouble() is .Some(why) {
                 kit.empty_state(mut v, "failed", .Failed, "", "Couldn't load this canvas", why, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Retry) }
             } else if s.page is .None {
@@ -26,7 +26,19 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
             } else {
                 v.describe(0, "Canvas: ${if s.canvas(id) is .Some(c) { c.title } else { "" }}")
                 v.surface("web", s.slot, .Fill, .Fill)
+                if s.has_queries() { draw_refresh(mut v, s, t) }
             }
+        }
+    }
+}
+
+/// Over the page, in its corner. Solid, as only that is cut out of a page.
+priv fn draw_refresh(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.row("over", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(8.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        let plate = ui.Style { overlay: true, bg: .Some(t.color(.Card)), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.HairlineStrong)) }
+        v.stack("plate", ui.Box { style: v.style(plate) }) { mut v =>
+            let busy = s.is_asking()
+            kit.icon_button(mut v, "refresh", if busy { "Loading Grafana data…" } else { "Refresh the Grafana data on this canvas" }, "arrow.clockwise", kit.ButtonLook { busy }, t, .Refresh)
         }
     }
 }
