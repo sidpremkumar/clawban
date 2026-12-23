@@ -22,7 +22,7 @@ line here is open**, that is until every line says "merged".
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | being built | – |
-| The card's page says which card its own is part of | 6 | 3c | being built | – |
+| The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | being built | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
@@ -42,14 +42,16 @@ line here is open**, that is until every line says "merged".
 | The Inbox | 8 | 6a | being built | – |
 | Canvases | 8 | 6h | being built | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
-| The card's page, and the calendar for its due date | 8 | 3c | being built | 1,965 / 550, and 170 / 40 in step 2 |
+| The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
+| The card's page: its agent with the main button, its pull requests, and starting an agent | 8 | 3c | not begun | |
+| The card's page: its sheets for labels, ticket and thread | 8 | 3c | not begun | |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a repository or labels from | 8 | 6g | not begun | – |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 6a | being built | – |
 | The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built | – |
 | Why a card stays in its column, and where it goes next | 8 | 3c | not begun | 90 / – |
-| Days in words, such as "tomorrow" and "3 days ago" | 8 | 3c | being built | 50 / – |
+| Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | not begun | 50 / – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | not begun | 20 / – |
