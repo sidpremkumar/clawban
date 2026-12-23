@@ -27,7 +27,7 @@ layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Cha
     fn card_ended(card: base.Id<base.of.Card>) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.CardEnded(card), AT) } }
 }
 
-fn how(from_ticket: bool = false) -> data.Start { data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None, from_ticket } }
+fn how(from_ticket: bool = false) -> data.Start { data.Start { from_ticket } }
 fn link(id: str) -> data.IssueLink { data.IssueLink { identifier: "ENG-$id", issue_id: base.TextId<base.of.LinearIssue> { text: "i$id" }, url: "https://linear.app/x/$id" } }
 fn issue(id: str) -> data.Issue { data.Issue { link: link(id), description: "Dig it as in issue $id.", state: base.TextId<base.of.LinearState> { text: "s" }, team: base.TextId<base.of.LinearTeam> { text: "t" }, title: "Pond" } }
 
@@ -62,7 +62,7 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
         defer Shared.release_mutex<outside.Known>(move state)
         let owner: Shared<std.sync.Mutex<Owner>> = Shared.new_mutex<Owner>(move o)
         defer Shared.release_mutex<Owner>(move owner)
-        provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket, NobodyWaits } {
+        provide { Its(owner), ItsChairs(owner, meanwhile), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Offline, NoPocket, NobodyWaits, Notes(state) } {
             let went: Vec<(u64, outside.Failed)> = carry_out(after)?
             Shared.with_mutex(owner) { mut now =>
                 let agent: Option<json.Kept<data.Agent>> = now.boards.value.cards[0].value.agent.clone()
