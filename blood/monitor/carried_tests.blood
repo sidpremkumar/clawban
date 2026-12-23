@@ -139,6 +139,19 @@ test "a pull request that appears on a thread is labelled once, and one that cam
     }
 }
 
+test "the user has a board's open pull requests labelled again, whether they had their labels or not" {
+    let agent: data.Agent = with_pull(with_pull(an_agent("t-1", .Completed), 6, .Merged), 7, .Open)
+    let w: data.Workspace = in_done([agent.clone()])
+    w.cards[0].value.labelled_prs = ["u/7"]
+    let known: outside.Known = outside.Known { agents: [agent], pulls: [a_pull(6, .Merged, .Passing), a_pull(7, .Open, .Passing)] }
+    // The board, how it ends, and whether it was tried.
+    for (board, end, tried) in [(1u64, Option<outside.Fault>.None, true), (1, .Some(.DryRun), true), (2, .None, false)] {
+        let night: Night = Night { boards: w.clone(), ends_s: 60, later: [(10, w.clone(), .LabelNow { board: n<base.of.Board>(board) })], ends: [if end is .Some(fault) { failed(fault, "") } else { .None }] }
+        let m: Morning = provide { std.sys.Clock.Test } { sleep_through(night, known.clone(), true) }
+        assert [when for (when, command) in m.carried if command == .Pull(.Act { pull: "u/7", act: .Labels { add: ["agent"], remove: [] } })] == (if tried { [10] } else { [] })
+    }
+}
+
 test "a pull request is labelled once GitHub was read, and never when it is over" {
     let (before, after): (data.Agent, data.Agent) = (an_agent("t-1", .Running), with_pull(an_agent("t-1", .Running), 7, .Open))
     let draft: data.PullPage = a_pull(7, .Open, .Passing)

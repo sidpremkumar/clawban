@@ -78,6 +78,8 @@ pub struct Watcher {
     /// What the agents had when this was last looked at, and what is still to be labelled.
     priv had: Map<str, Had> = Map.new()
     priv labels: Vec<Label> = []
+    /// The boards whose pull requests the user wants labelled again.
+    priv relabel: Vec<base.Id<base.of.Board>> = []
     /// When GitHub was asked for the pull requests on the branches of a repository, by its folder.
     priv searched: Map<str, base.Moment> = Map.new()
     /// The threads that T3 was asked to name, by `data.thread_key`.
@@ -339,6 +341,7 @@ fn acted_on(asks: Vec<Asks>, event: data.Event) -> Option<str> {
 fn Watcher.hear_acts(mut w: Watcher, mut ear: Ear, news: data.News) needs { data.Engine, std.sys.Clock } fails { data.Gone } {
     let (heard, until): (data.News, base.Moment) = (news.clone(), moment().plus(TOGETHER))
     loop {
+        for event in heard.events { if event is .LabelNow { board } && w.asks.contains(.GitHub) { w.relabel.push(board) } }
         for event in heard.events { if acted_on(w.asks, event) is .Some(key) && !w.acted.contains(key) { w.acted.push(key) } }
         if w.acted.is_empty() || until.ms <= moment().ms { return }
         heard = ear.sleep(.Some(until), { _ => false })?
@@ -619,7 +622,7 @@ pub fn Watcher.run(mut w: Watcher) needs { Watches, std.sys.Clock } fails { data
             w.look_after_acts(boards, moment())?
             next = w.round(boards, moment())?
         }
-        let news: data.News = ear.sleep(next, { e => is_of_boards(e) })?
+        let news: data.News = ear.sleep(next, { e => is_of_boards(e) || e is .LabelNow { .. } })?
         w.hear_acts(mut ear, news)?
     }
 }

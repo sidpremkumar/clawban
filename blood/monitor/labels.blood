@@ -4,8 +4,8 @@ namespace monitor
 
 const LABEL_AGAIN: base.Span = base.Span { ms: 600_000 }
 
-/// A pull request to label.
-struct Label { card: base.Id<base.of.Card>, url: str, again: Option<base.Moment> = .None }
+/// A pull request to label. The user `asked` for it, so it doesn't matter that it was labelled before.
+struct Label { card: base.Id<base.of.Card>, url: str, again: Option<base.Moment> = .None, asked: bool = false }
 
 /// The pull requests of a card's agent, and its thread.
 struct Had { thread: str, urls: Vec<str> }
@@ -37,6 +37,15 @@ fn Watcher.find_new(mut w: Watcher, boards: data.Workspace) {
 fn Watcher.label(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine, Carries } fails { data.Gone } {
     let next: Option<base.Moment> = .None
     let left: Vec<Label> = []
+    for card in boards.cards {
+        let .Some(agent) = card.value.agent else { continue }
+        if !w.relabel.contains(card.value.board_id) { continue }
+        for pull in agent.value.pull_requests {
+            w.labels.retain({ job => job.card != card.value.id || data.pull_key(job.url) != data.pull_key(pull.value.url) })
+            w.labels.push(Label { card: card.value.id, url: pull.value.url.clone(), asked: true })
+        }
+    }
+    w.relabel = []
     for job in w.labels.clone() {
         let is_early: bool = if job.again is .Some(at) { at.ms > now.ms } else { false }
         let .Some((card, board)) = placed(boards, job.card) else {
@@ -45,7 +54,7 @@ fn Watcher.label(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Op
             continue
         }
         let names: Vec<str> = labels_for(boards.cards[card].value, boards.boards[board].value)
-        if names.is_empty() || boards.cards[card].value.labelled_prs.any({ old => data.pull_key(old) == data.pull_key(job.url) }) { continue }
+        if names.is_empty() || !job.asked && boards.cards[card].value.labelled_prs.any({ old => data.pull_key(old) == data.pull_key(job.url) }) { continue }
         let known: Option<data.Pull> = w.pull_at(job.url)
         if known.is_none() || is_early {
             next = sooner(next, job.again)
