@@ -13,14 +13,18 @@ priv fn bridge(w: data.Workspace) -> str {
     }
     std.text.join(lines, ",")
 }
-/// A card of Garden's in Doing whose agent finished, failed or asks, this many seconds after `NOW`.
+/// A card in Doing whose agent finished, failed or asks, this many seconds after `NOW`.
 priv fn waiting_card(mut w: data.Workspace, number: u64, board: u64, title: str, status: data.AgentStatus, seconds: i64) {
-    let i: u64 = with_card(mut w, number, board, 1, title)
+    waits_in(mut w, number, board, 1, title, status, seconds)
+}
+priv fn waits_in(mut w: data.Workspace, number: u64, board: u64, at: u64, title: str, status: data.AgentStatus, seconds: i64) {
+    let i: u64 = with_card(mut w, number, board, at, title)
     let agent: data.Agent = an_agent("t-$number", status)
     agent.updated_at = .Some(NOW.plus(base.Span.seconds(seconds)))
     if status == .Waiting { agent.waiting_request = .Some("Which?") }
     w.cards[i].value.agent = .Some(json.keep(agent))
 }
+priv fn seats_of(w: data.Workspace) -> Vec<data.SeatRow> { if page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) is .Some(.Board(page)) { page.seats.clone() } else { [] } }
 priv fn a_mission(phase: data.Phase, questions: Vec<str>) -> json.Kept<data.Mission> {
     let list: Vec<json.Kept<data.Question>> = [json.keep(data.Question { asked_at: NOW, id: n<base.of.Question>(1), question: text.clone() }) for text in questions]
     json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), phase, questions: list, title: "Grow" })
@@ -76,7 +80,7 @@ test "the sidebar counts what is open, at work and waiting on the user" {
     let row: view data.BoardRow = page.boards[1]
     assert row.open == 2 && row.at_work == 1 && row.needs_user == 4 && row.held.is_empty()
     w.boards[0].value.captain = a_seat("captain")
-    let held: data.BoardRow = board_row(w, w.boards[0].value)
+    let held: data.BoardRow = board_row(w, w.boards[0].value, turns_on(w, w.boards[0].value, [0, 1, 2]))
     assert held.needs_user == 3 && held.held.len() == 1 && held.waiting(NOW) == 3 && held.waiting(NOW.plus(base.Span.days(4))) == 4
 }
 
@@ -108,6 +112,61 @@ test "a board's page has its cards by column, with their family and pull request
     let .Some(.Card(card)) = page_for(w, .Card(n<base.of.Card>(1)), seen) else { assert false; return }
     assert card.card == w.cards[0].value && card.row == row && std.text.join([part.title.clone() for part in card.children], ",") == "Part 3,Part 4,Part 2"
     assert page_for(w, .Card(n<base.of.Card>(99)), seen).is_none() && page_for(w, .Board(n<base.of.Board>(99)), seen).is_none() && page_for(w, .Health, seen).is_none()
+}
+
+test "the sidebar has the cards of all boards whose agent has a group at some moment, by board, column and card" {
+    let w: data.Workspace = world()
+    // The number is the thread's too. House is listed first.
+    let cases: Vec<(u64, u64, u64, str, data.AgentStatus)> = [
+        (1, GARDEN, 2, "Reviewed", .Idle), (2, GARDEN, 1, "Second", .Running), (3, GARDEN, 1, "First", .Failed), (4, GARDEN, 1, "Quiet", .Idle), (5, HOUSE, 1, "Asks", .Waiting)
+        (6, GARDEN, 1, "Finished", .Completed), (7, GARDEN, 1, "In the back", .Idle), (8, GARDEN, 1, "Leaving", .Running), (9, 77, 1, "Nowhere", .Running)
+    ]
+    for (number, board, at, title, status) in cases { waits_in(mut w, number, board, at, title, status, 0) }
+    let _ = with_card(mut w, 10, GARDEN, 1, "Nobody")
+    let agents: Vec<data.Agent> = [if card.value.agent is .Some(agent) { agent.value.clone() } else { an_agent("", .Idle) } for card in w.cards]
+    agents[0].pull_requests = [a_pull(7, .Some(.Open))]
+    for quiet in [3u64, 5] { agents[quiet].settled = .Some(true) }
+    agents[5].last_finished_at = .Some(NOW.plus(base.Span.days(-9)))
+    agents[6].background_work = .Some("Watching checks")
+    for i in 0..9u64 { w.cards[i].value.agent = .Some(json.keep(agents[i].clone())) }
+    w.cards[1].value.sort_order = json.Order { value: 9.0 }
+    w.cards[2].value.sort_order = json.Order { value: 1.0 }
+    w.cards[5].value.sort_order = json.Order { value: 2.0 }
+    w.cards[6].value.sort_order = json.Order { value: 3.0 }
+    w.cards[7].value.pending_archive = true
+    w.cards[1].value.hands_off = .Some(true)
+    w.boards[0].value.sort_order = json.Order { value: 2.5 }
+    let seen: data.Seen = now().seen
+    seen.pulls = [data.Pull { checks: .Passing, number: 7, review: .None, state: .Open, title: "Water it", url: "https://github.com/acme/garden/pull/7" }]
+    let .Some(.Boards(page)) = page_for(w, .Boards, seen) else { assert false; return }
+    assert std.text.join([row.title.clone() for row in page.agents], ",") == "Asks,First,Finished,In the back,Second,Reviewed"
+    // Each is the row of its board's page, but for its family; what is hands-off is there in full, as the window is the user's own.
+    let .Some(.Board(garden)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
+    for row in page.agents { assert row.board != n<base.of.Board>(GARDEN) || garden.cards.contains(row) }
+    assert page.agents[4].hands_off && page.agents[4].thread == .Some(text_of("t-2")) && page.agents[4].agent_since == .Some(NOW) && page.agents[5].pulls[0].title == "Water it"
+}
+
+test "a board's page says who has a seat, and a card's row whose its issue is" {
+    let w: data.Workspace = world()
+    assert seats_of(w).is_empty()
+    w.boards[0].value.minion = a_seat("minion")
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [with_mate(1, a_seat("first"), false), with_mate(2, a_seat("left"), true), with_mate(3, .None, false), with_mate(4, a_seat("fourth"), false)])
+    let mates: Vec<data.Seat> = [.MissionMate(n<base.of.Mission>(1)), .MissionMate(n<base.of.Mission>(4))]
+    let there: Vec<data.Seat> = [.Minion, mates[0], mates[1]]
+    assert seats_of(w) == [data.SeatRow { seat } for seat in there]
+    w.boards[0].value.captain = a_seat("captain")
+    there = [.Captain, .Minion, mates[0], mates[1]]
+    assert seats_of(w) == [data.SeatRow { seat } for seat in there]
+
+    let who: data.Assignee = data.Assignee { is_you: true, name: "Ada" }
+    for has_one in [true, false] {
+        let i: u64 = with_card(mut w, 1, HOUSE, 0, "Paint")
+        w.cards[i].value.linear = .Some(a_link(1))
+        if has_one && w.cards[i].value.linear.clone() is .Some(link) { link.value.assignee = .Some(json.keep(who.clone())); w.cards[i].value.linear = .Some(link) }
+        let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(HOUSE)), now().seen) else { assert false; return }
+        assert page.cards[0].issue == .Some("ENG-1") && page.cards[0].assignee == (if has_one { .Some(who.clone()) } else { .None })
+        w.cards = []
+    }
 }
 
 test "a card is part of the one it names, by id or by its issue, and never of itself or of one elsewhere" {
@@ -316,7 +375,7 @@ test "the sidebar hears which review board it is, and why the last sync failed" 
             link.value.last_sync_error = .Some("no network")
             w.boards[2].value.linear = .Some(link)
         }
-        let rows: Vec<data.BoardRow> = [board_row(w, board.value) for board in w.boards]
+        let rows: Vec<data.BoardRow> = [board_row(w, board.value, []) for board in w.boards]
         assert rows[0].review == preset && rows[0].trouble.is_none() && rows[2].trouble == .Some("no network") && rows[2].review.is_none() && rows[3].trouble.is_none()
     }
 }
