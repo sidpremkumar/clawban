@@ -102,3 +102,13 @@ test "an engine whose app is gone ends half a minute later by itself, with its b
         }
     }
 }
+
+test "Grafana's address is noted before anybody is served, and without room for it the engine serves all the same" {
+    for is_dry_run in [false, true] {
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        // Without what this gives, `run` serves nobody.
+        let first: Opened = provide { outside.FakeSystem(system) } { if is_dry_run { provide { outside.DryRun } { open_up("https://grafana.example") } } else { open_up("https://grafana.example") } }
+        assert first.is_done && outside.asked(system) == (if is_dry_run { [] } else { ["keep ${data.GRAFANA_ADDRESS}"] })
+    }
+}

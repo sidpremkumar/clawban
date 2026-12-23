@@ -97,8 +97,6 @@ priv fn not_yet() -> outside.Failed { outside.Failed { fault: .NotReady, why: "C
 priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes } {
     provide { NotYet, web.Native.Live, work.OtherFiles, engine.InApp(b.desk.door, b.desk.bell), keys.Stored(o.folder, o.redactor) } {
     provide { web.Names.Live, web.AppleSockets, work.ThisMac(o.mac, o.followed) } { provide { web.Apple } {
-        // `o.redactor` has each once it was read.
-        for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN] { let _ = (try outside.Secrets.get(name)).is_ok() }
         b.server.owner.is_dry_run = !o.is_real
         if b.server.owner.is_dry_run { provide { outside.DryRun } { serve_over(mut b, o) } } else { serve_over(mut b, o) }
     } } }
@@ -106,17 +104,14 @@ priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, 
 
 bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts, outside.AgentTools }
 
-/// A dry run keeps nothing, and the engine starts all the same. Then the token goes nowhere until it is entered again.
-fn note_grafana(saved: str) needs { outside.Secrets } { let _ = (try engine.note_grafana(saved)).is_ok() }
-
 /// All that reaches anything outside does it through `System`, so nothing gets past a dry run.
 priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes } {
-    note_grafana(b.server.owner.settings.value.grafana.value.url)
+    let first: Opened = open_up(b.server.owner.settings.value.grafana.value.url)
     provide { engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), KeptRestarts(o.folder, o.restarts), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket), rex.Hooks(o.hook) } {
     provide { github.Gh(o.github), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live } {
     provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts("${o.home}/.t3", o.redactor, o.signing_in), engine.InStore(b.place, b.held), engine.InKeeps(b.desk.door, b.desk.bell) } {
     provide { engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, o.signing_in) } {
     provide { InCarries, engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-        run(mut b)
+        run(mut b, first)
     } } } } }
 }
