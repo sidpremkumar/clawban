@@ -152,7 +152,11 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `std.json` turns half a surrogate pair into U+FFFD unless told otherwise. `store` parses with
   `std.json.ParseOptions { surrogates: .Reject }`, so it refuses such a file, and has no scanner of its own.
 - Keys are written in the order of their names, indented by two, as the Rust app does, so either app can read the other's
-  file. The Rust app keeps `changes` as an unknown key of the file.
+  file. The Rust app keeps `changes` and `outbox` as unknown keys of the file.
+- **Messages to captains, minions and mission mates** are `outbox` in `workspace.json`, saved with the change they come from.
+  After a spell with the Rust app they are old: one that waited for more than a day, or whose board, mission or thread is gone,
+  is given up and shown, and only the user sends it again (`CrewCommand.SendAgain`). The Rust app's own `outbox.json` isn't
+  read. Step 10 looks at what a switch does with messages that wait there.
 - Ids and time come from `base`. An id Clawban makes is a `base.Id`; one from elsewhere is a `base.TextId`.
 
 - **JSON is derived; only three things are written by hand.** Blood's derive reads and writes every record here, so no record has

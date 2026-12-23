@@ -23,7 +23,7 @@ test "files go once what they belong to is gone and that is saved, and nothing e
         assert there("/boards/canvases/Beds.html") && there("/boards/icons/leaf.png")
         let _ = o.act(asking("b", "clear"), AT)?
         assert !there("/boards/canvases/Beds.html") && !there("/boards/icons/leaf.png")
-        assert there("/boards/canvases/other.html") && there("/boards/workspace.html") && own_list<str>(o.boards, REMOVALS)?.is_empty()
+        assert there("/boards/canvases/other.html") && there("/boards/workspace.html") && noted(o.boards) == .Some([])
     }
 }
 
@@ -37,11 +37,21 @@ test "files stay when the change isn't saved, and the next engine takes away wha
         assert (try o.act(asking("a", "clear"), AT)).is_err() && there(dir.join("canvases/Beds.html")?) && there(dir.join("icons/leaf.png")?)
         std.sys.Fs.remove_tree(dir.join("workspace.json")?)?
         // As an engine leaves it that ended right after the save. One of the names isn't ours, and one is needed again.
-        set_own_list<str>(mut o.boards, REMOVALS, ["canvases/beds.html", "canvases/../workspace.html", "canvases/other.html", "logs/x"])
+        set_noted(mut o.boards, ["canvases/beds.html", "canvases/../workspace.html", "canvases/other.html", "logs/x"])
         let left: json.Kept<data.Workspace> = o.boards.clone()
         let next: Owner = Owner.new("two", dir.path(), left, data.Settings {})?
         assert there(dir.join("canvases/Beds.html")?) && there(dir.join("workspace.html")?) && !there(dir.join("canvases/other.html")?)
-        assert own_list<str>(next.boards, REMOVALS)?.is_empty()
+        assert noted(next.boards) == .Some([])
+    }
+}
+
+test "a list of files that can't be read stays as it is, and stops no change" {
+    provide { files.Fake, Titles } {
+        let o: Owner = furnished(FOLDER)?
+        let odd: json.Extra = json.Extra { key: REMOVALS, raw: "[1]" }
+        o.boards.extras = [odd.clone()]
+        let _ = o.act(asking("a", "clear"), AT)?
+        assert o.boards.extras == [odd] && titles(o)[0] == "clear" && there("/boards/canvases/Beds.html")
     }
 }
 

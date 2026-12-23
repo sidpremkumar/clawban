@@ -89,17 +89,14 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
 
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
 fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
-    let saved: Result<(), data.Refused> = try {
-        note_removals(o.boards.value, mut next)?
-        o.save(next)?
-    }
-    if saved is .Err(why) {
+    note_removals(o.boards.value, mut next)
+    if (try o.save(next)) is .Err(why) {
         o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
         o.tell([.Health])
         return .Some(why)
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
-    let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards), undelivered(next))
+    let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     o.boards = next
     let sidebar: Option<data.Page> = data.BoardRules.page(o.boards.value, o.settings, .Boards)
     if sidebar != o.sidebar { topics.push(.Boards) }
@@ -141,7 +138,11 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         if i > 0 && (command is .Mission(.Answer { .. }) || command is .Mission(.Continue { .. })) {
             fail data.Refused { why: "Answering for the user can't follow from another change." }
         }
-        if i > 0 && is_outside(command) {
+        if command is .Crew(.SendAgain { board }) {
+            if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
+            answer = send_again(mut kept.value, board, at)
+            made = true
+        } else if i > 0 && is_outside(command) {
             outside.push(command)
         } else {
             let now: data.Now = data.Now { at, ids: new_ids(ids)? }
@@ -156,9 +157,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
     for command in move outside {
         // A message is saved with the change, and goes out by itself.
         if command is .Crew(.Tell { board, seat, text }) {
-            let letters: Vec<Letter> = own_list<Letter>(kept, OUTBOX)?
-            put_down(mut letters, new_ids(1)?[0].text(), board, seat, text, at)
-            set_own_list<Letter>(mut kept, OUTBOX, letters)
+            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, text, at)
         } else { after.push(command) }
     }
     if is_kept {
@@ -239,7 +238,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
             let troubles: Vec<data.Trouble> = []
             if o.trouble is .Some(trouble) { troubles.push(trouble.clone()) }
             if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing was changed, this is a dry run: messages to captains, minions and mission mates aren't sent." }) }
-            for trouble in undelivered(o.boards) { troubles.push(trouble.clone()) }
+            for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
             return .Health(troubles)
         }
         _ => ()

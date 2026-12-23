@@ -6,7 +6,8 @@ fn later(seconds: i64) -> base.Moment { AT.plus(base.Span.seconds(seconds)) }
 fn seat_somebody(mut o: Owner) {
     o.boards.value.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "captain" } }))
 }
-fn letters(o: Owner) -> Vec<Letter> fails { data.Refused } { own_list<Letter>(o.boards, OUTBOX)? }
+fn letters(o: Owner) -> Vec<data.Letter> { o.boards.value.outbox.map({ l => l.value.clone() }) }
+fn again(by: data.Caller, change: str) -> data.Ask { data.Ask { change: change.clone(), by, command: .Crew(.SendAgain { board: HOME }) } }
 fn troubles(o: Owner) -> Vec<str> needs { Rules } fails { data.Refused } {
     if o.read(.Health)? is .Health(list) { list.map({ t => t.text.clone() }) } else { [] }
 }
@@ -23,7 +24,7 @@ test "an engine that ends before, during or after a send loses no message and se
             let o: Owner = opened("one")?
             seat_somebody(mut o)
             let _ = o.act(asking("a", "tell one"), AT)?
-            assert letters(opened("disk")?)?.len() == 1
+            assert letters(opened("disk")?).len() == 1
             if end > 0 {
                 let out: Vec<Message> = o.due(AT)
                 assert out.len() == 1 && !out[0].may_be_there && out[0].to.thread_id.text == "captain" && o.due(AT).is_empty()
@@ -39,7 +40,7 @@ test "an engine that ends before, during or after a send loses no message and se
                 next.sent(m.id, .Arrived, AT)
             }
             assert app.got.len() == 1 && app.got[0].1 == "tell one"
-            assert next.due(later(9_999)).is_empty() && letters(opened("three")?)?.is_empty() && next.next_due().is_none()
+            assert next.due(later(9_999)).is_empty() && letters(opened("three")?).is_empty() && next.next_due().is_none()
         }
     }
 }
@@ -68,9 +69,13 @@ test "a message that fails is tried five times, then the user hears of it and ca
         let newer: Vec<Message> = o.due(at)
         assert newer.map({ m => m.text.clone() }) == ["tell two"]
         o.sent(newer[0].id, .Failed { why: "" }, at)
-        assert o.send_again(HOME, at)? == 1 && o.send_again(HOME, at)? == 0 && troubles(o)?.is_empty()
-        let again: Vec<Message> = o.due(at.plus(base.Span.hours(1)))
-        assert again.map({ m => m.text.clone() }) == ["tell one"] && again[0].may_be_there
+        // Only the user may ask for that, and the same press twice sends once.
+        for by in [data.Caller.Agent, .Clawban] { assert why(try o.act(again(by, "c"), at)).starts_with("Only the user") }
+        assert o.act(again(.User, "d"), at)?.notes == ["1 message goes out again."] && troubles(o)?.is_empty()
+        assert o.act(again(.User, "d"), at)?.notes == ["1 message goes out again."]
+        assert o.act(again(.User, "e"), at)?.notes == ["There is nothing to send again."]
+        let out: Vec<Message> = o.due(at.plus(base.Span.hours(1)))
+        assert out.map({ m => m.text.clone() }) == ["tell one"] && out[0].may_be_there
     }
 }
 
@@ -84,7 +89,7 @@ test "messages for one seat go in their order, and those that wait go together" 
         assert o.due(AT).is_empty()
         // It couldn't take one just now, so nothing of it is there and no try is counted.
         o.sent(first[0].id, .NotNow, AT)
-        assert o.due(later(59)).is_empty() && !letters(o)?[0].is_out && letters(o)?[0].tries == 0
+        assert o.due(later(59)).is_empty() && !letters(o)[0].is_out && letters(o)[0].tries == 0
         let same: Vec<Message> = o.due(later(60))
         assert same.len() == 1 && same[0].id == first[0].id && !same[0].may_be_there
         o.sent(same[0].id, .Arrived, later(60))
@@ -92,36 +97,79 @@ test "messages for one seat go in their order, and those that wait go together" 
     }
 }
 
-test "a message waits for an empty seat, goes to whoever has it then, and goes with its board" {
+test "a message goes to whoever has the seat then, and is given up when nobody has it" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
-        let _ = o.act(asking("a", "tell one"), AT)?
-        assert o.due(AT).is_empty() && o.next_due().is_none()
-        assert troubles(o)? == ["A message didn't reach the captain of Garden: there is none now. It goes out once there is."]
         seat_somebody(mut o)
-        assert troubles(o)?.is_empty() && o.next_due() == .Some(AT) && o.due(AT).len() == 1
-        let gone: Owner = opened("two")?
-        gone.boards.value.boards.clear()
-        assert gone.due(AT).is_empty() && letters(gone)?.is_empty() && troubles(gone)?.is_empty()
+        let _ = o.act(asking("a", "tell one"), AT)?
+        o.boards.value.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "next" } }))
+        let out: Vec<Message> = o.due(AT)
+        assert out[0].to.thread_id.text == "next"
+        o.sent(out[0].id, .NotNow, AT)
+        o.boards.value.boards[0].value.captain = .None
+        // It is due at once, to be given up, and isn't sent by itself when somebody comes.
+        assert o.next_due() == .Some(AT) && o.due(AT).is_empty() && o.next_due().is_none()
+        assert troubles(o)? == ["A message didn't reach the captain of Garden: there is none now."]
+        seat_somebody(mut o)
+        assert o.due(later(99)).is_empty() && o.next_due().is_none()
+        let _ = o.act(again(.User, "b"), later(99))?
+        let sent: Vec<Message> = o.due(later(99))
+        assert sent.len() == 1 && !sent[0].may_be_there && troubles(o)?.is_empty()
     }
 }
 
-test "nothing goes out that couldn't be noted, and a list nobody can read is left alone" {
+test "a message whose board or mission is gone is given up, shown for a day and forgotten" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        put_down(mut o.boards.value.outbox, "m", HOME, .MissionMate(base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }), "one", AT)
+        assert o.due(AT).is_empty() && troubles(o)? == ["A message didn't reach the mission mate of Garden: the mission is gone."]
+        seat_somebody(mut o)
+        let _ = o.act(asking("a", "tell two"), AT)?
+        o.boards.value.boards.clear()
+        assert o.due(AT).is_empty() && troubles(o)?[1] == "A message didn't reach the captain of a board: the board is gone."
+        assert o.next_due() == .Some(later(86_400)) && o.due(later(86_399)).is_empty() && troubles(o)?.len() == 2
+        assert o.due(later(86_400)).is_empty() && letters(o).is_empty() && o.next_due().is_none()
+    }
+}
+
+test "a message that waited for more than a day, as after a spell with the Rust app, is shown and never sent by itself" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(asking("a", "tell one"), AT)?
+        assert o.due(AT).len() == 1
+        // Another app had the folder in between.
+        let next: Owner = opened("two")?
+        assert next.boards.value.outbox == o.boards.value.outbox && next.due(later(86_401)).is_empty()
+        assert troubles(opened("three")?)? == ["A message didn't reach the captain of Garden: it waited for more than a day."]
+        assert next.due(later(200_000)).is_empty() && next.next_due().is_none()
+        let _ = next.act(again(.User, "b"), later(200_000))?
+        assert next.due(later(200_000)).map({ m => m.may_be_there }) == [true]
+        // One that couldn't be taken all day wakes the engine for this, too.
+        next.sent(letters(next)[0].id, .NotNow, later(286_390))
+        assert next.next_due() == .Some(base.Moment { ms: later(286_400).ms + 1 })
+    }
+}
+
+test "the newest hundred that were given up are kept" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        for i in 0..125 { o.boards.value.outbox.push(json.keep(data.Letter { at: AT, board: HOME, id: "$i", lines: ["$i"], seat: .Captain, since: AT })) }
+        assert o.due(AT).is_empty() && letters(o).len() == MOST_GIVEN_UP && letters(o)[0].id == "25"
+    }
+}
+
+test "nothing goes out that couldn't be noted" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         let _ = o.act(asking("a", "tell one"), AT)?
         std.sys.Fs.remove_tree(FOLDER)?
-        assert o.due(AT).is_empty() && !letters(o)?[0].is_out
+        assert o.due(AT).is_empty() && !letters(o)[0].is_out
         // It asks again after a pause, not at once.
         assert o.next_due() == .Some(later(10)) && o.due(later(9)).is_empty()
         let _ = files.Folder.open(FOLDER)?
         assert o.due(later(10)).len() == 1
-        let odd: json.Extra = json.Extra { key: OUTBOX, raw: "[{\"newer\":true}]" }
-        o.boards.extras = [odd.clone()]
-        assert why(try o.act(asking("b", "tell two"), AT)).starts_with("Clawban can't read its list of outbox")
-        let _ = o.act(asking("c", "Mow"), AT)?
-        assert o.boards.extras == [odd] && titles(o) == ["Mow", "Weed"] && o.due(later(99)).is_empty() && troubles(o)?.len() == 1
     }
 }
 
@@ -132,7 +180,7 @@ test "in a dry run a message isn't tried again, and the user is told once" {
         for text in ["tell one", "tell two"] {
             let _ = o.act(asking(text, text), AT)?
             o.sent(o.due(AT)[0].id, .DryRun, AT)
-            assert letters(opened("two")?)?.is_empty() && o.due(later(9_999)).is_empty() && o.next_due().is_none()
+            assert letters(opened("two")?).is_empty() && o.due(later(9_999)).is_empty() && o.next_due().is_none()
             assert troubles(o)?.len() == 1 && troubles(o)?[0].starts_with("Nothing was changed, this is a dry run")
         }
     }
