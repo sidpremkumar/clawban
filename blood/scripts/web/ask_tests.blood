@@ -215,14 +215,8 @@ test "redirects are answers, or are followed over https without anything the cal
 
 priv fn ms_since(start: u64) -> u64 { (std.perf.now_ns() - start) / 1_000_000 }
 
-/// Waits for the server to see a client go.
-priv fn gone(ports: Ports, key: str) -> bool needs { outside.Web, std.tasks.Tasks } {
-    for _ in 0..200 {
-        if arrived(ports, "$key:gone") != "" { return true }
-        let _ = try std.tasks.sleep(std.time.millis(25))
-    }
-    false
-}
+/// Whether the server sees a client go. It answers when that happens, or after five seconds.
+priv fn gone(ports: Ports, key: str) -> bool needs { outside.Web } { arrived(ports, "$key:gone&wait=5") != "" }
 
 test "the time limit is for all of it, and a cancelled task ends its request (timed)" {
     provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Apple } {
@@ -263,11 +257,8 @@ test "hundreds of requests, most of them cancelled, leave nothing behind" {
         with_server<std.tasks.NoError> { ports =>
             let went_well = std.tasks.for_n_bounded(300, 8) { i => one_of_many(ports, i) }
             assert went_well.filter({ well => well }).len() == 300
-            for _ in 0..200 {
-                if Sys.live() == 0 { break }
-                let _ = try std.tasks.sleep(std.time.millis(25))
-            }
-            assert Sys.live() == 0
+            // Apple lets go of a cancelled request a little later.
+            assert Sys.all_freed(5_000) == 1
         }?
     }
 }

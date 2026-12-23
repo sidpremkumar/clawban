@@ -108,3 +108,20 @@ test "a card that the user takes from its coordinators or gives back gets a line
         assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "$start “take” hands-off ON (cleared 2 PR watch(es))\n$start “give” hands-off OFF\n$start “take” hands-off ON\n"
     }
 }
+
+test "what a rule left out is in the log, also when nothing else came of it, but not when the change was refused" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let line: str = "${AT.text()} Garden: left out\n"
+        let _ = o.act(asking("a", "leave"), AT)?
+        // A watcher's news isn't kept among the changes, so this one changes nothing at all.
+        let last: u64 = o.last()
+        let _ = o.act(data.Ask { change: "", by: .Clawban, command: titled(FIRST, "leave") }, AT)?
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "$line$line" && o.last() == last
+        // Asked again, the first answer is given and nothing is left out anew.
+        let _ = o.act(asking("a", "leave"), AT)?
+        let done: Done = o.act_all([asking("b", "spoil"), asking("c", "Mow")], AT)
+        assert done.answers[0].is_err() && done.answers[1].is_ok()
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "$line$line"
+    }
+}

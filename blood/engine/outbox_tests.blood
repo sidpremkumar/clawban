@@ -219,7 +219,9 @@ test "a card that goes hands-off takes back only its own lines, and not what is 
         o.boards.value.boards[0].value.minion = o.boards.value.boards[0].value.captain.clone()
         put_down(mut o.boards.value.outbox, "out", HOME, .Captain, .Some(FIRST), "on its way", AT)
         assert o.due(AT).len() == 1
-        for (seat, card, text) in [(data.Seat.Captain, FIRST, "ours"), (.Captain, SECOND, "theirs"), (.Minion, FIRST, "alone")] {
+        // This one through the rules, which say what card it is about.
+        let _ = o.act(asking("t", "tell ours"), AT)?
+        for (seat, card, text) in [(data.Seat.Captain, SECOND, "theirs"), (.Minion, FIRST, "alone")] {
             put_down(mut o.boards.value.outbox, text.clone(), HOME, seat, .Some(card), text, AT)
         }
         let _ = o.act(asking("a", "take"), AT)?

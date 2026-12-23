@@ -81,7 +81,11 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             answers.push(move came)
         } else { false }
         if is_spoilt { continue }
-        if next == o.boards { return Done { answers, after } }
+        if next == o.boards {
+            // What a rule left out it says also when that was all.
+            let _ = moves.write(o.home)
+            return Done { answers, after }
+        }
         if o.commit(next, at) is .Some(why) {
             let none: Vec<Result<data.Answer, data.Refused>> = []
             for i in 0..asks.len() { none.push(.Err(refused.lookup(i) ?? why.clone())) }
@@ -158,6 +162,7 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             let came: data.Outcome = apply(mut kept.value, settings, command, if i == 0 { ask.by } else { data.Caller.Clawban }, now)?
             made = true
             moves.look(mut kept.value, at)
+            for line in came.log { moves.log(at, line) }
             if i == 0 { answer = came.answer }
             for command in move came.next { todo.push(command) }
         }
@@ -165,8 +170,8 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
     }
     for command in move outside {
         // A message is saved with the change, and goes out by itself.
-        if command is .Crew(.Tell { board, seat, text }) {
-            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, .None, text, at)
+        if command is .Crew(.Tell { board, seat, card, text }) {
+            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, at)
         } else { after.push(command) }
     }
     if is_kept {

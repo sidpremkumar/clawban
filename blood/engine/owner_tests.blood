@@ -13,7 +13,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// Stands in for `rules`. It gives a card its title. "done" also shows in the sidebar, "follow" changes the other card and
 /// opens a place outside, "spoil" makes a part and then fails, "speak" goes on with a mission in the user's
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
-/// there, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. An agent's answer goes on outside.
+/// there, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. An agent's answer goes on outside.
 layer TitleRules: data.BoardRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
@@ -37,12 +37,13 @@ layer TitleRules: data.BoardRules {
             "follow" => [titled(SECOND, "followed"), .App(.Open { at: .Card(card) })]
             "spoil" => [titled(SECOND, "spoilt"), titled(SECOND, "")]
             "speak" => [.Mission(.Continue { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }, stage: .None })]
-            _ if title.starts_with("tell ") => [.Crew(.Tell { board: HOME, seat: .Captain, text: title.clone() })]
+            _ if title.starts_with("tell ") => [.Crew(.Tell { board: HOME, seat: .Captain, card: .Some(card), text: title.clone() })]
             "refers" => [.Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })]
             "round" => [titled(card, "round")]
             _ => []
         }
-        data.Outcome { answer: data.Answer { made: [.Card(card)], notes: [title] }, next }
+        let log: Vec<str> = if title == "leave" || title == "spoil" { ["Garden: left out"] } else { [] }
+        data.Outcome { answer: data.Answer { made: [.Card(card)], notes: [title] }, next, log }
     }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
         if !(what is .Boards) { return .None }

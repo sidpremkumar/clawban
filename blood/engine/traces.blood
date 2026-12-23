@@ -8,7 +8,7 @@ const REMOVALS: str = "removals"
 /// The log moves to `moves.log.1` when it would grow over this.
 const MOST_LOG: u64 = 4_194_304
 
-/// The moves of a batch. It looks after every command, for a card may move twice before a save.
+/// What a batch leaves in the log. It looks after every command, for a card may move twice before a save.
 struct Moves {
     seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>>
     /// Whether a card is hands-off, for all there are.
@@ -69,7 +69,8 @@ priv fn label(card: data.Card) -> str {
     if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${start_of(card.title, 60)}”" }
 }
 
-priv fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${line.replace("\n", " ").replace("\r", " ")}\n") }
+/// A line of the log; also what a rule left out, in its own words.
+fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${line.replace("\n", " ").replace("\r", " ")}\n") }
 
 priv fn start_of(text: str, most: u64) -> str {
     let (out, count): (str, u64) = ("", 0)
