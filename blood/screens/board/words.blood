@@ -1,24 +1,9 @@
-/// Days and times as the board says them.
+/// Times as the board says them.
 namespace screens.board
 
 /// The moment the board is drawn at, and how far the user's clock is ahead of UTC.
 @derive(Copy, Eq)
-pub struct Now { pub at: base.Moment, pub zone_minutes: i64 = 0 }
-
-priv fn Now.here(now: Now, at: base.Moment) -> base.Moment { at.plus(base.Span.minutes(now.zone_minutes)) }
-
-/// "Today", "Tomorrow", "Yesterday" or "Sat, Mar 14".
-fn Now.due(now: Now, due: base.Moment) -> str {
-    let day = now.here(due)
-    let near: [(i64, str); 3] = [(0, "Today"), (1, "Tomorrow"), (-1, "Yesterday")]
-    for (days, name) in near {
-        if now.here(now.at).plus(base.Span.days(days)).day() == day.day() { return name.clone() }
-    }
-    day.short_day()
-}
-
-/// From the day after.
-fn Now.is_late(now: Now, due: base.Moment) -> bool { due.ms < now.at.ms && now.here(due).day() != now.here(now.at).day() }
+pub struct Now { pub at: base.Moment, pub zone: base.Span = base.Span { ms: 0 } }
 
 /// "5 minutes ago", "yesterday".
 fn Now.ago(now: Now, at: base.Moment) -> str {

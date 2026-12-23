@@ -55,7 +55,7 @@ priv fn card(page: data.BoardPage, row: data.CardRow, names: Map<str, str>, site
         id: row.id.text(), title: row.title.clone(), issue: row.issue.clone() ?? "", hands_off: row.hands_off, labels: row.labels.clone()
         who: if row.assignee is .Some(who) { .Some(board.Person { name: who.name.clone(), you: who.is_you }) } else { .None }
         priority: match row.priority { 1 => .Urgent, 2 => .High, 3 => .Medium, 4 => .Low, _ => .None }
-        due: if row.due is .Some(day) { .Some(board.Due { text: site.now.due(day), late: !closed && site.now.is_late(day) }) } else { .None }
+        due: if row.due is .Some(day) { .Some(board.Due { text: day.due_words(site.now.at, site.now.zone), late: !closed && day.is_late(site.now.at, site.now.zone) }) } else { .None }
         parent: if row.parent is .Some(whole) { names.get_cloned_str(whole.text()) ?? "" } else { "" }
         subtasks: if row.subtasks.len() == 2 { .Some(board.Subtasks { done: row.subtasks[0].to_u64(), all: row.subtasks[1].to_u64() }) } else { .None }
         agent: agent(page, row, closed, site.now), settled: if row.agent.is_some() && row.agent != .Some(.Missing) { .Some(row.settled) } else { .None }
