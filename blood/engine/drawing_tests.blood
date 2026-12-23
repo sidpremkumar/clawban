@@ -154,7 +154,7 @@ test "an agent's picture goes only where the rules say, and takes no other's pla
             ("/w/a.png", [data.DrawPlace { folder: "/", may_replace: true }, data.DrawPlace { folder: "", may_replace: true }], false, "A picture of yours can't go there.")
         ]
         for (to, into, is_there, why) in cases {
-            let was: Option<Vec<u8>> = if is_there { old.clone() } else { .None }
+            let was: Option<Vec<u8>> = if is_there { .Some(PNG_SIGN[..].to_vec()) } else { .None }
             let came: Came = drawing(Play { to: .Some(to.clone()), at: real(to), bytes: png.clone(), was: was.clone(), into: .Some(into.clone()), pull: .Some("u/7") })?
             assert came.why.starts_with(why) && came.why.is_empty() == why.is_empty()
             // Nothing was drawn, written or sent after a refusal.

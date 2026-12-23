@@ -510,7 +510,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
   the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
-  refuses one in our own folder, behind a link, or in the place of what is no PNG.
+  refuses one in our own folder, behind a link, or in the place of what is no PNG. An agent's picture goes into its own worktree,
+  its board's repo or `/tmp`.
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
