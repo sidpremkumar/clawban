@@ -96,11 +96,8 @@ test "a hands-off card's pull request is told to nobody until the card is given 
         let w: data.Workspace = with_work(data.Agent { pull_requests: [a_pull(7, .Some(.Open))], ..an_agent("t-1", .Completed) })
         let _ = with_card(mut w, 2, GARDEN, 1, "Weed")
         w.cards[0].value.hands_off = .Some(true)
-        let watch: json.Kept<data.PrWatch> = watching("captain", 7, WAITS)
-        watch.value.url = "https://github.com/acme/garden/pull/7"
-        if card == 2 { watch.value.card_id = .Some(c(2)) }
-        w.boards[0].value.watched_prs = [watch]
-        let pull: data.Pull = data.Pull { checks: .Failing, number: 7, review: .None, state: .Open, title: "", url: "https://github.com/acme/garden/pull/7" }
+        w.boards[0].value.watched_prs = [json.keep(data.PrWatch { card_id: if card == 2 { .Some(c(2)) } else { .None }, url: AT_SEVEN, ..watching("captain", 7, WAITS).value })]
+        let pull: data.Pull = data.Pull { checks: .Failing, number: 7, review: .None, state: .Open, title: "", url: AT_SEVEN }
         assert watchers_hear(mut w, [pull.clone()], 0).0.len() == told && w.boards[0].value.watched_prs.len() == 1
         // What was sent counts only when it got through, and what nobody was told is told once the card is given back.
         assert w.boards[0].value.watched_prs[0].value.last_reported == .Some(json.keep(WAITS))
