@@ -73,7 +73,16 @@ priv fn Talk.take_items(mut c: Talk, move list: Vec<Item>) {
     c.seek_question()
 }
 
-priv fn Screen.talk_of(s: Screen, key: str) -> Option<u64> { s.talks.view_of().find_index({ c => c.key == key }) }
+pub fn Screen.talk_of(s: Screen, key: str) -> Option<u64> { s.talks.view_of().find_index({ c => c.key == key }) }
+
+/// Shows the conversation `key`, which begins empty if it isn't there.
+pub fn Screen.open(mut s: Screen, key: str, name: str, who: str) {
+    if s.talk_of(key) is .None { s.talks.push(Talk.new(key, name, who, [])) }
+    if s.talk_of(key) is .Some(ix) { s.show(ix) }
+}
+
+/// The first entry that a page had.
+pub fn Talk.oldest(c: Talk) -> Option<str> { if c.items.is_empty() || c.sent.any({ s => s.id == c.items[0].id }) { .None } else { .Some(c.items[0].id.clone()) } }
 
 /// The engine has message `id`. It stays until a page has it too.
 pub fn Screen.taken(mut s: Screen, key: str, id: str) {

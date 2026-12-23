@@ -1,0 +1,145 @@
+/// The chat in the window: a thread's pages for `chat.Screen`, and what the user does there for the engine. Nothing is sent a second time by
+/// itself, and what wasn't sent is in the box again.
+namespace mac
+
+/// How many entries a page has.
+priv const MOST: u32 = 100
+
+/// What waits for the engine's answer: message or question `id` of the chat `key`.
+priv struct Asked { n: u64, key: str, id: str, is_message: bool }
+
+pub struct Chats {
+    screen: chat.Screen
+    /// Whose chat shows.
+    thread: Option<base.TextId<base.of.Thread>> = .None
+    /// The entry above which older ones are being read.
+    before: Option<str> = .None
+    priv asked: Vec<Asked> = []
+    asks: Vec<shell.Ask<Win, Msg>> = []
+}
+
+/// `id` is the scope it is drawn in. Until a chat is opened the screen has one that nobody sees.
+fn Chats.new(id: ui.Id) -> Chats {
+    let screen = chat.Screen.new([chat.Talk.new("", "", "", [])], id)
+    screen.leftmost = false
+    Chats { screen }
+}
+
+/// Shows that thread's chat, with what was written in it before.
+fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str, who: str) {
+    if c.thread == thread { return }
+    c.thread = thread.clone()
+    c.before = .None
+    c.screen.open(if thread is .Some(id) { id.text } else { "" }, name, who)
+}
+
+/// The pages it needs.
+fn Chats.reads(c: Chats) -> Vec<data.Read> {
+    let .Some(thread) = c.thread else { return [] }
+    let out: Vec<data.Read> = [.Chat { thread: thread.clone(), most: MOST, before: .None }]
+    if c.before is .Some(id) { out.push(.Chat { thread: thread.clone(), most: MOST, before: .Some(id.clone()) }) }
+    out
+}
+
+fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
+    let .Chat { thread, before, .. } = read else { return }
+    let .Some(at) = c.screen.talk_of(thread.text) else { return }
+    let items = [item_of(i) for i in page.items]
+    if before is .Some(_) {
+        if c.thread == .Some(thread.clone()) && c.before == before {
+            c.before = .None
+            c.screen.talks[at].older(move items, page.more)
+        }
+        return
+    }
+    for r in page.requests { if !page.items.any({ i => i.id == r.id }) { items.push(question(r.id, r.kind, if r.url is .Some(url) { "${r.text}\n$url" } else { r.text.clone() }, r.choices, "", .Waiting)) } }
+    for i in page.waiting { items.push(chat.Item { by: "${name_of(i.by)} · waits for the end of the turn", ..item_of(i) }) }
+    c.screen.talks[at].show(items, page.more)
+    c.screen.talks[at].running = page.thread.status.is_active()
+    c.screen.talks[at].note = match page.thread.status { .Interrupted => "Interrupted", .Failed => "Failed", .Missing => "This chat is gone.", _ => "" }
+}
+
+priv fn name_of(by: data.Speaker) -> str {
+    match by { .User => "You", .Agent => "Agent", .Captain => "Captain", .MissionMate => "Mission mate", .Minion => "Minion", .Clawban => "Clawban", .Inbox => "Inbox", .Instructions => "Instructions" }
+}
+
+/// One entry as the screen shows it. What Clawban or another agent wrote stands where the user's messages do, under its own name.
+priv fn item_of(i: data.ChatItem) -> chat.Item {
+    let state: chat.State = match i.state { .Done => .Done, .Running => .Running, .Waiting => .Waiting, .Failed => .Failed, .Stopped => .Stopped }
+    let body: chat.Body = match i.body {
+        .Words => .Words { who: if i.by == .Agent { .Agent } else { .You }, text: i.text.clone(), pictures: [p.path.clone() for p in i.pictures] }
+        .Call { tool, input, output, .. } => .Call { tool: tool_of(tool), summary: i.text.clone(), input: input.clone(), output: output.clone() }
+        .Thought => .Thought { text: i.text.clone() }
+        .Question { kind, choices, answer } => return question(i.id, kind, i.text, choices, answer, state)
+        .Notice { error } => .Notice { text: i.text.clone(), error }
+    }
+    chat.Item { id: i.id.clone(), body, state, by: if i.by is .User | .Agent { "" } else { name_of(i.by) } }
+}
+
+/// A page to sign in on is only named: what is done there answers it.
+priv fn question(id: str, kind: data.RequestKind, text: str, choices: [data.InboxOption], answer: str, state: chat.State) -> chat.Item {
+    if kind == .Link && choices.is_empty() { return chat.Item { id: id.clone(), body: .Notice { text: text.clone(), error: false }, state: .Done } }
+    let picks = [chat.Choice { label: c.label.clone(), says: if c.detail is .Some(says) { says.clone() } else { "" } } for c in choices]
+    chat.Item { id: id.clone(), state, body: .Question { text: text.clone(), choices: picks, answer: answer.clone(), secret: kind == .Secret } }
+}
+
+priv fn tool_of(tool: data.ChatTool) -> chat.Tool {
+    match tool { .Edit => .Edit, .Command => .Command, .Search => .Search, .Web => .Web, .Subagent => .Subagent, .Mcp => .Mcp, .Other => .Other }
+}
+
+/// How a command of the chat's ended. False when it wasn't one.
+fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
+    let .Some(at) = c.asked.view_of().find_index({ a => a.n == n }) else { return false }
+    let .Some(Asked { key, id, is_message, .. }) = c.asked.try_remove(at) else { return false }
+    if !is_message { c.screen.answer_went(key, id, how is .Did(_)) } else {
+        match how {
+            .Did(_) => c.screen.taken(key, id)
+            .Gone(gone) if gone.may_have_acted => c.screen.unsure(key, id)
+            _ => c.screen.not_sent(key, id)
+        }
+    }
+    true
+}
+
+/// Hands on what the chat gave out. Whatever the app can't do yet is named.
+fn Window.heed_chat(mut w: Window) -> str {
+    let later = ""
+    for out in move w.chats.screen.take() {
+        match move out {
+            .Send { chat: key, id, text, pictures, steer } => {
+                // No engine passes them on yet, and the agent shouldn't get the words without them.
+                if !pictures.is_empty() {
+                    w.chats.screen.not_sent(key, id)
+                    later = "Sending pictures"
+                    continue
+                }
+                w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn } }))
+                w.chats.asked.push(Asked { n: w.count, key, id, is_message: true })
+            }
+            .Answer { chat: key, item, text, own, secret } => {
+                let (picked, words): (Vec<str>, Option<str>) = if own { ([], .Some(text)) } else { ([text], .None) }
+                w.act(.Agent(.Answer { thread: thread_of(key), request: item.clone(), picked, text: words }), secret)
+                w.chats.asked.push(Asked { n: w.count, key, id: item, is_message: false })
+            }
+            .Stop { chat: key } => w.act(.Agent(.Stop { thread: thread_of(key) }))
+            .Older { chat: key } => {
+                let .Some(at) = w.chats.screen.talk_of(key) else { continue }
+                if w.chats.thread == .Some(thread_of(key)) { w.chats.before = w.chats.screen.talks[at].oldest() }
+            }
+            .Open { .. } => later = "Opening a link"
+            .File { path } => w.chats.asks.push(.OpenMedia { path })
+            .Copy { text } => w.chats.asks.push(.Copy { text })
+            .Say { text, urgent } => w.chats.asks.push(.Say { text, urgent })
+            .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: move order })
+            .Menu { x, y, selected, link, seq } => {
+                let (open, copy): (Option<Msg>, Option<Msg>) = if link is .Some(url) { (.Some(.Chat { it: .Open { url: url.clone() } }), .Some(.Chat { it: .CopyLink { url } })) } else { (.None, .None) }
+                w.chats.asks.push(.Menu { win: .Main, x, y, menu: shell.text_menu<Msg>(selected, .Chat { it: .CopySelected }, .Chat { it: .CopyMessage { seq } }, move open, move copy) })
+            }
+            // Its name stands there: a message may name any file, and nothing here looks at one safely yet.
+            .Picture { .. } | .DropPicture { .. } => ()
+        }
+    }
+    later
+}
+
+priv fn thread_of(key: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: key.clone() } }

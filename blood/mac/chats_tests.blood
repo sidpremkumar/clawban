@@ -1,0 +1,87 @@
+/// The captain's chat in the app's window, on pages and answers that the test brings.
+namespace mac
+
+priv fn chat_of(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: name.clone() } }
+priv fn Rig.board(mut r: Rig, n: u64) {
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(n), name: "Board $n", sort_order: json.Order {}, captain: .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("captain-$n") })) }
+    r.came(.Page { it: data.Held { read: .Board(number(n)), revision: 1, page: .Board(data.BoardPage { board }) } })
+}
+priv fn Rig.chat(mut r: Rig, n: u64, items: [data.ChatItem], requests: Vec<data.Request> = [], before: Option<str> = .None) {
+    let thread = data.Thread { id: chat_of("captain-$n"), runtime: .T3, status: .Running, title: "Captain" }
+    let page = data.ChatPage { items: [i.clone() for i in items], more: true, requests: [q.clone() for q in requests], thread }
+    r.came(.Page { it: data.Held { read: .Chat { thread: chat_of("captain-$n"), most: 100, before: before.clone() }, revision: 1, page: .Chat(page) } })
+}
+priv fn entry(id: str, by: data.Speaker, text: str) -> data.ChatItem { data.ChatItem { id: id.clone(), by, text: text.clone() } }
+/// The user types it into the open chat and presses Return. Gives the commands that came of it.
+priv fn Rig.types(mut r: Rig, text: str) -> Vec<(u64, data.Command)> {
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Typed { slot, heard: .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } } })
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    r.commands()
+}
+priv fn Rig.draft(r: Rig) -> str { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].draft.markdown() }
+
+test "what is typed goes to the captain of the board on show, and stays with its chat until then" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let sent = r.types("Light the lamp")
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Send { thread: chat_of("captain-1"), text: "Light the lamp", deliver: .AfterTurn })
+    // The next board's captain isn't known yet, so there is no box to write in.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert r.a.window.chats.thread is .None && !r.says("Light the lamp")
+    r.board(1)
+    assert r.a.window.chats.thread is .None
+    r.board(2)
+    assert r.types("And you?")[0].1 == .Agent(.Send { thread: chat_of("captain-2"), text: "And you?", deliver: .AfterTurn })
+    // The first message is refused while another chat shows, and waits there.
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "T3 Code isn't running." }) })
+    assert r.draft() == "" && r.says("T3 Code isn't running.")
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.board(1)
+    assert r.draft() == "Light the lamp" && r.commands().is_empty()
+}
+
+test "a message whose answer was lost is sent by nobody again, and one that surely wasn't sent is in the box" {
+    for may_have_acted in [true, false] {
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+        let sent = r.types("Light the lamp")
+        r.came(.Ended { n: sent[0].0, how: .Gone(data.Gone { may_have_acted }) })
+        r.came(.Joined)
+        assert r.commands().is_empty() && r.draft() == if may_have_acted { "" } else { "Light the lamp" }
+        assert r.says("may not have arrived") == may_have_acted
+    }
+}
+
+test "a message with a picture isn't sent without it, and an answer to a secret is sent hidden" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Typed { slot, heard: .PictureComing } })
+    r.hear(.Chat { it: .Typed { slot, heard: .PastePicture { path: "/tmp/plan.png" } } })
+    assert r.types("Like this").is_empty() && r.draft() == "Like this" && r.says("Sending pictures isn't in this version yet.")
+    r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
+    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+    r.a.window.orders.clear()
+    r.hear(.Chat { it: .Reply })
+    assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, hides: true, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") }) }]
+    r.came(.Ended { n: r.a.window.count, how: .Refused(data.Refused { why: "It wasn't taken." }) })
+    assert r.says("The key?") && !r.says("made-up-key")
+}
+
+test "older entries are asked for once, above the first there is, and only they are added" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [entry("m5", .Agent, "Five")])
+    let older: data.Read = .Chat { thread: chat_of("captain-1"), most: 100, before: .Some("m5") }
+    assert r.a.window.reads.contains(older)
+    r.chat(1, [entry("m4", .Minion, "Four")], [], .Some("m5"))
+    r.chat(1, [entry("m4", .Minion, "Four")], [], .Some("m5"))
+    assert !r.a.window.reads.contains(older) && r.a.window.chats.screen.talks[r.a.window.chats.screen.now].len() == 2 && r.says("Minion")
+}

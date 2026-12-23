@@ -15,6 +15,7 @@ pub enum Msg {
     Text { it: TextMsg }
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
+    Chat { it: chat.In }
     /// The engine's threads brought something.
     Came { it: Came }
     /// "Try Again", when the engine stopped too often.
@@ -142,6 +143,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         if a.shows_text { a.page.prepare(size, a.theme.zoom.factor(), mut a.asks, measure, stops) }
+        if a.shows_window && a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(size.w - a.window.side.wide(), a.theme, measure, stops) }
     }
 
     fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
@@ -151,7 +153,10 @@ impl shell.App<Win, Msg> for Mac {
         }
     }
 
-    fn typed(_a: Self, _win: Win, _slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Text { it: .Typed { heard: move heard } }) }
+    fn typed(a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> {
+        if a.shows_window { return .Some(.Chat { it: .Typed { slot, heard: move heard } }) }
+        .Some(.Text { it: .Typed { heard: move heard } })
+    }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
@@ -167,6 +172,7 @@ impl shell.App<Win, Msg> for Mac {
             .System { is } => {
                 a.system = is
                 a.window.side.bars = is.bars
+                a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
@@ -174,6 +180,13 @@ impl shell.App<Win, Msg> for Mac {
             .Text { it } => a.page.update(it.clone(), mut a.asks, mut cmds)
             // None of them has a button of its own.
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Chat { it } => {
+                let asked = ui.Cmds.new<chat.In>()
+                a.window.chats.screen.update(it.clone(), mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
+                let later = a.window.heed_chat()
+                if later != "" { a.not_yet(later, mut cmds) }
+            }
             .Side { what } => a.on_side(what.clone(), mut cmds)
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
@@ -196,6 +209,7 @@ impl shell.App<Win, Msg> for Mac {
             }
         }
         a.window.look(a.open)
+        a.window.read()
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
 
@@ -213,13 +227,24 @@ impl shell.App<Win, Msg> for Mac {
 
     fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> {
         a.window.menus(mut a.asks)
+        let _ = a.window.heed_chat()
+        a.asks.append_move(std.mem.replace(mut a.window.chats.asks, []))
         for one in a.toasts.to_say() { a.asks.push(.Say { text: one.text.clone(), urgent: one.urgent }) }
         std.mem.replace(mut a.asks, [])
     }
 
-    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool { a.shows_window && a.window.side.measured(scene) }
+    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
+        if !a.shows_window { return false }
+        let moved = a.window.side.measured(scene)
+        if a.window.chats.screen.laid_out(scene) { moved = true }
+        // The view came to where older entries are to be read.
+        let _ = a.window.heed_chat()
+        a.window.read()
+        moved
+    }
 
-    fn due(_a: Self) -> Option<u64> { .None }
+    /// The engine gets what a frame asked for only after the loop's wait, so there is none then.
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { .None } else { .Some(a.window.reads.len()) } }
 
     fn pages(a: Self, _win: Win) -> Vec<shell.Page> { a.canvas_pages() }
 

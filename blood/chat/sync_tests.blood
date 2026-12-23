@@ -111,7 +111,7 @@ test "an answer stays while the engine takes it, and comes back with its words w
 
 test "the answer to a secret is never shown, said or put back" {
     let secret = Item { id: "k", state: .Waiting, body: .Question { text: "The key?", answer: "", choices: [], secret: true } }
-    let (a, w) = staged([talk([secret.clone()])])
+    let (a, w) = staged([talk([move secret])])
     heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
     assert !read_out(w).contains("made-up-key")
     heard(mut a, mut w, .Reply)
