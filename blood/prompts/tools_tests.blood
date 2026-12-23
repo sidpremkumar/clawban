@@ -1,0 +1,20 @@
+namespace prompts
+
+test "every tool a text in this package names is one of the table's" {
+    provide { std.sys.Host } {
+        let known = tools()
+        let named: u64 = 0
+        for entry in std.sys.Fs.list("prompts")? {
+            if !entry.name.ends_with(".blood") || entry.name.ends_with("_tests.blood") { continue }
+            let parts = std.sys.Fs.read_text("prompts/${entry.name}")?.split("clawban_")
+            for part in parts[1..] {
+                let end = part.skip_bytes(0) { c => c == '_' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+                // The word alone, as in the comments.
+                if end == 0 { continue }
+                assert known.contains(part[0..end].clone())
+                named += 1
+            }
+        }
+        assert named > 30
+    }
+}
