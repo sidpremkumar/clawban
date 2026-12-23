@@ -1,0 +1,110 @@
+/// Every object in the files keeps what it doesn't know.
+namespace data
+
+/// A made-up file with an unknown key `new` in objects of every kind and depth.
+const FILE: str = r#"{
+  "boards": [
+    {
+      "captain": {"new": 1, "startedAt": "2026-03-01T09:00:00Z", "threadID": "t-1"},
+      "columns": [
+        {"hidden": false, "id": "00000000-0000-4000-8000-0000000000C1", "name": "Todo", "new": 2, "role": "todo"},
+        {"hidden": false, "id": "00000000-0000-4000-8000-0000000000C2", "name": "Done", "role": "done"}
+      ],
+      "createdAt": "2026-03-01T09:00:00Z",
+      "icon": {"image": {"fileName": "a.png", "new": 3}, "new": 4},
+      "id": "00000000-0000-4000-8000-0000000000B1",
+      "inbox": [{"createdAt": "2026-03-01T09:00:00Z", "detail": "", "id": "ib-000001", "kind": "decision", "options": [{"label": "Yes", "new": 5}], "resolvedBy": "captain", "resolvedOnOwn": true, "summary": "Ship?"}],
+      "name": "Garden",
+      "new": {"deep": [1, {"a": null}]},
+      "review": {"pinned": [{"new": 6, "number": 7, "repo": "acme/garden"}], "queries": [], "threads": {"acme/garden#7": {"new": 7, "startedAt": "2026-03-01T09:00:00Z", "threadID": "t-2"}}},
+      "sortOrder": 1.0,
+      "symbol": "leaf",
+      "t3": {"autoMoveCards": true, "baseBranch": "main", "new": 8, "projectID": "p-1", "projectTitle": "Garden", "workspaceRoot": "/work/garden"}
+    }
+  ],
+  "cards": [
+    {
+      "agent": {"loopState": {"bounceCount": 1, "kind": "ci_loop", "new": 9, "seenAttemptKeys": []}, "pendingRequestCount": 0, "pullRequests": [{"new": 10, "number": 7, "url": "https://example.com/7"}], "startedAt": "2026-03-01T09:00:00Z", "status": "running", "threadID": "t-3"},
+      "boardID": "00000000-0000-4000-8000-0000000000B1",
+      "columnID": "00000000-0000-4000-8000-0000000000C1",
+      "createdAt": "2026-03-01T09:00:00.250Z",
+      "dirty": false,
+      "id": "00000000-0000-4000-8000-0000000000A1",
+      "labels": [],
+      "linear": {"assignee": {"isYou": true, "name": "Ada", "new": 11}, "identifier": "GAR-1", "issueID": "i-1", "url": "https://example.com/GAR-1"},
+      "notes": "Water the \"roses\".",
+      "pendingArchive": false,
+      "prLabelOverride": [],
+      "priority": 2,
+      "sortOrder": 2.5,
+      "title": "Water",
+      "updatedAt": "2026-03-01T09:00:00Z"
+    }
+  ],
+  "linearSync": {"00000000-0000-4000-8000-0000000000B1": {"i-1": {"description": "", "new": 12, "priority": 0, "title": "Water"}}},
+  "minor": 3,
+  "missions": {
+    "00000000-0000-4000-8000-0000000000B1": [
+      {
+        "agentDefaults": [],
+        "amendments": [{"affectedStages": [], "proposedAt": "2026-03-01T09:00:00Z", "reason": "rain", "seq": 1, "status": "pending", "summary": "", "supersedesAC": [{"id": "AC-1", "new": 13, "proofSignal": "", "replacementID": "AC-2", "replacementText": "", "stageTag": "S1"}]}],
+        "autonomy": "pause_each_stage",
+        "checks": [],
+        "createdAt": "2026-03-01T09:00:00Z",
+        "decisions": [],
+        "goal": "Grow",
+        "id": "00000000-0000-4000-8000-0000000000D1",
+        "phase": "build",
+        "questions": [],
+        "review": {"at": "2026-03-01T09:00:00Z", "by": "minion", "findings": [], "lenses": [{"findings": [], "lens": "devex", "new": 14, "summary": "", "verdict": "needs_work"}], "summary": "", "verdict": "pass"},
+        "stages": [{"brief": "", "id": "00000000-0000-4000-8000-0000000000E1", "new": 15, "proof": "it grew", "proofSource": "pr", "size": "XS", "title": "Sow"}],
+        "syncToLinear": false,
+        "title": "Grow",
+        "updatedAt": "2026-03-01T09:00:00Z"
+      }
+    ]
+  },
+  "new": true,
+  "schema": 3,
+  "sections": [{"id": "00000000-0000-4000-8000-0000000000F1", "name": "Home", "new": 16, "sortOrder": 0.0}]
+}"#
+
+test "a file with unknown keys at every level comes back as it was" {
+    let read: json.Kept<Workspace> = std.json.decode<json.Kept<Workspace>>(FILE)?
+    assert read.value.missions.len() == 1
+    assert read.value.boards[0].value.inbox[0].value.resolved_by == .Some(.Captain) && read.value.boards[0].value.inbox[0].value.resolved_on_own == .Some(true)
+    let written: str = std.json.encode<json.Kept<Workspace>>(read)
+    assert std.json.format_pretty(written)? == std.json.format_pretty(FILE)?
+}
+
+test "a change leaves the unknown keys beside it" {
+    let file: json.Kept<Workspace> = std.json.decode<json.Kept<Workspace>>(FILE)?
+    file.value.boards[0].value.columns[0].value.name = "Next"
+    file.value.cards[0].value.agent = .None
+    let written: str = std.json.format_pretty(std.json.encode<json.Kept<Workspace>>(file))?
+    let wanted: str = std.json.format_pretty(FILE.replace("\"name\": \"Todo\", \"new\": 2", "\"name\": \"Next\", \"new\": 2"))?
+    // All is there but the agent, with the two keys within it.
+    assert written.contains("\"Next\",\n          \"new\": 2")
+    assert !written.contains("\"new\": 9") && !written.contains("\"loopState\"")
+    assert wanted.lines().len() > written.lines().len()
+}
+
+test "the settings of an empty file are the first ones, and unknown groups stay" {
+    let file: json.Kept<Settings> = std.json.decode<json.Kept<Settings>>("{\"app\":{\"later\":1},\"zoo\":{}}")?
+    assert file.value.app.value.dock_badge && file.value.reminders.value.after_hours == 4
+    assert file.value.review.value.bots == ["cursor"]
+    let again: str = std.json.encode<json.Kept<Settings>>(file)
+    assert again.contains("\"later\":1") && again.contains("\"zoo\":{}")
+}
+
+test "a command, its answer and an event read back as they were sent" {
+    let card: base.Id<base.of.Card> = base.Id.parse<base.of.Card>("00000000-0000-4000-8000-0000000000A1") ?? { assert false; return }
+    let ask: Ask = Ask { change: "c-1", by: .User, command: .Card(.Edit { card, edits: [.Title("Rain"), .Due(.None), .PrLabels(.Some([]))] }) }
+    let sent: str = std.json.encode<Call>(.Act(ask.clone()))
+    assert std.json.decode<Call>(sent)? == .Act(ask.clone())
+    let other: Ask = ask.clone()
+    other.command = .Card(.Delete { card })
+    assert ask.hash() == ask.hash() && ask.hash() != other.hash()
+    let news: Reply = .News(News { engine: "e", last: 4, events: [.Changed(.Card(card)), .Changed(.Boards), .Wished { number: 5, wish: .ComeForward(.Card(card)) }] })
+    assert std.json.decode<Reply>(std.json.encode<Reply>(news))? == news
+}

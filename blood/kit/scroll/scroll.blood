@@ -57,6 +57,9 @@ pub const THUMB_LEAST: f32 = 28.0
 
 pub struct Scroll {
     pub way: Way
+    /// A row that is drawn also when it is out of sight, after the others: one whose view has the pointer or the keyboard and
+    /// would lose them if it went. It is up to the screen to give it no size there.
+    pub kept: Option<u64> = .None
     priv list: ui.VList
     /// How far past an end it was pulled: below zero at the start.
     priv pulled: f32 = 0.0
@@ -99,6 +102,12 @@ pub fn Scroll.at_end(s: Scroll) -> bool { s.offset() + 1.0 >= s.most() }
 pub fn Scroll.top(s: Scroll, row: u64) -> f32 { ui.engine.points(s.list.rows.top(row)) }
 /// The rows to draw.
 pub fn Scroll.shown(s: Scroll) -> ui.ListAt { s.list.shown() }
+
+/// The kept row, when it isn't among `shown`.
+fn Scroll.stray(s: Scroll) -> Option<u64> {
+    let (row, at) = (s.kept?, s.shown())
+    if row < s.len() && (row < at.first || row >= at.end) { .Some(row) } else { .None }
+}
 
 /// Whoever comes to the end by going towards it stays there when rows are added, until they move away.
 pub fn Scroll.to(mut s: Scroll, offset: f32) {

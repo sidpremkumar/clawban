@@ -1,0 +1,83 @@
+/// What comes from outside and is shown or acted on as it is: threads, chats, pull requests and issues. The interfaces in
+/// `outside` hand these over, and the pages carry them on.
+namespace data
+
+@derive(std.Json, Eq) pub struct Thread {
+    pub created_at: Option<base.Moment> = .None, pub id: base.TextId<base.of.Thread>, pub link: Option<str> = .None
+    pub parent: Option<base.TextId<base.of.Thread>> = .None, pub project: Option<base.TextId<base.of.Project>> = .None
+    pub pulls: Vec<PullRequest> = [], pub runtime: Runtime, pub settled: bool = false, pub status: AgentStatus, pub title: str
+    pub updated_at: Option<base.Moment> = .None
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Speaker { User, Agent, Captain, MissionMate, Minion, Clawban }
+
+/// One entry of a chat.
+@derive(std.Json, Eq) pub struct ChatItem {
+    pub at: Option<base.Moment> = .None, pub by: Speaker, pub id: str
+    /// Files, by their path.
+    pub pictures: Vec<str> = [], pub text: str
+    /// Of a tool call: its name and what it was about. The text is then its output.
+    pub tool: Option<str> = .None
+}
+
+/// A question an agent waits with.
+@derive(std.Json, Eq) pub struct Request {
+    /// What may be picked. With none, only words will do.
+    pub choices: Vec<InboxOption> = [], pub id: str, pub kind: RequestKind
+    /// Whether more than one choice may be picked.
+    pub many: bool = false, pub text: str
+    /// Of a secret or a sign-in: the page to open.
+    pub url: Option<str> = .None
+}
+
+/// A pull request as GitHub has it.
+@derive(std.Json, Eq) pub struct Pull {
+    pub added: Option<u32> = .None, pub auto_merge: bool = false, pub branch: Option<str> = .None, pub checks: PrChecks
+    pub conflicts: Option<bool> = .None, pub draft: bool = false, pub head: Option<str> = .None, pub labels: Vec<str> = []
+    pub merged_at: Option<base.Moment> = .None, pub number: u64, pub queued: bool = false, pub removed: Option<u32> = .None
+    pub review: PrReview, pub state: PrState, pub text: Option<str> = .None, pub title: str, pub url: str
+}
+
+/// A comment on a line of a pull request. Those with the same `thread` belong together.
+@derive(std.Json, Eq) pub struct PullComment {
+    pub at: Option<base.Moment> = .None, pub by: str, pub line: Option<u32> = .None, pub path: Option<str> = .None, pub resolved: bool = false
+    pub text: str, pub thread: Option<str> = .None
+}
+
+@derive(std.Json, Eq) pub struct PullFile {
+    pub added: u32
+    /// The unified diff; `.None` when GitHub leaves it out for its size.
+    pub patch: Option<str> = .None, pub path: str, pub removed: u32
+}
+
+@derive(std.Json, Eq) pub struct Issue {
+    /// Gone to Linear's archive.
+    pub archived: bool = false, pub assignee: Option<Assignee> = .None, pub description: str = "", pub due: Option<str> = .None
+    pub labels: Vec<str> = [], pub link: IssueLink, pub parent: Option<str> = .None, pub priority: u8 = 0
+    pub project: Option<base.TextId<base.of.LinearProject>> = .None, pub state: base.TextId<base.of.LinearState>
+    pub team: base.TextId<base.of.LinearTeam>, pub title: str
+}
+
+/// What to change of an issue; `.None` leaves it.
+@derive(std.Json, Eq) pub struct IssueChange {
+    pub description: Option<str> = .None
+    /// An empty text takes the date away.
+    pub due: Option<str> = .None, pub milestone: Option<base.TextId<base.of.LinearMilestone>> = .None, pub priority: Option<u8> = .None
+    pub project: Option<base.TextId<base.of.LinearProject>> = .None, pub state: Option<base.TextId<base.of.LinearState>> = .None
+    pub team: Option<base.TextId<base.of.LinearTeam>> = .None, pub title: Option<str> = .None
+}
+
+/// Something of Linear's with a name: a team, a project, a state or a milestone.
+@derive(std.Json, Eq) pub struct Named {
+    /// Of a state: its colour in Linear, as `#rrggbb`.
+    pub color: Option<str> = .None
+    pub id: str
+    /// A team's key, a state's kind, a milestone's description.
+    pub more: str = "", pub name: str
+}
+
+@derive(std.Json, Eq) pub struct Series {
+    pub columns: Vec<str> = []
+    /// The first column of a time series is the time in milliseconds.
+    pub rows: Vec<Vec<str>> = []
+}

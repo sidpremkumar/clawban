@@ -318,3 +318,27 @@ test "a trackpad pulls past an end, and a mouse wheel's notches don't" {
         assert (a.aside.pull() < 0.0) == pulls
     }
 }
+
+test "a kept row far out of sight still has the keyboard, and moves no other row" {
+    let (a, w) = opened(100)
+    let row = down_id().child("rows").child("strip").index(0).child("go")
+    input(mut a, mut w, .Focus { id: row })
+    a.down.kept = .Some(0)
+    turn(mut a.down, [.PageDown, .PageDown])
+    settle(mut a, mut w)
+    a.pressed = 9
+    input(mut a, mut w, .Key { key: .Enter })
+    assert a.down.shown().first > 0 && a.pressed == 0
+    let was = (row_y(w, 20), a.down.total())
+    a.down.kept = .None
+    settle(mut a, mut w)
+    assert w.rect_of(row) is .None && was == (row_y(w, 20), a.down.total()) && w.focused().is_none()
+    // Out to the side the same, for a view that listens.
+    input(mut a, mut w, .Focus { id: down_id() })
+    a.aside.kept = .Some(0)
+    turn(mut a.aside, [.End])
+    settle(mut a, mut w)
+    assert a.aside.shown().first > 0 && a.aside.total() == 1500.0 && a.aside.at_end()
+    input(mut a, mut w, .Key { key: .Home })
+    assert a.down.offset() == 0.0
+}

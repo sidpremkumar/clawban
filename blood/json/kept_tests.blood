@@ -1,0 +1,38 @@
+namespace json
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+struct Leaf {
+    @std.Json(omit_empty: true) note: Option<str>
+    order: Order
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+struct Tree {
+    @std.Json(default: true) leaves: Vec<Kept<Leaf>>
+    @std.Json(omit_empty: true, rename: "threadID") thread_id: Option<base.TextId<base.of.Thread>>
+}
+
+test "what is read and written again" {
+    for (given, wanted) in [
+        // As it was, with unknown keys in both levels and among the known ones.
+        (r#"{"a":[1, 2],"leaves":[{"b":{"c":null},"note":"n","order":3.0}],"threadID":"t","z":"\u00e9"}"#, r#"{"a":[1, 2],"leaves":[{"b":{"c":null},"note":"n","order":3.0}],"threadID":"t","z":"\u00e9"}"#),
+        // Keys come out in order, a null is no key, and a whole number keeps its point.
+        (r#"{"z":1,"leaves":[{"order":3,"x":null,"note":null}],"b":2}"#, r#"{"b":2,"leaves":[{"order":3.0}],"z":1}"#),
+        ("{}", r#"{"leaves":[]}"#),
+    ] {
+        assert std.json.encode<Kept<Tree>>(std.json.decode<Kept<Tree>>(given)?) == wanted
+    }
+}
+
+test "what is refused" {
+    for text in [r#"{"leaves":[],"leaves":[]}"#, r#"{"a":1,"a":1}"#, "[]", "{\"a\":}", "7", ""] {
+        assert (try std.json.decode<Kept<Tree>>(text)).is_err()
+    }
+}
+
+test "a key the record begins to write wins over the one kept" {
+    let tree: Kept<Tree> = std.json.decode<Kept<Tree>>(r#"{"leaves":[],"z":1}"#)?
+    tree.extras.push(Extra { key: "threadID", raw: "\"old\"" })
+    tree.value.thread_id = .Some(base.TextId<base.of.Thread> { text: "new" })
+    assert std.json.encode<Kept<Tree>>(tree) == r#"{"leaves":[],"threadID":"new","z":1}"#
+}

@@ -1,0 +1,62 @@
+namespace data
+
+priv fn board() -> base.Id<base.of.Board> { base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 2 } } }
+priv fn row(name: str) -> Page { .Boards(BoardsPage { boards: [BoardRow { id: board(), name: name.clone(), symbol: "leaf" }] }) }
+priv fn heard(events: Vec<Event>) -> News { News { engine: "fake", last: 1, events: events.clone() } }
+priv fn asked(state: Shared<std.sync.Mutex<Pretend>>) -> u64 { Shared.with_mutex(state) { mut s => s.reads.len() } }
+
+test "a redraw with the same revision asks for nothing" {
+    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Boards, row("Garden"))] })
+    defer Shared.release_mutex<Pretend>(move state)
+    provide { FakeEngine(state) } {
+        let pages: Pages = Pages {}
+        pages.refresh([.Boards])?
+        assert pages.find(.Boards) == .Some(0) && pages.held[0].revision == 1 && asked(state) == 1
+        let list: Made<u64> = Made<u64> { revision: 1, minute: 0, value: 1 }
+        for _ in 0..100u64 {
+            pages.refresh([.Boards])?
+            assert list.is_current(pages.held[0].revision, 0)
+        }
+        assert asked(state) == 1
+        // News of something else is none of its business; a list that depends on the clock is made again each minute.
+        pages.heard(heard([.Changed(.Board(board())), .Changed(.Health)]))
+        pages.refresh([.Boards])?
+        assert asked(state) == 1 && !list.is_current(1, 1)
+
+        // Read again, but it says the same: whoever made a list of it keeps the list.
+        pages.heard(heard([.Changed(.Boards), .Changed(.Boards)]))
+        pages.refresh([.Boards])?
+        assert asked(state) == 2 && list.is_current(pages.held[0].revision, 0)
+
+        Shared.with_mutex(state) { mut s => s.pages = [(.Boards, row("Orchard"))] }
+        pages.heard(News { engine: "a new one", last: 0, missed: true, events: [] })
+        assert asked(state) == 2
+        pages.refresh([.Boards])?
+        assert asked(state) == 3 && pages.held[0].revision == 2 && !list.is_current(2, 0) && pages.held[0].page == row("Orchard")
+        pages.refresh([])?
+        assert pages.held.is_empty() && asked(state) == 3
+    }
+}
+
+test "only a folder without any sign of boards may start with an empty one" {
+    assert Opened.New.refusal("/boards").is_none()
+    let bad: Vec<Opened> = [.Missing, .OldSwift, .Unreadable { why: "line 3" }]
+    for found in bad { assert found.refusal("/boards") is .Some(_) }
+}
+
+test "a page is read again only for what it shows" {
+    let id: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { text: "c-1" }
+    let canvas: Read = .Canvas { canvas: id.clone(), minutes: 60 }
+    let other: Topic = .Canvas(base.TextId<base.of.Canvas> { text: "c-2" })
+    let card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 3, lo: 4 } }
+    // A page, a topic, and whether the one shows the other.
+    let cases: Vec<(Read, Topic, bool)> = [
+        // A card that moves asks Grafana nothing.
+        (canvas.clone(), .Card(card), false), (canvas.clone(), .Board(board()), false), (canvas.clone(), other, false), (canvas, .Canvas(id), true),
+        (.Pull("a/7"), .Pull("a/7"), true), (.Pull("a/7"), .Pull("a/8"), false), (.Pull("a/7"), .Pulls(board()), false),
+        (.Pulls(board()), .Pulls(board()), true), (.Pulls(board()), .Pull("a/7"), false),
+        (.Bridge, .Boards, true), (.Bridge, .Card(card), true), (.Bridge, .Inbox(board()), true), (.Bridge, .Missions(board()), true),
+        (.Bridge, .Board(board()), false), (.Bridge, .Settings, false),
+    ]
+    for (what, topic, shows) in cases { assert what.shows(topic) == shows }
+}

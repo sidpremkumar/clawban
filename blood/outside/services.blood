@@ -1,0 +1,83 @@
+/// The services Clawban works with, as the engine sees them. Each is one card of step 6 and uses only `system.blood`; the
+/// engine and its watchers use only these.
+namespace outside
+
+@derive(std.Json, Eq) pub enum AgentAct {
+    Send { text: str, deliver: data.Deliver }
+    Unsend { message: str }
+    Answer { request: str, picked: Vec<str>, text: Option<str> }
+    Stop
+    SetModel(data.T3Model)
+    Settle(bool)
+    /// `.None` lets the agent's app make one up.
+    Rename(Option<str>)
+    /// So that a new version of Clawban's tools reaches it.
+    Restart
+}
+
+/// All is decided here: nothing is left to a default but `model`.
+pub struct Launch {
+    pub title: str
+    pub prompt: str
+    pub works_in: Works
+    pub model: Option<str>
+    pub base_branch: str
+    pub branch: Option<str>
+    pub worktree: data.WorktreeKind
+}
+
+pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str> } }
+
+/// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
+pub shareable service Agents {
+    /// What can be seen of each now; `.None` for one that is gone. Only what the agent's app knows is filled in.
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { Failed };
+    fn start(launch: Launch) -> data.Agent fails { Failed };
+    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct) fails { Failed };
+    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
+    fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
+    /// Projects, models and skills. `Source` says what there is to list, here and in the other services.
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+}
+
+@derive(std.Json, Eq) pub enum IssueQuery { Of { team: str, project: Option<str> }, One(str), Words(str), Due { overdue: bool } }
+
+pub shareable service Linear {
+    /// Teams, projects, states and milestones.
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+    /// All of them or a failure, never a part: a missing issue would take its card away.
+    fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed };
+    /// `.None` makes a new one.
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.IssueLink fails { Failed };
+    fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed };
+    fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed };
+    fn new_project(name: str, teams: Vec<str>) -> data.Named fails { Failed };
+}
+
+/// Pull requests go by their address.
+pub shareable service GitHub {
+    fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed };
+    /// Those of these branches of the repository in `folder`.
+    fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
+    fn search(query: str) -> Vec<data.Pull> fails { Failed };
+    fn open(pull: str) -> data.PullPage fails { Failed };
+    fn act(pull: str, what: data.PullAct) fails { Failed };
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+}
+
+/// Only read, never written.
+pub shareable service Grafana {
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+    fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { Failed };
+}
+
+/// Git and Clove on this Mac.
+pub shareable service Repos {
+    /// Repositories, branches and files.
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+    /// The path of a new worktree for the branch.
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind) -> str fails { Failed };
+    /// Refuses one with work in it that is nowhere else.
+    fn remove(worktree: str) fails { Failed };
+    fn set_clove(folder: str, on: bool) fails { Failed };
+}

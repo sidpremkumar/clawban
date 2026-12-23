@@ -1,0 +1,166 @@
+namespace data
+
+priv fn mission() -> base.Id<base.of.Mission> { base.Id<base.of.Mission> { uuid: std.Uuid { hi: 3, lo: 4 } } }
+priv fn card() -> base.Id<base.of.Card> { base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } } }
+priv fn column() -> base.Id<base.of.Column> { base.Id<base.of.Column> { uuid: std.Uuid { hi: 5, lo: 1 } } }
+priv fn section() -> base.Id<base.of.Section> { base.Id<base.of.Section> { uuid: std.Uuid { hi: 6, lo: 1 } } }
+priv fn question() -> base.Id<base.of.Question> { base.Id<base.of.Question> { uuid: std.Uuid { hi: 7, lo: 1 } } }
+priv fn thread() -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: "t-1" } }
+priv fn canvas() -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: "c-1" } }
+priv fn item() -> base.TextId<base.of.InboxItem> { base.TextId<base.of.InboxItem> { text: "ib-1" } }
+priv fn start() -> Start { Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None } }
+priv fn rex(approve: bool, remove: bool) -> RexWorkspace {
+    RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", approve_clove_steps: .Some(approve), auto_remove_clean_worktree: .Some(remove) }
+}
+priv fn new_board(edit: BoardEdit) -> Command { .Board(.Create { name: "Garden", columns: [], edits: [edit.clone()] }) }
+priv fn board_edit(edit: BoardEdit) -> Command { .Board(.Edit { board: board(), edits: [.Name("Garden"), edit.clone()] }) }
+priv fn new_card(edit: CardEdit) -> Command {
+    .Card(.Add { board: board(), cards: [CardDraft { title: "Water", column: .None, local_only: false, edits: [edit.clone()] }] })
+}
+priv fn card_edit(edit: CardEdit) -> Command { .Card(.Edit { card: card(), edits: [.Title("Water"), edit.clone()] }) }
+priv fn due_today(edit: BoardEdit) -> Command { .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [edit.clone()] }) }
+priv fn act(what: PullAct) -> Command { .Pull(.Act { pull: "p", act: what.clone() }) }
+priv fn note(spoke: Option<base.Moment>, resolution: Option<str>, by: Option<InboxVoice>, own: Option<bool>) -> Command {
+    let made: InboxItem = InboxItem {
+        created_at: base.Moment { ms: 0 }, detail: "", id: item(), kind: .Decision, summary: "Ship?", user_spoke_at: spoke, resolution: resolution.clone(), resolved_by: by, resolved_on_own: own
+    }
+    .Inbox(.Add { board: board(), item: made })
+}
+priv fn amend(status: AmendmentStatus) -> Command {
+    .Mission(.Amend { mission: mission(), amendment: Amendment { reason: "r", seq: 1, status, summary: "s" } })
+}
+priv fn submit(continued: Option<base.Moment>) -> Command {
+    let id: base.Id<base.of.Stage> = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 8, lo: 1 } }
+    .Mission(.Submit { mission: mission(), plan: "p", stages: [Stage { brief: "b", id, title: "t", continued_at: continued }], edits: [] })
+}
+priv fn asks(by: Caller, command: Command) -> Call { .Act(Ask { change: "c", by, command: command.clone() }) }
+
+test "only the app speaks for the user, and only the MCP server for agents" {
+    let approve: Command = .Mission(.Approve { mission: mission(), skip_review: true })
+    let merge: Command = .Pull(.Act { pull: "p", act: .Merge { method: .Squash, as_admin: false } })
+    let watch: Command = .Pull(.Unwatch { board: board(), pull: "p" })
+    let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
+    let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+    // A call, and whether it may come from the app and from the MCP server.
+    let cases: Vec<(Call, bool, bool)> = [
+        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
+        (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
+        (asks(.User, approve), true, false), (asks(.Agent, approve), false, false),
+        (asks(.User, merge), true, false), (asks(.Agent, merge), false, false),
+        (asks(.Agent, watch), false, true), (asks(.User, watch), true, false), (asks(.Clawban, watch), false, false),
+        (asks(.User, gone), false, false), (asks(.Agent, gone), false, false),
+        (asks(.User, follow), false, false), (asks(.Agent, follow), false, false), (asks(.Clawban, follow), false, false),
+        (asks(.Agent, .App(.SetSecret { name: "n", value: .None })), false, false),
+    ]
+    for (call, app, server) in cases {
+        assert call.may_come_from(.Some(.App)) == app
+        assert call.may_come_from(.Some(.Server)) == server
+        // An agent's own program, or one that macOS can't name.
+        assert !call.may_come_from(.None)
+    }
+}
+
+test "an agent gets only what a tool does" {
+    let now: Option<base.Moment> = .Some(base.Moment { ms: 1 })
+    let open: Vec<Command> = [
+        new_board(.Rex(.Some(rex(false, false)))), due_today(.Name("Garden")),
+        board_edit(.PrLabels(["a"])), .Board(.Delete { board: board() }),
+        new_card(.Notes("n")), card_edit(.Mission(.Some(mission()))), .Card(.Move { card: card(), column: column(), before: .None }),
+        .Card(.SetParent { card: card(), parent: .None }), .Card(.SetAutoMove { card: card(), on: true }),
+        .Card(.ImportIssue { board: board(), issue: "GAR-1", column: .None }),
+        .Agent(.Settle { card: card(), settled: true, remove_worktree: false }),
+        .Agent(.Import { board: board(), thread: thread(), card: .None, column: .None, ticket: .None, hands_off: true }),
+        .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
+        .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
+        submit(.None), amend(.Pending), note(.None, .None, .None, .None), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
+        .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
+    ]
+    for command in open { assert command.has_tool() }
+
+    let refused: Vec<Command> = [
+        due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
+        .Board(.Complete { board: board(), done: true }),
+        .Board(.Place { board: board(), before: .None, section: .None }),
+        .Board(.SetColumns { board: board(), columns: [] }),
+        .Board(.EditColumn { board: board(), column: column(), edit: .Hidden(true) }),
+        .Board(.MoveColumn { board: board(), column: column(), before: .None }),
+        .Board(.Review { board: board(), edit: .ShowsOwn(true) }),
+        .Board(.Sync { board: board() }),
+        .Board(.AddSection { name: "s" }),
+        .Board(.RenameSection { section: section(), name: "s" }),
+        .Board(.MoveSection { section: section(), before: .None }),
+        .Board(.DeleteSection { section: section() }),
+        new_board(.Linear(.None)),
+        new_board(.Rex(.None)),
+        new_board(.Rex(.Some(rex(true, false)))),
+        new_board(.Rex(.Some(rex(false, true)))),
+        board_edit(.Symbol("leaf")),
+        board_edit(.T3(.None)),
+        board_edit(.Linear(.Some(LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "l-1" }, team_key: "GAR", team_name: "Garden" }))),
+        board_edit(.Rex(.Some(rex(false, false)))),
+        board_edit(.RexModels(.None)),
+        board_edit(.CreateTicketForSessions(true)),
+        .Card(.MoveToBoard { card: card(), board: board() }),
+        .Card(.Delete { card: card() }),
+        .Card(.CreateTicket { card: card() }),
+        .Card(.LinkIssue { card: card(), issue: "GAR-1", take_title: false }),
+        .Card(.SetHandsOff { card: card(), on: false }),
+        .Card(.DismissTurn { card: card(), dismissed: true }),
+        .Card(.MarkRead { card: .None }),
+        new_card(.PrLabels(.None)),
+        card_edit(.PrLabels(.None)),
+        card_edit(.T3(.None)),
+        card_edit(.Rex(.None)),
+        card_edit(.TitleFollowsThread(true)),
+        .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() }),
+        .Agent(.Unsend { thread: thread(), message: "m" }),
+        .Agent(.Stop { thread: thread() }),
+        .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }),
+        .Agent(.Settle { card: card(), settled: true, remove_worktree: true }),
+        .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),
+        .Crew(.Start { board: board(), seat: .MissionMate(mission()), how: start() }),
+        .Crew(.Seat { board: board(), seat: .Minion, thread: .None }),
+        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }),
+        .Crew(.Replace { board: board(), seat: .Captain }),
+        .Mission(.Plan { mission: mission(), autonomy: .RunToEnd }),
+        .Mission(.ShowLive { board: board(), mission: .None }),
+        .Mission(.Approve { mission: mission(), skip_review: false }),
+        .Mission(.SendBack { mission: mission(), note: .None }),
+        .Mission(.ResolveAmendment { mission: mission(), seq: 1, approved: true }),
+        .Mission(.Rerun { mission: mission() }),
+        .Mission(.FinishAnyway { mission: mission() }),
+        .Mission(.Cancel { mission: mission(), delete_unstarted: false }),
+        .Mission(.SyncToLinear { mission: mission(), on: true }),
+        .Mission(.RequestReview { mission: mission() }),
+        .Mission(.RequestChecks { mission: mission(), by: .Mate }),
+        submit(now),
+        amend(.Approved),
+        note(now, .None, .None, .None),
+        note(.None, .Some("Yes"), .None, .None),
+        note(.None, .None, .Some(.User), .None),
+        note(.None, .None, .None, .Some(true)),
+        .Inbox(.Discuss { board: board(), item: item(), on: false }),
+        .Canvas(.Favorite { board: board(), canvas: canvas(), on: true }),
+        act(.Comment { text: "t" }),
+        act(.Review { head: "h", verdict: .Approve, text: "", comments: [] }),
+        act(.Reply { thread: "t", text: "t" }),
+        act(.Resolve { thread: "t", resolved: true }),
+        act(.Reviewers { add: ["a"], remove: [] }),
+        act(.Labels { add: ["a"], remove: [] }),
+        act(.RerunFailed),
+        act(.Merge { method: .Squash, as_admin: false }),
+        act(.Run { action: "a" }),
+        .App(.Set { key: "app.dockBadge", value: "false" }),
+        .App(.SetSecret { name: "n", value: .None }),
+        .App(.SignIn),
+        .App(.Look { at: .None }),
+        .App(.Tools { cli: .Claude, on: true }),
+        .App(.RexHook { on: true }),
+        .App(.Clove { folder: "/work/garden", on: true }),
+    ]
+    for i in 0..refused.len() {
+        if refused[i].has_tool() { let _ = dbg(i) }
+        assert !refused[i].has_tool()
+    }
+}

@@ -1,0 +1,476 @@
+# The interfaces
+
+What the cards of steps 6 to 10 build against. With this page and your card you can start on any area: every package below
+compiles and tests alone, against the types in `data` and the fakes in `outside`. Nobody waits for another card's code.
+
+The types are the truth, and this page says what they can't. `blood show data.Command` prints one, and
+`blood map --sig 'outside.*'` lists a package. To change one of `json`, `data`, `outside` or `tables`, ask the mission mate
+first: others are building on them. Adding an `Option` field or a variant is a small change, and renaming isn't.
+
+## Contents
+
+- [Three programs](#three-programs)
+- [The packages](#the-packages)
+- [The files and who may change them](#the-files-and-who-may-change-them)
+- [Asking the engine](#asking-the-engine)
+- [What the engine needs from outside](#what-the-engine-needs-from-outside)
+- [What the screens read](#what-the-screens-read)
+- [The iPhone](#the-iphone)
+- [The tools](#the-tools)
+- [The settings](#the-settings)
+- [Where each area of the Rust app goes](#where-each-area-of-the-rust-app-goes)
+- [What isn't built twice](#what-isnt-built-twice)
+- [Decided, and still open](#decided-and-still-open)
+
+## Three programs
+
+| Program | Has | Talks to the engine |
+| --- | --- | --- |
+| The Mac app, `mac` | The windows, `ui-state.json`, and what only AppKit can do | over `engine.sock` |
+| The engine, `engine` | The boards, the settings, all rules, all watchers, all connections to T3, Rex, Linear, GitHub and Grafana | is it |
+| The MCP server, `mcp` | The token check and the 55 tools | over `engine.sock` |
+
+`mcp.bridge`, which an agent's command line starts, and `rex.hook` are small programs of their own.
+
+**The engine runs beside the app, not in it.** Both ways use the same `data.Engine`, so a change of mind costs one layer.
+Measured in #388 and #380 on made-up boards:
+
+| | Beside the app | In the app |
+| --- | --- | --- |
+| Memory | 1.5 MB more for a process, 1.9 MB after 1,000 calls | none more for a process |
+| CPU at rest | 0.00 ms in 20 s | the same |
+| A read of the boards | 0.22 ms, of which the extra step is 0.08 ms | about 0.14 ms |
+| A change, saved | 5.3 ms, nearly all of it the disk | the same |
+| A trap in a rule or watcher | the windows stay; the engine is back in about 0.1 s | the windows go too, back in 65 to 103 ms, with what was being typed lost |
+| A trap in a screen | agents are watched and tools answer without a break | both stop as well |
+
+Blood has no way to catch a trap, so the last two rows decide. The captain agreed on
+these conditions; `data.connect`, `data.is_left_behind` and their tests hold what code can hold of them.
+
+1. **Only the engine writes the boards' files.** The app asks it, and never opens them for writing.
+2. **The app starts the engine, and it ends when the app quits.** The app says `Call.Quit`. An app that dies says nothing, but
+   its `News` connection closes: the engine ends by itself 30 seconds later, unless an app has come back. A restart after a
+   trap takes about 0.1 s. Nobody has to call at intervals, so both sleep while nothing happens.
+3. **When the engine dies, the app starts it again** and reads all it shows anew (`News.missed`). An `Answer` comes only
+   after the save, so nothing confirmed is lost; what wasn't confirmed is asked again with the same `change`.
+4. **Both say their build first**, with `Hello`. The app ends an engine of any other build, older or newer, and starts its
+   own. The MCP server starts and ends none: it waits up to 10 seconds for one of its own build, then says that Clawban
+   isn't running.
+5. **One engine for a data folder**, whichever copy of the app starts it. It takes the folder's lock (`store`) before it reads
+   anything, and ends at once when another has it. The app then talks to that one, if it is of its build.
+   Two copies of different builds on one folder would replace each other's engine for ever, so the app keeps the lock for
+   its own process as well, as today: the second copy shows the first and quits.
+6. **Memory is measured, never estimated, and always counted together:** app, engine and MCP server.
+
+- What the engine asks of the app (notifications, badge, sounds, links, drawing a canvas) goes through one small interface,
+  `outside.Desktop`, with a fake.
+- **Values are there twice only for what a screen shows**, as a page. The app never holds whole boards.
+- **Not measured: 5,000 cards.** The figures are from small boards. `engine`'s card measures a read, a change with its save,
+  and the memory of all three programs with that many before it builds further.
+
+## The packages
+
+Every package may use `base`. Lines are the most a package may have. They add up to each step's
+budget in `scripts/budget.txt`, but for step 5: 5,122 lines of product and 3,520 of tests, 122
+and 380 over, if every package there fills its share. The captain accepted up to 5,282 of product. The PR that goes over says so.
+
+| Package | Owns | May use | Step | Product | Tests |
+| --- | --- | --- | --- | --- | --- |
+| `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,610 | 490 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
+| `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
+| `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
+| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 650 |
+| `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
+| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 200 | 200 |
+| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say | `json`, `data` | 6 | 5,000 | 2,400 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data` | 6 | 5,000 | 2,400 |
+| `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
+| `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
+| `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
+| `rex` | `outside.Agents` for Rex, and its events | `json`, `data`, `outside` | 6 | 2,700 | 1,100 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,000 |
+| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
+| `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
+| `themes` | T3 Code's theme as our tones | `json`, `data`, `outside`, `files` | 6 | 500 | 200 |
+| `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
+| `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
+| `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
+| `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
+| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,610 |
+| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 875 |
+| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,075 |
+| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 635 |
+| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 340 |
+| `screens.bridge` | The Bridge | the same | 8 | 900 | 340 |
+| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 245 |
+| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 415 |
+| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 200 |
+| `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
+| `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
+
+Whether step 5's two big shares are realistic, from the lines of the trials:
+
+- **`store`, 800/650: yes.** The trial has 625 lines for all of it (`boards`, `folder`, `store`), of which `json` and `files` take
+  over about 250. Left are the settings, the backup, the lock and the refusals, for about 500 to 700.
+- **`web`, 1,700/1,500: an aim for the product, tight for the tests.** The trial's client has 1,747 lines, sockets and
+  Objective-C with it, and among them streaming over HTTP, which no call of the app needs. Whoever builds it says early if that
+  isn't enough. The trial's tests have about 1,900 lines: they fit if the two files of cases become one table, else step 5
+  has about 400 more.
+
+- `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
+  engine lends them the boards. What follows from a command (a mission's step that makes cards, an agent to start) comes back
+  as commands in `Outcome.next`: the engine runs changes to boards in the same save, and the rest after it.
+- **What was seen outside comes in as `data.Seen`**, to `page` and, in `Now`, to `apply`: the moment, the time zone, issues,
+  threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
+  - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no
+    agent has it, and it goes through the gate for dry runs.
+  - The engine fills it in from what it has. For a command that names something, such as `LinkIssue` or `Import`, it looks
+    that up before it asks the rules. It never does so for a page.
+  - What isn't in it wasn't looked up, so a command takes it with `Seen.issue`, `.all_due`, `.thread`, `.pull` or
+    `.repo_files`. These refuse in Clawban's words, and nothing is changed.
+  - A page says the same for any `seen.at`. Each rules package has a test for that.
+- `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
+  `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
+- `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
+  `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
+- Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
+- The board screen and the sidebar come from step 3 and read the same pages. `mac` puts all screens together, and holds
+  `ui-state.json` with `store`.
+
+## The files and who may change them
+
+| File | Record | Who writes | Who reads |
+| --- | --- | --- | --- |
+| `workspace.json` | `data.Workspace` | the engine | the engine |
+| `settings.json` | `data.Settings` | the engine | the engine |
+| `ui-state.json` | in `mac` | the Mac app | the Mac app |
+| `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
+| `canvases/<id>.html` | the page | the engine | the engine |
+| `mcp.json`, 0600 | port and token | the MCP server | the bridge |
+
+- **A key nobody knows stays where it was, at every level.** Each object in a file is a `json.Kept<T>`: the record in
+  `.value`, the unknown keys in `.extras`. Change `.value` in place. Never build a new `Kept` from an old one's value, or its
+  extras are gone. `json.keep(x)` is for what is new.
+- `Kept` finds the unknown keys by writing the record again, so no list of known keys can fall behind. A `null` counts as
+  absent. A key that stands twice in one object is refused.
+- A field nobody set isn't written. `Option<bool>` is for a flag whose absence means something, and its comment says what.
+- An unknown word in an enum (`"phase": "paused"`) makes the file unreadable, as in the Rust app: guessing would lose it.
+  The kind of a Linear state isn't kept, so nothing depends on it.
+- `std.json` turns half a surrogate pair into U+FFFD unless told otherwise. `store` parses with
+  `std.json.ParseOptions { surrogates: .Reject }`, so it refuses such a file, and has no scanner of its own.
+- Keys are written in the order of their names, indented by two, as the Rust app does, so either app can read the other's
+  file. The Rust app keeps `changes` as an unknown key of the file.
+- Ids and time come from `base`. An id Clawban makes is a `base.Id`; one from elsewhere is a `base.TextId`.
+
+- **JSON is derived; only three things are written by hand.** Blood's derive reads and writes every record here, so no record has
+  code for its fields. By hand, once in `json` and `base`: keeping unknown keys (`Kept`; the derive drops them), whole numbers
+  as `3.0` (`Order`), and ids. The order of the keys is that of the fields, which stand in the order Rust writes. A wrong
+  type deep inside makes the whole file unreadable, with its place, and nothing is written over it.
+- **Nothing in a file stays raw.** Missions and review boards are typed down to their last part, and the round-trip test has
+  unknown keys down to the deepest of them.
+
+### Opening the folder
+
+`files.Folder.load` answers "nothing" both when a file is missing and when the whole folder is gone. So "nothing" is never
+taken for a new user. `store` looks at the folder first and answers with one case of `data.Opened`:
+
+| Case | When | Then |
+| --- | --- | --- |
+| `New` | no file, and no sign that there were boards | the first board |
+| `Boards` | `workspace.json` reads well | they are shown |
+| `Missing` | no folder or no `workspace.json`, but a sign | nothing is written, and Clawban says so |
+| `OldSwift` | only `store.json` | see below |
+| `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
+
+The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
+the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal(folder)` has the
+words. Whoever wants to begin anew moves the sign away as well.
+`store`'s card tests each case on a real disk.
+
+### A folder with only the old Swift data
+
+Blood doesn't take over the Swift app's data; the Rust app does. When a folder has `store.json` and no `workspace.json`:
+
+1. **Nothing in the folder is changed or made**, neither a file nor a lock that stays.
+2. **Clawban doesn't start with an empty board.** That would look as if all boards were lost.
+3. It says: "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again."
+
+`store` finds it out before anything else (`Opened.OldSwift`) and has the test: a folder with only `store.json` is byte for byte the same
+afterwards and gives that refusal; with both files `workspace.json` counts; with neither it is a new user, who gets the first
+board. The engine then ends, `EngineHost.start` fails with those words as `Refused.why`, and the app shows them instead of its
+boards, with a button to quit. That screen is `update`'s, in step 10.
+A `workspace.json` of an older schema than 3 is refused in the same way.
+
+## Asking the engine
+
+`data.Engine` has three functions: `act` changes, `read` gives a page, `news` waits for events.
+
+**A command.** `Ask { change, by, command }`. Who asks first makes up `change`, a UUID; the MCP bridge does it for a tool.
+
+1. The engine looks for `change` in `workspace.changes`. When it is there with the same `Ask.hash()`, the first answer
+   comes again and nothing changes. With another hash it is refused.
+2. `rules` or `missions` changes the boards in memory, or refuses. A refusal changes nothing and isn't remembered.
+3. The change goes into `changes` (the last 200 stay), and all is saved in one write.
+4. Only then do the answer and the events go out. When the save fails, the memory goes back to what the file has, the
+   caller is refused, and `Health` says why. Commands that wait at the same time may share a write, and then share its fate.
+
+What a command starts outside, such as an agent or an issue in Linear, comes after the save. How that ended is a command of
+its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
+The three commands that must tell the caller how it went (`Start`, `Draw`, `CreateTicket`) answer when it is done.
+
+**A page.** `read(Read)` gives a `Page` from memory. Pages that need the network say so in `Read`; the engine may answer with
+what it had, and says `Changed` when it has newer.
+
+**News.** `news(engine, after, wait_ms)` waits up to `wait_ms`, then gives the events after number `after`. The engine keeps
+the last 1,000. When it started anew or has no longer kept them, `missed` is true, and the caller reads again all that it
+shows. Nothing is lost by a slow or dead listener, and none can hold up the engine.
+
+**Over the socket.** `engine.sock` lies in the app's folder (0700, the socket 0600), and each side checks the other's user
+with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` with a `data.Call`, and the answer
+`{"v":1,"reply":…}` with a `data.Reply`, one connection for each call after
+`Hello`; the app keeps one open for `News`. A line is at most 32 MB. Another `v` is answered with `Refused`, and
+nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`; it belongs to the engine's
+card. Tests of screens, tools and watchers take `data.FakeEngine`.
+
+**Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
+`by: User`. So before the first line the engine asks macOS which program is at the other end (`LOCAL_PEERPID` and the path of
+its executable) and compares that with the two in its own bundle. `Call.may_come_from` is the rule:
+
+| Program | May |
+| --- | --- |
+| The app of the same bundle | speak for `User`, and send `Quit` and `Granted` |
+| The MCP server of the same bundle | speak for any agent, but only with a command that has a tool (`Command.has_tool`); `Answer` and `Continue` of a mission only as the board's `Captain` or that mission's own `MissionMate` |
+| Any other, or one macOS can't name | nothing: it gets `Refused` and the connection closes |
+
+- What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
+  command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
+  too, and so is the user's word inside a record: an amendment that says it is approved, an inbox item that says it is answered.
+- **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
+  that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
+  `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
+- `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
+  `T3` edit by an agent that changes the board's `project_folder`.
+- An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
+- Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
+- `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
+  tests one that opens the socket, keeps a copy, and then becomes the app's program: a path looked up late would be fooled.
+- This doesn't hold against a program that changes Clawban's own files, no more than in the Rust app.
+
+**When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
+10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which
+get five minutes.
+
+**Text from outside.** `Refused.why` is in Clawban's words and `quoted` isn't. The same goes for `outside.Failed`. Whoever
+shows both keeps them apart, and `mcp` marks the second as data.
+
+## What the engine needs from outside
+
+| Need | Interface | Live | Fake |
+| --- | --- | --- | --- |
+| Files | `files.Folder` (`open`, `save`, `load`, `remove`, `clear_leftovers`) | `files` | `files.Fake`, a disk in memory |
+| Time, sleeping | `std.sys.Clock` | `std` | `std.sys.Clock.Test`, `.Fixed` |
+| Random bytes | `std.sys.Random` | `std` | `std.sys.Random.Fixed` |
+| HTTP | `outside.Web` | `web` | `outside.FakeSystem` |
+| WebSockets | `outside.Sockets` | `web` | `FakeSystem` |
+| Programs | `outside.Programs` | `work` | `FakeSystem` |
+| Other programs' files: `t3.json`, the command lines' hooks and tools | `outside.Others` | `work` | `FakeSystem` |
+| Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
+| Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
+| T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
+| Linear | `outside.Linear` | `linear` | `FakeLinear` |
+| GitHub | `outside.GitHub` | `github` | `FakeGitHub` |
+| Grafana | `outside.Grafana` | `github` | `FakeGrafana` |
+| Git and Clove | `outside.Repos` | `work` | `FakeRepos` |
+
+- A test of `t3` takes `FakeSystem` for what is below it, and `outside.asked(state)` says what the system was asked. A test of
+  `monitor` or `engine` takes the fakes of the services, which share one `outside.Known`: what they know, what fails, and
+  what they were asked. All fakes, `data.FakeEngine` too, lie in `_tests` files, so only tests can use them.
+- An address that isn't ours, such as a board's icon, is asked for with `Request.guarded`. Redirects are followed only as often
+  as `Request.redirects` says, which is never unless somebody asks for it.
+- No function here reads the time. Pass a `base.Moment` in.
+- One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
+- **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
+  lines' tools. `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
+  (`Desktop`).
+- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
+  caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
+  a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
+  from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
+- `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
+- `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
+
+## What the screens read
+
+| Screen | `Read` | Again at `Changed` |
+| --- | --- | --- |
+| Sidebar | `Boards` | `Boards` |
+| Board | `Board(id)` | `Board(id)` |
+| Card panel | `Card(id)`, `Chat` | `Card(id)`, `Chat(thread)` |
+| Board settings | `Board(id)`, `Sources` | `Board(id)` |
+| Captain's panel, yard | `Board(id)`, `Chat` | `Board(id)`, `Chat(thread)` |
+| Missions | `Missions(board)` | `Missions(board)` |
+| Inbox and tray | `Inbox` | `Inbox(board)` |
+| Bridge | `Bridge` | `Boards`, any `Card`, `Inbox` or `Missions` |
+| Pull requests, review board | `Pulls(board)`, `Pull(url)` | `Pulls(board)`, `Pull(url)` |
+| Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
+| Search, quick task, import | `Search`, `Sources` | each time it opens |
+| Settings, tour, themes | `Settings` | `Settings` |
+| Diagnostics, banners | `Health` | `Health` |
+
+- **An event names what changed**, so a screen reads one page again and never goes through all boards. The app keeps a page
+  as long as its topic is on screen, and reads again at most once a frame.
+- **A keystroke or a redraw goes through no boards at all.** The app holds its pages in `data.Pages`: each is one value that
+  nobody changes, with a `revision`. `heard(news)` notes what is old, `refresh(shown)` reads only that before a frame, and a
+  page that reads the same keeps its revision. What a screen makes of one (a sorted list) is a `data.Made`, good until the
+  revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
+  stays in the screen until it is sent.
+- A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count or name in the sidebar changed.
+  `engine` works that out once, by comparing the rows, and no command lists its topics by hand.
+- **A canvas and a pull request have topics of their own**, since reading one goes out to Grafana or GitHub. What a canvas shows
+  of the live board the screen takes from `Board(id)`, so a card that moves runs no query again. A pull request that changed says
+  `Pull(url)`, and `Pulls(board)` when its row did.
+- **The clock isn't an event.** A page has moments, not "3h ago". A list that depends on the time (a date passing, how long a
+  card waits) is made again once a minute by the screen, from the page it has.
+  Two rules end by the clock: a coordinator has a card for three days at most, and a finished agent is news for twelve
+  hours. So a card's row has `held_until` and `finished_at`, and a board's row has `held`. `CardRow.asks`, `.has_news` and
+  `BoardRow.waiting` work out the rest for a moment. Whoever notifies the user reads there when to look again.
+- What the user is looking at goes to the engine as `AppCommand.Look`, so that nobody is notified of what they see.
+- **Updates are the app's own**, and no page or command has them. `update` tells the app one of: none, there is one,
+  downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
+  update is ready. The app then ends the engine, which answers what it has saved and refuses the rest, and starts both anew.
+- Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
+
+## The iPhone
+
+The iPhone app of today shows made-up data and has no connection, and step 9 keeps that. It draws the
+same pages: `ios` gets a layer for `data.Engine` that answers from made-up ones. Of `Read` it needs `Boards`, `Board`, `Card`,
+`Inbox`, `Missions`, `Canvas`, `Chat`; of the commands `Move`, `Edit` and `MarkRead` of a card, `Send` and `Answer` of an agent,
+`Tell` of the crew, `Answer`, `Dismiss` and `Discuss` of the inbox, and `Approve`, `SendBack`, `Answer` and `Continue` of a
+mission. A connection later is one more layer that carries `Call` and `Reply`, with its own sign-in: `engine.sock` never
+leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since the phone heads them differently.
+
+## The tools
+
+A row in `tables/tools.blood` has a tool's name, family, who may use it, words and arguments. The server's list, the check of
+the arguments and the docs come from it: `tables/generated/`. The function in `mcp.tools` turns arguments into one of these.
+
+| Tool, without `clawban_` | Becomes |
+| --- | --- |
+| `list_boards`, `board_status` | `Read.Boards`, `Read.Board` |
+| `get_board` | `Read.Board`, `Read.Inbox`, `Read.Missions` |
+| `create_board`, `update_board` | `BoardCommand.Create`, `Edit` |
+| `create_due_today_board` | `BoardCommand.DueToday` |
+| `delete_board`, `set_board_icon` | `BoardCommand.Delete`, `Edit` |
+| `show_board`, `open` | `AppCommand.Open` |
+| `list_repos`, `list_t3_projects`, `list_linear_teams`, `list_linear_projects` | `Read.Sources` |
+| `add_cards`, `update_card` | `CardCommand.Add`; `Edit`, `Move`, `SetParent`, `SetAutoMove` |
+| `import_linear_issue` | `CardCommand.ImportIssue` |
+| `import_t3_thread`, `import_rex_session` | `AgentCommand.Import`, always onto a new card; only here may an agent say hands-off |
+| `set_pr_labels` | `BoardCommand.Edit` |
+| `watch_pr` | `PullCommand.Watch`, `Unwatch`; without `pr`, `Read.Board` |
+| `start_agent`, `send_to_agent`, `answer_agent` | `AgentCommand.Start`, `Send`, `Answer` |
+| `read_agent` | `Read.Chat` |
+| `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle`, which keeps the worktree |
+| `start_mate`, `set_mate` | `CrewCommand.Start`, `Seat` |
+| `tell_mate`, `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
+| `ask_board_mate` | `CrewCommand.Tell`, then `Read.Chat` until there is a reply |
+| `post_to_board`, `notify_user` | `CrewCommand.Post`, `NotifyUser` |
+| `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
+| `start_mission` | `MissionCommand.Propose` |
+| `mission_ask` | `MissionCommand.Ask` |
+| `update_mission` | `MissionCommand.Edit`, `Amend`, `Escaped`; `CardCommand.Edit` for its cards; `Answer` (`decided`) and `Continue`, only from the board's captain or that mission's own mate |
+| `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
+| `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
+| `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |
+| `canvas_get`, `canvas_list`, `get_canvases` | `Read.Canvas`, `Read.Board` |
+| `canvas_png` | `CanvasCommand.Draw` |
+| `link_canvas`, `unlink_canvas` | `CanvasCommand.Link`, `Unlink` |
+| `grafana_datasources`, `grafana_query` | `Read.Sources`, `Read.Query` |
+
+What only the user may do has no tool, and the engine takes it only [from the app](#asking-the-engine). The server finds out who calls, only from its token check and never from arguments or the environment, since an
+agent can start that program too; the engine decides what they may do. Neither trusts the other's half.
+
+## The settings
+
+A row in `tables/settings.blood` has a setting's key, kind, first value, title and words. `blood run tables.make.main` writes
+`data/generated/settings.blood` from it, and the docs. Of the 57 keys in `rust/docs/settings-keys.md`
+
+- 41 are choices and have a row; `t3.models` is one row for three of them;
+- 13 say how the windows were left and are `ui-state.json`'s, under the same names as in the Rust app: `boards.captainPanels`,
+  `boards.scrollX`, `bridge.groupByBoard`, `collapsed.activeAgents`, `.completedBoards`, `.suggestedCaptains`,
+  `dismissed.rexBanner`, `.suggestedCaptains`, `panels.captain`, `.card`, `.reviewChat`, `.sidebar` and `zoom`. Their record
+  belongs to `mac`, with `json.Kept` and `store` like the others;
+- 3 (`mcpSession…`) the Rust app dropped already.
+
+A setting changes with `AppCommand.Set { key, value }`,
+and the engine refuses a key without a row or a value that doesn't decode.
+
+Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
+
+## Where each area of the Rust app goes
+
+| Area in Rust | What it does for a user | Goes to |
+| --- | --- | --- |
+| `domain`: `board`, `card`, `inbox`, `subtask`, `color`, `yard` | Boards, columns, cards, priorities, subtasks, "Your Turn", inbox items, canvases, the yard's list | records in `data`, rules in `rules` |
+| `domain`: `mission` | Missions from proposal to checks, the plan's order, stages, proofs, amendments, digests | records in `data`, rules in `missions` |
+| `domain`: `coordinator`, `bridge`, `search` | What coordinators report and are reminded of; the Bridge's order; finding | `rules`, reminders in `monitor` |
+| `domain`: `chat` | Entries of a chat, who said it, activity | `data.ChatItem`; reading them in `t3` and `rex`; text in `kit` |
+| `domain`: `pr`, `agent_runtime`, `ids`, `time`, `secrets` | Pull requests, agents, ids, time, secrets | `data.Pull`, `outside.Agents`, `base`, `outside.Secret` |
+| `store`: `workspace`, `settings`, `atomic`, `files`, `lock`, `paths`, `takeover`, `migrate`, `report` | The files, saved whole; one app at a time in a folder; older files | `store`, on `files` |
+| `store`: `import_v1`, `settings/prefs` | Taking over the Swift app's boards and preferences | not taken over: [one rule](#a-folder-with-only-the-old-swift-data) in `store` |
+| `store`: `secrets`; `integrations`: `rex/redact` | Keys in a file only the user can read; keys kept out of logs | `keys` |
+| `store`: `seed`; `engine`: `demo` | The first board; the demo's boards | `rules`; the demo in `scenes` |
+| `engine`: `engine`, `command`, `events`, `query`, `ports`, `outbox`, `files` | One owner, commands, events, pages | `engine`; the rules of each command in `rules` and `missions` |
+| `engine`: `monitor`, `automation`, `notify`, `sync`, `services` | Watching agents and pull requests, moving and settling cards, labels, notifications, Linear every few minutes, due today, suggested captains, loop guards | `monitor`; the plan of a sync in `linear` |
+| `engine`: `crew`, `recycle` | Starting coordinators with their words, handing over when a chat is full, restarts for new tools | `monitor`; the words in `missions` and `rules` |
+| `engine`: `outbound`, `tokens` | Doing things outside, or saying so in a dry run; a token for each Rex pane | `engine` |
+| `integrations`: `t3` | T3 Code's database, server, models, skills, requests, transcripts | `t3` |
+| `integrations`: `rex`; `rex-protocol` | Rex's sessions, panes, events, hooks, transcripts, audit log | `rex`; `rex.hook` for the program |
+| `integrations`: `linear` | Sign-in, issues, two-way sync, milestones, Donzo links | `linear` |
+| `integrations`: `github` | Pull requests, reviews, diffs, labels, pictures, the user's own actions | `github` |
+| `integrations`: `grafana` | Sources and queries | `github` |
+| `integrations`: `git`, `clove`, `worktree`, `process` | Branches, worktrees and which may go, running programs | `work` |
+| `integrations`: `http`, `poller` | HTTP with limits; guarded addresses for pictures | `web`; the pace of looking in `monitor` |
+| `integrations`: `theme_sync`; `engine`: `theme` | T3 Code's theme | `themes` |
+| `mcp`: `registry`, `schemas`, `guides` | The tools and how agents should use them | `tables`; the guides in `mcp.tools` |
+| `mcp`: `server`, `auth`, `authz`, `fencing`, `profile` | The local server, tokens, who may do what, marks round outside text | `mcp`; what a caller may do in `engine` |
+| `mcp`: `tools` | The 55 tools | `mcp.tools` |
+| `mcp`: `setup`; `bins/clawban-mcp-bridge` | Telling the agents' command lines of Clawban; the bridge | `mcp.bridge` |
+| `kit`, `apps/workbench` | Parts of the screens, Markdown, the chat, web views; scenes | `kit`, `shell` and `scenes` (steps 2, 3) |
+| `apps/mac`: `board`, sidebar | The board and the sidebar | step 3 |
+| `apps/mac`: other `screens` | As their names say | `screens.*` |
+| `apps/mac`: `app`, `shell`, `platform`, `ports`, `startup`, `services` | Windows, menus, links, notifications, one copy at a time | `mac`, with `shell` |
+| `apps/mac`: `update` | Updates | `update` |
+| `apps/ios` | The iPhone app | `ios` |
+
+## What isn't built twice
+
+What Rust has more than once, or only because of Rust or Rune. The new packages have it once or not at all.
+
+- **One record, not three.** The Rust app has a stored type, a draft and a view of cards, missions, reviews and inbox items,
+  with code between them. Here a command and a page carry the record of the file.
+- **One set of commands.** The MCP tools have a layer of their own over the engine (`for_mcp.rs`); here they ask as a screen.
+- **One way out.** Hands, eyes, look-ups, runtimes and ports are five sets of interfaces with fakes each. Here it is
+  `outside`, with one fake for the system and one for the services.
+- **One reading of a pull request, a thread and a transcript**, not one each for monitor, screen and tool.
+- **One agent interface.** T3 and Rex fill in the same functions, and the "what can it do" table is the failure `Refused`.
+- **One table for the settings**, where the record, the preferences' list, the Settings window and the docs each had one; and
+  one for the tools instead of 55 schema files, a registry and a docs table.
+- **No rows by hand for what changed.** The engine compares pages' rows.
+- Only because of Rust: shared pointers for each board and card so that a view is cheap, separate types for each error of
+  each client, and builders for test data. Only because of Rune: caches of element trees and of made lists for each frame.
+- Not needed with the engine beside the app: handing work back to the main thread, and guarding the windows from slow reads.
+
+## Decided, and still open
+
+| Question | Answer |
+| --- | --- |
+| The Swift app's boards and preferences | Not taken over (the captain): [one rule](#a-folder-with-only-the-old-swift-data) instead |
+| The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
+| Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
+| The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
+| The dry run without `--live`; Diagnostics with its timings | Both stay |
+| Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |
+| The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |
