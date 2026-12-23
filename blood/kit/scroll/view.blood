@@ -1,0 +1,191 @@
+/// Draws a `Scroll`: the rows on screen, the pull past an end, and the bar.
+namespace kit
+
+priv const BAR: f32 = 11.0
+priv const THUMB: f32 = 6.0
+priv const THUMB_OVER: f32 = 8.0
+/// Blood draws the focus ring this far outside a control.
+priv const RING: f32 = 5.0
+/// How much of the list shows past the control that Tab went to, as a part of the view.
+priv const PEEK: f32 = 0.33
+
+/// How a list is drawn.
+@derive(Copy)
+pub struct ScrollLook {
+    pub bars: Bars = .WhenScrolling
+    /// Page Up and Down, Home and End go to this list wherever the focus is. One list on a screen can have them.
+    pub takes_keys: bool = false
+    /// Another list is around this one: send `Past` for it.
+    pub inside: bool = false
+}
+
+/// A scrolling list. `label` is what a screen reader calls it. `row` draws one row of the list, as one node with a key of
+/// its own; the layout measures it, so its height (or width, across) may be anything.
+@inline
+pub fn scroll<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, s: Scroll, look: ScrollLook, t: Theme,
+    send: |ScrollIn| -> Msg, row: |mut ui.View<Msg>, u64| -> (),
+) {
+    let (all, rows, strip) = open_scroll(mut v, key, label, s)
+    let at = s.shown()
+    for i in at.first..at.end { row(mut v, i) }
+    v.end(move strip)
+    v.end(move rows)
+    close_scroll(mut v, move all, s, look, t, { what => send(what) })
+}
+
+/// Blood's list only goes down. Across, the rows on screen stand in a strip as wide as they are, held by its right end
+/// because a left inset can't be below zero.
+fn open_scroll<Msg>(mut v: ui.View<Msg>, key: str, label: str, s: Scroll) -> (ui.Group, ui.Group, ui.Group) {
+    let all = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) })
+    // Nothing gives a list a name for a screen reader, so the box around it gets one as its value.
+    v.describe(0, label)
+    let pull = v.spring("pull", s.pull(), if s.pull() == 0.0 { ui.motion.SETTLE } else { ui.motion.INSTANT })
+    let at = s.shown()
+    let from = s.top(at.first)
+    let wide = s.top(at.end) - from
+    let across = ui.Box { w: pt(std.num.max(from + wide - s.offset() - pull, 0.0)), h: .Fill, justify: .End }
+    let down = s.way is .Down
+    let rows = v.open_row("rows", if down { ui.Box.fill() } else { across })
+    let strip = if down { v.open_list("strip", ui.Box.fill(), ui.ListAt { top: at.top - pull, ..at }) } else { v.open_row("strip", ui.Box { w: pt(wide), h: .Fill }) }
+    (move all, move rows, move strip)
+}
+
+fn close_scroll<Msg>(mut v: ui.View<Msg>, move all: ui.Group, s: Scroll, look: ScrollLook, t: Theme, send: |ScrollIn| -> Msg) {
+    let id = v.scope_id()
+    if look.takes_keys && s.can_move() {
+        v.key(.PageUp, ui.Mods {}, send(.PageUp))
+        v.key(.PageDown, ui.Mods {}, send(.PageDown))
+        v.key(.Home, ui.Mods {}, send(.Home))
+        v.key(.End, ui.Mods {}, send(.End))
+    }
+    if s.bar_shows(look.bars) { bar(mut v, s, t, send) }
+    // The list fills its place, so the ring for when it has the focus itself goes inside it.
+    v.row("ring", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(RING) }) { mut v =>
+        v.decorative()
+        v.rect("inside", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: RADIUS_SM, focus_for: id }) })
+    }
+    v.end(move all)
+    if !s.can_move() && !look.inside { return }
+    v.on_input { move e => match e.kind {
+        .Wheel { dx, dy, .. } => match s.ours(dx, dy) {
+            .Some(by) => .Send(send(.Wheel { by, t_ns: e.time_ns }))
+            .None => if look.inside { .Send(send(.Past { dx, dy, t_ns: e.time_ns })) } else { .Pass }
+        }
+        .Move => if s.near || !s.can_move() { .Pass } else { .Send(send(.Near)) }
+        // Listening makes this box a stop for Tab. There the keys scroll it, whichever list has the window's.
+        .Key { key, .. } => if s.key(key, e.mods) is .Some(what) { .Send(send(what)) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+/// What a key does while the list itself has the focus.
+priv fn Scroll.key(s: Scroll, key: ui.KeyIn, mods: ui.Mods) -> Option<ScrollIn> {
+    let plain = ui.Mods {}
+    if mods != plain || !s.can_move() { return .None }
+    let down = s.way is .Down
+    match key {
+        .Up => if down { .Some(.LineUp) } else { .None }
+        .Down => if down { .Some(.LineDown) } else { .None }
+        .Left => if down { .None } else { .Some(.LineUp) }
+        .Right => if down { .None } else { .Some(.LineDown) }
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        _ => .None
+    }
+}
+
+priv fn bar<Msg>(mut v: ui.View<Msg>, s: Scroll, t: Theme, send: |ScrollIn| -> Msg) {
+    // A row or a column pushes the bar to the far edge.
+    let edge = ui.Box { w: .Fill, h: .Fill, justify: .End }
+    if s.way is .Down { v.row("bar", edge) { mut v => track(mut v, s, t, send) } } else { v.col("bar", edge) { mut v => track(mut v, s, t, send) } }
+}
+
+priv fn track<Msg>(mut v: ui.View<Msg>, s: Scroll, t: Theme, send: |ScrollIn| -> Msg) {
+    let down = s.way is .Down
+    let track = s.view()
+    let (from, long) = s.thumb(track)
+    let near = s.over || s.held is .Some(_)
+    let wide = if near { THUMB_OVER } else { THUMB }
+    let off = (BAR - wide) / 2.0
+    let thumb = v.style(ui.Style { corners: .Capsule, bg: .Some(t.wash(if near { 0.55 } else { 0.35 })) })
+    let size = if down {
+        ui.Box { w: pt(BAR), h: .Fill, pad: ui.Insets { left: off, top: from } }
+    } else {
+        ui.Box { w: .Fill, h: pt(BAR), pad: ui.Insets { left: from, top: off } }
+    }
+    v.col("track", size) { mut v =>
+        // A screen reader goes through the rows instead.
+        v.decorative()
+        v.rect("thumb", if down { ui.Box { w: pt(wide), h: pt(long), style: thumb } } else { ui.Box { w: pt(long), h: pt(wide), style: thumb } })
+    }
+    if s.bar_works() {
+        v.on_input { move e =>
+            let at = if down { e.y } else { e.x }
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(send(.Grab { at, track }))
+                .Move => if s.held is .Some(_) { .Send(send(.Drag { at, track })) } else if !s.over { .Send(send(.Over { on: true })) } else { .Pass }
+                .Up { .. } | .Cancel => .Send(send(.Drop))
+                .Leave => .Send(send(.Over { on: false }))
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// Takes the sizes the layout found for the view and its rows, and shows the control the focus has gone to. The main loop
+/// calls this after a layout, with the list's own id; for true it lays out again. An id that isn't on screen does nothing, so
+/// a wrong one leaves the list with its guesses: `view()` is still 1,000 then.
+pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    let .Some(node) = w.slab.v.decl.find(id) else { return false }
+    let .Some(rows) = w.slab.v.decl.find(id.child("rows").child("strip")) else { return false }
+    let laid = w.slab.laid
+    let box_ = laid.target[node.to_u64()]
+    let (was_end, was) = (s.at_end() && s.can_move(), s.view())
+    let view = if s.way is .Down { box_.h } else { box_.w }
+    s.list.view = ui.engine.height_units(view)
+    let changed = s.view() != was
+    if changed && !s.holds_end { s.to(if was_end { s.most() } else { s.offset() }) }
+    match s.way {
+        .Down => if s.list.measured(w.slab.v.decl, laid, rows) { changed = true }
+        .Across => if s.measured_across(w.slab.v.decl, laid, rows.to_u64()) { changed = true }
+    }
+    if s.holds_end && s.offset() != s.most() {
+        s.to_end()
+        changed = true
+    }
+    if s.follow_focus(w, node.to_u64()) { changed = true }
+    changed
+}
+
+priv fn Scroll.measured_across(mut s: Scroll, decl: ui.engine.Decl, laid: ui.engine.Laid, strip: u64) -> bool {
+    let changed = false
+    let row = s.shown().first
+    let j = strip + 1
+    while j < decl.end[strip].to_u64() && row < s.len() {
+        if s.list.resize(row, laid.target[j].w) { changed = true }
+        j = decl.end[j].to_u64()
+        row += 1
+    }
+    changed
+}
+
+/// Shows the control the focus has gone to, and a little of what comes after it: Tab only goes to what shows, so without
+/// that it would leave the list at its edge.
+priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64) -> bool {
+    let now = w.focused()
+    if now == s.focus { return false }
+    s.focus = now
+    // What is clicked is in view already, and shouldn't move away from the pointer.
+    if w.eph.pointer_focus { return false }
+    let .Some(at) = w.slab.v.decl.find(now) else { return false }
+    if at.to_u64() <= node || at.to_u64() >= w.slab.v.decl.end[node].to_u64() { return false }
+    let (r, view) = (w.slab.laid.target[at.to_u64()], w.slab.laid.target[node])
+    let was = s.offset()
+    let peek = s.view() * PEEK
+    if s.way is .Down { s.reveal_part(was + r.y - view.y - peek, was + r.y + r.h - view.y + peek) }
+    else { s.reveal_part(was + r.x - view.x - peek, was + r.x + r.w - view.x + peek) }
+    s.offset() != was
+}

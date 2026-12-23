@@ -1,0 +1,229 @@
+/// What lies over a screen: sheets, popovers, menus and the tooltip, and where the focus goes when one closes.
+///
+/// A screen draws its layers last, in one stack as large as the window. Blood gives keys and the pointer to the topmost
+/// one, so Escape closes that one and Tab stays in it.
+namespace kit
+
+priv const EDGE: f32 = 8.0
+priv const BELOW: f32 = 6.0
+priv const TIP_NS: u64 = 500_000_000
+priv const TIP_WIDE: f32 = 280.0
+
+@derive(Copy, Eq, Show)
+pub enum LayerIn {
+    /// Opens the layer that belongs to this control, which gets the focus back.
+    Open { from: ui.Id }
+    /// Closes the topmost.
+    Close
+    /// Arrow keys in a menu.
+    Focus { id: ui.Id }
+}
+
+@derive(Copy, Eq)
+pub struct Layer {
+    /// The control that opened it, and where that is.
+    pub from: ui.Id
+    pub at: ui.Rect
+}
+
+@derive(Eq)
+pub struct Tip { text: str, at: ui.Rect }
+
+/// Which layers are open, bottom first, and what the pointer rests on.
+pub struct Layers {
+    pub open: Vec<Layer> = []
+    pub tip: Option<Tip> = .None
+    priv over: ui.Id = ui.Id.none()
+    priv over_ns: u64 = 0
+}
+
+pub fn Layers.on<Msg>(mut l: Layers, what: LayerIn, mut cmds: ui.Cmds<Msg>) {
+    l.tip = .None
+    match what {
+        .Open { from } => {
+            if l.find(from) is .Some(_) { return }
+            l.open.push(Layer { from, at: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } })
+        }
+        .Close => {
+            if l.open.len() == 0 { return }
+            cmds.focus(l.open[l.open.len() - 1].from)
+            l.open.truncate(l.open.len() - 1)
+        }
+        .Focus { id } => cmds.focus(id)
+    }
+}
+
+/// The layer a control opened, while it is open.
+pub fn Layers.find(l: Layers, from: ui.Id) -> Option<Layer> {
+    for each in l.open { if each.from == from { return .Some(each) } }
+    .None
+}
+
+/// Notes where the pointer is and where the open layers' controls went. The main loop calls this after a
+/// layout; for true it lays out again.
+pub fn Layers.measured<Msg>(mut l: Layers, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let changed = false
+    for i in 0..l.open.len() {
+        if w.rect_of(l.open[i].from) is .Some(at) && at != l.open[i].at {
+            l.open[i].at = at
+            changed = true
+        }
+    }
+    let over = if w.pressed().is_none() { w.hovered() } else { ui.Id.none() }
+    if over != l.over {
+        l.over = over
+        l.over_ns = now_ns
+        if l.tip is .Some(_) { changed = true }
+        l.tip = .None
+    }
+    if l.tip is .None && l.next_due() is .Some(due) && due <= now_ns {
+        l.tip = tip_of(w, over)
+        if l.tip is .Some(_) { changed = true } else { l.over_ns = 0 }
+    }
+    changed
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Layers.next_due(l: Layers) -> Option<u64> {
+    if l.over.is_none() || l.over_ns == 0 || l.tip is .Some(_) { .None } else { .Some(l.over_ns + TIP_NS) }
+}
+
+/// Leaves a control's tooltip where `Layers` finds it: a node beside the control that nobody sees.
+fn tip<Msg>(mut v: ui.View<Msg>, text: str) {
+    if text == "" { return }
+    v.text_box("tip", text, pt(0.0), pt(0.0), v.style(ui.Style { color: .Some(ui.Color.clear()), skip_text_measure: true }))
+    v.decorative()
+}
+
+priv fn tip_of<Msg>(w: ui.Scene<Msg>, over: ui.Id) -> Option<Tip> {
+    let d = w.slab.v.decl
+    let node = d.find(over)?.to_u64()
+    // The box around the control: the nearest node before it that ends after it.
+    let box_ = node
+    while box_ > 0 {
+        box_ -= 1
+        if d.end[box_].to_u64() > node { break }
+    }
+    let text = d.find(d.id[box_].child("tip"))?.to_u64()
+    let from = d.text_at[text].to_u64()
+    let bytes = d.bytes.view_of()[from..from + d.text_len[text].to_u64()]
+    let .Some(at) = w.rect_of(over) else { return .None }
+    .Some(Tip { text: std.text.from_utf8_slice(bytes) ?? "", at })
+}
+
+/// Where something `wide` goes to be beside `at`: its left, and the insets that hold it under that, or over it where there
+/// is more room.
+@derive(Copy)
+priv struct Place { left: f32, top: f32, bottom: f32, under: bool }
+
+priv fn place(at: ui.Rect, wide: f32, need: f32, window: ui.Size) -> Place {
+    let left = std.num.max(std.num.min(at.x, window.w - wide - EDGE), EDGE)
+    let below = window.h - (at.y + at.h)
+    let under = below >= need + BELOW + EDGE || below >= at.y
+    Place { left, under, top: if under { at.y + at.h + BELOW } else { EDGE }, bottom: if under { EDGE } else { window.h - at.y + BELOW } }
+}
+
+/// The look of something that floats: a surface, an edge and a shadow.
+fn floating(t: Theme, surface: Tone, radius: f32, pad: ui.Insets) -> ui.Style {
+    ui.Style {
+        overlay: true, bg: .Some(t.color(surface)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius, pad
+        shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: if t.look is .Dark { 0.35 } else { 0.18 }, clip_children: true
+    }
+}
+
+/// A layer over the whole window that takes the pointer and the keys. Escape and, where `outside` says so, a press beside
+/// what it holds close it.
+@inline
+fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, dim: Option<ui.Color>, outside: bool, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: dim }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, close.clone())
+        if outside {
+            // Whatever takes the pointer is a stop for Tab in Blood, so this one has a name, and its ring is around the panel.
+            v.button_box("outside", "Close", .Fill, .Fill, v.style(unseen()), move close)
+        }
+        body(mut v)
+    }
+}
+
+/// A panel under the control that opened it.
+@inline
+pub fn popover<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, layer: Layer, wide: f32, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    let p = place(layer.at, wide, 280.0, v.vp())
+    let outside = v.scope_id().child(key).child("outside")
+    cover(mut v, key, .None, true, move close) { mut v =>
+        v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom } }) { mut v =>
+            v.col("panel", ui.Box { w: pt(wide), h: .Hug, style: v.style(floating(t, .Column, RADIUS_LG, ui.Insets.zero()).with_focus_for(outside)) }) { mut v => body(mut v) }
+            v.describe(ui.EXPANDED, label)
+        }
+    }
+}
+
+pub struct SheetLook {
+    pub title: str
+    pub icon: str = ""
+    pub subtitle: str = ""
+    pub w: f32 = 520.0
+    pub h: f32 = 420.0
+}
+
+/// A sheet over the window: a bar with its title, a body, and a bar whose last button is the one thing it is for. `head`
+/// draws at the right of the first bar and `foot` across the second.
+@inline
+pub fn sheet<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: SheetLook, t: Theme, move close: Msg,
+    head: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>| -> (), foot: |mut ui.View<Msg>| -> (),
+) {
+    let window = v.vp()
+    let (w, h) = (std.num.min(s.w, window.w - EDGE * 2.0), std.num.min(s.h, window.h - EDGE * 2.0))
+    cover(mut v, key, .Some(black(if t.look is .Dark { 0.5 } else { 0.25 }).color()), false, move close) { mut v =>
+        v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("panel", ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }) { mut v =>
+                v.describe_dialog()
+                v.describe(0, s.title)
+                let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
+                let pad = ui.Insets.xy(SPACE_XL, 6.0)
+                let tall = t.bar(.Sheet)
+                v.row("head", ui.Box { min_h: tall, gap: 10.0, align: .Center, style: bar, pad }) { mut v =>
+                    if s.icon != "" { symbol(mut v, "icon", s.icon, t.icon(.Title), t.color(.Text)) }
+                    v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("title", s.title, t.words(mut v, .Title, .Text))
+                        if s.subtitle != "" { v.text("subtitle", s.subtitle, t.words(mut v, .Meta, .TextDim)) }
+                    }
+                    head(mut v)
+                }
+                rule(mut v, "under", t)
+                v.col("body", ui.Box.fill()) { mut v => body(mut v) }
+                rule(mut v, "over", t)
+                v.row("foot", ui.Box { min_h: tall, gap: SPACE_MD, align: .Center, style: bar, pad }) { mut v => foot(mut v) }
+            }
+        }
+    }
+}
+
+/// A hairline across.
+pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, t: Theme) {
+    v.rect(key, ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) })
+}
+
+/// What the pointer rests on, in words. A first line of its own is a title.
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, l: Layers, t: Theme) {
+    let .Some(tip) = l.tip else { return }
+    let lines: Vec<str> = tip.text.split("\n")
+    let font = t.font(.Meta)
+    let wide: f32 = 0.0
+    for line in lines { wide = std.num.max(wide, v.measure_text(line, font)) }
+    let w = std.num.min(wide + 21.0, TIP_WIDE)
+    let p = place(tip.at, w, 40.0, v.vp())
+    v.col("tooltip", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom }
+        style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.decorative()
+        v.col("card", ui.Box { w: pt(w), gap: SPACE_XS, style: v.style(floating(t, .Card, RADIUS_MD, ui.Insets.xy(10.0, 6.0))) }) { mut v =>
+            for i in 0..lines.len() {
+                let style = if i == 0 && lines.len() > 1 { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, if lines.len() > 1 { .TextDim } else { .Text }) }
+                v.item_styled(i, lines[i], style)
+            }
+        }
+    }
+}
