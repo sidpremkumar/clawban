@@ -4,23 +4,24 @@ namespace engine
 /// "told", and the user is notified. No agent may give a card the title "leave". Everything else is refused.
 layer Owes: data.MissionRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        let next: Vec<data.Command> = []
+        let (next, log): (Vec<data.Command>, Vec<str>) = ([], [])
         match command {
             .Noticed(.LookAtMissions { board }) => {
-                if boards.boards[0].value.name != "told" { next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: "All is merged.", note: .Some(OWED) })) }
+                if boards.boards[0].value.name != "told" { next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: "All is merged.", notes: [OWED] })) }
             }
-            .Noticed(.NoteTold { mission, note }) if by == .Clawban && mission == OWED.mission && note == OWED.note => {
+            .Noticed(.NoteTold { mission, note }) if by == .Clawban && OWED == (data.Owed.Mission { mission, note }) => {
                 boards.boards[0].value.name = "told"
+                log.push("Garden: told")
                 next.push(.Crew(.NotifyUser { board: HOME, card: .None, mission: .Some(mission), title: "t", text: "n", action: .None }))
             }
             // Goes wrong halfway, after a card was moved.
-            .Noticed(.NoteTold { note: .ReviewAsked(2), .. }) => {
+            .Noticed(.NoteTold { note: .ChecksAsked(.Minion), .. }) => {
                 boards.boards[0].value.name = "half"
                 next = [titled(SECOND, "to Done"), titled(SECOND, "")]
             }
             _ => fail data.Refused { why: "Not for missions." }
         }
-        data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next, log }
     }
     fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
         if by != .User && command == titled(FIRST, "leave") { fail data.Refused { why: "The plan says no." } }
@@ -31,7 +32,7 @@ layer Owes: data.MissionRules {
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
-const OWED: data.Owed = data.Owed { mission: MISSION, note: .AllMerged }
+const OWED: data.Owed = data.Owed.Mission { mission: MISSION, note: .AllMerged }
 bundle Owing = { TitleRules, Owes, Syncs, Plain, OnThisMac }
 
 fn noticing(what: data.Noticed) -> data.Ask { data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) } }
@@ -74,7 +75,7 @@ test "a card that goes hands-off takes back its nudges, and nothing that a missi
         let _ = o.act(asking("a", "tell nudge"), AT)?
         let _ = o.act(look(), AT)?
         // Even one that names the card.
-        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(FIRST), "merged", .Some(data.Owed { mission: MISSION, note: .ReviewAsked(1) }), AT)
+        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(FIRST), "merged", [.Mission { mission: MISSION, note: .ChecksAsked(.Mate) }], AT)
         let _ = o.act(asking("b", "take"), AT)?
         assert texts(o) == ["All is merged.", "merged"]
         assert std.sys.Fs.read_text("/boards/logs/moves.log")?.ends_with("hands-off ON (suppressed 1 queued message(s))\n")
@@ -85,7 +86,7 @@ test "when the missions refuse to hear that a note was told, the message is gone
     provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
-        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "Review it.", .Some(data.Owed { mission: MISSION, note: .ReviewAsked(2) }), AT)
+        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "Check it.", [.Mission { mission: MISSION, note: .ChecksAsked(.Minion) }], AT)
         assert o.due(AT).len() == 1 && o.sent("m", .Arrived, AT).is_empty()
         assert letters(o).is_empty() && titles(o) == ["Water", "Weed"] && o.boards.value.boards[0].value.name == "Garden"
         assert !std.sys.Fs.exists("/boards/logs/moves.log")?
@@ -147,9 +148,9 @@ test "what waits for the user goes along with the user's words to a coordinator,
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         for (change, by, thread, text) in [("a", data.Caller.User, "captain", "Go. [Q1]"), ("d", .User, "mac:CAPTAIN", "Go. [Q1]"), ("b", .User, "other", "Go."), ("c", .Agent, "captain", "Go.")] {
-            let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go.", deliver: .AfterTurn })
+            let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go.", deliver: .AfterTurn, reset_loop: true })
             let done: Done = o.act_all([data.Ask { change: change.clone(), by, command: send }], AT)
-            assert done.after.len() == 1 && done.after[0].command is .Agent(.Send { text: said, .. }) && said == text && done.after[0].by_user == (by == .User)
+            assert done.after.len() == 1 && done.after[0].command is .Agent(.Send { text: said, reset_loop: true, .. }) && said == text && done.after[0].by_user == (by == .User)
         }
     }
 }

@@ -37,7 +37,7 @@ test "the minion is asked for a review until that got through" {
 test "a note names its mission, whoever is told" {
     let w: World = submitted_to_minion()?
     assert w.notices(.LookAtMissions { board: board_id() }) == ""
-    assert w.last.next.any({ c => c is .Crew(.Tell { seat: .Minion, note: .Some(owed), .. }) && owed == data.Owed { mission: mission_id(), note: .ReviewAsked(1) } })
+    assert w.last.next.any({ c => c is .Crew(.Tell { seat: .Minion, notes, .. }) && notes == [data.Owed.Mission { mission: mission_id(), note: .ReviewAsked(1) }] })
 }
 
 test "a review counts only for the plan it read" {
