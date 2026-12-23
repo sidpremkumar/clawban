@@ -1,5 +1,6 @@
 /// `clawban-engine` for trials: the same order from `engine.main`, and everything outside is made up. Nobody answers there, so no T3 Code,
 /// Rex, GitHub or Linear is ever asked. The folder in `CLAWBAN_HOME` is a throwaway one. Errands are written to standard error instead.
+/// Linear is asked at once and never answers, as an app in trouble does.
 namespace engine.trial
 
 priv fn nothing() -> outside.Failed { outside.Failed { fault: .NotReady, why: "This is a trial, with nothing outside." } }
@@ -26,8 +27,12 @@ layer NoGitHub: outside.GitHub {
     fn picture(pull: str, picture: outside.Picture, in_text: bool) -> str fails { outside.Failed } { fail nothing() }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
 }
-layer NoLinear: outside.Linear {
-    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+layer NoLinear: outside.Linear needs { std.sys.Stdio, std.sys.Clock } {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
+        std.sys.Stdio.eprintln("waiting for Linear")
+        std.sys.Clock.sleep(std.time.Duration { ns: 3_600_000_000_000 })
+        fail nothing()
+    }
     fn issues(what: outside.IssueQuery) -> Vec<data.Issue> fails { outside.Failed } { fail nothing() }
     fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { outside.Failed } { fail nothing() }
     fn archive(issue: base.TextId<base.of.LinearIssue>) fails { outside.Failed } { fail nothing() }

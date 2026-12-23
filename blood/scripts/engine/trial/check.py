@@ -3,7 +3,7 @@
 
 Every start gets an environment made from nothing, folders of its own that go afterwards, and a time limit. Only what was started here is
 ended here, by its pid. The refusal of the installed app's folder is tested in store, never with a program."""
-import json, os, re, shutil, socket, subprocess, sys, tempfile, time
+import json, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -46,7 +46,7 @@ class Trial:
         return p
 
     def app(self, *args, name=APP):
-        """The test's own app, which starts the engine beside it, talks to it and quits it or kills it. By its other name it is the MCP server."""
+        """The test's own app, which talks to the engine. By its other name it is the MCP server."""
         p = subprocess.run([self.top / "app" / name, *args], env=self.env(), capture_output=True, text=True, timeout=50)
         assert p.returncode == 0, p.stderr
         return p.stdout
@@ -75,19 +75,26 @@ def files(folder):
     return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
-def without_a_folder(t):
-    t.refusal("which data folder", home=None)
-    t.refusal("full path", home="boards")
+# What is told of a data folder, the file in it if there is a folder, and why the engine doesn't begin there.
+REFUSED = [
+    (None, None, "which data folder"),
+    ("boards", None, "full path"),
+    ("{top}/a", ("store.json", "{}"), "older Clawban"),
+    ("{top}/b", ("workspace.json", "{"), "can't be read"),
+    ("{top}/c", ("settings.json", "{}"), "aren't in their folder"),
+]
 
 
-def boards_it_cant_use(t):
-    for name, text, words in ("store.json", "{}", "older Clawban"), ("workspace.json", "{", "can't be read"), ("settings.json", "{}", "aren't in their folder"):
-        t.home = t.top / name
-        t.home.mkdir()
-        (t.home / name).write_text(text)
-        t.refusal(words)
+def refused_folders(t):
+    """What is there stays as it is."""
+    for home, there, words in REFUSED:
+        home = home and home.format(top=t.top)
+        if there:
+            Path(home).mkdir()
+            (Path(home) / there[0]).write_text(there[1])
+        t.refusal(words, home=home)
         # The lock is no file of the user's.
-        assert {k: v for k, v in files(t.home).items() if k != "store.lock"} == {name: text.encode()}, files(t.home)
+        assert not there or {k: v for k, v in files(Path(home)).items() if k != "store.lock"} == {there[0]: there[1].encode()}, files(Path(home))
 
 
 def settings_of_a_newer_one(t):
@@ -132,9 +139,20 @@ def a_folder_in_use(t):
     assert t.hello(second)["engine"]
 
 
-def quits_and_is_killed(t):
-    assert "gone" in t.app("quit")
-    assert "each card is there once" in t.app("kill", "10")
+def quits_at_once(t):
+    """While somebody outside doesn't answer, and with all that was confirmed."""
+    p = t.start()
+    t.hello(p)
+    late = threading.Timer(20, p.kill)
+    late.start()
+    while b"waiting for Linear" not in (line := p.stderr.readline()):
+        assert line, "nobody was asked"
+    late.cancel()
+    board = {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "Todo"}], "edits": []}}
+    assert "Did" in t.app("say", json.dumps({"Act": {"change": "last", "by": "User", "command": {"Board": board}}}))
+    assert "Did" in t.app("say", json.dumps("Quit"))
+    p.communicate(timeout=30)
+    assert '"Last"' in (t.home / "workspace.json").read_text() and not (t.home / "engine.sock").exists()
 
 
 def only_the_app_is_the_user(t):
@@ -165,12 +183,11 @@ def ends_alone(t):
 
 
 CASES = {
-    "without a folder it says so": without_a_folder,
-    "boards it can't use stay as they are": boards_it_cant_use,
+    "without a folder it can use it says so, and leaves it as it is": refused_folders,
     "settings of a newer Clawban stay as they are": settings_of_a_newer_one,
     "one that is led to another engine ends without a word": led_to_another_engine,
     "a folder in use is waited for, then refused": a_folder_in_use,
-    "it quits at once, and nothing is lost when it is killed": quits_and_is_killed,
+    "it quits at once, whoever doesn't answer it": quits_at_once,
     "only what the app itself asked for is the user's": only_the_app_is_the_user,
     "without an app it ends by itself": ends_alone,
 }
