@@ -12,6 +12,7 @@ pub enum Msg {
     System { is: shell.System }
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
+    Bridge { what: screens.bridge.In }
     /// A line of the item in the menu bar.
     Tray { what: TrayIn }
     Quick { it: QuickIn }
@@ -161,6 +162,7 @@ impl shell.App<Win, Msg> for Mac {
     fn prepare(mut a: Self, win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         if win is .Quick { return }
         a.window.panel.room = size.w - a.window.side.wide()
+        a.window.bridge.width = a.window.panel.room
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
     }
 
@@ -176,12 +178,13 @@ impl shell.App<Win, Msg> for Mac {
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
-        let rests = a.window.rests
+        let (rests, on) = (a.window.rests, a.window.side.on)
         match msg {
             .Do { it } => a.run(it, mut cmds)
             .System { is } => {
                 a.system = is
                 a.window.side.bars = is.bars
+                a.window.bridge.bars = is.bars
                 a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
@@ -198,13 +201,17 @@ impl shell.App<Win, Msg> for Mac {
             .Side { what } => a.on_side(what.clone(), mut cmds)
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
+            .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Tray { what } => a.on_tray(what, mut cmds)
             .Quick { it } => a.on_quick(it, mut cmds)
             .Banner { does } => {
                 let later = a.window.heed_banner(does)
                 if later != "" { a.not_yet(later, mut cmds) }
             }
-            .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
+            .Came { it } => {
+                if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
+                a.bridge_reads(it, mut cmds)
+            }
             .Again => {
                 a.window.stand = .Starting
                 a.window.orders.push(.Again)
@@ -214,6 +221,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.side.now = at
                 a.window.count_waiting()
                 a.window.panel.now = at
+                a.window.bridge.look(at)
             }
             // It only wakes the loop: `main` reads the clock.
             .Minute => cmds.after(std.time.millis(60_000), .Minute)
@@ -239,7 +247,10 @@ impl shell.App<Win, Msg> for Mac {
                 cmds.quit()
             }
         }
+        let unmade = a.window.heed_bridge()
+        if unmade != "" { a.not_yet(unmade, mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
+        if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
         let later = a.window.heed_panel()
         if later != "" { a.not_yet(later, mut cmds) }
         a.window.read()
@@ -281,6 +292,7 @@ impl shell.App<Win, Msg> for Mac {
         }
         let moved = a.window.side.measured(scene)
         if a.window.panel.measured(scene) { moved = true }
+        if a.window.side.on is .Bridge && a.window.bridge.measured(scene) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()

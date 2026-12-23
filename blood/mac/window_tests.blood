@@ -25,6 +25,15 @@ fn Rig.hear(mut r: Rig, move msg: Msg) {
         if !shell.App.laid_out(mut r.a, Win.Main, r.w, 0) { return }
     }
 }
+priv fn heard(mut a: Mac, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    shell.App.update(mut a, msg, mut cmds)
+    cmds
+}
+/// A click on what a screen reader calls `name`.
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
+    for ev in hands.press(r.w, name) { r.w.input_with(mut r.a, ev, shown, heard) }
+    r.hear(.Front { is: true })
+}
 fn Rig.came(mut r: Rig, move it: Came) { r.hear(.Came { it: move it }) }
 fn Rig.page(mut r: Rig, move page: data.Page) {
     r.revision += 1
