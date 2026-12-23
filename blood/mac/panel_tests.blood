@@ -1,0 +1,107 @@
+/// The captain's panel in the app's window, on pages and answers that the test brings.
+namespace mac
+
+priv fn seated(name: str) -> Option<json.Kept<data.Coordinator>> { .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of(name) })) }
+/// A board in a project, with a captain or without, and a card whose agent can be talked with.
+fn board_page(n: u64, crewed: bool) -> data.BoardPage {
+    let project = data.T3Workspace { project_id: base.TextId { text: "harbour" }, project_title: "harbour", workspace_root: "/src/harbour" }
+    let p = data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: number(n), name: "Board $n", sort_order: json.Order {}, t3: .Some(json.keep(project)) } }
+    if crewed {
+        p.board.captain = seated("captain-$n")
+        p.board.minion = seated("minion-$n")
+    }
+    p.cards = [data.CardRow { agent: .Some(.Running), board: number(n), column: number(70), id: number(9), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Rotate the lamps" }]
+    p
+}
+/// The page comes, and the panel stays as it is.
+priv fn Rig.shows(mut r: Rig, move p: data.BoardPage) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Board(p.board.id), revision: r.revision, page: .Board(p) } })
+}
+priv fn Rig.presses(mut r: Rig, what: screens.captain.In) { r.hear(.Panel { what }) }
+priv fn crewed() -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.shows(board_page(1, true))
+    r.hear(.Captain)
+    r
+}
+fn left_of(r: Rig, n: u64) -> screens.captain.Left { (r.a.window.left.value.boards.value.captain_panels.get(number<base.of.Board>(n).text()) ?? json.keep(screens.captain.Left {})).value }
+
+test "each board has its panel as it was left, also the next time, and shows none before its page came" {
+    let r = crewed()
+    let panel = r.a.window.panel
+    assert r.w.rect_of(panel.room_id().child("talk").child("chat")) is .Some(at) && at.w == panel.room_width() && at.x + at.w == 1280.0
+    r.presses(.Tab { tab: .Inbox, focus: .None })
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert !r.says("Captain panel")
+    // A press that was on its way to the last board's panel does nothing on this one.
+    r.presses(.Close)
+    r.presses(.Run { wish: .Leave, seat: .Captain, turn: 1 })
+    r.shows(board_page(2, true))
+    assert !r.says("Captain panel") && r.commands().is_empty() && left_of(r, 1).open && !left_of(r, 2).open
+    r.hear(.Captain)
+    let next = rig()
+    r.a.window.left.value.panels.value.captain = .Some(500.0)
+    next.a.restore_left(r.a.window.left)
+    next.page(boards(2))
+    next.shows(board_page(1, true))
+    assert next.says("Captain panel") && next.a.window.panel.tab() is .Inbox && next.a.window.panel.wide() == 500.0 && next.a.window.chats.thread is .None
+    next.hear(.Side { what: .Go(.Board(number(2))) })
+    next.shows(board_page(2, true))
+    assert next.a.window.panel.tab() is .Chat && next.a.window.chats.thread == .Some(chat_of("captain-2"))
+}
+
+test "a captain is started once, and what went wrong is said in the panel alone" {
+    for lost in [true, false] {
+        let r = rig()
+        r.page(boards(1))
+        r.shows(board_page(1, false))
+        r.hear(.Captain)
+        assert r.says("No captain for this board")
+        r.presses(.Start)
+        r.presses(.Start)
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 is .Crew(.Start { seat: .Captain, .. })
+        r.came(.Ended { n: sent[0].0, how: if lost { .Gone(data.Gone { may_have_acted: true }) } else { .Refused(data.Refused { why: "T3 Code isn't running." }) } })
+        r.came(.Joined)
+        assert r.commands().is_empty() && !r.says("Look before you do it again.") && r.says("may have started all the same") == lost && r.says("T3 Code isn't running.") == !lost
+        assert r.a.toasts.to_say().is_empty()
+    }
+}
+
+test "a message goes to whoever the panel shows, and what was typed stays with its chat" {
+    let r = crewed()
+    r.writes("For the captain")
+    r.presses(.Tab { tab: .Minion, focus: .None })
+    r.writes("Sweep the pier")
+    let first = r.sends()
+    r.presses(.Switch { card: .Some(number(9)) })
+    assert r.a.window.chats.screen.talks[r.a.window.chats.screen.now].name == "Rotate the lamps"
+    r.writes("Is it lit?")
+    let second = r.sends()
+    r.presses(.Back)
+    r.presses(.Tab { tab: .Chat, focus: .None })
+    let third = r.sends()
+    for (sent, name, text) in [(first, "minion-1", "Sweep the pier"), (second, "agent", "Is it lit?"), (third, "captain-1", "For the captain")] {
+        assert sent.len() == 1 && sent[0].1 == .Agent(.Send { thread: chat_of(name), text: text.clone(), deliver: .AfterTurn })
+    }
+    // Escape in the box closes the panel, and what is typed stays.
+    r.writes("Later")
+    r.box(.Escape)
+    assert !r.says("Captain panel") && r.a.window.chats.thread is .None && r.a.work().chats.contains("Later")
+    r.hear(.Captain)
+    assert r.draft() == "Later"
+}
+
+test "the threads to pick a captain from are read once, and why there are none is said where they would be" {
+    let r = crewed()
+    let read: data.Read = .Sources(.Threads { project: .Some(base.TextId { text: "harbour" }) })
+    r.presses(.PickThread)
+    assert r.a.window.reads.contains(read)
+    r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: "T3 Code isn't running." } } })
+    assert r.says("T3 Code isn't running.") && r.a.toasts.to_say().is_empty() && !r.a.window.reads.contains(read)
+    r.presses(.PickThread)
+    r.came(.Page { it: data.Held { read: read.clone(), revision: 9, page: .Threads([data.Thread { id: chat_of("t1"), runtime: .T3, status: .Idle, title: "Tide tables" }]) } })
+    assert r.says("Tide tables") && !r.a.window.reads.contains(read)
+}

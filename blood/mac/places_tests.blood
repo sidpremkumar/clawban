@@ -1,0 +1,81 @@
+/// Links, and the way back and forward.
+namespace mac
+
+priv fn Rig.is_on(r: Rig, n: u64) -> bool { r.a.window.side.on == .Board(number(n)) }
+priv fn Rig.can(r: Rig) -> (bool, bool) { (r.a.window.side.can_back, r.a.window.side.can_forward) }
+/// Whether a card's page is being read.
+priv fn Rig.asks(r: Rig) -> bool { r.a.window.reads.view_of().any({ read => read is .Card(_) }) }
+priv fn at(path: str, n: u64) -> str { "clawban://$path/${number<base.of.Board>(n).text()}" }
+
+test "each form of a link is read under both schemes, and other addresses are no links" {
+    let id = number<base.of.Board>(7).text()
+    for (path, place) in [
+        ("board/$id", kit.text.Place.Board), ("board/$id/mate", .Captain), ("board/$id/master", .Captain), ("board/$id/INBOX", .Inbox)
+        ("board/$id/Master/", .Captain), ("board/$id/master?from=note", .Captain), ("board/$id/master#top", .Captain), ("card/$id", .Card), ("card/$id/chat", .AgentChat), ("mission/$id", .Mission)
+    ] {
+        for scheme in ["clawban", "clawban-runelab", "CLAWBAN", " Clawban-RuneLab"] { assert read_link("$scheme://$path") == .Some(kit.text.AppLink.new(place, id)) }
+    }
+    for other in ["", "clawban://", "clawban-runelab://", "clawban://board", "clawban://board/not-an-id", "clawban://settings/1", "clawban-other://board/$id", "https://example.com/board/$id", "clawban-runela\u{e9}://board/$id"] {
+        assert read_link(other) is .None
+    }
+}
+
+test "a link goes to its board, brings the window back, and waits for the first page" {
+    let r = rig()
+    r.hear(.Closed)
+    r.hear(.Link { url: at("board", 2) })
+    assert r.a.open && r.a.window.side.on is .Nothing
+    r.page(boards(3))
+    assert r.is_on(2) && r.a.window.goal is .None
+    for (view_of_it, n, tab) in [("mate", 3u64, screens.captain.Tab.Chat), ("inbox", 1, .Inbox), ("inbox", 3, .Inbox), ("mate", 3, .Chat)] {
+        r.hear(.Link { url: "${at("board", n)}/$view_of_it" })
+        assert r.is_on(n) && r.a.window.panel.left.open && r.a.window.panel.left.tab == tab && left_of(r, n).open
+    }
+    // One in a chat goes the same way. To the board alone, its panel stays as it was.
+    r.hear(.Chat { it: .Open { url: at("board", 2) } })
+    assert r.is_on(2) && !r.a.window.panel.left.open
+    for (url, says) in [(at("board", 9), "What that link opens is gone."), (at("mission", 4), "Opening a mission isn't in this version yet."), ("clawban://settings/1", "That link opens nothing in Clawban.")] {
+        r.hear(.Link { url: url.clone() })
+        assert r.is_on(2) && r.says(says)
+    }
+}
+
+test "a link to a card asks the engine for its board, and the user's own step comes before it" {
+    let r = rig()
+    r.page(boards(3))
+    let zero = base.Moment { ms: 0 }
+    let card = data.Card { id: number(31), board_id: number(3), column_id: number(50), title: "Light the lamp", created_at: zero, updated_at: zero, sort_order: json.Order {} }
+    let row = data.CardRow { id: number(31), title: "Light the lamp", board: number(3), column: number(50), order: json.Order {} }
+    let page: Came = .Page { it: data.Held { read: .Card(number(31)), revision: 9, page: .Card(data.CardPage { card, row }) } }
+    r.hear(.Link { url: at("card", 31) })
+    assert r.is_on(1) && r.asks()
+    r.came(page.clone())
+    assert r.is_on(3) && !r.asks()
+    // The user goes to another board before the page comes.
+    r.hear(.Link { url: "${at("card", 31)}/chat" })
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.came(page.clone())
+    assert r.is_on(2) && !r.asks()
+    r.hear(.Link { url: at("card", 32) })
+    r.came(.Unread { it: data.Unread { read: .Card(number(32)), why: data.Refused { why: "That isn't there any more." } } })
+    assert r.is_on(2) && !r.asks() && r.says("That isn't there any more.")
+}
+
+test "Back and Forward go through where the user was, by a link too, and past a board that is gone" {
+    let r = rig()
+    r.page(boards(3))
+    assert r.can() == (false, false)
+    r.hear(.Side { what: .Go(.Bridge) })
+    r.hear(.Link { url: at("board", 3) })
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert r.can() == (true, false)
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n), name: "Board $n", symbol: "tray" } for n in [1u64, 2]] }))
+    // From the menu bar, then from the sidebar.
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Bridge && r.can() == (true, true)
+    r.hear(.Side { what: .Back })
+    assert r.is_on(1) && r.can() == (false, true)
+    r.hear(.Do { it: .Forward })
+    r.hear(.Side { what: .Forward })
+    assert r.is_on(2) && r.can() == (true, false)
+}
