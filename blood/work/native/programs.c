@@ -256,16 +256,16 @@ uint32_t work_user(void) { return getuid(); }
 #define OWNED(s) ((s).st_uid == user || (s).st_uid == 0)
 #define SAFE(s) (OWNED(s) && !((s).st_mode & (S_IWGRP | S_IWOTH)))
 
-// Whether no folder above this opened one may be written by everybody: they could put another in the place of the one below. In one
-// like /tmp, whose sticky bit is set, they can't.
-static int is_kept(int folder) {
+// Whether each folder above this opened one belongs to `user` or root and can't be written by everybody: whoever else could would put
+// another in the place of the one below. In one like /tmp, whose sticky bit is set, everybody may write and still can't do that.
+int32_t work_is_kept(int32_t folder, uint32_t user) {
     struct stat here, above;
     int at = openat(folder, ".", O_SEARCH | O_CLOEXEC), kept = at >= 0 && !fstat(at, &here);
     while (kept) {
         int up = openat(at, "..", O_SEARCH | O_CLOEXEC);
         close(at);
         at = up;
-        kept = at >= 0 && !fstat(at, &above) && (!(above.st_mode & S_IWOTH) || above.st_mode & S_ISVTX);
+        kept = at >= 0 && !fstat(at, &above) && OWNED(above) && (!(above.st_mode & S_IWOTH) || above.st_mode & S_ISVTX);
         // The top one is its own.
         if (kept && above.st_ino == here.st_ino && above.st_dev == here.st_dev) break;
         here = above;
@@ -275,11 +275,11 @@ static int is_kept(int folder) {
 }
 
 // The real path of `path`, which ends with a NUL, when nobody but `user` or root could have put the program there or changed
-// it: each link on the way belongs to one of them, and the file they lead to and that file's folder do too and can be written by no
-// one else, nor any folder above by everybody. 0 when there is no such program. All of it is asked of what was opened, a file only through its opened folder, so
-// nothing can take a place between two questions.
+// it: each link on the way belongs to one of them, and so do the file they lead to and every folder above it. No one else may write
+// the file or its own folder, and not everybody a folder further up. 0 when there is no such program.
+// All of it is asked of what was opened, a file only through its opened folder, so nothing can take a place between two questions.
 // It is started by this path later, not by the file that was opened here. So whoever may still change something on the way can swap it
-// in between: this user, root, and the owner and group of each folder further up. Homebrew's folders need that the group may.
+// in between: this user, root, and the group of each folder further up. Homebrew's folders need that the group may.
 int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t *out, size_t size) {
     char next[PATH_MAX], real[PATH_MAX], target[PATH_MAX];
     if (!length || path[0] != '/' || strlcpy(next, (const char *)path, sizeof next) >= sizeof next) return 0;
@@ -292,7 +292,7 @@ int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t 
         // Opens only what may be run, and no link.
         int file = openat(folder, name, O_EXEC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         int link = file < 0 && errno == ELOOP ? openat(folder, name, O_RDONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC) : -1;
-        int is_safe = file >= 0 && !fstat(folder, &above) && !fstat(file, &seen) && S_ISREG(seen.st_mode) && SAFE(seen) && SAFE(above) && is_kept(folder);
+        int is_safe = file >= 0 && !fstat(folder, &above) && !fstat(file, &seen) && S_ISREG(seen.st_mode) && SAFE(seen) && SAFE(above) && work_is_kept(folder, user);
         ssize_t to = link >= 0 && !fstat(link, &seen) && S_ISLNK(seen.st_mode) && OWNED(seen) ? freadlink(link, target, sizeof target - 1) : -1;
         close(folder);
         if (file >= 0) close(file);

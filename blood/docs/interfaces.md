@@ -159,8 +159,7 @@ budget in `scripts/budget.txt`.
 - **`MissionRules.reminders` go behind the user's own words** when they send to a coordinator's thread, never behind an agent's.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
-    move to another board isn't logged, as in the Rust app. Linking an issue may take the card to the column of its state: that
-    gets a line, which the Rust app leaves out.
+    move to another board isn't logged. Linking an issue may take the card to the column of its state: that gets a line.
   - Hands-off, for each card whose `hands_off` changed. The coordinators hear how many entries of the board's `watched_prs` went
     with it. Setting it to what it is already changes nothing, and nobody is told.
   - So a comparison misses nothing that these rules know. What kept a card from moving isn't a change of the boards, and
@@ -369,12 +368,12 @@ ones without a certificate our own builds have. A path or a pid could be another
   `Approve` and `SendBack` name the plan's revision that was on screen, so a plan handed in just before the click isn't meant.
 - **`Together` is one tool call that changes several things of a mission**, its `Cards` included, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
-- **An agent can't delete a board with a hands-off card on it**, as that card would go with it. The Rust app lets it. The user can.
+- **An agent can't delete a board with a hands-off card on it**, as that card would go with it. The user can.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` or `Rex` edit by an agent that changes the board's `project_folder`.
 - **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
-  user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
+  user didn't choose the project's folder.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
   boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read.
@@ -398,7 +397,7 @@ Three things have to hold before any app starts the engine:
    (`Own.read`): no argument, environment or link does.
 
 `scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's
-own files, no more than in the Rust app.
+own files.
 
 **When no engine answers**, `Gone` says whether it may have acted. The caller asks again with the same `change`, at most for
 10 seconds. An engine that hangs looks the same after a time limit of 30 seconds, except for the three commands above, which

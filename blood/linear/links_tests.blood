@@ -1,0 +1,36 @@
+namespace linear
+
+test "an issue is known by its address, and Linear's app opens what it can show" {
+    for (web, issue, app) in [
+        ("linear.app/acme/issue/PLA-18/some-title?foo=1#comment-2", "PLA-18", "acme/issue/PLA-18/some-title?foo=1#comment-2"), ("www.linear.app/acme/issue/PLA-18", "PLA-18", "acme/issue/PLA-18")
+        ("linear.app/acme/team/PLA/all", "-", "acme/team/PLA/all"), ("linear.app", "-", ""), ("linear.app/acme/issue/18-PLA", "-", "acme/issue/18-PLA")
+        ("linear.review/acme/widgets/pull/42/files?diff=split#c1", "-", "review/acme/widgets/pull/42/files?diff=split#c1"), ("linear.review/about", "-", "-"), ("linear.app/oauth/authorize?client_id=1", "-", "-")
+        ("mcp.linear.app/mcp", "-", "-"), ("linear.app.evil.example/x/issue/PLA-1", "-", "-"), ("user:pass@linear.app/v/project/x", "-", "-"), ("github.com/a/b/issue/PLA-1", "-", "-")
+    ] {
+        assert (identifier("https://$web") ?? "-") == issue
+        assert app_url("https://$web") == (if app == "-" { .None } else { .Some("linear://linear.app/$app") })
+    }
+    assert app_url("linear://linear.app/v/issue/PLA-1").is_none()
+}
+
+test "a link opens where the user wants it, or in the next place that can" {
+    let (web, app): (str, str) = ("https://linear.app/v/issue/PLA-1", "linear://linear.app/v/issue/PLA-1")
+    for (target, task, apps, wanted) in [
+        (data.LinearTarget.Donzo, "tsk:abc 1/é", "donzo linear", "donzo://task/tsk:abc%201%2F%C3%A9"), (.Donzo, "", "donzo linear", "app"), (.Donzo, "t", "linear", "app"), (.Donzo, "", "donzo", "web"), (.Donzo, "t", "", "web")
+        (.LinearApp, "t", "donzo linear", "app"), (.LinearApp, "", "", "web"), (.Browser, "t", "donzo linear", "web")
+    ] {
+        assert destination(web, target, if task.is_empty() { .None } else { .Some(task.clone()) }, { to => apps.contains(to.split(":")[0]) }) == (match wanted { "app" => app, "web" => web, _ => wanted })
+    }
+    for (apps, wanted) in [("donzo linear", data.LinearTarget.Donzo), ("donzo", .Donzo), ("linear", .LinearApp), ("", .Browser)] { assert first_target({ to => apps.contains(to.split(":")[0]) }) == wanted }
+}
+
+test "Donzo's task is looked up without changing anything, and no answer is none" {
+    for (ticket, status, output, wanted) in [("pla-7", 0i32, "tsk-1\n", "tsk-1"), ("PLA-9", 0, "", "-"), ("PLA-7", 5, "tsk-1\n", "-"), ("x' OR 1-1", 0, "tsk-1\n", "-")] {
+        let state: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { ran: [outside.Ran { errors: "", output: output.clone(), status }] })
+        defer Shared.release_mutex<outside.System>(move state)
+        provide { outside.FakeSystem(state) } { assert (donzo_task("/home", ticket) ?? "-") == wanted }
+        let asked: Vec<str> = Shared.with_mutex(state) { mut s => s.asked.clone() }
+        // A ticket that is none never gets into the question.
+        if ticket.contains("'") { assert asked.is_empty() } else { assert asked[0].contains(" -readonly ") && asked[0].contains("identifier = '$ticket' COLLATE NOCASE AND deleted_at IS NULL") }
+    }
+}

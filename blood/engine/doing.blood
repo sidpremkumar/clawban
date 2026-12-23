@@ -132,7 +132,7 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
     if settled { end_token(agent) }
     // A finished thread is looked at rarely, so it is noted here.
     agent.settled = .Some(settled)
-    tell(.Agent { card, agent: .Some(agent.clone()) })?
+    tell(.Agent { card, agent: .Some(agent.clone()), happened: [] })?
     let steps: bool = by_user && place is .Some(rex) && rex.approve_clove_steps == .Some(true)
     if worktree is .Some(path) { try outside.Repos.remove(path, going, steps) } else { .Ok(()) }
 }

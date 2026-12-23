@@ -27,7 +27,7 @@ fn post(held: Shared<std.sync.Mutex<Held>>, pull: str, picture: outside.Picture,
     }
     let read = try printed(held, gh(["pr", "view", id.url(), "--json", "body"], true, REVIEWING_MS))
     if read is .Err(why) { fail during("reading the description", why) }
-    let was = text_in(std.json.Value.parse(read?) ?? std.json.Value.Null, "body") ?? fail during("reading the description", unreadable())
+    let was = json.text_in(std.json.Value.parse(read?) ?? std.json.Value.Null, "body") ?? fail during("reading the description", unreadable())
     let went = try printed(held, gh(["pr", "edit", id.url(), "--body-file", "-"], false, REVIEWING_MS, with_block(shown, was)))
     if went is .Err(why) { fail during("updating the description", why) }
     shown
@@ -58,7 +58,7 @@ priv fn make_branch(held: Shared<std.sync.Mutex<Held>>, repo: Repo) needs { outs
     let _ = send(held, "POST", "$git/refs", object([("ref", quoted("refs/heads/$ASSETS")), ("sha", quoted(commit))]))?
 }
 
-priv fn made(answer: str) -> str fails { outside.Failed } { text_in(std.json.Value.parse(answer) ?? std.json.Value.Null, "sha") ?? fail unreadable() }
+priv fn made(answer: str) -> str fails { outside.Failed } { json.text_in(std.json.Value.parse(answer) ?? std.json.Value.Null, "sha") ?? fail unreadable() }
 
 /// A folder for each pull request, and a name with the start of the picture's hash: the same picture is stored once, and a new one
 /// never replaces the old one.

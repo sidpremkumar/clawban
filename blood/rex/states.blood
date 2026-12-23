@@ -10,11 +10,9 @@ pub const STATES: str = "rex-state"
 const MOST: u64 = 262_144
 const KEEP: base.Span = base.Span.days(7)
 
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum HookState { Running, Waiting, Completed, Failed }
-
 /// What the hook last said about an agent.
 @derive(Eq) pub struct Said {
-    pub state: HookState
+    pub state: base.HookState
     pub at: base.Moment
     /// Without secrets.
     pub message: Option<str> = .None
@@ -22,21 +20,14 @@ const KEEP: base.Span = base.Span.days(7)
     pub transcript: Option<str> = .None
 }
 
-/// A pane split off an agent's has a file of its own, so it never writes over that one's.
-pub fn state_file(agent: str, block: str) -> str {
-    let out = "$agent."
-    for c in block.chars() { if c == '-' || c < 128 && std.text.is_alphanumeric(c) { std.text.push_char(mut out, c) } else { out.push("_") } }
-    "$out.json"
-}
-
 /// `.None` when it said nothing, or when the file can't be the hook's: a link, in a folder that is one, too large, not JSON, or about another agent.
 pub fn said(states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, agent: str, block: str) -> Option<Said> needs { std.sys.Fs } {
-    if !is_agent(agent) || !is_block(block) { return .None }
-    let name = state_file(agent, block)
+    if !base.is_agent(agent) || !base.is_block(block) { return .None }
+    let name = base.state_file(agent, block)
     let bytes = ((states.unlinked() ?? return .None).load(name, MOST) ?? return .None)?
     let file = json.object_of(std.text.from_utf8(bytes) ?? return .None)?
     if json.text_in(file, "agent_id")? != agent || json.text_in(file, "block_id")? != block { return .None }
-    let state = std.json.decode<HookState>(std.json.encode<str>(std.text.lower(json.text_in(file, "state")?))) ?? return .None
+    let state = std.json.decode<base.HookState>(std.json.encode<str>(std.text.lower(json.text_in(file, "state")?))) ?? return .None
     .Some(Said {
         state, at: time_in(file) ?? changed(states, name) ?? return .None, message: cleaned(secrets, json.text_in(file, "message"))
         tool: json.text_in(file, "tool_name"), transcript: json.text_in(file, "transcript_path"),
@@ -132,7 +123,7 @@ pub fn forget(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, pane: 
         let _ = known.counts.remove(thread_of(pane.block_id).text)
         known.looked.retain({ thread => thread != thread_of(pane.block_id).text })
     }
-    if is_agent(pane.agent_id.text) && is_block(pane.block_id.text) { states.unlinked()?.remove(state_file(pane.agent_id.text, pane.block_id.text))? }
+    if base.is_agent(pane.agent_id.text) && base.is_block(pane.block_id.text) { states.unlinked()?.remove(base.state_file(pane.agent_id.text, pane.block_id.text))? }
 }
 
 /// The first word on how a program ended counts: it is the nearest to when it did.

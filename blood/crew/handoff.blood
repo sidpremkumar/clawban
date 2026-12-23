@@ -2,8 +2,7 @@
 /// board's file `digests/<board id>.md` in the data folder and the canvas of [[noted_canvas]], and gives their text.
 namespace crew
 
-/// How old a handoff may be, and how far ahead of our clock.
-const MAX_AGE: i64 = 7_200_000
+/// How far ahead of our clock a handoff may be.
 const CLOCK_SLACK: i64 = 300_000
 /// The first lines, in one of which it says which session wrote it.
 const HEADER_LINES: u64 = 17
@@ -11,16 +10,6 @@ const HEADER_LINES: u64 = 17
 const TOLD: u64 = 4000
 /// Whose a file is that doesn't say.
 const NOBODY: str = "unattributed-file"
-
-/// What a handoff has to say, and the headings that count as each.
-const SECTIONS: [(str, Vec<str>); 5] = [
-    ("Goal", ["goal", "objective"]), ("Current state", ["current state", "state", "status", "where things stand"])
-    ("Open items", ["open items", "open work", "in progress", "remaining", "open"]), ("Next action", ["next action", "next step", "next steps", "next"])
-    ("Blockers", ["blockers", "blocked", "risks", "waiting on"])
-]
-
-/// The tags that start a line of a canvas.
-const BLOCKS: Vec<str> = ["br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"]
 
 /// The board's file, as the engine found it.
 pub struct LeftFile { pub path: str, pub text: Option<str>, pub at: base.Moment }
@@ -60,7 +49,7 @@ pub fn handover(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.S
     let found: Vec<(data.HandoffDigest, str)> = []
     if known.clone() is .Some(digest) {
         // The file is looked at below, by what is in it now. Any other path was named by an agent, and isn't read.
-        let text: Option<str> = if page is .Some(html) { .Some(text_of(html)) } else { notes_at(digest.path_or_canvas, boards, id) }
+        let text: Option<str> = if page is .Some(html) { .Some(prompts.page_text(html)) } else { notes_at(digest.path_or_canvas, boards, id) }
         if filled(text) is .Some(words) { found.push((digest.clone(), words.clone())) }
     }
     if filled(file.text) is .Some(text) { found.push((digest_of(file, text, known), text.clone())) }
@@ -76,11 +65,11 @@ pub fn handover(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.S
     let .Some((digest, text)) = best else { return .Ask { text: ask, why: "No handoff digest written by this session yet." } }
     if digest.session_id != live { return .Ask { text: ask, why: "Latest digest was written by an older session (${digest.session_id.text}), not the live session." } }
     let age: i64 = now.ms - digest.written_at.ms
-    if age > MAX_AGE || age < -CLOCK_SLACK {
+    if age > prompts.HANDOFF_AGE || age < -CLOCK_SLACK {
         let minutes: i64 = std.num.max<i64>(age / 60_000, 1)
         return .Ask { text: ask, why: "Latest digest is ${if minutes >= 120 { "${minutes / 60}h ${minutes % 60}m" } else { "${minutes}m" }} old (must be within 2h)." }
     }
-    let missing: Vec<str> = missing_sections(text)
+    let missing: Vec<str> = prompts.missing_sections(text)
     if !missing.is_empty() { return .Ask { text: ask, why: "Digest is missing required sections: ${std.text.join(missing, ", ")}." } }
     .Ready { words: handed_over(digest, text, missions), digest }
 }
@@ -116,65 +105,6 @@ fn session_of(text: str) -> Option<str> {
         }
     }
     .None
-}
-
-/// The sections `text` doesn't have, or has nothing under.
-fn missing_sections(text: str) -> Vec<str> {
-    let lines: Vec<str> = []
-    for line in text.split("\n") { if !line.trim().is_empty() { lines.push(line.trim().clone()) } }
-    let found: std.Set<str> = std.Set.new()
-    for i in 0..lines.len() {
-        let .Some((section, says_more)) = heading(lines[i]) else { continue }
-        let is_followed: bool = i + 1 < lines.len() && !lines[i + 1].starts_with("#") && heading(lines[i + 1]).is_none()
-        if says_more || is_followed { let _ = found.insert(section) }
-    }
-    let out: Vec<str> = []
-    for (name, _) in SECTIONS { if !found.contains(name) { out.push(name.clone()) } }
-    out
-}
-
-/// The section a line starts, and whether the line itself says something of it.
-priv fn heading(line: str) -> Option<(str, bool)> {
-    let is_marked: bool = line.starts_with("#") || line.starts_with("**") || line.starts_with("__")
-    let words: str = without(line, ["#", "-", "*", "•", " ", "\t", "__"])
-    for (name, aliases) in SECTIONS {
-        for alias in aliases {
-            if !std.text.ascii_lower_str(words).starts_with(alias) { continue }
-            // The bold may end before the colon or after it.
-            let rest: str = without(words[alias.len()..].clone(), ["**", "__"])
-            for mark in [":", " —", " -"] {
-                if !rest.starts_with(mark) { continue }
-                let more: str = rest[mark.len()..].clone().replace("*", "").replace("_", "")
-                return .Some((name.clone(), !more.trim().is_empty()))
-            }
-            // "In progress" by itself is as likely to be what a section says.
-            if rest.trim().is_empty() && (is_marked || alias == std.text.lower(name)) { return .Some((name.clone(), false)) }
-        }
-    }
-    .None
-}
-
-/// `text` without any of `marks` at its start.
-priv fn without(text: str, marks: Vec<str>) -> str {
-    let rest: str = text.clone()
-    while marks.any({ m => rest.starts_with(m) }) { for mark in marks { if rest.starts_with(mark) { rest = rest[mark.len()..].clone() } } }
-    rest
-}
-
-/// The words of a canvas, with a line for each block.
-fn text_of(html: str) -> str {
-    let out: str = ""
-    let parts: Vec<str> = html.split("<")
-    out.push(parts[0])
-    for i in 1..parts.len() {
-        let end: Option<u64> = try parts[i].find(">")
-        let .Some(at) = end else { out.push("<"); out.push(parts[i]); continue }
-        let tag: str = std.text.lower(parts[i][..at]).replace("/", " ").trim().clone()
-        let name: str = tag.split(" ")[0].clone()
-        out.push(if BLOCKS.contains(name) { "\n" } else { " " })
-        out.push(parts[i][at + 1..])
-    }
-    out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 }
 
 /// What asks the one in the seat for a handoff.

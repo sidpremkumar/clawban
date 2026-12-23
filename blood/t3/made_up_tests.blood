@@ -30,6 +30,8 @@ struct World {
     plays: Vec<Play> = []
     /// What each run of the `t3` command gives. Then one that never ends.
     ran: Vec<outside.Ran> = []
+    /// How long each of them takes.
+    runs_ms: u64 = 0
     /// A statement for each pause, on the database at `path`.
     pauses: Vec<str> = []
     path: str = ""
@@ -111,6 +113,7 @@ layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Pro
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         Shared.with_mutex(world) { mut w =>
             w.said.push("${what.tool} ${std.text.join(what.args, " ")} < ${what.input}")
+            if w.runs_ms > what.timeout_ms { w.ran = [] } else { w.now += w.runs_ms * 1_000_000 }
             w.ran.remove(0) ?? {
                 w.now += what.timeout_ms * 1_000_000
                 fail failed(.TimedOut, "It took too long: sample-token")

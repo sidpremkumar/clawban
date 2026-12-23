@@ -26,6 +26,12 @@ fn write_once(path: str, sql: str) needs { Writer, std.test.Asserts } fails { st
     let _ = Writer.close(db)
 }
 
+/// The same for a new database in `folder`. Where it is.
+fn made(folder: str, sql: str) -> str needs { Writer, std.test.Asserts } fails { std.Malformed } {
+    write_once("$folder/s.db", sql)?
+    "$folder/s.db"
+}
+
 /// The sample's tables, without its rows unless `full`.
 fn sample(full: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let sql = std.sys.Fs.read_text("../fixtures/t3/build-sample-db.sql")?

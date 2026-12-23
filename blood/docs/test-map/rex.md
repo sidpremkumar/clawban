@@ -34,18 +34,36 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-rex-protocol/src/event.rs` `a_wrapped_event_is_unwrapped` | `rex/events_tests.blood` "every shape of an event is read, and nothing else is one" |
 | `clawban-rex-protocol/src/event.rs` `a_flat_event_is_read_as_well` | `rex/events_tests.blood` "every shape of an event is read, and nothing else is one" |
 | `clawban-rex-protocol/src/event.rs` `an_oversized_line_is_dropped` | `rex/events_tests.blood` "every shape of an event is read, and nothing else is one" |
-| `clawban-rex-protocol/src/id.rs` `only_the_exact_forms_pass` | `rex/ids_tests.blood` "only the exact forms of ids pass" |
-| `clawban-rex-protocol/src/state.rs` `a_record_is_sorted_compact_json` | later: step 7: `rex.hook` writes it; what it wrote in Rust is what `rex` reads in `rex/states_tests.blood` |
-| `clawban-rex-protocol/src/state.rs` `long_text_is_cut` | later: step 7: `rex.hook` writes it |
+| `clawban-rex-protocol/src/id.rs` `only_the_exact_forms_pass` | `base/pane_tests.blood` "only the exact forms of ids pass", `rex/ids_tests.blood` "a session and a window have a form of their own" |
+| `clawban-rex-protocol/src/state.rs` `a_record_is_sorted_compact_json` | `rex/hook/event_tests.blood` "the file is one line of JSON with its keys in order, and nothing for what wasn't said" |
+| `clawban-rex-protocol/src/state.rs` `long_text_is_cut` | `rex/hook/event_tests.blood` "a long message and a long name are cut, and what a reader sees as one character counts once" |
 | `clawban-rex-protocol/src/state.rs` `what_the_hook_writes_the_app_reads` | `rex/states_tests.blood` "the state file the Rust app's hook writes is read", `rex/states_tests.blood` "odd fields cost no more than themselves, and a secret in a message is masked" |
-| `clawban-rex-protocol/src/state.rs` `times_are_utc` | later: step 7: `rex.hook` writes them |
+| `clawban-rex-protocol/src/state.rs` `times_are_utc` | `rex/hook/event_tests.blood` "times are in UTC, to the second" |
 | `clawban-rex-protocol/src/state.rs` `a_file_name_keeps_sibling_blocks_apart` | `rex/states_tests.blood` "the state file the Rust app's hook writes is read" |
-| `clawban-rex-protocol/src/payload/tests.rs` `the_first_filled_key_wins_and_other_types_are_skipped` | later: step 7: `rex.hook` reads what the command lines send |
-| `clawban-rex-protocol/src/payload/tests.rs` `anything_but_an_object_is_an_empty_payload` | later: step 7: `rex.hook` reads what the command lines send |
-| `clawban-rex-protocol/src/payload/tests.rs` `each_cli_event_has_its_state` | later: step 7: `rex.hook` reads what the command lines send |
-| `clawban-rex-protocol/src/payload/tests.rs` `only_notifications_that_ask_something_wait` | later: step 7: `rex.hook` reads what the command lines send |
-| `clawban-rex-protocol/src/payload/tests.rs` `only_the_first_invocation_of_a_turn_starts_it` | later: step 7: `rex.hook` reads what the command lines send |
-| `clawban-rex-protocol/src/text.rs` `what_a_reader_sees_as_one_character_counts_once` | later: step 7: `rex.hook` cuts what it writes |
+| `clawban-rex-protocol/src/payload/tests.rs` `the_first_filled_key_wins_and_other_types_are_skipped` | `rex/hook/event_tests.blood` "the first filled key counts, and a value of another type is none" |
+| `clawban-rex-protocol/src/payload/tests.rs` `anything_but_an_object_is_an_empty_payload` | `rex/hook/event_tests.blood` "anything but one JSON object says nothing". Half of an emoji is written as `�` and the event counts; an event with values more than 128 deep in each other says nothing |
+| `clawban-rex-protocol/src/payload/tests.rs` `each_cli_event_has_its_state` | `rex/hook/event_tests.blood` "each event of a command line has its state" |
+| `clawban-rex-protocol/src/payload/tests.rs` `only_notifications_that_ask_something_wait` | `rex/hook/event_tests.blood` "only notifications that ask something wait" |
+| `clawban-rex-protocol/src/payload/tests.rs` `only_the_first_invocation_of_a_turn_starts_it` | `rex/hook/event_tests.blood` "only the first call of a turn starts it" |
+| `clawban-rex-protocol/src/text.rs` `what_a_reader_sees_as_one_character_counts_once` | `rex/hook/event_tests.blood` "a long message and a long name are cut, and what a reader sees as one character counts once" |
+
+## The hook
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-rex-hook/src/args.rs` `both_forms_are_read_and_the_rest_ignored` | `rex/hook/told_tests.blood` "both ways of writing an argument are read, and the rest is ignored" |
+| `clawban-rex-hook/src/args.rs` `a_tilde_is_the_home_folder` | `rex/hook/told_tests.blood` "a tilde is the home folder" |
+| `clawban-rex-hook/src/args.rs` `only_an_absolute_state_folder_counts` | `rex/hook/told_tests.blood` "only a full path to a folder counts", `rex/hook/told_tests.blood` "a tilde is the home folder" |
+| `clawban-rex-hook/src/shipped.rs` `a_hook_the_swift_app_installed_still_reports` | `rex/hook/told_tests.blood` "only the installed app's hook has a folder when it isn't told one" |
+| `clawban-rex-hook/src/shipped.rs` `only_the_shipped_apps_hook_has_a_folder_of_its_own` | `rex/hook/told_tests.blood` "only the installed app's hook has a folder when it isn't told one" |
+| `clawban-rex-hook/src/hook/tests.rs` `outside_a_managed_pane_it_does_nothing` | `rex/hook/hook_tests.blood` "outside a pane of ours it does nothing, and doesn't even read the event" |
+| `clawban-rex-hook/src/hook/tests.rs` `a_sibling_pane_does_not_write_over_the_agents_own` | `rex/hook/hook_tests.blood` "a pane beside the agent's has a file of its own, and only the user can read them" |
+| `clawban-rex-hook/src/hook/tests.rs` `antigravity_always_gets_an_empty_answer` | `rex/hook/hook_tests.blood` "only Antigravity gets an answer, and always the same" |
+| `clawban-rex-hook/src/hook/tests.rs` `it_never_writes_through_a_link` | `rex/hook/hook_tests.blood` "a link in place of the folder or of the file leads to nothing being written there". A link in the file's place is replaced by the file |
+| `clawban-rex-hook/src/hook/tests.rs` `it_writes_the_same_bytes_as_the_swift_hook` | `rex/hook/hook_tests.blood` "it writes the same bytes as the hooks before it", on the same 15 events in `rex/hook/samples` |
+| `clawban-rex-hook/src/hook/tests.rs` `without_a_state_folder_it_writes_nothing_under_the_home_folder` | `rex/hook/hook_tests.blood` "without a full path to a folder it writes nothing, not in the home folder and not where the agent works" |
+| `clawban-rex-hook/src/hook/tests.rs` `a_relative_or_empty_state_folder_writes_nothing_where_the_agent_works` | `rex/hook/hook_tests.blood` "without a full path to a folder it writes nothing, not in the home folder and not where the agent works" |
+| `clawban-rex-hook/src/hook/tests.rs` `the_shipped_apps_state_folder_is_left_as_it_was` | `rex/hook/hook_tests.blood` "without a full path to a folder it writes nothing, not in the home folder and not where the agent works" |
 
 ## Panes
 
@@ -118,6 +136,6 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `removing_takes_one_comma_along` | `json/edit_tests.blood` "what is added follows the layout, and taking it out restores the text" |
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `anything_doubtful_is_refused` | `json/edit_tests.blood` "a file with anything doubtful in it isn't touched" |
 | `clawban-integrations/src/rex/hooks/json_edit/tests.rs` `whatever_is_added_can_be_taken_out_again` | `json/edit_tests.blood` "whatever is added can be taken out again, in any layout", made in turn instead of at random |
-| `clawban-integrations/src/rex/private_files.rs` `the_file_is_synced_before_the_rename_and_its_folder_after` | later: step 6: `work`: `outside.Others` for real |
+| `clawban-integrations/src/rex/private_files.rs` `the_file_is_synced_before_the_rename_and_its_folder_after` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/rex/private_files.rs` `a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
 | `clawban-integrations/src/rex/private_files.rs` `a_folder_that_cannot_be_synced_is_no_failed_save` | `work/others_tests.blood` "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" |
