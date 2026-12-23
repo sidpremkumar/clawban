@@ -12,6 +12,8 @@ struct Unfit { why: str }
 pub enum NotSaved {
     /// The folder's boards weren't opened by this process, or couldn't be.
     NotOpened
+    /// There were no boards when the folder was opened, and now there is a file nobody has read.
+    TurnedUp
     /// The folder was moved away, and perhaps another put in its place.
     Moved
     /// Our own mistake: a value JSON has no word for.
@@ -22,6 +24,7 @@ pub enum NotSaved {
 pub fn NotSaved.text(e: NotSaved) -> str {
     match e {
         .NotOpened => "Nothing is saved, because the boards aren't open."
+        .TurnedUp => "Nothing is saved, because a $BOARDS turned up in the data folder, where there was none before. Open Clawban again to use it."
         .Moved => "Nothing is saved, because the data folder was moved."
         .NoJson => "Nothing is saved, because Clawban made a value that can't be written."
         .Disk(why) => why.text()
@@ -92,11 +95,17 @@ priv fn unfit(e: std.json.Bad, bytes: [u8]) -> Unfit {
 /// Replaces the boards. When it returns, the drive has them; when it fails, the file is as it was.
 pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
     if h.boards is .Closed { fail .NotOpened }
+    if h.boards is .New && h.has_boards_now() { fail .TurnedUp }
     if h.boards is .Open && !h.is_backed_up { let _ = h.has_backup() }
     h.is_backed_up = true
     h.write(BOARDS, std.json.encode<json.Kept<data.Workspace>>(boards))?
     h.boards = .Open
     let _ = h.has_sign()
+}
+
+/// Whether anything has the boards' name now, a link too. When macOS doesn't say, yes.
+priv fn Held.has_boards_now(h: Held) -> bool needs { std.sys.Fs } {
+    try { let _ = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?; true } catch { e => !(e.kind is .NotFound) }
 }
 
 /// Indented, as the Rust app does.

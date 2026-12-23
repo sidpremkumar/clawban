@@ -255,9 +255,10 @@ test "a save that fails says so, leaves the file, and can be tried again" {
         defer held.release()
         assert case_of(held.open()) == "new"
         let boards = json.keep(data.Workspace {})
+        held.save(boards)?
+        std.sys.Fs.remove("${place.path()}/workspace.json")?
         std.sys.Fs.make_dir_all("${place.path()}/workspace.json/inside")?
         assert why(try held.save(boards)) == "workspace.json can't be saved: something else has its name."
-        assert !std.sys.Fs.exists("${place.path()}.had-boards")?
         std.sys.Fs.remove_tree("${place.path()}/workspace.json")?
         held.save(boards)?
         let was = all_of(place.path())?
@@ -272,6 +273,34 @@ test "a save that fails says so, leaves the file, and can be tried again" {
         std.sys.Fs.make_dir_all(place.path())?
         std.sys.write_text("${place.path()}/store.lock", "")?
         assert why(try held.save(boards)).contains("was moved") && left_in(place.path())? == ["store.lock"]
+    }
+}
+
+test "boards that turn up after none were found are never written over" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        let path = "${place.path()}/workspace.json"
+        let held = Held.take(place, .Engine)?
+        defer held.release()
+        assert case_of(held.open()) == "new"
+        // A backup put back, something unreadable, and a link that leads nowhere yet.
+        for text in [FILE, "{ not json"] {
+            std.sys.write_text(path, text)?
+            for _ in 0..2u64 { assert why(try held.save(json.keep(data.Workspace {}))).contains("turned up") }
+            assert std.sys.Fs.read_text(path)? == text && left_in(place.path())? == ["store.lock", "workspace.json"]
+        }
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.symlink(dir.join("elsewhere")?, path)?
+        assert why(try held.save(json.keep(data.Workspace {}))).contains("turned up") && std.sys.Fs.lstat(path)?.kind is .Symlink
+        assert !std.sys.Fs.exists("${place.path()}.had-boards")?
+        // Once read, they are the boards.
+        std.sys.Fs.remove(path)?
+        std.sys.write_text(path, FILE)?
+        assert case_of(held.open()) == "boards"
+        held.save(json.keep(data.Workspace {}))?
+        assert std.sys.Fs.read_text("${place.path()}/workspace.backup.json")? == FILE
     }
 }
 
