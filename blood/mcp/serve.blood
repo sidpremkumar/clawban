@@ -91,6 +91,7 @@ pub fn serve(move listener: std.os.Fd, folder: files.Folder, limits: Limits, is_
         let others = fork { std.tasks.parallel_for(limits.workers + 1, { i => if i == 0 { watch(told, bell) } else { work(jobs, told, bell) } }) }
         let done: Result<(), data.Refused> = try s.run(mut hub, folder, jobs, told)
         s.shut(mut hub)
+        s.withdraw(folder)
         jobs.close()
         if is_program {
             if done is .Err(why) { std.sys.Stdio.eprintln(why.why) }
@@ -162,7 +163,7 @@ priv fn ran(asked: Request, known: data.Known, has_pane_token: bool) -> str need
 }
 
 priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Told>)
-    needs { Sockets, std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    needs { Sockets, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { data.Refused } {
     while !s.is_over() {
         let events: Vec<engine.Happened> = hub.next(s.until ?? engine.FOREVER) catch { e => fail data.Refused { why: "The MCP server can't go on: ${e.kind.message()}" } }
         for what in events {
@@ -178,7 +179,10 @@ priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, job
                 // Only now, so that nobody finds a server without an engine.
                 .Ready => s.write_address(folder)?
                 .Answer { id, text } => if s.open.contains(id) { s.say(mut hub, id, text) }
-                .Over => s.end(mut hub)
+                .Over => {
+                    s.end(mut hub)
+                    s.withdraw(folder)
+                }
             }
         }
     }
@@ -209,6 +213,16 @@ fn Server.shut(mut s: Server, mut hub: engine.Hub) needs { std.sys.Net, std.sys.
 priv fn Server.write_address(s: Server, folder: files.Folder) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
     let address: str = std.json.encode<Address>(Address { pid: std.os.current_pid(), port: s.port, token: s.token.exposed() })
     folder.save(FILE, std.bytes.of_str(address)) catch { e => fail data.Refused { why: "Agents can't find the MCP server. ${e.text()}" } }
+}
+
+/// Takes the file away, unless another server has written its own by now. If it stays, whoever goes by it finds nobody who can prove to
+/// be the server.
+priv fn Server.withdraw(s: Server, folder: files.Folder) needs { std.sys.Fs, std.sys.Stdio } {
+    let there: Option<Vec<u8>> = folder.load(FILE, 4_096) catch { e => return std.sys.Stdio.eprintln(e.text()) }
+    let .Some(bytes) = there else { return }
+    let address: Address = std.json.decode<Address>(std.text.from_utf8_lossy(bytes)) ?? return
+    if address.pid != std.os.current_pid() || address.port != s.port { return }
+    folder.remove(FILE) catch { e => std.sys.Stdio.eprintln(e.text()) }
 }
 
 fn Server.let_in(mut s: Server, mut hub: engine.Hub) needs { Sockets } {
@@ -243,6 +257,8 @@ fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64, jobs: std.sync.Chann
     let length: u64 = hub.input(id).len
     if !(head is .Some(found) && length >= found.length + found.body_length) { return s.open.insert(id, .Reading { head, looked_at: length }) }
     let .Some(found) = head else { return }
+    // It says nothing about the token to whoever doesn't have it.
+    if found.asks_proof() is .Some(asked) { return s.say(mut hub, id, answer(.Fine, "{\"proof\":\"${s.token.proof(asked, s.port)}\"}")) }
     let shown: Shown = s.token.shown(found.bearer())
     let asks: Asks = match "${found.method} ${found.path}" {
         "GET /tools" => .Said(answer(.Fine, definitions(tables.tools())))
@@ -260,5 +276,5 @@ fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64, jobs: std.sync.Chann
 priv fn Server.refuses(s: Server, head: Head) -> Option<str> {
     if head.has_origin { return .Some(error(.Forbidden, "Cross-origin requests are not allowed.")) }
     if !head.is_for(s.port) { return .Some(error(.Forbidden, "Invalid Host header.")) }
-    if head.bearer().is_empty() { .Some(error(.Unauthorized, NOBODY)) } else { .None }
+    if head.bearer().is_empty() && head.asks_proof().is_none() { .Some(error(.Unauthorized, NOBODY)) } else { .None }
 }

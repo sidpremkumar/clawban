@@ -1,7 +1,7 @@
 namespace mcp
 
 /// What another program has.
-bundle Asking = { std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
+bundle Asking = { std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, outside.Hashes }
 bundle Host = { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Env, std.os.Libc, std.tasks.Tasks, Same, outside.CommonCrypto }
 
 /// A made-up engine and its tools. `name` is "" while there is none. A call to `inbox` stays under way while `is_held`.
@@ -74,14 +74,23 @@ priv fn asks(what: str, folder: files.Folder, stage: Shared<std.sync.Mutex<Stage
     let heard: Vec<(str, str, str)> = try {
         let a: Address = address_in(folder)?
         match what {
-            "gate" => at_the_gate(a)
-            "ends" => at_the_ends(a)
+            "gate" => {
+                let all: Vec<(str, str, str)> = at_the_gate(a)
+                all.push(("for the user alone", "${std.sys.Fs.stat(folder.path_of(FILE)?)?.mode & 511}", "384"))
+                all
+            }
+            "ends" => {
+                let all: Vec<(str, str, str)> = at_the_ends(a)
+                // The next one is faster than this one's end.
+                folder.save(FILE, std.bytes.of_str(NEXT))?
+                all
+            }
             "pane" => from_a_pane(a)
             "crowd" => in_a_crowd(a)
             "held" => while_one_is_held(a, stage)
             _ => []
         }
-    } catch { std.json.Bad { .. } => [("address", "", "one")] }
+    } catch { std.json.Bad { .. } => [("address", "", "one")], files.Failed { .. } => [("file", "", "one")], std.sys.IoError { .. } => [("mode", "", "one")] }
     // The engine is gone, or another is there.
     Shared.with_mutex(stage) { mut s => s.name = if what == "ends" { "two" } else { "" } }
     heard
@@ -101,13 +110,17 @@ priv fn heard(what: str, limits: Limits, stage: Shared<std.sync.Mutex<Stage>>) -
             let done: Result<(), data.Refused> = try serve(move listener, folder, limits, false)
             let heard: Vec<(str, str, str)> = std.tasks.Task.join_ok(move other)
             done?
-            heard.push(("for the user alone", "${std.sys.Fs.stat(std.path.join(dir.path(), FILE))?.mode & 511}", "384"))
+            // Its file goes with it, but not one that another server has written since.
+            let left: Option<Vec<u8>> = folder.load(FILE, 4_096)?
+            heard.push(("its file", if left is .Some(bytes) { std.text.from_utf8_lossy(bytes) } else { "gone" }, if what == "ends" { NEXT } else { "gone" }))
             heard
         }
     }
 }
 
-priv fn at_the_gate(a: Address) -> Vec<(str, str, str)> needs { std.sys.Net } {
+const NEXT: str = "{\"pid\":1,\"port\":2,\"token\":\"next\"}"
+
+priv fn at_the_gate(a: Address) -> Vec<(str, str, str)> needs { std.sys.Net, outside.Hashes } {
     let (host, auth): (str, str) = ("Host: 127.0.0.1:${a.port}", "Authorization: Bearer ${a.token}")
     let cases: Vec<(str, str)> = [
         ("$host\r\n$auth", "200"), ("$host\r\nContent-Length: -1", "400"), ("$host\r\nContent-Length: 9000000", "413"), ("$host\r\nX: ${"a".repeat(70_000)}", "400")
@@ -119,6 +132,12 @@ priv fn at_the_gate(a: Address) -> Vec<(str, str, str)> needs { std.sys.Net } {
         let answer: str = sent(a.port, ["GET /health HTTP/1.1\r\n$headers\r\n\r\n"])
         out.push((headers[..std.num.min<u64>(headers.len(), 80)].clone(), if answer.contains(a.token) { "the token" } else { answer }, "HTTP/1.1 $status "))
     }
+    // Anybody may ask it to prove itself, but for a page in a browser, and only in this one form.
+    let n: str = "0123456789abcdef".repeat(2)
+    for (path, headers, want) in [
+        ("/health?n=$n", host.clone(), "{\"proof\":\"${outside.server_proof(a.token, n, a.port)}\"}"), ("/health?n=$n", "Host: evil.example:${a.port}", " 403 "), ("/health?n=$n", "$host\r\nOrigin: null", " 403 ")
+        ("/health?n=${n[1..]}", host.clone(), " 401 "), ("/health?n=${n}0", host.clone(), " 401 "), ("/health?n=${std.text.upper(n)}", host.clone(), " 401 "), ("/tools?n=$n", host.clone(), " 401 ")
+    ] { out.push((path.clone(), sent(a.port, ["GET $path HTTP/1.1\r\n$headers\r\n\r\n"]), want.clone())) }
     out
 }
 
@@ -185,7 +204,7 @@ priv fn checked(what: str, limits: Limits, is_held: bool) -> (u64, Vec<str>) nee
 }
 
 test "only a well-formed request from this Mac with a token gets in, and no answer has the token" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("gate", Limits { workers: 2 }, false)? == (13, []) }
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Same, outside.CommonCrypto } { assert checked("gate", Limits { workers: 2 }, false)? == (21, []) }
 }
 
 test "it answers what it is asked, and ends when another engine is there" {

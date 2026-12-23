@@ -14,15 +14,15 @@ shareable service Opens { fn open(app: str) -> bool; }
     token: u64 = 300, tokens: u64 = 6
 }
 
-bundle World = { Net, Opens, std.sys.Fs }
+bundle World = { Net, Opens, std.sys.Fs, std.sys.Random, outside.Hashes }
 
-struct App { finder: Finder, installed: Option<str>, patience: Patience, known: Option<Address> = .None }
+struct App { finder: Finder, patience: Patience, known: Option<Server> = .None }
 
 const REJECTED: str = "Clawban returned HTTP 401: Scoped Clawban token was rejected; refusing fallback to mcp.json."
 
 /// The body of the server's answer. With `body` it does something, so it is sent anew only when the server surely didn't get it.
 fn App.ask(mut a: App, path: str, body: Option<str>, ms: u64) -> str needs { World } fails { Trouble } {
-    let before: Option<Address> = a.known.clone()
+    let before: Option<Server> = a.known.clone()
     a.known = .None
     if before is .Some(address) {
         let reply: Reply = a.tried(address, path, body, ms)
@@ -32,7 +32,7 @@ fn App.ask(mut a: App, path: str, body: Option<str>, ms: u64) -> str needs { Wor
             return said(reply, body.is_some())?
         }
     }
-    let address: Address = a.connect(before.is_some())?
+    let address: Server = a.connect(before.is_some())?
     a.known = .Some(address.clone())
     said(a.tried(address, path, body, ms), body.is_some())?
 }
@@ -49,15 +49,27 @@ priv fn said(reply: Reply, acts: bool) -> str fails { Trouble } {
     }
 }
 
+/// Whether it is the server that wrote `mcp.json`. After a crash another program can have its port, and no token is for that one: a
+/// pane's counts for the next server too.
+priv fn App.is_proven(a: App, address: Server) -> bool needs { World } {
+    let asked: str = std.text.to_hex(std.sys.Random.bytes(16) ?? return false)
+    let .Said { status: 200, body } = send(address.port, "", "/health?n=$asked", .None, a.patience.health) else { return false }
+    let .Some(all) = json.object_of(body) else { return false }
+    json.text_in(all, "proof") == .Some(outside.server_proof(address.own, asked, address.port))
+}
+
+/// One request, to the server alone.
+priv fn App.sent(a: App, address: Server, path: str, body: Option<str>, ms: u64) -> Reply needs { World } { if a.is_proven(address) { send(address.port, address.shown, path, body, ms) } else { .Unheard } }
+
 /// A pane that is just starting may have to wait until its token counts.
-priv fn App.tried(a: App, address: Address, path: str, body: Option<str>, ms: u64) -> Reply needs { World } {
-    let reply: Reply = send(address, path, body, ms)
+priv fn App.tried(a: App, address: Server, path: str, body: Option<str>, ms: u64) -> Reply needs { World } {
+    let reply: Reply = a.sent(address, path, body, ms)
     if a.finder.is_scoped() {
         for _ in 0..a.patience.tokens {
             // The server hasn't looked at what is asked then.
             if !(reply is .Said { status: 503, .. }) { break }
             pause(a.patience.token)
-            reply = send(address, path, body, ms)
+            reply = a.sent(address, path, body, ms)
         }
     }
     reply
@@ -66,8 +78,8 @@ priv fn App.tried(a: App, address: Address, path: str, body: Option<str>, ms: u6
 fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * MS).to_i64() }) }
 
 /// The server as the file has it now, if it answers.
-priv fn App.look(a: App) -> Option<Address> needs { World } fails { Trouble } {
-    let address: Address = a.finder.find()? ?? return .None
+priv fn App.look(a: App) -> Option<Server> needs { World } fails { Trouble } {
+    let address: Server = a.finder.find()? ?? return .None
     match a.tried(address, "/health", .None, a.patience.health) {
         .Said { status: 200, .. } => .Some(address)
         .Said { status: 401, .. } if a.finder.is_scoped() => fail no(REJECTED)
@@ -76,12 +88,12 @@ priv fn App.look(a: App) -> Option<Address> needs { World } fails { Trouble } {
     }
 }
 
-priv fn App.connect(a: App, was_there: bool) -> Address needs { World } fails { Trouble } {
+priv fn App.connect(a: App, was_there: bool) -> Server needs { World } fails { Trouble } {
     let open_at: u64 = if was_there { a.patience.alone } else { 0 }
     if a.look()? is .Some(address) { return address.clone() }
-    if !was_there && a.installed.is_none() { fail no("Clawban isn't running: nothing answers. Open Clawban, then try again.") }
+    if !was_there && a.finder.app.is_none() { fail no("Clawban isn't running: nothing answers. Open Clawban, then try again.") }
     for i in 0..a.patience.looks {
-        if i == open_at && a.installed is .Some(app) && !Opens.open(app) { fail no("Couldn't launch Clawban. Open the Clawban app, then try again.") }
+        if i == open_at && a.finder.app is .Some(app) && !Opens.open(app) { fail no("Couldn't launch Clawban. Open the Clawban app, then try again.") }
         pause(a.patience.look)
         if a.look()? is .Some(address) { return address.clone() }
     }

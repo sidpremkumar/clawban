@@ -206,7 +206,7 @@ budget in `scripts/budget.txt`.
 | `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
 | `canvases/<id>.html` | the page | the engine | the engine |
 | `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
-| `mcp.json`, 0600 | port and token | the MCP server | the bridge |
+| `mcp.json`, 0600 | port and token, while the server runs | the MCP server | the bridge |
 
 - **A key nobody knows stays where it was, at every level.** Each object in a file is a `json.Kept<T>`: the record in
   `.value`, the unknown keys in `.extras`. Change `.value` in place. Never build a new `Kept` from an old one's value, or its
@@ -388,6 +388,8 @@ Three things have to hold before any app starts the engine:
    were started with above 2, and says false when 0, 1 or 2 leads to `engine.sock`. It is written; steps 7 and 8 call it.
 3. **The engine finds the two programs beside its own**, as `Clawban` and `clawban-mcp-server`, and only macOS says where that is
    (`Own.read`): no argument, environment or link does.
+4. **The bridge shows no token before the server has proved to be the one that wrote `mcp.json`**, at each request: after a crash another
+   program can have its port. The proof is `outside.server_proof`, over a question that is new each time and the port.
 
 `scripts/engine/check.sh` tries all three with programs of our own. This doesn't hold against a program that changes Clawban's
 own files.
@@ -452,6 +454,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
   from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
+- The bridge starts one program, `/usr/bin/open` with the installed app it lies in, and not through `outside.DryRun`: a dry run is a setting of
+  the engine, which isn't there yet when the bridge opens its app.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 
@@ -597,7 +601,7 @@ Sparkle's two settings (look for updates, install them by itself) stay in the pr
 | `mcp`: `registry`, `schemas`, `guides` | The tools and how agents should use them | `tables`; the guides in `mcp.tools` |
 | `mcp`: `server`, `auth`, `authz`, `fencing`, `profile` | The local server, tokens, who may do what, marks round outside text | `mcp`; what a caller may do in `engine` |
 | `mcp`: `tools` | The 55 tools | `mcp.tools` |
-| `mcp`: `setup`; `bins/clawban-mcp-bridge` | Telling the agents' command lines of Clawban; the bridge | `mcp.bridge` |
+| `mcp`: `setup`; `bins/clawban-mcp-bridge` | Telling the agents' command lines of Clawban; the bridge | `mcp`; `mcp.bridge` |
 | `kit`, `apps/workbench` | Parts of the screens, Markdown, the chat, web views; scenes | `kit`, `shell` and `scenes` (steps 2, 3) |
 | `apps/mac`: `board`, sidebar | The board and the sidebar | step 3 |
 | `apps/mac`: other `screens` | As their names say | `screens.*` |

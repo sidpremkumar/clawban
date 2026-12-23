@@ -46,7 +46,7 @@
 | `clawban-mcp/src/server/tests.rs` `one_connection_too_many_is_told_so_at_once` | `mcp/serve_tests.blood` "one connection too many is told so at once" |
 | `clawban-mcp/src/server/tests.rs` `a_request_that_stands_still_is_dropped` | `mcp/serve_tests.blood` "a request that stands still is dropped" |
 | `clawban-mcp/src/server/tests.rs` `a_request_in_pieces_is_read` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there" |
-| `clawban-mcp/src/server/tests.rs` `stopping_takes_the_config_away_and_frees_the_port` | `mcp/serve_tests.blood` "a slow tool holds up nobody, and is still answered when the engine ends". The file stays, with a token that opens nothing: the next server writes it anew |
+| `clawban-mcp/src/server/tests.rs` `stopping_takes_the_config_away_and_frees_the_port` | `mcp/serve_tests.blood` "a slow tool holds up nobody, and is still answered when the engine ends" |
 | `clawban-mcp/src/server/tests.rs` `every_launch_has_a_token_of_its_own` | `mcp/token_tests.blood` "the server's own token is known whole, and any other goes on as its hash" |
 | `clawban-mcp/src/server/tests.rs` `a_dev_server_whose_port_is_taken_goes_elsewhere_and_never_to_the_shipped_apps` | not covered: macOS picks the port each time, and the file says which |
 | `clawban-mcp/src/server/tests.rs` `it_counts_the_tool_calls` | not covered: nothing shows the number |
@@ -55,16 +55,16 @@
 | `clawban-mcp/src/server/config.rs` `another_build_takes_the_file_when_nothing_running_holds_it` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there". A folder has one engine, and `scripts/mcp/check.sh` shows that it has one server at a time |
 | `clawban-mcp/src/server/config.rs` `the_file_and_a_new_folder_are_private` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there", `files/folder_tests.blood` "on a real disk, files are private from their first moment, and a killed save leaves the old one" |
 | `clawban-mcp/src/server/config.rs` `a_link_is_neither_read_nor_written_through` | `files/folder_tests.blood` "on a real disk, a link is replaced and never followed, and a save that fails leaves nothing" |
-| `clawban-mcp/src/server/config.rs` `a_dev_build_removes_the_file_and_the_shipped_app_leaves_its_mark` | not covered: the file stays when the server ends. The bridge asks the port, not the file, whether anybody is there |
-| `clawban-mcp/src/server/config.rs` `somebody_elses_file_is_left_alone` | not covered: no server takes a file away, and only the one of the folder's engine writes it |
+| `clawban-mcp/src/server/config.rs` `a_dev_build_removes_the_file_and_the_shipped_app_leaves_its_mark` | `mcp/serve_tests.blood` "a slow tool holds up nobody, and is still answered when the engine ends": each build takes its file away. No mark stays: whether the bridge may open the app is said by where it lies |
+| `clawban-mcp/src/server/config.rs` `somebody_elses_file_is_left_alone` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there" |
 
 ## The bridge
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-mcp-bridge/src/config.rs` `the_file_is_the_one_named_else_the_one_in_the_root_else_the_dev_builds` | `mcp/bridge/bridge_tests.blood` "only the installed app's bridge reads that app's folder" |
-| `clawban-mcp-bridge/src/config.rs` `the_shipped_app_is_never_asked` | `mcp/bridge/bridge_tests.blood` "only the installed app's bridge reads that app's folder" |
-| `clawban-mcp-bridge/src/config.rs` `the_installed_apps_own_bridge_reads_its_file_and_may_launch_it` | `mcp/bridge/bridge_tests.blood` "only the installed app's bridge reads that app's folder", `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/config.rs` `the_file_is_the_one_named_else_the_one_in_the_root_else_the_dev_builds` | `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder, and one that looks elsewhere opens nothing" |
+| `clawban-mcp-bridge/src/config.rs` `the_shipped_app_is_never_asked` | `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder, and one that looks elsewhere opens nothing" |
+| `clawban-mcp-bridge/src/config.rs` `the_installed_apps_own_bridge_reads_its_file_and_may_launch_it` | `store/place_tests.blood` "only a program of the installed app's own bundle counts as that app", `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder, and one that looks elsewhere opens nothing", `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
 | `clawban-mcp-bridge/src/config.rs` `the_shipped_app_is_not_asked_through_a_link_before_its_file_is_there` | `store/place_tests.blood` "the installed app's folder is refused however it is written" |
 | `clawban-mcp-bridge/src/config.rs` `a_file_without_a_server_says_whether_the_app_may_be_launched` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice". Only the bridge's own place says whether it may, not the file |
 | `clawban-mcp-bridge/src/config.rs` `a_token_file_is_used_and_nothing_else_ever_is` | `mcp/bridge/bridge_tests.blood` "a pane's token file is an ordinary one, and nothing else is read in its place" |
@@ -74,10 +74,10 @@
 | `clawban-mcp-bridge/src/app_tests.rs` `a_call_that_may_have_been_done_isnt_sent_twice` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
 | `clawban-mcp-bridge/src/app_tests.rs` `a_token_of_its_own_never_gives_way_to_the_main_one` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice", `mcp/bridge/bridge_tests.blood` "a pane's token file is an ordinary one, and nothing else is read in its place" |
 | `clawban-mcp-bridge/src/app_tests.rs` `a_token_that_isnt_ready_is_waited_for` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
-| `clawban-mcp-bridge/src/app_tests.rs` `only_the_shipped_app_is_launched` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice", `mcp/bridge/bridge_tests.blood` "only the installed app's bridge reads that app's folder" |
+| `clawban-mcp-bridge/src/app_tests.rs` `only_the_shipped_app_is_launched` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice", `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder, and one that looks elsewhere opens nothing" |
 | `clawban-mcp-bridge/src/app_tests.rs` `the_real_launcher_asks_the_user_instead` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
 | `clawban-mcp-bridge/src/launch.rs` `it_is_opened_by_its_id_and_else_by_where_the_bridge_is` | not covered: it is opened by where the bridge is, so never another copy |
-| `clawban-mcp-bridge/src/launch.rs` `only_the_shipped_apps_bridge_may_open_it` | `mcp/bridge/bridge_tests.blood` "only the installed app's bridge reads that app's folder" |
+| `clawban-mcp-bridge/src/launch.rs` `only_the_shipped_apps_bridge_may_open_it` | `store/place_tests.blood` "only a program of the installed app's own bundle counts as that app", `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder, and one that looks elsewhere opens nothing" |
 
 ## Telling the command lines
 

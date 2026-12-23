@@ -113,6 +113,7 @@ is "a server that dies gets one in its place" "$(servers app | grep -c .)" 1
 is "and the bridge still goes on" "$(tools 4)" 1
 exec 7>&- 8>&-
 if until_so none_left; then ok "no server is left when the engine is gone"; else no "a server is left"; fi
+if has_file app; then no "its mcp.json is left"; else ok "nor its mcp.json"; fi
 
 wait "$strange" || failed=1
 wait "$lied" || failed=1

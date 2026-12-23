@@ -6,24 +6,29 @@ const MOST_LINE: u64 = 16_777_216
 
 layer Opened: Opens needs { std.sys.Process } {
     fn open(app: str) -> bool {
-        let command: std.sys.Command = std.sys.command("/usr/bin/open")
-        for arg in ["-g", app.clone()] { std.sys.arg(mut command, arg) }
-        try { std.sys.Process.run_status(command)?.status == .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+        try { std.sys.Process.run_status(opening(app))?.status == .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
     }
 }
 
-pub fn main() -> u8 { provide { std.sys.Host, Opened } { run() } }
+/// `open` hands its environment on to the app, and an agent's has nothing to do there: `CLAWBAN_HOME` would lead the app elsewhere.
+fn opening(app: str) -> std.sys.Command {
+    let command: std.sys.Command = std.sys.command("/usr/bin/open")
+    for arg in ["-g", app.clone()] { std.sys.arg(mut command, arg) }
+    command.env = .Some([])
+    command
+}
+
+pub fn main() -> u8 { provide { std.sys.Host, Opened, outside.CommonCrypto } { provide { outside.AppleHashes } { run() } } }
 
 priv fn run() -> u8 needs { World, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     std.sys.Process.ignore_sigpipe()
     if std.os.args().contains("--version") { return if is_written("clawban-mcp $VERSION\n") { 0 } else { 1 } }
-    let installed: Option<str> = installed_app(std.sys.Process.self_path() ?? "")
     let env: Env = Env {
         home: told("HOME"), root: told("CLAWBAN_HOME"), config: told("CLAWBAN_MCP_CONFIG"), token_file: std.sys.Env.var("CLAWBAN_TOKEN_FILE")
         thread: told("T3CODE_THREAD_ID"), agent: told("CLAWBAN_AGENT_ID"), block: told("REX_BLOCK")
     }
-    let finder: Finder = Finder.new(env, installed.is_some()) catch { Trouble { why } => { std.sys.Stdio.eprintln("clawban-mcp: $why"); return 1 } }
-    let bridge: Bridge = Bridge { app: App { finder, installed, patience: Patience {} }, context: context(env) }
+    let finder: Finder = Finder.new(env, std.sys.Process.self_path() ?? "") catch { Trouble { why } => { std.sys.Stdio.eprintln("clawban-mcp: $why"); return 1 } }
+    let bridge: Bridge = Bridge { app: App { finder, patience: Patience {} }, context: context(env) }
     bridge.serve()
     0
 }

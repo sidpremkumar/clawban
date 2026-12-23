@@ -21,7 +21,9 @@ pub fn main() -> u8 {
 priv fn said(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("clawban-mcp-server: $why"); 1 }
 
 priv fn run() needs { Needs } fails { Stop } {
-    let place: store.Place = store.Place.new(std.sys.Env.var("CLAWBAN_HOME") ?? "") catch { e => fail Stop { why: e.text() } }
+    let told: str = std.sys.Env.var("CLAWBAN_HOME") ?? ""
+    if told.is_empty() { fail Stop { why: "The engine has to say which folder is its own." } }
+    let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(told), std.sys.Env.var("HOME") ?? "/") catch { e => fail Stop { why: e.text() } }
     let build: str = std.sys.Env.var("CLAWBAN_BUILD") ?? ""
     if build.is_empty() { fail Stop { why: "The engine has to say of which build it is." } }
     let socket: str = std.path.join(place.path(), engine.SOCKET)
