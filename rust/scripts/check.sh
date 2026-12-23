@@ -6,8 +6,12 @@ cd "$(dirname "$0")/.."
 cargo fmt --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 
-# Layout, test-map and release script checks are independent of cargo test; run them alongside it and print cleanly after.
+# Build clawban-xtask once so layout, test-map and xtask integration tests reuse the compiled binary.
+cargo build --locked --bin clawban-xtask
+export CLAWBAN_XTASK="${CARGO_TARGET_DIR:-$PWD/target}/debug/clawban-xtask"
 export CLAWBAN_ED25519_CACHE="${CLAWBAN_ED25519_CACHE:-${CARGO_TARGET_DIR:-$PWD/target}/ed25519-cache}"
+
+# Layout and test-map checks are independent of cargo test; run them alongside it and print cleanly after.
 LOGS=$(mktemp -d "${TMPDIR:-/tmp}/clawban-check.XXXXXX")
 PIDS=()
 cleanup() {
@@ -22,15 +26,14 @@ scripts/check-layout.sh >"$LOGS/layout" 2>&1 &
 LAYOUT=$!
 scripts/gen-test-map.sh --check >"$LOGS/map" 2>&1 &
 MAP=$!
-/usr/bin/python3 -I scripts/tests/run_tests.py >"$LOGS/scripts" 2>&1 &
-SCRIPTS=$!
-PIDS=("$LAYOUT" "$MAP" "$SCRIPTS")
+PIDS=("$LAYOUT" "$MAP")
 
-# --lib --bins --tests runs every unit, integration and bin test without building examples or empty doc-tests.
+# --lib --bins --tests runs every unit, integration and bin test (including xtask release-script tests) without
+# building examples or empty doc-tests.
 cargo test --locked --workspace --lib --bins --tests
 
 status=0
-for pair in "layout:$LAYOUT" "map:$MAP" "scripts:$SCRIPTS"; do
+for pair in "layout:$LAYOUT" "map:$MAP"; do
   name=${pair%%:*}
   pid=${pair#*:}
   wait "$pid" || status=$?
