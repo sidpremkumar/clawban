@@ -239,7 +239,11 @@ priv fn has_changed(path: str, when: base.Moment) -> bool needs { std.sys.Fs } {
     if (try std.sys.Fs.lstat(path)) is .Ok(it) { it.kind is .File && base.Moment.at(it.modified).ms > when.ms } else { false }
 }
 
-/// All worktrees of a repository: those git lists, and Clove's clones, also when Clove itself is gone.
+/// Whether it can't be told what is there, which isn't the same as nothing.
+priv fn is_hidden(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path)).is_err() }
+
+/// All worktrees of a repository: those git lists, and Clove's clones, also when Clove itself is gone. One whose path can't be read
+/// is listed too, and stays.
 fn worktrees_of(folder: str, home: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> needs { outside.Programs, std.sys.Fs, std.tasks.Tasks } fails { outside.Failed } {
     let repo = real(folder) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     let seen = Seen { listed: listed(repo), users: users() }
@@ -254,7 +258,12 @@ fn worktrees_of(folder: str, home: str, merged: Vec<data.Pull>) -> Vec<outside.W
     }
     let known = clove_paths(said(outside.Run { tool: "clove", args: ["-C", repo.clone(), "ls", "--json"], reads: true }) ?? "", ["clones", "worktrees", "items"], [p.clone() for p in CLONE_PATHS], home)
     for name in names_in(clones) { if !name.starts_with(".") && (std.sys.Fs.exists("$clones/$name/.git") ?? false) { known.push(("$clones/$name", .None)) } }
+    let unread: Vec<outside.Worktree> = []
     for (path, branch) in known {
+        if !path.starts_with("/") || is_hidden(path) {
+            unread.push(outside.Worktree { path: path.clone(), branch: branch.clone(), head: .None, kind: .Clove, why_not: ["Its path can't be read"] })
+            continue
+        }
         let path = real(path) ?? continue
         if !found.contains(path) { found.insert(path.clone(), Place { repo: repo.clone(), path, kind: .Clove, branch: branch.clone() }) }
     }
@@ -266,6 +275,7 @@ fn worktrees_of(folder: str, home: str, merged: Vec<data.Pull>) -> Vec<outside.W
         let tasks = [fork { sized(found.get(path) ?? Place { repo: "", path: "", kind: .Git }, merged, seen) } for path in paths]
         let out: Vec<outside.Worktree> = []
         for task in move tasks { out.push(std.tasks.Task.join_ok(move task)) }
+        for one in move unread { out.push(one) }
         out
     }
 }
@@ -315,7 +325,7 @@ priv fn says(ran: outside.Ran, any: Vec<str>) -> bool {
 
 /// When the name is taken it tries once more with a suffix. Without Clove, git makes it.
 fn make_worktree(folder: str, home: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
-    for name in [branch.clone(), base_branch.clone()] { if !is_branch_name(name) { fail refused("\"$name\" can't be the name of a branch.") } }
+    for name in [branch.clone(), base_branch.clone()] { if !base.is_branch_name(name) { fail refused("\"$name\" can't be the name of a branch.") } }
     let repo = real(folder) ?? fail outside.Failed { fault: .NotFound, why: "That folder isn't there." }
     let by_clove = kind is .Clove && outside.Programs.find("clove").is_some()
     let name = branch.clone()
@@ -340,13 +350,13 @@ fn make_worktree(folder: str, home: str, branch: str, base_branch: str, kind: da
 
 priv fn created(text: str, home: str) -> Option<str> {
     let doc = std.json.Doc.parse(text) ?? return .None
-    let path = at_home(path_in(doc.root(), [p.clone() for p in CLONE_PATHS]) ?? "", home)
+    let path = in_home(path_in(doc.root(), [p.clone() for p in CLONE_PATHS]) ?? "", home)
     if path.starts_with("/") { .Some(path) } else { .None }
 }
 
 priv fn suffixed(branch: str) -> str needs { std.sys.Random } fails { outside.Failed } {
     let random = std.sys.Random.bytes(2) catch { _ => fail refused("This Mac gives no random numbers.") }
-    let start = "${branch[..std.num.min<u64>(branch.len(), LONGEST_BRANCH - 5)]}"
+    let start = "${branch[..std.num.min<u64>(branch.len(), base.LONGEST_BRANCH - 5)]}"
     while start.ends_with("/") || start.ends_with(".") { start = "${start[..start.len() - 1]}" }
     "$start-${std.text.to_hex(random)}"
 }

@@ -125,13 +125,6 @@ test "a repository's branches, files and default branch are git's" {
     }
 }
 
-test "names that git could read as something else are no branches" {
-    for good in ["main", "feat/a-1", "v1.2.3", "clawban/x_y"] { assert is_branch_name(good) }
-    let long = "a"
-    while long.len() < 121 { long.push("a") }
-    for bad in ["", "-rf", "../up", "a..b", "a//b", "a/", "a.", "a.lock", "a.lock/b", "a/.b", "a b", "a@{1}", "hé", "a\n", "é", long] { assert !is_branch_name(bad) }
-}
-
 test "a worktree is made by git or by Clove, with another name when the first is taken" {
     provide { Yards } {
         let y = Yard.new()?
@@ -157,8 +150,10 @@ test "a worktree is made by git or by Clove, with another name when the first is
             assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, false)).quoted.contains("already exists")
             let tried = y.changes()
             assert tried.len() == 2 && tried[1].contains(" new feat/z-")
-            y.say("clove new", "{\"path\":\"\"}")
-            assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, false)).fault is .Unreadable
+            for lost in ["", "~", "~ann/x", "x"] {
+                y.say("clove new", "{\"path\":\"$lost\"}")
+                assert failure(try outside.Repos.make(y.app, "feat/z", "main", .Clove, false)).fault is .Unreadable
+            }
         }
     }
 }
@@ -294,14 +289,21 @@ test "a repository's worktrees are listed in order with their size, and why each
                 let _ = by_hand(y.app, ["clone", "-q", "${y.home.path}/remote.git", to.clone()])?
                 let _ = by_hand(to, ["checkout", "-q", "-b", branch.clone()])?
             }
+            // One in a home that isn't the user's, and one nobody may look at: neither is "no worktree".
+            let locked = "${y.home.path}/locked"
+            std.sys.Fs.create_dir_mode(locked, 0)?
             y.say("clove", "")
-            y.say("clove ls", "[{\"path\":\"~/app.clove/clone\",\"branch\":\"feat/clone\"},{\"path\":\"/nothing/here\"}]")
+            y.say("clove ls", "[{\"path\":\"~/app.clove/clone\",\"branch\":\"feat/clone\"},{\"path\":\"/nothing/here\"},\"~ann/x\",\"$locked/x\"]")
             y.say("du", "42\t/x\n")
             y.opened("$clone/src")
             let head = by_hand(y.app, ["rev-parse", "HEAD"])?
             let merged = [pull("feat/$name", head) for name in ["done", "dirty", "clone"]]
             let _ = y.changes()
-            let all = outside.Repos.worktrees(y.app, merged)?
+            let found = outside.Repos.worktrees(y.app, merged)?
+            std.sys.Fs.remove(locked)?
+            let (all, unread): (Vec<outside.Worktree>, Vec<outside.Worktree>) = (found[..4].to_vec(), found[4..].to_vec())
+            assert [w.path.clone() for w in unread] == ["~ann/x", "$locked/x"] && unread.all({ w => w.why_not == ["Its path can't be read"] })
+            assert failure(try outside.Repos.remove("~ann/x", .GivenUp, false)).fault is .Refused
             assert [w.path.clone() for w in all] == [clone.clone(), lost.clone(), dirty.clone(), done.clone()]
             assert [w.why_not.clone() for w in all] == [[], ["No pull request of its branch is known"], ["1 uncommitted change"], []]
             assert [w.kind for w in all] == [data.WorktreeKind.Clove, .Clove, .Git, .Git] && all[1].branch == .Some("feat/lost")

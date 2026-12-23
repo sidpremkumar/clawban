@@ -125,14 +125,15 @@ fn clove_repos(home: str) -> Vec<data.Named> needs { outside.Programs, std.sys.F
     let all = said(outside.Run { tool: "clove", args: ["repos", "--json"], reads: true })?
     let out: Vec<data.Named> = []
     for (path, _) in clove_paths(all, ["repos"], ["path", "repo_path", "root"], home) {
-        let path = real(path) ?? path.clone()
+        // Another one would be looked for in Clawban's own folder.
+        let path = if path.starts_with("/") { real(path) ?? path.clone() } else { path.clone() }
         out.push(data.Named { id: path.clone(), name: file_name(path) })
     }
     out
 }
 
 /// The paths, and the branches where it gives them, in a list Clove prints: of texts, or of objects that have the path under one
-/// of `keys`. The list is the whole answer or under one of `lists`. A `~` in them is `home`.
+/// of `keys`. The list is the whole answer or under one of `lists`. See [[in_home]].
 fn clove_paths(text: str, lists: Vec<str>, keys: Vec<str>, home: str) -> Vec<(str, Option<str>)> {
     let doc = std.json.Doc.parse(text) ?? return []
     let out: Vec<(str, Option<str>)> = []
@@ -148,10 +149,13 @@ priv fn paths_in(list: std.json.DocNode, keys: Vec<str>, home: str) -> Vec<(str,
     while items.next(list) is .Some(item) {
         let path = if item.is_str() { item.as_str() } else { path_in(item, keys) }
         let branch: Option<str> = if item.is_object() { text_in(item, ["branch", "head_branch"]) } else { .None }
-        if path is .Some(p) { if !p.is_empty() { out.push((at_home(p, home), branch)) } }
+        if path is .Some(p) { if !p.is_empty() { out.push((in_home(p, home), branch)) } }
     }
     out
 }
+
+/// A path that Clove prints: `~/` at its start is `home`. Any other `~` stays, and then it is no whole path, so nothing is done with it.
+fn in_home(path: str, home: str) -> str { if path.starts_with("~/") { at_home(path, home) } else { path.clone() } }
 
 fn path_in(object: std.json.DocNode, keys: Vec<str>) -> Option<str> {
     if !object.is_object() { return .None }

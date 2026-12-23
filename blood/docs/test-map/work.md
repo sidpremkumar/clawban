@@ -37,7 +37,7 @@ The 29 tests of `rust/crates/clawban-integrations/src/process`, the 5 of `git`, 
 | `clawban-integrations/src/git/tests.rs` `branches_and_the_one_to_start_from` | `work/repos_tests.blood` "a repository's branches, files and default branch are git's" |
 | `clawban-integrations/src/git/tests.rs` `the_tree_lists_every_tracked_file` | `work/repos_tests.blood` "a repository's branches, files and default branch are git's" |
 | `clawban-integrations/src/git/tests.rs` `failures_say_what_went_wrong` | `work/repos_tests.blood` "a repository's branches, files and default branch are git's", "a worktree is made by git or by Clove, with another name when the first is taken", "a locked worktree, a link, a repository itself and whatever lies elsewhere are never removed" |
-| `clawban-integrations/src/git/tests.rs` `branch_names_that_could_mean_something_else_are_refused` | `work/repos_tests.blood` "names that git could read as something else are no branches" |
+| `clawban-integrations/src/git/tests.rs` `branch_names_that_could_mean_something_else_are_refused` | `base/ids_tests.blood` "names that git could read as something else are no branches" |
 | `clawban-integrations/src/worktree/occupants.rs` `open_files_and_folders_are_read` | `work/repos_tests.blood` "what git and lsof list is read" |
 | `clawban-integrations/src/worktree/parse.rs` `git_lists_worktrees_with_spaces_and_locks` | `work/repos_tests.blood` "what git and lsof list is read" |
 | `clawban-integrations/src/worktree/parse.rs` `clove_lists_clones_in_every_shape` | `work/clove_tests.blood` "what Clove lists is read in every shape"; `work/repos_tests.blood` "a worktree is made by git or by Clove, with another name when the first is taken" |
