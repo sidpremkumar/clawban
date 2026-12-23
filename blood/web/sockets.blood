@@ -25,6 +25,8 @@ pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll } {
     fn send(socket: u64, text: str, reads: bool) fails { outside.Failed } {
         if Native.say(socket, std.bytes.of_str(text)) == 0 { fail Trouble { code: E_STOPPED }.failed() }
     }
+    /// What the server said before it closed is all heard, and only then the end. After a hard reset the last messages may be
+    /// missing, and Apple may not notice the end until the next `send`: a caller that hears nothing for long has to ask.
     fn next(socket: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } {
         let got = try heard(socket, .Some(wait_ms))
         match got {

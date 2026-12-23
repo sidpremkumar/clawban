@@ -69,6 +69,21 @@ test "messages that come at once are all heard, in order, and a socket stays ope
     }
 }
 
+test "what the server said before it closed is heard, also by a reader who comes late" {
+    provide { std.sys.Host, Sys, Trusting, web.Apple, web.AppleSockets } {
+        with_server<std.tasks.NoError> { ports =>
+            for late in [false, true] {
+                let socket = outside.Sockets.open("ws://127.0.0.1:${ports.plain}/ws?key=late$late", []) catch { outside.Failed { .. } => { assert false; return } }
+                assert (try outside.Sockets.send(socket, "last words", true)).is_ok()
+                // By then the close is here and answered.
+                if late { assert gone(ports, "late$late") }
+                assert "$late ${heard(socket, 10_000)}, ${heard(socket, 10_000)}, ${heard(socket, 10_000)}" == "$late one, two, The connection was closed."
+                outside.Sockets.close(socket)
+            }
+        }?
+    }
+}
+
 /// Sets `flag` when a task has found nothing on a socket, and so goes to wait for it.
 layer Watched(flag: Shared<std.sync.WaitFlag>): web.Native needs { web.Native } {
     fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 {
