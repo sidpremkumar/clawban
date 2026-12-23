@@ -14,6 +14,7 @@ const READ_AT_ONCE: u64 = 65_536
 /// How long nobody is let in after macOS had no room for another connection.
 const REST_NS: u64 = SECOND_NS / 10
 const LISTENER: u64 = 9_223_372_036_854_775_808
+const BELL: u64 = LISTENER + 1
 
 @derive(Copy)
 pub enum Happened {
@@ -60,6 +61,9 @@ pub fn Hub.open(listener: std.os.Fd) -> Hub needs { std.sys.Net, std.sys.Poll } 
     std.sys.Poll.register_fd(mut poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     Hub { poll: poll, conns: [], last_id: 0, listener: listener.borrow().raw_fd(), rests_until: .None }
 }
+
+/// Ends the wait of `next`, from any thread.
+pub fn Hub.bell(mut h: Hub) -> std.sys.Waker fails { std.sys.IoError } { h.poll.waker(std.sys.Token { raw: BELL })? }
 
 /// The next connection that waits. When there is no room for it, such as no descriptor left, it goes on waiting, and that would
 /// wake `next` again and again. So the listener is left alone for a moment.

@@ -53,13 +53,20 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 
 /// Stands still while the Mac sleeps.
 priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
-priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
 
 /// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
-pub fn Server.serve(mut s: Server, listener: std.os.Fd) needs { Serves } fails { std.sys.IoError } {
-    let hub: Hub = Hub.open(listener)?
+pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
     s.owner.take_rusts(today())
-    while !s.is_over() { s.turn(mut hub, listener)? }
+    let waits: Vec<Waiting> = []
+    let came: Result<(), std.sys.IoError> = try {
+        while !s.is_over() {
+            s.turn(mut hub, listener, waits.fold(FOREVER, { first, w => std.num.min<u64>(first, w.until) }))?
+            s.hear(mut hub, desk, mut waits)
+        }
+    }
+    for w in move waits { gone(move w) }
+    came?
 }
 
 /// Waits until something happens, or until `end`, and does all of it.
@@ -175,7 +182,7 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
 }
 
 /// Everybody who waited for something new.
-priv fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
+fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
     let last: u64 = s.owner.last()
     let late: Vec<u64> = []
     for id in s.guests.keys_view() {

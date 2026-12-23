@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -58,4 +60,23 @@ int32_t engine_program_code(const uint8_t *path, size_t size, uint8_t *out, size
     if (code != NULL) { CFRelease(code); }
     if (url != NULL) { CFRelease(url); }
     return found;
+}
+
+// Each program, agent and call takes a descriptor, and macOS gives a process 256 unless it asks for more. How many it has now.
+uint64_t engine_more_files(uint64_t wanted) {
+    struct rlimit now;
+    if (getrlimit(RLIMIT_NOFILE, &now) != 0) { return 0; }
+    if (now.rlim_cur >= wanted) { return now.rlim_cur; }
+    rlim_t before = now.rlim_cur;
+    now.rlim_cur = now.rlim_max < wanted ? now.rlim_max : wanted;
+    return setrlimit(RLIMIT_NOFILE, &now) == 0 ? now.rlim_cur : before;
+}
+
+// Only the user may open the socket.
+int32_t engine_only_ours(const uint8_t *path, size_t length) {
+    char text[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    if (length >= sizeof(text)) { return 0; }
+    memcpy(text, path, length);
+    text[length] = 0;
+    return chmod(text, 0600) == 0;
 }
