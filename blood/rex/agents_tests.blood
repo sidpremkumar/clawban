@@ -302,9 +302,11 @@ test "all panes are listed in order, without starting Rex" {
             assert [one.id.text.clone() for one in all] == ["rex:block:1", "rex:block:2", "rex:block:3"]
             assert all[2].title == "w" && all[2].folder == .Some("/dev/web") && all[2].status == .Running && all[0].status == .Unknown
             let .Some(pane) = all[2].pane.clone() else { std.test.fail_msg("no pane"); return }
-            assert pane.cli == .Codex && base.is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane)
-            // Where a program says it is, is only shown.
-            assert Shared.with_mutex(w.known) { mut known => known.folders.is_empty() }
+            assert pane.cli == .Codex && base.is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane.clone())
+            // Where a program says it is, is only shown. So the engine is still to say whose it is, also when that is without a folder.
+            assert !all.any({ one => is_told(w.known, one.id) })
+            know(w.known, pane, "")
+            assert is_told(w.known, all[2].id)
         } }
         for asked in outside.asked(w.system) { assert asked.starts_with("run rex --autostart=false ") }
         // What one session can't say hides no other; when none says anything, that is told.

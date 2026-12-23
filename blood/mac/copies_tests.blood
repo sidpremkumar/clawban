@@ -45,6 +45,19 @@ test "pasted pictures go as names of copies, which stay unless the message surel
     }
 }
 
+test "a picture that came back into the box with Take back is sent again as a new copy, and the first one stays" {
+    provide { std.sys.Host, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("one.png")?, "first")?
+        let first: Vec<str> = sent(dir, [dir.join("one.png")?], .Done)?.1
+        // The page of the chat names it by its path, and that is what the box then has.
+        let (_, again, left) = sent(dir, [dir.join("attachments/${first[0]}/image.png")?], .Done)?
+        assert again.len() == 1 && again[0] != first[0] && again[0].char_count() == 32 && left == 2
+        for name in [first[0].clone(), again[0].clone()] { assert std.sys.Fs.read_text(dir.join("attachments/$name/image.png")?)? == "first" }
+    }
+}
+
 test "a picture that is gone, too big or a link keeps the whole message back, and leaves no copy" {
     provide { std.sys.Host, shell.Waker } {
         let dir = std.r#test.TempDir.new_in("/tmp", "mac")?

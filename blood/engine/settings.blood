@@ -88,7 +88,7 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
 }
 
 /// The page of the settings. No key or token is in it, not even a part of one.
-fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready_now(), settings: o.settings.value.clone() } }
+fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { needs: o.needs.clone(), hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready_now(), settings: o.settings.value.clone() } }
 
 /// Those of the first board with its own, until the user set a list for all.
 priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
@@ -131,8 +131,10 @@ fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.Boa
     if came.tools.len() == 1 && !o.tools.is_empty() {
         for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli { o.tools[i] = came.tools[0].clone() } }
     } else if !came.tools.is_empty() { o.tools = came.tools.clone() }
+    let looked: bool = !came.needs.is_empty() && came.needs != o.needs
+    if looked { o.needs = came.needs.clone() }
     if came.only_rex is .Some(is) { o.only_rex = is }
-    if o.connections() != rows || o.ready_now() != ready || o.hooks != hooks || o.tools != tools { o.tell([.Settings]) }
+    if o.connections() != rows || o.ready_now() != ready || o.hooks != hooks || o.tools != tools || looked { o.tell([.Settings]) }
     // Last, so that all else stands also when it can't be saved.
     if came.repo is .Some(repo) { o.set("rex.localRepos", std.json.encode(with_repo(o.settings.value.rex.value.local_repos, repo)), at)? }
     let marked: Vec<json.Kept<data.LocalRepo>> = o.settings.value.rex.value.local_repos.clone()

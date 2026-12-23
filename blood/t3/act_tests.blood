@@ -50,7 +50,8 @@ test "what can't be done any more is refused, and nothing is sent" {
         for (what, fault, why) in [
             (outside.AgentAct.Settle(true), outside.Fault.Refused, "This thread is still running. Settle it once the agent has finished."),
             (.Unsend { message: "r1" }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
-            (.Push { message: "r1", deliver: .Interrupt }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
+            (.Push { message: "r1", deliver: .Steer }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
+            (.Push { message: "r9", deliver: .Interrupt }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
             (.Answer { request: "item-maps-8", picked: [], text: .Some("x") }, .NotFound, "That question isn't open any more."),
             (.SetModel { model: data.T3Model { model: "opus-1", provider: "claudeAgent" }, options: [option("effort", "huge")] }, .Refused, "The model Opus doesn't take \"huge\" for \"effort\". It takes low, high."),
         ] {
@@ -174,7 +175,23 @@ test "a message that waits is pushed in front, and what half worked says so" {
         // Refused at once, nothing has changed. After T3 has moved it, something has.
         assert failure_of(went(World { plays: [.Refuses("no")] }, BUSY, "t", push)?).fault == .Refused
         let half = failure_of(went(World { plays: [.Does, .Refuses("no")] }, BUSY, "t", push)?)
-        assert half.fault == .TimedOut && half.quoted == "no" && half.why.starts_with("The message is the first in T3's queue now")
+        assert half.fault == .TurnGoesOn && half.quoted == "no" && half.why.starts_with("The message is the first in T3's queue now")
+    }
+}
+
+test "a second try stops the turn and never sends the message again, and a turn that ended by itself is as good" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let push: outside.AgentAct = .Push { message: "r2", deliver: .Interrupt }
+        // It is the first already, so only the stop goes out: no message, under no id.
+        let again = went(World { pauses: [set("r2", "running")] }, BUSY, "t", push)?
+        assert again.failed.is_none() && kinds(again) == ["run.interrupt"] && again.said.len() == 1
+        // The turn ended before the try, or in the middle of it, when T3 has nothing to stop any more.
+        let ended = went(World {}, "$BUSY${set("r1", "completed")}; ${set("r2", "running")};", "t", push)?
+        assert ended.failed.is_none() && ended.said.is_empty()
+        let late = went(World { plays: [.Overtaken(set("r1", "completed"))] }, BUSY, "t", push)?
+        assert late.failed.is_none() && kinds(late) == ["run.interrupt", "queued-run.start"]
+        // One that was taken back isn't there, and nobody says it was sent.
+        assert failure_of(went(World {}, "$BUSY${set("r2", "cancelled")};", "t", push)?).fault == .NotFound
     }
 }
 
@@ -182,12 +199,12 @@ test "a message that was sent never counts as not sent" {
     provide { std.sys.Host, Sqlite, Writer } {
         // The turn doesn't stop: ten seconds, then it says where the message is.
         let stuck = went(sent(), BUSY, "t", send("first", .Interrupt))?
-        assert failure_of(stuck).fault == .TimedOut && stuck.took_ms == 10_000 && failure_of(stuck).why.contains("stays first in the queue")
+        assert failure_of(stuck).fault == .TurnGoesOn && stuck.took_ms == 10_000 && failure_of(stuck).why.contains("stays first in the queue")
         // T3 refuses to stop it, or never says.
         let cases: Vec<(Play, u64)> = [(Play.Refuses("no"), 0), (.Silent, 15_000), (.Shut(.Unreachable), 0)]
         for (play, took) in cases {
             let it = went(World { plays: [play.clone()], ..sent() }, BUSY, "t", send("first", .Interrupt))?
-            assert failure_of(it).fault == .TimedOut && failure_of(it).why.starts_with("The message is in T3's queue") && it.took_ms == took
+            assert failure_of(it).fault == .TurnGoesOn && failure_of(it).why.starts_with("The message is in T3's queue") && it.took_ms == took
         }
     }
 }

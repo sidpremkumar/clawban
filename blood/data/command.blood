@@ -39,7 +39,7 @@ pub fn Command.takes_long(command: Command) -> bool {
     match command {
         .Agent(what) => match what {
             .Start { .. } | .QuickTask { .. } | .Send { .. } => true
-            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
+            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } => true
@@ -207,7 +207,7 @@ pub struct CardDraft {
     /// A card with an agent at once.
     QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start }
     /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
-    /// that once the message got through. `pictures` are paths of files that the user pasted; only the app may send any.
+    /// that once the message got through. `pictures` are names of what the user pasted; only the app may send any.
     Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false, pictures: Vec<str> = [] }
     /// The user's button on the card: what failed counts no more. Nothing is sent.
     ResetLoop { card: base.Id<base.of.Card> }
@@ -217,6 +217,8 @@ pub struct CardDraft {
     Push { thread: base.TextId<base.of.Thread>, message: str, deliver: Deliver }
     Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str> }
     Stop { thread: base.TextId<base.of.Thread> }
+    /// Brings the agent up in its own app. Only the user may.
+    Show { thread: base.TextId<base.of.Thread> }
     SetModel { thread: base.TextId<base.of.Thread>, model: T3Model, options: Vec<ModelOption> = [] }
     /// The title of a thread in T3 Code. With `.None` T3 makes one up.
     Rename { thread: base.TextId<base.of.Thread>, title: Option<str> }
