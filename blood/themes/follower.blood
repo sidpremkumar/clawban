@@ -20,6 +20,8 @@ pub fn Follower.is_missing(f: Follower) -> bool { f.seen.is_some() && f.theme.is
 
 /// [[Follower.refresh]], unless `picked` in Clawban's settings is a theme of Clawban's own. The first time it reads either way, to
 /// know which themes the user made. One of those is remembered, as its file may be gone for a moment while it is replaced.
+///
+/// Call it every few seconds at most: T3's storage changes with nearly every click there, and each change reads all of its files again.
 pub fn Follower.look(mut f: Follower, picked: str) -> bool needs { outside.Others } {
     if f.theme is .Some(theme) {
         if theme.made.any({ made => made.id == picked }) { f.own = .Some(picked.clone()) }
