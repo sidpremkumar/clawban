@@ -13,23 +13,18 @@ priv fn desk() -> Desk {
     d
 }
 priv fn Desk.settle(mut d: Desk) {
-    let shell = ui.FakeShell {}
-    for _ in 0..6 {
-        d.a.s.prepare(900.0, d.a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 })
-        d.w.invalidate()
-        let _ = d.w.step_with(d.a, mut shell, ui.OutlineText {}, draw_paper)
-        if !d.a.s.measured(d.w) { return }
-    }
-    assert false
+    lay(mut d.a)
+    hands.settle(mut d.a, mut d.w, draw_paper, { mut a, w => lay(mut a); a.s.measured(w) })
 }
+priv fn lay(mut a: Paper) { a.s.prepare(900.0, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }) }
 priv fn hear_page(mut a: Paper, move m: PageIn, move cmds: ui.Cmds<PageIn>) -> ui.Cmds<PageIn> {
     a.s.on(move m, mut cmds)
     ui.Cmds.new<PageIn>()
 }
-priv fn Desk.press(mut d: Desk, x: f32, y: f32) { for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { d.w.input_with(mut d.a, ev, draw_paper, hear_page); d.settle() } }
-priv fn Desk.on(mut d: Desk, at: ui.Id) { let q = d.w.rect_of(at) ?? ui.Rect.zero(); assert q.w > 0.0; d.press(q.x + q.w / 2.0, q.y + q.h / 2.0) }
+priv fn Desk.input(mut d: Desk, ev: ui.Input) { d.w.input_with(mut d.a, ev, draw_paper, hear_page); d.settle() }
+priv fn Desk.press(mut d: Desk, name: str) needs { std.test.Asserts } { for ev in hands.press(d.w, name) { d.input(ev) } }
 priv fn Desk.row(d: Desk, key: str) -> ui.Id { d.a.s.at.child("body").child("list").child("rows").child("strip").child(key) }
-priv fn Desk.says(d: Desk, words: str) -> bool { let want = plain(words); d.w.a11y.curr.nodes.view_of().any({ n => d.w.a11y.speak(n.id).contains(want) }) }
+priv fn Desk.says(d: Desk, words: str) -> bool { hands.says(d.w).contains(plain(words)) }
 
 priv fn check(name: str, end: data.CheckEnd, url: str) -> data.PullCheck { data.PullCheck { name: name.clone(), end, url: .Some(url.clone()), required: end is .Failed, took_ms: .Some(75_000) } }
 priv fn comment(by: str, text: str, verdict: Option<data.Reviewed> = .None, thread: str = "", resolved: bool = false) -> data.PullComment {
@@ -66,17 +61,19 @@ test "a page says what the pull request is, and shows what was said about it in 
 test "a link that somebody wrote opens only in the browser, and one that leads elsewhere does nothing" {
     let d = read()
     let links = d.a.s.said[0].laid.links.clone()
-    assert links.contains("https://github.com/acme/garden/pull/12") && links.contains("https://example.com/guide")
-    let paper = d.w.rect_of(d.row("said-0").child("card").child("text").child("paper")) ?? ui.Rect.zero()
+    // A number alone may be an issue, so it is no link.
+    assert links.contains("https://example.com/guide") && !links.any({ link => link.contains("12") })
+    let paper = hands.rect(d.w, d.row("said-0").child("card").child("text").child("paper"))
     assert paper.w > 100.0
     for line in d.a.s.said[0].laid.lines.clone() { for j in line.first.to_u64()..line.last.to_u64() {
         let p = d.a.s.said[0].laid.pieces[j]
-        if p.marks.link > 0 { d.press(paper.x + line.x + p.x + 2.0, paper.y + line.y + line.h / 2.0) }
+        let (x, y) = (paper.x + line.x + p.x + 2.0, paper.y + line.y + line.h / 2.0)
+        if p.marks.link > 0 { for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { d.input(ev) } }
     } }
     let went = wished(mut d.a.s.outs)
-    assert went.contains("web https://example.com/guide") && went.contains("web https://github.com/acme/garden/pull/12") && !went.contains("file")
-    d.on(d.a.s.at.child("head").child("title").child("github").child("press"))
-    d.on(d.a.s.at.child("head").child("title").child("copy").child("press"))
+    assert went.contains("web https://example.com/guide") && !went.contains("file")
+    d.press("Open on GitHub")
+    d.press("Copy the link")
     std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web ${address(37)}; copy ${address(37)}")
     // Whatever stands before the repository in the address, GitHub's own page is opened.
     assert on_github("http://www.github.com/acme/garden/pull/3/files?x=1") == .Some(.Web("https://github.com/acme/garden/pull/3")) && on_github("file:///a") is .None
@@ -85,13 +82,13 @@ test "a link that somebody wrote opens only in the browser, and one that leads e
 test "the checks fold out with those that failed first, and open their page if it is one of the web" {
     let d = read()
     assert !d.says("hasn't reviewed yet")
-    d.on(d.a.s.at.child("head").child("strip").child("fold").child("press"))
-    for words in ["grace", "keepers (team)", "hasn't reviewed yet", "tests, failed, required", "docs, running", "1m 15s"] { std.test.assert_eq(words, d.says(words), true) }
+    d.press("Checks: ")
+    for words in ["grace", "keepers (team)", "hasn't reviewed yet", "tests, failed, required, 1m 15s", "docs, running, 1m 15s"] { std.test.assert_eq(words, d.says(words), true) }
     assert d.a.s.rows.view_of()[0..5] == [Row.Reviewers, .Check(1), .Check(2), .Check(3), .Check(0)]
-    d.on(d.row("check-1").child("press"))
-    d.on(d.row("check-2").child("press"))
+    d.press("tests, failed")
+    d.press("docs, running")
     std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web https://ci.example.com/1")
-    d.on(d.a.s.at.child("head").child("strip").child("fold").child("press"))
+    d.press("Checks: ")
     assert d.a.s.rows.len() == 3
 }
 
@@ -101,7 +98,7 @@ test "it says why it can't be read, and keeps what it knew" {
     d.a.s.refused("GitHub can't be reached.")
     d.settle()
     assert d.says("The pull request can't be read") && d.says("GitHub can't be reached.")
-    d.on(d.a.s.at.child("empty").child("actions").child("github").child("press"))
+    d.press("Open on GitHub")
     std.test.assert_eq("wishes", wished(mut d.a.s.outs), "web ${address(37)}")
     d.a.s.take(.Pull(a_page()))
     d.a.s.refused("GitHub can't be reached.")

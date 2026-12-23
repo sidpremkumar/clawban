@@ -107,7 +107,7 @@ priv fn draw_check(mut v: ui.View<PageIn>, i: u64, c: data.PullCheck, t: kit.The
     let (icon, tone, says): (str, kit.Tone, str) = match c.end { .Failed => ("xmark.circle.fill", .Red, "failed"), .Pending => ("clock", .Amber, "running"), .Passed => ("checkmark.circle.fill", .Green, "passed"), .Skipped => ("minus.circle", .TextFaint, "skipped") }
     v.stack("check-$i", ui.Box { h: kit.pt(t.scaled(26.0)), pad: ui.Insets.xy(AROUND - 8.0, 0.0) }) { mut v =>
         let note = c.note.clone() ?? ""
-        let label = "${c.name}, $says${if c.required { ", required" } else { "" }}${if note == "" { "" } else { ", $note" }}"
+        let label = "${c.name}, $says${if c.required { ", required" } else { "" }}${if c.took_ms is .Some(ms) { ", ${took(ms)}" } else { "" }}${if note == "" { "" } else { ", $note" }}"
         // Whoever set the check up chose where its details are.
         if c.url is .Some(url) && web(url) is .Some(wish) { kit.pressable(mut v, label, kit.RowLook { help: "Open its page" }, t, .Do(wish)) } else { v.text_box("press", "", .Fill, .Fill, v.style(ui.Style {})); v.describe(ui.READ_ONLY, label) }
         kit.row_face(mut v, 8.0, 7.0) { mut v =>

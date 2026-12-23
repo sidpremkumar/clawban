@@ -55,7 +55,7 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     let .Pull(all) = page else { return }
     if data.pull_key(all.pull.url) != data.pull_key(s.url) { return }
     s.why = ""
-    if s.known is .Some(was) && was == all { return }
+    if s.known == .Some(all.clone()) { return }
     s.known = .Some(all.clone())
     s.checks = []
     for end in [data.CheckEnd.Failed, .Pending, .Passed, .Skipped] {
@@ -106,11 +106,9 @@ pub fn PullScreen.prepare(mut s: PullScreen, width: f32, t: kit.Theme, measure: 
     let wide = std.num.max(std.num.min(width, t.scaled(WIDEST)) - 2.0 * (AROUND + INSIDE), 80.0)
     if s.laid_for == .Some((wide, zoom)) || s.said.is_empty() { return }
     s.laid_for = .Some((wide, zoom))
-    let index = kit.text.LinkIndex {}
-    if data.pull_parts(s.url) is .Some(parts) { index = kit.text.LinkIndex.new([kit.text.LinkedCard { pulls: [kit.text.CardPull { number: parts.1, url: s.url.clone() }] }], Map.new()) }
     for i in 0..s.said.len() {
         let blocks = kit.text.parse_blocks(s.said[i].text)
-        s.said[i].laid = kit.text.lay_message(blocks, wide, zoom, index, { text, font => s.sizes.of(text, font, measure) })
+        s.said[i].laid = kit.text.lay_message(blocks, wide, zoom, kit.text.LinkIndex {}, { text, font => s.sizes.of(text, font, measure) })
     }
 }
 

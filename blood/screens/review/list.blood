@@ -77,7 +77,7 @@ pub fn List.reads(_: List) -> Vec<data.Read> { [.AllPulls] }
 pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
     if what is .AllPulls && page is .AllPulls(all) {
         s.why = ""
-        if s.page is .Some(old) && old == all { return }
+        if s.page == .Some(all.clone()) { return }
         s.page = .Some(all.clone())
         s.gather()
     }

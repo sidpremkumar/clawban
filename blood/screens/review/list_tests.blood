@@ -53,30 +53,16 @@ priv fn rig(first: Vec<data.PullRow>, rest: Vec<data.PullRow>) -> Rig {
 }
 priv fn open() -> Rig { rig(garden(), harbour()) }
 
-priv fn Rig.settle(mut r: Rig, now_ns: u64 = 0) {
-    let shell = ui.FakeShell {}
-    for _ in 0..6 {
-        r.w.invalidate()
-        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w, now_ns) { return }
-    }
-    assert false
-}
+priv fn Rig.settle(mut r: Rig, now_ns: u64 = 0) { hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w, now_ns) }) }
 priv fn hear(mut a: Shown, move m: ListIn, move cmds: ui.Cmds<ListIn>) -> ui.Cmds<ListIn> {
     a.s.on(move m, mut cmds)
-    let rest = ui.Cmds.new<ListIn>()
-    while cmds.pop() is .Some(effect) { match move effect { .After { .. } => {}, other => rest.push(move other) } }
-    rest
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
 }
 priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
 priv fn Rig.key(mut r: Rig, key: ui.KeyIn, cmd: bool = false) { r.input(.Key { key, mods: ui.Mods { cmd } }) }
 priv fn Rig.type_in(mut r: Rig, words: str) { r.input(.Commit { text: words.clone() }) }
-priv fn Rig.press(mut r: Rig, at: ui.Id) {
-    let q = r.w.rect_of(at) ?? ui.Rect.zero()
-    assert q.w > 0.0
-    let (x, y) = (q.x + q.w / 3.0, q.y + q.h / 2.0)
-    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
-}
+priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 priv fn Rig.to_rows(mut r: Rig) { let to = r.a.s.row_id(r.a.s.picked); r.input(.Focus { id: to }) }
 /// The part of the tabs that shows these.
 priv fn Rig.tab(mut r: Rig, filter: screens.pick.Filter) {
@@ -91,7 +77,7 @@ fn plain(words: str) -> str {
     for one in ["·", "…", "→", "−", "—"] { out = out.replace(one, "?".repeat(one.len())) }
     out
 }
-priv fn Rig.says(r: Rig, words: str) -> bool { let want = plain(words); r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(want) }) }
+priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(plain(words)) }
 priv fn Rig.numbers(r: Rig) -> str { std.text.join(["${(data.pull_parts(url) ?? ("", 0)).1}" for url in r.a.s.urls], " ") }
 fn wished(mut outs: Vec<Wish>) -> str {
     std.text.join([match one { .Pull(url) => "pull $url", .Web(url) => "web $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Card(card) => if card == id(4) { "card 4" } else { "card" } } for one in std.mem.replace(mut outs, [])], "; ")
@@ -137,7 +123,7 @@ test "every word of the search has to be in the number, title, repository, branc
     r.a.s.query = ui.TextField {}
     r.type_in("zzz")
     assert r.says("No matching pull requests")
-    r.press(r.a.s.at.child("body").child("empty").child("actions").child("clear").child("press"))
+    r.press("Show all")
     assert r.numbers().len() > 20 && r.a.s.query.value == ""
     // Escape leaves the search, and the keyboard is on the list.
     r.type_in("trip")
@@ -160,8 +146,8 @@ test "the keyboard goes through the rows, opens one, and copies its link" {
     r.key(.Home)
     r.key(.Up)
     assert r.a.s.picked == address(36)
-    r.press(r.a.s.row_id(address(38)))
-    r.press(r.a.s.list_id().child("rows").child("strip").child(address(36)).child("row").child("over").child("card").child("press"))
+    r.press("Pull request #38")
+    r.press("Show the card of #36")
     std.test.assert_eq("wishes", r.outs(), "pull ${address(38)}; card 4")
 }
 
@@ -189,20 +175,20 @@ test "a right click offers what can be done with one, and an address that isn't 
 
 test "review opens the only one, or lets the user choose among those that are open" {
     let one = rig([row(a_pull(7, "Alone")), row(data.Pull { state: .Merged, ..a_pull(8, "Over") })], [])
-    one.press(one.a.s.review_id())
+    one.press("Review")
     std.test.assert_eq("wishes", one.outs(), "pull ${address(7)}")
     let none = rig([row(data.Pull { state: .Merged, ..a_pull(8, "Over") })], [])
     assert none.w.rect_of(none.a.s.review_id()) is .None && !none.says("Review")
 
     let r = open()
-    r.press(r.a.s.review_id())
+    r.press("Review")
     assert r.outs() == "" && r.says("Review which PR?") && r.a.s.found.len() == 7
     r.type_in("trip")
     assert r.a.s.found.len() == 2
-    r.press(r.a.s.panel_id().child("all").child("press"))
+    r.press("Open all 2")
     std.test.assert_eq("wishes", r.outs(), "pull ${address(37)}; pull ${address(38)}")
     assert !r.says("Review which PR?")
-    r.press(r.a.s.review_id())
+    r.press("Review")
     assert r.a.s.found.len() == 7
     r.key(.Escape)
     assert r.a.s.over is .Nothing && r.outs() == "" && r.w.focused() == r.a.s.review_id()
@@ -210,10 +196,10 @@ test "review opens the only one, or lets the user choose among those that are op
 
 test "one the pointer rests on says all there is to say" {
     let r = open()
-    let q = r.w.rect_of(r.a.s.row_id(address(37))) ?? ui.Rect.zero()
-    r.input(.Move { x: q.x + 200.0, y: q.y + 9.0 })
-    assert r.a.s.layers.tip is .None
+    let q = hands.rect(r.w, r.a.s.row_id(address(37)))
+    r.w.input_with(mut r.a, .Move { x: q.x + 200.0, y: q.y + 9.0 }, draw_shown, hear)
     r.settle(1)
+    assert r.a.s.layers.tip is .None
     r.settle(600_000_000)
     assert r.a.s.layers.tip is .Some(tip) && tip.text.contains("Changes requested")
 }
@@ -234,6 +220,7 @@ test "of hundreds only those near the view are drawn, and what is read again kee
     r.take(page([many], []))
     assert r.a.s.list.first() == place
     r.key(.Home)
+    if !r.says("Pull request #399, Another name") { std.test.fail_msg("${r.a.s.list.first()} ${r.a.s.list.offset()} ${r.w.focused() == r.a.s.row_id(address(399))} ${r.a.s.all[299].pull.title} ${r.a.s.picked}: ${hands.says(r.w)}") }
     assert r.says("Pull request #399, Another name")
 }
 
