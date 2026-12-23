@@ -83,6 +83,11 @@ In all of these the script starts the engine again, as the app would.
 - **One bridge does one thing at a time**, as the Rust one does: while it waits for a slow call it reads nothing, so the
   same agent's other calls wait, and MCP's `notifications/cancelled` isn't read. Here a call is cancelled when its HTTP
   connection closes, which the bridge does only by ending. Two agents have two bridges and don't notice each other.
+- **Digits have to be checked before `std.num.parse_u64`** (steps 5 and 7), because it takes a sign: `+5` is 5. `request.blood` does
+  so for `Content-Length`. The MCP trial's bridge doesn't, for the status and `Content-Length` in `src/bridge/client.blood`, so
+  the HTTP reader that both ends will share must not be taken from there as it is.
+- **What compares the token is macOS's `timingsafe_bcmp`**, through `ffi` and without C of our own, as in the MCP trial. Nothing
+  written in Blood should protect the user where the system's code can.
 - **A failed send has to reach whoever keeps the connection.** Here it once closed the connection without a word, and the engine
   kept a dead server for ever. Now each connection that ends, other than by its owner's own `drop`, gives a `Gone`.
 - **A save holds up the engine.** It is on the engine's one thread and waits for the disk, 5 to 8 ms here, so quick calls wait
@@ -105,6 +110,7 @@ In all of these the script starts the engine again, as the app would.
 
 ## Size
 
-895 lines of Blood, comments and blank lines included; 718 without, 18 over the 700 this card had. About ten are only there to
-trap on request. Tests: 131 lines of Blood, and 426 of `proof.py` and `proof.sh`, which `blood/scripts/facts.py lines` counts as
-tests too. No native code of our own; both packages declare the system's `lstat`, because Blood's `Stat` has no owner.
+902 lines of Blood, comments and blank lines included; 721 without, 21 over the 700 this card had. About ten are only there to
+trap on request. Tests: 133 lines of Blood, and 428 of `proof.py` and `proof.sh`, which `blood/scripts/facts.py lines` counts as
+tests too. No native code of our own. Both packages declare the system's `lstat`, because Blood's `Stat` has no owner, and the
+server its `timingsafe_bcmp`.

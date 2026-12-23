@@ -28,8 +28,10 @@ test "a request that isn't clear is refused" {
 }
 
 test "only the whole token is the token" {
-    assert is_same("abc", "abc")
-    assert !is_same("abd", "abc") && !is_same("ab", "abc") && !is_same("", "abc") && !is_same("abcd", "abc")
+    provide { Same } {
+        assert is_same("abc", "abc") && !is_same("abd", "abc") && !is_same("bbc", "abc")
+        assert !is_same("ab", "abc") && !is_same("", "abc") && !is_same("abcd", "abc")
+    }
 }
 
 test "each change gets an id, and the agent's own is kept" {
@@ -43,7 +45,7 @@ test "each change gets an id, and the agent's own is kept" {
 }
 
 test "an engine that ends between being reached and being asked is noticed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Same } {
         std.sys.Process.ignore_sigpipe()
         let here: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(LOOPBACK), 0)
         let listener: std.os.Fd = std.sys.Net.listen(here, std.sys.ListenOptions {})?

@@ -12,7 +12,7 @@ const PATIENCE_NS: u64 = 5 * proof.SECOND_NS
 const ALONE_NS: u64 = 10 * proof.SECOND_NS
 
 bundle Needs = {
-    std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, Same,
 }
 
 pub struct Call {
@@ -35,7 +35,12 @@ pub struct Server {
     retry_at: u64
 }
 
-pub fn main() -> u8 needs { Needs, std.sys.Process, std.os.Libc } {
+/// `needs` alone would do but for `Same`, which a program has to provide itself.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, Same } { start() }
+}
+
+priv fn start() -> u8 needs { Needs, std.sys.Process, std.os.Libc } {
     std.sys.Process.ignore_sigpipe()
     try {
         run(proof.home()?)?
@@ -184,7 +189,7 @@ priv fn Server.came(mut s: Server, mut hub: proof.Hub, id: u64) needs { Needs } 
 }
 
 /// The answer to all that isn't a tool's call from somebody with the token.
-priv fn Server.refusal(s: Server, r: Request) -> Option<str> {
+priv fn Server.refusal(s: Server, r: Request) -> Option<str> needs { Same } {
     let host: str = std.text.lower(r.headers.get_cloned("host") ?? "")
     // Whatever it says: a web page sent this.
     if r.headers.contains("origin") { return .Some(refused(403, "Cross-origin requests are not allowed.")) }
@@ -198,10 +203,12 @@ priv fn Server.refusal(s: Server, r: Request) -> Option<str> {
     }
 }
 
-/// Looks at every byte, so that the time it takes doesn't tell how many were right.
-pub fn is_same(shown: str, token: str) -> bool {
-    if shown.len() != token.len() { return false }
-    let wrong: u8 = 0
-    for i in 0..token.len() { wrong = wrong | (shown.byte(i) ^ token.byte(i)) }
-    wrong == 0
+/// macOS's comparison, which takes as long whether or not the first bytes differ. C gets a pointer for `@ptr`, and a pointer
+/// and the length for the other.
+shareable extern service Same {
+    fn cmp(@ptr a: [u8], b: [u8]) -> i32 = "timingsafe_bcmp"
+}
+
+pub fn is_same(shown: str, token: str) -> bool needs { Same } {
+    shown.len() == token.len() && Same.cmp(shown, token) == 0
 }

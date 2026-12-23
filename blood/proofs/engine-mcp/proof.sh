@@ -3,7 +3,9 @@
 # Usage: ./proof.sh [--built]
 set -euo pipefail
 cd "$(dirname "$0")"
-why="$(../../scripts/facts.py busy)" || { echo "proof: $why" >&2; exit 1; }
+export PATH="$HOME/.blood/bin:$PATH"
+[[ "$(blood --version)" == "blood 0.0.19 "* ]] || { echo "proof: this needs blood 0.0.19" >&2; exit 1; }
+why="$(../../scripts/facts.py busy measurement)" || { echo "proof: $why" >&2; exit 1; }
 out="$(mktemp -d)" && [ -n "$out" ]
 trap 'rm -rf "$out"' EXIT
 if [ "${1:-}" != --built ]; then
