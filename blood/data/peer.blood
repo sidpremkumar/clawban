@@ -9,6 +9,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     let .Some(program) = from else { return false }
     match call {
         .Hello { .. } | .News { .. } => true
+        .Read(.Who { .. }) | .Denied(_) => program == .Server
         .Read(what) => !(what is .Everything || what is .Pushes { .. })
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
