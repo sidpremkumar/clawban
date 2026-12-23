@@ -5,7 +5,7 @@
 mod act;
 mod amendments;
 mod approve;
-mod asks;
+pub mod asks;
 mod build;
 mod checks;
 pub mod crew;
@@ -55,6 +55,7 @@ pub const SCREEN: Screen = Screen {
         app.missions()
             .is_some_and(|missions| missions.has_draft(is_there))
     },
+    has_modal: captain::has_modal,
     draws_own_bar: true,
     scenes: scenes::ALL,
     ..Screen::new(Route::Missions, ("missions", "Missions"), captain::view)

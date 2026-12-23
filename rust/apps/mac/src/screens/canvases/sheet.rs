@@ -16,6 +16,17 @@ fn close(app: &mut AppState) {
     app.canvases_mut().deleting = None;
 }
 
+/// Whether there is something to lie over the panel.
+pub fn is_open(app: &AppState) -> bool {
+    let deleting = app.canvases().and_then(|own| own.deleting.as_ref());
+    deleting
+        .zip(app.view())
+        .is_some_and(|((board, canvas), view)| {
+            let board = view.board(*board);
+            board.is_some_and(|board| board.canvases.iter().any(|each| each.id == *canvas))
+        })
+}
+
 /// What lies over the panel, or nothing.
 pub fn view(app: &AppState, theme: &Theme) -> Option<El> {
     let (board, canvas) = app.canvases()?.deleting.as_ref()?;

@@ -87,7 +87,7 @@ Rune still draws these, at the old cost:
 
 - everything while a sheet or another modal is open, since Rune shows no native slot under one;
 - a card or column in hand, since Rune tilts and enlarges it and a slot doesn't turn with it;
-- short waits: the shimmer of a list that loads, the loading bar;
+- short waits: the shimmer of a board or a list that loads, the loading bar;
 - the tray's popover, the Getting Started tour, the Workbench, the iPhone app, and pictures taken without a window.
 
 A test goes through every scene of the app and fails if Rune draws one again and again that isn't on this list.

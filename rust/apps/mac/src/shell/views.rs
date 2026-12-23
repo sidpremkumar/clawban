@@ -71,17 +71,14 @@ pub fn over(panel: El) -> El {
 
 /// Whether something modal is open: a sheet, a dialog, or a popover that takes every press. Rune hides native views
 /// behind one, so what moves for hours is drawn by Rune until it closes.
-fn is_behind_a_modal(app: &AppState) -> bool {
+pub fn is_behind_a_modal(app: &AppState) -> bool {
+    let on_show = [app.main_route(), app.panel_route()];
     app.sheet.is_some()
         || app.dialog.is_some()
-        || app.chats().is_some_and(|own| own.picker.is_some())
-        || app.canvases().is_some_and(|own| own.deleting.is_some())
-        || app.board_screen().is_some_and(|own| own.popover.is_some())
-        || app.missions().is_some_and(|own| own.ask.is_some())
-        || app.prs().is_some_and(|own| own.picking)
-        || app
-            .reviews()
-            .is_some_and(|own| own.sheets.contains_key(&app.selected))
+        || on_show
+            .into_iter()
+            .flatten()
+            .any(|route| (screens::at(route).has_modal)(app))
 }
 
 /// The window as a running app shows it: macOS moves what moves for hours. A picture has only what Rune draws.

@@ -25,6 +25,18 @@ pub fn rail_width(room: f32) -> f32 {
     RAIL.clamp(330.0, (room * 0.48).clamp(330.0, 560.0))
 }
 
+/// Whether the board's canvas stands beside the chat.
+pub fn has_canvas(app: &AppState) -> bool {
+    let view = app.view();
+    let board = view.as_ref().and_then(|view| view.board(app.selected?));
+    view.as_ref().zip(board).is_some_and(|(view, board)| {
+        let panel = subject::panel(app, board.id);
+        let is_own = view.agent_chat_card(board.id, &panel).is_none()
+            && subject::mission(view, board, &panel).is_none();
+        is_own && !panel.crew_open && !panel.board_canvas_hidden
+    })
+}
+
 pub fn view(
     app: &AppState,
     cx: &mut Cx<AppState>,
@@ -45,7 +57,7 @@ pub fn view(
         // So does a mission's workbench.
         return chat(app, cx, Route::Missions, None);
     }
-    let has_canvas = is_board && !panel.board_canvas_hidden;
+    let has_canvas = has_canvas(app);
     let (title, about) = if is_board {
         ("Board chat", None)
     } else {

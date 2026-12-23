@@ -126,14 +126,16 @@ impl Rig {
         Self::of(app, folder, app::spec("Clawban".to_owned()))
     }
 
-    /// As in a window on screen, where macOS turns what moves for hours.
-    pub fn on_screen() -> Self {
+    /// A scene as in a window on screen, where macOS turns what moves for hours.
+    pub fn on_screen(scene: fn(&mut AppState)) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let place = Place::demo(folder.path()).unwrap();
         let phase = Phase::of(place.open());
         let mut spec = app::spec("Clawban".to_owned());
         spec.view = views::on_screen;
-        Self::of(app_at(place, phase), folder, spec)
+        let mut app = app_at(place, phase);
+        scene(&mut app);
+        Self::of(app, folder, spec)
     }
 
     fn of(app: AppState, folder: TempDir, spec: AppSpec<AppState>) -> Self {
