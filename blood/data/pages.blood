@@ -129,6 +129,9 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub blocking: bool, pub board: base.Id<base.of.Board>, pub board_name: str, pub since: Option<base.Moment> = .None, pub what: Waits
 }
 
+/// Whether it waits on the user at that moment. Screens list only these: a card that a coordinator has is a row, too.
+pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is .Card { row: card, .. } { card.asks(at).is_some() } else { true } }
+
 @derive(std.Json, Eq) pub enum Waits {
     /// `requests` are those of its agent that can be answered in place.
     Card { row: CardRow, thread: Option<base.TextId<base.of.Thread>>, requests: Vec<Request> }
