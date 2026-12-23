@@ -105,6 +105,22 @@ test "taking the agent off a card lets go of a pane and leaves a thread be" {
     assert nobody.asked.is_empty() && nobody.failed[0].1.fault == .NotFound
 }
 
+test "the threads of a completed board's coordinators are filed away and taken back out, and one that fails keeps none of the others" {
+    let page: data.Page = with_agent(false)?
+    let .Everything(boards) = page else { assert false; return }
+    boards.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "captain" } }))
+    let mate: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "mate" } }
+    boards.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(mate)), title: "Grow" })])
+    for settled in [true, false] {
+        // Nobody is the minion.
+        let seats: Vec<data.Seat> = [.Captain, .Minion, .MissionMate(MISSION)]
+        let errands: Vec<Errand> = [Errand { command: .Crew(.Settle { board: HOME, seat, settled }), by_user: false } for seat in seats]
+        let came: Seen = does_on(.Everything(boards.clone()), errands, failing("agents.act captain", .Unreachable))?
+        assert came.asked == ["agents.act captain {\"Settle\":{\"0\":$settled}}", "agents.act mate {\"Settle\":{\"0\":$settled}}"]
+        assert came.failed.len() == 1 && came.failed[0].0 == 0 && came.told.is_empty()
+    }
+}
+
 test "once a message got through the engine hears that the user wrote, or that somebody else's resets the loop, and never both" {
     let wrote: Vec<data.Noticed> = [.UserWrote { card: FIRST, text: "Go on.", via: .Clawban }]
     let resets: Vec<data.Noticed> = [.LoopReset { card: FIRST }]

@@ -18,11 +18,14 @@ priv fn remind_all(mut boards: data.Workspace, settings: data.Settings, now: dat
     }
 }
 
+/// Less than `within` ago. One in the future isn't: the clock was set back since.
+priv fn is_recent(then: base.Moment, at: base.Moment, within: base.Span) -> bool { then.ms <= at.ms && at.ms < then.plus(within).ms }
+
 /// `.None` while it is too soon, or when that wait had its three.
 priv fn next_time(last: Option<json.Kept<data.Reminder>>, since: base.Moment, at: base.Moment, every: base.Span) -> Option<data.Reminder> {
     let count: u32 = 0
     if last is .Some(sent) && sent.value.since == since {
-        if sent.value.count >= NUDGES || at.ms < sent.value.last_at.plus(every).ms { return .None }
+        if sent.value.count >= NUDGES || is_recent(sent.value.last_at, at, every) { return .None }
         count = sent.value.count
     }
     .Some(data.Reminder { count: count + 1, last_at: at, since })

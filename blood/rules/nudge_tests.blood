@@ -25,6 +25,10 @@ test "whoever hears of a card is reminded after ten minutes and every two hours,
     // It worked again and stopped: a new wait.
     w.cards[0].value.agent = .Some(json.keep(data.Agent { last_finished_at: .Some(NOW.plus(base.Span.minutes(3000))), ..agent_in(w) }))
     assert reminders(mut w, quiet, 3010)[0].contains("still waiting on the user: its agent finished 10m ago")
+    // The clock was set back: a reminder from later than now holds up nothing.
+    let ahead: data.Workspace = old.clone()
+    ahead.cards[0].value.agent = .Some(json.keep(data.Agent { nudge: .Some(json.keep(data.Reminder { count: 1, last_at: NOW.plus(base.Span.days(1)), since: NOW })), ..agent_in(old) }))
+    assert reminders(mut ahead, quiet, 20)[0].contains("(reminder 2 of 3)") && reminders(mut ahead, quiet, 21).is_empty()
     // After three days it is the user's.
     assert reminders(mut old.clone(), quiet, 4320).len() == 1 && reminders(mut old, quiet, 4321).is_empty()
 }

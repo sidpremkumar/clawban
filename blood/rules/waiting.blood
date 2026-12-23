@@ -56,7 +56,7 @@ priv fn stuck_on(boards: data.Workspace, board: data.Board) -> Vec<data.Stuck> {
 
 /// Goes along with the user's words to a coordinator that talks with them: the open questions that those may settle. A mission's own
 /// come first for its mate, and a captain has heard of its own before.
-priv fn still_open(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat) -> str {
+priv fn still_open(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str {
     let b: u64 = board_at(boards, id) ?? { return "" }
     let board: view data.Board = boards.boards[b].value
     if board.minion.is_none() || seat == .Minion { return "" }
@@ -71,5 +71,5 @@ priv fn still_open(boards: data.Workspace, id: base.Id<base.of.Board>, seat: dat
     let asks: Vec<data.InboxItem> = both_of(own, rest)
     if asks.is_empty() { return "" }
     if asks.len() > MOST_ITEMS { asks = asks.slice(0, MOST_ITEMS) }
-    "\n\n[Clawban] Still open in the Inbox (asked by the board's minion; don't bring these up yourself. If the user's message above answers or overtakes one, resolve it with clawban_inbox_resolve {item, answer: their answer} so they aren't asked again):\n${std.text.join(item_lines(boards, asks, .None), "\n")}"
+    "\n\n${data.NOTE_OPEN} (asked by the board's minion; don't bring these up yourself. If the user's message above answers or overtakes one, resolve it with clawban_inbox_resolve {item, answer: their answer} so they aren't asked again):\n${std.text.join(item_lines(boards, asks, fence), "\n")}\n${fence.instruction()}"
 }

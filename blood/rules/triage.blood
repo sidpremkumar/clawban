@@ -46,7 +46,8 @@ priv fn digest(mut boards: data.Workspace, b: u64, look: data.InboxLook, now: da
     let last: i64 = 0
     for i in 0..boards.boards[b].value.inbox.len() {
         let item: data.InboxItem = boards.boards[b].value.inbox[i].value.clone()
-        for told in [item.digested_at, item.presented_at] { if told is .Some(when) { last = std.num.max<i64>(last, when.ms) } }
+        // One in the future is from a clock that was set back since.
+        for told in [item.digested_at, item.presented_at] { if told is .Some(when) && when.ms <= at.ms { last = std.num.max<i64>(last, when.ms) } }
         if item.resolved_at.is_some() {
             if item.withdrawn_unheard_at.is_some() { taken.push(item) }
             continue
@@ -130,12 +131,10 @@ priv fn heard_items(mut board: data.Board, items: Vec<base.TextId<base.of.InboxI
 }
 
 /// `- ib-1a2b3c [Decision] summary (PLA-1 Title clawban://card/…)`
-priv fn item_lines(boards: data.Workspace, items: Vec<data.InboxItem>, fence: Option<base.Fence>) -> Vec<str> {
+priv fn item_lines(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> Vec<str> {
     let out: Vec<str> = []
     for item in items {
-        let summary: str = without_tag(item.summary)
-        if fence is .Some(mark) { summary = mark.inline(summary) }
-        let line: str = "- ${item.id.text} [${kind_name(item.kind)}] $summary"
+        let line: str = "- ${item.id.text} [${kind_name(item.kind)}] ${fence.inline(one_line(without_tag(item.summary)))}"
         if card_of(item) is .Some(id) && (try card_at(boards, id)) is .Ok(c) { line.push(" (${label(boards.cards[c].value)} clawban://card/${id.text()})") }
         out.push(line)
     }
@@ -145,16 +144,16 @@ priv fn item_lines(boards: data.Workspace, items: Vec<data.InboxItem>, fence: Op
 priv fn new_items(boards: data.Workspace, board: base.Id<base.of.Board>, items: Vec<data.InboxItem>, again: bool, fence: base.Fence) -> str {
     let n: u64 = items.len()
     let head: str = if again { "${if n == 1 { "1 item still waits" } else { "$n items still wait" }} for your triage (sent again; you may have seen some)." } else { "${if n == 1 { "1 new item" } else { "$n new items" }} from the minion." }
-    "[Clawban] Inbox triage: $head\n${std.text.join(item_lines(boards, items, .Some(fence.clone())), "\n")}\n\n$TRIAGE (clawban://board/${board.text()}/inbox). $DRAW_NOTHING"
+    "[Clawban] Inbox triage: $head\n${std.text.join(item_lines(boards, items, fence), "\n")}\n\n$TRIAGE (clawban://board/${board.text()}/inbox). $DRAW_NOTHING"
 }
 
 priv fn taken_back(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> str {
-    let lines: Vec<str> = item_lines(boards, items, .Some(fence.clone()))
+    let lines: Vec<str> = item_lines(boards, items, fence)
     for i in 0..lines.len() { lines[i] = "${lines[i]} — ${fence.inline(one_line(items[i].resolution ?? "Withdrawn by the minion"))}" }
     "[Clawban] Inbox update: the minion withdrew ${if lines.len() == 1 { "an item" } else { "${lines.len()} items" }} you had heard about; it's resolved, nothing is waiting on the user for it.\n${std.text.join(lines, "\n")}\n\nNo action needed. If you told the user it was still waiting, say it's settled next time you talk; don't message them just for this."
 }
 
 priv fn raised(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> str {
     let count: str = if items.len() == 1 { "1 Inbox item is" } else { "${items.len()} Inbox items are" }
-    "[Clawban] The user has your chat open, and $count still waiting on them:\n${std.text.join(item_lines(boards, items, .Some(fence.clone())), "\n")}\n\nBring them up now, while they're here (if you're in the middle of something with them, finish that first). Call `clawban_inbox_resolve` {item, hold: true} for each, post the short decision brief (read the item with `clawban_inbox` if the summary isn't enough), then ask with your question tool (AskUserQuestion), one question per item, several in one call. For an action only they can do, ask whether they'll do it or want you or the minion to take the step you can. Then `clawban_inbox_resolve` {item, answer} with what they pick. This is the only reminder for these items."
+    "[Clawban] The user has your chat open, and $count still waiting on them:\n${std.text.join(item_lines(boards, items, fence), "\n")}\n\nBring them up now, while they're here (if you're in the middle of something with them, finish that first). Call `clawban_inbox_resolve` {item, hold: true} for each, post the short decision brief (read the item with `clawban_inbox` if the summary isn't enough), then ask with your question tool (AskUserQuestion), one question per item, several in one call. For an action only they can do, ask whether they'll do it or want you or the minion to take the step you can. Then `clawban_inbox_resolve` {item, answer} with what they pick. This is the only reminder for these items."
 }

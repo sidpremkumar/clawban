@@ -57,10 +57,11 @@ priv fn pull_summary(now: data.PrSeen) -> str {
     std.text.join(parts, " · ")
 }
 
-/// One line about one of them. What the watcher promised may repeat what somebody else wrote.
+/// One line about one of them. Whoever opens a pull request writes its title, and what the watcher promised may repeat what somebody
+/// else wrote.
 priv fn watched_line(watch: data.PrWatch, title: str, news: Vec<str>, now: data.PrSeen, fence: base.Fence) -> str {
     let out: str = "PR #${watch.number}"
-    if !title.trim().is_empty() { out.push(" \"${cap(one_line(title), TITLE_LIMIT)}\"") }
+    if !title.trim().is_empty() { out.push(" ${fence.inline(cap(one_line(title), TITLE_LIMIT))}") }
     if data.pull_parts(watch.url) is .Some((repo, _)) { out.push(" ($repo)") }
     out.push(": ${std.text.join(news, ", ")}")
     if now.state == .Open { out.push(". Now: ${pull_summary(now)}") }
@@ -108,7 +109,7 @@ priv fn tell_watchers(
                 heard_pull(mut boards.boards[b].value, who.thread_id, watch.url, stands)
                 continue
             }
-            if is_left_alone(boards, watch) || is_on_its_way(boards, board.id, seat, watch.url) { continue }
+            if boards.is_left_alone(watch) || boards.is_on_its_way(board.id, seat, watch.url) { continue }
             lines.push(watched_line(watch, pull.title, news, stands, fence))
             notes.push(.Pull { url: watch.url.clone(), seen: stands })
             if stands.state != .Open { any_over = true }
@@ -128,19 +129,4 @@ priv fn end_watches(mut boards: data.Workspace, b: u64, at: base.Moment) {
     boards.boards[b].value.watched_prs = board.watched_prs.filter({ watch =>
         board.completed_at.is_none() && at.ms <= watch.value.since.plus(WATCHED_FOR).ms && sitting.any({ one => data.same_thread(one, watch.value.thread_id) })
     })
-}
-
-/// A message to that seat about the pull request hasn't got through yet. One that was given up is on its way no more.
-priv fn is_on_its_way(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, url: str) -> bool {
-    boards.outbox.any({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() && l.value.lines.any({ line =>
-        line.value.notes.any({ note => if note is .Pull { url: told, .. } { data.pull_key(told) == data.pull_key(url) } else { false } })
-    }) })
-}
-
-/// Its card is the user's own.
-priv fn is_left_alone(boards: data.Workspace, watch: data.PrWatch) -> bool {
-    for card in boards.cards[..] {
-        if if watch.card_id is .Some(id) { card.value.id == id } else { has_pull(card.value, watch.url) } { return card.value.hands_off ?? false }
-    }
-    false
 }
