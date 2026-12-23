@@ -1,0 +1,355 @@
+/// The main loop: input, update, layout, placing native views, showing the frame, waiting. Blood's own `ui.app.Runner`
+/// lays out and shows in one go, so a native view would trail by a frame.
+///
+/// A window draws only when something in it changed and someone can see it. Timers run either way.
+namespace shell
+
+/// While something moves, the display's ticks end the wait; this is for a display that went away.
+priv const TICK_MS: u64 = 100
+priv const LONG_MS: u64 = 60_000
+/// How soon to try again when the display took no picture: quickly at first, then rarely, as a display that sleeps takes none
+/// for hours.
+priv const AGAIN_MS: [u64; 6] = [4, 8, 16, 60, 250, 1_000]
+/// How often one frame may be drawn again because rows turned out higher or lower than guessed.
+priv const PASSES: u64 = 4
+/// How many views a window starts out with room for. It grows by itself.
+priv const ROOM: u64 = 256
+
+priv struct Pane<Win, Msg> {
+    win: Win
+    title: str
+    shell: ui.Window
+    scene: ui.Scene<Msg>
+    /// Whether the app wants it on screen, whether it has been put there, and whether anyone can see it.
+    wanted: bool = false
+    shown: bool = false
+    seen: bool = false
+    /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
+    gone: bool = false
+    /// Whether the display wakes us for each of its frames.
+    ticking: bool = false
+    /// How many times in a row its newest frame didn't get on screen.
+    misses: u64 = 0
+}
+
+pub struct Loop<A, Win, Msg> {
+    priv seat: Seat<A, Win>
+    priv panes: Vec<Pane<Win, Msg>> = []
+    /// What AppKit was last told, so that it hears only of changes.
+    priv system: Option<System> = .None
+    priv tints: Vec<f32> = []
+    priv bar: Menu<Msg>
+    /// Whether the app may want another menu bar than `bar`.
+    priv bar_old: bool = false
+    priv opened: u64 = 0
+    /// The last of the app's own times that was answered.
+    priv looked: Option<u64> = .None
+    priv live: std.ffi.CFn<ui.LiveEventCAbi>
+    priv quit: bool = false
+}
+
+/// `live` is the app's own exported function that calls `live_frame`: C can't call a generic one.
+pub fn Loop.open<A: App<Win, Msg>, Win, Msg>(move app: A, live: std.ffi.CFn<ui.LiveEventCAbi>) -> Loop<A, Win, Msg> needs { Native } {
+    Native.start()
+    Loop { live, bar: Menu.new<Msg>(), seat: Seat { app: move app, win: .None } }
+}
+
+/// The app as Blood's own functions take it: they know nothing of windows, so it says which one is being drawn.
+@derive(Copy)
+priv struct Seat<A, Win> { app: A, win: Option<Win>, changed: bool = true }
+
+impl<A: App<Win, Msg>, Win, Msg> ui.App<Msg> for Seat<A, Win> {
+    fn draw(s: Self, mut v: ui.View<Msg>) {
+        if s.win is .Some(win) { App.draw(s.app, win, mut v) }
+    }
+    fn on(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        s.changed = true
+        App.update(mut s.app, msg, mut cmds)
+    }
+}
+
+/// Hands the app a message, as if a view had sent it.
+pub fn Loop.send<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move msg: Msg) {
+    if l.panes.len() == 0 { return }
+    l.seat.win = .Some(l.panes[0].win)
+    ui.dispatch(mut l.panes[0].scene, mut l.seat, msg)
+    if l.panes[0].scene.quit { l.quit = true }
+}
+
+priv fn Loop.hear<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, event: Event<Win>) {
+    if App.hear(l.seat.app, event) is .Some(msg) { l.send(msg) }
+}
+
+/// Opens, shows and names windows as the app lists them now. It runs inside AppKit's own loops too, where the places in
+/// `panes` have to stay, so it only marks what is to close.
+priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let specs = App.windows(l.seat.app)
+    let look: ui.tokens.Theme = if App.theme(l.seat.app).look is .Dark { .Dark } else { .Light }
+    for p in mut l.panes { p.gone = !specs.view_of().any({ s => s.win == p.win }) }
+    for spec in move specs {
+        let win = spec.win
+        if !l.panes.view_of().any({ p => p.win == win }) {
+            let mode = ui.SurfaceMode.Standard { start_hidden: true, min_w_pt: spec.min_w, min_h_pt: spec.min_h }
+            let sh = ui.Window.open(spec.w, spec.h, spec.title, look, mode)
+            if !sh.is_open() { continue }
+            Native.watch(sh.host_handle())
+            l.opened += 1
+            let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, spec.w, spec.h)
+            if l.system is .Some(is) { scene.prefer(motion_of(is)) }
+            l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene })
+        }
+        for p in mut l.panes {
+            if p.win != win { continue }
+            let _ = p.shell.set_theme(look)
+            if p.title != spec.title {
+                p.title = spec.title.clone()
+                let _ = p.shell.set_title(spec.title)
+            }
+            // It comes up in `Pane.frame`, with its first frame already in it.
+            p.wanted = spec.shown
+            if p.shown && !p.wanted {
+                p.shell.set_visible(false)
+                p.shown = false
+            }
+        }
+    }
+}
+
+/// Closes the windows the app no longer lists. Only `turn` may, as nothing holds a place in `panes` there.
+fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost } {
+    let many = l.panes.len()
+    for i in 0..many {
+        let at = many - 1 - i
+        if !l.panes[at].gone { continue }
+        if l.panes.try_remove(at) is .Some(old) {
+            old.scene.close()
+            old.shell.close()
+        }
+    }
+}
+
+/// Tells AppKit what the app's state says now: windows and the colours of what moves. The menu bar waits for `sync_bar`.
+priv fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    if !l.seat.changed { return }
+    l.seat.changed = false
+    l.sync_windows()
+    for p in mut l.panes { p.scene.invalidate() }
+    l.bar_old = true
+    let tints: Vec<f32> = []
+    for tone in std.Variants.values<kit.Tone>() {
+        let c = App.theme(l.seat.app).color(tone)
+        for part in [c.r, c.g, c.b, c.a] { tints.push(part) }
+    }
+    if tints != l.tints {
+        Native.tints(tints)
+        l.tints = move tints
+    }
+}
+
+/// Puts up the menu bar the app wants now. Only `turn` may, once it has answered what was picked: a pick is a line of the bar
+/// it was made in, and the user may have that one open while AppKit is in a loop of its own.
+priv fn Loop.sync_bar<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { Native } {
+    if !l.bar_old { return }
+    l.bar_old = false
+    let bar = App.menus(l.seat.app)
+    if bar.lines() != l.bar.lines() { Native.bar(bar.lines()) }
+    l.bar = move bar
+}
+
+priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Reduced } else { .Full } }
+
+/// Has the display stop waking us. Blood tells it so only with a frame, so the last one is shown again.
+priv fn Pane.rest<Win, Msg>(mut p: Pane<Win, Msg>) needs { ui.WindowHost } {
+    let _ = p.shell.present(mut p.scene, .Idle, false)
+    p.ticking = false
+}
+
+/// Tells the app what changed around it.
+priv fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let bits = Native.system()
+    let is = System { dark: (bits & 1) != 0, contrast: (bits & 2) != 0, less_motion: (bits & 4) != 0 }
+    if l.system is .None || l.system is .Some(was) && was != is {
+        l.system = .Some(is)
+        for p in mut l.panes { p.scene.prefer(motion_of(is)) }
+        l.hear(.System { is })
+    }
+    for i in 0..l.panes.len() {
+        let host = l.panes[i].shell.host_handle()
+        let seen = l.panes[i].shown && Native.seen(host) == 1
+        if seen == l.panes[i].seen { continue }
+        l.panes[i].seen = seen
+        if !seen && l.panes[i].ticking { l.panes[i].rest() }
+        Native.moving_run(host, if seen { 1 } else { 0 })
+        let win = l.panes[i].win
+        l.hear(.Seen { win, seen })
+    }
+}
+
+/// Runs the timers that are due. Blood's own time only moves with events, and there may be none.
+priv fn Loop.run_timers<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) {
+    for p in mut l.panes {
+        if p.gone { continue }
+        p.scene.rebase_clock(now)
+        if p.scene.next_deadline_ns() is .Some(due) && due <= now {
+            l.seat.win = .Some(p.win)
+            p.scene.input(mut l.seat, .Tick { now_ns: now })
+        }
+    }
+}
+
+/// Has the windows drawn again when the app's own time has come.
+priv fn Loop.look_again<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>, now: u64) {
+    let due = App.due(l.seat.app)
+    if due == l.looked || !(due is .Some(at) && at <= now) { return }
+    l.looked = due
+    for p in mut l.panes { p.scene.invalidate() }
+}
+
+/// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
+fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let asks = App.asks(mut l.seat.app)
+    for ask in move asks {
+        match move ask {
+            .Menu { win, x, y, menu } => {
+                if l.panes.view_of().find_index({ p => p.win == win && !p.gone }) is .Some(i) {
+                    let picked = Native.popup(l.panes[i].shell.host_handle(), x, y, menu.lines())
+                    if sent_by(menu, picked) is .Some(msg) { l.send(msg) }
+                }
+            }
+            // Any window will do for these.
+            .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
+            .Say { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, true) }
+        }
+    }
+}
+
+/// How long to wait for the next event, in milliseconds. `misses` is for a frame that is drawn but not on screen: no
+/// event comes for it, so a longer wait would leave the old picture there.
+priv fn wait_ms(misses: u64, moving: bool, due: Option<u64>, now: u64) -> u64 {
+    let most = if misses > 0 { AGAIN_MS[std.num.min(misses, AGAIN_MS.len()) - 1] } else if moving { TICK_MS } else { LONG_MS }
+    let .Some(at) = due else { return most }
+    if at <= now { 0 } else { std.num.min((at - now) / 1_000_000 + 1, most) }
+}
+
+/// Lays out what changed, puts the native views where the new frame has their slots, and then shows both at once.
+priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
+    let kind: ui.engine.FrameKind = .Idle
+    seat.win = .Some(p.win)
+    for _pass in 0..PASSES {
+        let k = p.scene.step_host(seat, mut p.shell)
+        if k is .Idle { break }
+        kind = k
+        if !App.laid_out(mut seat.app, p.win, p.scene, ui.WindowHost.now_ns()) { break }
+        p.scene.invalidate()
+    }
+    let moving = p.scene.wants_frame_now()
+    if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
+        let slots: Vec<SlotAt> = [slot_at(s) for s in p.scene.surfaces()]
+        Native.slots_place(p.shell.host_handle(), slots, 0)
+        // The time it took, and 0 when Blood dropped the frame. It forgets it then, but still has it to show again.
+        p.misses = if p.shell.present(mut p.scene, kind, moving) == 0 { p.misses + 1 } else { 0 }
+        // Blood makes the view for a dialog as it shows the dialog's first frame, so what moves in it can't go in earlier.
+        if slots.view_of().any({ s => s.over == 1 }) { Native.slots_place(p.shell.host_handle(), slots, 1) }
+        p.ticking = moving
+    }
+    if p.wanted && !p.shown {
+        p.shell.set_visible(true)
+        p.shown = true
+    }
+}
+
+priv fn slot_at(s: ui.engine.SurfacePlacement) -> SlotAt {
+    let shown: u32 = if s.visible { 1 } else { 0 }
+    let over: u32 = if s.overlay { 1 } else { 0 }
+    SlotAt { id: s.slot_id, shown, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h, clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl, over }
+}
+
+/// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native } {
+    l.refresh()
+    if l.quit || l.panes.len() == 0 { return false }
+    l.look_around()
+    let now = ui.WindowHost.now_ns()
+    l.run_timers(now)
+    l.look_again(now)
+    l.refresh()
+    let misses: u64 = 0
+    let moving = false
+    let due: Option<u64> = .None
+    for p in mut l.panes {
+        if p.gone { continue }
+        if p.seen || p.wanted && !p.shown { p.frame(mut l.seat) }
+        // The window that missed least decides how soon to try again.
+        if p.seen && p.misses > 0 && (misses == 0 || p.misses < misses) { misses = p.misses }
+        moving = moving || p.seen && p.scene.wants_frame_now()
+        if p.scene.next_deadline_ns() is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+    }
+    // Only now, as `laid_out` may have just set it.
+    let own = App.due(l.seat.app)
+    if own != l.looked && own is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+    l.sync_bar()
+    l.do_asks()
+    l.close_gone()
+    if l.panes.len() == 0 { return false }
+    let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let events: [ui.engine.HostEvent; 32] = [none; 32]
+    let wait = if l.seat.changed { 0 } else { wait_ms(misses, moving, due, ui.WindowHost.now_ns()) }
+    for i in 0..l.panes.len() {
+        // The first one's wait ends for an event of any window.
+        let n = l.poll(i, if i == 0 { wait } else { 0 }, mut events)
+        for ev in events[0..n] { l.route(i, ev) }
+    }
+    loop {
+        let line = Native.bar_picked()
+        if line < 0 { break }
+        if sent_by(l.bar, line) is .Some(msg) { l.send(msg) }
+    }
+    !l.quit
+}
+
+/// Waits for a window's events. While someone drags the window's edge or has a menu open, AppKit doesn't come back from
+/// here; it calls `live_frame` instead, for which the whole loop has to lie where that can find it.
+priv fn Loop.poll<A: std.Storable, Win: std.Storable, Msg: std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, wait: u64, mut events: [ui.engine.HostEvent]) -> u64 needs { ui.WindowHost } {
+    let host = l.panes[i].shell.host_handle()
+    let live = l.live
+    let place = std.hot.box_new<Loop<A, Win, Msg>>(move l)
+    let n = ui.WindowHost.poll_live(host, wait, mut events, .Some(live), place)
+    l = std.hot.box_into_inner<Loop<A, Win, Msg>>(place)
+    n
+}
+
+/// Draws a window at its new size, or its next frame, from inside AppKit's own loop. 1 when that was done.
+pub fn live_frame<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.WindowHost, Native } {
+    let l = std.hot.box_take<Loop<A, Win, Msg>>(place)
+    let found = l.panes.view_of().find_index({ p => p.shell.host_handle() == host })
+    if found is .Some(i) {
+        l.route(i, ev)
+        // What only `turn` does, such as closing a window, shouldn't wait for the next event.
+        if l.seat.changed { Native.wake() }
+        l.refresh()
+        if l.panes[i].seen && !l.panes[i].gone { l.panes[i].frame(mut l.seat) }
+    }
+    std.hot.box_put<Loop<A, Win, Msg>>(place, move l)
+    if found is .Some(_) { 1 } else { 0 }
+}
+
+/// Gives one event to the window it is for.
+priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, ev: ui.engine.HostEvent) needs { ui.WindowHost, Native } {
+    let win = l.panes[i].win
+    let quits = ev.kind == ui.engine.EV_QUIT
+    if quits && (ev.mods & ui.QUIT_APP) != 0 { return l.hear(.QuitAsked) }
+    if ev.kind == ui.EV_REOPEN { return l.hear(.Reopened) }
+    // An event before this one may have ended the window, and the app can't draw it then.
+    if l.panes[i].gone || l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }
+    if quits { return l.hear(.CloseAsked { win }) }
+    let goes_on = l.panes[i].take(mut l.seat, ev)
+    if !goes_on { l.quit = true }
+}
+
+/// False when the app asked to end.
+priv fn Pane.take<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Native } {
+    // A key has to find what the click before it opened, so that is laid out first.
+    if p.seen && p.scene.needs_routes_step() && ui.engine.ev_needs_routes(ev) { p.frame(mut seat) }
+    seat.win = .Some(p.win)
+    p.shell.route_event(ev, mut p.scene, mut seat)
+}

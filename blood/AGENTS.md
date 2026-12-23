@@ -14,6 +14,10 @@ blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itsel
 
 Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
 
+**At every Blood update**, also play `drive/play.sh windows dialog` and `mac menus`. `shell/native/` knows two things about Blood's
+views that Blood doesn't promise: the one for dialogs is of the class `UiOverlayMetalView` (`slots.m`), and all their classes
+start with `Ui` (`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell.
+
 **GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
 branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
 
@@ -28,8 +32,11 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `shell` | `base`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
+| `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
 | `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
+| `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
+| `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
@@ -60,14 +67,18 @@ Put a new colour or size in those tables, never in a screen.
 
 ## Line budget
 
-`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Tests are
-`*_tests.blood` and `scripts/`. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
+`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
+comment says what counts as a test. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
 not by dense code or less error handling. If you will go over, say why before you write it.
+**Only the captain lets a step go over.** After their yes, and not before, it gets an `accepted` line in `budget.txt`, and the
+PR text says that they agreed. `check.sh` prints it every time. It is no room for more code: the plan's total stays.
 
 ## Tests
 
 - `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
 - Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
+  `not covered: why` means never, `later: step 6: why` means then.
+- **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.

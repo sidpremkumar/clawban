@@ -1,0 +1,90 @@
+/// The boards, and `workspace.json` that holds them. Only the engine has these. They stay JSON, so what this program
+/// doesn't know is saved as it was read.
+namespace proof.engine
+
+/// How many changes are remembered: more than can be under way at once. An older one that is asked for again would be made
+/// again.
+const MOST_CHANGES: u64 = 200
+const MOST_FILE: u64 = 536_870_912
+
+pub struct Boards {
+    priv folder: str
+    /// All of the file. Under `changes` it has `{"id", "card", "note"}` of the last changes, the newest at the end: in the same
+    /// file as the cards, so that a change and its id are saved together or not at all.
+    priv root: std.json.Value
+}
+
+pub fn Boards.load(folder: str) -> Boards needs { std.sys.Fs } fails { proof.Refused } {
+    let path: str = std.path.join(folder, "workspace.json")
+    let bytes: std.bytes.Bytes = std.sys.Fs.read_regular_bounded_nofollow(path, MOST_FILE) catch {
+        e => fail proof.Refused { why: "can't read workspace.json: ${e.kind.message()}" },
+    }
+    let root: std.json.Value = std.json.Value.parse_bytes(bytes) ?? .Null
+    if root.get_view("boards").is_none() || root.get_view("cards").is_none() { fail proof.Refused { why: "workspace.json isn't Clawban's" } }
+    Boards { folder: folder.clone(), root: root }
+}
+
+/// A copy of the list under `key`.
+priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    if v.get_view(key) is .Some(.List { items }) { Vec { items: items.clone() } } else { [] }
+}
+
+/// `v` with `key` changed or added.
+priv fn with(v: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = v.clone() else { return v.clone() }
+    for i in 0..keys.len() {
+        if keys.get(i) != key { continue }
+        values.set(i, move value)
+        return .Object { keys: keys, values: values }
+    }
+    keys.push(key.clone())
+    values.push(move value)
+    .Object { keys: keys, values: values }
+}
+
+/// Every board with how many cards it has, as JSON.
+pub fn Boards.summary(b: Boards) -> str {
+    let counts: Map<str, u64> = Map.new()
+    for card in items(b.root, "cards") {
+        let on: str = proof.str_at(card, "boardID") ?? ""
+        counts.insert(on.clone(), (counts.get_cloned(on) ?? 0) + 1)
+    }
+    let out: Vec<str> = []
+    for board in items(b.root, "boards") {
+        let (id, name): (str, str) = (proof.str_at(board, "id") ?? "", proof.str_at(board, "name") ?? "")
+        out.push(proof.object([("id", proof.quoted(id)), ("name", proof.quoted(name)), ("cards", "${counts.get_cloned(id) ?? 0}")]))
+    }
+    proof.object([("boards", "[${std.text.join(out, ",")}]")])
+}
+
+/// Adds a line to a card's notes, once for each change id, and answers when it is on the disk. The answer is whether it
+/// had been made before.
+pub fn Boards.add_note(mut b: Boards, card: str, note: str, change: str) -> bool
+    needs { std.sys.Env, std.sys.Fs } fails { proof.Refused } {
+    if card.is_empty() || note.is_empty() || change.is_empty() { fail proof.Refused { why: "A note needs a card, a text and an id." } }
+    let changes: Vec<std.json.Value> = items(b.root, "changes")
+    for made in changes {
+        if (proof.str_at(made, "id") ?? "") != change { continue }
+        if (proof.str_at(made, "card") ?? "") == card && (proof.str_at(made, "note") ?? "") == note { return true }
+        fail proof.Refused { why: "change_id $change was used for another change. Use a new one." }
+    }
+    let cards: Vec<std.json.Value> = items(b.root, "cards")
+    let .Some(at) = cards.find_index({ c => (proof.str_at(c, "id") ?? "") == card }) else {
+        fail proof.Refused { why: "There is no card $card." }
+    }
+    let before: str = proof.str_at(cards[at], "notes") ?? ""
+    let notes: str = if before.is_empty() { note.clone() } else { "$before\n$note" }
+    cards[at] = with(cards[at], "notes", .Str { value: notes })
+    let made: str = proof.object([("id", proof.quoted(change)), ("card", proof.quoted(card)), ("note", proof.quoted(note))])
+    changes.push(std.json.Value.parse(made) ?? .Null)
+    while changes.len() > MOST_CHANGES { let _ = changes.remove(0) ?? .Null }
+    let next: std.json.Value = with(b.root, "cards", .List { items: cards.items })
+    next = with(next, "changes", .List { items: changes.items })
+    proof.trap_if_asked(b.folder, "engine-before-save")
+    proof.replace(std.path.join(b.folder, "workspace.json"), std.json.encode_pretty(next)) catch {
+        e => fail proof.Refused { why: "The change wasn't made, the disk refused it: ${e.kind.message()}" },
+    }
+    b.root = next
+    proof.trap_if_asked(b.folder, "engine-after-save")
+    false
+}

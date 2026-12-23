@@ -1,0 +1,74 @@
+namespace proof.server
+
+priv fn status(text: str) -> u64 {
+    try {
+        if Request.parse(std.bytes.of_str(text))?.is_some() { 200 } else { 0 }
+    } catch { Malformed { status, .. } => status }
+}
+
+test "a request is read once it is whole" {
+    let text: str = "POST /call HTTP/1.1\r\nHost: LOCALHOST:5\r\nauthorization: Bearer abc\r\nContent-Length: 4\r\n\r\n{é}"
+    let .Some(r) = Request.parse(std.bytes.of_str(text))? else { assert false; return }
+    assert r.asks == "POST /call" && r.headers.get("host")? == "LOCALHOST:5" && r.headers.get("authorization")? == "Bearer abc" && r.body == "{é}"
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    for n in 0..bytes.len() { assert Request.parse(bytes.view_of()[0..n])?.is_none() }
+}
+
+test "a request that isn't clear is refused" {
+    assert status("GET /health HTTP/1.1\r\nHost: a\r\n\r\n") == 200
+    assert status("GET\r\n\r\n") == 400
+    assert status("GET / HTTP/1.1\r\nno colon\r\n\r\n") == 400
+    assert status("GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n") == 400
+    assert status("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == 400
+    for length in ["-1", "+1", "1, 1", "0x1", ""] { assert status("POST / HTTP/1.1\r\nContent-Length: $length\r\n\r\n") == 400 }
+    for length in ["8388609", "99999999999999999999999"] {
+        assert status("POST / HTTP/1.1\r\nContent-Length: $length\r\n\r\n") == 413
+    }
+    assert status("GET /${"a".repeat(20_000)}") == 400
+}
+
+test "only the whole token is the token" {
+    provide { Same } {
+        assert is_same("abc", "abc") && !is_same("abd", "abc") && !is_same("bbc", "abc")
+        assert !is_same("ab", "abc") && !is_same("", "abc") && !is_same("abcd", "abc")
+    }
+}
+
+test "each change gets an id, and the agent's own is kept" {
+    provide { std.sys.Host } {
+        let own: Ask = Ask.parse(r#"{"name":"clawban_add_note","arguments":{"card":"C","note":"n","change_id":"mine"}}"#)?
+        assert own.change == Option<str>.Some("mine") && own.line.contains(r#""id":"mine""#)
+        let given: Ask = Ask.parse(r#"{"name":"clawban_add_note","arguments":{"card":"C","note":"n"}}"#)?
+        assert (given.change ?? "").len() == 32 && given.unanswered(true).contains(given.change ?? "none")
+        assert (try Ask.parse(r#"{"name":"clawban_other"}"#)).is_err() && (try Ask.parse("nonsense")).is_err()
+    }
+}
+
+test "an engine that ends between being reached and being asked is noticed" {
+    provide { std.sys.Host, Same } {
+        std.sys.Process.ignore_sigpipe()
+        let here: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(LOOPBACK), 0)
+        let listener: std.os.Fd = std.sys.Net.listen(here, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let hub: proof.Hub = proof.Hub.open(listener)?
+        let links: Vec<Option<u64>> = []
+        for _ in 0..2 {
+            let (ours, engines): (std.os.Fd, std.os.Fd) = std.sys.Unix.pair()?
+            std.sys.Net.close_quiet(move engines)
+            links.push(ask_on(mut hub, move ours, "{}"))
+        }
+        assert links[0].is_some() && links[1].is_some()
+        let caller: u64 = 99
+        let ask: Ask = Ask.parse(r#"{"name":"clawban_list_boards"}"#)?
+        let s: Server = Server {
+            home: "", port: 0, token: "", calls: Map.new(), engine: links[0], alone_since: 0, retry_at: 0
+        }
+        s.calls.insert(caller, Call { ask: ask, link: links[1], lost: 0 })
+        for event in hub.next(0)? {
+            if event is .Gone { id } { s.gone(mut hub, id) }
+        }
+        // Both are asked again: the server neither waits for ever nor lives on without an engine.
+        assert s.engine.is_none() && s.alone_since > 0
+        assert s.caller_of(.None) == .Some(caller)
+    }
+}

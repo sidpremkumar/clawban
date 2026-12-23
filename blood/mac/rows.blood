@@ -1,0 +1,57 @@
+/// Stands in for the screens until their cards bring them: rows that scroll, with everything the shell offers in them.
+namespace mac
+
+priv const ROWS: u64 = 60
+priv const MOVES: [(kit.Motion, kit.Tone, str); 5] = [
+    (.Spinner, .Text, "Checking the snow depth"),
+    (.Pulse, .Amber, "Asks which map tiles to use"),
+    (.Comet, .Blue, "Drawing the trail map"),
+    (.Loading, .Blue, "Syncing with Linear"),
+    (.Shimmer, .Text, "Starting"),
+]
+
+priv fn row_menu(row: u64) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    m.item("Open Card ${row + 1}", .Do { it: .FindAgent })
+    m.begin("Move to")
+    m.item("Doing", .Do { it: .Forward })
+    m.item("Done", .Do { it: .Back })
+    m.end()
+    m.line()
+    m.danger("Delete Card…", .Do { it: .BoardSettings })
+    m
+}
+
+priv fn draw_row(t: kit.Theme, row: u64, mut v: ui.View<Msg>) {
+    let (motion, tone, says) = MOVES[row % 5]
+    let side = t.scaled(12.0)
+    let (w, h): (ui.Sizing, ui.Sizing) = match motion {
+        .Spinner | .Pulse => (.Fixed { pt: side }, .Fixed { pt: side })
+        .Comet => (.Fixed { pt: 60.0 }, .Fixed { pt: 24.0 })
+        .Loading => (.Fixed { pt: 60.0 }, .Fixed { pt: 2.0 })
+        .Shimmer => (.Fixed { pt: 60.0 }, .Fixed { pt: 16.0 })
+    }
+    let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_LG) })
+    v.row("card-$row", ui.Box { w: .Fill, h: .Fixed { pt: t.scaled(44.0) }, gap: kit.SPACE_LG, align: .Center, style: card }) { mut v =>
+        v.on_click(.Choose { row })
+        kit.moving(mut v, "moves", motion, tone, w, h, kit.RADIUS_MD)
+        v.text("says", "$says, card ${row + 1}", v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.Text)) }))
+    }
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } if button is .Right => .Send(Msg.RowMenu { row, x: e.rect.x + e.x, y: e.rect.y + e.y })
+        _ => .Pass
+    } }
+}
+
+priv fn draw_rows(a: Mac, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let back = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_XL) })
+    v.col("window", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_LG, style: back }) { mut v =>
+        // Below the window's own buttons.
+        v.row("top", ui.Box { h: .Fixed { pt: 16.0 } }) { mut _v => }
+        v.text("said", a.said, v.style(ui.Style { font: t.font(.Title), color: .Some(t.color(.Text)) }))
+        v.scroll("rows", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD }) { mut v =>
+            for row in 0..ROWS { draw_row(t, row, mut v) }
+        }
+    }
+}

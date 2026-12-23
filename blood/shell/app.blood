@@ -1,0 +1,63 @@
+/// What an app gives the loop: its windows, how each is drawn, and what a message does. None of it calls the system, so
+/// all of it can be tested without a window.
+namespace shell
+
+/// One window the app has.
+pub struct Spec<Win> {
+    pub win: Win
+    pub title: str
+    pub w: f32
+    pub h: f32
+    pub min_w: f32 = 0.0
+    pub min_h: f32 = 0.0
+    /// False puts the window away. Its timers still run, unlike those of a window that leaves the list, which closes.
+    pub shown: bool = true
+}
+
+/// What happened outside the app's own views.
+@derive(Copy, Eq, Show)
+pub enum Event<Win> {
+    /// The window's red button or ⌘W. It stays open until the app changes its list of windows.
+    CloseAsked { win: Win }
+    QuitAsked
+    /// A click on the app's Dock icon.
+    Reopened
+    /// The window came into view or left it: hidden, minimised, covered, on another space.
+    Seen { win: Win, seen: bool }
+    /// First thing, and whenever it changes.
+    System { is: System }
+}
+
+/// What the user set for the whole Mac.
+@derive(Copy, Eq, Show)
+pub struct System {
+    pub dark: bool = false
+    pub contrast: bool = false
+    pub less_motion: bool = false
+}
+
+/// What only the loop can do for an app. An update leaves them in the app's state, and `asks` hands them over.
+pub enum Ask<Win, Msg> {
+    /// Opens a menu at a point of the window's content. The picked item's message comes back like any other.
+    Menu { win: Win, x: f32, y: f32, menu: Menu<Msg> }
+    Copy { text: str }
+    /// Has VoiceOver say something.
+    Say { text: str }
+}
+
+pub trait App<Win, Msg> {
+    fn theme(a: Self) -> view kit.Theme
+    /// The menu bar. The first menu goes into the app's own, which macOS names.
+    fn menus(a: Self) -> Menu<Msg>
+    fn windows(a: Self) -> Vec<Spec<Win>>
+    fn draw(a: Self, win: Win, mut v: ui.View<Msg>)
+    fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>)
+    /// The message an event is for this app, if it cares.
+    fn hear(a: Self, event: Event<Win>) -> Option<Msg>
+    fn asks(mut a: Self) -> Vec<Ask<Win, Msg>>
+    /// Looks at a frame before it is shown, such as to learn how high rows turned out. True draws it again.
+    fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool
+    /// When to draw again even if nothing happens until then, such as for a tooltip, on the clock of `laid_out`. Each time
+    /// counts once.
+    fn due(a: Self) -> Option<u64>
+}
