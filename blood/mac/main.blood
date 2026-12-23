@@ -1,0 +1,34 @@
+namespace mac
+
+@derive(Copy, Eq)
+pub enum Win { Main }
+
+@derive(Copy)
+pub enum Msg { Quit }
+
+priv fn shell(t: kit.Theme, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Main, "Clawban", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: 1090.0, h: 720.0 }, min: .Some(ui.app.Size { w: 640.0, h: 400.0 }) }
+        theme: if t.look is .Dark { .Dark } else { .Light }
+    })
+    sh.on_quit(.Quit)
+}
+
+priv fn draw(_win: Win, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.col("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut _v => }
+}
+
+priv fn update(mut _t: kit.Theme, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg { .Quit => cmds.quit() }
+}
+
+/// `mac [light|dark]`. Following the system comes with the native code in `shell`.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let t = kit.Theme.new(if std.sys.Env.arg(0) is .Some(look) && look == "light" { .Light } else { .Dark })
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        while r.next(mut t, shell, draw, update) {}
+        0
+    }
+}

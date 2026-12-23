@@ -1,0 +1,31 @@
+namespace kit
+
+test "every tone has one row, and the drawn colour is the one written" {
+    let rows: [u64; 35] = [0; 35]
+    for s in shades() { rows[std.arena.Ordinal.index(s.tone)] += 1 }
+    for n in rows { assert n == 1 }
+    let drawn = rgb(92.0 / 255.0, 133.0 / 255.0, 1.0).color()
+    assert ui.linear_to_srgb_u8(drawn.r) == 92 && ui.linear_to_srgb_u8(drawn.g) == 133 && ui.linear_to_srgb_u8(drawn.b) == 255
+    assert Theme.new(.Dark).color(.Hairline) == white(0.07).color()
+    assert Theme.new(.Light).color(.Hairline) == black(0.075).color()
+}
+
+test "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" {
+    let sizes: Vec<f32> = [r.points(.Mac) for r in std.Variants.values<TextRole>()]
+    assert sizes == [14.0, 12.5, 11.0, 11.0, 10.0]
+    for r in std.Variants.values<TextRole>() { assert r.points(.IPhone) > r.points(.Mac) }
+    let zoom = Zoom.actual()
+    for _ in 0..5 { zoom = zoom.larger() }
+    assert Theme.new(.Dark, .Mac, zoom).font(.Title).effective_pt() == 21.0
+    for _ in 0..20 { zoom = zoom.larger() }
+    assert zoom.factor() == 1.8
+    for _ in 0..20 { zoom = zoom.smaller() }
+    assert zoom.factor() == 0.7
+}
+
+test "the look follows the system or overrides it" {
+    assert LookMode.System.resolve(true) is .Dark
+    assert LookMode.System.resolve(false) is .Light
+    assert LookMode.Light.resolve(true) is .Light
+    assert LookMode.Dark.resolve(false) is .Dark
+}

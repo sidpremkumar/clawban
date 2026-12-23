@@ -1,0 +1,43 @@
+/// What every part of the kit is drawn with: colours ready for drawing, and sizes at the user's zoom. Make one when either
+/// changes and hand it down; reading from it costs nothing.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Look { Dark, Light }
+
+/// What someone picked in Settings.
+@derive(Copy, Eq, Show)
+pub enum LookMode { System, Dark, Light }
+
+pub fn LookMode.resolve(mode: LookMode, system_dark: bool) -> Look {
+    match mode {
+        .Dark => .Dark
+        .Light => .Light
+        .System => if system_dark { .Dark } else { .Light }
+    }
+}
+
+pub struct Theme {
+    pub look: Look
+    pub device: Device
+    pub zoom: Zoom
+    priv colors: [ui.Color; 35]
+}
+
+pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual()) -> Theme {
+    let colors: [ui.Color; 35] = [ui.Color.clear(); 35]
+    for s in shades() {
+        colors[std.arena.Ordinal.index(s.tone)] = if look is .Dark { s.dark.color() } else { s.light.color() }
+    }
+    Theme { look, device, zoom, colors }
+}
+
+pub fn Theme.color(t: Theme, tone: Tone) -> ui.Color { t.colors[std.arena.Ordinal.index(tone)] }
+
+/// The font of a text role, at the zoom.
+pub fn Theme.font(t: Theme, role: TextRole) -> ui.Font {
+    ui.Font.sized(t.scaled(role.points(t.device)), role.face())
+}
+
+/// A height or width that has to grow with the text in it. Gaps and padding stay as they are.
+pub fn Theme.scaled(t: Theme, points: f32) -> f32 { points * t.zoom.factor() }
