@@ -48,7 +48,7 @@ line here is open**, that is until every line says "merged".
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
-| Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
+| Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | in PR #625 | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | not begun |  |
@@ -74,12 +74,12 @@ line here is open**, that is until every line says "merged".
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
-| The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
+| The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | not begun | 75 / 30 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
-| New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
+| New Session: the form for a board | 8 | 6g | in PR #626 | 351 / 184, without its agents |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
