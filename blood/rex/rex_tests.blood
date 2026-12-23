@@ -32,6 +32,16 @@ fn session(blocks: Vec<str>) -> outside.Ran {
     ok("{\"session_id\":\"$SESSION\",\"label\":\"s\",\"windows\":[{\"window_id\":\"$WINDOW\",\"label\":\"w\",\"layers\":[{\"blocks\":[]},{\"blocks\":[$list]}]}]}")
 }
 
+/// Answers about [[SESSION]] that leave open whether the pane is in it.
+fn torn() -> Vec<outside.Ran> {
+    let odd: Vec<str> = [
+        "", ",\"windows\":null", ",\"windows\":{}", ",\"windows\":[7]", ",\"windows\":[{\"window_id\":7,\"blocks\":[]}]", ",\"windows\":[{\"window_id\":\"$WINDOW\"}]"
+        ",\"windows\":[{\"window_id\":\"$WINDOW\",\"layers\":[{}]}]", ",\"windows\":[{\"window_id\":\"$WINDOW\",\"blocks\":[{\"block_id\":\"--x\"}]}]"
+        ",\"windows\":[{\"window_id\":\"$WINDOW\",\"layers\":[{\"blocks\":[null]}]}]"
+    ]
+    [ok("{\"session_id\":\"$SESSION\"$rest}") for rest in odd]
+}
+
 fn runs() -> outside.Ran { ok(r#"{"last_exit":null,"foreground":{"name":"claude","argv0":"claude"}}"#) }
 
 /// All that a test keeps: what Rex answers, what is known, and the secrets.
