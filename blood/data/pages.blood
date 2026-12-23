@@ -146,6 +146,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub main_canvas: Option<base.TextId<base.of.Canvas>> = .None
     /// Cards whose agent is being started.
     pub starting: Vec<base.Id<base.of.Card>> = []
+    /// Seats whose thread is gone. Only the user puts somebody new there.
+    pub lost: Vec<Seat> = []
 }
 
 @derive(std.Json, Eq) pub struct CardPage {
@@ -221,6 +223,8 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
     pub items: Vec<ChatItem> = []
     /// What the agent has now, as far as its app says so.
     pub model: Option<T3Model> = .None, pub options: Vec<ModelOption> = []
+    /// How full the session of a coordinator is, once that was measured.
+    pub filled: Option<Filled> = .None
     /// Whether there are older ones.
     pub more: bool = false, pub requests: Vec<Request> = [], pub thread: Thread
     /// Messages that wait for the agent's turn to end.
