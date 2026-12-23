@@ -4,6 +4,10 @@ namespace missions
 /// `D1 Ask on conflict; D2 50`.
 fn decisions(m: data.Mission) -> str { std.text.join(m.decisions.map { d => "D${d.value.number} ${d.value.answer}" }, "; ") }
 
+fn planning_started(m: data.Mission) -> str {
+    "[Clawban] The user started planning mission \"${m.title}\" (${m.goal}). Autonomy: ${std.text.lower(autonomy_name(m.autonomy))}. You are in the Plan phase: don't create cards or start agents for it yet. Ask one decision at a time with `clawban_mission_ask`, and keep what you assume in `clawban_update_mission` agent_defaults. When the decisions are in, submit the plan as stages with `clawban_submit_plan`; the cards are made only when the user approves it."
+}
+
 fn declined(m: data.Mission) -> str {
     "[Clawban] The user said not now to mission \"${m.title}\". Drop it; don't propose it again unless they ask."
 }
@@ -15,6 +19,17 @@ fn answered(m: data.Mission, d: data.Decision) -> str {
 fn kept_planning(m: data.Mission, note: Option<str>) -> str {
     let more: str = if filled(note) is .Some(said) { " They said: $said" } else { " Ask them what's missing, one decision at a time." }
     "[Clawban] The user wants to keep planning mission \"${m.title}\" instead of approving it. It's back in Plan; no cards were made.$more Resubmit with `clawban_submit_plan` when it's ready."
+}
+
+/// The user turned to this mission. Its coordinator puts the one before away and reads this one.
+fn focus(m: data.Mission, before: Option<str>) -> str {
+    let s: str = "[Clawban] The user switched to mission \"${m.title}\" (phase: ${phase_name(m.phase)})."
+    if before is .Some(title) { s.push(" First save where \"$title\" stands in its notes with `clawban_update_mission`.") }
+    s.push(" Goal: ${m.goal}.")
+    if !m.decisions.is_empty() { s.push(" Decisions so far: ${decisions(m)}.") }
+    if !m.questions.is_empty() { s.push(" ${m.questions.len()} question(s) still wait on the user.") }
+    if filled(m.notes) is .Some(notes) { s.push(" Your notes: $notes") }
+    s
 }
 
 /// What a stage builds on, how big it is and what it writes, as far as the plan says.
