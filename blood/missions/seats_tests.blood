@@ -38,8 +38,8 @@ test "a new mission's mate is told, and so is the captain" {
     let gone: data.Coordinator = data.Coordinator { settled: .Some(true), ..seated("t-3") }
     w.gets_mate(gone)
     assert w.mate() == "t-3"
-    w.phase(.Done)
-    w.gets_mate(seated("t-4"))
+    for over in [data.Phase.Cancelled, .Done] { w.phase(over); assert w.seats(seated("t-4"), "t-3").contains("That mission was over") && w.mate() == "t-3" }
+    w.gets_mate(seated("t-3"))
     w.gets_mate(gone)
     assert w.mate() == "t-3 settled"
 }

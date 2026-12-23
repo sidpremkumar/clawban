@@ -8,6 +8,7 @@ priv fn is_fresh(m: data.Mission) -> bool {
 }
 
 const TAKEN: str = "Somebody else took that mission over, or its mate left, while this one started."
+const OVER: str = "That mission was over by the time its new mate had started."
 
 /// A mission's mate was started, replaced or settled. `was` is who had the mission when that began.
 fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Option<base.TextId<base.of.Thread>>) fails { data.Refused } {
@@ -18,7 +19,11 @@ fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Op
         }
         return
     }
-    if !is_open(m.phase) { return }
+    if !is_open(m.phase) {
+        // Said twice, it had the mission already. Anybody else would stay behind with nothing to do.
+        if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) { return }
+        fail no(OVER, m.title)
+    }
     if has_mate(m) && m.mate is .Some(there) {
         if data.same_thread(there.value.thread_id, now.thread_id) {
             m.mate = .Some(json.Kept<data.Coordinator> { value: now.clone(), extras: there.extras.clone() })
