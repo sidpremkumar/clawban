@@ -169,6 +169,8 @@ pub struct CardDraft {
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
     /// With a `note` the engine reports `Noticed.NoteTold` once the message got through, and only then.
     Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, note: Option<MissionNote> }
+    /// Settles the thread of whoever sits there, or takes it back out. Only `Outcome.next` has it, when a board is completed or reopened.
+    Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
     NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
@@ -207,7 +209,8 @@ pub struct CardDraft {
     /// A canvas with an id that is there gets a new version.
     Publish { board: base.Id<base.of.Board>, canvas: CanvasDraft, html: str }
     Favorite { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, on: bool }
-    Delete { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
+    /// An agent takes away a favorite only `with_favorite`, which is for when the user asked for it.
+    Delete { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, with_favorite: bool = false }
     ForMission { mission: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>> }
     Link { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, title: Option<str> }
     Unlink { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }

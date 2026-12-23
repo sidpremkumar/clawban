@@ -17,6 +17,13 @@ priv fn in_order(canvases: Vec<json.Kept<data.Canvas>>) -> Vec<json.Kept<data.Ca
     sorted
 }
 
+/// The board's own: the first as they are listed that is no mission's plan.
+priv fn main_canvas(boards: data.Workspace, board: data.Board) -> Option<base.TextId<base.of.Canvas>> {
+    let missions: Vec<json.Kept<data.Mission>> = boards.missions.lookup(board.id.text()) ?? []
+    for canvas in in_order(board.canvases) { if !missions.any({ mission => mission.value.canvas_id == .Some(canvas.value.id.clone()) }) { return .Some(canvas.value.id.clone()) } }
+    .None
+}
+
 /// The mission a canvas was drawn for, else the one that shows it as its plan.
 priv fn drawn_for(missions: Vec<json.Kept<data.Mission>>, canvas: data.Canvas) -> Option<data.Mission> {
     for mission in missions { if canvas.mission_id == .Some(mission.value.id) { return .Some(mission.value.clone()) } }
@@ -24,19 +31,19 @@ priv fn drawn_for(missions: Vec<json.Kept<data.Mission>>, canvas: data.Canvas) -
     .None
 }
 
-priv fn is_under_way(mission: data.Mission) -> bool { !(mission.phase is .Done | .Cancelled) }
-
 /// Why an agent may not delete the canvas. A mission's mate looks after its canvases, and everyone else after the others.
-priv fn check_delete(missions: Vec<json.Kept<data.Mission>>, canvas: data.Canvas, by: data.Caller) fails { data.Refused } {
+priv fn check_delete(missions: Vec<json.Kept<data.Mission>>, canvas: data.Canvas, with_favorite: bool, by: data.Caller) fails { data.Refused } {
     let owner: Option<data.Mission> = drawn_for(missions, canvas)
     if by is .MissionMate { mission: own, .. } {
         let .Some(mission) = owner.clone() else { fail no_for("That canvas is the board's, not your mission's. Ask the board's captain about it.", canvas.title) }
         if mission.id != own { fail no_for("That canvas belongs to another mission.", mission.title) }
     }
-    let .Some(mission) = owner else { return }
-    if !is_under_way(mission) { return }
-    if mission.mate.is_some() && !(by is .MissionMate { .. }) { fail no_for("That canvas belongs to a mission that is still open and has its own mate.", mission.title) }
-    if mission.canvas_id == .Some(canvas.id.clone()) { fail no_for("That canvas is the plan of a mission that is still open. Update it instead.", mission.title) }
+    if owner is .Some(mission) {
+        let open: bool = is_open(mission)
+        if open && mission.mate.is_some() && !(by is .MissionMate { .. }) { fail no_for("That canvas belongs to a mission that is still open and has its own mate.", mission.title) }
+        if open && mission.canvas_id == .Some(canvas.id.clone()) { fail no_for("That canvas is the plan of a mission that is still open. Update it instead.", mission.title) }
+    }
+    if (canvas.favorite ?? false) && !with_favorite { fail no_for("That canvas is a favorite, one of the main ones. Delete it only if the user asked for it, and say so.", canvas.title) }
 }
 
 /// Asks an agent to tidy up after a new canvas, and names what could go, the longest untouched first.
@@ -49,11 +56,11 @@ priv fn tidy_note(boards: data.Workspace, board: data.Board, new: base.TextId<ba
         let owner: Option<data.Mission> = drawn_for(missions, canvas.value)
         let theirs: bool = if by is .MissionMate { mission: own, .. } {
             if owner is .Some(mission) { mission.id == own } else { false }
-        } else if owner is .Some(mission) { !is_under_way(mission) || mission.mate.is_none() } else { true }
+        } else if owner is .Some(mission) { !is_open(mission) || mission.mate.is_none() } else { true }
         if !theirs { continue }
         count += 1
-        if canvas.value.id == new || (canvas.value.favorite ?? false) { continue }
-        let refused: bool = try { check_delete(missions, canvas.value, by)?; false } catch { data.Refused { .. } => true }
+        if canvas.value.id == new { continue }
+        let refused: bool = try { check_delete(missions, canvas.value, false, by)?; false } catch { data.Refused { .. } => true }
         if !refused { old.push(canvas.value.clone()) }
     }
     if count <= MANY_CANVASES || old.is_empty() { return .None }

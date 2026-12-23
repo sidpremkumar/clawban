@@ -3,8 +3,8 @@
 | Rust test | Blood |
 | --- | --- |
 | `clawban-domain/src/board/canvas.rs` `ordering_puts_favorites_first_then_newest` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
-| `clawban-domain/src/board/canvas.rs` `main_canvas_is_the_newest_favorite_else_the_newest` | later: step 6: `rules` |
-| `clawban-domain/src/board/canvas.rs` `mission_canvases_never_become_the_boards_canvas` | later: step 6: `rules` |
+| `clawban-domain/src/board/canvas.rs` `main_canvas_is_the_newest_favorite_else_the_newest` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
+| `clawban-domain/src/board/canvas.rs` `mission_canvases_never_become_the_boards_canvas` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
 | `clawban-domain/src/board/canvas_data.rs` `a_page_gets_the_columns_and_what_their_agents_do` | later: step 8: `screens.canvases`: what a page gets of its board, made of the `CardRow`s |
 | `clawban-domain/src/board/canvas_data.rs` `a_hands_off_cards_agent_is_not_shown` | later: step 8: `screens.canvases`: what a page gets of its board, made of the `CardRow`s |
 | `clawban-domain/src/board/card_refs.rs` `counts_match_next_bar_and_mission_definitions` | later: step 8: the bar over the board, with its counts and popovers |
@@ -28,7 +28,7 @@
 | `clawban-domain/src/board/tests.rs` `done_or_canceled_column_is_not_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/board/tests.rs` `needs_input_takes_precedence` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/board/tests.rs` `needs_you_count_lists_input_first` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards", `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
-| `clawban-domain/src/board/tests.rs` `plan_settles_finished_agents_and_skips_live_ones` | `rules/boards_tests.blood` "completing a board settles the agents that are done, and leaves the others alone". Its captain, minion and mates have no command to be settled by yet, and the words of the question are the sidebar's |
+| `clawban-domain/src/board/tests.rs` `plan_settles_finished_agents_and_skips_live_ones` | `rules/boards_tests.blood` "completing a board settles the agents that are done, and leaves the others alone". The words of the question are the sidebar's |
 | `clawban-domain/src/board/tests.rs` `old_board_json_without_flag_decodes` | `rules/pages_tests.blood` "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" |
 | `clawban-domain/src/board/tests.rs` `completed_board_gets_no_mate_notifications` | later: step 6: `monitor`: what coordinators are told, and when. That a completed board's coordinators have no card is in `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
 | `clawban-domain/src/board/tests.rs` `sidebar_icon_shows_check_while_completed` | `sidebar/sidebar_tests.blood` "a completed board has a check in its row, under a title that folds" |

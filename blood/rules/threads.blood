@@ -143,10 +143,8 @@ priv fn import_pane(
     let folder: str = (thread.folder ?? "").trim()
     if !folder.is_empty() && (!folder.starts_with("/") || folder.contains("\0")) { fail no("Clawban can't use that pane's folder.") }
     for (board, one) in coordinators(boards) { if is_pane(pane, one.rex) { fail no_for("That Rex pane coordinates a board, so it can't be on a card.", board) } }
-    for card in boards.cards {
-        if card.value.pending_archive { continue }
-        if card.value.agent is .Some(agent) { if is_pane(pane, agent.value.rex) { fail no_for("That Rex pane is on a card already.", card.value.title) } }
-    }
+    // A card on its way out has its pane until it is gone, unlike a thread.
+    for card in boards.cards { if card.value.agent is .Some(agent) { if is_pane(pane, agent.value.rex) { fail no_for("That Rex pane is on a card already.", card.value.title) } } }
 
     let column: base.Id<base.of.Column> = column_among(boards.boards[b].value, asked, [.InProgress, .Todo])?
     let title: str = thread.title.trim()

@@ -24,7 +24,7 @@ priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, 
             let i: u64 = canvas_at(boards.boards[b].value, canvas)?
             boards.boards[b].value.canvases[i].value.favorite = flag(on)
         }
-        .Delete { board, canvas } => {
+        .Delete { board, canvas, .. } => {
             let b: u64 = board_at(boards, board)?
             let _ = boards.boards[b].value.canvases.try_remove(canvas_at(boards.boards[b].value, canvas)?)
             if boards.missions.lookup(board.text()) is .Some(list) {

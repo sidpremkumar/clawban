@@ -144,18 +144,12 @@ priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.W
             .T3(place) => put(mut card.t3, place)
             .Rex(place) => put(mut card.rex, place)
             .Mission(mission) => {
-                if mission is .Some(id) { if !has_mission(boards, card.board_id, id) { fail gone("mission") } }
+                if mission is .Some(id) { if mission_of(boards, card.board_id, id).is_none() { fail gone("mission") } }
                 card.mission_id = mission
             }
             .TitleFollowsThread(on) => { card.title_follows_thread = flag(on) }
         }
     }
-}
-
-priv fn has_mission(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> bool {
-    let .Some(there) = boards.missions.get_view(board.text()) else { return false }
-    for mission in there.view_of() { if mission.value.id == id { return true } }
-    false
 }
 
 /// Labels for GitHub: split at commas, trimmed, and each once whatever its case, as it was first spelled.

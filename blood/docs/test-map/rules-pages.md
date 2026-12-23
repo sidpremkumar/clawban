@@ -67,7 +67,7 @@
 | `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 6: `missions`: what a mission's page says |
 | `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | later: step 6: `missions`: what a mission's page says |
 | `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board", `rules/threads_tests.blood` "a thread that somebody has, or that nobody read, is not taken", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
-| `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | later: step 6: `rules` |
+| `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
 | `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
 | `clawban-engine/src/query/tests.rs` `only_sessions_in_progress_are_found` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
 | `clawban-engine/src/query/tests.rs` `similar_titles_need_a_strong_match` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |

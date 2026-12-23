@@ -37,9 +37,9 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             check_start(.None, there, how)?
         }
-        .Canvas(.Delete { board, canvas }) => {
+        .Canvas(.Delete { board, canvas, with_favorite }) => {
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
-            check_delete(boards.missions.lookup(board.text()) ?? [], there.canvases[canvas_at(there, canvas)?].value, by)?
+            check_delete(boards.missions.lookup(board.text()) ?? [], there.canvases[canvas_at(there, canvas)?].value, with_favorite, by)?
         }
         .Board(.Delete { board }) => {
             let there: view data.Board = boards.boards[board_at(boards, board)?].value

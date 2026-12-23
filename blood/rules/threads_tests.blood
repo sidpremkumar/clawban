@@ -112,7 +112,7 @@ test "a thread that somebody has, or that nobody read, is not taken" {
     let mine: Option<base.Id<base.of.Card>> = .Some(n<base.of.Card>(1))
     let cases: Vec<(str, Option<base.Id<base.of.Card>>, u64, str)> = [
         ("mate-1", .None, GARDEN, "That thread coordinates a board, so it can't be on a card. [House]"), ("abc-1", .None, HOUSE, "That thread is on a card already. [Water]")
-        ("free-1", .None, GARDEN, ""), ("pane-1", .None, GARDEN, ""), ("freed-1", .None, GARDEN, ""), ("abc-1", mine, GARDEN, ""), ("free-1", mine, HOUSE, "That card no longer exists.")
+        ("free-1", .None, GARDEN, ""), ("pane-1", .None, GARDEN, ""), ("freed-1", .None, GARDEN, ""), ("mcp:FREED-1", .None, GARDEN, ""), ("mcp:block:1", .None, GARDEN, "Clawban hasn't read that thread, so nothing was changed. [mcp:block:1]"), ("abc-1", mine, GARDEN, ""), ("free-1", mine, HOUSE, "That card no longer exists.")
         ("abc-1", .Some(n<base.of.Card>(2)), GARDEN, "That thread is on a card already. [Water]"), ("abc-1", .None, 9, "That board no longer exists.")
         ("grow-1", .None, HOUSE, "That thread coordinates a board, so it can't be on a card. [Garden]"), ("left-1", .None, HOUSE, "")
         ("lost", .None, GARDEN, "Clawban hasn't read that thread's project, so nothing was changed.")
@@ -213,7 +213,7 @@ test "a pane of the user's gets a card of its own, once, and always hands-off" {
     let on_card: str = "That Rex pane is on a card already. [Explore]"
     let folder: str = "Clawban can't use that pane's folder."
     let cases: Vec<(str, Option<str>, str)> = [
-        ("block:1", .None, on_card), ("block:2", .None, ""), ("block:3", .Some("work"), folder.clone()), ("block:3", .Some("/work\0/x"), folder)
+        ("block:1", .None, on_card.clone()), ("block:2", .None, ""), ("block:3", .Some("work"), folder.clone()), ("block:3", .Some("/work\0/x"), folder)
         ("block:7", .None, "That Rex pane coordinates a board, so it can't be on a card. [House]"), ("block:9", .None, "")
         ("block:8", .None, "That Rex pane coordinates a board, so it can't be on a card. [Garden]"), ("ab-1", .None, "Rex wouldn't write such an id. [ab-1]")
         ("block:", .None, "Rex wouldn't write such an id. [block:]"), ("block:AB", .None, "Rex wouldn't write such an id. [block:AB]"), ("block:a;b", .None, "Rex wouldn't write such an id. [block:a;b]")
@@ -227,9 +227,9 @@ test "a pane of the user's gets a card of its own, once, and always hands-off" {
         assert why_not(mut one, taking("rex:$block", .None, GARDEN), saw([thread])) == why
         if why.is_empty() { assert one.cards[1].value.rex.is_none() }
     }
-    // A card on its way out holds nothing.
+    // A card on its way out has it until it is gone.
     let last: data.Workspace = w.clone()
     last.cards[0].value.pending_archive = true
-    assert why_not(mut last, taking("rex:block:1", .None, GARDEN), saw([a_pane("block:1")])) == ""
+    assert why_not(mut last, taking("rex:block:1", .None, GARDEN), saw([a_pane("block:1")])) == on_card
     assert why_not(mut w, taking("rex:block:2", .Some(w.cards[0].value.id), GARDEN), saw([a_pane("block:2")])) == "A Rex pane gets a card of its own. Bring it in without naming a card."
 }
