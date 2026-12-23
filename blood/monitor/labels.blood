@@ -1,0 +1,82 @@
+/// The labels a board or a card asks for, on the pull requests its agents open. Each gets them once, when it appears, so one that the
+/// user takes off stays off.
+namespace monitor
+
+const LABEL_AGAIN: base.Span = base.Span { ms: 600_000 }
+
+/// A pull request to label.
+struct Label { card: base.Id<base.of.Card>, url: str, again: Option<base.Moment> = .None }
+
+/// The pull requests of a card's agent, and its thread.
+struct Had { thread: str, urls: Vec<str> }
+
+/// The card's own labels in place of the board's, or those of both. Each once whatever its case, as it was first spelled.
+fn labels_for(card: data.Card, board: data.Board) -> Vec<str> {
+    let asked: Vec<str> = card.pr_label_override ?? board.pr_labels
+    if card.pr_label_override.is_none() { for name in card.pr_labels { asked.push(name.clone()) } }
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<str> = []
+    for entry in asked {
+        for part in entry.split(",") {
+            let name: str = part.trim()
+            if !name.is_empty() && seen.insert(std.text.lower(name)) { out.push(name) }
+        }
+    }
+    out
+}
+
+/// Notes which pull requests there are, and keeps those that appeared on a thread since the last time. What a thread had when it came
+/// onto its card isn't new.
+fn Watcher.find_new(mut w: Watcher, boards: data.Workspace) {
+    let now_has: Map<str, Had> = Map.new()
+    for on in agents_on(boards) {
+        let urls: Vec<str> = [pull.value.url.clone() for pull in on.agent.pull_requests]
+        if w.had.get_view(on.card.text()) is .Some(before) {
+            if before.thread == on.agent.thread_id.text {
+                for url in urls { if !before.urls.contains(url) { w.labels.push(Label { card: on.card, url: url.clone() }) } }
+            }
+        }
+        let _ = now_has.put(on.card.text(), Had { thread: on.agent.thread_id.text.clone(), urls })
+    }
+    w.had = now_has
+}
+
+/// Labels what is due, and says when the next try is. One that wasn't read yet waits for that.
+fn Watcher.label(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine, Carries } fails { data.Gone } {
+    let next: Option<base.Moment> = .None
+    let left: Vec<Label> = []
+    for job in w.labels.clone() {
+        let is_early: bool = if job.again is .Some(at) { at.ms > now.ms } else { false }
+        let .Some((card, board)) = placed(boards, job.card) else {
+            // Until it would be tried again the card may come back.
+            if is_early { left.push(job.clone()) }
+            continue
+        }
+        let names: Vec<str> = labels_for(card, board)
+        if names.is_empty() || card.labelled_prs.contains(job.url) { continue }
+        let known: Option<data.Pull> = if w.reads.get_view(job.url) is .Some(read) { read.pull.clone() } else { .None }
+        if known.is_none() || is_early {
+            next = sooner(next, job.again)
+            left.push(job.clone())
+            continue
+        }
+        if known is .Some(pull) && pull.state != .Open { continue }
+        match carry(.Pull(.Act { pull: job.url.clone(), act: .Labels { add: names, remove: [] } })) {
+            .Done => { let _ = w.say(.Labelled { card: job.card, pull: job.url.clone(), missing: [] })? }
+            .Refused => {}
+            .Failed(why) => {
+                if why.fault is .DryRun | .Refused { continue }
+                if why.fault == .NotFound && !why.quoted.is_empty() {
+                    let missing: Vec<str> = [name.clone() for name in why.quoted.lines()]
+                    let _ = w.say(.Labelled { card: job.card, pull: job.url.clone(), missing })?
+                    continue
+                }
+                let again: base.Moment = now.plus(LABEL_AGAIN)
+                next = sooner(next, .Some(again))
+                left.push(Label { again: .Some(again), ..job.clone() })
+            }
+        }
+    }
+    w.labels = left
+    next
+}

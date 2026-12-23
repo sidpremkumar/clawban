@@ -45,6 +45,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
 | `monitor` | `base`, `data`, `json`, `outside` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers |
+| `crew` | `base`, `data`, `json`, `outside`, `prompts` | no | Starts, replaces and restarts captains, minions and mission mates, and says how an agent on a card starts |
 | `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
 | `missions` | `base`, `data`, `json`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules` |
 | `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
@@ -55,6 +56,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t3` | `base`, `data`, `json`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
+| `github` | `base`, `data`, `outside` | no | `outside.GitHub` for real, through the `gh` command |
 | `work` | `base`, `data`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees |
 | `store` | `base`, `data`, `files`, `json` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `engine.rounds` | `base`, `data`, `engine`, `files`, `json`, `rules`, `store` | yes | Test only: `engine` as a program and an app that kills it, for `scripts/engine/check.sh` |

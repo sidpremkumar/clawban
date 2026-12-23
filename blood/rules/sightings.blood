@@ -1,9 +1,6 @@
 /// What an agent on a card is after it was looked at. Its app says how it is now; what the app doesn't know stays as it was.
 namespace rules
 
-/// How far the update time may move, with nothing else new, before it is worth saving.
-const TIME_SLACK: base.Span = base.Span { ms: 60_000 }
-
 /// `.None` when its thread is gone, and the card has no agent any more. A pane that is gone leaves its branch, its worktree and
 /// its pull requests behind, so its agent stays.
 priv fn after_look(old: data.Agent, seen: Option<data.Agent>, at: base.Moment) -> Option<data.Agent> {
@@ -21,7 +18,7 @@ priv fn after_look(old: data.Agent, seen: Option<data.Agent>, at: base.Moment) -
         learn_details(mut new, there)
         if !is_rex && there.thread_title is .Some(title) { take_title(mut new, title) }
     }
-    .Some(if only_time_moved(old, new) { old.clone() } else { new })
+    .Some(if old.is_same_but_for_time(new) { old.clone() } else { new })
 }
 
 priv fn stop_waiting(mut agent: data.Agent) {
@@ -64,13 +61,13 @@ priv fn learn_details(mut agent: data.Agent, seen: data.Agent) {
     if agent.runs_in() == .Rex {
         if seen.rex.clone() is .Some(pane) { put(mut agent.rex, .Some(pane.value.clone())) }
         // Rex knows nothing of pull requests. Those that come with a look were found on the branch.
-        for pull in seen.pull_requests { if !(agent.pull_requests.any { old => old.value.url == pull.value.url }) { agent.pull_requests.push(pull.clone()) } }
+        for pull in seen.pull_requests { if !(agent.pull_requests.any { old => data.pull_key(old.value.url) == data.pull_key(pull.value.url) }) { agent.pull_requests.push(pull.clone()) } }
     } else {
         learn(mut agent.last_finished_at, seen.last_finished_at)
         let pulls: Vec<json.Kept<data.PullRequest>> = []
         for pull in seen.pull_requests {
             let extras: Vec<json.Extra> = []
-            for was in agent.pull_requests { if was.value.url == pull.value.url { extras = was.extras.clone() } }
+            for was in agent.pull_requests { if data.pull_key(was.value.url) == data.pull_key(pull.value.url) { extras = was.extras.clone() } }
             pulls.push(json.Kept<data.PullRequest> { value: pull.value.clone(), extras })
         }
         agent.pull_requests = pulls
@@ -106,13 +103,4 @@ priv fn keeps_its_end(old: data.Agent, seen: data.Agent) -> bool {
         .Running => seen.status == .Completed && seen.updated_at.is_some() && old.updated_at.is_some() && !is_after(seen.updated_at, old.updated_at)
         _ => false
     }
-}
-
-/// A thread at work has another update time at every look.
-priv fn only_time_moved(old: data.Agent, new: data.Agent) -> bool {
-    let (Some(before), Some(after)) = (old.updated_at, new.updated_at) else { return false }
-    let moved: i64 = after.since(before).ms
-    if moved >= TIME_SLACK.ms || moved <= -TIME_SLACK.ms { return false }
-    let same: data.Agent = data.Agent { updated_at: old.updated_at, ..new.clone() }
-    same == old
 }
