@@ -71,10 +71,10 @@ namespace data
 /// For how long an agent that finished is news.
 pub const UNREAD_FINISH_MS: i64 = 43_200_000
 
-priv fn is_held(until: base.Moment, at: base.Moment) -> bool { at.ms <= until.ms }
+priv fn not_past(until: base.Moment, at: base.Moment) -> bool { at.ms <= until.ms }
 
 /// Whether a coordinator has the card at that moment, and not the user.
-pub fn CardRow.is_held(row: CardRow, at: base.Moment) -> bool { if row.held_until is .Some(until) { is_held(until, at) } else { false } }
+pub fn CardRow.is_held(row: CardRow, at: base.Moment) -> bool { if row.held_until is .Some(until) { not_past(until, at) } else { false } }
 
 /// What the card asks of the user at that moment. Screens use this and not `needs`.
 pub fn CardRow.asks(row: CardRow, at: base.Moment) -> Option<Needs> { if row.is_held(at) { .None } else { row.needs } }
@@ -97,7 +97,7 @@ pub fn CardRow.has_news(row: CardRow, at: base.Moment) -> bool {
 /// How much waits on the user at that moment.
 pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     let count: u32 = row.needs_user
-    for until in row.held { if !is_held(until, at) { count += 1 } }
+    for until in row.held { if !not_past(until, at) { count += 1 } }
     count
 }
 
