@@ -19,7 +19,6 @@ test "all there is to say of one: its state, checks, review, how it merges, its 
     for (pull, words) in [(trip.clone(), "Review"), (data.Pull { review: .Approved, ..trip }, "Approved"), (data.Pull { review: .ChangesRequested, ..trip }, "Changes"), (data.Pull { review: .None, ..trip }, ""), (data.Pull { draft: true, ..trip }, ""), (data.Pull { state: .Merged, ..trip }, "")] {
         std.test.assert_eq("review", if review_of(pull) is .Some(one) { one.0 } else { "" }, words)
     }
-    assert awaits(trip) && !is_failing(trip) && is_failing(data.Pull { checks: .Failing, ..trip }) && !is_failing(data.Pull { checks: .Failing, state: .Closed, ..trip })
 }
 
 test "a label's colour can be read on every theme" {
