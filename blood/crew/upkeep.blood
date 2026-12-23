@@ -31,6 +31,8 @@ struct Desk {
     missed: u32 = 0
     /// Whether it was at work at the last look. `.None` when that didn't see it.
     at_work: Option<bool> = .None
+    /// How it was when it was last seen, whenever that was.
+    status: Option<data.AgentStatus> = .None, needs_user: bool = false
     /// Until when something isn't tried again.
     held: Vec<(Try, base.Moment)> = []
 }
@@ -195,8 +197,11 @@ fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Bo
         let one: Worker = asked[i].clone()
         let _ = u.desks.modify(one.key(), { mut desk =>
             match sights[i] {
-                .Seen(agent) => { desk.missed = 0; desk.at_work = .Some(agent.status.is_active()) }
-                .Gone => { desk.missed += 1 }
+                .Seen(agent) => { desk.missed = 0; desk.at_work = .Some(agent.status.is_active()); desk.status = .Some(agent.status); desk.needs_user = agent.needs_input() }
+                .Gone => {
+                    desk.missed += 1
+                    if desk.missed > 1 { desk.status = .Some(.Missing); desk.needs_user = false }
+                }
                 .Unread(_) => {}
             }
         })
@@ -308,7 +313,8 @@ fn Upkeep.report(mut u: Upkeep, all: Vec<Worker>) needs { Keeps } {
     let found: Vec<Found> = []
     for one in all {
         let desk: Desk = u.desk(one.key())
-        if desk.filled.is_some() || desk.missed > 1 { found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, gone: desk.missed > 1 }) }
+        if desk.filled.is_none() && desk.status.is_none() { continue }
+        found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, status: desk.status, needs_user: desk.needs_user, gone: desk.missed > 1 })
     }
     if found == u.found { return }
     Keeps.saw(found)

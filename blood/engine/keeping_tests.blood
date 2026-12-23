@@ -63,23 +63,37 @@ test "a mate goes only when no message waits for it, what was given up goes with
     }
 }
 
-test "a board shows whose thread is gone, and only what is different now is told" {
+fn sending(thread: str) -> Errand { Errand { command: .Agent(.Send { thread: text_id(thread), text: "Go.", deliver: .Steer }), by_user: true } }
+
+test "a thread of T3 Code is one by each of its names, and every pane of Rex is another" {
+    for (one, other, is_one) in [("t", "mcp:T", true), ("t", "u", false), ("rex:a:1", "rex:a:1", true), ("rex:a:1", "rex:b:1", false), ("rex:p", "rex:P", false)] {
+        provide { Real } {
+            let o: Owner = opened("one")?
+            assert o.may_send(sending(one), AT) && o.may_send(sending(other), AT) != is_one
+            assert o.grant(.SendEnded(text_id(one)), AT) is .Done && o.next_sends(AT).len() == (if is_one { 1 } else { 0 })
+        }
+    }
+}
+
+test "a board shows how its coordinators' threads are, and only what is different now is told" {
     provide { Real } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
         let full: data.Filled = data.Filled { tokens: 90, limit: 100, exact: true }
-        // What was found, what is told of it, and whether the captain is lost.
-        let steps: Vec<(Vec<crew.Found>, Vec<data.Topic>, bool)> = [
-            ([crew.Found { thread: text_id("captain"), filled: .Some(full) }], [.Chat(text_id("captain"))], false)
-            ([crew.Found { thread: text_id("captain"), filled: .Some(full) }], [], false)
-            ([crew.Found { thread: text_id("captain"), filled: .Some(full), gone: true }, crew.Found { thread: text_id("nobody's"), gone: true }], [.Board(HOME)], true)
-            ([], [.Chat(text_id("captain")), .Board(HOME)], false)
+        // What was found, what is told of it, how the captain is then, and whether it asks something.
+        let steps: Vec<(Vec<crew.Found>, Vec<data.Topic>, Option<data.AgentStatus>, bool)> = [
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full) }], [.Chat(text_id("captain"))], .None, false)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full) }], [], .None, false)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Waiting) }], [.Board(HOME)], .Some(.Waiting), false)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Waiting), needs_user: true }], [.Board(HOME)], .Some(.Waiting), true)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Missing), gone: true }, crew.Found { thread: text_id("nobody's"), status: .Some(.Missing), gone: true }], [.Board(HOME)], .Some(.Missing), false)
+            ([], [.Chat(text_id("captain")), .Board(HOME)], .None, false)
         ]
-        for (found, told, is_lost) in steps {
+        for (found, told, status, needs_user) in steps {
             let before: u64 = o.last()
             assert o.grant(.Saw(found.clone()), AT) is .Done
             assert o.news("one", before).events == [data.Event.Changed(t.clone()) for t in told]
-            assert o.read(.Board(HOME))? is .Board(page) && page.seats == [data.SeatRow { seat: .Captain, status: if is_lost { .Some(.Missing) } else { .None } }]
+            assert o.read(.Board(HOME))? is .Board(page) && page.seats == [data.SeatRow { seat: .Captain, status, needs_user }]
         }
     }
 }
