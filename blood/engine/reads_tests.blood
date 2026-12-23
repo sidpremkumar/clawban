@@ -53,7 +53,7 @@ test "whoever wants a page from outside waits for it, nobody else does, and who 
         b.server.has_read(mut b.hub, what, Needed {}, .Ok(page.clone()))
         assert std.json.decode<Says>(b.line(listener, first)?)?.reply == .Page(page.clone())
         // The second one's is read after it asked.
-        assert Shared.with_mutex(asked) { mut all => all.clone() } == Vec.filled(2, "{\"Pull\":\"$SEVEN\"}  ")
+        assert Shared.with_mutex(asked) { mut all => all.clone() } == Vec.filled(2, "${std.json.encode<data.Read>(what)}  ")
         b.server.has_read(mut b.hub, what, Needed {}, .Err(data.Refused { why: "Gone." }))
         assert is_refused(std.json.decode<Says>(b.line(listener, again)?)?.reply, "Gone.") && b.server.reading.is_empty()
         // One that hung up has nothing read for it again, and an answer that nobody waits for does nothing.
