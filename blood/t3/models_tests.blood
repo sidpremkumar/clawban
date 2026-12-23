@@ -1,0 +1,95 @@
+namespace t3
+
+/// What T3 keeps of three providers: one is off, and the user hid a model.
+const CLAUDE: str = r#"{"instanceId":"claudeAgent","displayName":"Claude","enabled":true,"models":[
+{"slug":"opus-1","name":"Opus","aliases":["opus"],"capabilities":{"optionDescriptors":[
+  {"id":"fast","label":"Fast","type":"boolean"},
+  {"id":"effort","label":"Reasoning","type":"select","promptInjectedValues":["ultra"],"options":[{"id":"low","label":"Low","isDefault":true},{"id":"high","label":"High"},{"id":"ultra","label":"Ultra"}]}]}},
+{"slug":"haiku-1","name":"Haiku","capabilities":{"optionDescriptors":[{"id":"thinking","type":"boolean","currentValue":true},{"id":"odd","type":"number"}]}},
+{"slug":"old-1","name":"Old"},{"name":"No slug"}]}"#
+const CODEX: str = r#"{"instanceId":"codex","displayName":"Codex","enabled":true,"models":[{"slug":"a/b","name":"Big","capabilities":{"optionDescriptors":[
+  {"id":"variant","type":"select","options":[{"id":"x","label":"X"}]},
+  {"id":"level","label":"Level","role":"reasoning","type":"select","currentValue":"max","options":[{"id":"min","label":"Min","isDefault":true},{"id":"max","label":"Max"}]}]}},{"slug":"opus-2","aliases":["OPUS"]}]}"#
+
+fn option(id: str, value: str) -> data.ModelOption { data.ModelOption { id: id.clone(), value: value.clone() } }
+
+/// Puts T3's files of its models into `files`, and gives the folder they are in.
+fn with_models(folder: str, mut files: Map<str, Vec<u8>>, more: Vec<(str, str)> = []) -> Map<str, Vec<outside.Found>> {
+    let all: Vec<(str, str)> = [("b.json", CLAUDE.clone()), ("a.json", CODEX.clone()), ("off.json", CLAUDE.replace("true,\"models", "false,\"models")), ("probe.json", "{}"), ("bad.json", "not json"), ("notes.txt", CLAUDE.clone())]
+    for one in more { all.push(one.clone()) }
+    let found: Vec<outside.Found> = []
+    for (name, text) in all {
+        files.insert("$folder/caches/$name", std.bytes.of_str(text))
+        found.push(outside.Found { name: name.clone(), is_folder: false, bytes: text.len(), changed_at: base.Moment { ms: 0 } })
+    }
+    files.insert("$folder/userdata/settings.json", std.bytes.of_str("{\"providerModelPreferences\":{\"claudeAgent\":{\"hiddenModels\":[\"old-1\"]}}}"))
+    let folders: Map<str, Vec<outside.Found>> = Map.new()
+    folders.insert("$folder/caches", found)
+    folders
+}
+
+test "models are listed by provider, without what is off or hidden, and say what can be set on them" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    let twin = CLAUDE.replace("\"claudeAgent\"", "\"work\"")
+    let folders = with_models("/t3", mut files, [("c.json", twin)])
+    let system = Shared.new_mutex<outside.System>(outside.System { files, folders })
+    defer Shared.release_mutex<outside.System>(move system)
+    let listed = provide { outside.FakeSystem(system) } { model_names("/t3")? }
+    // The user hid `old-1` for one of the two accounts only.
+    assert ["${m.more}: ${m.name} ${m.id}" for m in listed] == [
+        "Claude (claudeAgent): Opus claudeAgent/opus-1", "Claude (claudeAgent): Haiku claudeAgent/haiku-1", "Claude (work): Opus work/opus-1",
+        "Claude (work): Haiku work/haiku-1", "Claude (work): Old work/old-1", "Codex: Big codex/a/b", "Codex: opus-2 codex/opus-2",
+    ]
+    // `*` is what the model has by itself, `!` what says how hard it thinks. `ultra` only works as a word in a message.
+    let cases: Vec<(u64, str)> = [
+        (0, "Fast On fast=true, Fast Off fast=false*, Reasoning Low effort=low*!, Reasoning High effort=high!"),
+        (1, "thinking On thinking=true*!, thinking Off thinking=false!"), (4, ""),
+        (5, "variant X variant=x, Level Min level=min!, Level Max level=max*!"),
+    ]
+    for (at, want) in cases {
+        let said = ["${c.of} ${c.label} ${c.sets.id}=${c.sets.value}${if c.is_default { "*" } else { "" }}${if c.thinks { "!" } else { "" }}" for c in listed[at].choices]
+        std.test.assert_eq(listed[at].id, std.text.join(said, ", "), want.clone())
+    }
+}
+
+test "the model someone names is found by its id, its name or another name" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    let folders = with_models("/t3", mut files)
+    let system = Shared.new_mutex<outside.System>(outside.System { files, folders })
+    defer Shared.release_mutex<outside.System>(move system)
+    let all = provide { outside.FakeSystem(system) } { models("/t3")? }
+    let none: Option<str> = .None
+    let cases: Vec<(str, Option<str>, str)> = [
+        ("opus-1", none, "claudeAgent/opus-1"), ("HAIKU", .None, "claudeAgent/haiku-1"), ("claudeagent/opus", .None, "claudeAgent/opus-1"), ("old-1", .None, "claudeAgent/old-1"),
+        ("a/b", .None, "codex/a/b"), ("codex/a/b", .None, "codex/a/b"), ("opus", .Some("Codex"), "codex/opus-2"),
+        ("opus", .None, "Several of T3's providers offer \"opus\". Say which: claudeAgent, codex."),
+        ("nope", .Some("codex"), "T3 Code has no model \"nope\" from \"codex\". It has claudeAgent/opus-1, claudeAgent/haiku-1, codex/a/b, codex/opus-2."),
+    ]
+    for (model, provider, want) in cases { std.test.assert_eq(model, found_as(try named(all, model, provider)), want.clone()) }
+    // Without T3's files there is nothing to look in.
+    for (model, provider, want) in [("p/x/y", Option<str>.None, "p/x/y"), ("x", .Some("p"), "p/x"), ("x", .None, "Clawban couldn't read T3 Code's models, so say which of T3's providers \"x\" is from.")] {
+        std.test.assert_eq(model, found_as(try named([], model, provider)), want.clone())
+    }
+}
+
+priv fn found_as(got: Result<data.T3Model, outside.Failed>) -> str { match got { .Ok(m) => "${m.provider}/${m.model}", .Err(why) => why.why.clone() } }
+
+test "only what a model lists can be set on it" {
+    let files: Map<str, Vec<u8>> = Map.new()
+    let folders = with_models("/t3", mut files)
+    let system = Shared.new_mutex<outside.System>(outside.System { files, folders })
+    defer Shared.release_mutex<outside.System>(move system)
+    let cases: Vec<(str, Vec<data.ModelOption>, str)> = [
+        ("opus-1", [option("effort", "high"), option("fast", "true")], "effort=\"high\" fast=true"), ("gone", [], ""),
+        ("gone", [option("effort", "low")], "T3 Code doesn't list the model \"claudeAgent/gone\", so Clawban can't set anything on it."),
+        ("opus-1", [option("effort", "ultra")], "The model Opus doesn't take \"ultra\" for \"effort\". It takes low, high."),
+        ("opus-1", [option("fast", "yes")], "The model Opus doesn't take \"yes\" for \"fast\". It takes true, false."),
+        ("haiku-1", [option("effort", "low")], "The model Haiku has no option \"effort\"."),
+        ("opus-1", [option("effort", "low"), option("effort", "high")], "\"effort\" is set twice."),
+    ]
+    for (model, options, want) in cases {
+        let got = provide { outside.FakeSystem(system) } { try checked("/t3", data.T3Model { model: model.clone(), provider: "claudeAgent" }, options) }
+        let said: str = match got { .Ok(set) => std.text.join(["$id=$raw" for (id, raw) in set], " "), .Err(why) => why.why.clone() }
+        std.test.assert_eq(model, said, want.clone())
+    }
+}

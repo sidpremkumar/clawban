@@ -1,0 +1,61 @@
+/// Naming a repository or a pull request.
+namespace github
+
+/// A repository on GitHub. Its names are safe in a query and in a path.
+@derive(Eq) struct Repo { owner: str, name: str }
+
+/// A pull request on GitHub.
+@derive(Eq) struct PullId { repo: Repo, number: u64 }
+
+/// `.None` when either has a character GitHub doesn't allow.
+fn Repo.of(owner: str, name: str) -> Option<Repo> {
+    if is_name(owner) && is_name(name) { .Some(Repo { owner: owner.clone(), name: name.clone() }) } else { .None }
+}
+
+priv fn is_name(part: str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && std.bytes.of_str(part).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' })
+}
+
+/// Reads `owner/name`.
+fn Repo.parse(text: str) -> Option<Repo> {
+    let parts = text.trim().split("/")
+    if parts.len() == 2 { Repo.of(parts[0], parts[1]) } else { .None }
+}
+
+/// Reads the address of a git remote: `https://github.com/o/r.git`, `ssh://git@github.com/o/r.git` or `git@github.com:o/r.git`.
+/// `.None` for any other host.
+fn Repo.of_remote(address: str) -> Option<Repo> {
+    let bare = address.trim()
+    let path: str = if bare.starts_with("git@github.com:") { bare["git@github.com:".len()..].clone() } else { std.text.join(path_on(bare, ["github.com"])?, "/") }
+    Repo.parse(path.strip_suffix(".git") ?? path)
+}
+
+fn Repo.text(r: Repo) -> str { "${r.owner}/${r.name}" }
+
+/// Reads the address of a pull request, whatever follows its number, or `owner/name#12`.
+fn PullId.parse(text: str) -> Option<PullId> {
+    let (repo, digits): (Option<Repo>, str) = (.None, "")
+    if path_on(text.trim(), ["github.com", "www.github.com"]) is .Some(parts) {
+        if parts.len() < 4 || parts[2] != "pull" { return .None }
+        repo = Repo.of(parts[0], parts[1])
+        digits = parts[3].clone()
+    } else {
+        let parts = text.trim().split("#")
+        if parts.len() != 2 { return .None }
+        repo = Repo.parse(parts[0])
+        digits = parts[1].clone()
+    }
+    if !std.bytes.of_str(digits).all({ b => std.text.is_ascii_digit(b) }) { return .None }
+    .Some(PullId { repo: repo?, number: std.num.parse_u64(digits) ?? return .None })
+}
+
+fn PullId.url(p: PullId) -> str { "https://github.com/${p.repo.text()}/pull/${p.number}" }
+
+/// The parts of an address's path, when it is on one of these hosts.
+fn path_on(address: str, hosts: Vec<str>) -> Option<Vec<str>> {
+    let url = std.url.parse(address) ?? return .None
+    if !hosts.contains(std.text.ascii_lower_str(url.host)) { return .None }
+    let out: Vec<str> = []
+    for part in url.path.split("/") { if !part.is_empty() { out.push(part.clone()) } }
+    .Some(out)
+}

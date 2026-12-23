@@ -25,7 +25,7 @@ test "T3 never answers, and GitHub is still read on time" {
     defer Shared.release_mutex<outside.Known>(move known)
     let gate: Shared<std.sync.Latch> = Shared.new(std.sync.Latch.new(1))
     defer Shared.release(move gate)
-    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), Hangs(gate), outside.FakeGitHub(known) } {
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), Hangs(gate), outside.FakeGitHub(known) } {
         scope {
             let t3 = fork {
                 let w: Watcher = Watcher { asks: [.T3] }
@@ -50,7 +50,7 @@ test "all sources are watched, each on its own, until the engine is gone" {
     defer Shared.release_mutex<Night>(move night)
     let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents, pulls: [a_pull(7, .Open, .Passing)] })
     defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
         watch(true)
         let asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
         for line in ["agents.look [\"t-1\"]", "agents.look [\"r-1\"]", "github.look u/7"] { assert asked.contains(line) }
@@ -75,7 +75,7 @@ test "with nothing to watch every source sleeps until the engine is gone" {
     defer Shared.release_mutex<Night>(move night)
     let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
     defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
         watch(true)
         assert Shared.with_mutex(known) { mut k => k.asked.is_empty() } && Shared.with_mutex(night) { mut n => n.wakes } == 0
     } }

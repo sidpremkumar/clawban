@@ -79,15 +79,18 @@ test "what is missing of a folder is made for the user alone, below one that is 
         let at = h.path.clone()
         for way in ["elsewhere", "open"] { std.sys.Fs.create_dir_mode("$at/$way", 493)? } // 0755
         std.sys.Fs.symlink("$at/elsewhere", "$at/link")?
+        std.sys.Fs.symlink("$at/nowhere", "$at/dead")?
         std.sys.write_text("$at/file", "x")?
+        std.sys.Fs.symlink("$at/file", "$at/filed")?
         provide { OtherFiles } {
-            // Twice, and also below a link.
-            for folder in ["a/b", "a/b", "open", "open/c", "link/config"] { outside.Others.make_folder("$at/$folder", at)? }
-            for (folder, mode) in [("a", 448u16), ("a/b", 448), ("open", 493), ("open/c", 448), ("elsewhere/config", 448)] {
+            // Twice, and also a link and below one.
+            for folder in ["a/b", "a/b", "open", "open/c", "link", "link/config"] { outside.Others.make_folder("$at/$folder", at)? }
+            for (folder, mode) in [("a", 448u16), ("a/b", 448), ("open", 493), ("open/c", 448), ("elsewhere", 493), ("elsewhere/config", 448)] {
                 assert std.sys.Fs.lstat("$at/$folder")?.mode & 511 == mode
             }
+            assert std.sys.Fs.lstat("$at/link")?.kind is .Symlink
             let before = names(at)?
-            for (folder, under) in [("$at/link", at.clone()), ("$at/file", at.clone()), ("$at/file/d", at.clone()), (at.clone(), at.clone()), ("$at/a/../d", at.clone()), ("$at/gone/d", "$at/gone")] {
+            for (folder, under) in [("$at/dead", at.clone()), ("$at/filed", at.clone()), ("$at/file", at.clone()), ("$at/file/d", at.clone()), (at.clone(), at.clone()), ("$at/a/../d", at.clone()), ("$at/gone/d", "$at/gone")] {
                 assert failure(try outside.Others.make_folder(folder, under)).fault is .Refused
             }
             assert names(at)? == before
