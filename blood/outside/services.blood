@@ -3,12 +3,21 @@
 namespace outside
 
 @derive(std.Json, Eq) pub enum AgentAct {
+    /// An agent in Rex that waits takes the words as its answer. So unless they are `by_user` this fails as `Busy` there while it
+    /// waits, has failed or hasn't said how it is doing, and with Antigravity while it works, too.
     Send { text: str, deliver: data.Deliver }
     Unsend { message: str }
+    /// A message that waits already goes into the running turn, or in its place. Rex keeps none waiting.
+    Push { message: str, deliver: data.Deliver }
     Answer { request: str, picked: Vec<str>, text: Option<str> }
     Stop
     SetModel(data.T3Model)
+    /// In Rex `true` closes the pane, and comes back once it is gone; if it isn't in time, that fails as `TimedOut` and the worktree
+    /// has to stay. So the engine asks `Repos.can_remove` first, then settles, then calls `Repos.remove`. It made the pane's token
+    /// and ends it here and at `LetGo`.
     Settle(bool)
+    /// Clawban forgets about it, and it goes on without Clawban.
+    LetGo
     /// `.None` lets the agent's app make one up.
     Rename(Option<str>)
     /// So that a new version of Clawban's tools reaches it.
@@ -42,17 +51,28 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub token_file: str
     pub board: base.Id<base.of.Board>
     pub board_name: str
-    /// The board's session in Rex, if it has one already. A new window goes there.
+    /// The name the user gave the board's session in Rex. `.None` makes one from the board's name.
     pub session: Option<str> = .None
     pub seat: PaneRole
 }
 
+@derive(Eq) pub enum Sight {
+    /// Only what the agent's app knows is filled in.
+    Seen(data.Agent)
+    Gone
+    /// It couldn't be read now. That says nothing about the others, it isn't gone, and nothing changes on its card.
+    Unread(Failed)
+}
+
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
-    /// What can be seen of each now; `.None` for one that is gone. Only what the agent's app knows is filled in.
-    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { Failed };
+    /// What can be seen of each now, in the same order. Fails as a whole only when the agents' app isn't there at all.
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Sight> fails { Failed };
     fn start(launch: Launch) -> data.Agent fails { Failed };
-    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct) fails { Failed };
+    /// `by_user` only for what the user did in the app: false for an agent's tool, a mate, a rule and the monitor, and for whatever is
+    /// sent again later, when the agent may ask something else. The engine knows it from who called, never from what a caller
+    /// says. In T3 Code an act without it fails as `NotReady` when Clawban isn't connected, and asks for no token.
+    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
     /// Projects, models and skills. `Source` says what there is to list, here and in the other services.
@@ -104,6 +124,8 @@ pub shareable service Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// The path of a new worktree for the branch.
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind) -> str fails { Failed };
+    /// Fails with what is in it that would be lost. The agent itself, still in there, doesn't count.
+    fn can_remove(worktree: str) fails { Failed };
     /// Refuses one with work in it that is nowhere else.
     fn remove(worktree: str) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };

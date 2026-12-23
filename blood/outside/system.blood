@@ -100,6 +100,9 @@ pub shareable service Programs {
 /// place keeps its `file`. With the same `file`, `size` and `modified_ns` as last time nothing has changed.
 @derive(Eq) pub struct Part { pub bytes: Vec<u8>, pub file: str, pub size: u64, pub modified_ns: i64 }
 
+/// One entry of a folder. `bytes` is 0 for a folder.
+@derive(Eq) pub struct Found { pub name: str, pub is_folder: bool, pub bytes: u64, pub changed_at: base.Moment }
+
 /// Whether `path` lies below `under` by its name alone: both from the root, and every part a plain name.
 pub fn is_below(path: str, under: str) -> bool {
     if !under.starts_with("/") || !path.starts_with("$under/") { return false }
@@ -117,6 +120,9 @@ pub shareable service Others {
     /// Refused unless `is_below(path, under)`, and when `under`, or anything below it, is a link or the file isn't a plain one of
     /// this user. Links above `under` are followed.
     fn part(path: str, under: str, from: u64, most: u64) -> Option<Part> fails { Failed };
+    /// What is right in `folder`, in the order of the names, without links. `folder` is `under` or lies below it, and is refused as in
+    /// `part`. `.None` when there is no such folder; `Refused` when it holds more than `most`.
+    fn list(folder: str, under: str, most: u32) -> Option<Vec<Found>> fails { Failed };
     /// Whole or not at all, and only over what `load` gave: `was`, where `.None` says there was no file. When the file has changed
     /// or appeared since, it fails and touches nothing. With `now` `.None` the file goes, as `t3.json` does without Clove.
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed };

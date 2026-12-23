@@ -32,12 +32,14 @@ priv fn named(state: Shared<std.sync.Mutex<Known>>, who: str, what: data.Source)
 }
 
 pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
-    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { Failed } {
+    /// The line `agents.sees T-1` in `fails` makes only that thread `Unread`.
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Sight> fails { Failed } {
         let known: Known = told(state, "agents.look ${std.json.encode(threads)}")?
-        let out: Vec<Option<data.Agent>> = []
+        let out: Vec<Sight> = []
         for id in threads {
-            let seen: Option<data.Agent> = .None
-            for agent in known.agents { if agent.thread_id == id { seen = .Some(agent.clone()) } }
+            let seen: Sight = .Gone
+            for agent in known.agents { if agent.thread_id == id { seen = .Seen(agent.clone()) } }
+            for (line, why) in known.fails { if line == "agents.sees ${id.text}" { seen = .Unread(why.clone()) } }
             out.push(seen)
         }
         out
@@ -46,8 +48,8 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
         let _ = told(state, "agents.start ${launch.title}")?
         Shared.with_mutex(state) { mut k => first(mut k.started, "a start")? }
     }
-    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct) fails { Failed } {
-        let _ = told(state, "agents.act ${thread.text} ${std.json.encode<AgentAct>(what)}")?
+    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed } {
+        let _ = told(state, "agents.act ${thread.text} ${std.json.encode<AgentAct>(what)}${if by_user { " by the user" } else { "" }}")?
     }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed } {
         for page in told(state, "agents.chat ${thread.text}")?.chats { if page.thread.id == thread { return page.clone() } }
@@ -131,6 +133,7 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
         let _ = told(state, "repos.make $folder $branch $base_branch")?
         Shared.with_mutex(state) { mut k => first(mut k.made, "a worktree")? }
     }
+    fn can_remove(worktree: str) fails { Failed } { let _ = told(state, "repos.can_remove $worktree")? }
     fn remove(worktree: str) fails { Failed } { let _ = told(state, "repos.remove $worktree")? }
     fn set_clove(folder: str, on: bool) fails { Failed } { let _ = told(state, "repos.clove $folder $on")? }
 }
