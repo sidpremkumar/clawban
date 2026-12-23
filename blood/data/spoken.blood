@@ -1,5 +1,7 @@
 /// The words that Clawban puts around a message to an agent, and by which a chat knows whose it is. Whoever writes such a message and
 /// whoever reads it takes them from here. Anybody can type them too, so they only decide how a line looks; see [[Speaker]].
+/// `FROM_MATE`, `FROM_MINION`, `YOU_MATE`, `HINT_FROM_MINION` and `HINT_REPORT` are only for reading older chats: nothing writes them
+/// any more.
 namespace data
 
 /// How a message begins that one of them sent.
@@ -8,17 +10,23 @@ pub const FROM_MATE: str = "[Mate]"
 pub const FROM_MINION: str = "[Minion]"
 pub const FROM_CLAWBAN: str = "[Clawban]"
 pub const FROM_INBOX: str = "[Inbox]"
+/// The captain, to a mission's mate.
+pub const FROM_BOARD_CAPTAIN: str = "[Board captain]"
+/// An agent that no board knows, to a minion. A chat shows this opening too, as no [[Speaker]] says it.
+pub const FROM_OTHER_AGENT: str = "[An agent of the user]"
 
 /// How the text begins that a coordinator starts with.
 pub const YOU_CAPTAIN: str = "You are the **captain**"
 pub const YOU_MATE: str = "You are the **mate**"
 pub const YOU_MINION: str = "You are the **minion**"
+pub const YOU_MISSION_MATE: str = "You are the **mission mate**"
 
-/// What is added at the end for the thread that gets the message, and not for who reads the chat: from the minion to the captain, from
-/// the captain to the minion, and from the captain to a mission's mate.
+/// What is added at the end for the thread that gets the message, and not for who reads the chat: from the minion to the captain, twice
+/// from the captain to the minion, and from the captain to a mission's mate.
 pub const HINT_FROM_MINION: str = " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)"
 pub const HINT_REPORT: str = " (Do it; report back with clawban_tell_mate only what the user needs to know.)"
 pub const HINT_INBOX: str = " (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
+pub const HINT_TO_MATE: str = "\n(Reply to the board's captain with clawban_post_to_board; ask the user with clawban_mission_ask.)"
 /// Where the part begins that the reader of a chat doesn't see, in a message about something from the Inbox.
 pub const INBOX_BROUGHT: str = "\n\n(The user brought this from their inbox"
 

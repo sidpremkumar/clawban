@@ -23,7 +23,7 @@ const LONGEST_OUTPUT: u64 = 6_000
 const LONGEST_PAGE: u64 = 4_000_000
 
 /// The model of a row of `ONE`.
-fn model_in(row: Row) -> Option<Selection> { either(selection_in(parsed(row.text(1) ?? "").get("modelSelection") ?? std.json.Value.Null), selection_in(parsed(row.text(3) ?? ""))) }
+fn model_in(row: Row) -> Option<Selection> { either(selection_in(json.parsed(row.text(1) ?? "").get("modelSelection") ?? std.json.Value.Null), selection_in(json.parsed(row.text(3) ?? ""))) }
 
 /// A page of at most `most` entries before the entry `before`, with what waits. `folder` is T3's; `mask` takes secrets out of
 /// everything that is quoted, before it is cut.
@@ -52,7 +52,7 @@ pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<s
     }
     for i in 0..taken.len() { page.items.push(taken[taken.len() - 1 - i].clone()) }
     for row in db.rows(OPEN, [thread.clone()])? {
-        let request = parsed(row.text(2) ?? "")
+        let request = json.parsed(row.text(2) ?? "")
         let .Some(kind) = request_kind(row.text(1) ?? "") else { continue }
         if still_waits(request) { if request_of(row.text(0) ?? "", kind, request, mask) is .Some(open) { page.requests.push(open) } }
     }
