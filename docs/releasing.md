@@ -83,7 +83,21 @@ The run summary shows both plans and the links.
 - **One commit**: `[skip release]` in its message, or a `Release: none` line. For a squash merge that is the message of the squash.
   It doesn't hold back earlier commits that still wait for a build, and it doesn't stop a promotion.
 
-Neither takes back a beta that is out: ["After a beta is out"](../rust/docs/swap-runbook.md#after-a-beta-is-out).
+Neither takes back a build that is out: ["A bad release"](#a-bad-release).
+
+## A bad release
+
+A bad build is fixed by a newer one:
+
+1. **Stop publishing**: `gh workflow disable rune-release.yml`, and cancel a run that is still going (above). Then nothing is
+   built or promoted on top of it. The bad build itself stays on offer until a newer one takes its place.
+2. **Fix it** in a PR to `main`. If everyone already has the bad build, label the PR `release` (only when Sid asks for it, as
+   always).
+3. **Publish the fix**: `gh workflow enable rune-release.yml`, then merge. Copies on beta get it within the hour, and with the
+   label everyone else does too.
+
+If stable copies can't wait for a fix, a release can be withdrawn in favour of an earlier one of this app:
+["Withdrawing a release"](../rust/docs/releasing-rune.md#withdrawing-a-release).
 
 ## The runner on the build Mac
 

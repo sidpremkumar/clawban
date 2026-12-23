@@ -273,8 +273,8 @@ fn the_agents_the_swift_app_started_keep_their_tokens() {
     let card = (PaneRole::Card, true, "block-2".to_owned());
     assert_eq!(whose("sample-card"), Some(card));
 
-    // The one whose pane never started is gone, as in the Swift app. The list is written for that app too: every field
-    // it asks for, each of the kind it wants.
+    // The one whose pane never started is gone, as in the Swift app. The list keeps the form it had: the
+    // same fields, each of the same kind.
     assert_eq!(tokens.whose("sample-pending"), Bearer::Nobody);
     let read = |list: &str| -> Vec<serde_json::Value> {
         serde_json::from_str(&list.to_lowercase()).unwrap()
