@@ -14,7 +14,7 @@ line here is open**, that is until every line says "merged".
 | The pull requests of agents that work in Rex | 6 | 6d | merged | 220 / 130, with the next four |
 | The board's mark on a T3 thread | 6 | 6d | merged |  |
 | Rex's events | 6 | 6d | merged | |
-| After a restart of the engine, the panes of Rex on cards and in coordinators' seats are known before the first look | 6 | 6d | being built | |
+| After a restart of the engine, the panes of Rex on cards and in coordinators' seats are known before the first look | 6 | 6d | merged | |
 | A board that comes to the front is looked at right away | 6 | 6d | merged |  |
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
@@ -93,7 +93,7 @@ line here is open**, that is until every line says "merged".
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
-| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | in PR #647 | 277 / 162 |
+| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | in PR #648 | 277 / 162 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |
