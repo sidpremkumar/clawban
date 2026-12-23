@@ -9,6 +9,7 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
 blood/scripts/engine/check.sh                                # after a change to engine or store: kills the real engine 100 times while it saves, 20 seconds
+blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, half a minute
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the app's empty window
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
@@ -50,7 +51,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `missions` | `base`, `data`, `json`, `outside`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules` |
 | `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
 | `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `missions`, `outside`, `rules`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `rules` and `missions` only for its tests |
-| `engine.main` | `base`, `data`, `files`, `json`, `keys`, `outside`, `rex` | no | `clawban-engine`, the program in the bundle, where the live parts are put together: T3 Code and Rex as one `outside.Agents`, `outside.Restarts` in its file, the Mac's time zone |
+| `engine.main` | `base`, `data`, `engine`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store` | yes | `clawban-engine`, the program in the bundle, where the live parts are put together. `order.blood` has how it begins and ends, also for the trial program in `scripts/engine/trial`. `linear`, `missions` and `rules` only for its tests so far |
 | `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `rex` | `base`, `data`, `files`, `json`, `keys`, `outside` | no | Rex: its panes, events and the state files its hook writes. Its words and JSON stay in here |
@@ -64,6 +65,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `work` | `base`, `data`, `json`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees |
 | `store` | `base`, `data`, `files`, `json` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `engine.rounds` | `base`, `data`, `engine`, `files`, `json`, `rules`, `store` | yes | Test only: `engine` as a program and an app that kills it, for `scripts/engine/check.sh` |
+| `engine.trial` | `base`, `data`, `engine`, `engine.main`, `json`, `linear`, `missions`, `monitor`, `outside`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
 | `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |

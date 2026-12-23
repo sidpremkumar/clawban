@@ -1,0 +1,82 @@
+/// How the engine's program begins and ends, in one order for `clawban-engine` and for the one that trials start (`scripts/engine/trial`).
+/// Neither can do it otherwise: all that `run` takes only `begun` makes. What is outside the caller brings.
+namespace engine.main
+
+/// How long a folder is waited for that another engine is just leaving.
+const LEAVING_MS: u64 = 5_000
+const AGAIN_MS: u64 = 50
+const MS: u64 = 1_000_000
+
+/// What a process has. The rules are the real ones for whoever begins.
+pub bundle Starts = { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, engine.Limits, engine.Rules, engine.Pictures, engine.Zone }
+
+/// An engine that listens, and answers nobody before `run`.
+pub linear struct Begun {
+    pub place: store.Place, pub held: Shared<std.sync.Mutex<store.Held>>
+    pub server: engine.Server, pub hub: engine.Hub, pub listener: std.os.Fd, pub desk: engine.Desk
+}
+
+/// Whether one of the three descriptors this program was started with leads to an engine. Then it has to end at once and without a word, since
+/// whatever it prints may go there.
+pub fn is_led_astray() -> bool needs { engine.Codes } { !engine.begins_clean() }
+
+/// First the folder, then its lock, the settings and the boards, and only then the socket, so that nobody finds an engine that has no boards.
+pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
+    let home: str = std.sys.Env.var("CLAWBAN_HOME") ?? ""
+    if home.is_empty() { fail data.Refused { why: "Clawban's engine wasn't told which data folder is meant." } }
+    let place: store.Place = store.Place.new(home) catch { e => fail data.Refused { why: e.text() } }
+    let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(taken(place, LEAVING_MS)?)
+    errdefer let_go(move held)
+    provide { engine.InStore(place, held) } {
+        let seen: data.Seen = data.Seen { at: today(), zone_minutes: engine.Zone.minutes() }
+        let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, data.Settings {}, seen)?
+        // After the boards: of settings that can't be read a copy is made, and nothing is written beside boards that were refused.
+        let read: Result<store.Prefs<data.Settings>, store.NoPrefs> = Shared.with_mutex(held) { mut h => try h.prefs<data.Settings>("settings", today()) }
+        owner.settings = match move read { .Ok(prefs) => prefs.file.value, .Err(e) => fail data.Refused { why: e.text() } }
+        let listener: std.os.Fd = engine.listen(place, owner.folder)?
+        errdefer std.sys.Net.close_quiet(move listener)
+        let hub: engine.Hub = engine.Hub.open(listener) catch { _ => fail no_room() }
+        let desk: engine.Desk = engine.Desk.open(mut hub) catch { _ => fail no_room() }
+        Begun { place, held: move held, server: engine.Server.new(owner, build), hub, listener: move listener, desk: move desk }
+    }
+}
+
+priv fn no_room() -> data.Refused { data.Refused { why: "Clawban's engine can't start: macOS has no room for it now." } }
+priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+priv fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
+
+/// The lock of the folder. An engine that just ended may still have it, or one whose app is gone.
+fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std.sys.Clock } fails { data.Refused } {
+    let end: u64 = std.sys.Clock.now() + wait_ms * MS
+    loop {
+        match move (try store.Held.take(place, .Engine)) {
+            .Ok(held) => return move held
+            .Err(why) => if !(why is .Busy { .. }) || std.sys.Clock.now() >= end { fail why.refusal(place) }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: (AGAIN_MS * MS).to_i64() })
+    }
+}
+
+/// `monitor` doesn't know `engine`.
+layer SameZone: monitor.Zone needs { engine.Zone } { fn minutes() -> i64 { engine.Zone.minutes() } }
+
+/// Watches and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
+pub fn run(mut b: Begun) needs { engine.Serves, monitor.Watches, outside.Linear, std.tasks.Tasks, std.os.Libc } {
+    provide { SameZone } {
+        scope {
+            let watchers = fork { monitor.watch(true) }
+            b.server.run(mut b.hub, b.listener, b.desk)
+            std.tasks.Task.join_ok(move watchers)
+        }
+    }
+}
+
+pub fn Begun.release(move b: Begun) needs { std.sys.Net, std.sys.Fs } {
+    let Begun { held, listener, desk, .. } = move b
+    desk.release()
+    std.sys.Net.close_quiet(move listener)
+    let_go(move held)
+}
+
+/// The one line that says why there is no engine. It names no folder: `why` is for the user, and what is quoted stays here.
+pub fn said(why: data.Refused) -> str { "${std.json.encode<data.Refused>(data.Refused { why: why.why.clone() })}\n" }

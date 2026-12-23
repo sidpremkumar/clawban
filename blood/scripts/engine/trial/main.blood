@@ -1,0 +1,63 @@
+/// `clawban-engine` for trials: the same order from `engine.main`, and everything outside is made up. Nobody answers there, so no T3 Code,
+/// Rex, GitHub or Linear is ever asked. The folder in `CLAWBAN_HOME` is a throwaway one. Errands are written to standard error instead.
+namespace engine.trial
+
+priv fn nothing() -> outside.Failed { outside.Failed { fault: .NotReady, why: "This is a trial, with nothing outside." } }
+
+layer NoAgents: outside.Agents {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } { fail nothing() }
+    fn news(since: str) -> outside.AgentNews fails { outside.Failed } { fail nothing() }
+    fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } { fail nothing() }
+    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } { fail nothing() }
+    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } { fail nothing() }
+    fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } { fail nothing() }
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { fail nothing() }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { fail nothing() }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { fail nothing() }
+}
+layer NoGitHub: outside.GitHub {
+    fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { fail nothing() }
+    fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { fail nothing() }
+    fn search(query: str) -> Vec<data.Pull> fails { outside.Failed } { fail nothing() }
+    fn open(pull: str) -> data.PullPage fails { outside.Failed } { fail nothing() }
+    fn act(pull: str, what: data.PullAct) fails { outside.Failed } { fail nothing() }
+    fn run(pull: str, command: str) -> str fails { outside.Failed } { fail nothing() }
+    fn picture(pull: str, picture: outside.Picture, in_text: bool) -> str fails { outside.Failed } { fail nothing() }
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+}
+layer NoLinear: outside.Linear {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn issues(what: outside.IssueQuery) -> Vec<data.Issue> fails { outside.Failed } { fail nothing() }
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { outside.Failed } { fail nothing() }
+    fn archive(issue: base.TextId<base.of.LinearIssue>) fails { outside.Failed } { fail nothing() }
+    fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { outside.Failed } { fail nothing() }
+    fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } { fail nothing() }
+    fn who() -> str fails { outside.Failed } { fail nothing() }
+}
+layer NothingDone: monitor.Carries, engine.Outside {
+    fn carry(command: data.Command) fails { data.Refused, outside.Failed } { fail nothing() }
+    fn after(errands: Vec<engine.Errand>) {}
+    fn send(messages: Vec<engine.Message>) {}
+}
+layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, engine.Codes, engine.Limits, std.tasks.PoolTasks } { provide { outside.AppleHashes } { begin() } }
+}
+
+bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes, engine.Limits, outside.Hashes, std.tasks.Tasks }
+
+priv fn begin() -> u8 needs { Needs } {
+    std.sys.Process.ignore_sigpipe()
+    if engine.main.is_led_astray() { return 1 }
+    provide { rules.Rules, missions.Rules, linear.Sync, engine.OnThisMac, Utc } {
+        let b: engine.main.Begun = engine.main.begun(data.BUILD) catch { why => {
+            let _ = (try std.sys.Stdio.write_out(engine.main.said(why))).is_ok()
+            return 1
+        } }
+        provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoLinear, NothingDone } { engine.main.run(mut b) }
+        b.release()
+    }
+    0
+}

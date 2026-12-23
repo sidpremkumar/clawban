@@ -1,13 +1,23 @@
 /// The engine's own program, where the live parts are put together. `engine` and its watchers see only `data` and `outside`.
 Package {
-    name: "engine.main", caps: [.Clock, .Fs, .Random], test_caps: [.Env, .Process]
+    name: "engine.main", caps: [.Clock, .Env, .Fs, .Net, .Random], test_caps: [.Process]
     deps: [
         Dep { name: "base", source: .Path { path: "../../base" }, caps: [] }
         Dep { name: "json", source: .Path { path: "../../json" }, caps: [] }
         Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
         Dep { name: "outside", source: .Path { path: "../../outside" }, caps: [], allow_ffi: true }
         Dep { name: "files", source: .Path { path: "../../files" }, caps: [.Fs, .Random] }
+        Dep { name: "store", source: .Path { path: "../../store" }, caps: [.Fs, .Random] }
+        Dep { name: "monitor", source: .Path { path: "../../monitor" }, caps: [.Clock], allow_ffi: true }
+        Dep { name: "engine", source: .Path { path: ".." }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
         Dep { name: "keys", source: .Path { path: "../../keys" }, caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "rex", source: .Path { path: "../../rex" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
     ]
+    // The real rules, which the program and the trial's have too.
+    test_deps: [
+        Dep { name: "rules", source: .Path { path: "../../rules" }, caps: [] }
+        Dep { name: "missions", source: .Path { path: "../../missions" }, caps: [], allow_ffi: true }
+        Dep { name: "linear", source: .Path { path: "../../linear" }, caps: [], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["engine_*", "CC_SHA256"] }
 }
