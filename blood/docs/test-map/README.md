@@ -9,8 +9,9 @@ is lost without a word:
 | `clawban-kit/src/tokens.rs` `every_role_grows_with_the_zoom` | not covered: why never |
 | `clawban-kit/src/theme/css.rs` `parses_hex_and_functions` | later: step 6: what it waits for |
 
-- **Left:** the file from `rust/crates/`, `rust/apps/` or `rust/bins/`, then the name of the function. Those in a `proptest!`
-  or `webkit_tests!` count too.
+- **Left:** the file from `rust/crates/`, `rust/apps/` or `rust/bins/`, then the name of the function. Those a macro
+  makes count too, such as `proptest!`, `webkit_tests!` or `goldens!`. A golden picture isn't ported as it is, since another
+  toolkit draws ours, but it gets a row like any other: the case that takes ours, or a reason.
 - **Right:** the test file from `blood/` and the test's name in quotes; more than one with a comma between. A case played into
   the app is named by its file: `scripts/drive/cases/mac/empty.txt`.
 - **`not covered: why`** is for a test Blood never gets. **`later: step 6: why`** is for one that a later step of the plan

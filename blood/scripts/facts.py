@@ -164,9 +164,13 @@ def lines():
 
 
 def rust_tests(text):
-    """The names of the tests in a Rust file, also those `webkit_tests!` makes from plain functions."""
-    made = "".join(re.findall(r"^webkit_tests! \{\n(.*?)^\}", text, re.M | re.S))
-    return set(re.findall(r"#\[test\]\s*(?:#\[[^\]]*\]\s*)*fn (\w+)", text) + re.findall(r"^    fn (\w+)\(\)", made, re.M))
+    """The names of the tests in a Rust file, also those a macro of that file makes, such as `goldens!` or `webkit_tests!`."""
+    names = re.findall(r"#\[test\]\s*(?:#\[[^\n]*\]\s*|//[^\n]*\n\s*)*fn (\w+)", text)
+    for macro, body in re.findall(r"^macro_rules! (\w+) \{\n(.*?)^\}", text, re.M | re.S):
+        if "#[test]" in body:
+            for made in re.findall(rf"^{macro}! \{{\n(.*?)^\}}", text, re.M | re.S):
+                names += re.findall(r"^    (?:fn )?(\w+)(?:\(\)| =>|:) ", made, re.M)
+    return set(names)
 
 
 def test_map(closing=None):

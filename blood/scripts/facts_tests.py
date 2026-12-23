@@ -98,8 +98,22 @@ class Map(unittest.TestCase):
                 return facts.test_map(*closing)
 
     def test_the_tests_a_macro_makes_count_too(self):
-        text = "#[test]\n#[ignore]\nfn a() {}\nwebkit_tests! {\n    /// Why.\n    fn b() {\n        fn inner() {}\n    }\n}\nfn helper() {}\n"
-        self.assertEqual(facts.rust_tests(text), {"a", "b"})
+        plain = "#[test]\n#[ignore]\n// Why.\nfn plain() {}\nfn helper() {}\n"
+        self.assertEqual(facts.rust_tests(plain), {"plain"})
+        # One of each kind the Rust app has, as it is written there.
+        for macro, made in (
+            ("webkit_tests", "    /// Why.\n    fn made() {\n        fn inner() {}\n    }\n"),
+            ("goldens", '    made => "board/busy",\n'),
+            ("goldens", '    made: "open" => "prs",\n'),
+            ("workbenches", '    made => "workbench", "missions/workbench";\n'),
+            ("reached_with_tab", '    made => "missions/board";\n'),
+        ):
+            for test, want in (("$(#[test]\n        ", {"plain", "made"}), ("", {"plain"})):
+                with self.subTest(macro=macro, made=made, makes_tests=bool(test)):
+                    rules = f"macro_rules! {macro} {{\n    () => {{\n        {test}fn $name() {{}}\n    }};\n}}\n"
+                    self.assertEqual(facts.rust_tests(f"{plain}{rules}{macro}! {{\n{made}}}\n"), want)
+        proptest = "proptest! {\n    #![proptest_config(ProptestConfig::with_cases(9))]\n    #[test]\n    fn made(n in 0..9) {}\n}\n"
+        self.assertEqual(facts.rust_tests(plain + proptest), {"plain", "made"})
 
     def test_a_step_is_not_done_while_a_row_waits_for_it(self):
         for says, closing, wants in (
