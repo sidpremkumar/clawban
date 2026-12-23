@@ -101,7 +101,7 @@ where its packages' rows add up to more.
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
-| `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
+| `rex.hook` | The program Rex's agents call | `json`, `files`, `store` | 7 | 500 | 300 |
 | `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
 | `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
 | `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |

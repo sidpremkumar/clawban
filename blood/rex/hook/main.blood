@@ -36,7 +36,7 @@ fn Start.run(s: Start) needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sy
     let .Some(cli) = told.cli else { return }
     // Outside a pane of ours there is nothing to do, not even reading the event.
     if base.is_agent(s.agent) && base.is_block(s.block) {
-        if folder_of(told.folder ?? own_folder(s.program), s.home) is .Some(folder) { let _ = s.has_reported(cli, folder) }
+        if folder_of(told.folder ?? own_folder(store.installed_app(s.program)), s.home) is .Some(folder) { let _ = s.has_reported(cli, folder) }
     }
     if cli == .Agy { let _ = has_answered() }
 }
