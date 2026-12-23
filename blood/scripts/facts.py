@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
+each step has, and which Rust tests are covered. facts.py busy [check | measurement] | deps | lines | map | lint
+facts.py alone COMMAND.. runs COMMAND when no other Blood check runs."""
+import fcntl
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+# Outside the worktrees, so that all of them share it.
+LOCK = pathlib.Path.home() / "Library/Caches/clawban-blood-trials/check.lock"
+# What each kind of work can't have beside it. "window" is also for release builds and simulators.
+KEEPS_OUT = {
+    "window": ("a measurement", "the Rust check"),
+    "check": ("a measurement",),
+    "measurement": ("a measurement", "the Rust check", "a Blood check"),
+}
+CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
+
+
+def files():
+    """Our own files as git sees them, also new ones; the trials are not part of the app."""
+    listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, check=True, capture_output=True, text=True)
+    return sorted(f for f in set(listed.stdout.splitlines()) if not f.startswith("spikes/") and (ROOT / f).is_file())
+
+
+def folder_of(pid):
+    cwd = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True).stdout
+    return pathlib.PurePath(cwd.strip().splitlines()[-1]).name if cwd.strip() else ""
+
+
+def running(listed, me, folder_of):
+    """The measurements and checks in a list of "pid parent command" lines.
+
+    Only the script a shell runs counts, not one that is mentioned further on, and never `me` or its parents."""
+    processes = {int(pid): (int(parent), command) for pid, parent, command in re.findall(r"^ *(\d+) +(\d+) (.*)$", listed, re.M)}
+    ours = set()
+    while me in processes and me not in ours:
+        ours.add(me)
+        me = processes[me][0]
+    found = set()
+    for pid, (_, command) in processes.items():
+        script = re.match(r"(?:\S*/)?(?:ba|z)?sh (?:-(?!\S*c)\S+ )*(\S+\.sh)(?: |$)", command)
+        if pid in ours or not script and not re.match(r"\S*/usage run ", command):
+            continue
+        path = pathlib.PurePath(script[1]) if script else None
+        if not path or path.name == "measure.sh":
+            found.add("a measurement")
+        elif path.name == "check.sh":
+            # Both have the same name, so a path that doesn't tell needs the folder the script works in.
+            folder = path.parts[-3] if len(path.parts) > 2 else folder_of(pid)
+            found |= {{"rust": "the Rust check", "blood": "a Blood check"}.get(folder)} - {None}
+    return found
+
+
+def busy(work="window"):
+    listed = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], check=True, capture_output=True, text=True).stdout
+    found = running(listed, os.getpid(), folder_of)
+    return [f"{job} is running on this Mac; try again when it is done" for job in KEEPS_OUT[work] if job in found]
+
+
+def alone(*command, lock=LOCK, minutes=30):
+    """Becomes COMMAND, under `nice`, once this process has the lock. The system frees it when the process ends in any way.
+
+    It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it."""
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    file = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    end, said = time.monotonic() + minutes * 60, None
+    while True:
+        try:
+            fcntl.lockf(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except (BlockingIOError, PermissionError):
+            owner = os.pread(file, 1000, 0).decode()
+            if time.monotonic() > end:
+                return [f"FAIL  busy: waited {minutes} minutes for the Blood check of {owner}"]
+            if owner != said:
+                print(f"wait  up to {minutes} minutes for the Blood check of {owner}", flush=True)
+                said = owner
+            time.sleep(0.5)
+    os.ftruncate(file, 0)
+    os.pwrite(file, f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~").encode(), 0)
+    os.set_inheritable(file, True)
+    os.nice(10)
+    os.execv(command[0], command)
+
+
+def allowed():
+    """The table under "Packages" in AGENTS.md: package -> (packages it may use, whether it may have native code)."""
+    rows = re.findall(r"^\| `([\w.]+)` \| ([^|]*) \| (yes|no) \|", (ROOT / "AGENTS.md").read_text(), re.M)
+    return {name: (set(re.findall(r"`([\w.]+)`", deps)), native == "yes") for name, deps, native in rows}
+
+
+def deps():
+    table, bad = allowed(), []
+    if not table:
+        bad.append("AGENTS.md has no table of packages")
+    for manifest in (f for f in files() if pathlib.PurePath(f).name == "package.blood"):
+        text = re.sub(r"//.*", "", (ROOT / manifest).read_text())
+        name = re.search(r'Package\s*\{\s*name:\s*"([^"]+)"', text)
+        used = re.findall(r'\bDep\s*\{\s*name:\s*"([^"]+)"', text)
+        if not name or len(used) != len(re.findall(r"\bDep\s*\{", text)):
+            bad.append(f"{manifest}: name must come first in Package and in every Dep")
+        elif name[1] not in table:
+            bad.append(f"{manifest}: {name[1]} is not in the table of packages in AGENTS.md")
+        else:
+            may, native = table[name[1]]
+            bad += [f"{manifest}: {name[1]} may not depend on {d}" for d in used if d not in may]
+            if not native and "c_sources" in text:
+                bad.append(f"{manifest}: {name[1]} may not have native code")
+    return bad
+
+
+def lines():
+    steps, paths, count, generated, bad = [], {}, {}, 0, []
+    for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
+        if row and not row.startswith("#"):
+            step, product, tests, *own = row.split()
+            steps.append((step, int(product), int(tests)))
+            count[step] = [0, 0]
+            paths |= {p: step for p in own}
+    for f in files():
+        path = pathlib.PurePath(f)
+        n = len((ROOT / f).read_text().splitlines()) if path.suffix in CODE or path.suffix == ".lock" else 0
+        if path.suffix == ".lock" or "generated" in path.parts:
+            generated += n
+        elif path.suffix in CODE:
+            fits = [p for p in paths if f == p or f.startswith(p + "/")]
+            if fits:
+                count[paths[max(fits, key=len)]][f.endswith("_tests.blood") or f.startswith("scripts/")] += n
+            else:
+                bad.append(f"{f} belongs to no step in scripts/budget.txt")
+    for step, *most in steps:
+        for have, limit, kind in zip(count[step], most, ("product", "tests")):
+            if have > limit:
+                bad.append(f"step {step} has {have} lines of {kind}, {have - limit} over its budget")
+        if any(count[step]):
+            print("step {}: product {:,} of {:,}, tests {:,} of {:,}".format(step, count[step][0], most[0], count[step][1], most[1]))
+    print(f"generated: {generated:,}")
+    return bad
+
+
+def test_map():
+    """Reads the tables of docs/test-map/*.md, whose README has their form."""
+    rust, bad, rows, waived = ROOT.parent / "rust", [], 0, 0
+    for page in sorted((ROOT / "docs/test-map").glob("*.md")):
+        if page.name == "README.md":
+            continue
+        listed = {}
+        for left, right in re.findall(r"^\| (`.*?) \| (.*) \|$", page.read_text(), re.M):
+            rows += 1
+            names = re.findall(r"`([^`]+)`", left)
+            if len(names) != 2:
+                bad.append(f"{page.name}: {left}: wanted `file` `test`")
+                continue
+            listed.setdefault(names[0], set()).add(names[1])
+            if re.match(r"not covered: \S", right):
+                waived += 1
+                continue
+            covers = re.findall(r'`([^`]+_tests\.blood)`((?:,? "[^"]+")+)', right)
+            cases = re.findall(r"`(scripts/drive/cases/[^`]+)`", right)
+            if not covers and not cases:
+                bad.append(f"{page.name}: {names[1]}: names no Blood test and no reason")
+            for file, tests in covers:
+                there = (ROOT / file).read_text() if (ROOT / file).is_file() else ""
+                bad += [f"{page.name}: no test {t} in {file}" for t in re.findall('"[^"]+"', tests) if f"test {t}" not in there]
+            bad += [f"{page.name}: no case {c}" for c in cases if not (ROOT / c).is_file()]
+        for file, have in listed.items():
+            found = [f for f in (rust / "crates" / file, rust / "apps" / file) if f.is_file()]
+            tests = set(re.findall(r"#\[test\]\s*(?:#\[[^\]]*\]\s*)*fn (\w+)", found[0].read_text())) if found else set()
+            bad += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
+            bad += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
+    print(f"{rows} Rust tests mapped, {waived} of them not covered, with a reason")
+    return bad
+
+
+def lint():
+    """Reads `blood --json lint` from standard input. It also reports on Blood's own packages, which aren't ours to mend."""
+    found = json.load(sys.stdin).get("findings")
+    if found is None:
+        return ["blood lint gave no findings; see check"]
+    own = {name for name in allowed() if (ROOT / name / "package.blood").is_file()}
+    return [f"{f['def_name']}: {f['rule']}: {f['message']}" for f in found if f["def_name"].split(".")[0] in own]
+
+
+if __name__ == "__main__":
+    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint}
+    problems = facts[sys.argv[1]](*sys.argv[2:])
+    for problem in problems:
+        print(problem)
+    sys.exit(bool(problems))

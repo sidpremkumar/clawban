@@ -1,0 +1,85 @@
+/// What may be written down about a fault. Blood's own words are picked apart and only parts of a known shape are kept,
+/// so a report can't carry a message, a token or a path of the user's: nothing is copied over just because it was there.
+namespace crash
+
+@derive(Eq, Show)
+pub struct Fault {
+    /// In words, for whoever reads the report.
+    what: str
+    /// `src/file.blood:12`, or empty.
+    place: str
+    /// Function names, the innermost first.
+    calls: Vec<str>
+}
+
+priv const KINDS: [(str, str); 14] = [
+    ("bounds_check", "an index past the end"), ("utf8_boundary", "a text cut inside a character")
+    ("integer_overflow", "a number out of its range"), ("division_by_zero", "a division by zero")
+    ("shift_out_of_bounds", "a shift too far"), ("assertion_failed", "an assert that was false")
+    ("requires_violation", "a broken requires"), ("ensures_violation", "a broken ensures")
+    ("arena_out_of_memory", "no memory left"), ("deadlock", "threads waiting for each other")
+    ("SIGSEGV", "memory that isn't there"), ("SIGBUS", "memory that isn't there")
+    ("SIGABRT", "native code that gave up"), ("SIGTRAP", "native code that stopped itself")
+]
+priv const MOST_CALLS: u64 = 20
+priv const MOST_NAME: u64 = 80
+
+/// A name of the program's own, without the hash Blood puts behind it, or nothing if it has any other sign in it.
+priv fn name_in(word: str) -> str {
+    let end = std.text.find(word, "#") ?? word.len()
+    let name: view str = word[0..end]
+    if name.len() > MOST_NAME { return "" }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '_' || c == '.' || c == ':') { return "" }
+    }
+    name.to_owned()
+}
+
+/// `src/file.blood:12` of this package or of Blood's library. A full path is somebody's home, and is left out.
+priv fn place_in(word: str) -> str {
+    let clean: str = if word.ends_with(":") { word[0..word.len() - 1].clone() } else { word.clone() }
+    let parts = clean.split(".blood:")
+    if parts.len() != 2 || clean.starts_with("/") || clean.contains("..") || !clean.contains("/") { return "" }
+    if name_in(parts[0].replace("/", "_")).is_empty() || (std.num.parse_u64(parts[1]) ?? 0) == 0 { return "" }
+    clean
+}
+
+priv fn after(words: [str], mark: str) -> str {
+    for i in 1..words.len() {
+        if words[i - 1] == mark { return words[i].clone() }
+    }
+    ""
+}
+
+/// Reads what Blood printed when it stopped. Nothing when it doesn't say that it did.
+pub fn read_fault(printed: str) -> Option<Fault> {
+    let what = ""
+    let place = ""
+    let calls: Vec<str> = []
+    for line in printed.lines() {
+        let words = line.trim().split(" ")
+        if line.starts_with("blood trap: ") || line.starts_with("blood crash: ") {
+            what = "a fault of an unknown kind"
+            for (kind, meaning) in KINDS {
+                if words.len() > 2 && words[2] == kind { what = "$meaning ($kind)" }
+            }
+            if line.contains("possible stack overflow") { what = "calls too deep (SIGSEGV)" }
+            place = place_in(after(words, "at"))
+            calls = [name_in(after(words, "in"))]
+        } else if words.len() == 3 && words[0].starts_with("#") && words[2].starts_with("(0x") && calls.len() < MOST_CALLS {
+            // `#1 name (0x1046c6470)`; without a name the address comes first, which says nothing to anybody.
+            calls.push(name_in(words[1]))
+        }
+    }
+    if what.is_empty() { return .None }
+    calls.retain { c => !c.is_empty() }
+    .Some(Fault { what, place, calls })
+}
+
+/// The whole report. `ran_s` is how long the app had been open.
+pub fn Fault.text(f: Fault, at: std.time.Timestamp, ran_s: u64) -> str {
+    let calls = if f.calls.is_empty() { "unknown" } else { std.text.join(f.calls, "\n  ") }
+    let place = if f.place.is_empty() { "unknown" } else { f.place.clone() }
+    "When: ${std.time.format_rfc3339(at)}\nWhat: ${f.what}\nWhere: $place\nOpen for: $ran_s s\nCalls:\n  $calls\n"
+}
