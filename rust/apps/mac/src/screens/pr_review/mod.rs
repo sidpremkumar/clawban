@@ -67,6 +67,10 @@ pub const SCREEN: Screen = Screen {
         let kept = app.reviews().zip(app.view());
         kept.is_some_and(|(reviews, view)| reviews.has_draft(&view))
     },
+    has_modal: |app| {
+        let sheets = app.reviews().map(|reviews| &reviews.sheets);
+        sheets.is_some_and(|sheets| sheets.contains_key(&app.selected))
+    },
     scenes: scenes::ALL,
     ..Screen::new(Route::PrReview, ("pr_review", "PR review"), view)
 };

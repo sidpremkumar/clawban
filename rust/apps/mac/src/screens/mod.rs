@@ -11,6 +11,8 @@ pub mod import;
 pub mod inbox;
 pub mod missions;
 #[cfg(test)]
+mod native_tests;
+#[cfg(test)]
 mod pace_tests;
 pub mod pr_review;
 pub mod prs;
@@ -63,6 +65,9 @@ pub struct Screen {
     pub poll: fn(&mut AppState, f64, &mut Tx) -> bool,
     /// Whether something is typed or attached in it that would be lost if the app ended now.
     pub has_draft: fn(&AppState) -> bool,
+    /// Whether it shows something modal: what is drawn with `.modal(…)`, with the same conditions. Asked only while the
+    /// screen is on show.
+    pub has_modal: fn(&AppState) -> bool,
     /// More states worth a snapshot.
     pub scenes: &'static [Scene],
     /// What it puts in the window's toolbar while it fills the window, after the title. The number is how wide the
@@ -90,6 +95,7 @@ impl Screen {
             draws_own_bar: false,
             poll: |_, _, _| false,
             has_draft: |_| false,
+            has_modal: |_| false,
             scenes: &[],
             toolbar: None,
             size: (620.0, 480.0),

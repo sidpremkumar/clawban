@@ -23,16 +23,18 @@ struct Words {
     is_destructive: bool,
 }
 
+/// Whether there is something to lie over the panel.
+pub fn is_open(app: &AppState) -> bool {
+    let ask = app.missions().and_then(|own| own.ask);
+    ask.zip(app.view())
+        .is_some_and(|(ask, view)| view.mission(ask.mission()).is_some())
+}
+
 /// What lies over the panel, or nothing.
 pub fn view(app: &AppState, theme: &Theme) -> Option<El> {
     let ask = app.missions()?.ask?;
     let view = app.view()?;
-    let id = match ask {
-        Ask::Cancel { mission, .. } | Ask::ApproveAnyway(mission) | Ask::FinishAnyway(mission) => {
-            mission
-        }
-    };
-    let (board, mission) = view.mission(id)?;
+    let (board, mission) = view.mission(ask.mission())?;
     let p = &theme.p;
     let title = &mission.title;
     let (words, body) = match ask {

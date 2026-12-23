@@ -75,7 +75,11 @@ fn build(
         Ok(identity) => identity.name.clone(),
         Err(_) => "Clawban".to_owned(),
     };
-    let app = shell(spec(title));
+    let mut spec = spec(title);
+    if !rune::is_headless() {
+        spec.view = views::on_screen;
+    }
+    let app = shell(spec);
     let handle = app.handle();
     let ready = handle.clone();
     let is_real = !place.is_demo() && !rune::is_headless();

@@ -2,8 +2,9 @@
 
 use clawban_domain::board::Board;
 use clawban_domain::board::review::ReviewPreset;
+use clawban_domain::card::agent::CardAgent;
 use clawban_domain::ids::BoardId;
-use clawban_engine::command::{BoardCommand, PanelEdit, UiCommand};
+use clawban_engine::command::{BoardCommand, CardCommand, PanelEdit, UiCommand};
 use clawban_store::settings::ui_state::PanelTab;
 use clawban_store::workspace::file::LoadError;
 
@@ -31,6 +32,8 @@ macro_rules! scenes {
             }),
             ("sidebar/integrations", integrations::scenes::all),
             ("sidebar/rex-offer", integrations::scenes::rex_offer),
+            ("rest/idle", idle),
+            ("rest/agent-elsewhere", agent_elsewhere),
             $(($name, |app| app.show_route(Route::$route))),+
         ];
     };
@@ -54,6 +57,29 @@ scenes! {
     "settings" => Settings,
     "tour" => Tour,
     "diagnostics" => Diagnostics,
+}
+
+/// An agent works on another board: only its spinner in the sidebar moves. `docs/perf-spinner.md` measures these two.
+fn agent_elsewhere(app: &mut AppState) {
+    app.show_route(Route::Board);
+    let view = app.view();
+    let boards = view.iter().flat_map(|view| view.boards());
+    let quiet = boards.min_by_key(|board| view.iter().flat_map(|v| v.cards_on(board.id)).count());
+    app.selected = quiet.map(|board| board.id);
+}
+
+/// Nothing moves: no agent works.
+fn idle(app: &mut AppState) {
+    agent_elsewhere(app);
+    let (Some(view), Some(engine)) = (app.view(), app.engine()) else {
+        return;
+    };
+    let boards = view.boards().into_iter();
+    let cards = boards.flat_map(|board| view.cards_on(board.id));
+    let working = cards.filter(|card| card.agent.as_ref().is_some_and(CardAgent::is_working));
+    for card in working {
+        let _ = engine.apply(CardCommand::SetAgent(card.id, None));
+    }
 }
 
 fn first_launch(app: &mut AppState) {

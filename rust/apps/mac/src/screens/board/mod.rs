@@ -66,6 +66,11 @@ pub const SCREEN: Screen = Screen {
     on_command: take,
     poll: AppState::poll_board,
     toolbar: Some(tools::view),
+    has_modal: |app| {
+        let open = app.board_screen().and_then(|own| own.popover);
+        // The next bar's list takes no presses but its own.
+        open.is_some_and(|open| open != Popover::More)
+    },
     scenes: scenes::ALL,
     ..Screen::new(Route::Board, ("board", "The board"), view)
 };
@@ -118,10 +123,10 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .h_full()
         .on_unmount(|app: &mut AppState, _| app.close_popover());
     let (Some(data), Some(own)) = (app.view(), app.board_screen()) else {
-        return screen.child(canvas::skeleton(&theme));
+        return screen.child(canvas::skeleton(&theme, true));
     };
     let Some(board) = app.board(&data) else {
-        return screen.child(canvas::skeleton(&theme));
+        return screen.child(canvas::skeleton(&theme, true));
     };
     let mut layer = Vec::new();
     let shown = next::Shown {
@@ -133,9 +138,11 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let next = next.build(&theme, width(app, cx), events::next_pressed, &mut layer);
     let has_more = !layer.is_empty();
     let columns = if board.columns.is_empty() {
-        canvas::skeleton(&theme)
+        // Nothing comes until Linear is connected or the next sync, as the banner says.
+        let is_stuck = banners::linear(board, app.is_linear_connected()).is_some();
+        canvas::skeleton(&theme, app.is_syncing() || !is_stuck)
     } else {
-        canvas::view(app, &theme, cx).unwrap_or_else(|| canvas::skeleton(&theme))
+        canvas::view(app, &theme, cx).unwrap_or_else(|| canvas::skeleton(&theme, true))
     };
     let shown = own.popover;
     let popover = shown.and_then(|open| popover(app, &theme, open, own));

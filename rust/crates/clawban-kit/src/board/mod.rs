@@ -18,7 +18,7 @@
 //! rust/docs/spikes/board-drag.md says why this isn't Rune's `SortableList`; `sortable_probe` holds the evidence.
 
 mod card_view;
-mod claw;
+pub(crate) mod claw;
 mod column;
 mod dent;
 mod drag;

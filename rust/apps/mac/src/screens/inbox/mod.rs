@@ -25,6 +25,7 @@ use crate::shell::state::AppState;
 pub const SCREEN: Screen = Screen {
     init: |states: &mut ScreenStates| states.insert(Inbox::default()),
     draws_own_bar: true,
+    has_modal: captain::has_picker,
     scenes: scenes::ALL,
     ..Screen::new(Route::Inbox, ("inbox", "The inbox"), view)
 };
