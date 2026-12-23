@@ -222,9 +222,9 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 6.0 }) { mut v =>
             if s.listed.len() > 0 { s.draw_names(t, mut v) }
             if c.waiting() is .Some(_) { kit.button(mut v, "back", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Aside { on: false }) }
-            if c.attached.len() > 0 {
+            if c.draft.pictures.len() > 0 {
                 v.row("attached", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    for i in 0..c.attached.len() { kit.button(mut v, "picture$i", "Picture ${i + 1}", kit.ButtonLook { icon: "photo", tip: "Take it out again" }, t, .Detach { ix: i }) }
+                    for i in 0..c.draft.pictures.len() { kit.button(mut v, "picture$i", "Picture ${i + 1}", kit.ButtonLook { icon: "photo", tip: "Take it out again" }, t, .Detach { ix: i }) }
                 }
             }
             if c.unread { v.text("unread", UNREAD, t.words(mut v, .Meta, .AmberText)) }

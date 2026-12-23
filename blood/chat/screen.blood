@@ -134,8 +134,8 @@ pub fn Screen.received(mut s: Screen, pictures: [str]) {
 
 /// The screen goes, and with it the drafts and the files of the pictures pasted into them.
 pub fn Screen.close(mut s: Screen) -> Vec<Out> {
-    for c in mut s.talks { for path in move std.mem.replace(mut c.attached, []) { c.draft.forget(path) } }
-    s.leave()
+    for c in mut s.talks { c.draft.close() }
+    s.take()
 }
 
 /// Every conversation has a box of its own, so what is heard late still goes to the right one.
@@ -300,11 +300,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.id.child("chat").child("write").child("middle"), "box")) }
             if heard is .PictureComing { s.talks[ix].unread = false }
             let sendable = s.talks[ix].sendable()
-            let want = s.talks[ix].draft.hear(move heard, sendable)
-            // First, as the last picture may be what Return waited for.
-            let pasted = s.talks[ix].draft.take_pictures()
-            s.talks[ix].attached.append_move(move pasted)
-            match want {
+            match s.talks[ix].draft.hear(move heard, sendable) {
                 // Nothing talks to an engine yet, so there is no turn to steer.
                 .Some(.Send) | .Some(.Steer) => s.send(ix)
                 .Some(.List { key }) => if ix == now { s.list_key(key) }
@@ -318,7 +314,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         }
         .Choose { ix } => s.choose(ix)
         .Light { ix } => s.light = ix
-        .Detach { ix } => if ix < s.talks[now].attached.len() && s.talks[now].attached.try_remove(ix) is .Some(path) { s.talks[now].draft.forget(path) }
+        .Detach { ix } => s.talks[now].draft.drop_picture(ix)
         .Pick { ix } => {
             s.talks[now].picked = .Some(ix)
             s.talks[now].own = ui.TextField {}
@@ -427,7 +423,7 @@ fn Screen.show(mut s: Screen, ix: u64) {
 priv fn Screen.send(mut s: Screen, now: u64) {
     if !s.talks[now].sendable() { return }
     let text = s.talks[now].draft.markdown().trim()
-    let pictures = std.mem.replace(mut s.talks[now].attached, [])
+    let pictures = s.talks[now].draft.take_pictures()
     let id = "sent-${s.talks[now].first + s.talks[now].items.len()}"
     s.talks[now].put(Item { id, body: .Words { who: .You, text: text.clone(), pictures: pictures.clone() } })
     s.talks[now].scroll.to_end()
