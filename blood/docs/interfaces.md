@@ -123,7 +123,9 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   engine lends them the boards. What follows from a command (a mission's step that makes cards, an agent to start) comes back
   as commands in `Outcome.next`: the engine runs changes to boards in the same save, and the rest after it.
 - **What was seen outside comes in as `data.Seen`**, to `page` and, in `Now`, to `apply`: the moment, the time zone, issues,
-  threads, pull requests, the cards being started, and the repo's file names when a plan is submitted.
+  threads, pull requests, the states of the issues' teams, the cards being started, and the repo's file names when a plan is submitted.
+  - `CardCommand.MoveIssue` follows from a move and changes Linear. It comes only from `Outcome.next`, `by: .Clawban`; no
+    agent has it, and it goes through the gate for dry runs.
   - The engine fills it in from what it has. For a command that names something, such as `LinkIssue` or `Import`, it looks
     that up before it asks the rules. It never does so for a page.
   - What isn't in it wasn't looked up, so a command takes it with `Seen.issue`, `.all_due`, `.thread`, `.pull` or

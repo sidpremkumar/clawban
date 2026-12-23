@@ -82,6 +82,9 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     CreateTicket { card: base.Id<base.of.Card> }
     LinkIssue { card: base.Id<base.of.Card>, issue: str, take_title: bool }
     ImportIssue { board: base.Id<base.of.Board>, issue: str, column: Option<base.Id<base.of.Column>> }
+    /// Puts an issue in Linear into the state that is named like the column, else the first for its role. Only a rule asks for
+    /// it, in `Outcome.next`, when a card moved that refers to an issue but doesn't sync with it.
+    MoveIssue { issue: base.TextId<base.of.LinearIssue>, role: ColumnRole, column: str }
     SetParent { card: base.Id<base.of.Card>, parent: Option<str> }
     SetAutoMove { card: base.Id<base.of.Card>, on: bool }
     /// Clawban and its coordinators leave the card alone.

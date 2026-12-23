@@ -23,8 +23,11 @@ test "what nobody looked up is refused, and never taken for nothing" {
     assert (try one.issue("ENG-6")).is_err() && (try one.all_due()).is_err()
     // A repo without files was looked at.
     assert one.repo_files()?.is_empty()
-    let whole: Seen = Seen { at: after(0), zone_minutes: 60, has_all_due: true }
+    let whole: Seen = Seen { at: after(0), zone_minutes: 60, due: .Some([]) }
     assert whole.all_due()?.is_empty()
+    // One that is due but wasn't read is half a record.
+    let half: Seen = Seen { at: after(0), zone_minutes: 60, issues: [some_issue("ENG-5")], due: .Some(["ENG-5", "ENG-6"]) }
+    assert (try half.all_due()).is_err()
 }
 
 test "a card with a coordinator asks the user once its time is over, and the page stays as it is" {

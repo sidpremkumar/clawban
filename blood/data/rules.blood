@@ -10,8 +10,11 @@ pub struct Seen {
     /// Local time less UTC, for what "today" is.
     pub zone_minutes: i64
     pub issues: Vec<Issue> = []
-    /// Whether `issues` has every issue of the user's that is due today or overdue, read on the day of `at`.
-    pub has_all_due: bool = false
+    /// The identifiers of the user's open issues that are due today or overdue, when that was read on the day of `at`. Each is
+    /// in `issues` too.
+    pub due: Option<Vec<str>> = .None
+    /// The states of the issues' teams, each team's in its order. `more` is the kind, such as `started`.
+    pub states: Vec<Named> = []
     pub threads: Vec<Thread> = []
     pub pulls: Vec<Pull> = []
     /// Cards whose agent is being started.
@@ -25,10 +28,14 @@ pub fn Seen.issue(seen: Seen, identifier: str) -> Issue fails { Refused } {
     fail Refused { why: "Clawban hasn't read that issue from Linear, so nothing was changed.", quoted: identifier.clone() }
 }
 
-/// All that is due today or overdue; other issues may be among them.
+/// The user's open issues that are due today or overdue: all of them, or it refuses.
 pub fn Seen.all_due(seen: Seen) -> Vec<Issue> fails { Refused } {
-    if !seen.has_all_due { fail Refused { why: "Clawban hasn't read from Linear what is due today, so nothing was changed." } }
-    seen.issues.clone()
+    let .Some(names) = seen.due.clone() else {
+        fail Refused { why: "Clawban hasn't read from Linear what is due today, so nothing was changed." }
+    }
+    let out: Vec<Issue> = []
+    for name in names { out.push(seen.issue(name)?) }
+    out
 }
 
 pub fn Seen.thread(seen: Seen, id: base.TextId<base.of.Thread>) -> Thread fails { Refused } {
