@@ -35,16 +35,15 @@ fn Desk.runs(d: Desk) -> Vec<outside.Run> { Shared.with_mutex(d.wire) { mut w =>
 /// The question of a call, and one of its variables as JSON.
 fn Desk.query(d: Desk, call: u64) -> str { json.text_in(input(d.runs()[call]), "query") ?? "" }
 fn Desk.value(d: Desk, call: u64, name: str) -> str { if input(d.runs()[call]).get_view("variables") is .Some(all) { if all.get_view(name) is .Some(v) { std.json.encode<std.json.Value>(v.to_owned()) } else { "" } } else { "" } }
-priv fn input(run: outside.Run) -> std.json.Value { parsed(run.input) }
+priv fn input(run: outside.Run) -> std.json.Value { json.parsed(run.input) }
 
-fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
 fn ok(output: str) -> outside.Ran { outside.Ran { status: 0, output: output.clone(), errors: "" } }
 fn bad(errors: str, output: str = "", status: i32 = 1) -> outside.Ran { outside.Ran { status, output: output.clone(), errors: errors.clone() } }
 fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed { if got is .Err(why) { why.clone() } else { refused("It did not fail.") } }
 fn link(number: u64) -> str { "https://github.com/demo/trailhead/pull/$number" }
 /// A pull request as GitHub writes it, with more fields.
 fn node(number: u64, more: str = "") -> str { "{\"number\":$number,\"url\":\"${link(number)}\",\"title\":\"T$number\"${if more.is_empty() { "" } else { "," }}$more}" }
-priv fn one(more: str) -> data.Pull { pull_of(parsed(node(1, more)), .None) ?? data.Pull { title: "unread", checks: .None, number: 0, review: .None, state: .Closed, url: "" } }
+priv fn one(more: str) -> data.Pull { pull_of(json.parsed(node(1, more)), .None) ?? data.Pull { title: "unread", checks: .None, number: 0, review: .None, state: .Closed, url: "" } }
 /// What `look` gets for these numbers, from `p0` on.
 priv fn batch(numbers: Vec<u64>, left: u64 = 4000) -> outside.Ran {
     let parts: Vec<str> = ["\"rateLimit\":{\"remaining\":$left,\"resetAt\":\"1970-01-01T00:30:00Z\"}"]
@@ -91,7 +90,7 @@ test "every word GitHub has for a pull request is read, and one it adds later lo
     let threads = [ "{\"isResolved\":${t.0},\"comments\":{\"nodes\":[{\"author\":{\"login\":\"${t.1}\"}}]}}" for t in [("false", "cursor"), ("false", "cursor[bot]"), ("true", "cursor"), ("false", "Alice")]]
     let open = one("\"reviewThreads\":{\"nodes\":${list(threads)}}").threads
     assert open.len() == 2 && open.lookup("cursor") == .Some(2) && open.lookup("alice") == .Some(1)
-    assert pull_of(parsed(r#"{"title":"no number","url":"u"}"#), .None).is_none()
+    assert pull_of(json.parsed(r#"{"title":"no number","url":"u"}"#), .None).is_none()
 }
 
 test "the proof is the first section that says so, up to the next heading of its level" {

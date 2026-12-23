@@ -179,11 +179,10 @@ fn pull_of(node: std.json.Value, asked: Option<str>) -> Option<data.Pull> {
     }
     let place: Option<u32> = if node.get_view("mergeQueueEntry") is .Some(entry) { small_in(entry, "position") } else { .None }
     let review: Option<str> = if node.get_view("viewerLatestReview") is .Some(last) { json.text_in(last, "state") } else { .None }
-    let head = (json.text_in(node, "headRefOid") ?? "").trim().clone()
     .Some(data.Pull {
         added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: json.text_in(node, "headRefName"), checks: checks_of(node)
         conflicts: match json.text_in(node, "mergeable") ?? "" { "CONFLICTING" => .Some(true), "MERGEABLE" => .Some(false), _ => .None }
-        draft: is_true(node, "isDraft"), head: if head.is_empty() { .None } else { .Some(head) }, labels: labels_of(nodes(node, "labels"))
+        draft: is_true(node, "isDraft"), head: json.filled(node, "headRefOid"), labels: labels_of(nodes(node, "labels"))
         merged_at: time_in(node, "mergedAt"), number: json.number_in(node, "number")?
         // An entry means that it waits there, whatever the flag says.
         place, queued: is_true(node, "isInMergeQueue") || has(node, "mergeQueueEntry"), removed: small_in(node, "deletions")
