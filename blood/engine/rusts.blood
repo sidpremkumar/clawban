@@ -28,8 +28,7 @@ priv fn read(bytes: Vec<u8>) -> Vec<RustBatch> fails { data.Refused } {
         let lines: Vec<RustLine> = all.pending.lookup(thread) ?? []
         // Lines in no batch have no id. This one is the same when the same file is read again.
         let words: str = std.json.encode<Vec<RustLine>>(lines)
-        let hash: [u8; 32] = std.crypto.sha256(std.bytes.of_str("$thread $words"))
-        out.push(RustBatch { id: std.text.to_hex(hash[..].to_vec()), thread: thread.clone(), lines })
+        out.push(RustBatch { id: "outbox-${data.plain_hash("$thread $words")}", thread: thread.clone(), lines })
     }
     out.filter({ b => !b.lines.is_empty() })
 }

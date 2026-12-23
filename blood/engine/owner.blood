@@ -133,7 +133,7 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
     let at: base.Moment = seen.at
-    let hash: u64 = if is_kept { hash_of(ask) } else { 0 }
+    let hash: u64 = if is_kept { ask.hash() } else { 0 }
     if is_kept {
         if ask.change.is_empty() { fail data.Refused { why: "A change needs an id." } }
         if first_answer(kept.value, ask.change, hash)? is .Some(answer) { return answer }
@@ -228,16 +228,6 @@ priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Se
 /// What a mission's mate is told that carries on, after a `Replace` or at a new try. Whoever starts it asks then, not before:
 /// a handoff takes minutes.
 pub fn Owner.prompt(o: Owner, mission: base.Id<base.of.Mission>) -> str needs { data.MissionRules } { data.MissionRules.prompt(o.boards.value, o.settings, o.seen, mission) }
-
-/// Without what may be a secret: from the hash of a short one it could be guessed, and the hash is in the file.
-priv fn hash_of(ask: data.Ask) -> u64 {
-    let command: data.Command = match ask.command {
-        .Agent(.Answer { thread, request, picked, .. }) => .Agent(.Answer { thread: thread.clone(), request: request.clone(), picked: picked.clone(), text: .None })
-        .App(.SetSecret { name, .. }) => .App(.SetSecret { name: name.clone(), value: .None })
-        _ => ask.command.clone()
-    }
-    data.Ask { change: ask.change.clone(), by: ask.by, command }.hash()
-}
 
 /// What the same change was answered before.
 priv fn first_answer(boards: data.Workspace, change: str, hash: u64) -> Option<data.Answer> fails { data.Refused } {

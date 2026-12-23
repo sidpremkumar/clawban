@@ -205,10 +205,10 @@ test "what an agent asked for in secret is never in the file, nor anything to gu
             assert done.answers[0].is_ok() && done.after == [command.clone()]
             let saved: str = std.text.from_utf8_lossy(files.Folder.open(FOLDER)?.load(FILE, MOST_BYTES)? ?? [])
             assert saved.contains("tell one") && !saved.contains(secret)
-            hashes.push(hash_of(data.Ask { change: "same", by: .User, command }))
+            hashes.push(data.Ask { change: "same", by: .User, command }.hash())
         }
         assert hashes[0] == hashes[1] && letters(o).len() == 1
-        assert hash_of(asking("same", "x")) != hash_of(asking("same", "y"))
+        assert asking("same", "x").hash() != asking("same", "y").hash()
     }
 }
 
