@@ -1,0 +1,61 @@
+/// When the rules hear that time went by: only while something may still come of it.
+namespace monitor
+
+/// "Garden" with one card, and what is written in `like` of it, of its Inbox item and of its crew.
+priv fn garden(like: str) -> data.Workspace {
+    let agent: data.Agent = data.Agent { failed_at: .Some(at(0)), last_finished_at: .Some(at(0)), ..an_agent("t-1", if like.contains("failed") { .Failed } else if like.contains("finished") { .Completed } else { .Running }) }
+    let w: data.Workspace = boards([agent])
+    if like.contains("hands-off") { w.cards[0].value.hands_off = .Some(true) }
+    if like.contains("in Done") { w.boards[0].value.columns = [json.keep(data.Column { id: n<base.of.Column>(1), name: "Done", role: .Done })] }
+    if like.contains("crew") {
+        w.boards[0].value.captain = a_seat("t-cap")
+        w.boards[0].value.minion = a_seat("t-min")
+    }
+    let item: data.InboxItem = data.InboxItem { created_at: at(0), detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: if like.contains("FYI") { .Fyi } else { .Decision }, summary: "Pick" }
+    if like.contains("sent") { item.digested_at = .Some(at(0)) }
+    if like.contains("reviewed") { item.reviewed_at = .Some(at(0)) }
+    if like.contains("notified") { item.notified_at = .Some(at(0)) }
+    if like.contains("held") { item.discussed_at = .Some(at(0)) }
+    if like.contains("resolved") { item.resolved_at = .Some(at(0)) }
+    if like.contains("taken back") { item.withdrawn_unheard_at = .Some(at(0)) }
+    if like.contains("item") { w.boards[0].value.inbox = [json.keep(item)] }
+    if like.contains("completed") { w.boards[0].value.completed_at = .Some(at(0)) }
+    w
+}
+
+test "the clock is told while somebody may still have to hear of something, and otherwise there is no timer" {
+    // How often in 130 seconds: each 15 seconds, once a minute, or not at all.
+    let cases: Vec<(str, u64)> = [
+        ("", 0), ("crew", 0), ("an item, crew", 9), ("an FYI item, crew", 9), ("an item", 3), ("an FYI item", 0), ("a notified item", 0), ("a held item", 0), ("a resolved item, crew", 0)
+        ("an item, resolved and taken back, crew", 9), ("a sent item, crew", 9), ("a sent and reviewed item, crew", 9), ("a sent and reviewed FYI item, crew", 0)
+        ("a sent, reviewed and notified item, crew", 0), ("a sent item, held, crew", 0), ("an item, crew, completed", 0)
+        ("finished", 3), ("failed", 3), ("finished, hands-off", 0), ("finished, in Done", 0), ("finished, completed", 0)
+    ]
+    for (like, times) in cases {
+        let there: data.Workspace = garden(like)
+        // Boards that change all the time make it no faster.
+        for changes in [0i64, 1, 60] {
+            let later: Vec<(i64, data.Workspace, data.Event)> = [(3 + i * 2, there.clone(), data.Event.Changed(.Boards)) for i in 0..changes]
+            let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: there.clone(), ends_s: 130, later })
+            defer Shared.release_mutex<Night>(move night)
+            let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+            defer Shared.release_mutex<outside.Known>(move known)
+            provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known) } { let _ = (try run_clock()).is_err() } }
+            let (asks, wakes): (Vec<data.Ask>, u64) = Shared.with_mutex(night) { mut n => (n.asks.clone(), n.wakes) }
+            std.test.assert_eq(like, asks.len(), times)
+            if times == 0 { assert wakes == changes.to_u64() }
+            // Only of a captain is it asked how its run stands.
+            assert Shared.with_mutex(known) { mut k => k.asked.len() } == if like.contains("crew") { times } else { 0 }
+        }
+    }
+}
+
+test "a card waits no longer than a week, unless something asks about it since" {
+    let (w, day): (data.Workspace, i64) = (garden("finished, an item"), 86_400)
+    w.boards[0].value.inbox[0].value.notified_at = .Some(at(0))
+    for (asked, now, waits) in [(0i64, 7 * day, true), (0, 7 * day + 1, false), (5 * day, 12 * day, true), (5 * day, 12 * day + 1, false)] {
+        w.boards[0].value.inbox[0].value.card_id = .Some(n<base.of.Card>(1))
+        w.boards[0].value.inbox[0].value.created_at = at(asked)
+        assert may_remind(w.boards[0].value, w.cards[0].value, at(now)) == waits
+    }
+}

@@ -1,0 +1,81 @@
+/// When somebody is reminded of a card that waits, and how often.
+namespace rules
+
+/// What a look `minutes` after the agent finished brings.
+priv fn reminders(mut w: data.Workspace, settings: data.Settings, minutes: i64) -> Vec<str> {
+    let out: data.Outcome = nothing()
+    remind_all(mut w, settings, data.Now { seen: data.Seen { at: NOW.plus(base.Span.minutes(minutes)), zone_minutes: 0 }, ids: [] }, mut out)
+    lines_of(out)
+}
+
+test "whoever hears of a card is reminded after ten minutes and every two hours, three times and never of an old one" {
+    let w: data.Workspace = with_work(data.Agent { last_finished_at: .Some(NOW), ..an_agent("t-1", .Completed) })
+    let quiet: data.Settings = data.Settings {}
+    quiet.reminders.value.waiting_threads = false
+    let old: data.Workspace = w.clone()
+    let looks: Vec<(i64, str)> = [
+        (9, ""), (10, "still waiting on the user: its agent finished 10m ago"), (11, ""), (129, ""), (130, "(reminder 2 of 3): its agent finished 2h ago"), (249, "")
+        (250, "(reminder 3 of 3): its agent finished 4h ago"), (370, ""), (3000, "")
+    ]
+    for (minutes, says) in looks {
+        let lines: Vec<str> = reminders(mut w, quiet, minutes)
+        std.test.assert_eq("lines at $minutes", lines.len(), if says.is_empty() { 0 } else { 1 })
+        if !says.is_empty() { assert lines[0].starts_with("minion: [Clawban] \"Water\": still waiting") && lines[0].contains(says) && lines[0].contains("clawban_tell_mate") }
+    }
+    // It worked again and stopped: a new wait.
+    w.cards[0].value.agent = .Some(json.keep(data.Agent { last_finished_at: .Some(NOW.plus(base.Span.minutes(3000))), ..agent_in(w) }))
+    assert reminders(mut w, quiet, 3010)[0].contains("still waiting on the user: its agent finished 10m ago")
+    // The clock was set back: a reminder from later than now holds up nothing.
+    let ahead: data.Workspace = old.clone()
+    ahead.cards[0].value.agent = .Some(json.keep(data.Agent { nudge: .Some(json.keep(data.Reminder { count: 1, last_at: NOW.plus(base.Span.days(1)), since: NOW })), ..agent_in(old) }))
+    assert reminders(mut ahead, quiet, 20)[0].contains("(reminder 2 of 3)") && reminders(mut ahead, quiet, 21).is_empty()
+    // After three days it is the user's.
+    assert reminders(mut old.clone(), quiet, 4320).len() == 1 && reminders(mut old, quiet, 4321).is_empty()
+}
+
+test "a reminder is for work that waits and that nobody brought to the user" {
+    // What is different, and what the reminder says, if there is one.
+    for (like, says) in [
+        ("failed", "its agent failed 10m ago"), ("failed, settled", ""), ("running", ""), ("paused", ""), ("in Done", ""), ("hands-off", ""), ("board is done", "")
+        ("asked", ""), ("asked and answered", ""), ("asked before", "its agent finished"), ("about another card", "its agent finished"), ("no minion", "clawban_notify_user")
+    ] {
+        let how: data.AgentStatus = if like.starts_with("failed") { .Failed } else if like == "running" { .Running } else { .Completed }
+        let agent: data.Agent = data.Agent { failed_at: if how == .Failed { .Some(NOW) } else { .None }, last_finished_at: .Some(NOW), settled: .Some(like == "failed, settled"), ..an_agent("t-1", how) }
+        if like == "paused" { agent.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW) })) }
+        let w: data.Workspace = with_work(agent)
+        if like == "in Done" { w.cards[0].value.column_id = col(GARDEN, 3) }
+        if like == "hands-off" { w.cards[0].value.hands_off = .Some(true) }
+        if like == "board is done" { w.boards[0].value.completed_at = .Some(NOW) }
+        if like == "no minion" { w.boards[0].value.minion = .None }
+        let item: data.InboxItem = data.InboxItem { card_id: .Some(c(if like == "about another card" { 2 } else { 1 })), ..an_item("ib-1", .Decision) }
+        if like is "asked and answered" | "asked before" { item.resolved_at = .Some(NOW) }
+        if like == "asked before" { item.created_at = base.Moment { ms: NOW.ms - 1 } }
+        if like.starts_with("asked") || like == "about another card" { w.boards[0].value.inbox = [json.keep(item)] }
+        let lines: Vec<str> = reminders(mut w, data.Settings {}, 10)
+        std.test.assert_eq(like, lines.len(), if says.is_empty() { 0 } else { 1 })
+        if !says.is_empty() { std.test.assert_eq(like, lines[0].contains(says), true) }
+    }
+}
+
+test "the user is reminded once a day, three times, of a card that is theirs" {
+    let (hour, settings, quiet): (i64, data.Settings, data.Settings) = (60, data.Settings {}, data.Settings {})
+    quiet.reminders.value.waiting_threads = false
+    let theirs: data.Workspace = with_work(data.Agent { last_finished_at: .Some(NOW), ..an_agent("t-1", .Completed) })
+    let held: data.Workspace = theirs.clone()
+    theirs.boards[0].value.captain = .None
+    theirs.boards[0].value.minion = .None
+    let (old, off, talked): (data.Workspace, data.Workspace, data.Workspace) = (theirs.clone(), theirs.clone(), theirs.clone())
+    let looks: Vec<(i64, str)> = [(3, ""), (4, "Waiting on you for 4h"), (5, ""), (27, ""), (28, "Still waiting on you (1d)"), (52, "Still waiting on you (2d)"), (76, ""), (120, "")]
+    for (hours, title) in looks {
+        std.test.assert_eq("at $hours", reminders(mut theirs, settings, hours * hour), if title.is_empty() { [] } else { ["user: $title | Water"] })
+    }
+    assert reminders(mut old, settings, 169 * hour).is_empty()
+    assert reminders(mut off, quiet, 5 * hour).is_empty()
+    let item: data.InboxItem = data.InboxItem { card_id: .Some(n<base.of.Card>(1)), ..an_item("ib-1", .Decision) }
+    talked.boards[0].value.inbox = [json.keep(item.clone())]
+    std.test.assert_eq("the question", reminders(mut talked.clone(), settings, 5 * hour), ["user: Waiting on you for 5h | Water — Pick"])
+    talked.boards[0].value.inbox[0].value.user_spoke_at = .Some(NOW)
+    assert reminders(mut talked, settings, 5 * hour).is_empty()
+    // While the minion has it, only the minion is told.
+    assert !reminders(mut held, settings, 5 * hour).any({ line => line.starts_with("user: ") })
+}
