@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fails if a Blood library waits in a way PublicWaits.c doesn't handle: check-waits.py <libblood.a>
+"""Fails if a Blood library waits in a way PublicWaits.c doesn't handle: waits.py <libblood.a>
 
 Follows the constants in each function, in the order the code is written, to the operation (w0) of every __ulock call. An
 operation it can't work out fails too."""

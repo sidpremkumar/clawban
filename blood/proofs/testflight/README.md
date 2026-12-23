@@ -82,7 +82,7 @@ top of Apple's public functions. They are hidden, so neither name is left in the
 This only holds for the Blood it was written for, so the build stops when that changes:
 
 - `build-lib.sh` wants the exact version, commit and standard library of Blood 0.0.19.
-- `check-waits.py` reads every wait call in the compiled library, 21 today, and works out which operation it asks for. An unknown
+- `waits.py` reads every wait call in the compiled library, 21 today, and works out which operation it asks for. An unknown
   operation, one it can't work out, no calls at all, or a wait function looked up by name each stop the build.
 
 ## The checks and their sources
