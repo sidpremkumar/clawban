@@ -242,8 +242,18 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 /// Clawban's hook in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
 @derive(std.Json, Eq) pub struct HookRow { pub cli: RexCli, pub state: Option<HookState> = .None, pub trouble: Option<str> = .None }
 
+// The secrets, by their names in `SettingsPage.ready`, `AppCommand.SetSecret` and the file of keys; the first three are the Rust app's.
+pub const LINEAR_KEY: str = "linear-api-key"
+/// The tokens of the sign-in, as JSON.
+pub const LINEAR_SIGN_IN: str = "linear-oauth"
+pub const GRAFANA_TOKEN: str = "grafana-api-key"
+pub const T3_TOKEN: str = "t3-token"
+
 @derive(std.Json, Eq) pub struct SettingsPage {
     pub hooks: Vec<HookRow> = [], pub services: Vec<ServiceRow> = []
+    /// The review buttons of the first board with its own, for as long as `review.actions` was never set. The first change saves the
+    /// whole list.
+    pub board_actions: Vec<json.Kept<ReviewAction>> = []
     /// By service, tool or secret: whether it is there. Never a secret's value.
     pub ready: Map<str, bool> = Map.new(), pub settings: Settings
     /// The theme in use, hex colours by the name of the kit's tone.
