@@ -39,7 +39,7 @@ pub fn Command.takes_long(command: Command) -> bool {
     match command {
         .Agent(what) => match what {
             .Start { .. } | .QuickTask { .. } | .Send { .. } => true
-            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
+            .ResetLoop { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .Import { .. } => false
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } => true
@@ -82,8 +82,8 @@ pub fn Command.takes_long(command: Command) -> bool {
     EditColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, edit: ColumnEdit }
     MoveColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Column>> }
     Review { board: base.Id<base.of.Board>, edit: ReviewEdit }
-    /// Reads Linear now instead of at the next turn.
-    Sync { board: base.Id<base.of.Board> }
+    /// Reads Linear now instead of at the next turn, or puts the board's labels on all its open pull requests, also on those that had them.
+    Sync { board: base.Id<base.of.Board> }, LabelPulls { board: base.Id<base.of.Board> }
     AddSection { name: str }, RenameSection { section: base.Id<base.of.Section>, name: str }
     MoveSection { section: base.Id<base.of.Section>, before: Option<base.Id<base.of.Section>> }, DeleteSection { section: base.Id<base.of.Section> }
 }
@@ -212,6 +212,8 @@ pub struct CardDraft {
     Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str> }
     Stop { thread: base.TextId<base.of.Thread> }
     SetModel { thread: base.TextId<base.of.Thread>, model: T3Model, options: Vec<ModelOption> = [] }
+    /// The title of a thread in T3 Code. With `.None` T3 makes one up.
+    Rename { thread: base.TextId<base.of.Thread>, title: Option<str> }
     Settle { card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool }
     Detach { card: base.Id<base.of.Card> }
     /// Puts a thread or a Rex pane on a card: on this one, else on a new one. With `hands_off` Clawban and its coordinators
@@ -225,6 +227,7 @@ pub struct CardDraft {
 }
 
 @derive(std.Json, Copy, Eq) pub enum Seat { Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
+pub fn Seat.name(seat: Seat) -> str { match seat { .Captain => "captain", .Minion => "minion", .MissionMate(_) => "mission mate" } }
 
 /// What a mission's coordinator or the minion has to hear once. It is owed, and asked for again at every look, until it was
 /// told. So the engine sends a mission's note only while the same one isn't on its way, also after a restart.
@@ -497,6 +500,10 @@ pub const INSTRUCTIONS: u32 = 28
     pub board: base.Id<base.of.Board>, pub run: Option<Run> = .None, pub in_view: Option<base.Moment> = .None, pub open: Option<base.Id<base.of.Card>> = .None
 }
 
+/// How many pull requests got their labels and how many didn't, on the first try. `why` is one sentence for the user, when GitHub couldn't
+/// be asked or this is a dry run. All is 0 when none is open. A label that GitHub doesn't have is in the board's `pr_label_error`.
+@derive(std.Json, Eq) pub struct LabelsWent { pub labelled: u32 = 0, pub failed: u32 = 0, pub why: Option<str> = .None }
+
 /// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
 @derive(std.Json, Eq) pub enum Noticed {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
@@ -545,6 +552,8 @@ pub const INSTRUCTIONS: u32 = 28
     Detached { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread> }
     /// A pull request of the card's agent got its labels, or GitHub has none of the `missing` names and so none were added.
     Labelled { card: base.Id<base.of.Card>, pull: str, missing: Vec<str> }
+    /// What came of the board's `LabelPulls`. Nothing is kept of it.
+    PullsLabelled { board: base.Id<base.of.Board>, went: LabelsWent }
     /// The user was told of these inbox items, or reminded of this card.
     Told { board: base.Id<base.of.Board>, items: Vec<base.TextId<base.of.InboxItem>>, card: Option<base.Id<base.of.Card>> }
     /// A message of the user's own to the card's agent got through. Nothing is said after a dry run or a failure. Without any words, as
