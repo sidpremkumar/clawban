@@ -18,12 +18,12 @@
 | `mac/src/shell/tests.rs` `an_open_session_sheet_keeps_its_draft_under_every_kind_of_link` | later: step 8: the session sheets come with the import screen |
 | `mac/src/shell/tests.rs` `only_a_sheet_with_something_in_it_has_a_draft` | later: step 8: the session sheets come with the import screen |
 | `mac/src/shell/tests.rs` `a_session_is_imported_from_where_the_board_runs_its_agents` | later: step 8: the session sheets come with the import screen |
-| `mac/src/shell/tests.rs` `a_click_on_a_board_shows_it` | later: step 8: the sidebar comes with the other Mac screens |
-| `mac/src/shell/tests.rs` `a_completed_board_has_a_check_in_its_row` | later: step 8: the sidebar comes with the other Mac screens |
-| `mac/src/shell/tests.rs` `return_opens_the_board_that_has_the_focus` | later: step 8: the sidebar comes with the other Mac screens |
-| `mac/src/shell/tests.rs` `a_board_is_renamed_in_its_row` | later: step 8: the sidebar comes with the other Mac screens |
-| `mac/src/shell/tests.rs` `a_section_is_named_in_a_dialog_and_a_board_deleted_after_one` | later: step 8: the sidebar comes with the other Mac screens |
-| `mac/src/shell/tests.rs` `everything_in_the_sidebar_and_toolbar_is_reached_with_tab` | later: step 8: the sidebar comes with the other Mac screens |
+| `mac/src/shell/tests.rs` `a_click_on_a_board_shows_it` | `sidebar/sidebar_tests.blood` "a click on a board shows it, and it is marked" |
+| `mac/src/shell/tests.rs` `a_completed_board_has_a_check_in_its_row` | `sidebar/sidebar_tests.blood` "a completed board has a check in its row, under a title that folds" |
+| `mac/src/shell/tests.rs` `return_opens_the_board_that_has_the_focus` | `sidebar/sidebar_tests.blood` "Return and VoiceOver open the board they are on" |
+| `mac/src/shell/tests.rs` `a_board_is_renamed_in_its_row` | `sidebar/sidebar_tests.blood` "a board is renamed in its row" |
+| `mac/src/shell/tests.rs` `a_section_is_named_in_a_dialog_and_a_board_deleted_after_one` | `sidebar/sidebar_tests.blood` "a section is named in a dialog", `sidebar/sidebar_tests.blood` "a board is deleted, completed and reopened after a question" |
+| `mac/src/shell/tests.rs` `everything_in_the_sidebar_and_toolbar_is_reached_with_tab` | `sidebar/sidebar_tests.blood` "everything in the sidebar is reached with Tab, and has a name". The toolbar comes with step 8 |
 | `mac/src/shell/tests.rs` `an_agent_to_review_opens_its_pull_request` | later: step 8: PR review is a screen of that step |
 | `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | later: step 8: it is quick add from the menu bar's popover, not one of these menus |
 | `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | later: step 8: the first launch and the import are screens of that step |
