@@ -69,7 +69,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows |
 | `t.scaled(32.0)` | A height that has to grow with the text |
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
-| `kit.Look`, `kit.LookMode` | Dark or Light; and what Settings holds: System, Dark, Light |
+| `base.LookMode`, `kit.Look` | What Settings holds: System, Dark, Light; and what is drawn, by `Look.of(mode, system_dark)` |
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's |
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
 | `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |

@@ -18,22 +18,78 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     }
 }
 
-/// Whether an agent may ask for it at all. What isn't named here is the user's alone, such as approving a mission, merging a
-/// pull request or changing a setting.
+/// Whether an agent may ask for it at all: only what one of the 55 tools does. Every such command stands here by name, and
+/// whatever doesn't is refused. So a new one is the user's alone until someone names it, as are deleting a card, approving a
+/// mission, merging a pull request and changing a setting. The rules may still refuse an agent what is let through here.
 pub fn Command.has_tool(command: Command) -> bool {
     match command {
-        .Board(_) | .Card(_) | .Canvas(_) => true
-        .Agent(what) => (what is .Start { .. } || what is .Send { .. } || what is .Answer { .. } || what is .Settle { .. } || what is .Detach { .. } || what is .Import { .. })
-        .Crew(what) => !(what is .Replace { .. })
-        .Inbox(what) => !(what is .Discuss { .. })
-        .Mission(what) => match what {
-            .Propose { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => true
-            .Prove { .. } | .Amend { .. } | .Escaped { .. } | .RequestChecks { .. } | .Check { .. } => true
+        .Board(what) => match what {
+            .Create { edits, .. } => !edits.any({ e => !e.has_tool(true) })
+            .Edit { edits, .. } => !edits.any({ e => !e.has_tool(false) })
+            .DueToday { .. } | .Delete { .. } => true
             _ => false
         }
-        .Pull(.Act { act, .. }) => (act is .Labels { .. })
-        .Pull(_) => true
+        .Card(what) => match what {
+            .Add { cards, .. } => !cards.any({ c => c.edits.any({ e => !e.has_tool() }) })
+            .Edit { edits, .. } => !edits.any({ e => !e.has_tool() })
+            .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } => true
+            _ => false
+        }
+        .Agent(what) => match what {
+            .Start { .. } | .Send { .. } | .Answer { .. } | .Detach { .. } => true
+            // A worktree goes only at the user's word, and a card's own agent isn't replaced.
+            .Settle { remove_worktree, .. } => !remove_worktree
+            .Import { card, .. } => card.is_none()
+            _ => false
+        }
+        .Crew(what) => match what {
+            .Start { seat, .. } => !(seat is .MissionMate(_))
+            .Seat { seat, .. } => seat == .Captain
+            .Tell { .. } | .Post { .. } | .NotifyUser { .. } => true
+            _ => false
+        }
+        .Mission(what) => match what {
+            .Propose { .. } | .Edit { .. } | .Ask { .. } | .Review { .. } | .Prove { .. } | .Escaped { .. } | .Check { .. } => true
+            // Records of the file have room for the user's word, too. An agent can't write it there.
+            .Submit { stages, .. } => !stages.any({ s => s.continued_at.is_some() })
+            .Amend { amendment, .. } => amendment.status == .Pending
+            _ => false
+        }
+        .Inbox(what) => match what {
+            .Add { item, .. } => item.user_spoke_at.is_none() && item.resolution.is_none()
+            .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } => true
+            .Discuss { on, .. } => on
+            _ => false
+        }
+        .Canvas(what) => match what {
+            .Publish { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } | .Draw { .. } => true
+            _ => false
+        }
+        .Pull(what) => match what {
+            .Watch { .. } | .Unwatch { .. } => true
+            _ => false
+        }
         .App(what) => (what is .Open { .. })
         .Noticed(_) => false
+    }
+}
+
+/// Linear and Rex are linked only when the board is made, and Rex without what it would do unasked.
+priv fn BoardEdit.has_tool(edit: BoardEdit, is_new: bool) -> bool {
+    match edit {
+        .Name(_) | .Icon(_) | .IconFrom { .. } | .Models(_) | .CaptainInstructions(_) => true
+        .NotifyCaptain(_) | .AutoSettleOnDone(_) | .PrLabels(_) => true
+        .T3(to) => to.is_some()
+        .Linear(to) => is_new && to.is_some()
+        .Rex(.Some(to)) => is_new && to.approve_clove_steps != .Some(true) && to.auto_remove_clean_worktree != .Some(true)
+        _ => false
+    }
+}
+
+priv fn CardEdit.has_tool(edit: CardEdit) -> bool {
+    match edit {
+        .Title(_) | .Notes(_) | .Priority(_) | .Due(_) | .Labels(_) | .Mission(_) => true
+        .T3(to) => to.is_some()
+        _ => false
     }
 }

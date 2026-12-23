@@ -120,8 +120,12 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
     SetModel { thread: base.TextId<base.of.Thread>, model: T3Model }
     Settle { card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool }
     Detach { card: base.Id<base.of.Card> }
-    /// Puts a thread or a Rex pane on a card: on this one, else on a new one.
-    Import { board: base.Id<base.of.Board>, thread: base.TextId<base.of.Thread>, card: Option<base.Id<base.of.Card>>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool> }
+    /// Puts a thread or a Rex pane on a card: on this one, else on a new one. With `hands_off` Clawban and its coordinators
+    /// leave the card alone from the start; an agent can say so only here, and a Rex pane's card always is.
+    Import {
+        board: base.Id<base.of.Board>, thread: base.TextId<base.of.Thread>, card: Option<base.Id<base.of.Card>>
+        column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool
+    }
 }
 
 @derive(std.Json, Copy, Eq) pub enum Seat { Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
