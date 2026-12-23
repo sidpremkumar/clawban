@@ -331,7 +331,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - A file that grows, such as an agent's transcript, is read with `Others.part`. Its `file` says when the path leads to another one.
 - A worktree is removed only by `Repos.remove`, which checks everything right before. Ask `Repos.can_remove` before the pane of the
   agent in it is closed. Both take a `Going`: `Merged` with the pull requests of its branch for a sweep and whatever Clawban does by
-  itself, `GivenUp` only for the user's own hand and for a start that failed. `steps` is true only when the user has approved them.
+  itself, `GivenUp` for the user's own hand. The one exception: Clawban may say `GivenUp` by itself within the same start, for the
+  path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may be running in there, so the
+  worktree stays. `steps` is true only when the user has approved them.
 - A pane's agent gets a `PaneOwner`, with its card or its mission in the role: the engine makes its id and its token first, passes only the token's file, and lets the token
   work once `start` has given the pane.
 - No function here reads the time. Pass a `base.Moment` in.
