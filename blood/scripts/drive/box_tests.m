@@ -51,7 +51,7 @@ static void post(NSString *key, unsigned short code, NSEventModifierFlags held, 
         windowNumber:to.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:code] atStart:NO];
 }
 
-// "⏎" Return, "⇧" Shift-Return, "⌘" Command-Shift-Return, "⇥" Tab, "V" Command-V; anything else is that letter.
+// "⏎" Return, "⇧" Shift-Return, "⌘" Command-Shift-Return, "⇥" Tab, "V" Command-V, "C" other text on the pasteboard; anything else is that letter.
 static void press(NSString *key) {
     NSDictionary<NSString *, NSArray<NSNumber *> *> *codes = @{ @"⏎": @[@36, @0], @"⇧": @[@36, @(NSEventModifierFlagShift)],
         @"⌘": @[@36, @(NSEventModifierFlagShift | NSEventModifierFlagCommand)], @"⇥": @[@48, @0], @"V": @[@9, @(NSEventModifierFlagCommand)] };
@@ -63,6 +63,7 @@ static void deliver(NSEvent *e) {
     if (e.type != NSEventTypeKeyDown) return;
     NSResponder *to = g_win.firstResponder;
     if (to == g_box && [e.characters isEqual:@"V"]) [g_box paste:nil];
+    else if ([e.characters isEqual:@"C"]) [g_board clearContents], [g_board setString:@"Other" forType:NSPasteboardTypeString];
     else if ((e.modifierFlags & NSEventModifierFlagCommand) && [g_win performKeyEquivalent:e]) return;
     else if (to == g_box && e.keyCode == 0) [g_box insertText:e.characters replacementRange:NSMakeRange(NSNotFound, 0)];
     else [to keyDown:e];
@@ -135,13 +136,14 @@ int main(void) {
             { "with nobody to send to, Return holds nothing up", @"a⏎b⏎c", @"", @"abc", 0, 0, 1 },
             { "Shift-Return, a letter and a paste stay in their order", @"⇧xV", @"", @"\nxPaste", 0, 0, 0 },
             { "two pastes and what is between them", @"VxVy", @"", @"PastexPastey", 0, 0, 0 },
+            { "two pastes of different texts, each once", @"VCV", @"", @"PasteOther", 0, 0, 0 },
             { "Tab takes the list's card for what was typed before it", @"see @p⇥x", @"", @"see card x", 0, 1, 0 },
             { "a press that moves the keyboard to the box, with letters behind it", @" xyz", @"", @"xyz", 1, 0, 0 },
         };
-        [g_board clearContents], [g_board setString:@"Paste" forType:NSPasteboardTypeString];
         for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
             [g_win makeFirstResponder:cases[i].from_button ? (NSView *)button : g_box];
             g_box.string = @"", [g_box didChangeText];
+            [g_board clearContents], [g_board setString:@"Paste" forType:NSPasteboardTypeString];
             [g_sent setString:@""];
             shell_composer_list(1, 1, cases[i].list);
             turn(true);

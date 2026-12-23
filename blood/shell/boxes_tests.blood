@@ -13,11 +13,16 @@ impl App<Side, Wrote> for Desk {
     fn theme(a: Self) -> view kit.Theme { a.theme }
     fn menus(_a: Self) -> Menu<Wrote> { Menu.new<Wrote>() }
     fn windows(a: Self) -> Vec<Spec<Side>> { [Spec { win, title: "", w: 300.0, h: 200.0 } for win in a.open] }
-    fn draw(_a: Self, _win: Side, mut v: ui.View<Wrote>) { v.button("write", "Write", .Send) }
+    fn draw(_a: Self, _win: Side, mut v: ui.View<Wrote>) {
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.button("write", "Write", .Send)
+            v.button("next", "Next", .Send)
+        }
+    }
     fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
         let .In { win, ends } = msg else { return a.sent_after.push(a.heard.len()) }
         a.heard.push(win)
-        if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(ui.key("write")) }
+        if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(write_id()) }
     }
     fn hear(_a: Self, _event: Event<Side>) -> Option<Wrote> { .None }
     fn asks(mut _a: Self) -> Vec<Ask<Side, Wrote>> { [] }
@@ -32,6 +37,9 @@ priv fn Loop.outline(mut l: Loop<Desk, Side, Wrote>, i: u64) {
     let _ = l.panes[i].scene.step_outline(l.seat, mut l.panes[i].shell, ui.OutlineText {})
 }
 
+priv fn write_id() -> ui.Id { ui.key("page").child("write") }
+priv fn next_id() -> ui.Id { ui.key("page").child("next") }
+
 priv fn desk() -> Loop<Desk, Side, Wrote> {
     let l = Loop<Desk, Side, Wrote> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Wrote>(), seat: Seat { app: Desk { theme: kit.Theme.new(.Dark) }, win: .None } }
     for win in [Side.Left, Side.Right] {
@@ -45,7 +53,7 @@ test "what is done in a box goes to the window it is in, and to none once that h
     let l = desk()
     l.hear_box(.Right, 1, .Focus)
     for i in 0..2 { l.outline(i) }
-    assert l.panes[0].scene.focused() == ui.Id.none() && l.panes[1].scene.focused() == ui.key("write")
+    assert l.panes[0].scene.focused() == ui.Id.none() && l.panes[1].scene.focused() == write_id()
     l.hear_box(.Right, 1, .Escape)
     // The window is only marked at the next `refresh`, but the app doesn't list it any more.
     l.hear_box(.Right, 1, .Return)
@@ -62,6 +70,18 @@ test "a click on Send in the same turn as a letter comes after the letter" {
         for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { click.push(ui.engine.HostEvent { kind, mods: 0, a: 160, b: 160, t_ns: 0 }) }
         l.answer(0, [(1, .Return)], click)
         assert l.seat.app.heard == [.Left] && l.seat.app.sent_after == [1]
+    }
+}
+
+test "Tab in the same turn as Focus goes on from the box" {
+    provide { ui.WindowHost, Native } {
+        let l = desk()
+        l.panes[0].seen = false
+        // "write" stands for the box here. Heard after the key, Focus would bring the keyboard back to it.
+        let tab: Vec<ui.engine.HostEvent> = [ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 0 }]
+        l.answer(0, [(1, .Focus)], tab)
+        l.outline(0)
+        assert l.panes[0].scene.focused() == next_id()
     }
 }
 
