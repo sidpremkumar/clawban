@@ -595,6 +595,14 @@ test "long titles and larger text stay inside their card, and nothing runs over 
     }
 }
 
+priv fn bytes(c: ui.Color) -> (u8, u8, u8) { (ui.linear_to_srgb_u8(c.r), ui.linear_to_srgb_u8(c.g), ui.linear_to_srgb_u8(c.b)) }
+
+test "faint edges and the gap are as strong as the theme means them" {
+    let t = kit.Theme.new(.Dark)
+    assert bytes(laid(t.shade(.Column), t.shade(.Hairline))) == (32, 32, 35)
+    assert bytes(laid(t.shade(.Column), t.shade(.Accent), 0.08)) == (21, 24, 37) && laid(t.shade(.Column), t.shade(.Accent), 0.45).a == 1.0
+}
+
 test "an agent at work has a spinner, and a board without one draws no frame by itself" {
     let r = rig(everything())
     assert r.w.surfaces().len() > 0

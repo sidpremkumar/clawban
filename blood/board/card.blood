@@ -5,10 +5,12 @@ namespace board
 priv const BAND: f32 = 5.0
 priv const LINE: f32 = 15.0
 
-priv fn faint(c: kit.Srgb, by: f64) -> ui.Color { c.thinned(by).color() }
+/// A see-through colour laid over what is under it, mixed in sRGB as the theme's numbers mean it. Blood would mix it in linear
+/// light, where a faint edge on a dark ground comes out more than twice as strong.
+fn laid(ground: kit.Srgb, c: kit.Srgb, by: f64 = 1.0) -> ui.Color { ground.blended(kit.Srgb { a: 1.0, ..c }, c.a * by).color() }
 
-priv fn washed(tone: kit.Tone, by: Option<(kit.Srgb, f64)>, t: kit.Theme) -> ui.Color {
-    if by is .Some((c, much)) { t.shade(tone).blended(c, much).color() } else { t.color(tone) }
+priv fn washed(tone: kit.Tone, by: Option<(kit.Srgb, f64)>, t: kit.Theme) -> kit.Srgb {
+    if by is .Some((c, much)) { t.shade(tone).blended(c, much) } else { t.shade(tone) }
 }
 
 @derive(Copy)
@@ -17,16 +19,17 @@ struct FaceLook { selected: bool = false, floats: bool = false, tint: bool = fal
 priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit.Theme) -> ui.Style {
     let works = card.agent is .Starting | .Working { .. }
     let wash: Option<(kit.Srgb, f64)> = if works { .Some((t.shade(.Purple), 0.06)) } else if look.tint { .Some((column.color, 0.10)) } else { .None }
+    let under = washed(.Card, wash, t)
     let (edge, hover, wide): (ui.Color, ui.Color, f32) = match card.agent {
-        .Waiting { .. } => (faint(t.shade(.Amber), 0.8), faint(t.shade(.Amber), 0.8), 1.5)
-        .Failed { .. } => (faint(t.shade(.Red), 0.8), faint(t.shade(.Red), 0.8), 1.5)
-        _ => if look.selected { (t.color(.FocusRing), t.color(.FocusRing), 1.5) }
-            else if works { (faint(t.shade(.Purple), 0.35), faint(t.shade(.Purple), 0.55), 1.0) }
-            else if look.tint { (faint(column.color, 0.4), faint(column.color, 0.65), 1.0) }
-            else { (t.color(.CardBorder), t.color(.HairlineStrong), 1.0) }
+        .Waiting { .. } => (laid(under, t.shade(.Amber), 0.8), laid(under, t.shade(.Amber), 0.8), 1.5)
+        .Failed { .. } => (laid(under, t.shade(.Red), 0.8), laid(under, t.shade(.Red), 0.8), 1.5)
+        _ => if look.selected { (laid(under, t.shade(.FocusRing)), laid(under, t.shade(.FocusRing)), 1.5) }
+            else if works { (laid(under, t.shade(.Purple), 0.35), laid(under, t.shade(.Purple), 0.55), 1.0) }
+            else if look.tint { (laid(under, column.color, 0.4), laid(under, column.color, 0.65), 1.0) }
+            else { (laid(under, t.shade(.CardBorder)), laid(under, t.shade(.HairlineStrong)), 1.0) }
     }
     ui.Style {
-        bg: .Some(washed(.Card, wash, t)), hover_bg: .Some(washed(.CardHover, wash, t)), border: .Some(edge), hover_border: .Some(hover), border_w: wide, inherit_hover: true
+        bg: .Some(under.color()), hover_bg: .Some(washed(.CardHover, wash, t).color()), border: .Some(edge), hover_border: .Some(hover), border_w: wide, inherit_hover: true
         radius: kit.RADIUS_LG, focus_for: id
         shadow_blur: if look.floats { 18.0 } else { 0.0 }, shadow_dy: if look.floats { 8.0 } else { 0.0 }, shadow_alpha: if look.floats { 0.45 } else { 0.0 }
     }
