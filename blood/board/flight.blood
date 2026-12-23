@@ -9,6 +9,8 @@ const MOST_FLIGHTS: u64 = 6
 const STAGGER_NS: u64 = 450_000_000
 priv const GRABS: f32 = 0.14
 priv const LETS_GO: f32 = 0.12
+/// How long one that goes on takes to lose what it had of its old way.
+const SETTLES: f32 = 0.24
 priv const FLIES_LEANING: f32 = 0.13962634
 
 /// Points are the board's own.
@@ -23,6 +25,8 @@ struct Flight {
     /// When it sets off, once the clock is known, and where it was going then, which its pace is made for.
     since: Option<u64> = .None
     aim: Option<Pt> = .None
+    /// How it was when it was moved again in the air. It goes on from there, still held.
+    caught: Option<Pose> = .None
 }
 
 /// Where a card goes: its top left corner, and whether its row is in sight there. If not, it fades out on its way.
@@ -66,6 +70,14 @@ fn between(a: f32, b: f32, p: f32) -> f32 { a + (b - a) * p }
 
 /// `to` is where it goes as things are now. None: its column isn't on screen, and it flies away.
 fn Flight.pose(f: Flight, to: Option<Landing>, now_ns: u64) -> Pose {
+    let .Some(was) = f.caught else { return f.way(to, now_ns) }
+    let .Some(since) = f.since else { return was }
+    let p = f.way(to, now_ns)
+    let new = both_ends(std.num.min((now_ns - since).to_f32() / 1.0e9 / SETTLES, 1.0))
+    Pose { shown: between(was.shown, p.shown, new), grip: between(was.grip, p.grip, new), lean: between(was.lean, p.lean, new), ..p }
+}
+
+priv fn Flight.way(f: Flight, to: Option<Landing>, now_ns: u64) -> Pose {
     // Over the board, out of sight.
     let over = -f.size.h - 30.0
     let waiting = Pose { at: f.from ?? Pt { x: 0.0, y: over }, shown: if f.from is .Some(_) { 1.0 } else { 0.0 }, grip: 0.0, above: 3000.0, waits: true }
@@ -76,8 +88,9 @@ fn Flight.pose(f: Flight, to: Option<Landing>, now_ns: u64) -> Pose {
     let aim = f.aim ?? end.at
     let from = f.from ?? Pt { x: end.at.x, y: over }
     let comes = f.from is .None
-    let reached = if comes { 1.0 } else { leg(mut t, seconds(raised(from.y))) }
-    let held = if comes { 1.0 } else { leg(mut t, GRABS) }
+    let has_it = comes || f.caught is .Some(_)
+    let reached = if has_it { 1.0 } else { leg(mut t, seconds(raised(from.y))) }
+    let held = if has_it { 1.0 } else { leg(mut t, GRABS) }
     if to is .None {
         let up = leg(mut t, seconds(from.y - over))
         return Pose {
@@ -87,7 +100,8 @@ fn Flight.pose(f: Flight, to: Option<Landing>, now_ns: u64) -> Pose {
     }
     let aside = !comes && (from.x - aim.x).abs() > 1.0
     let high = if aside { carry_height(from.y, aim.y) } else { from.y }
-    let up = if aside { leg(mut t, seconds(from.y - high)) } else { 1.0 }
+    // One that was caught up there has no way up.
+    let up = if aside && (from.y - high).abs() > 1.0 { leg(mut t, seconds(from.y - high)) } else { 1.0 }
     let along = if aside { leg(mut t, seconds(aim.x - from.x) + 0.1) } else { 1.0 }
     let down = leg(mut t, seconds(aim.y - high))
     let let_go = leg(mut t, LETS_GO)
@@ -135,6 +149,15 @@ fn Board.kept_room(b: Board, col: u64, row: str) -> f32 {
     room
 }
 
+/// The flight of a card the claw has already, when `next` has it in yet another column. None: only the claw is still there.
+priv fn Board.goes_on(b: Board, f: Flight) -> Option<Flight> {
+    let p = b.pose(f)
+    if p.landed { return .None }
+    // Not lifted yet: only where it goes is new.
+    if p.waits { return .Some(Flight { aim: .None, ..f.clone() }) }
+    .Some(Flight { from: .Some(p.at), since: .None, aim: .None, caught: .Some(p), ..f.clone() })
+}
+
 /// The cards that `next` has in another column than the board does now, with where they are.
 fn Board.leaving(b: Board, next: [Column], held: str) -> Vec<Flight> {
     let out: Vec<Flight> = []
@@ -143,11 +166,12 @@ fn Board.leaving(b: Board, next: [Column], held: str) -> Vec<Flight> {
     let typed = if b.editing is .Some(.Name { of: .Card { at } }) { b.cols[at.col].cards[at.ix].id.clone() } else { "" }
     for col in 0..b.cols.len() {
         for ix in 0..b.cols[col].cards.len() {
-            if out.len() >= MOST_FLIGHTS { return out }
             let id = b.cols[col].cards[ix].id
             if id == held || id == typed { continue }
             let .Some(to) = find_card(next, id) else { continue }
             if next[to.col].id == b.cols[col].id { continue }
+            if b.flights.view_of().find_index({ f => f.card == id }) is .Some(i) && b.goes_on(b.flights[i]) is .Some(on) { out.push(move on); continue }
+            if out.len() >= MOST_FLIGHTS { continue }
             let (r, area) = (b.card_rect(Slot { col, ix }), b.lanes[col].area)
             let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
             let seen = !b.cols[col].collapsed && y > area.y && y < area.y + area.h && x > b.area.x && x < b.area.x + b.area.w
@@ -165,10 +189,17 @@ fn Board.leaving(b: Board, next: [Column], held: str) -> Vec<Flight> {
     out
 }
 
-/// Sends the claw out. One that has a card already goes on to where that is now.
+/// The user has this card now, so the claw hasn't.
+fn Board.end_flight(mut b: Board, card: str) {
+    if b.flights.view_of().find_index({ f => f.card == card }) is .Some(i) { let _ = b.flights.try_remove(i) }
+}
+
+/// Sends the claw out. A card that has a flight goes on with this one.
 fn Board.send_off(mut b: Board, move flights: Vec<Flight>) {
+    if b.less_motion { b.flights = [] }
     for f in move flights {
-        if b.flights.len() >= MOST_FLIGHTS || b.flights.view_of().any({ one => one.card == f.card }) { continue }
+        if b.flights.view_of().find_index({ one => one.card == f.card }) is .Some(i) { b.flights[i] = f.clone(); continue }
+        if b.flights.len() >= MOST_FLIGHTS { continue }
         // Nothing to see when neither end is on screen.
         if f.from is .None && b.landing(f.card, f.size) is .None { continue }
         b.flights.push(f.clone())
@@ -181,10 +212,10 @@ fn Board.fly(mut b: Board, now_ns: u64) -> bool {
     if b.flights.len() == 0 { return false }
     let after = now_ns
     for i in 0..b.flights.len() {
+        if b.flights[i].aim is .None && b.landing(b.flights[i].card, b.flights[i].size) is .Some(to) { b.flights[i].aim = .Some(to.at) }
         if b.flights[i].since is .Some(_) { continue }
-        let to = b.landing(b.flights[i].card, b.flights[i].size)
+        if b.flights[i].caught is .Some(_) { b.flights[i].since = .Some(now_ns); continue }
         b.flights[i].since = .Some(after)
-        b.flights[i].aim = if to is .Some(l) { .Some(l.at) } else { .None }
         after += STAGGER_NS
     }
     let done: Vec<bool> = [b.pose(f).done || find_card(b.cols, f.card) is .None for f in b.flights]

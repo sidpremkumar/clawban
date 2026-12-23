@@ -1091,6 +1091,105 @@ test "more than a few at once are simply there, one moved again goes on from the
     assert r.a.b.flights.len() == 0 && r.a.b.next_due() is .None
 }
 
+priv fn Rig.col_of(r: Rig, id: str) -> u64 { (find_card(r.a.b.cols, id) ?? Slot { col: 99, ix: 0 }).col }
+
+priv fn Rig.pose(r: Rig) -> Pose {
+    let .Some(i) = r.a.b.flights.view_of().find_index({ f => f.card == "a0" }) else { assert false }
+    r.a.b.pose(r.a.b.flights[i])
+}
+
+/// Nothing has jumped, by what is allowed for one millisecond.
+priv fn is_steady(was: Pose, to: Pose) -> bool {
+    (to.at.x - was.at.x).abs() < 3.0 && (to.at.y - was.at.y).abs() < 3.0 && (to.lean - was.lean).abs() < 0.02 && (to.shown - was.shown).abs() < 0.1
+}
+
+/// The first card is moved again, and goes on without a jump: at once, and for the time in which its old way fades.
+priv fn Rig.moves_again(mut r: Rig) {
+    let was = r.pose()
+    r.others_move(["a0"])
+    assert is_steady(was, r.pose()) && r.a.b.flights.len() == 1
+    for _ in 0..130 {
+        was = r.pose()
+        r.frames(1, 2)
+        assert is_steady(was, r.pose())
+    }
+}
+
+priv fn Rig.until(mut r: Rig, there: |Pose| -> bool) {
+    let frames: u64 = 0
+    while !there(r.pose()) { r.frames(1); frames += 1; assert frames < 1000 }
+}
+
+test "a card moved again halfway across, or as it is set down, goes on from there and stays in the claw" {
+    let r = rig(cols([3, 1, 1]))
+    r.others_move(["a0"])
+    r.until({ p => p.at.x > 160.0 })
+    assert r.pose().lean > 0.1
+    r.moves_again()
+    assert !r.pose().waits && r.pose().grip == 1.0 && r.pose().above == 0.0 && r.col_of("a0") == 2
+    // On its way down in the third column, and from there to the first.
+    let x = r.card(2, 1).x - r.a.b.area.x
+    r.until({ p => (p.at.x - x).abs() < 0.1 && p.at.y > 45.0 })
+    r.moves_again()
+    assert !r.pose().waits && r.pose().above == 0.0 && r.col_of("a0") == 0
+    r.until({ p => p.landed })
+    let row = r.card(0, 2)
+    assert (r.pose().at.x - (row.x - r.a.b.area.x)).abs() < 0.6 && (r.pose().at.y - (row.y - r.a.b.area.y)).abs() < 0.6
+}
+
+test "one moved again before the claw has lifted it waits where it is, and one that has landed is fetched by a new claw" {
+    let r = rig(cols([3, 1, 1]))
+    r.others_move(["a0"])
+    r.frames(10)
+    let was = r.pose()
+    r.moves_again()
+    assert was.waits && r.a.b.flights[0].caught is .None && r.pose().at == was.at
+    r.until({ p => p.landed })
+    r.frames(5)
+    let row = r.card(2, 1)
+    r.others_move(["a0"])
+    let p = r.pose()
+    assert r.a.b.flights.len() == 1 && p.waits && !p.landed && p.grip == 0.0 && p.above > 60.0
+    assert (p.at.x - (row.x - r.a.b.area.x)).abs() < 0.6 && (p.at.y - (row.y - r.a.b.area.y)).abs() < 0.6
+    for _ in 0..80 { let was = r.pose(); r.frames(1, 2); assert is_steady(was, r.pose()) }
+    r.until({ p => p.landed })
+    assert r.col_of("a0") == 0
+}
+
+test "a card is never in the hand and in the claw at once" {
+    for how in 0..4 {
+        let r = rig(cols([3, 1]))
+        r.others_move(["a0"])
+        r.frames(80)
+        assert r.a.b.flies("a0") && !r.pose().waits
+        let at = Slot { col: 1, ix: 1 }
+        match how {
+            0 => {
+                // Its row shows nothing, and there is nothing to press. Once it has landed there is, though the claw is still near.
+                r.carry(1, 1, 400.0, 300.0)
+                r.input(.Up { x: 400.0, y: 300.0 })
+                assert r.a.b.drag is .Idle && r.a.b.flies("a0") && r.outs().len() == 0
+                r.until({ p => p.landed })
+                r.carry(1, 1, 400.0, 300.0)
+            }
+            1 => {
+                r.tell(.Key { on: .Card { at }, key: .Space, shift: false })
+                r.settle()
+            }
+            2 => {
+                r.tell(.Picked { id: "a0", what: .Top })
+                r.settle()
+            }
+            _ => {
+                r.tell(.Rename { on: .Card { at } })
+                r.settle()
+            }
+        }
+        assert r.a.b.flights.len() == 0 && r.w.rect_of(r.a.b.at.child("claw-a0")) is .None
+        assert if how == 3 { r.a.b.editing is .Some(_) } else { r.a.b.drag.floats() is .Some(_) }
+    }
+}
+
 /// Whether all of `id` is in the layer over what Blood doesn't draw itself, such as a spinner.
 priv fn Rig.is_above(r: Rig, id: ui.Id) -> bool {
     let d = r.w.slab.v.decl

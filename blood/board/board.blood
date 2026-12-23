@@ -449,8 +449,9 @@ priv fn Board.send(mut b: Board, held: Held, to: Slot, mut cmds: ui.Cmds<In>) {
     b.let_go(false, mut cmds)
 }
 
-/// Remembers where a thing is and how large, from what was laid out last.
+/// Remembers where a thing is and how large, from what was laid out last. It is the user's from here on.
 priv fn Board.size_up(mut b: Board, held: Held) {
+    if !held.column { b.end_flight(b.id_of(held).clone()) }
     let r = if held.column { b.column_rect(held.from.col) } else { b.card_rect(held.from) }
     b.held = ui.Size { w: r.w, h: r.h }
     b.pressed = Pt { x: r.x, y: r.y }
@@ -538,6 +539,7 @@ priv fn Board.rename(mut b: Board, on: Part, mut cmds: ui.Cmds<In>) {
     b.stop_editing(true)
     if on is .Header { col } { b.collapse(col, false) }
     let name = match on { .Card { at } => b.cols[at.col].cards[at.ix].title.clone(), .Header { col } => b.cols[col].title.clone() }
+    if on is .Card { at } { b.end_flight(b.cols[at.col].cards[at.ix].id.clone()) }
     b.name.begin(name)
     b.editing = .Some(.Name { of: on })
     cmds.focus(b.field_id(.Name { of: on }))
