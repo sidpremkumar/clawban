@@ -133,13 +133,16 @@ priv fn scattered(query: str, text: str) -> Option<i64> {
 const ACCENTED: str = "àáâãäåāăąçćĉċčďèéêëēĕėęěĝğġģĥìíîïĩīĭįĵķĺļľñńņňòóôõöōŏőŕŗřśŝşšșţťțùúûüũūŭůűųŵýÿŷźżž"
 const LETTERS: str = "aaaaaaaaacccccdeeeeeeeeegggghiiiiiiiijklllnnnnoooooooorrrssssstttuuuuuuuuuuwyyyzzz"
 
+/// None of `ACCENTED` is this far on, so other scripts and emoji needn't be looked up.
+const PAST_ACCENTED: u32 = 0x220
+
 /// Trimmed, lowercase, and without the accents of Latin letters.
 priv fn bare(text: str) -> str {
     let out: str = ""
     for c in std.text.lower(text.trim()).chars() {
         // Accents that stand by themselves.
         if c >= 0x300 && c <= 0x36F { continue }
-        let i: Option<u64> = if c >= 128 { letters(ACCENTED).find_index({ one => one == c }) } else { .None }
+        let i: Option<u64> = if c >= 128 && c < PAST_ACCENTED { letters(ACCENTED).find_index({ one => one == c }) } else { .None }
         if i is .Some(at) { out.push(LETTERS[at..at + 1]) } else { out.push_char(c) }
     }
     out
