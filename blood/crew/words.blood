@@ -40,7 +40,9 @@ priv fn ticket_parts(ticket: data.Issue, mark: Option<base.Fence>) -> Vec<str> {
     said.sort_by_key { c => if c.at is .Some(at) { at.ms } else { 0 } }
     if said.is_empty() { return parts }
     let first: u64 = if said.len() > COMMENTS { said.len() - COMMENTS } else { 0 }
-    parts.push(if first > 0 { "## Comments\n\nOnly the latest $COMMENTS. The issue has more in Linear." } else { "## Comments" })
+    // Those that weren't read may be the later ones.
+    let shown: str = if ticket.more_comments { "\n\nNot all of them. The issue has more in Linear." } else if first > 0 { "\n\nOnly the latest $COMMENTS. The issue has more in Linear." } else { "" }
+    parts.push("## Comments$shown")
     for i in first..said.len() {
         let by: Vec<str> = []
         if said[i].by is .Some(name) { by.push(name.clone()) }

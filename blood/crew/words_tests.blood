@@ -72,6 +72,12 @@ test "from its ticket an agent hears the issue as it is in Linear, with the late
     assert text.contains("**2026-12-10**:\nComment 10.\n\nKeep it small.\n\n---") && text.contains("mentions ENG-42. If") && !text.contains("/mine")
     let bare: str = card_prompt(card, board, " ", .Some(a_ticket("", [said("Seen", .None, .None)])), in_project(), true, fence())
     assert bare.starts_with("# ENG-42 Fix the login\n\nhttps://example.com/ENG-42\n\n## Comments\n\nSeen\n\n---")
+    // Linear has some that weren't read, however few are shown.
+    let read: Vec<Vec<data.IssueComment>> = [[said("Seen", .None, .None)], comments]
+    for more in read {
+        let cut: data.Issue = data.Issue { more_comments: true, ..a_ticket("", more) }
+        assert card_prompt(card, board, " ", .Some(cut), in_project(), true, fence()).contains("## Comments\n\nNot all of them. The issue has more in Linear.\n\n")
+    }
     assert !card_prompt(card, board, " ", .Some(a_ticket("", [])), in_project(), true, fence()).contains("## Comments")
 }
 
