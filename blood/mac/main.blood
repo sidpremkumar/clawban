@@ -297,7 +297,7 @@ fn run_beside(
 /// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
 /// started. A second copy shows the first and is over, before it writes anything down about how it ran.
 priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Waker } {
-    let place = store.Place.for_development(std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
+    let place = store.Place.for_program(std.sys.Process.self_path() ?? "", std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
     let held = store.Held.take(place, .App) catch { e => {
