@@ -297,7 +297,7 @@ fn Call.agent_info(call: Call, agent: data.Agent) -> AgentInfo {
         idle_reason: idle_reason(agent), t3_link: agent.link.clone(), failure: agent.failure.clone()
         pull_requests: [pull_info(pull.value) for pull in agent.pull_requests]
     }
-    if agent.failure is .Some(why) { info.suggested_fix = .Some(suggested_fix(why, agent.branch)) }
+    if agent.failure.is_some() { info.suggested_fix = .Some("${agent.suggested_fix()}.") }
     if agent.runs_in() == .Rex {
         info.runtime = .Some(.Rex)
         if agent.rex is .Some(kept) {
@@ -322,22 +322,6 @@ fn Call.agent_info(call: Call, agent: data.Agent) -> AgentInfo {
 /// As its runtime told it.
 fn pull_info(pull: data.PullRequest) -> PullInfo {
     PullInfo { number: pull.number, url: pull.url.clone(), state: match pull.state { .Some(.Open) => "open", .Some(.Merged) => "merged", .Some(.Closed) => "closed", .None => "unknown" } }
-}
-
-/// What to do about a failure of an agent.
-pub fn suggested_fix(failure: str, branch: Option<str>) -> str {
-    let lower: str = std.text.lower(failure)
-    if lower.contains("branch_already_exists") {
-        let name: str = if branch is .Some(known) { " ($known)" } else { "" }
-        return "A git branch with this name$name already exists, often from an earlier attempt on this card. Check nothing still needs it, delete or rename it, then Retry in T3."
-    }
-    if lower.contains("worktreelayout in t3.json") && lower.contains("approved") {
-        return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, Worktree layout), then Retry in T3."
-    }
-    if lower.contains("worktree layout command") {
-        return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is installed and `clove init` has run in the repo, then Retry in T3."
-    }
-    "Check the error, then Retry in T3."
 }
 
 /// The card it is a part of: the one it names, else the one with the issue it names. Never itself.

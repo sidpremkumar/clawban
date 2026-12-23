@@ -204,6 +204,10 @@ where its packages' rows add up to more.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
     20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.
+  - `Event.SyncNow` starts a pass of that board, also when Linear asked for a pause or nobody was signed in. What Linear refused is said in
+    `Synced.trouble`, before what is wrong with a mission; when only `unsure` is set, nothing is said and the next pass finds out.
+  - After `Topic.LookAtPull` and `Topic.LookAtThread` it looks within a second at just those, once for acts close together. The usual turns
+    stay as they are, and make up for a look that fails.
 - **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
   coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
   only while its chat is open, and nobody is notified of what they see. Only the app says it. The watchers within the engine's process
@@ -340,7 +344,8 @@ either program works with the other app.
 - A notification of Claude Code's whose kind nobody here knows counts as `waiting`, like an approval.
 - Only the user answers approvals: for a message the user didn't type, `rex` looks at the file, and once more right before it types.
 - In T3 Code, while an agent waits for the user, whatever anybody else sends it waits in T3's queue for the end of that turn. Without a
-  turn it fails as `NotReady`, as stopping and restarting do then. A question that comes up between Clawban's look and T3's receipt is missed.
+  turn it fails as `NotReady`, as stopping, restarting, settling and another model do then. Whoever settles by itself tries again later. A
+  question that comes up between Clawban's look and T3's receipt is missed.
 
 ### Opening the folder
 
@@ -511,6 +516,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
+| Trying a key, signing in, how a service stands | `outside.Accounts` | `engine.main`, over `linear`, `github`, `t3` and `rex` | `FakeSystem` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
@@ -550,10 +556,11 @@ shows both keeps them apart, and `mcp` marks the second as data.
   from anyone and lie anywhere, so it tells a network's disk before it touches the path, and checks and reads through one open file.
   `Others` knows no disks, and its `part` needs a folder that the file has to be in. Take this as no pattern. Beside it only
   `shell/native/opening.m` looks at a file itself: at the start of a picture or a video that the user opens.
-- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
-  caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
+- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others`, `Secrets`, `Desktop` and `Accounts`, so neither the engine nor
+  any other caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
-  from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
+  from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
+  `Secrets.may_set` is asked before one is tried on its service.
 - The bridge starts one program, `/usr/bin/open`, with the full path of the installed app it lies in: `opening` decides. `HOME` decides
   which folder the bridge looks in, so it can prevent a start or change where the bridge looks, but never which program or bundle is
   opened. This doesn't go through `outside.DryRun`: a dry run is a setting of the engine, which isn't there yet when the bridge opens
@@ -562,6 +569,16 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `store.installed_app` names, an empty environment, and `CLAWBAN_HOME` in `--env` alone. It opens nothing when it can't tell which app it is in.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
+
+- **Keys and sign-ins take minutes, and go past the owner.** `Server.came` gives what `engine.is_set_up` names straight to the workers,
+  through `Outside.set_up`, and only from the user. So neither such a command nor its answer is in a file, and `Bearers.hide` has the key out of every log
+  before anything is tried. `engine.InSettingUp` does it, `Owner.has_set_up` takes what came of it, and only then the caller hears: a refusal
+  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove. All of one call has to end within the five and a half minutes. All share one `SignIns`:
+  the live `Accounts.sign_in` goes on only while its number is the last, so a new sign-in and `EndSignIn` wait for none. A key goes nowhere before `may_set` passed, and is
+  taken out of every failure.
+- **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
+  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
+  calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
 
 ## What the screens read
 
@@ -682,7 +699,8 @@ is in (none when it is set elsewhere) and what its menu offers. The sections sta
 - 3 (`mcpSession…`) the Rust app dropped already.
 
 A setting changes with `AppCommand.Set { key, value }`,
-and the engine refuses a key without a row or a value that doesn't decode.
+and the engine refuses a key without a row or a value that doesn't decode. Only the user changes one (`engine/settings.blood`). It is
+saved before the memory changes, by itself: never with the boards, whose rules don't see it, nor kept back when they refuse something.
 
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
 

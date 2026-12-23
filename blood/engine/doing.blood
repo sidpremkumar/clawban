@@ -173,9 +173,8 @@ priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
         .Agent(.Stop { thread }) => outside.Agents.act(thread, .Stop, by)?
         .Agent(.SetModel { thread, model, options }) => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
         .Pull(.Act { pull, act }) => outside.GitHub.act(pull, act)?
-        .App(.RexHook { cli, on }) => outside.RexHooks.set_hook(cli, on)?
-        .App(.Clove { folder, on }) => outside.Repos.set_clove(folder, on)?
-        _ => fail outside.Failed { fault: .NotReady, why: "Clawban's engine can't do that yet." }
+        .App(what) => app_done(what)?
+        _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }
 

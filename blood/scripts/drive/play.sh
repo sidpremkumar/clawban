@@ -1,6 +1,6 @@
 #!/bin/bash
 # Plays a case into one of our apps and puts its pictures, accessibility trees and log in OUT:
-#   play.sh PACKAGE CASE OUT [--takes-focus]      play.sh mac empty /tmp/blood-2a
+#   play.sh PACKAGE CASE OUT [--takes-focus]      play.sh mac window /tmp/blood-2a
 # The case is cases/PACKAGE/CASE.txt: a line "launch ARGS" starts the app, the lines after it are drive.m's commands.
 # The app stays behind the user's windows and never gets the keyboard, so this can run while someone uses the Mac.
 # --takes-focus gives it the keyboard for at most 10 seconds, for what "keys" in a case can't do. It refuses, with 3,
@@ -13,6 +13,7 @@
 # A case fails when a copy opens that it doesn't expect, or when one is left at the end.
 # It exits with drive.m's code: 5 is a picture that macOS refused, 6 an eyes.swift that hung. 7 is a watch for the first touch that didn't
 # start or died: without it no app starts with --takes-focus, and a running one is ended at once.
+# A line "engine" before the first part puts engine.py beside the app as its engine. Else the app finds none.
 # DRIVE_BIN plays into another program instead of building PACKAGE.
 set -euo pipefail
 usage() { sed -n '2,3p' "$0" >&2; exit 2; }
@@ -45,6 +46,10 @@ app="$out/Clawban Blood.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$out/home"
 cp "${DRIVE_BIN:-$root/build/$package}" "$app/Contents/MacOS/app"
+if grep -qx engine "$script"; then
+    cp "$here/engine.py" "$app/Contents/MacOS/clawban-engine"
+    codesign -s - -f "$app/Contents/MacOS/clawban-engine" 2>/dev/null
+fi
 plutil -create xml1 "$app/Contents/Info.plist"
 for pair in CFBundleIdentifier=dev.clawban.blood CFBundleName="Clawban Blood" CFBundleExecutable=app CFBundlePackageType=APPL CFBundleVersion=1; do
     plutil -insert "${pair%%=*}" -string "${pair#*=}" "$app/Contents/Info.plist"
