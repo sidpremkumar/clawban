@@ -1,0 +1,51 @@
+/// What a watcher says happened is news only where the card wasn't so before, whoever says it and however often.
+namespace rules
+
+test "what a look at an agent says happened is news once, and only when the card is so after it" {
+    let (runs, done): (data.Agent, data.Agent) = (in_t3(.Running, [.Open]), in_t3(.Completed, [.Merged]))
+    let asks: data.Agent = data.Agent { pending_request_count: 1, ..in_t3(.Waiting, [.Open]) }
+    let (failed, gone): (data.Agent, data.Agent) = (in_t3(.Failed, []), in_t3(.Interrupted, []))
+    let merged: data.Happening = .PullMerged { pull: "$URL/7" }
+    let (first, untimed): (data.Agent, data.Agent) = (data.Agent { failed_at: .Some(at_minute(1)), failure: .Some("Out of seeds."), ..failed.clone() }, data.Agent { failure: .Some("No."), ..failed.clone() })
+    let again: data.Agent = data.Agent { failed_at: .Some(at_minute(2)), ..first.clone() }
+    let missing: data.Agent = in_t3(.Missing, [])
+    for (old, new, what) in [
+        (runs.clone(), asks.clone(), data.Happening.Asks), (asks.clone(), runs.clone(), .Answered { text: .None }), (runs.clone(), done.clone(), .Finished)
+        (runs.clone(), done, merged), (runs.clone(), failed.clone(), .Failed), (runs.clone(), gone, .Stopped)
+        (runs.clone(), untimed, .Failed), (runs.clone(), first.clone(), .Failed), (first.clone(), again.clone(), .Failed)
+    ] {
+        let said: Vec<data.Happening> = [what.clone()]
+        assert still_new(old, new, said) == said
+        // The same look again, and one that the card didn't believe.
+        assert still_new(new, new, said).is_empty() && still_new(old, old, said).is_empty()
+    }
+    // An old record has no reason. Nobody answers one that ended, and a bad end is no finish.
+    for (old, new, what) in [(failed, again, data.Happening.Failed), (asks.clone(), missing, .Answered { text: .None }), (asks, first.clone(), .Answered { text: .None }), (runs, first, .Finished)] {
+        assert still_new(old, new, [what.clone()]).is_empty()
+    }
+}
+
+test "a merge that T3 and GitHub both report is told once, and a card that lost its pull request holds up no other" {
+    let merged: data.Happening = .PullMerged { pull: "$URL/7" }
+    let ready: data.Happening = .PullReady { pull: "$URL/7", title: "Sow" }
+    let pane: data.Agent = pane_agent(.Completed)
+    pane.pull_requests = [a_pull(7, .Some(.Open))]
+    for (agent, by_github) in [(in_t3(.Completed, [.Open]), 0u64), (pane, 1)] {
+        let w: data.Workspace = followed(agent, 1)
+        let read: data.Pull = data.Pull { state: .Merged, ..checked(.Passing, "aaa1111") }
+        let said: Vec<data.Happened> = [data.Happened { card: c(1), what: merged.clone() }]
+        assert new_of_pulls(w, said).len() == by_github
+        let _ = says_at(mut w, 1, .Pulls { pulls: [read], happened: said.clone() })?
+        assert new_of_pulls(w, said).is_empty()
+        // T3 says so with its next look.
+        let before: data.Agent = agent_in(w)
+        let _ = sees(mut w, in_t3(.Completed, [.Merged]))?
+        assert still_new(before, agent_in(w), [merged.clone()]).len() == 1 - by_github
+        assert new_of_pulls(w, said).is_empty()
+    }
+    let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 1)
+    let other: data.Card = data.Card { agent: .Some(json.keep(an_agent("t-2", .Completed))), id: c(77), ..w.cards[0].value.clone() }
+    w.cards.push(json.keep(other))
+    let heard: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(w, [data.Happened { card: c(77), what: ready.clone() }, data.Happened { card: c(78), what: ready.clone() }, data.Happened { card: c(1), what: ready.clone() }])
+    assert heard.len() == 1 && heard[0].0 == 0 && heard[0].1 == [ready]
+}
