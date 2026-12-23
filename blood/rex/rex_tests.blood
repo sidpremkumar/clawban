@@ -67,7 +67,7 @@ fn World.new(ran: Vec<outside.Ran>, lines: Vec<str> = []) -> World needs { std.s
         fail e
     } }
     let world = World {
-        system: Shared.new_mutex<outside.System>(outside.System { ran: ran.clone(), lines: lines.clone() }), known: Shared.new_mutex<Known>(Known {})
+        system: Shared.new_mutex<outside.System>(outside.System { ran: ran.clone(), lines: lines.clone() }), known: Shared.new_mutex<Known>(Known.new())
         secrets: Shared.new_mutex<keys.Redactor>(keys.Redactor.new()), home: move home, states: places.states.clone(), places
     }
     know(world.known, pane(), "")
