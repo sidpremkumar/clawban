@@ -22,7 +22,7 @@ priv fn open_mission(text: str, on: Option<data.Board>) -> (data.Board, data.Mis
     let (key, all): (str, Vec<(base.Id<base.of.Board>, data.Mission)>) = (letters_of(text), [])
     let on_boards: Vec<base.Id<base.of.Board>> = if on is .Some(one) { [one.id] } else { [row.id for row in boards()?] }
     for board in on_boards {
-        for m in missions_on(board)? { if !(m.phase is .Done | .Cancelled) { all.push((board, m.clone())) } }
+        for m in missions_on(board)? { if m.phase.is_open() { all.push((board, m.clone())) } }
     }
     let found: Vec<(base.Id<base.of.Board>, data.Mission)> = all.filter({ one => if id.is_some() { is_id(one.1, id) } else { !key.is_empty() && letters_of(one.1.title) == key } })
     if found.is_empty() && id.is_none() && !key.is_empty() { found = all.filter({ one => letters_of(one.1.title).contains(key) }) }
