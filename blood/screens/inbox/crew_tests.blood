@@ -90,6 +90,13 @@ test "a message goes once to the captain or to a mission's mate, and only to one
     r.crew([], [mission(20, "Light the pier", .Some(coordinator()))])
     r.press("Send")
     assert r.sent() == tells(.MissionMate(id(20)), "Use the tall one")
+    // Who is picked is who the menu showed, whoever came in between.
+    assert !r.a.s.went(2, .Done)
+    r.crew([], [mission(20, "Light the pier", .Some(coordinator()))])
+    r.press("To")
+    r.crew([], [mission(24, "Dig", .Some(coordinator())), mission(20, "Light the pier", .Some(coordinator()))])
+    r.press("Mission: Light the pier")
+    assert r.a.s.crew.hint == "Write to the mate of \"Light the pier\"…"
     // Without anybody there is no one to pick.
     r.a.s.show(.Some(id(2)))
     r.settle()

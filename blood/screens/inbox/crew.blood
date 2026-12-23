@@ -35,6 +35,8 @@ struct Crew {
     scroll: kit.Scroll
     /// The `Reader.key` of whom the message is for.
     to: str = ""
+    /// Who was there when the menu opened: a press means the one it shows.
+    offered: Vec<Reader> = []
     slot: u32
     draft: kit.composer.Draft = kit.composer.Draft.plain("Message", "")
     theme: Option<kit.Theme> = .None
@@ -167,13 +169,15 @@ fn Inbox.on_crew(mut s: Inbox, what: CrewIn, mut cmds: ui.Cmds<In>) {
         .Focus => s.crew.draft.focus()
         .Send => s.crew_sends()
         .Earlier => s.crew.fill(s.crew.messages.clone(), STEP)
-        .To { what } => s.layers.on(what, mut cmds)
+        .To { what } => {
+            s.crew.offered = s.crew.readers()
+            s.layers.on(what, mut cmds)
+        }
         .Pick { what: .Layer { what } } => s.layers.on(what, mut cmds)
         .Pick { what: .Pick { ix } } => {
             s.layers.on(.Close, mut cmds)
-            let all = s.crew.readers()
-            if ix < all.len() {
-                s.crew.to = all[ix].key()
+            if ix < s.crew.offered.len() {
+                s.crew.to = s.crew.offered[ix].key()
                 s.crew_keeps()
             }
         }
