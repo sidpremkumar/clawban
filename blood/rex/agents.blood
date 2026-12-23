@@ -73,7 +73,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     Shared.with_mutex(state) { mut known => known.opening = false }
     let (session, window, block) = match place { .Ok(p) => p, .Err(e) => {
         // Where nobody knows whether the pane is there, its agent may still have to read its prompt.
-        if !(e.fault is .TimedOut | .Unreadable) { let _ = try places.prompts.remove("$agent$PROMPT") }
+        if !(e.fault is .TimedOut | .Unreadable) { let _ = drop_prompt(places, agent) }
         fail e
     } }
     let pane = data.RexPane {
@@ -169,36 +169,45 @@ fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<key
 /// their place, and may be the user's.
 fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane)
     needs { outside.Programs, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
-    let count = beside(secrets, pane) catch { e => if e.fault == .Unreachable { (pane.pane_count ?? 1).to_u64() } else { fail e } }
+    let count = beside(secrets, pane)?
     if count > 1 { fail refused("Rex window has $count panes; close the extra panes in Rex or detach this card.") }
     if count == 1 {
+        let trouble = outside.Failed { fault: .TimedOut, why: "Rex closes the pane, but it isn't gone yet. Try again in a moment." }
         let _ = change_rex(secrets, ["--autostart=false", "block", "close", "-s", pane.session_id.text.clone(), pane.block_id.text.clone()], "", "closed the pane") catch {
-            // Without Rex there is no pane, either.
-            e => if e.fault is .NotFound | .Unreachable { "" } else { fail e }
+            // It may be gone all the same, which the looks tell.
+            e => if e.fault is .NotFound | .Unreachable { trouble = e; "" } else { fail e }
         }
         let looks: u32 = 0
-        loop {
-            let left: u64 = beside(secrets, pane) catch { e => if e.fault == .Unreachable { 0 } else { fail e } }
-            if left == 0 { break }
+        while beside(secrets, pane)? > 0 {
             looks += 1
-            if looks == LOOKS { fail outside.Failed { fault: .TimedOut, why: "Rex closes the pane, but it isn't gone yet. Try again in a moment." } }
+            if looks == LOOKS { fail trouble }
             std.sys.Clock.sleep(AGAIN)
         }
     }
     clean_up(state, secrets, places, pane, "settle")
 }
 
-/// How many panes there are in the window of this one, with it; 0 when it is gone.
+/// How many panes there are in the window of this one, with it; 0 when it is gone. It is, too, when Rex doesn't run, which is so
+/// only when it doesn't even list its sessions: any other trouble says nothing about the pane.
 priv fn beside(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) -> u64 needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    for window in inspect(secrets, pane.session_id.text, std.sys.Clock.now() + LOOK_MS * MS)? { if window.has(pane.block_id.text) { return window.blocks.len() } }
+    let until = std.sys.Clock.now() + LOOK_MS * MS
+    let windows = inspect(secrets, pane.session_id.text, until) catch { e => {
+        let is_down = if (try read_rex(secrets, ["ls", "--json"], until)) is .Err(why) { why.fault == .Unreachable } else { false }
+        if e.fault == .Unreachable && is_down { [] } else { fail e }
+    } }
+    for window in windows { if window.has(pane.block_id.text) { return window.blocks.len() } }
     0
+}
+
+priv fn drop_prompt(places: Places, agent: str) -> bool needs { std.sys.Fs } {
+    try { places.prompts.remove("$agent$PROMPT")?; true } catch { files.Failed { .. } => false }
 }
 
 /// Forgets the pane, with the files that were kept about it. What can't be deleted goes after a week.
 priv fn clean_up(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, event: str)
     needs { std.sys.Clock, std.sys.Fs } {
-    if is_agent(pane.agent_id.text) { let _ = try places.prompts.remove("${pane.agent_id.text}$PROMPT") }
-    let _ = try forget(state, places.states, pane)
+    let _ = is_agent(pane.agent_id.text) && drop_prompt(places, pane.agent_id.text)
+    let _ = try { forget(state, places.states, pane)?; true } catch { files.Failed { .. } => false }
     Entry.of(event, pane).note(state, secrets, places.logs)
 }
 
@@ -261,7 +270,7 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
                 // So that it keeps its id until it is put on a card.
                 know(state, pane)
                 let status: data.AgentStatus = if program.exit is .Some(code) { if code == 0 { .Completed } else { .Failed } } else if program.name.is_empty() { .Unknown } else { .Running }
-                let title = title_of(block.label, window.label, program.folder, session_name)
+                let title = title_of(block, window, program.folder, session_name)
                 all.push((session_name.clone(), window.label.clone(), block.id.clone(), data.Thread {
                     folder: if program.folder.is_empty() { .None } else { .Some(program.folder.clone()) }, id: thread_of(pane.block_id), pane: .Some(pane), runtime: .Rex, status, title
                 }))
@@ -286,9 +295,10 @@ priv fn guess(program: Program, block: Block, window: str) -> data.RexCli {
 priv fn says(label: str) -> bool { !label.is_empty() && !(std.text.lower(label) is "shell" | "terminal" | "zsh" | "bash") }
 
 /// Its own label, else its window's or its folder's name, whichever first says something.
-fn title_of(block: str, window: str, folder: str, session: str) -> str {
-    let lower = std.text.lower(window.trim())
-    if says(block.trim()) { block.trim().clone() }
-    else if says(window.trim()) && !lower.starts_with("window:") && !lower.starts_with("window ") { window.trim().clone() }
+fn title_of(block: Block, window: Window, folder: str, session: str) -> str {
+    let (label, beside) = (block.label.trim().clone(), window.label.trim().clone())
+    let lower = std.text.lower(beside)
+    if says(label) { label }
+    else if says(beside) && !lower.starts_with("window:") && !lower.starts_with("window ") { beside }
     else if !last_part(folder).is_empty() { last_part(folder) } else { session.clone() }
 }

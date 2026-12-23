@@ -29,13 +29,13 @@ pub fn state_file(agent: str, block: str) -> str {
     "$out.json"
 }
 
-/// The folder, unless a link stands in its place: that would have us read, and [[clear_old]] delete, somebody else's files. It is looked
-/// at each time, for the hook makes the folder anew when it is missing.
-priv fn own(states: files.Folder) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
-    let path = std.path.parent(states.path_of("x")?) ?? fail files.Failed { doing: .Open, name: STATES, why: .BadName }
+/// A folder of ours, unless a link stands in its place: that would have us read, and [[clear_old]] delete, somebody else's files. It is
+/// looked at each time, for the hook makes the folder anew when it is missing.
+priv fn own(folder: files.Folder) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
+    let path = std.path.parent(folder.path_of("x")?) ?? ""
     let is_link = try { std.sys.Fs.lstat(path)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
-    if is_link { fail files.Failed { doing: .Open, name: STATES, why: .NotAFile } }
-    states.clone()
+    if is_link { fail files.Failed { doing: .Open, name: last_part(path), why: .NotAFile } }
+    folder.clone()
 }
 
 /// `.None` when it said nothing, or when the file can't be the hook's: a link, in a folder that is one, too large, not JSON, or about another agent.
@@ -69,9 +69,11 @@ priv fn cleaned(secrets: Shared<std.sync.Mutex<keys.Redactor>>, said: Option<str
     .Some(Shared.with_mutex(secrets) { mut redactor => redactor.clean(text) })
 }
 
-/// Deletes the state files of a week ago and longer. A closed pane's own goes with [[forget]].
-pub fn clear_old(states: files.Folder, now: base.Moment) needs { std.sys.Fs } fails { files.Failed } {
-    let _ = own(states)?.remove_older(".json", std.time.Timestamp { ns: now.minus(KEEP).ms * 1_000_000 })?
+/// Deletes the state files and prompts of a week ago and longer. A closed pane's own go with it.
+pub fn clear_old(places: Places, now: base.Moment) needs { std.sys.Fs } fails { files.Failed } {
+    let before = std.time.Timestamp { ns: now.minus(KEEP).ms * 1_000_000 }
+    let _ = own(places.states)?.remove_older(".json", before)?
+    let _ = own(places.prompts)?.remove_older(PROMPT, before)?
 }
 
 /// How a pane's program ended.

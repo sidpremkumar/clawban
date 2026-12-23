@@ -181,12 +181,20 @@ test "a pane is closed only when it is alone, and is gone when that comes back" 
             assert outside.asked(w.system)[1] == CLOSE && outside.asked(w.system).len() == 4
             assert pane_of(w.known, thread()).is_none() && w.states.load(state_file(AGENT, BLOCK), 9)?.is_none() && w.places.prompts.load("$AGENT.md", 9)?.is_none()
             // One that is gone, or a Rex that doesn't run, has nothing to close.
-            for gone in [session([]), no("Session not found")] {
+            let cases: Vec<Vec<outside.Ran>> = [[session([])], [no("Session not found")], [no("could not connect"), no("could not connect")]]
+            for gone in cases {
                 know(w.known, pane())
-                w.answers([gone.clone()])
+                w.answers(gone)
                 outside.Agents.act(thread(), .Settle(true), true)?
-                assert outside.asked(w.system).len() == 1
+                assert outside.asked(w.system).len() == gone.len() && !outside.asked(w.system).contains(CLOSE)
             }
+            // A Rex that runs and says something else hasn't said that the pane is gone, nor has one that wouldn't close it.
+            know(w.known, pane())
+            w.answers([no("internal error"), sessions_with("x")])
+            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.quoted == "internal error" } else { false }
+            w.answers([there.clone(), no("won't close"), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there])
+            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.quoted == "won't close" } else { false }
+            assert pane_of(w.known, thread()).is_some()
             know(w.known, pane())
             w.answers([])
             outside.Agents.act(thread(), .LetGo, false)?
@@ -258,10 +266,15 @@ test "all panes are listed in order, without starting Rex" {
     }
 }
 
-test "a title says something" {
+fn a_block(label: str) -> Block { Block { id: BLOCK.clone(), label: label.clone(), creator: "" } }
+
+test "a title says something, and so do the names around a pane of its command line" {
     for (window, block, folder, title) in [
         ("lint", "Fix it", "/a/web", "Fix it"), ("lint", "Shell", "/a/web", "lint"), ("window:1", "zsh", "/a/web/", "web"), ("Window 2", "", "/", "session")
-    ] { std.test.assert_eq(title, title_of(block, window, folder, "session"), title) }
+    ] { std.test.assert_eq(title, title_of(a_block(block), Window { id: WINDOW.clone(), label: window.clone(), blocks: [] }, folder, "session"), title) }
+    for (name, window, cli) in [("agy-cli", "", data.RexCli.Agy), ("zsh", "Codex", .Codex), ("zsh", "w", .Claude)] {
+        assert guess(Program { name: name.clone() }, a_block(""), window) == cli
+    }
 }
 
 test "a dry run opens, tells and closes nothing, and forgets nothing" {

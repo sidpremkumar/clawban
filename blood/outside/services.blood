@@ -56,6 +56,14 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub seat: PaneRole
 }
 
+@derive(Eq) pub enum Sight {
+    /// Only what the agent's app knows is filled in.
+    Seen(data.Agent)
+    Gone
+    /// It couldn't be read now. That says nothing about the others, it isn't gone, and nothing changes on its card.
+    Unread(Failed)
+}
+
 /// What T3 has written since a mark it gave.
 @derive(Eq) pub struct AgentNews {
     /// The mark to ask with the next time.
@@ -63,14 +71,6 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     /// The threads that something is new of; an empty list means that nothing is. `.None` is "I don't know since when": the mark
     /// is empty, too old, or from before T3 started again. Then any thread may have changed, and the caller looks at all once.
     pub threads: Option<Vec<base.TextId<base.of.Thread>>>
-}
-
-@derive(Eq) pub enum Sight {
-    /// Only what the agent's app knows is filled in.
-    Seen(data.Agent)
-    Gone
-    /// It couldn't be read now. That says nothing about the others, it isn't gone, and nothing changes on its card.
-    Unread(Failed)
 }
 
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.

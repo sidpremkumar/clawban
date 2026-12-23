@@ -9,7 +9,7 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-integrations/src/rex/telemetry/tests.rs` `a_state_file_is_read_until_the_program_ends` | `rex/states_tests.blood` "the state file the Rust app's hook writes is read", `rex/states_tests.blood` "odd fields cost no more than themselves, and a secret in a message is masked", `rex/look_tests.blood` "a program that ended is never running, and keeps the time of its end after its pane has closed" |
 | `clawban-integrations/src/rex/telemetry/tests.rs` `files_that_could_be_somebody_elses_say_nothing` | `rex/states_tests.blood` "a file that could be somebody else's says nothing", `rex/states_tests.blood` "a link in place of the folder is neither read nor cleared"; a folder in the file's place for the pipe, which `files` refuses the same way |
 | `clawban-integrations/src/rex/telemetry/tests.rs` `a_coordinators_run_ends_with_its_turn_or_its_program` | `rex/look_tests.blood` "an agent is doing what its hook said last, as long as its program runs", `rex/look_tests.blood` "a program that ended is never running, and keeps the time of its end after its pane has closed": coordinators are looked at like all others |
-| `clawban-integrations/src/rex/telemetry/tests.rs` `state_files_go_with_their_agent_or_after_a_week` | `rex/states_tests.blood` "a state file goes with its agent, or after a week" |
+| `clawban-integrations/src/rex/telemetry/tests.rs` `state_files_go_with_their_agent_or_after_a_week` | `rex/states_tests.blood` "a state file goes with its agent, or after a week, and so does a prompt" |
 | `clawban-integrations/src/rex/telemetry/tests.rs` `listening_goes_on_after_the_stream_ends` | `rex/listen_tests.blood` "listening goes on after the stream ends, and an end is known at once" |
 
 ## Rex's program
@@ -18,13 +18,13 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | --- | --- |
 | `clawban-integrations/src/rex/client/tests.rs` `every_way_a_program_ends_is_read` | `rex/look_tests.blood` "a program that ended is never running, and keeps the time of its end after its pane has closed", and "null" in `rex/look_tests.blood` "an agent is doing what its hook said last, as long as its program runs" |
 | `clawban-integrations/src/rex/client/tests.rs` `a_missing_rex_and_a_missing_session_are_told_apart` | `rex/look_tests.blood` "a pane that is gone is told from a Rex that doesn't answer" |
-| `clawban-integrations/src/rex/client/tests.rs` `a_new_window_has_a_full_path_and_no_shell` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/client/tests.rs` `focus_names_the_block_by_position_and_says_when_remote_control_is_off` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/client/tests.rs` `a_message_goes_in_clean_on_stdin` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/client/tests.rs` `a_shell_or_a_waiting_agent_gets_no_message` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/client/tests.rs` `programs_are_told_apart` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/client/tests.rs` `labels_cannot_be_options` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/client/tests.rs` `a_new_pane_is_found_in_every_shape` | later: step 6: `rex`: starting, telling and letting go of a pane |
+| `clawban-integrations/src/rex/client/tests.rs` `a_new_window_has_a_full_path_and_no_shell` | `rex/agents_tests.blood` "an agent starts in its board's session, with a full path and no shell" |
+| `clawban-integrations/src/rex/client/tests.rs` `focus_names_the_block_by_position_and_says_when_remote_control_is_off` | `rex/agents_tests.blood` "showing a pane names it by position, and says when Rex doesn't let Clawban switch" |
+| `clawban-integrations/src/rex/client/tests.rs` `a_message_goes_in_clean_on_stdin` | `rex/agents_tests.blood` "a message goes in clean on the input, once, and only to the command line it is for" |
+| `clawban-integrations/src/rex/client/tests.rs` `a_shell_or_a_waiting_agent_gets_no_message` | `rex/agents_tests.blood` "a message goes in clean on the input, once, and only to the command line it is for", `rex/agents_tests.blood` "only the user's own words reach an agent that waits" |
+| `clawban-integrations/src/rex/client/tests.rs` `programs_are_told_apart` | `rex/launch_tests.blood` "programs are told apart, and one that ended is none" |
+| `clawban-integrations/src/rex/client/tests.rs` `labels_cannot_be_options` | `rex/launch_tests.blood` "labels are one plain line that is no option, and a session is named after its board" |
+| `clawban-integrations/src/rex/client/tests.rs` `a_new_pane_is_found_in_every_shape` | `rex/launch_tests.blood` "a new pane is found in every shape, and only with ids that are some" |
 | `clawban-integrations/src/rex/client/tests.rs` `a_real_rex_opens_reads_and_closes_panes` | not covered: no test of ours talks to a real Rex, which would be the user's |
 
 ## The words Rex and its hook use
@@ -52,27 +52,27 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | Rust test | Blood |
 | --- | --- |
 | `clawban-integrations/src/rex/runtime/tests.rs` `a_status_is_what_is_known_for_certain` | `rex/look_tests.blood` "an agent is doing what its hook said last, as long as its program runs", `rex/look_tests.blood` "a pane that is gone is told from a Rex that doesn't answer", `rex/look_tests.blood` "a program that ended is never running, and keeps the time of its end after its pane has closed" |
-| `clawban-integrations/src/rex/runtime/tests.rs` `an_agent_starts_works_and_is_settled` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/runtime/tests.rs` `a_pane_is_closed_and_gone_before_its_worktree_is_removed` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/runtime/tests.rs` `work_in_the_worktree_keeps_the_pane_and_the_token` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/runtime/tests.rs` `a_failed_start_takes_its_worktree_away` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/runtime/tests.rs` `a_missing_cli_is_found_out_before_anything_is_made` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/runtime/tests.rs` `a_card_agent_without_a_card_is_refused_before_anything_is_made` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/runtime/tests.rs` `coordinators_have_their_own_role_and_are_let_go_together` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/runtime/labels.rs` `labels_are_one_plain_line` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/runtime/labels.rs` `a_session_is_named_after_its_board` | later: step 6: `rex`: starting, telling and letting go of a pane |
-| `clawban-integrations/src/rex/import/tests.rs` `panes_are_found_by_what_the_user_sees` | later: step 6: `rex`: the list of panes to put on a board |
-| `clawban-integrations/src/rex/import/tests.rs` `a_title_says_something` | later: step 6: `rex`: the list of panes to put on a board |
-| `clawban-integrations/src/rex/import/tests.rs` `a_pane_is_on_one_board_only` | later: step 6: `rex`: the list of panes to put on a board |
-| `clawban-integrations/src/rex/import/tests.rs` `all_panes_are_listed_in_order_without_starting_rex` | later: step 6: `rex`: the list of panes to put on a board |
-| `clawban-integrations/src/rex/models.rs` `each_cli_has_its_own_command` | later: step 6: `rex`: the command an agent is started with |
-| `clawban-integrations/src/rex/models.rs` `a_long_prompt_goes_in_a_private_file` | later: step 6: `rex`: the command an agent is started with |
-| `clawban-integrations/src/rex/models.rs` `nothing_that_switches_off_approvals_is_passed_on` | later: step 6: `rex`: the command an agent is started with |
-| `clawban-integrations/src/rex/models.rs` `a_model_is_a_name_and_nothing_else` | later: step 6: `rex`: the command an agent is started with |
-| `clawban-integrations/src/rex/audit.rs` `each_entry_is_a_line_and_a_full_log_moves_aside` | later: step 6: `rex`: the audit log, over `files.Folder.append` |
-| `clawban-integrations/src/rex/audit.rs` `what_a_caller_can_put_in_an_entry_is_cut` | later: step 6: `rex`: the audit log, over `files.Folder.append` |
-| `clawban-integrations/src/rex/audit.rs` `a_caller_is_named_as_far_as_it_is_known` | later: step 6: `rex`: the audit log, over `files.Folder.append` |
-| `clawban-integrations/src/rex/audit.rs` `the_log_is_in_the_data_folder_and_never_in_one_of_the_shipped_app` | later: step 6: `rex`: the audit log, over `files.Folder.append` |
+| `clawban-integrations/src/rex/runtime/tests.rs` `an_agent_starts_works_and_is_settled` | `rex/agents_tests.blood` "an agent starts in its board's session, with a full path and no shell", `rex/agents_tests.blood` "a message goes in clean on the input, once, and only to the command line it is for", `rex/agents_tests.blood` "a pane is closed only when it is alone, and is gone when that comes back", `rex/look_tests.blood` "an agent is doing what its hook said last, as long as its program runs"; the worktree and the token are `engine`'s, in the rows below |
+| `clawban-integrations/src/rex/runtime/tests.rs` `a_pane_is_closed_and_gone_before_its_worktree_is_removed` | later: step 6: `engine`: `Repos.can_remove`, `Agents.act(Settle(true))`, `Repos.remove`, then the token goes. That the pane is gone when `Settle` comes back is in `rex/agents_tests.blood` "a pane is closed only when it is alone, and is gone when that comes back"; one that stays fails, where Rust goes on |
+| `clawban-integrations/src/rex/runtime/tests.rs` `work_in_the_worktree_keeps_the_pane_and_the_token` | later: step 6: `engine`: `Repos.can_remove` comes before `Agents.act(Settle(true))`, and a no ends it there. That `Settle(false)` is refused is in `rex/agents_tests.blood` "what Rex can't do is refused" |
+| `clawban-integrations/src/rex/runtime/tests.rs` `a_failed_start_takes_its_worktree_away` | later: step 6: `engine`: the token, `Repos.make`, `Agents.start`, and back in the other order when one fails |
+| `clawban-integrations/src/rex/runtime/tests.rs` `a_missing_cli_is_found_out_before_anything_is_made` | `rex/agents_tests.blood` "what can't be started is refused before anything is made" |
+| `clawban-integrations/src/rex/runtime/tests.rs` `a_card_agent_without_a_card_is_refused_before_anything_is_made` | not covered: `outside.PaneRole.Card` always has its card |
+| `clawban-integrations/src/rex/runtime/tests.rs` `coordinators_have_their_own_role_and_are_let_go_together` | `rex/agents_tests.blood` "an agent starts in its board's session, with a full path and no shell", `rex/agents_tests.blood` "a pane is closed only when it is alone, and is gone when that comes back"; a board without a workspace, and the tokens, are `engine`'s. The log says `interactive` where Rust said `coordinator_interactive`: who it is stands in the line of its start |
+| `clawban-integrations/src/rex/runtime/labels.rs` `labels_are_one_plain_line` | `rex/launch_tests.blood` "labels are one plain line that is no option, and a session is named after its board" |
+| `clawban-integrations/src/rex/runtime/labels.rs` `a_session_is_named_after_its_board` | `rex/launch_tests.blood` "labels are one plain line that is no option, and a session is named after its board" |
+| `clawban-integrations/src/rex/import/tests.rs` `panes_are_found_by_what_the_user_sees` | later: step 6: `engine`: the search for a thread to put on a card, over `data.Thread`. The guess at a pane's command line is in `rex/agents_tests.blood` "a title says something, and so do the names around a pane of its command line" |
+| `clawban-integrations/src/rex/import/tests.rs` `a_title_says_something` | `rex/agents_tests.blood` "a title says something, and so do the names around a pane of its command line" |
+| `clawban-integrations/src/rex/import/tests.rs` `a_pane_is_on_one_board_only` | later: step 6: `engine`: whether a thread is on a board already |
+| `clawban-integrations/src/rex/import/tests.rs` `all_panes_are_listed_in_order_without_starting_rex` | `rex/agents_tests.blood` "all panes are listed in order, without starting Rex" |
+| `clawban-integrations/src/rex/models.rs` `each_cli_has_its_own_command` | `rex/launch_tests.blood` "each command line has its own command, and a model is a name and nothing else", `rex/agents_tests.blood` "what can't be started is refused before anything is made" |
+| `clawban-integrations/src/rex/models.rs` `a_long_prompt_goes_in_a_private_file` | `rex/agents_tests.blood` "a long prompt goes in a private file, which goes when nothing was started", `rex/states_tests.blood` "a state file goes with its agent, or after a week, and so does a prompt" |
+| `clawban-integrations/src/rex/models.rs` `nothing_that_switches_off_approvals_is_passed_on` | `rex/launch_tests.blood` "nothing that switches off approvals is passed on" |
+| `clawban-integrations/src/rex/models.rs` `a_model_is_a_name_and_nothing_else` | `rex/launch_tests.blood` "each command line has its own command, and a model is a name and nothing else" |
+| `clawban-integrations/src/rex/audit.rs` `each_entry_is_a_line_and_a_full_log_moves_aside` | `rex/audit_tests.blood` "an entry is one line in the Rust app's words, without secrets, and a full log moves aside", `rex/audit_tests.blood` "two that write at the same time lose no line"; links and the length of a line are `files`' |
+| `clawban-integrations/src/rex/audit.rs` `what_a_caller_can_put_in_an_entry_is_cut` | later: step 7: the MCP server: only its entries have words of a caller |
+| `clawban-integrations/src/rex/audit.rs` `a_caller_is_named_as_far_as_it_is_known` | later: step 7: the MCP server: only its entries have words of a caller |
+| `clawban-integrations/src/rex/audit.rs` `the_log_is_in_the_data_folder_and_never_in_one_of_the_shipped_app` | `rex/audit_tests.blood` "an entry is one line in the Rust app's words, without secrets, and a full log moves aside"; `rex` writes only in the folder `store` opens for logs, which is in our data folder |
 
 ## Transcripts
 

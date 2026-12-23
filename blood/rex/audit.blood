@@ -26,5 +26,5 @@ fn Entry.note(move entry: Entry, state: Shared<std.sync.Mutex<Known>>, secrets: 
     needs { std.sys.Fs, std.sys.Clock } {
     entry.ts = base.Moment.at(std.sys.Clock.wall()).text()
     let line = cleaned(secrets, .Some(std.json.encode<Entry>(entry))) ?? ""
-    Shared.with_mutex(state) { mut _known => let _ = try logs.append(LOG, line, MOST_LOG) }
+    Shared.with_mutex(state) { mut _known => let _ = try { logs.append(LOG, line, MOST_LOG)?; true } catch { files.Failed { .. } => false } }
 }
