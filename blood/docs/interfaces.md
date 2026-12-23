@@ -90,7 +90,7 @@ over, if every package there fills its share. The captain accepted up to 5,282. 
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
-| `rex` | `outside.Agents` for Rex, and its events | `json`, `data`, `outside` | 6 | 2,700 | 1,100 |
+| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
 | `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,000 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
@@ -305,6 +305,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
+| Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
 | GitHub | `outside.GitHub` | `github` | `FakeGitHub` |
 | Grafana | `outside.Grafana` | `github` | `FakeGrafana` |
@@ -315,6 +316,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   what they were asked. All fakes, `data.FakeEngine` too, lie in `_tests` files, so only tests can use them.
 - An address that isn't ours, such as a board's icon, is asked for with `Request.guarded`. Redirects are followed only as often
   as `Request.redirects` says, which is never unless somebody asks for it.
+- `Programs.find` gives the path of a program for a pane of Rex to start, and only a copy that nobody else can have changed.
+- A file that grows, such as an agent's transcript, is read with `Others.part`. Its `file` says when the path leads to another one.
+- A pane's agent gets a `PaneOwner`: the engine makes its id and its token first, passes only the token's file, and lets the token
+  work once `start` has given the pane.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
