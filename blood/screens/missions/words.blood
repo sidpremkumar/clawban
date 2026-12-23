@@ -1,28 +1,17 @@
 /// What the screen calls the things of a mission, and the sentences it makes of them.
 namespace screens.missions
 
-const LENSES: [data.Lens; 5] = [.Product, .Architecture, .Design, .Devex, .Security]
 const SCOPES: [data.ScopeLens; 4] = [.Code, .ProductSurfaces, .RelatedFeatures, .History]
-const AUTONOMIES: [str; 2] = ["Pause after each stage", "Run to the end"]
 
-/// The phase as the user sees it: a build whose mate asks something is planned again.
-fn phase_name(m: data.Mission) -> str {
-    match m.phase {
-        .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => if m.questions.len() > 0 { "Plan" } else { "Build" }
-        .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled"
+/// Its name in full, and its icon.
+fn lens_words(lens: data.Lens) -> (str, str) {
+    match lens {
+        .Product => ("Product", "flag"), .Architecture => ("Architecture", "square.stack.3d.up"), .Design => ("Design", "paintpalette")
+        .Devex => ("Developer experience", "wrench"), .Security => ("Security", "shield.fill")
     }
 }
-
-fn verdict_name(verdict: data.Verdict) -> str { match verdict { .Pass => "PASS", .NeedsWork => "NEEDS WORK", .Blocked => "BLOCKED" } }
 
 /// Its name, the short one for a chip, and its icon.
-fn lens_words(lens: data.Lens) -> (str, str, str) {
-    match lens {
-        .Product => ("Product", "Product", "flag"), .Architecture => ("Architecture", "Arch", "square.stack.3d.up"), .Design => ("Design", "Design", "paintpalette")
-        .Devex => ("Developer experience", "DevEx", "wrench"), .Security => ("Security", "Security", "shield.fill")
-    }
-}
-
 fn scope_words(lens: data.ScopeLens) -> (str, str, str) {
     match lens {
         .Code => ("Code", "Code", "chevron.left.forwardslash.chevron.right"), .ProductSurfaces => ("Product surfaces", "Surfaces", "rectangle.split.3x1")
@@ -56,7 +45,7 @@ fn current(row: data.MissionRow) -> Option<data.Review> { if row.verdict is .Som
 /// A review's lenses in their order, each with its last verdict.
 fn lenses_of(review: data.Review) -> Vec<data.LensVerdict> {
     let out: Vec<data.LensVerdict> = []
-    for lens in LENSES {
+    for lens in data.LENSES {
         let last: Option<data.LensVerdict> = .None
         for one in review.lenses { if one.value.lens == lens { last = .Some(one.value.clone()) } }
         if last is .Some(one) { out.push(one.clone()) }
@@ -80,18 +69,14 @@ fn details_words(m: data.Mission) -> str {
 
 /// "DECISION D4 · blocks S2". The rules give the number on answering, so it is only sure while one question waits.
 fn decision_tag(m: data.Mission, q: data.Question) -> str {
-    let next: u32 = 1
-    for one in m.decisions { next = std.num.max(next, one.value.number + 1) }
     let blocks = q.blocks ?? ""
-    "DECISION${if m.questions.len() == 1 { " D$next" } else { "" }}${if blocks != "" { " · blocks $blocks" } else { "" }}"
+    "DECISION${if m.questions.len() == 1 { " D${m.next_decision_number()}" } else { "" }}${if blocks != "" { " · blocks $blocks" } else { "" }}"
 }
-
-fn autonomy_name(autonomy: data.Autonomy) -> str { if autonomy == .RunToEnd { AUTONOMIES[1].clone() } else { AUTONOMIES[0].clone() } }
 
 /// "Pause after each stage · Beta 2 · merging stays your call".
 fn how_it_runs(m: data.Mission) -> str {
     let named = if m.milestone is .Some(milestone) { " · $milestone" } else { "" }
-    "${autonomy_name(m.autonomy)}$named · merging stays your call"
+    "${m.autonomy.label()}$named · merging stays your call"
 }
 
 /// Whether the plan says something of order, files or size, and whether some stages run side by side.
