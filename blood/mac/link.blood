@@ -55,7 +55,7 @@ pub shareable service ForApp {
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
 }
 
-pub bundle Threads = { data.Engine, data.EngineHost, ForApp, shell.Waker }
+pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker }
 
 pub fn Link.new() -> Link {
     Link {
@@ -196,13 +196,19 @@ fn read_pages(wants: std.sync.Channel<Need>, came: std.sync.Channel<Came>) needs
     }
 }
 
-fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { data.Engine, shell.Waker } {
+fn pass_on(from: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { Copies, data.Engine, shell.Waker } {
     loop {
         let Order { n, ask, hides } = from.recv() catch { std.sync.ChannelClosed { .. } => return }
-        let how: Ended = try { .Did(data.Engine.act(ask)?) } catch {
+        let copies: Vec<str> = []
+        let how: Ended = try {
+            let (sent, names) = with_copies(ask)?
+            copies = names
+            .Did(data.Engine.act(sent)?)
+        } catch {
             data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if hides { "" } else { quoted }, may_have_happened })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
         }
+        if how is .Refused(data.Refused { may_have_happened: false, .. }) | .Gone(data.Gone { may_have_acted: false }) { Copies.drop(copies) }
         tell(came, .Ended { n, how })
     }
 }
