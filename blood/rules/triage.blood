@@ -61,6 +61,7 @@ priv fn digest(mut boards: data.Workspace, b: u64, look: data.InboxLook, now: da
             if failed && item.auto_resent_at.is_none() { again.push(item.clone()) }
         }
         let is_watched: bool = if look.in_view is .Some(since) { at.ms >= since.plus(WATCHED).ms } else { false }
+        // Only by the card it names itself: one that is just linked in its text isn't reason enough to speak up in the chat.
         if is_watched && look.open.is_some() && item.card_id == look.open && item.reviewed_at.is_some() && item.presented_at.is_none() && may_raise(item, at) { raise.push(item) }
     }
     let quiet: bool = if look.run is .Some(run) { run.is_quiet(at) } else { false }

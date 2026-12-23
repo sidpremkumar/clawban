@@ -205,6 +205,12 @@ pub fn Agent.is_all_merged(agent: Agent) -> bool {
     agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
 }
 
+/// Its own thread sees everything of that pull request but the merge itself. T3 says it as "Watching PR #12" or "Watching PRs #7, #12".
+pub fn Agent.watches_pull(agent: Agent, number: u64) -> bool {
+    let work: str = agent.background_work ?? ""
+    work.starts_with("Watching PR") && work.replace(",", " ").split(" ").any({ word => word == "#$number" })
+}
+
 /// Whether `new` failed in a way that `old` hadn't, also when it failed, ran and failed again between two looks. One that has failed
 /// without a reason is an old record.
 pub fn Agent.failed_anew(old: Agent, new: Agent) -> bool {
