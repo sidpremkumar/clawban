@@ -88,3 +88,34 @@ test "when the user completes or reopens a board, its threads are settled as by 
     ]
     for command in others { assert !is_the_ask(.Board(.Complete { board: HOME, done: true }), answer, command) }
 }
+
+test "no secret gets into a notification, whole or cut off, whoever has it made" {
+    let (key, own): (str, str) = ("${"ghp_"}1234567890abcdefghijklmnopQRSTUV", "made-up-secret-of-the-user")
+    let idle: data.Agent = data.Agent { started_at: AT, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "t-1" } }
+    let captain: data.Caller = .Captain { board: HOME }
+    let mate: data.Caller = .MissionMate { board: HOME, mission: OTHERS }
+    provide { Real } {
+        // The secret, and what stands before it. Rules cut the words of a question after 120 characters, and of a mission's after 200.
+        for (secret, count) in [(key.clone(), 1u64), (own.clone(), 1), (key, 20), (own.clone(), 20), (own.clone(), 37)] {
+            let before: str = std.text.repeat("beds ", count).trim().clone()
+            let o: Owner = with_missions()?
+            o.redactor.register(own)
+            o.boards.value.cards[0].value.agent = .Some(json.keep(idle.clone()))
+            let words: str = "$before $secret for the beds that nobody waters?"
+            let asks: data.Agent = data.Agent { pending_request_count: 1, status: .Waiting, waiting_request: .Some(words.clone()), ..idle.clone() }
+            let all: Vec<data.Ask> = [
+                noticing(.Agent { card: FIRST, agent: .Some(asks), happened: [.Asks] })
+                noticing(.Agent { card: FIRST, agent: .Some(idle.clone()), happened: [.PullReady { pull: "https://github.com/acme/garden/pull/7", title: words.clone() }] })
+                data.Ask { change: words.clone(), by: captain, command: .Crew(.NotifyUser { board: HOME, card: .Some(FIRST), mission: .None, title: words.clone(), text: words.clone(), action: .None }) }
+                data.Ask { change: "u$words", by: .User, command: .Crew(.NotifyUser { board: HOME, card: .None, mission: .None, title: "The beds", text: words.clone(), action: .None }) }
+                asked_by(mate, .Ask { mission: OTHERS, question: data.QuestionDraft { question: words.clone() } })
+            ]
+            let shown: Vec<str> = []
+            for ask in all {
+                for errand in o.act_all([ask.clone()], AT).after { if errand.command is .Crew(.NotifyUser { title, text, .. }) { shown.push("$title: $text") } }
+            }
+            assert shown.len() == all.len()
+            for one in shown { assert !one.contains(secret[0..12]) && one.contains("beds") }
+        }
+    }
+}
