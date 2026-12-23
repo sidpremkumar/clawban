@@ -69,8 +69,14 @@ priv fn card_command(mut boards: data.Workspace, command: data.CardCommand, by: 
             return data.Outcome { answer: import_issue(mut boards, board, asked_issue(now, issue)?, column, now)?, next: [] }
         }
         .MoveIssue { .. } => fail no("Only Clawban itself moves an issue after its card.")
-        // It reads what the list Recently Finished shows, and comes with the rule for that list.
-        .MarkRead { card: .None } => fail no("Clawban can't clear that list yet.")
+        .MarkRead { card: .None } => {
+            for i in recently_finished(boards, now.seen) {
+                let Some(agent) = boards.cards[i].value.agent.clone() else { continue }
+                agent.value.finish_acked_at = .Some(now.seen.at)
+                boards.cards[i].value.agent = .Some(agent)
+                made.push(.Card(boards.cards[i].value.id))
+            }
+        }
     }
     data.Outcome { answer: data.Answer { made, notes: [] }, next }
 }

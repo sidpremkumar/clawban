@@ -1,0 +1,182 @@
+/// Finding a card's agent by its title, issue, board or pull request, and a board by its name.
+namespace rules
+
+/// Above every score of words: the query names the card's pull request or issue.
+const NAMED: i64 = 2000
+
+/// Cards with an agent and boards that fit, the best first. An empty query lists every agent: those that want the user, those at
+/// work, then the rest, the latest change first. That order also breaks ties.
+priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.SearchPage {
+    let query: str = text.trim()
+    let wanted: str = bare(if query.starts_with("#") { query[1..] } else { query })
+    let by_words: bool = !wanted.is_empty() && !is_address(query)
+
+    let names: Vec<(i64, data.BoardRow)> = []
+    let found: Vec<(i64, u8, i64, data.CardRow)> = []
+    for kept in boards.boards {
+        let board: view data.Board = kept.value
+        let named_so: Option<i64> = if by_words { score(wanted, bare(board.name)) } else { .None }
+        if named_so is .Some(points) { names.push((points, board_row(boards, board))) }
+        let family: Family = family_of(boards, board)
+        for i in 0..boards.cards.len() {
+            let card: view data.Card = boards.cards[i].value
+            if card.board_id != board.id || card.pending_archive { continue }
+            let .Some(agent) = card.agent.clone() else { continue }
+            let best: i64 = 0
+            if !query.is_empty() {
+                if is_named(card, agent.value, query) { best = NAMED } else if by_words {
+                    // All cards of a board share its name, so it counts for less than a good title.
+                    if named_so is .Some(points) { best = points * 6 / 10 }
+                    best = max(best, score(wanted, bare(card.title)) ?? 0)
+                    if issue_of(card) is .Some(link) { best = max(best, score(wanted, bare(link.value.identifier)) ?? 0) }
+                }
+                if best == 0 { continue }
+            }
+            let row: data.CardRow = card_row(boards, board, i, family, seen)
+            let place: u8 = match row.needs { .Some(.Failed) => 0, .Some(.Answer) => 1, .Some(_) => 2, .None => if is_working(agent.value) { 3 } else { 4 } }
+            found.push((best, place, (agent.value.updated_at ?? agent.value.started_at).ms, row))
+        }
+    }
+    names.sort_by { a, b => b.0.cmp(a.0) }
+    found.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else { b.2.cmp(a.2) } }
+    data.SearchPage { boards: [one.1.clone() for one in names], cards: [one.3.clone() for one in found] }
+}
+
+priv fn max(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+
+/// It looks like a link, so it isn't compared with titles.
+priv fn is_address(query: str) -> bool {
+    let text: str = std.text.lower(query)
+    text.starts_with("http://") || text.starts_with("https://") || text.starts_with("github.com/") || text.starts_with("www.github.com/")
+}
+
+/// `#123` and `123` are a pull request's number or an issue's; a link has to be to the same repo.
+priv fn is_named(card: data.Card, agent: data.Agent, query: str) -> bool {
+    let lower: str = std.text.lower(query)
+    let identifier: str = if issue_of(card) is .Some(link) { std.text.lower(link.value.identifier) } else { "" }
+    if is_address(query) {
+        let parts: Vec<str> = lower.split("/issue/")
+        if !identifier.is_empty() && lower.contains("linear.app/") && parts.len() == 2 { return parts[1].split("/")[0] == identifier }
+        let link: str = pull_name(if lower.starts_with("http") { lower } else { "https://$lower" })
+        return agent.pull_requests.any({ pull => std.text.lower(pull_name(pull.value.url)) == link })
+    }
+    if identifier == lower { return true }
+    let digits: str = if lower.starts_with("#") { lower[1..].clone() } else { lower }
+    if digits.len() > 9 { return false }
+    let number: Option<u64> = try std.text.parse_u64(digits)
+    let .Some(n) = number else { return false }
+    identifier.ends_with("-$n") || agent.pull_requests.any({ pull => pull.value.number == n })
+}
+
+/// How well a query fits a text, both `bare`. Best first: the same, its start, found at the start of a word, found elsewhere,
+/// every word found, then its letters scattered in order.
+priv fn score(query: str, text: str) -> Option<i64> {
+    if text.is_empty() || query.is_empty() { return .None }
+    if text == query { return .Some(1000) }
+    let more: i64 = letters(text).len().to_i64() - letters(query).len().to_i64()
+    let penalty: i64 = if more > 50 { 50 } else { more }
+    if text.starts_with(query) { return .Some(900 - penalty) }
+    if text.contains(query) { return .Some((if starts_a_word(query, text, true) { 800 } else { 700 }) - penalty) }
+    let words: Vec<str> = [word.clone() for word in query.split_whitespace()]
+    if words.len() > 1 && words.all({ word => text.contains(word) }) {
+        let hits: i64 = 0
+        for word in words { if starts_a_word(word, text, false) { hits += 1 } }
+        return .Some(600 + 10 * hits - penalty)
+    }
+    scattered(query, text)
+}
+
+priv fn letters(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() { let code: u32 = c; out.push(code) }
+    out
+}
+
+/// Whether `part` begins a word of the text: where it is first, or anywhere.
+priv fn starts_a_word(part: str, text: str, only_first: bool) -> bool {
+    let from: u64 = 0
+    while from < text.len() {
+        let at: Option<u64> = try text.find_from(part, from)
+        let .Some(found) = at else { return false }
+        if found == 0 || !is_word(text.byte(found - 1).to_u32()) { return true }
+        if only_first { return false }
+        from = found + part.len()
+    }
+    false
+}
+
+/// Every letter in order. The start of a word and a run count for it, gaps against it. Always less than whole words.
+priv fn scattered(query: str, text: str) -> Option<i64> {
+    let wanted: Vec<u32> = letters(query)
+    wanted.retain({ c => c != 32 })
+    let next: u64 = 0
+    let bonus: i64 = 0
+    let first: i64 = 0
+    let last: i64 = -1
+    let before: u32 = 32
+    let i: i64 = 0
+    for c in letters(text) {
+        if next < wanted.len() && wanted[next] == c {
+            if !is_word(before) { bonus += 8 }
+            if next == 0 { first = i } else if last + 1 == i { bonus += 5 } else { bonus -= if i - last - 1 > 10 { 10 } else { i - last - 1 } }
+            last = i
+            next += 1
+        }
+        before = c
+        i += 1
+    }
+    if next < wanted.len() { return .None }
+    let points: i64 = 300 + bonus - (if first > 20 { 20 } else { first })
+    .Some(if points < 1 { 1 } else if points > 499 { 499 } else { points })
+}
+
+const ACCENTED: str = "àáâãäåāăąçćĉċčďèéêëēĕėęěĝğġģĥìíîïĩīĭįĵķĺļľñńņňòóôõöōŏőŕŗřśŝşšșţťțùúûüũūŭůűųŵýÿŷźżž"
+const LETTERS: str = "aaaaaaaaacccccdeeeeeeeeegggghiiiiiiiijklllnnnnoooooooorrrssssstttuuuuuuuuuuwyyyzzz"
+
+/// Trimmed, lowercase, and without the accents of Latin letters.
+priv fn bare(text: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(text.trim()).chars() {
+        // Accents that stand by themselves.
+        if c >= 0x300 && c <= 0x36F { continue }
+        let i: Option<u64> = if c >= 128 { letters(ACCENTED).find_index({ one => one == c }) } else { .None }
+        if i is .Some(at) { out.push(LETTERS[at..at + 1]) } else { out.push_char(c) }
+    }
+    out
+}
+
+/// The pull requests of a board's cards, each once, the card that changed last first.
+///
+/// A review board shows those that `seen.pulls` has, which for its page the engine fills with what the board's searches and pins
+/// found: by repo, the user's order of them first, and in a repo what waits for a review first.
+priv fn pull_rows(boards: data.Workspace, board: data.Board, seen: data.Seen) -> Vec<data.PullRow> {
+    if board.review is .Some(review) { return review_rows(review.value, seen.pulls) }
+    let cards: Vec<data.Card> = [card.value.clone() for card in boards.cards if card.value.board_id == board.id && !card.value.pending_archive]
+    cards.sort_by { a, b => b.updated_at.ms.cmp(a.updated_at.ms) }
+    let names: std.Set<str> = std.Set.new()
+    let rows: Vec<data.PullRow> = []
+    for card in cards {
+        let .Some(agent) = card.agent.clone() else { continue }
+        for pull in agent.value.pull_requests {
+            let .Some(known) = pull_row(pull.value, seen) else { continue }
+            if names.insert(pull_name(pull.value.url)) { rows.push(data.PullRow { card: .Some(card.id), pull: known }) }
+        }
+    }
+    rows
+}
+
+priv fn review_rows(config: data.ReviewConfig, pulls: Vec<data.Pull>) -> Vec<data.PullRow> {
+    let rows: Vec<(u64, str, u8, data.PullRow)> = []
+    for pull in pulls {
+        if pull.state != .Open { continue }
+        // github.com/owner/repo/pull/7
+        let parts: Vec<str> = pull_name(pull.url).split("/")
+        if parts.len() != 5 { continue }
+        let repo: str = "${parts[1]}/${parts[2]}"
+        if config.hidden_repos.contains(repo) || config.hidden.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
+        let rank: u8 = if pull.draft { 3 } else { match pull.review { .ChangesRequested => 1, .Approved => 2, _ => 0 } }
+        rows.push((config.repo_order.find_index({ one => one == repo }) ?? config.repo_order.len(), std.text.lower(repo), rank, data.PullRow { group: repo, pull: pull.clone() }))
+    }
+    rows.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else { a.2.cmp(b.2) } }
+    [row.3.clone() for row in rows]
+}

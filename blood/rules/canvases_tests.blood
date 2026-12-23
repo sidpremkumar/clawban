@@ -105,3 +105,13 @@ test "a page elsewhere is linked once, and takes a new title" {
     }
     assert canvas_does(mut w, .Unlink { board, canvas: canvas_id("c1") }) == "" && w.boards[0].value.linked_canvases.len() == 1
 }
+
+test "a canvas's page has its record, whichever board it is on" {
+    let w: data.Workspace = world()
+    let id: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { text: "cv-1" }
+    w.boards[1].value.canvases = [json.keep(data.Canvas { id: id.clone(), title: "Plan", updated_at: NOW })]
+    let .Some(.Canvas(page)) = page_for(w, .Canvas { canvas: id.clone(), minutes: 60 }, now().seen) else { assert false; return }
+    assert page.canvas.title == "Plan" && page.html.is_empty()
+    w.boards[1].value.canvases = []
+    assert page_for(w, .Canvas { canvas: id, minutes: 60 }, now().seen).is_none()
+}
