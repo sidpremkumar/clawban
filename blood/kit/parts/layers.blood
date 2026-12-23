@@ -88,8 +88,9 @@ pub fn Layers.next_due(l: Layers) -> Option<u64> {
     if l.over.is_none() || l.over_ns == 0 || l.tip is .Some(_) { .None } else { .Some(l.over_ns + TIP_NS) }
 }
 
-/// Leaves a control's tooltip where `Layers` finds it: a node beside the control that nobody sees.
-fn tip<Msg>(mut v: ui.View<Msg>, text: str) {
+/// Leaves a control's tooltip where `Layers` finds it: a node beside the control that nobody sees. The parts do it themselves;
+/// a screen does it for a control of its own, in the control's box.
+pub fn tip<Msg>(mut v: ui.View<Msg>, text: str) {
     if text == "" { return }
     v.text_box("tip", text, pt(0.0), pt(0.0), v.style(ui.Style { color: .Some(ui.Color.clear()), skip_text_measure: true }))
     v.decorative()
