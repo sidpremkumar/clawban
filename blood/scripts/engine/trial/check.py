@@ -3,7 +3,7 @@
 
 Every start gets an environment made from nothing, folders of its own that go afterwards, and a time limit. Only what was started here is
 ended here, by its pid. The refusal of the installed app's folder is tested in store, never with a program."""
-import json, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -146,13 +146,19 @@ def a_folder_in_use(t):
     begun = time.monotonic()
     t.refusal("Another Clawban", within=12)
     assert time.monotonic() - begun >= 4.5
-    # One that leaves makes room for the next, which waits for it.
+    renders = t.home / "renders"
+    renders.mkdir(exist_ok=True)
+    for name, days in ("canvas-old.png", 8), ("canvas-new.png", 6):
+        (renders / name).write_bytes(b"x")
+        os.utime(renders / name, (time.time() - days * 86_400,) * 2)
+    # One that leaves makes room for the next, which waits for it, and clears away what nobody fetched.
     second = t.start()
     time.sleep(1)
     assert second.poll() is None
     first.kill()
     assert first.communicate(timeout=5)[0] == b""
     assert t.hello(second)["engine"]
+    assert [p.name for p in renders.iterdir()] == ["canvas-new.png"]
 
 
 def quits_at_once(t):

@@ -60,6 +60,7 @@ layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes 
     fn revoke(agent: base.TextId<base.of.Agent>) {}
     fn clean(text: str) -> str { text.clone() }
 }
+layer NoWeb: outside.Web { fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() } }
 layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
 
 pub fn main() -> u8 {
@@ -76,8 +77,8 @@ priv fn begin() -> u8 needs { Needs } {
             let _ = (try std.sys.Stdio.write_out(engine.main.said(why))).is_ok()
             return 1
         } }
-        provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoLinear, NoRepos } {
-            provide { engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } { engine.main.run(mut b) }
+        provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoLinear, NoRepos, NoWeb, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
+            provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } { engine.main.run(mut b) }
         }
         b.release()
     }
