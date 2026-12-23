@@ -15,8 +15,8 @@ test "a menu is lines of depth, flags, keys and title, and each line has its mes
 }
 
 test "the item in the menu bar is put up again only when something in it is another" {
-    let (m, other) = (Menu.new<u64>(), Menu.new<u64>())
-    m.item("Open", 1)
-    let was = Tray { menu: move m, count: 1, label: "One" }
-    assert was.is_like(was) && !was.is_like(Tray { menu: move other, count: 1, label: "One" })
+    let of = |count: u64, label: str| Tray<u64> { menu: Menu.new<u64>(), count, label: label.clone() }
+    let (was, longer) = (of(1, "One"), of(1, "One"))
+    longer.menu.item("Open", 1)
+    assert was.is_like(of(1, "One")) && !was.is_like(of(2, "One")) && !was.is_like(of(1, "Two")) && !was.is_like(longer)
 }
