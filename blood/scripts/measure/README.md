@@ -53,9 +53,9 @@ without pictures and in its noise.
 No jump in five rounds proves nothing and refutes nothing: then there are up to five more. If there is still none, the old noise rule
 applies together with part 3 of the new one, the middle totals, because without jumps the old rule works.
 
-`table.py` says which of the three it is. `table.py --verdict PROOF.tsv RUST.tsv BLOOD.tsv` then judges Blood's memory by the rule in
-`PLAN.md`. It wants five runs a side, taken in turn; one side may be two runs ahead, because a spoiled run is repeated at the end. **The
-verdict, and whatever else serves only this proof, goes out again once the verdict is written down**, and its lines go back to step 8.
+The script that says which of the three it is, and judges Blood's memory by the rule in `PLAN.md`, isn't here yet: it is written when the
+figures are taken. It wants five runs a side, taken in turn; one side may be two runs ahead, because a spoiled run is repeated at the end.
+**It and whatever else serves only this proof go out again once the verdict is written down**, and their lines go back to step 8.
 
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor

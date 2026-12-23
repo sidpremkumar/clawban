@@ -72,8 +72,8 @@ The last two columns are filled in as each step closes.
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
-on a busy Mac, the pictures an app holds and the verdict on memory. That is the last increase. What serves only that verdict goes out again
-once it is written down, and its lines go back to step 8.
+on a busy Mac, the pictures an app holds and the verdict on memory. That is the last increase. The verdict's lines aren't used yet: its
+script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
 
 Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays 94,000.
 
@@ -313,7 +313,7 @@ These points differ from the text the user approved, and count in its place:
   count refutes it, the old rule stays until the reason is known. If there is no jump in five rounds, nor in up to five more, nothing is
   proven or refuted: then the old rule counts together with part 3, because without jumps the old rule works. There is no second change to
   the rule once Blood figures exist. All runs stay in the table, the one of 95 MB too. Until the five Rust rounds with the count are
-  complete, these Rust figures are called "partly measured" wherever they are quoted. The verdict comes from the script, not by hand.
+  complete, these Rust figures are called "partly measured" wherever they are quoted. The verdict comes from a script, not by hand.
 
 ### The margins
 
@@ -323,13 +323,25 @@ Card 1b measures both baselines and fills these from its five runs a scene. "Rus
 
 | Scene | Average CPU: Rust | Noise | Peak CPU: Rust | Noise | Memory: Rust | Noise | Frames drawn: Rust | Time: Rust | Noise |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Idle, visible | | | | | | | | n/a | n/a |
-| Idle, hidden | | | | | | | | n/a | n/a |
+| Idle, visible | | | | | 72.2 MB, partly measured | 23.3 | 0 | n/a | n/a |
+| Idle, hidden | | | | | 52.0 MB, partly measured | 3.9 | 0 | n/a | n/a |
 | One spinner | | | | | | | | n/a | n/a |
 | Scrolling a 2,000-card board | | | | | | | | n/a | n/a |
 | A drag | | | | | | | | n/a | n/a |
-| A long chat | | | | | | | | n/a | n/a |
+| A long chat | | | | | 90.3 MB, partly measured | 19.4 | 0 | n/a | n/a |
 | Start | | | | | | | | | |
+
+**Partly measured** means: these are all ten runs there are, of 2026-12-22, without the count of the pictures held. They stopped in round 4,
+when the user came back. They are no baseline, and the five rounds with the count replace them. The noise here is that of the old rule.
+
+| Scene | Memory of each run, MB | Peak memory, MB | Frames drawn | Rest of the Mac, % of one core |
+| --- | --- | --- | --- | --- |
+| Idle, visible, 20 s | 72.3, 72.1, 95.4, 72.2 | 72.6, 72.4, 95.6, 72.5 | 0, 0, 0, 0 | 325, 224, 346, 328 |
+| Idle, hidden, 20 s | 51.9, 52.0, 55.8 | 52.1, 52.3, 56.1 | 0, 0, 0 | 253, 308, 342 |
+| A long chat, 15 s | 90.4, 90.3, 71.0 | 90.6, 90.6, 71.2 | 0, 0, 0 | 277, 242, 347 |
+
+The Mac was busy: one other program used 49 to 167% of a core. So CPU and start weren't taken, and swap or memory pressure would have
+spoiled a run; none was. The window was 1400 x 900 in every run. Mac15,7 (Apple M3 Pro), macOS 26.5 (25F71).
 
 **For steps 6 and 11: the whole app, Rust 0.1.514 as published**, without F23's spinner change, so with no native spinner layer.
 

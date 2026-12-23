@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Reads what measure.sh recorded and prints every round, the medians, the noise and the limits: table.py results.tsv
-   table.py --steady SAMPLES.tsv N     what each N seconds of one long run say, beside all of it
-   table.py --verdict PROOF.tsv RUST.tsv BLOOD.tsv     Blood's memory by the rule in PLAN.md; README.md says what PROOF has to show"""
+   table.py --steady SAMPLES.tsv N     what each N seconds of one long run say, beside all of it"""
 import csv
-import itertools
 import statistics
 import sys
 from collections import defaultdict
@@ -55,8 +53,6 @@ def main(path):
         if memory_only:
             print("These runs lack the count of the pictures held.\n" if memory_only == 2 else "")
             memory_table(scenes, named)
-            if memory_only == 1 and app == "screens":
-                print("\nDo the pictures held cause the jumps:", cause(counted(path)))
             continue
         print("Every round:\n")
         table("Scene", "Average CPU", "Peak CPU", "Window server", "Memory", "Peak memory", "Frames", "Time", "Rest of the Mac")
@@ -102,51 +98,6 @@ def memory_table(scenes, named):
               each("busy"), ", ".join(sorted({r["size"] for r in rs})))
 
 
-def counted(path):
-    """The good runs that have the count of pictures: app and scene, and of each when, memory, pictures and their MB."""
-    by = defaultdict(list)
-    for r in csv.DictReader(open(path), delimiter="\t"):
-        if r["spoiled"] == "-" and r["pictures"] != "-":
-            by[r["app"], r["scene"]].append((r["when"], float(r["memory"]), int(r["pictures"]), float(r["pictures_mb"])))
-    return by
-
-
-def cause(by):
-    """Whether the pictures cause the jumps: "proven", "refuted", or "open" without a jump."""
-    pairs = [(x, y) for (app, _), runs in by.items() if app == "screens" for x, y in itertools.combinations(runs, 2)]
-    if any(abs((x[1] - y[1]) - (x[3] - y[3])) > 5 for x, y in pairs):
-        return "refuted"
-    return "proven" if any(abs(x[1] - y[1]) > 10 for x, y in pairs) else "open"
-
-
-def judge(ours, theirs, state):
-    """Blood's runs of one scene against Rust's: the word, and the figures behind it."""
-    middle = lambda runs, figure: statistics.median(map(figure, runs))
-    total, rest = lambda r: r[1], lambda r: r[1] - (r[3] if state == "proven" else 0)
-    if min(len(ours), len(theirs)) < 5:
-        return f"not judged: {len(theirs)} Rust and {len(ours)} Blood runs of at least 5", []
-    lead = list(itertools.accumulate(side for _, side in sorted([(r[0], 1) for r in ours] + [(r[0], -1) for r in theirs])))
-    if max(map(abs, lead)) > 2:
-        return "not judged: the sides weren't measured in turn", []
-    rust, noise, worse, better = rule([rest(r) for r in theirs], 0)
-    blood, more = middle(ours, rest), middle(ours, total) - middle(theirs, total)
-    pictures = state != "proven" or middle(ours, lambda r: r[2]) <= middle(theirs, lambda r: r[2])
-    word = "better" if blood < better and pictures and more < 0 else "no worse" if blood <= worse and pictures and (more <= 2 or state == "refuted") else "WORSE"
-    ranges = lambda runs: f"{middle(runs, total):.1f} ({min(map(total, runs)):.1f} to {max(map(total, runs)):.1f})"
-    return word, [f"{rust:.1f}", f"{noise:.1f}", f"{blood:.1f}", *(f"{middle(s, lambda r: r[2]):g}" for s in (theirs, ours)), ranges(theirs), ranges(ours)]
-
-
-def verdict(proof, rust, blood):
-    state, theirs, ours = cause(counted(proof)), counted(rust), counted(blood)
-    print("Do the pictures cause the jumps:", {"proven": "proven. Judged without them, by their count and by the total.\n",
-          "open": "open, no jump. Judged by the old rule and by the total.\n", "refuted": "refuted. Judged by the old rule.\n"}[state])
-    table("Scene", "Verdict", "Judged memory: Rust", "Noise", "Blood", "Pictures: Rust", "Blood", "Total: Rust (range)", "Blood (range)")
-    table(*["---"] * 9)
-    for key in sorted(theirs.keys() | ours.keys(), key=lambda k: (k[0], ORDER.index(k[1]))):
-        word, figures = judge(ours[key], theirs[key], state)
-        table(f"{NAMES[key[0]]}: {SCENES[key[1]]}", word, *(figures or ["n/a"] * 7))
-
-
 def steady(path, n):
     rows = [tuple(map(float, line.split("\t"))) for line in open(path)]
     for at, part in [(0, rows)] + [(at, rows[at:at + n]) for at in range(0, len(rows) - n + 1, n)]:
@@ -156,8 +107,6 @@ def steady(path, n):
 
 if len(sys.argv) == 4 and sys.argv[1] == "--steady":
     steady(sys.argv[2], int(sys.argv[3]))
-elif len(sys.argv) == 5 and sys.argv[1] == "--verdict":
-    verdict(*sys.argv[2:])
 elif len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
     main(sys.argv[1])
 else:
