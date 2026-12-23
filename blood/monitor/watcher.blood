@@ -41,6 +41,7 @@ struct Heard {
 
 /// What it remembers. Nothing of it is saved: after a start it looks at everything once.
 pub struct Watcher {
+    /// Whether the user has the app before them. `run` keeps it up to date.
     pub in_front: bool = false
     pub asks: Vec<Asks> = [.T3, .Rex, .GitHub]
     priv looks: Map<str, Look> = Map.new()
@@ -511,15 +512,15 @@ fn is_of_boards(event: data.Event) -> bool { event is .Changed(.Boards | .Board(
 
 /// Runs a loop for each source, one for the clock and one that syncs with Linear, until the engine is gone and what still waits for an
 /// answer has it or gives up. How long a call may take is for the live services to say: nobody can call one off from here.
-pub fn watch(in_front: bool) needs { Watches, Syncs, std.tasks.Tasks } {
+pub fn watch() needs { Watches, Syncs, std.tasks.Tasks } {
     // From before anybody looks, so that no pull request can appear unseen.
     let first: Option<data.Workspace> = everything() ?? { return }
     scope {
-        let t3 = fork { watch_one(.T3, in_front, .None) }
-        let rex = fork { watch_one(.Rex, in_front, .None) }
+        let t3 = fork { watch_one(.T3, .None) }
+        let rex = fork { watch_one(.Rex, .None) }
         let clock = fork { keep_time() }
         let linear = fork { keep_synced() }
-        watch_one(.GitHub, in_front, first)
+        watch_one(.GitHub, first)
         std.tasks.Task.join_ok(move t3)
         std.tasks.Task.join_ok(move rex)
         std.tasks.Task.join_ok(move clock)
@@ -527,8 +528,8 @@ pub fn watch(in_front: bool) needs { Watches, Syncs, std.tasks.Tasks } {
     }
 }
 
-priv fn watch_one(who: Asks, in_front: bool, first: Option<data.Workspace>) needs { Watches, std.sys.Clock } {
-    let w: Watcher = Watcher.new(in_front, [who])
+priv fn watch_one(who: Asks, first: Option<data.Workspace>) needs { Watches, std.sys.Clock } {
+    let w: Watcher = Watcher.new(false, [who])
     if first is .Some(boards) { w.start_from(boards) }
     // It ends in one way only: the engine is gone.
     let _ = (try w.run()).is_err()
@@ -546,7 +547,9 @@ fn Watcher.start_from(mut w: Watcher, boards: data.Workspace) {
 pub fn Watcher.run(mut w: Watcher) needs { Watches, std.sys.Clock } fails { data.Gone } {
     let ear: Ear = Ear.open()?
     ear.asks = w.asks.clone()
+    ear.in_front = is_in_front()?
     while true {
+        w.in_front = ear.in_front
         let next: Option<base.Moment> = .Some(moment().plus(LIVE))
         if everything()? is .Some(boards) {
             w.look_after_acts(boards, moment())?
@@ -557,8 +560,12 @@ pub fn Watcher.run(mut w: Watcher) needs { Watches, std.sys.Clock } fails { data
     }
 }
 
-/// What a loop heard of the engine so far. Acts of Clawban's matter to it if they are on what it looks at.
-struct Ear { engine: str, last: u64, asks: Vec<Asks> = [] }
+/// Without a place in it that the user looks at, the app isn't in front.
+priv fn is_in_front() -> bool needs { data.Engine } fails { data.Gone } { shown()? is .Looking { at: .Some(_), .. } }
+
+/// What a loop heard of the engine so far. Acts of Clawban's matter to it if they are on what it looks at. So does the app that comes
+/// to the front or leaves it, and not where in it the user goes.
+struct Ear { engine: str, last: u64, asks: Vec<Asks> = [], in_front: bool = false }
 
 fn Ear.open() -> Ear needs { data.Engine } fails { data.Gone } {
     let start: data.News = data.Engine.news("", 0, 0)?
@@ -574,7 +581,9 @@ fn Ear.sleep(mut ear: Ear, next: Option<base.Moment>, matters: fn(data.Event) ->
         ear.engine = news.engine.clone()
         ear.last = news.last
         let is_due: bool = if next is .Some(at) { at.ms <= moment().ms } else { false }
-        if is_due || news.missed || (news.events.any { e => matters(e) || acted_on(ear.asks, e).is_some() }) { return news }
+        let was: bool = ear.in_front
+        if !ear.asks.is_empty() && (news.missed || news.events.contains(.Changed(.Looking))) { ear.in_front = is_in_front()? }
+        if is_due || news.missed || ear.in_front != was || (news.events.any { e => matters(e) || acted_on(ear.asks, e).is_some() }) { return news }
     }
 }
 

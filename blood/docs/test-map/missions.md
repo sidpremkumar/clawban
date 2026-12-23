@@ -393,7 +393,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-engine/src/crew/errands/tests.rs` `a_mate_that_comes_too_late_for_its_mission_is_let_go` | later: step 6: `engine`, which sends what a mission asks for |
 | `clawban-engine/src/crew/errands/tests.rs` `build_notes_go_to_the_missions_mate_and_are_repeated_until_they_got_through` | later: step 6: `engine`, which sends what a mission asks for |
 | `clawban-engine/src/crew/errands/tests.rs` `a_minion_runs_the_checks_where_there_is_one_and_the_captain_without_a_mate` | later: step 6: `engine`, which sends what a mission asks for |
-| `clawban-engine/src/crew/errands/tests.rs` `a_finished_boards_missions_are_not_polled` | later: step 6: `engine`, which sends what a mission asks for |
+| `clawban-engine/src/crew/errands/tests.rs` `a_finished_boards_missions_are_not_polled` | `monitor/clock_tests.blood` "missions under way are looked at first of all, when their board has news, and every five minutes" |
 | `clawban-engine/src/crew/errands/tests.rs` `a_message_for_a_mate_that_cant_be_told_goes_to_the_captain` | later: step 6: `engine`, which sends what a mission asks for |
 | `clawban-engine/src/crew/errands/tests.rs` `what_nobody_can_take_now_waits_in_the_outbox` | later: step 6: `engine`, which sends what a mission asks for |
 | `clawban-engine/src/crew/errands/tests.rs` `a_board_without_anybody_to_tell_says_so` | later: step 6: `engine`, which sends what a mission asks for |
