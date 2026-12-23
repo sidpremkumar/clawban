@@ -12,6 +12,18 @@ layer Watched(seen: Shared<std.sync.Mutex<Vec<outside.Run>>>): outside.Programs 
     fn stop(program: u64) { outside.Programs.stop(program) }
 }
 
+/// The agent asks something while Rex is asked what runs in its pane.
+layer Asks(states: files.Folder): outside.Programs needs { outside.Programs, std.sys.Fs, std.sys.Random } {
+    fn find(tool: str) -> Option<str> { outside.Programs.find(tool) }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        states.save(base.state_file(AGENT, BLOCK), state("waiting")) catch { _ => fail refused("No state.") }
+        outside.Programs.run(what)?
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { outside.Programs.follow(what)? }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { outside.Programs.next_line(program, wait_ms)? }
+    fn stop(program: u64) { outside.Programs.stop(program) }
+}
+
 /// Answers what only asks, and never comes back from a change.
 layer Stuck: outside.Programs needs { outside.Programs } {
     fn find(tool: str) -> Option<str> { outside.Programs.find(tool) }
@@ -144,7 +156,7 @@ test "only the user's own words reach an agent that waits" {
         provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
             for (cli, says, goes) in [
                 (data.RexCli.Claude, "", false), (.Claude, "waiting", false), (.Claude, "failed", false), (.Agy, "running", false)
-                (.Claude, "running", true), (.Claude, "completed", true)
+                (.Claude, "running", true), (.Claude, "completed", true), (.Codex, "waiting", false), (.Agy, "waiting", false), (.Codex, "approving", false)
             ] {
                 let pane = pane()
                 pane.cli = cli
@@ -158,6 +170,16 @@ test "only the user's own words reach an agent that waits" {
                 }
             }
         } }
+        // One that begins to ask while the message is on its way.
+        know(w.known, pane(), "")
+        provide { outside.FakeSystem(w.system) } { provide { Asks(w.states) } { provide { Rex(w.known, w.secrets, w.places) } {
+            for by_user in [false, true] {
+                w.states.save(base.state_file(AGENT, BLOCK), state("running"))?
+                w.answers([runs(), ok("")])
+                let sent = try outside.Agents.act(thread(), told("yes"), by_user)
+                assert sent.is_ok() == by_user && outside.asked(w.system).any({ line => line.contains(" send ") }) == by_user
+            }
+        } } }
     }
 }
 
