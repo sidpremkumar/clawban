@@ -13,16 +13,57 @@ namespace data
     pub updated_at: Option<base.Moment> = .None
 }
 
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Speaker { User, Agent, Captain, MissionMate, Minion, Clawban }
+/// Who a chat shows as speaking. All but `User` and `Agent` come from how a message begins, such as "[Captain]", and anybody can
+/// type that. So this decides how a line looks, and never what somebody may do. `Instructions` is what a coordinator started with.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Speaker { User, Agent, Captain, MissionMate, Minion, Clawban, Inbox, Instructions }
+
+/// What a tool call did. A run of them folds into "Edited 2 files, ran 3 commands", in this order.
+@derive(std.Json, Copy, Eq, std.Enum) @std.Json(rename_all: "camelCase") pub enum ChatTool { Edit, Command, Search, Web, Subagent, Mcp, Other }
+
+/// `Waiting`: for the user.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ChatState { Done, Running, Waiting, Failed, Stopped }
+
+@derive(std.Json, Eq) pub struct ChatPicture { pub name: str, pub path: str }
+
+/// A page that an agent drew in the chat. `path` is another program's file: it is read only through `outside.Others`, only below the
+/// folder where that app keeps such pages, and shown offline like a canvas.
+@derive(std.Json, Eq) pub struct ChatDrawn { pub height: u32, pub path: str, pub title: str }
+
+/// What an entry's `text` is.
+@derive(std.Json, Eq) pub enum ChatBody {
+    /// Markdown, without the opening that says who speaks.
+    Words
+    /// A line of Markdown, such as "Ran `harbour check`". `input` and `output` come cut to a length.
+    Call { tool: ChatTool, input: str, output: str, drawn: Option<ChatDrawn> }
+    Thought
+    /// What was asked. While it waits, `ChatPage.requests` has it under the same id. `answer` is what was picked or typed, never a secret.
+    Question { kind: RequestKind, choices: Vec<InboxOption>, answer: str }
+    Notice { error: bool }
+}
 
 /// One entry of a chat.
 @derive(std.Json, Eq) pub struct ChatItem {
-    pub at: Option<base.Moment> = .None, pub by: Speaker, pub id: str
-    /// Files, by their path.
-    pub pictures: Vec<str> = [], pub text: str
-    /// Of a tool call: its name and what it was about. The text is then its output.
-    pub tool: Option<str> = .None
+    pub at: Option<base.Moment> = .None, pub body: ChatBody = .Words, pub by: Speaker, pub id: str
+    pub pictures: Vec<ChatPicture> = [], pub state: ChatState = .Done, pub text: str
 }
+
+/// The last thing the user typed to an agent in the agent's own app. Another `id` than before is another message.
+@derive(std.Json, Eq) pub struct Said { pub id: str, pub text: str }
+
+/// What the user typed to an agent themselves. `Nothing` is an answer too: whatever comes after it is new.
+@derive(std.Json, Eq) pub enum Typed { Nothing, Last { said: Said } }
+
+/// How a thread's latest run stands.
+@derive(std.Json, Copy, Eq) pub enum Run {
+    /// It goes on, waits or is queued; an earlier one of the thread that still goes on counts too.
+    Active
+    /// `at` is `.None` when it never ran, or the time isn't known. `cleanly`: it finished, and neither failed nor was stopped.
+    Over { at: Option<base.Moment>, cleanly: bool }
+}
+
+/// How full an agent's chat is. `limit` is what its model can hold, and never 0. `exact`: the agent counted the tokens itself;
+/// otherwise they are guessed from the text.
+@derive(std.Json, Copy, Eq) pub struct Filled { pub tokens: u64, pub limit: u64, pub exact: bool }
 
 /// A question an agent waits with.
 @derive(std.Json, Eq) pub struct Request {
@@ -103,9 +144,14 @@ namespace data
 /// `Dirty`: it conflicts. `Unstable`: it can be merged, though a check that isn't required fails.
 @derive(std.Json, Copy, Eq) pub enum MergeState { Behind, Blocked, Clean, Dirty, Draft, HasHooks, Unstable, Unknown }
 
+/// Written by anybody who can write in the user's Linear: whoever puts one before an agent marks it as from outside.
+@derive(std.Json, Eq) pub struct IssueComment { pub at: Option<base.Moment> = .None, pub by: Option<str> = .None, pub text: str }
+
 @derive(std.Json, Eq) pub struct Issue {
     /// Gone to Linear's archive.
     pub archived: bool = false, pub assignee: Option<Assignee> = .None
+    /// Only of an issue asked for by itself: at most 50, each at most 20,000 bytes. Never saved with a board, nor logged.
+    pub comments: Vec<IssueComment> = []
     /// `.None` when the answer didn't say; so is `sort_order`.
     pub created_at: Option<base.Moment> = .None
     pub description: str = "", pub due: Option<str> = .None, pub labels: Vec<str> = [], pub link: IssueLink
@@ -163,13 +209,32 @@ pub fn Issue.to_link(issue: Issue) -> json.Kept<IssueLink> {
     Unknown
 }
 
-/// Something of Linear's with a name: a team, a project, a state or a milestone.
+/// One value that an option of a model can have.
+@derive(std.Json, Eq) pub struct ModelChoice {
+    /// The model has it when nothing is set.
+    pub is_default: bool = false
+    /// What to call the value, and the option.
+    pub label: str, pub of: str, pub sets: ModelOption
+    /// The option says how hard the model thinks. At most one does.
+    pub thinks: bool = false
+}
+
+/// A skill, or a command that is one Markdown file, and whose it is.
+@derive(std.Json, Copy, Eq) pub struct SkillOf { pub from: SkillFrom, pub is_command: bool }
+
+@derive(std.Json, Copy, Eq) pub enum SkillFrom { User, Project, Plugin }
+
+/// Something with a name: a team, a project, a state or a milestone of Linear's, a model or a skill.
 @derive(std.Json, Eq) pub struct Named {
+    /// Of a model: all that can be set on it, one option after the other.
+    pub choices: Vec<ModelChoice> = []
     /// Of a state: its colour in Linear, as `#rrggbb`.
     pub color: Option<str> = .None
     pub id: str
     /// A team's key, a state's kind, a milestone's description.
     pub more: str = "", pub name: str
+    /// Of what can follow a slash; `more` is then what it does, in the words of whoever wrote it.
+    pub skill: Option<SkillOf> = .None
     /// Its page in Linear.
     pub url: Option<str> = .None
 }

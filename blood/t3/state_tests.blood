@@ -34,9 +34,9 @@ test "a thread has what the database says of it" {
         assert maps.thread_id == thread("thread-maps") && maps.thread_title == .Some("[🦞 Trailhead] Add offline maps")
         assert maps.branch == .Some("sample/offline-maps") && maps.worktree_path == .Some("/Users/sample/code/trailhead-offline-maps")
         assert maps.updated_at == base.Moment.parse("2026-12-07T17:02:00Z")
-        // In the order asked, with a gap for one that isn't there or was deleted.
+        // In the order asked, `Gone` for one that isn't there or was deleted.
         let found = look(mut db, ["nope", "thread-sharing", "thread-deleted"])?
-        assert [a.is_some() for a in found] == [false, true, false]
+        assert found[0] == .Gone && found[1] is .Seen(_) && found[2] == .Gone
         // Without the pull request that was dismissed.
         let url = "https://github.com/example/trailhead/pull/42"
         let open = data.PullRequest { number: 42, repository: .Some("example/trailhead"), state: .Some(.Open), url }
@@ -60,7 +60,7 @@ test "odd JSON and a status nobody knows cost no more than themselves" {
         let db = Db.at(home.join("s.db")?)
         let odd = agent(mut db, "odd")?
         assert odd.status == .Unknown && odd.thread_title.is_none() && odd.branch == .Some("b") && odd.pull_requests.len() == 1
-        assert agent(mut db, "broken")?.status == .Idle
+        assert look(mut db, ["broken", "odd"])? == [.Unread(failed(.Unreadable, "T3's record of this thread can't be read.")), .Seen(odd)]
         db.close()
     }
 }

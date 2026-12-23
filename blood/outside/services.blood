@@ -11,7 +11,8 @@ namespace outside
     Push { message: str, deliver: data.Deliver }
     Answer { request: str, picked: Vec<str>, text: Option<str> }
     Stop
-    SetModel(data.T3Model)
+    /// An option or a value that the model doesn't list fails as `Refused`, here and in `Launch`.
+    SetModel { model: data.T3Model, options: Vec<data.ModelOption> = [] }
     /// In Rex `true` closes the pane, and comes back once it is gone; if it isn't in time, that fails as `TimedOut` and the worktree
     /// has to stay. So the engine asks `Repos.can_remove` first, then settles, then calls `Repos.remove`. It made the pane's token
     /// and ends it here and at `LetGo`.
@@ -26,12 +27,13 @@ namespace outside
     Show
 }
 
-/// All is decided here: nothing is left to a default but `model`.
+/// All is decided here: nothing is left to a default but `model` and its `options`.
 pub struct Launch {
     pub title: str
     pub prompt: str
     pub works_in: Works
     pub model: Option<str>
+    pub options: Vec<data.ModelOption> = []
     pub base_branch: str
     pub branch: Option<str>
     pub worktree: data.WorktreeKind
@@ -73,12 +75,18 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub threads: Option<Vec<base.TextId<base.of.Thread>>>
 }
 
+// Every call below comes back: after its limit it fails as `TimedOut`, whatever it waits for, also with the network gone or the Mac
+// just awake. Nobody who calls can cut one off, so the live packages have to. The limits are the Rust app's.
+
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
-    /// What can be seen of each now, in the same order. Fails as a whole only when the agents' app isn't there at all.
+    /// What can be seen of each now, in the same order. Only what the agent's app knows is filled in. Fails as a whole only when
+    /// the agents' app isn't there at all. At most 1 second for T3's database and 5 for Rex.
     fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Sight> fails { Failed };
     /// One cheap question, so that threads nothing happened to needn't be looked at. Rex has no such mark and always says `.None`.
+    /// At most 1 second.
     fn news(since: str) -> AgentNews fails { Failed };
+    /// At most 60 seconds for T3 and 5 for each question to Rex; `act` too.
     fn start(launch: Launch) -> data.Agent fails { Failed };
     /// `by_user` only for what the user did in the app: false for an agent's tool, a mate, a rule and the monitor, and for whatever is
     /// sent again later, when the agent may ask something else. The engine knows it from who called, never from what a caller
@@ -88,6 +96,21 @@ pub shareable service Agents {
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
     /// Projects, models and skills. `Source` says what there is to list, here and in the other services.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+    // The next three answer for each thread in the same order. `.None` is "can't say", for that thread alone. They fail as a whole
+    // only when the app isn't there. The limits are those of `look`.
+    /// What the user typed last, in T3 Code; messages from Clawban, a coordinator or another thread don't count. `Nothing` only when
+    /// that is sure. Rex always says `.None`.
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { Failed };
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { Failed };
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { Failed };
+}
+
+/// Which coordinators' sessions Clawban restarted, and when, so that it doesn't do so again and again. The engine keeps the file.
+pub shareable service Restarts {
+    /// An empty one for a thread that never was. Fails while the file can't be read, and then no session is restarted.
+    fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { Failed };
+    /// Puts this in the place of what was known of the thread. When it fails it wasn't saved, but `of` gives it until Clawban quits.
+    fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { Failed };
 }
 
 /// Clawban's hook in the settings of the agents' command lines.
@@ -109,7 +132,9 @@ pub shareable service Linear {
     fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed };
     fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed };
     fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed };
-    fn new_project(name: str, teams: Vec<str>) -> data.Named fails { Failed };
+    fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { Failed };
+    /// The user's name in Linear, for the Settings page and never for a log.
+    fn who() -> str fails { Failed };
 }
 
 /// A PNG. `name` is for its file, `alt` stands in where it can't be seen, and `caption` is a line above it.
@@ -118,12 +143,14 @@ pub shareable service Linear {
 /// Pull requests go by their address.
 pub shareable service GitHub {
     /// One that can't be read isn't among them. Fails only when none was read, and at once while GitHub's limit is used up.
+    /// At most 30 seconds for each question to GitHub here, and 90 in `search`.
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed };
-    /// Those of these branches of the repository in `folder`.
+    /// Those of these branches of the repository in `folder`. At most 15 seconds.
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
     fn search(query: str) -> Vec<data.Pull> fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };
     /// `Run` isn't for here: the engine looks that command up and calls `run`.
+    /// `Labels` that the repository doesn't have fail as `NotFound`, with their names in `quoted`, one on each line.
     fn act(pull: str, what: data.PullAct) fails { Failed };
     /// Runs a command of the user's own in their shell, as it stands in their settings, with the pull request in the places it names.
     /// Gives its last lines, or fails with them. They may hold a secret, so they are shown and never logged.

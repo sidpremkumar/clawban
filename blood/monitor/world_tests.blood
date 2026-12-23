@@ -11,6 +11,20 @@ pub struct Night {
     pub reads: u64 = 0
     pub asks: Vec<data.Ask> = []
     pub refuses: bool = false
+    /// What was carried out, by the second, and how it ends, from the front; with none left it goes well.
+    pub carried: Vec<(i64, data.Command)> = []
+    pub ends: Vec<Option<outside.Failed>> = []
+}
+
+pub layer FakeCarries(night: Shared<std.sync.Mutex<Night>>): Carries needs { std.sys.Clock } {
+    fn carry(command: data.Command) fails { data.Refused, outside.Failed } {
+        let now: i64 = moment().ms / 1000
+        Shared.with_mutex(night) { mut n =>
+            n.carried.push((now, command.clone()))
+            if n.refuses { fail data.Refused { why: "No." } }
+            if n.ends.try_remove(0) is .Some(.Some(why)) { fail why }
+        }
+    }
 }
 
 /// The boards change only by `later`: a rule that answers what was noticed isn't here.
@@ -40,7 +54,8 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine needs { std.
         std.sys.Clock.sleep(std.time.Duration { ns: sleeps * 1_000_000 })
         let then: i64 = moment().ms
         Shared.with_mutex(night) { mut n =>
-            if then >= n.ends_s * 1000 { fail data.Gone { may_have_acted: false } }
+            // A watcher that comes late still has its first round.
+            if then >= n.ends_s * 1000 && !engine.is_empty() { fail data.Gone { may_have_acted: false } }
             if !engine.is_empty() { n.wakes += 1 }
             let is_time: bool = if n.later.get_view(0) is .Some(next) { next.0 * 1000 <= then } else { false }
             if is_time && n.later.try_remove(0) is .Some((_, boards, event)) {
@@ -86,7 +101,7 @@ pub fn a_pull(number: u64, state: data.PrState, checks: data.PrChecks) -> data.P
 }
 
 /// What came of a night.
-pub struct Morning { pub wakes: u64, pub reads: u64, pub asks: Vec<data.Ask>, pub asked: Vec<str> }
+pub struct Morning { pub wakes: u64, pub reads: u64, pub asks: Vec<data.Ask>, pub asked: Vec<str>, pub carried: Vec<(i64, data.Command)> }
 
 /// How often something was asked, by how its line begins.
 pub fn Morning.count(m: Morning, start: str) -> u64 { m.asked.count { line => line.starts_with(start) } }
@@ -97,11 +112,11 @@ pub fn sleep_through(move night: Night, move known: outside.Known, in_front: boo
     defer Shared.release_mutex<Night>(move there)
     let outer: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move outer)
-    provide { Sleeps(there), outside.FakeAgents(outer), outside.FakeGitHub(outer) } {
+    provide { Sleeps(there), FakeCarries(there), outside.FakeAgents(outer), outside.FakeGitHub(outer) } {
         let w: Watcher = Watcher { in_front }
         // It ends with the night, when the engine is gone.
         let _ = (try w.run()).is_err()
     }
     let asked: Vec<str> = Shared.with_mutex(outer) { mut k => k.asked.clone() }
-    Shared.with_mutex(there) { mut n => Morning { wakes: n.wakes, reads: n.reads, asks: n.asks.clone(), asked } }
+    Shared.with_mutex(there) { mut n => Morning { wakes: n.wakes, reads: n.reads, asks: n.asks.clone(), asked, carried: n.carried.clone() } }
 }
