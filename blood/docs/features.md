@@ -39,7 +39,7 @@ line here is open**, that is until every line says "merged".
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | in PR #631 | – |
-| Settings: asking Claude, the last part | 8 | 6e | being built | – |
+| Settings: asking Claude, the last part | 8 | 6e | in PR #632 | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
@@ -84,7 +84,7 @@ line here is open**, that is until every line says "merged".
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
-| The Getting Started tour, and Diagnostics | 8 | 6e | being built | 500 / 167 |
+| The Getting Started tour, and Diagnostics | 8 | 6e | in PR #633 | 748 / 165 |
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | being built | 271 / 162 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
