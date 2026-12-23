@@ -1,0 +1,263 @@
+/// The state of the list, and the one place that changes it. The pages of the boards come in through `take`; which ones it wants, `reads`
+/// says. What is made of them is made again only when a page, the filter or the search changed.
+namespace screens.review
+
+pub enum ListIn {
+    Filter { ix: u64, focus: Option<ui.Id> }
+    Search { what: kit.FieldIn }
+    ClearSearch
+    Move { by: Step }
+    Open { url: str }
+    Do(Wish)
+    /// A right click on a pull request: what else can be done with it.
+    Menu { url: str }
+    Chosen { what: kit.MenuIn }
+    /// Of the open ones, which to review.
+    Review
+    Find { what: kit.FieldIn }
+    Choose { url: str }
+    OpenAll
+    Close
+    Found { what: kit.ScrollIn }
+    Scroll { what: kit.ScrollIn }
+}
+
+@derive(Copy) pub enum Step { Up, Down, First, Last }
+
+/// A line of the list. `at` is the place in `all`.
+enum Line { Heading { repo: str, count: u64 }, Row { at: u64 } }
+
+/// What lies over the list.
+@derive(Eq) enum Over { Nothing, Menu(str), Review }
+
+const ROW: f32 = 32.0
+/// With more to choose from there is a search.
+const FEW: u64 = 5
+/// No more are opened at once.
+const MANY: u64 = 10
+
+pub struct List {
+    /// The id of its view, which `draw_list` gets the last part of as its key.
+    pub at: ui.Id
+    /// And that of what lies over the window.
+    pub above: ui.Id
+    pub now: base.Moment = base.Moment { ms: 0 }
+    pub bars: kit.Bars = .WhenScrolling
+    pub width: f32 = 1000.0
+    pub outs: Vec<Wish> = []
+    filter: Filter = .Open
+    query: ui.TextField = ui.TextField {}
+    /// The boards that aren't completed, with what was read of each.
+    boards: Option<Vec<(base.Id<base.of.Board>, Option<Vec<data.PullRow>>)>> = .None
+    why: str = ""
+    all: Vec<data.PullRow> = []
+    counts: Vec<u64> = [0, 0, 0, 0, 0, 0]
+    lines: Vec<Line> = []
+    /// The addresses in the order of `lines`.
+    urls: Vec<str> = []
+    picked: str = ""
+    list: kit.Scroll
+    layers: kit.Layers = kit.Layers.new()
+    over: Over = .Nothing
+    find: ui.TextField = ui.TextField {}
+    /// Those to choose from, by their places in `all`.
+    found: Vec<u64> = []
+    offered: kit.Scroll
+}
+
+pub fn List.new(at: ui.Id, above: ui.Id) -> List { List { at, above, list: kit.Scroll.new([]), offered: kit.Scroll.new([]) } }
+
+/// The pages it needs now. The window reads them, and gives it each new one with `take`.
+pub fn List.reads(s: List) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [.Boards]
+    if s.boards is .Some(boards) { for (board, _) in boards { out.push(.Pulls(board)) } }
+    out
+}
+
+/// Takes the page that a read gave.
+pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
+    s.why = ""
+    match (what, page) {
+        (.Boards, .Boards(all)) => {
+            let was = s.boards.clone() ?? []
+            s.boards = .Some([(row.id, if was.view_of().find_index({ one => one.0 == row.id }) is .Some(i) { was[i].1.clone() } else { .None }) for row in all.boards if !row.completed])
+        }
+        (.Pulls(board), .Pulls(rows)) => s.boards = .Some([(id, if id == board { .Some(rows.clone()) } else { was.clone() }) for (id, was) in s.boards.clone() ?? []])
+        _ => return
+    }
+    s.gather()
+}
+
+/// Why a page couldn't be read. What is known stays.
+pub fn List.refused(mut s: List, why: str) { s.why = why.clone() }
+
+fn List.is_reading(s: List) -> bool { if s.boards is .Some(boards) { boards.view_of().any({ one => one.1.is_none() }) } else { true } }
+
+/// Each once, though more than one board may have it.
+priv fn List.gather(mut s: List) {
+    let known: std.Set<str> = std.Set.new()
+    let all: Vec<data.PullRow> = []
+    for (_, rows) in s.boards.clone() ?? [] { for row in rows ?? [] { if known.insert(data.pull_key(row.pull.url)) { all.push(row.clone()) } } }
+    if all == s.all && !s.lines.is_empty() { return }
+    s.all = move all
+    for i in 0..FILTERS.len() { s.counts[i] = s.all.count { row => FILTERS[i].0.keeps(row.pull) } }
+    s.relist()
+    s.refind()
+}
+
+/// By repository: the one with the most urgent comes first.
+fn List.relist(mut s: List) {
+    let groups: Vec<(str, Vec<u64>)> = []
+    for i in visible(s.all, s.filter, s.query.value) {
+        let repo = repo_of(s.all[i].pull)
+        if groups.view_of().find_index({ one => one.0 == repo }) is .Some(g) { groups[g].1.push(i) } else { groups.push((repo, [i])) }
+    }
+    let top = s.list.first()
+    s.lines = []
+    s.urls = []
+    for (repo, places) in move groups {
+        s.lines.push(.Heading { repo, count: places.len() })
+        for at in places {
+            s.lines.push(.Row { at })
+            s.urls.push(s.all[at].pull.url.clone())
+        }
+    }
+    let sizes: Vec<f32> = [ROW for _ in s.lines]
+    s.list.refill(sizes, std.num.min(top, s.lines.len()))
+    if !s.urls.contains(s.picked) { s.picked = if s.urls.is_empty() { "" } else { s.urls[0].clone() } }
+    s.list.kept = s.line_of(s.picked)
+}
+
+/// Those that can be reviewed: open or a draft.
+priv fn List.refind(mut s: List) {
+    s.found = visible(s.all, .Open, "${s.query.value} ${s.find.value}")
+    let sizes: Vec<f32> = [ROW for _ in s.found]
+    s.offered = kit.Scroll.new(sizes)
+}
+/// How many there are without what is typed among them.
+fn List.offers(s: List) -> u64 { if s.query.value.trim_view().is_empty() { s.counts[0] } else { visible(s.all, .Open, s.query.value).len() } }
+
+fn List.line_of(s: List, url: str) -> Option<u64> { s.lines.view_of().find_index({ line => if line is .Row { at } { s.all[at].pull.url == url } else { false } }) }
+fn List.row(s: List, url: str) -> Option<data.PullRow> { s.all.find { row => row.pull.url == url } }
+
+fn List.list_id(s: List) -> ui.Id { s.at.child("body").child("list") }
+fn List.row_id(s: List, url: str) -> ui.Id { s.list_id().child("rows").child("strip").child(url).child("row").child("press") }
+fn List.review_id(s: List) -> ui.Id { s.at.child("header").child("review").child("press") }
+fn List.search_id(s: List) -> ui.Id { s.at.child("filters").child("search").child("text") }
+fn List.panel_id(s: List) -> ui.Id { s.above.child("place").child("raised").child("panel").child("body") }
+
+/// Puts the keyboard on the picked row. The window calls it when it shows the list.
+pub fn List.to_rows(mut s: List, mut cmds: ui.Cmds<ListIn>) {
+    if s.line_of(s.picked) is .Some(line) {
+        s.list.reveal(line)
+        cmds.focus(s.row_id(s.picked))
+    }
+}
+
+/// What a right click offers. The words, and what each does.
+fn choices(p: data.Pull) -> Vec<(str, Wish)> {
+    let out: Vec<(str, Wish)> = [("Open", .Pull(p.url.clone()))]
+    if web(p.url) is .Some(page) { out.push(("Open on GitHub", page)) }
+    if data.pull_parts(p.url).is_some() { out.push(("Open in Linear", .Linear(p.url.clone()))) }
+    out.push(("Copy Link", .Copy(p.url.clone())))
+    out.push(("Copy #${p.number}", .Copy("#${p.number}")))
+    out
+}
+
+priv fn List.leave(mut s: List, mut cmds: ui.Cmds<ListIn>) {
+    s.layers.on(.Close, mut cmds)
+    s.over = .Nothing
+    if s.find.value != "" {
+        s.find = ui.TextField {}
+        s.refind()
+    }
+}
+
+pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
+    match move input {
+        .Filter { ix, focus } => {
+            s.filter = FILTERS[ix].0
+            s.relist()
+            s.list.to(0.0)
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Search { what: .Change { change } } => {
+            let _ = s.query.apply_change(change)
+            s.relist()
+            s.refind()
+        }
+        .Search { what: .Submit } => s.to_rows(mut cmds)
+        .Search { what: .Escape } => {
+            s.query = ui.TextField {}
+            s.relist()
+            s.refind()
+            s.to_rows(mut cmds)
+        }
+        .Search { what: .Leave } => {}
+        .ClearSearch => {
+            s.query = ui.TextField {}
+            s.filter = .All
+            s.relist()
+            s.refind()
+            cmds.focus(s.search_id())
+        }
+        .Move { by } => if s.urls.view_of().find_index({ url => url == s.picked }) is .Some(at) {
+            let last = s.urls.len() - 1
+            s.picked = s.urls[match by { .Up => if at > 0 { at - 1 } else { 0 }, .Down => std.num.min(at + 1, last), .First => 0, .Last => last }].clone()
+            s.list.kept = s.line_of(s.picked)
+            s.to_rows(mut cmds)
+        }
+        .Open { url } => {
+            s.picked = url.clone()
+            s.list.kept = s.line_of(s.picked)
+            s.outs.push(.Pull(url))
+        }
+        .Do(wish) => s.outs.push(move wish)
+        .Menu { url } => {
+            s.layers.on(.Open { from: s.row_id(url) }, mut cmds)
+            s.picked = url.clone()
+            s.list.kept = s.line_of(s.picked)
+            s.over = .Menu(url)
+        }
+        .Chosen { what: .Layer { what: .Close } } => s.leave(mut cmds)
+        .Chosen { what: .Layer { what } } => s.layers.on(what, mut cmds)
+        .Chosen { what: .Pick { ix } } => {
+            if s.over is .Menu(url) && s.row(url) is .Some(row) {
+                let all = choices(row.pull)
+                if ix < all.len() { s.outs.push(all[ix].1.clone()) }
+            }
+            s.leave(mut cmds)
+        }
+        .Review => if s.found.len() == 1 { s.outs.push(.Pull(s.all[s.found[0]].pull.url.clone())) } else {
+            s.layers.on(.Open { from: s.review_id() }, mut cmds)
+            s.over = .Review
+            if s.found.len() > FEW { cmds.focus(s.panel_id().child("find").child("text")) }
+        }
+        .Find { what: .Change { change } } => {
+            let _ = s.find.apply_change(change)
+            s.refind()
+        }
+        .Find { .. } => {}
+        .Choose { url } => {
+            s.outs.push(.Pull(url))
+            s.leave(mut cmds)
+        }
+        .OpenAll => {
+            for at in s.found.clone() { s.outs.push(.Pull(s.all[at].pull.url.clone())) }
+            s.leave(mut cmds)
+        }
+        .Close => s.leave(mut cmds)
+        .Found { what } => s.offered.on(what, mut cmds, { what => ListIn.Found { what } })
+        .Scroll { what } => s.list.on(what, mut cmds, { what => ListIn.Scroll { what } })
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn List.measured<Msg>(mut s: List, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = s.list.measured(w, s.list_id())
+    if s.over is .Review && s.offered.measured(w, s.panel_id().child("rows").child("found")) { again = true }
+    s.layers.measured(w, now_ns) || again
+}
+
+/// When the window has to call `measured` again for a tooltip, if nothing else happens.
+pub fn List.next_due(s: List) -> Option<u64> { s.layers.next_due() }

@@ -1,0 +1,260 @@
+/// The list of pull requests worked with a pointer, a keyboard or a screen reader, without a window.
+namespace screens.review
+
+priv struct Shown { s: List, t: kit.Theme }
+priv struct Rig { a: Shown, w: ui.Scene<ListIn> }
+
+const NOW: i64 = 1_800_000_000_000
+const HOUR: i64 = 3_600_000
+
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn address(n: u64) -> str { "https://github.com/acme/${if n >= 90 { "harbour" } else { "garden" }}/pull/$n" }
+/// An open one that waits on a review.
+fn a_pull(n: u64, title: str) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .ReviewRequired, state: .Open, title: title.clone(), url: address(n), branch: .Some("work/$n") } }
+priv fn row(move pull: data.Pull, card: u64 = 0) -> data.PullRow { data.PullRow { card: if card > 0 { .Some(id(card)) } else { .None }, pull } }
+
+/// Of the first board: one of each sort. Of the second: two more, of which the first board has one, too.
+priv fn garden() -> Vec<data.PullRow> {
+    [
+        row(data.Pull { state: .Merged, added: .Some(12), removed: .Some(3), merged_at: .Some(base.Moment { ms: NOW - 3 * HOUR }), ..a_pull(41, "Write a trail as text") })
+        row(data.Pull { draft: true, checks: .Pending, ..a_pull(43, "Update the tiles") }), row(data.Pull { review: .Approved, ..a_pull(38, "Ask before deleting a trip") }, 5)
+        row(data.Pull { review: .ChangesRequested, labels: [data.Label { name: "bug", color: .Some("d73a4a") }], ..a_pull(37, "Undo deleting a trip") }, 5)
+        row(data.Pull { checks: .Failing, ..a_pull(36, "Save a search and run it again") }, 4), row(data.Pull { checks: .Pending, ..a_pull(42, "Add an Export button") })
+        row(data.Pull { state: .Closed, ..a_pull(25, "Sign in twice") }), row(a_pull(31, "Draw the chart"))
+    ]
+}
+priv fn harbour() -> Vec<data.PullRow> { [row(a_pull(31, "Draw the chart")), row(a_pull(90, "Light the pier"))] }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<ListIn>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw_list(mut v, "pulls", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+priv fn bare() -> Rig {
+    let window = ui.key("window")
+    let r = Rig { a: Shown { s: List { now: base.Moment { ms: NOW }, ..List.new(window.child("pulls"), window.child("over")) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<ListIn>(16384, 1000.0, 700.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+priv fn boards() -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: id(1), name: "Garden", symbol: "" }, data.BoardRow { id: id(2), name: "Harbour", symbol: "" }, data.BoardRow { id: id(3), name: "Old", symbol: "", completed: true }] }) }
+priv fn rig(first: Vec<data.PullRow>, second: Vec<data.PullRow>) -> Rig {
+    let r = bare()
+    r.a.s.take(.Boards, boards())
+    r.a.s.take(.Pulls(id(1)), .Pulls(first.clone()))
+    r.a.s.take(.Pulls(id(2)), .Pulls(second.clone()))
+    r.settle()
+    r
+}
+priv fn open() -> Rig { rig(garden(), harbour()) }
+
+priv fn Rig.settle(mut r: Rig, now_ns: u64 = 0) {
+    let shell = ui.FakeShell {}
+    for _ in 0..6 {
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+        if !r.a.s.measured(r.w, now_ns) { return }
+    }
+    assert false
+}
+priv fn hear(mut a: Shown, move m: ListIn, move cmds: ui.Cmds<ListIn>) -> ui.Cmds<ListIn> {
+    a.s.on(move m, mut cmds)
+    let rest = ui.Cmds.new<ListIn>()
+    while cmds.pop() is .Some(effect) { match move effect { .After { .. } => {}, other => rest.push(move other) } }
+    rest
+}
+priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn, cmd: bool = false) { r.input(.Key { key, mods: ui.Mods { cmd } }) }
+priv fn Rig.type_in(mut r: Rig, words: str) { r.input(.Commit { text: words.clone() }) }
+priv fn Rig.press(mut r: Rig, at: ui.Id) {
+    let q = r.w.rect_of(at) ?? ui.Rect.zero()
+    assert q.w > 0.0
+    let (x, y) = (q.x + q.w / 3.0, q.y + q.h / 2.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
+}
+priv fn Rig.to_rows(mut r: Rig) { let to = r.a.s.row_id(r.a.s.picked); r.input(.Focus { id: to }) }
+/// The part of the tabs that shows these.
+priv fn Rig.tab(mut r: Rig, filter: Filter) {
+    let ix = tab_of(filter)
+    let cmds = ui.Cmds.new<ListIn>()
+    r.a.s.on(.Filter { ix, focus: .None }, mut cmds)
+    r.settle()
+}
+/// `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
+fn plain(words: str) -> str {
+    let out = words.clone()
+    for one in ["·", "…", "→", "−", "—"] { out = out.replace(one, "?".repeat(one.len())) }
+    out
+}
+priv fn Rig.says(r: Rig, words: str) -> bool { let want = plain(words); r.w.a11y.curr.nodes.view_of().any({ n => r.w.a11y.speak(n.id).contains(want) }) }
+priv fn Rig.numbers(r: Rig) -> str { std.text.join(["${(data.pull_parts(url) ?? ("", 0)).1}" for url in r.a.s.urls], " ") }
+fn wished(mut outs: Vec<Wish>) -> str {
+    std.text.join([match one { .Pull(url) => "pull $url", .Web(url) => "web $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Card(card) => if card == id(4) { "card 4" } else { "card" } } for one in std.mem.replace(mut outs, [])], "; ")
+}
+priv fn Rig.outs(mut r: Rig) -> str { wished(mut r.a.s.outs) }
+
+test "the most urgent comes first, the repository with it on top, and one that two boards have is there once" {
+    let r = open()
+    assert r.a.s.reads() == [.Boards, .Pulls(id(1)), .Pulls(id(2))]
+    std.test.assert_eq("rows", r.numbers(), "36 42 31 37 38 43 90")
+    assert r.a.s.lines.len() == 9
+    assert r.says("8 open") == false && r.says("7 open · 1 failing · 1 merged · 1 closed")
+    for (filter, numbers) in [(Filter.NeedsReview, "42 31 90"), (.Failing, "36"), (.Merged, "41"), (.Closed, "25"), (.All, "36 42 31 37 38 43 41 25 90")] {
+        r.tab(filter)
+        std.test.assert_eq("rows", r.numbers(), numbers)
+    }
+    for words in ["Pull request #36, Save a search and run it again, Open, Checks failing", "Pull request #43, Update the tiles, Draft, Checks pending", "Pull request #41, Write a trail as text, Merged", "Show the card of #36", "acme/garden", "acme/harbour"] { std.test.assert_eq(words, r.says(words), true) }
+    // A completed board's have been dealt with.
+    r.a.s.take(.Boards, .Boards(data.BoardsPage { boards: [data.BoardRow { id: id(2), name: "Harbour", symbol: "" }, data.BoardRow { id: id(1), name: "Garden", symbol: "", completed: true }] }))
+    std.test.assert_eq("rows", r.numbers(), "90 31")
+}
+
+test "every word of the search has to be in the number, title, repository, branch or address" {
+    let r = open()
+    r.input(.Focus { id: r.a.s.search_id() })
+    r.tab(.All)
+    for (query, numbers) in [("#36", "36"), ("SEARCH", "36"), ("trip  deleting", "37 38"), ("trip chart", ""), ("harbour", "90"), ("work/42", "42"), ("pull/25", "25"), ("  ", "36 42 31 37 38 43 41 25 90")] {
+        r.a.s.query = ui.TextField { value: query.clone() }
+        r.a.s.relist()
+        std.test.assert_eq(query, r.numbers(), numbers.clone())
+    }
+    r.a.s.query = ui.TextField {}
+    r.type_in("zzz")
+    assert r.says("No matching pull requests")
+    r.press(r.a.s.at.child("body").child("empty").child("actions").child("clear").child("press"))
+    assert r.numbers().len() > 20 && r.a.s.query.value == ""
+    // Escape leaves the search, and the keyboard is on the list.
+    r.type_in("trip")
+    std.test.assert_eq("rows", r.numbers(), "37 38")
+    r.key(.Escape)
+    assert r.a.s.query.value == "" && r.w.focused() == r.a.s.row_id(r.a.s.picked)
+}
+
+test "the keyboard goes through the rows, opens one, and copies its link" {
+    let r = open()
+    r.to_rows()
+    r.key(.Down)
+    r.key(.Enter)
+    std.test.assert_eq("wishes", r.outs(), "pull ${address(42)}")
+    r.key(.Char { ch: 'c' }, true)
+    std.test.assert_eq("wishes", r.outs(), "copy ${address(42)}")
+    r.key(.End)
+    assert r.a.s.picked == address(90) && r.w.focused() == r.a.s.row_id(address(90))
+    r.key(.Down)
+    r.key(.Home)
+    r.key(.Up)
+    assert r.a.s.picked == address(36)
+    r.press(r.a.s.row_id(address(38)))
+    r.press(r.a.s.list_id().child("rows").child("strip").child(address(36)).child("row").child("over").child("card").child("press"))
+    std.test.assert_eq("wishes", r.outs(), "pull ${address(38)}; card 4")
+}
+
+priv fn offered(url: str) -> str { std.text.join([one.0.clone() for one in choices(data.Pull { url: url.clone(), ..a_pull(12, "") })], ", ") }
+
+test "a right click offers what can be done with one, and an address that isn't GitHub's or the web's less" {
+    std.test.assert_eq("choices", offered(address(12)), "Open, Open on GitHub, Open in Linear, Copy Link, Copy #12")
+    std.test.assert_eq("choices", offered("https://example.com/12"), "Open, Open on GitHub, Copy Link, Copy #12")
+    std.test.assert_eq("choices", offered("file:///etc/hosts"), "Open, Copy Link, Copy #12")
+    for url in ["file:///etc/hosts", "javascript:alert(1)", "/etc/hosts", "x-app://do", "", "httpsx://a"] { assert web(url) is .None }
+    assert web("HTTPS://example.com/a") == .Some(.Web("HTTPS://example.com/a"))
+    let r = open()
+    for (button, ctrl, menu) in [(ui.Button.Right, false, true), (.Left, true, true), (.Left, false, false)] {
+        std.test.assert_eq("menu", asks_menu(ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 9.0, y: 9.0, rect: ui.Rect.zero(), mods: ui.Mods { ctrl }, time_ns: 0 }), menu)
+    }
+    r.input(.Focus { id: r.a.s.row_id(address(42)) })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    assert r.outs() == "" && r.says("Open in Linear")
+    r.key(.Down)
+    r.key(.Down)
+    r.key(.Enter)
+    std.test.assert_eq("wishes", r.outs(), "web ${address(42)}")
+    assert r.a.s.over is .Nothing && r.w.focused() == r.a.s.row_id(address(42))
+}
+
+test "review opens the only one, or lets the user choose among those that are open" {
+    let one = rig([row(a_pull(7, "Alone")), row(data.Pull { state: .Merged, ..a_pull(8, "Over") })], [])
+    one.press(one.a.s.review_id())
+    std.test.assert_eq("wishes", one.outs(), "pull ${address(7)}")
+    let none = rig([row(data.Pull { state: .Merged, ..a_pull(8, "Over") })], [])
+    assert none.w.rect_of(none.a.s.review_id()) is .None && !none.says("Review")
+
+    let r = open()
+    r.press(r.a.s.review_id())
+    assert r.outs() == "" && r.says("Review which PR?") && r.a.s.found.len() == 7
+    r.type_in("trip")
+    assert r.a.s.found.len() == 2
+    r.press(r.a.s.panel_id().child("all").child("press"))
+    std.test.assert_eq("wishes", r.outs(), "pull ${address(37)}; pull ${address(38)}")
+    assert !r.says("Review which PR?")
+    r.press(r.a.s.review_id())
+    assert r.a.s.found.len() == 7
+    r.key(.Escape)
+    assert r.a.s.over is .Nothing && r.outs() == "" && r.w.focused() == r.a.s.review_id()
+}
+
+test "one the pointer rests on says all there is to say" {
+    let now = base.Moment { ms: NOW }
+    let all = garden()
+    for (at, says) in [
+        (0u64, "acme/garden #41\nWrite a trail as text\nMerged\nwork/41\n+12 −3 · merged 3h ago"), (2, "acme/garden #38\nAsk before deleting a trip\nOpen · Checks passing · Approved\nwork/38")
+        (1, "acme/garden #43\nUpdate the tiles\nDraft · Checks pending · Review required\nwork/43")
+    ] { std.test.assert_eq("about", about(all[at].pull, now), says) }
+    let stuck = data.Pull { conflicts: .Some(true), auto_merge: true, review: .None, branch: .None, ..a_pull(1, "Stuck") }
+    std.test.assert_eq("about", about(stuck, now), "acme/garden #1\nStuck\nOpen · Checks passing · Conflicts · Auto-merge")
+    std.test.assert_eq("queue", queue_of(data.Pull { queued: true, place: .Some(2), ..stuck }), "In merge queue #2")
+    let r = open()
+    let q = r.w.rect_of(r.a.s.row_id(address(37))) ?? ui.Rect.zero()
+    r.input(.Move { x: q.x + 200.0, y: q.y + 9.0 })
+    assert r.a.s.layers.tip is .None
+    r.settle(1)
+    r.settle(600_000_000)
+    assert r.a.s.layers.tip is .Some(tip) && tip.text.contains("Changes requested")
+}
+
+test "of hundreds only those near the view are drawn, and what is read again keeps the place" {
+    let many: Vec<data.PullRow> = [row(a_pull(n, "One of many")) for n in 100u64..400]
+    let r = rig(many, [])
+    assert r.a.s.urls.len() == 300 && r.w.a11y.curr.nodes.count { n => r.w.a11y.speak(n.id).contains("Pull request #") } < 60
+    r.to_rows()
+    r.a.s.list.to(4000.0)
+    r.settle()
+    // The one with the keyboard is still there.
+    assert r.w.focused() == r.a.s.row_id(address(399))
+    let place = r.a.s.list.first()
+    r.a.s.take(.Pulls(id(1)), .Pulls(many))
+    r.settle()
+    assert r.a.s.list.first() == place && place > 50
+    many[299].pull.title = "Another name"
+    r.a.s.take(.Pulls(id(1)), .Pulls(many))
+    r.settle()
+    assert r.a.s.list.first() == place
+    r.key(.Home)
+    assert r.says("Pull request #399, Another name")
+}
+
+test "it says that it reads, why it can't, and that there are none, and keeps what it knew" {
+    let r = bare()
+    assert r.says("Reading the pull requests")
+    r.a.s.refused("GitHub can't be reached.")
+    r.settle()
+    assert r.says("The pull requests can't be read") && r.says("GitHub can't be reached.")
+    r = rig([], [])
+    assert r.says("No pull requests")
+    r = open()
+    r.a.s.refused("GitHub can't be reached.")
+    r.settle()
+    assert r.says("GitHub can't be reached.") && r.a.s.urls.len() == 7
+    r.a.s.take(.Pulls(id(1)), .Pulls([]))
+    r.settle()
+    std.test.assert_eq("rows", r.numbers(), "90 31")
+    assert !r.says("GitHub can't be reached.")
+}
+
+test "a label's colour can be read on every theme" {
+    let themes: Vec<kit.Theme> = [kit.Theme.new(.Dark), kit.Theme.new(.Light)]
+    for one in kit.built_in_themes() { for look in [kit.Look.Dark, .Light] { if one.supports(look) { themes.push(kit.Theme.of(one.palette(look))) } } }
+    assert themes.len() > 10
+    for t in themes { for color in ["000000", "ffffff", "5319e7", "#fbca04", "d73a4a", "", "no colour"] { std.test.assert_eq(color, label_ink(.Some(color), t).contrast(t.shade(.Canvas)) >= 4.45, true) } }
+}

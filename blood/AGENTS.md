@@ -66,6 +66,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `skills` | `base`, `data`, `json`, `outside` | no | The skills and slash commands that agents' command lines know, for T3 Code and Rex: `skills.skills`. The engine asks it |
 | `screens.bridge` | `base`, `data`, `json`, `kit`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went` |
 | `screens.captain` | `base`, `data`, `json`, `kit`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went` |
+| `screens.review` | `base`, `data`, `json`, `kit`, `ui` | no | Pull requests, in `screens/review`: `List`, those of all boards from their pages `Pulls`, and `PullScreen`, one of them from its page `Pull`. They only read. `reads`, `take`, `refused`, `draw_list`, `draw_pull`, `prepare`; what is opened or copied waits in `outs`. Only `web` makes an address one that is opened |
 | `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following` |
 | `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |

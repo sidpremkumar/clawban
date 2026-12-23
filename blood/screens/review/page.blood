@@ -1,0 +1,183 @@
+/// The state of one pull request's page. It only reads: what the user does with a pull request isn't here yet.
+namespace screens.review
+
+pub enum PageIn {
+    /// The checks, the reviewers and all labels, or none of them.
+    Fold
+    Do(Wish)
+    /// A link in what somebody wrote, by its place in `said`.
+    Link { at: u64, link: u32 }
+    Code { at: u64, pane: u32 }
+    Slide { at: u64, x: f32, y: f32, by: f32 }
+    Scroll { what: kit.ScrollIn }
+}
+
+/// The description, which is always the first, or a comment.
+struct Said {
+    by: str, at: Option<base.Moment> = .None, does: str, icon: str = "bubble.left", tone: kit.Tone = .TextDim, url: str = "", text: str
+    laid: kit.text.Laid = kit.text.Laid {}
+}
+
+@derive(Eq) enum Row { Reviewers, Check(u64), Said(u64) }
+
+priv const GUESS: f32 = 60.0
+/// Lines get no longer than this, to be read well.
+const WIDEST: f32 = 820.0
+/// Beside a comment's card, and in it.
+const AROUND: f32 = 16.0
+const INSIDE: f32 = 12.0
+
+pub struct PullScreen {
+    /// The id of its view, which `draw_pull` gets the last part of as its key.
+    pub at: ui.Id
+    pub url: str
+    pub now: base.Moment = base.Moment { ms: 0 }
+    pub bars: kit.Bars = .WhenScrolling
+    pub outs: Vec<Wish> = []
+    known: Option<data.PullPage> = .None
+    why: str = ""
+    open: bool = false
+    /// By their places in `known.checks`: those that failed first.
+    checks: Vec<u64> = []
+    said: Vec<Said> = []
+    rows: Vec<Row> = []
+    /// The width and the zoom that the texts are laid out for.
+    laid_for: Option<(f32, f32)> = .None
+    sizes: kit.text.Sizes = kit.text.Sizes {}
+    list: kit.Scroll
+}
+
+pub fn PullScreen.new(at: ui.Id, url: str) -> PullScreen { PullScreen { at, url: url.clone(), list: kit.Scroll.new([]) } }
+
+pub fn PullScreen.reads(s: PullScreen) -> Vec<data.Read> { [.Pull(s.url.clone())] }
+
+pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
+    let .Pull(all) = page else { return }
+    if data.pull_key(all.pull.url) != data.pull_key(s.url) { return }
+    s.why = ""
+    if s.known is .Some(was) && was == all { return }
+    s.known = .Some(all.clone())
+    s.checks = []
+    for end in [data.CheckEnd.Failed, .Pending, .Passed, .Skipped] {
+        let some: Vec<u64> = [i for i in 0..all.checks.len() if all.checks[i].end == end]
+        some.sort_by { a, b => all.checks[a].name.cmp(all.checks[b].name) }
+        for i in some { s.checks.push(i) }
+    }
+    s.said = [Said { by: all.pull.by.clone() ?? "", does: "opened this pull request", icon: "arrow.triangle.pull", text: clean(all.text) }]
+    for c in all.comments {
+        // Those on a line of a file belong to the diff.
+        if c.thread is .Some(_) || c.text.trim_view().is_empty() && !(c.verdict is .Some(.Approved | .ChangesRequested | .Dismissed)) { continue }
+        let (does, icon, tone): (str, str, kit.Tone) = match c.verdict {
+            .None => ("commented", "bubble.left", .TextDim), .Some(.Commented) => ("reviewed", "eye", .TextDim), .Some(.Approved) => ("approved", "checkmark", .Green)
+            .Some(.ChangesRequested) => ("requested changes", "arrow.uturn.left", .Amber), .Some(.Dismissed) => ("review dismissed", "xmark", .TextDim)
+        }
+        s.said.push(Said { by: c.by.clone(), at: c.at, does, icon, tone, url: c.url.clone() ?? "", text: clean(c.text) })
+    }
+    s.laid_for = .None
+    s.relist()
+}
+
+/// Why it couldn't be read. What is known stays.
+pub fn PullScreen.refused(mut s: PullScreen, why: str) { s.why = why.clone() }
+
+priv fn PullScreen.relist(mut s: PullScreen) {
+    s.rows = []
+    if s.open {
+        s.rows.push(.Reviewers)
+        for i in s.checks { s.rows.push(.Check(i)) }
+    }
+    for i in 0..s.said.len() { s.rows.push(.Said(i)) }
+    let sizes: Vec<f32> = [GUESS for _ in s.rows]
+    s.list.refill(sizes, std.num.min(s.list.first(), s.rows.len()))
+}
+
+/// How many threads there are on lines of files, and how many of them aren't resolved.
+fn PullScreen.threads(s: PullScreen) -> (u64, u64) {
+    let .Some(all) = s.known else { return (0, 0) }
+    let seen: std.Set<str> = std.Set.new()
+    let open: u64 = 0
+    for c in all.comments { if c.thread is .Some(id) && seen.insert(id.clone()) && !c.resolved { open += 1 } }
+    (seen.len(), open)
+}
+
+/// Lays out what people wrote, once for each width. The window calls it before it draws.
+pub fn PullScreen.prepare(mut s: PullScreen, width: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    let zoom = t.zoom.factor()
+    let wide = std.num.max(std.num.min(width, t.scaled(WIDEST)) - 2.0 * (AROUND + INSIDE), 80.0)
+    if s.laid_for == .Some((wide, zoom)) || s.said.is_empty() { return }
+    s.laid_for = .Some((wide, zoom))
+    let index = kit.text.LinkIndex {}
+    if data.pull_parts(s.url) is .Some(parts) { index = kit.text.LinkIndex.new([kit.text.LinkedCard { pulls: [kit.text.CardPull { number: parts.1, url: s.url.clone() }] }], Map.new()) }
+    for i in 0..s.said.len() {
+        let blocks = kit.text.parse_blocks(s.said[i].text)
+        s.said[i].laid = kit.text.lay_message(blocks, wide, zoom, index, { text, font => s.sizes.of(text, font, measure) })
+    }
+}
+
+/// Its page on GitHub, made from its repository and number.
+fn on_github(url: str) -> Option<Wish> { if data.pull_parts(url) is .Some(parts) { .Some(.Web("https://github.com/${parts.0}/pull/${parts.1}")) } else { web(url) } }
+
+pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<PageIn>) {
+    match move input {
+        .Fold => {
+            s.open = !s.open
+            s.relist()
+            s.list.to(0.0)
+        }
+        .Do(wish) => s.outs.push(move wish)
+        .Link { at, link } => if at < s.said.len() && link > 0 && link.to_u64() <= s.said[at].laid.links.len() {
+            if web(s.said[at].laid.links[link.to_u64() - 1]) is .Some(wish) { s.outs.push(wish) }
+        }
+        .Code { at, pane } => if at < s.said.len() && pane > 0 && pane.to_u64() <= s.said[at].laid.panes.len() {
+            if s.said[at].laid.panes[pane.to_u64() - 1].code is .Some(r) { s.outs.push(.Copy(s.said[at].laid.text[r.from..r.to].clone())) }
+        }
+        .Slide { at, x, y, by } => if at < s.said.len() { let _ = s.said[at].laid.slide(x, y, by) }
+        .Scroll { what } => s.list.on(what, mut cmds, { what => PageIn.Scroll { what } })
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn PullScreen.measured<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool { s.list.measured(w, s.at.child("body").child("list")) }
+
+// What people write on GitHub, as the Markdown that can be shown.
+
+/// Takes what is there for the page's look out: comments of HTML, and the marks of its boxes and tables. What only looks like such a
+/// mark stays.
+fn clean(text: str) -> str {
+    if !text.contains("<") { return text.trim().clone() }
+    let out: str = ""
+    let i: u64 = 0
+    // From where on nothing closes, so that a text of many `<` isn't searched to its end for each.
+    let endless = false
+    while i < text.len() {
+        let next = i + text[i..].skip_bytes(0, { b => b != '<' && b != '`' })
+        out.push(text[i..next])
+        i = next
+        if i >= text.len() { break }
+        if text.byte(i) == '`' {
+            // Code stays as it is written.
+            let marks = text[i..].skip_bytes(0, { b => b == '`' })
+            let other: Option<u64> = try text[i + marks..].find("`".repeat(marks))
+            let end = if other is .Some(at) { i + marks + at + marks } else { i + marks }
+            out.push(text[i..end])
+            i = end
+            continue
+        }
+        if !endless && text[i..].starts_with("<!--") {
+            let close: Option<u64> = try text[i + 4..].find("-->")
+            if close is .Some(end) { i += 4 + end + 3; continue }
+            endless = true
+        }
+        let end = i + text[i..].skip_bytes(0, { b => b != '>' && b != '\n' })
+        let inside: str = if end < text.len() && text.byte(end) == '>' { std.text.ascii_lower_str(text[i + 1..end].clone()) } else { "" }
+        let closes = inside.starts_with("/")
+        let name: str = inside.replace("/", " ").trim().split(" ")[0].clone()
+        let instead: Option<str> = match name {
+            "br" => .Some("\n"), "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "summary" => .Some(if closes { "**\n" } else { "\n**" })
+            "details" | "p" | "div" | "span" | "picture" | "source" | "center" | "kbd" | "sub" | "sup" | "table" | "thead" | "tbody" | "tr" | "td" | "th" => .Some("")
+            _ => .None
+        }
+        if instead is .Some(words) { out.push(words); i = end + 1 } else { out.push("<"); i += 1 }
+    }
+    out.trim().clone()
+}
