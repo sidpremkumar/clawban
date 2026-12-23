@@ -71,54 +71,45 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,233 lines of product and 3,581 of tests, 233 and 61
-over, if every package there fills its share. The captain accepted up to 5,282 and 3,650. The PR that goes over says so.
+budget in `scripts/budget.txt`.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,610 | 490 |
-| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
-| `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
-| `files` | Saving a file whole or not at all (card 2f), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 268 | 211 |
-| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 634 |
-| `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
-| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 216 |
-| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 5,000 | 2,400 |
-| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `prompts` | 6 | 4,900 | 2,380 |
-| `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they name | | 6 | 100 | 20 |
-| `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
-| `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
-| `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
-| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,650 |
-| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
-| `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
-| `themes` | T3 Code's theme as our tones | `json`, `data`, `outside`, `files` | 6 | 500 | 200 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 2,200 | 590 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 480 | 555 |
+| `tables` | The settings and the tools, a row each | | 5 | 240 | 30 |
+| `files` | Saving a file whole or not at all (card 2f), a folder that takes no link in its place at any step (`unlinked`), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 285 | 215 |
+| `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 500 | 805 |
+| `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,370 | 1,265 |
+| `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 220 |
+| `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say; what a captain and a minion are told when they start | `json`, `data`, `prompts` | 6 | 4,900 | 4,230 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `prompts` | 6 | 3,000 | 2,070 |
+| `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share, and the tools they name | | 6 | 60 | 50 |
+| `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,200 | 3,150 |
+| `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 1,800 | 1,570 |
+| `crew` | Starting, replacing and restarting captains, minions and mission mates, and how an agent on a card starts | `json`, `data`, `outside`, `prompts` | 6 | 1,260 | 1,230 |
+| `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 2,960 | 2,030 |
+| `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks`. It alone writes `rex-audit.log`: one caller at a time, under a lock, and every line goes through `keys.Redactor.clean` before `append` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,000 | 1,480 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 1,900 | 1,860 |
+| `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 1,550 | 830 |
+| `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,520 | 1,100 |
+| `themes` | T3 Code's theme, read from its files and handed over as plain strings; `kit` works out the colours | `json`, `data`, `outside`, `files` | 6 | 400 | 200 |
 | `mcp` | The local server: tokens, callers, limits, one text for each answer with marks round what came from outside | `json`, `data`, `tables`, `files` | 7 | 1,800 | 1,100 |
 | `mcp.tools` | The 55 tools: arguments to a command or a page, and the answer's words | `json`, `data`, `tables` | 7 | 5,000 | 3,200 |
 | `mcp.bridge` | The stdio server that agents' command lines start, and registering it | `json`, `outside`, `files` | 7 | 700 | 400 |
 | `rex.hook` | The program Rex's agents call | `json`, `files` | 7 | 500 | 300 |
-| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,513 |
-| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 823 |
-| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 1,011 |
-| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 597 |
-| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 320 |
-| `screens.bridge` | The Bridge | the same | 8 | 900 | 320 |
-| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 230 |
-| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 390 |
-| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 188 |
+| `screens.captain` | The captain's panel, chat, composer; missions; the yard | `data`, `kit`, `shell`, `tables` | 8 | 4,500 | 1,330 |
+| `screens.card` | The card's panel, the board's settings | the same | 8 | 2,500 | 724 |
+| `screens.review` | Pull requests and review boards | the same | 8 | 3,000 | 889 |
+| `screens.settings` | Settings, from `tables` | the same | 8 | 1,800 | 525 |
+| `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
+| `screens.bridge` | The Bridge | the same | 8 | 900 | 281 |
+| `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
+| `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
+| `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 167 |
 | `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
-
-Whether step 5's two big shares are realistic, from the lines of the trials:
-
-- **`store`, 800/650: yes.** The trial has 625 lines for all of it (`boards`, `folder`, `store`), of which `json` and `files` take
-  over about 250. Left are the settings, the backup, the lock and the refusals, for about 500 to 700.
-- **`web`, 1,700/1,500: an aim for the product, tight for the tests.** The trial's client has 1,747 lines, sockets and
-  Objective-C with it, and among them streaming over HTTP, which no call of the app needs. Whoever builds it says early if that
-  isn't enough. The trial's tests have about 1,900 lines: they fit if the two files of cases become one table, else step 5
-  has about 400 more.
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
   engine lends them the boards. What follows from a command (a mission's step that makes cards, an agent to start) comes back
@@ -210,6 +201,7 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 | `ui-state.json` | in `mac` | the Mac app | the Mac app |
 | `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
 | `canvases/<id>.html` | the page | the engine | the engine |
+| `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
 | `mcp.json`, 0600 | port and token | the MCP server | the bridge |
 
 - **A key nobody knows stays where it was, at every level.** Each object in a file is a `json.Kept<T>`: the record in
@@ -365,6 +357,9 @@ ones without a certificate our own builds have. A path or a pid could be another
   `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
   user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
+- `rex.know(state, pane, folder)` gets the folder from the engine: the card's worktree, or else the board's repository, from its own
+  boards and never from the pane or the hook, also after a restart. Only transcripts of that folder are read.
+- `Wish.Show` with an empty `what` and an `app` brings only that app to the front; with neither it is refused.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine
   speaks first, and why the token has to be the same after every line. The app and the MCP server do their part: they never
@@ -396,6 +391,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes. `missions.Hashes` is the same for that package alone; the entry passes it on to this one | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
+| Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
 | GitHub | `outside.GitHub` | `github` | `FakeGitHub` |
 | Grafana | `outside.Grafana` | `github` | `FakeGrafana` |
@@ -415,6 +411,13 @@ shows both keeps them apart, and `mcp` marks the second as data.
   worktree stays. `steps` is true only when the user has approved them.
 - A pane's agent gets a `PaneOwner`, with its card or its mission in the role: the engine makes its id and its token first, passes only the token's file, and lets the token
   work once `start` has given the pane.
+- `PullAct.Merge` has the head the user saw, never an empty one. When the pull request has moved on, the merge is refused and says so.
+- `PullAct.Run` names one of the user's own commands. Only the engine knows their settings, so it looks the text up and calls
+  `GitHub.run`; `GitHub.act` refuses it. No text of a program ever comes in over the socket. What `run` gives may hold a secret:
+  it is shown, never logged.
+- `GitHub.look` and `find` leave out what changes with every word somebody writes, such as `Pull.updated_at`; `search` and `open`
+  have it. `PullPage.text` holds addresses that open its pictures without a sign-in, so it is neither saved nor logged. Nor are
+  people's names.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command

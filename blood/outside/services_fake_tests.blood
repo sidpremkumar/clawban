@@ -122,6 +122,8 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     }
     fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }
     fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
+    fn run(pull: str, command: str) -> str fails { Failed } { "${told(state, "github.run $pull $command")?.asked.len()} asked" }
+    fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed } { "${told(state, "github.picture $pull ${picture.name} $in_text")?.asked.len()} asked" }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "github", what)? }
 }
 
@@ -154,11 +156,11 @@ test "the fake says what it was asked, finds what it was given and fails where i
     defer Shared.release_mutex<Known>(move state)
     provide { FakeGitHub(state), FakeLinear(state), FakeRepos(state) } {
         assert GitHub.look(["u/7", "u/8"])?.len() == 1 && GitHub.open("u/7")?.pull.title == "Sow"
-        GitHub.act("u/7", .RerunFailed)?
+        GitHub.act("u/7", .RerunFailed { check: "c" })?
         assert (try GitHub.open("u/8")).is_err() && (try Linear.archive(base.TextId<base.of.LinearIssue> { text: "i" })).is_err()
         assert Repos.make("/r", "b", "main", .Git, false)? == made && (try Repos.make("/r", "c", "main", .Git, false)).is_err()
         assert (try Repos.can_remove("/w/2", .GivenUp)).is_ok() && (try Repos.remove("/w/2", .GivenUp, false)).is_err()
     }
     let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
-    assert asked.len() == 9 && asked[2] == "github.act u/7 \"RerunFailed\"" && asked[4] == "linear.archive i"
+    assert asked.len() == 9 && asked[2] == "github.act u/7 {\"RerunFailed\":{\"check\":\"c\"}}" && asked[4] == "linear.archive i"
 }
