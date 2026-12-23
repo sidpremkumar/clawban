@@ -121,10 +121,12 @@ test "a card is shown on its board, and an agent in the app it runs in" {
     r.click(foot.child("app").child("press"))
     r.click(foot.child("board").child("press"))
     assert r.places() == [Place.Card(id(1)), Place.App { card: id(1), is_rex: true }, Place.Card(id(1))]
-    r.finds("pier")
-    r.key(.Down)
-    r.click(foot.child("app").child("press"))
-    assert r.places().is_empty()
+    // A card without an agent has no app. The search is another one, as the first closed when it led somewhere.
+    let other = rig()
+    other.finds("pier")
+    other.key(.Down)
+    other.click(foot.child("app").child("press"))
+    assert other.a.s.current() == .Some(1) && other.places().is_empty()
 }
 
 test "a click picks and leaves the keyboard in the field, and a double click opens" {
