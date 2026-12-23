@@ -51,6 +51,9 @@ priv fn looked_at(command: data.Command) -> Option<data.Topic> {
 /// What the user or an agent is told of it.
 pub fn in_words(why: outside.Failed) -> str { if why.fault == .TimedOut { "${why.why} It may have happened all the same, so look before you try again." } else { why.why.clone() } }
 
+/// The same for Health, a card, the inbox or a file. A service's words have no secret in them. If one has it all the same, it ends here.
+fn safely(why: outside.Failed) -> str needs { Passes } { Passes.clean(in_words(why)) }
+
 /// The rules may refuse to hear it, as when the card is gone by now. That changes nothing about what was done.
 fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
     let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }) catch {

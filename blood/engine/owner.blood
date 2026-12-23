@@ -427,9 +427,10 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
             let troubles: Vec<data.Trouble> = []
             if o.trouble is .Some(trouble) { troubles.push(trouble.clone()) }
             if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
-            if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing was changed, this is a dry run: messages to captains, minions and mission mates aren't sent." }) }
+            if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
             for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
-            for trouble in o.unseated() { troubles.push(trouble.clone()) }
+            // In a dry run nobody can start, and one line says so.
+            if !o.is_dry_run { for trouble in o.unseated() { troubles.push(trouble.clone()) } }
             for trouble in o.undone { if o.seen.at.since(trouble.since).ms <= SAID_FOR.ms { troubles.push(trouble.clone()) } }
             return .Health(troubles)
         }
