@@ -22,6 +22,8 @@ struct World {
     crew: Vec<data.CrewMessage> = []
     names: Vec<(data.Source, Vec<data.Named>)> = []
     settings: data.Settings = data.Settings {}
+    /// What else the engine shows.
+    more: Vec<(data.Read, data.Page)> = []
 }
 
 /// The columns have the numbers 0 To Do, 1 Doing, 2 In Review, 3 Done, 4 Dropped, and 5 Old, which is hidden.
@@ -76,6 +78,7 @@ fn World.pages(w: World) -> Vec<(data.Read, data.Page)> {
     for card in w.cards { pages.push((.Card(card.id), .Card(data.CardPage { card: card.clone(), row: row_of(card) }))) }
     pages.push((.Settings, .Settings(data.SettingsPage { settings: w.settings.clone() })))
     for (what, named) in w.names { pages.push((.Sources(what.clone()), .Named(named.clone()))) }
+    for one in w.more { pages.push(one.clone()) }
     pages
 }
 
