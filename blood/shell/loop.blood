@@ -247,7 +247,7 @@ priv fn Loop.host_of<A, Win: std.Eq, Msg>(l: Loop<A, Win, Msg>, win: Win) -> Opt
 }
 
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
-fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers } {
+fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let asks = App.asks(mut l.seat.app)
     for ask in move asks {
         match move ask {
@@ -346,7 +346,7 @@ priv fn slot_at(s: ui.engine.SurfacePlacement) -> SlotAt {
 }
 
 /// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
-pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers } {
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
     l.refresh()
     if l.quit || l.panes.len() == 0 { return false }
     l.look_around()

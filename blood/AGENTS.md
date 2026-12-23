@@ -30,7 +30,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | --- | --- | --- | --- |
 | `base` | nothing | no | Dates and ids. Plain values |
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
-| `shell` | `base`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
+| `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
 | `scenes` | `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |

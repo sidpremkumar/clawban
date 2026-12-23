@@ -22,13 +22,6 @@ void shell_hold(void);
 // the same frame as everything around it, and hides it while no frame has the slot. nil empties the slot (slots.m).
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
 
-// A pasted picture on its way to a file, which another thread writes; without a path once that is done, it failed (picture.m).
-@interface ShellPasted : NSObject
-@property (atomic) NSString *path;
-@property (atomic) bool done;
-@end
-ShellPasted *shell_picture_keep(NSData *png, NSData *tiff);
-
 // Slots from here on are for what moves (kit/moving.blood), which slots.m fills by itself with one of these (moving.m).
 enum : uint32_t { MOVING_SLOTS = 0x80000000 };
 @interface ShellMoving : NSView

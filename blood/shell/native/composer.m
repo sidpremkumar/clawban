@@ -41,12 +41,20 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 }
 @end
 
+// A pasted picture, as the PNG that another thread may still be making of it. Without one once that is done, it can't be kept.
+@interface Pasted : NSObject
+@property (atomic) NSData *png;
+@property (atomic) bool done;
+@end
+@implementation Pasted
+@end
+
 @interface Composer : NSTextView
 @property NSMutableArray<NSNumber *> *events;
 @property NSString *pasted;
 // Pasted ones that weren't told yet, and the last that was.
-@property NSMutableArray<ShellPasted *> *pictures;
-@property NSString *picture;
+@property NSMutableArray<Pasted *> *pictures;
+@property NSData *picture;
 @property bool listOpen;
 // The last edit it was given.
 @property uint64_t edit;
@@ -139,8 +147,15 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
     }
     NSData *png = [board dataForType:NSPasteboardTypePNG], *tiff = png ? nil : [board dataForType:NSPasteboardTypeTIFF];
     if (!png && !tiff) return;
-    [self.pictures addObject:shell_picture_keep(png, tiff)];
+    Pasted *p = [Pasted new];
+    p.png = png, p.done = png != nil;
+    [self.pictures addObject:p];
     [self tell:PICTURE];
+    if (tiff) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool { p.png = [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}]; }
+        p.done = true;
+        shell_wake();
+    });
 }
 // What is dropped, dictated or typed. Signs that mean something to Blood (`cleaned` in kit/composer) aren't for a message.
 - (void)insertText:(id)text replacementRange:(NSRange)r {
@@ -235,11 +250,11 @@ static Composer *box(uint64_t host, uint32_t slot) {
 
 static NSString *string(const uint8_t *bytes, size_t n) { return [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] ?: @""; }
 
-static uint64_t copy_out(NSString *s, uint8_t *out, size_t cap) {
-    NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
-    if (d.length <= cap) memcpy(out, d.bytes, d.length);
+static uint64_t copy_data(NSData *d, uint8_t *out, size_t cap) {
+    if (d.length && d.length <= cap) memcpy(out, d.bytes, d.length);
     return d.length;
 }
+static uint64_t copy_out(NSString *s, uint8_t *out, size_t cap) { return copy_data([s dataUsingEncoding:NSUTF8StringEncoding], out, cap); }
 
 static uint64_t bytes_before(NSString *s, NSUInteger at) { return [[s substringToIndex:at] lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; }
 
@@ -401,8 +416,19 @@ void shell_composer_looks(uint64_t host, uint32_t slot, const uint32_t *looks, s
 
 // Each of these copies text to `out` if it fits, and answers how long it is.
 uint64_t shell_composer_text(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).string ?: @"", out, cap); }
-uint64_t shell_composer_picture(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).picture ?: @"", out, cap); }
 uint64_t shell_composer_pasted(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).pasted ?: @"", out, cap); }
+
+// The PNG that was pasted last, let go of once it is copied; and the folder for such files, which is this app's alone.
+uint64_t shell_composer_picture(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
+    Composer *c = box(host, slot);
+    uint64_t n = copy_data(c.picture, out, cap);
+    if (n <= cap) c.picture = nil;
+    return n;
+}
+uint64_t shell_composer_folder(uint8_t *out, size_t cap) {
+    NSString *name = [NSBundle.mainBundle.bundleIdentifier ?: @"clawban" stringByAppendingString:@".pasted"];
+    return copy_out([NSTemporaryDirectory() stringByAppendingPathComponent:name], out, cap);
+}
 
 // The pills' links in their order, each with U+001E behind it.
 uint64_t shell_composer_links(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
@@ -450,7 +476,7 @@ uint64_t shell_composer_heard(uint64_t host, uint32_t slot) {
     if (what == PICTURE) {
         // What came after it waits too, so Return behind a paste sends the picture.
         if (!c.pictures.firstObject.done) return 0;
-        c.picture = c.pictures.firstObject.path;
+        c.picture = c.pictures.firstObject.png;
         [c.pictures removeObjectAtIndex:0];
     }
     [c.events removeObjectAtIndex:0];

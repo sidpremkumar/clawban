@@ -1,5 +1,5 @@
-// Pictures. One from a file is decoded on a thread of its own, small enough for where it is shown, and then given to Blood for
-// one window. One that was pasted is written to a folder of the app's own, for whoever sends it.
+// Pictures from files: decoded on a thread of their own, small enough for where they are shown, and then given to Blood for one
+// window.
 #import "shell.h"
 #import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
@@ -156,55 +156,4 @@ uint64_t shell_picture_next(uint64_t *out, size_t cap) {
         return 1;
     }
     return 0;
-}
-
-// MARK: Pasted pictures
-
-@implementation ShellPasted
-@end
-
-static NSString *folder(void) {
-    return [NSTemporaryDirectory() stringByAppendingPathComponent:[NSBundle.mainBundle.bundleIdentifier ?: @"clawban" stringByAppendingString:@".pasted"]];
-}
-
-// The folder, only this user's. The first time, what is over a day old goes: an app that crashed left it.
-static int open_folder(void) {
-    const char *path = folder().fileSystemRepresentation;
-    mkdir(path, 0700);
-    int dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    struct stat is;
-    if (dir >= 0 && (fstat(dir, &is) || is.st_uid != getuid() || fchmod(dir, 0700))) close(dir), dir = -1;
-    static dispatch_once_t once;
-    if (dir >= 0) dispatch_once(&once, ^{
-        struct stat old;
-        for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder() error:NULL])
-            if (!fstatat(dir, name.fileSystemRepresentation, &old, AT_SYMLINK_NOFOLLOW) && time(NULL) - old.st_mtime > 86400) unlinkat(dir, name.fileSystemRepresentation, 0);
-    });
-    return dir;
-}
-
-ShellPasted *shell_picture_keep(NSData *png, NSData *tiff) {
-    ShellPasted *p = [ShellPasted new];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        @autoreleasepool {
-            NSData *all = png ?: [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            NSString *name = [NSUUID.UUID.UUIDString stringByAppendingString:@".png"];
-            int dir = all.length ? open_folder() : -1;
-            int file = dir < 0 ? -1 : openat(dir, name.UTF8String, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-            if (file >= 0) {
-                if ([[[NSFileHandle alloc] initWithFileDescriptor:file closeOnDealloc:YES] writeData:all error:NULL]) p.path = [folder() stringByAppendingPathComponent:name];
-                else unlinkat(dir, name.UTF8String, 0);
-            }
-            if (dir >= 0) close(dir);
-        }
-        p.done = true;
-        shell_wake();
-    });
-    return p;
-}
-
-// Removes a pasted picture. Any other file stays.
-void shell_picture_forget(const uint8_t *path, size_t n) {
-    NSString *at = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding];
-    if ([at.stringByDeletingLastPathComponent isEqual:folder()]) unlink(at.fileSystemRepresentation);
 }

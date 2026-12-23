@@ -7,7 +7,7 @@ native=shell/native frameworks="-framework Accelerate -framework AppKit -framewo
 # shellcheck disable=SC2086 # the frameworks are a list
 build() { clang -std=c23 -fobjc-arc -Wall -Wextra -Werror $frameworks "$@"; }
 build -lz scripts/drive/picture_tests.m $native/picture.m -o build/drive/picture_tests &
-build scripts/drive/box_tests.m $native/app.m $native/composer.m $native/picture.m -o build/drive/box_tests
+build scripts/drive/box_tests.m $native/app.m $native/composer.m -o build/drive/box_tests
 wait $!
 build/drive/picture_tests
 build/drive/box_tests
