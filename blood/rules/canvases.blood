@@ -50,12 +50,20 @@ priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, 
             linked.retain({ old => old.value.id != canvas })
             boards.boards[b].value.linked_canvases = linked
         }
-        .Draw { board, canvas, .. } => {
+        .Draw { board, canvas, path, width, scale, .. } => {
             let _ = canvas_at(boards.boards[board_at(boards, board)?].value, canvas)?
+            check_drawing(path, width, scale)?
             next = [.Canvas(command.clone())]
         }
     }
     data.Outcome { answer: data.Answer { made, notes }, next }
+}
+
+priv fn check_drawing(path: Option<str>, width: u32, scale: u32) fails { data.Refused } {
+    if path is .Some(at) && !at.starts_with("/") { fail data.Refused { why: "A picture's path has to be a whole one, from / on." } }
+    if path is .Some(at) && !std.text.lower(at).ends_with(".png") { fail data.Refused { why: "A picture's path has to end in .png." } }
+    if width < 320 || width > 2400 { fail data.Refused { why: "A picture is 320 to 2400 wide." } }
+    if scale < 1 || scale > 3 { fail data.Refused { why: "A picture's scale is 1, 2 or 3." } }
 }
 
 /// A page that a board's own coordinator publishes is noted as its handoff. A sketch doesn't take the place of a whole one that the

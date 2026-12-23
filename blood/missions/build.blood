@@ -1,10 +1,7 @@
 /// The build: where each stage stands, what may start now, which wave a Continue lets go, and what the coordinator is owed.
 namespace missions
 
-/// Of a stage, read off its card.
-@derive(Copy, Eq) enum Stand { NotStarted, Working, PrOpen, Merged }
-
-fn stand_name(stand: Stand) -> str { match stand { .NotStarted => "Not started", .Working => "Agent working", .PrOpen => "PR open", .Merged => "Merged" } }
+fn stand_name(stand: data.Stand) -> str { match stand { .NotStarted => "Not started", .Working => "Agent working", .PrOpen => "PR open", .Merged => "Merged" } }
 
 /// What a mission is looked at with: its board, the cards, and what was last read about their pull requests.
 @derive(Copy) struct Site {
@@ -54,7 +51,7 @@ fn shown_pull(card: Option<data.Card>) -> Option<data.PullRequest> {
 }
 
 /// Merged when the card is in a Done column, or when a pull request merged and none is open or unknown.
-priv fn Site.stand(s: Site, card: Option<data.Card>) -> Stand {
+priv fn Site.stand(s: Site, card: Option<data.Card>) -> data.Stand {
     let .Some(there) = card else { return .NotStarted }
     let pulls: Vec<data.PullRequest> = pulls_of(card)
     let over: bool = pulls.all { p => p.state == .Some(.Merged) || p.state == .Some(.Closed) }
@@ -62,10 +59,10 @@ priv fn Site.stand(s: Site, card: Option<data.Card>) -> Stand {
     if there.agent.is_none() { .NotStarted } else if pulls.any({ p => p.state == .Some(.Open) }) { .PrOpen } else { .Working }
 }
 
-fn Site.stands(s: Site, m: data.Mission) -> Vec<Stand> { m.stages.map { stage => s.stand(s.card(stage.value.card_id)) } }
+fn Site.stands(s: Site, m: data.Mission) -> Vec<data.Stand> { m.stages.map { stage => s.stand(s.card(stage.value.card_id)) } }
 
 /// Its pull request is up, or merged already.
-fn has_delivered(stand: Stand) -> bool { stand == .PrOpen || stand == .Merged }
+fn has_delivered(stand: data.Stand) -> bool { stand == .PrOpen || stand == .Merged }
 
 fn is_at_work(status: data.AgentStatus) -> bool { status == .Preparing || status == .Queued || status == .Starting || status == .Running }
 
@@ -106,7 +103,7 @@ fn batch(m: data.Mission, wanted: Vec<u64>, active: Vec<u64>, most: u64) -> Batc
 }
 
 /// The stages that could start, in wave order: not begun, let go by the user, and with all they build on merged.
-priv fn ready(m: data.Mission, stands: Vec<Stand>) -> Vec<u64> {
+priv fn ready(m: data.Mission, stands: Vec<data.Stand>) -> Vec<u64> {
     let out: Vec<u64> = []
     let all: Vec<Vec<u64>> = waves(m.stages)
     for w in 0..all.len() {
@@ -137,7 +134,7 @@ fn Next.label(next: Next) -> str { if next.size > 1 { "Wave ${next.number} (${ta
 fn Next.ask_label(next: Next) -> str { if next.stages.len() > 1 { next.label() } else { tags(next.stages) } }
 
 /// The wave that the user is asked to press Continue for. None while a decision waits.
-fn waiting_wave(m: data.Mission, stands: Vec<Stand>) -> Option<Next> {
+fn waiting_wave(m: data.Mission, stands: Vec<data.Stand>) -> Option<Next> {
     if m.phase != .Build || m.autonomy != .PauseEachStage || !m.questions.is_empty() { return .None }
     let all: Vec<Vec<u64>> = waves(m.stages)
     for w in 0..all.len() {
@@ -163,7 +160,7 @@ priv fn is_named(m: data.Mission, next: Next, name: str) -> bool {
 
 /// The user pressed Continue, or said so in the chat naming a stage or wave. Returns the message for the coordinator.
 fn press_continue(mut m: data.Mission, site: Site, name: Option<str>, by: Option<data.AnswerVoice>, now: base.Moment) -> str fails { data.Refused } {
-    let stands: Vec<Stand> = site.stands(m)
+    let stands: Vec<data.Stand> = site.stands(m)
     let .Some(next) = waiting_wave(m, stands) else {
         fail no("This mission has no stage waiting on Continue${if m.autonomy == .RunToEnd { " (it runs to the end; Clawban starts each stage itself)" } else { "" }}.", m.title)
     }
@@ -189,7 +186,7 @@ struct Due { note: data.MissionNote, text: str, for_user: Option<str> = .None }
 /// start. A start or a Continue is only ever in one of them.
 fn due(m: data.Mission, site: Site) -> Vec<Due> {
     if m.phase != .Build || m.stages.is_empty() || !m.questions.is_empty() || m.stages.any({ s => s.value.card_id.is_none() }) { return [] }
-    let stands: Vec<Stand> = site.stands(m)
+    let stands: Vec<data.Stand> = site.stands(m)
     if stands.all({ s => s == .Merged }) { return [Due { note: .AllMerged, text: all_merged(m, site.board.minion.is_some()) }] }
     let numbers: Vec<u64> = wave_numbers(m.stages)
     let active: Vec<u64> = site.active(m)

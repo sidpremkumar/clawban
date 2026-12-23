@@ -527,7 +527,8 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `read_agent` | `Read.Chat` |
 | `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle`, which keeps the worktree |
 | `start_mate`, `set_mate` | `CrewCommand.Start`, `Seat` |
-| `tell_mate`, `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
+| `tell_mate` | `InboxCommand.Add`: an item for the user |
+| `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
 | `ask_board_mate` | `CrewCommand.Tell`, then `Read.Chat` until there is a reply |
 | `post_to_board`, `notify_user` | `CrewCommand.Post`, `NotifyUser` |
 | `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
@@ -537,8 +538,8 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
 | `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
 | `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |
-| `canvas_get`, `canvas_list`, `get_canvases` | `Read.Canvas`, `Read.Board` |
-| `canvas_png` | `CanvasCommand.Draw` |
+| `canvas_get`, `canvas_list`, `get_canvases` | `Read.Canvas` with 0 minutes, which runs no query, `Read.Canvases`, `Read.Board` |
+| `canvas_png` | `CanvasCommand.Draw`; what came of it is `Answer.drawn` |
 | `link_canvas`, `unlink_canvas` | `CanvasCommand.Link`, `Unlink` |
 | `grafana_datasources`, `grafana_query` | `Read.Sources`, `Read.Query` |
 

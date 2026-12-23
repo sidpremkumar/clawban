@@ -53,6 +53,7 @@ test "a page is read again only for what it shows" {
     let cases: Vec<(Read, Topic, bool)> = [
         // A card that moves asks Grafana nothing.
         (canvas.clone(), .Card(card), false), (canvas.clone(), .Board(board()), false), (canvas.clone(), other, false), (canvas, .Canvas(id), true),
+        (.Canvases { board: board() }, .Board(board()), true), (.Canvases { board: board() }, .Missions(board()), true), (.Canvases { board: board() }, .Card(card), false),
         (.Pull("a/7"), .Pull("a/7"), true), (.Pull("a/7"), .Pull("a/8"), false), (.Pull("a/7"), .Pulls(board()), false),
         (.Pulls(board()), .Pulls(board()), true), (.Pulls(board()), .Pull("a/7"), false),
         (.Bridge, .Boards, true), (.Bridge, .Card(card), true), (.Bridge, .Inbox(board()), true), (.Bridge, .Missions(board()), true),
@@ -76,4 +77,11 @@ test "the Bridge lists a card only when no coordinator has it" {
     }
     let mission: Waits = .Continue { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 3, lo: 4 } }, title: "Paths", wave: 2, stages: [] }
     assert BridgeRow { blocking: true, board: board(), board_name: "Garden", what: mission }.waits(until)
+}
+
+test "an answer that is kept says no more than before unless there is more to say" {
+    let plain: str = "{\"made\":[],\"notes\":[\"n\"]}"
+    assert std.json.encode<Answer>(std.json.decode<Answer>(plain)?) == plain
+    let full: Answer = Answer { dry_run: .Some(true), drawn: .Some(Drawn { across: 2200, bytes: 9, down: 40, height: 20, path: "/p.png", width: 1100 }), made: [], notes: [] }
+    assert std.json.decode<Answer>(std.json.encode<Answer>(full))? == full
 }

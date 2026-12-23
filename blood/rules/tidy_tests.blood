@@ -101,3 +101,26 @@ test "a new canvas too many asks an agent to tidy up, and names the oldest first
         }
     }
 }
+
+test "a board's list of canvases says whose each is, and what each agent should tidy up" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let w: data.Workspace = with_plan(.Build, true)
+    let on_board: Vec<json.Kept<data.Canvas>> = [drawn("b$i", i.to_i64(), .None) for i in 0..7u64]
+    w.boards[0].value.canvases = on_board.clone()
+    w.boards[0].value.canvases.push(drawn("plan", 100, .None))
+    for i in 0..6u64 { w.boards[0].value.canvases.push(drawn("m$i", 10 + i.to_i64(), .Some(1))) }
+    let .Some(.Canvases(page)) = page_for(w, .Canvases { board }, now().seen) else { assert false; return }
+    let whose: data.DrawnFor = data.DrawnFor { id: n<base.of.Mission>(1), is_open: true, title: "Grow" }
+    assert page.canvases.len() == 14 && page.canvases[0] == data.CanvasRow { canvas: drawn("plan", 100, .None).value, mission: .Some(whose) }
+    assert [row.canvas.id.text.clone() for row in page.canvases if row.mission.is_none()] == ["b6", "b5", "b4", "b3", "b2", "b1", "b0"]
+    // The plan of an open mission counts, but it stays.
+    assert page.tidy.map({ t => t.count }) == [7, 7] && page.tidy.map({ t => t.mission }) == [.None, .Some(n<base.of.Mission>(1))]
+    assert [canvas.id.text.clone() for canvas in page.tidy[0].old] == ["b0", "b1", "b2", "b3", "b4", "b5", "b6"]
+    assert [canvas.id.text.clone() for canvas in page.tidy[1].old] == ["m0", "m1", "m2", "m3", "m4", "m5"]
+    // Once it is over, everybody looks after its canvases.
+    let over: data.Workspace = with_plan(.Done, true)
+    over.boards[0].value.canvases = w.boards[0].value.canvases.clone()
+    let .Some(.Canvases(then)) = page_for(over, .Canvases { board }, now().seen) else { assert false; return }
+    assert then.tidy.map({ t => t.count }) == [14] && then.tidy[0].old.len() == 14 && then.tidy[0].mission.is_none()
+    assert page_for(w, .Canvases { board: n<base.of.Board>(99) }, now().seen).is_none()
+}
