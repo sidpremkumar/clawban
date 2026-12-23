@@ -71,13 +71,13 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,132 lines of product and 3,330 of tests, 132
-and 190 over, if every package there fills its share. The captain accepted up to 5,282 of product. The PR that goes over says so.
+budget in `scripts/budget.txt`, but for step 5: 5,222 lines of product and 3,380 of tests, 222
+and 240 over, if every package there fills its share. The captain accepted up to 5,282 of product. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
-| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,560 | 400 |
+| `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,650 | 450 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 300 | 340 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |

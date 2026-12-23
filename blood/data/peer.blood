@@ -12,7 +12,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Read(what) => !(what is .Everything)
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
-            .App => ask.by == .User && !(ask.command is .Noticed(_))
+            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. }))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
         }
     }
