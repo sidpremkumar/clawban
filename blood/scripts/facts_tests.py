@@ -48,6 +48,15 @@ class Beside(unittest.TestCase):
         self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
 
 
+class Lines(unittest.TestCase):
+    def test_what_only_runs_tests_counts_as_tests(self):
+        tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift proofs/a/proof.py proofs/a/tests/proof.sh proofs/a/scripts/x/y.sh"
+        for file in (tests + " proofs/a/native/drive.m proofs/a/check-archive.sh").split():
+            self.assertTrue(facts.is_test(file), file)
+        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
+            self.assertFalse(facts.is_test(file), file)
+
+
 class Map(unittest.TestCase):
     def problems(self, says, *closing):
         with tempfile.TemporaryDirectory() as folder:

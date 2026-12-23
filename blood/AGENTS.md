@@ -59,8 +59,8 @@ Put a new colour or size in those tables, never in a screen.
 
 ## Line budget
 
-`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Tests are
-`*_tests.blood` and `scripts/`. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
+`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
+comment says what counts as a test. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
 not by dense code or less error handling. If you will go over, say why before you write it.
 
 ## Tests

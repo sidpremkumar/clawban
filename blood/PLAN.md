@@ -72,6 +72,10 @@ The last two columns are filled in as each step closes.
 
 - Each step reports its count when it closes, with native code in it. Generated files are counted apart, and so is `blood/spikes/`,
   which step 12 removes.
+- Tests are `*_tests.blood`, `*Tests.swift` and `blood/scripts/`. In `blood/proofs/`, a script that only starts, checks or pictures a proof
+  counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
+  take over, is product.
+- Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it.
 - A step that goes over its share goes to the captain with the reason before it continues.
 - Lines are saved by design: not by dense code, dropped features, or less safety and error handling.
 - **The target is not proven.** The one part that all three have says Blood isn't shorter by itself: the bridge is 428 lines in Swift,

@@ -116,8 +116,15 @@ def deps():
     return bad
 
 
+def is_test(f):
+    """Tests, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app will take
+    over, such as a script that uploads it, is product."""
+    proof = r"proofs/[^/]+/(.*/)?((scripts|tests)/.*|(proof|drive)\.\w+|check-[^/]*)"
+    return bool(re.fullmatch(rf"scripts/.*|.*_tests\.blood|.*Tests\.swift|{proof}", f))
+
+
 def lines():
-    steps, paths, count, generated, bad = [], {}, {}, 0, []
+    steps, paths, count, generated, bad, lasting = [], {}, {}, 0, [], [0, 0]
     for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
         if row and not row.startswith("#"):
             step, product, tests, *own = row.split()
@@ -132,7 +139,8 @@ def lines():
         elif path.suffix in CODE:
             fits = [p for p in paths if f == p or f.startswith(p + "/")]
             if fits:
-                count[paths[max(fits, key=len)]][f.endswith("_tests.blood") or f.startswith("scripts/")] += n
+                count[paths[max(fits, key=len)]][is_test(f)] += n
+                lasting[is_test(f)] += 0 if f.startswith("proofs/") else n
             else:
                 bad.append(f"{f} belongs to no step in scripts/budget.txt")
     for step, *most in steps:
@@ -141,6 +149,7 @@ def lines():
                 bad.append(f"step {step} has {have} lines of {kind}, {have - limit} over its budget")
         if any(count[step]):
             print("step {}: product {:,} of {:,}, tests {:,} of {:,}".format(step, count[step][0], most[0], count[step][1], most[1]))
+    print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, tests {lasting[1]:,}")
     print(f"generated: {generated:,}")
     return bad
 
