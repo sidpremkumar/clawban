@@ -109,15 +109,21 @@ test "an engine that dies is started again, and what is on screen is read anew" 
                 f.name = "Orchard"
                 f.is_up = false
             }
-            ok.push(next(l) is .Some(.Apart { gave_up: false, .. }) && next(l) is .Some(.Joined))
-            ok.push(boards_of(next(l)) == "Orchard")
-            // In one piece of news: the wish is answered before the page is read.
+            ok.push(next(l) is .Some(.Apart { gave_up: false, .. }))
+            // The page may be read before the window hears that the engine is there.
+            let (one, two) = (next(l), next(l))
+            ok.push(one is .Some(.Joined) && boards_of(two) == "Orchard" || boards_of(one) == "Orchard" && two is .Some(.Joined))
             set(state) { mut f =>
                 f.name = "Grove"
                 f.events.push(.Wished { number: 4, wish: .Badge(2) })
                 f.events.push(.Changed(.Boards))
             }
             ok.push(boards_of(next(l)) == "Grove")
+            for _ in 0..10_000 {
+                let is_answered = Shared.with_mutex(state) { mut f => f.answered.len() > 0 }
+                if is_answered { break }
+                moment()
+            }
             set(state) { mut f => ok.push(f.starts == 1 && f.answered == [(4, false)]) }
             ok
         }
