@@ -18,15 +18,15 @@
 | `clawban-domain/src/board/link.rs` `a_captains_first_name_is_read_however_the_link_ends` | later: step 6: `rules` |
 | `clawban-domain/src/board/review.rs` `a_board_from_before_presets_fits_the_one_its_searches_mean` | later: step 6: `rules` |
 | `clawban-domain/src/board/review.rs` `a_config_with_only_its_searches_reads_and_saves_small` | later: step 6: `rules` |
-| `clawban-domain/src/board/tests.rs` `finished_without_pr_is_your_turn` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-domain/src/board/tests.rs` `open_or_unknown_pr_is_not_your_turn` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-domain/src/board/tests.rs` `merged_pr_is_not_your_turn` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-domain/src/board/tests.rs` `only_closed_prs_is_your_turn` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-domain/src/board/tests.rs` `settled_is_not_your_turn` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-domain/src/board/tests.rs` `running_or_background_work_is_not_your_turn` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-domain/src/board/tests.rs` `failed_or_stopped_keep_their_states` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-domain/src/board/tests.rs` `done_or_canceled_column_is_not_your_turn` | later: step 6: `rules`, written and in one of its next PRs |
-| `clawban-domain/src/board/tests.rs` `needs_input_takes_precedence` | later: step 6: `rules`, written and in one of its next PRs |
+| `clawban-domain/src/board/tests.rs` `finished_without_pr_is_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/board/tests.rs` `open_or_unknown_pr_is_not_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/board/tests.rs` `merged_pr_is_not_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/board/tests.rs` `only_closed_prs_is_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/board/tests.rs` `settled_is_not_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/board/tests.rs` `running_or_background_work_is_not_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/board/tests.rs` `failed_or_stopped_keep_their_states` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/board/tests.rs` `done_or_canceled_column_is_not_your_turn` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
+| `clawban-domain/src/board/tests.rs` `needs_input_takes_precedence` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
 | `clawban-domain/src/board/tests.rs` `needs_you_count_lists_input_first` | later: step 6: `rules` |
 | `clawban-domain/src/board/tests.rs` `plan_settles_finished_agents_and_skips_live_ones` | later: step 6: `rules` |
 | `clawban-domain/src/board/tests.rs` `old_board_json_without_flag_decodes` | later: step 6: `rules` |
@@ -52,7 +52,7 @@
 | `clawban-domain/src/board/tidy.rs` `an_open_missions_canvases_dont_count_against_the_captain` | later: step 6: `rules` |
 | `clawban-domain/src/board/tidy.rs` `past_the_threshold_the_nudge_names_the_oldest_first` | later: step 6: `rules` |
 | `clawban-domain/src/board/tidy.rs` `age_is_compact` | later: step 6: `rules` |
-| `clawban-domain/src/board/workspace.rs` `link_for_project_keeps_board_settings_for_same_project` | later: step 6: `rules`, written and in one of its next PRs |
+| `clawban-domain/src/board/workspace.rs` `link_for_project_keeps_board_settings_for_same_project` | `rules/threads_tests.blood` "a thread's card has its link, its agent and its project" |
 | `clawban-domain/src/color.rs` `hex_normalization_and_color_round_trip` | `rules/boards_tests.blood` "a column is named, coloured, hidden and collapsed" |
 | `clawban-engine/src/command/tests/boards.rs` `a_board_is_added_below_the_others_with_the_columns_asked_for` | `rules/boards_tests.blood` "a new board comes last, with the columns asked for, the usual ones, or its team's to come", `rules/boards_tests.blood` "a refused board command says why and changes nothing" |
 | `clawban-engine/src/command/tests/boards.rs` `renaming_stays_here_and_a_linear_board_keeps_its_columns_names` | `rules/boards_tests.blood` "every setting of a board can be edited", `rules/boards_tests.blood` "a refused board command says why and changes nothing", `rules/boards_tests.blood` "a column is named, coloured, hidden and collapsed" |

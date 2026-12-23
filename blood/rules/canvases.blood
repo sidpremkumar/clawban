@@ -1,0 +1,112 @@
+/// The pages coordinators draw on a board, and the pages elsewhere it is linked to. The engine keeps the HTML itself: it
+/// writes that of a `Publish` under the id in the answer, and removes that of a canvas that is gone.
+namespace rules
+
+const PAGE_LIMIT: u64 = 2_000_000
+const UNTITLED: str = "Canvas"
+
+priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let made: Vec<data.Place> = []
+    let next: Vec<data.Command> = []
+    match command {
+        .Publish { board, canvas, html } => {
+            if html.len() > PAGE_LIMIT { fail no("The canvas HTML is over 2 MB. Make it smaller (no embedded images or fonts).") }
+            made = [.Canvas(publish(mut boards, board_at(boards, board)?, canvas, by, now)?)]
+        }
+        .Favorite { board, canvas, on } => {
+            let b: u64 = board_at(boards, board)?
+            let i: u64 = canvas_at(boards.boards[b].value, canvas)?
+            boards.boards[b].value.canvases[i].value.favorite = flag(on)
+        }
+        .Delete { board, canvas } => {
+            let b: u64 = board_at(boards, board)?
+            let _ = boards.boards[b].value.canvases.try_remove(canvas_at(boards.boards[b].value, canvas)?)
+            if boards.missions.lookup(board.text()) is .Some(list) {
+                for mission in mut list { if mission.value.canvas_id == .Some(canvas.clone()) { mission.value.canvas_id = .None } }
+                boards.missions.insert(board.text(), list)
+            }
+        }
+        .ForMission { mission, canvas } => set_plan(mut boards, mission, canvas, now.seen.at)?
+        .Link { board, canvas, title } => {
+            let b: u64 = board_at(boards, board)?
+            let name: str = (title ?? "").trim()
+            let there: Option<u64> = boards.boards[b].value.linked_canvases.find_index({ old => old.value.id == canvas })
+            if there is .Some(i) {
+                if !name.is_empty() { boards.boards[b].value.linked_canvases[i].value.title = name }
+            } else {
+                boards.boards[b].value.linked_canvases.push(json.keep(data.LinkedCanvas { added_at: now.seen.at, id: canvas.clone(), title: if name.is_empty() { UNTITLED } else { name } }))
+            }
+        }
+        .Unlink { board, canvas } => {
+            let b: u64 = board_at(boards, board)?
+            let linked: Vec<json.Kept<data.LinkedCanvas>> = boards.boards[b].value.linked_canvases.clone()
+            linked.retain({ old => old.value.id != canvas })
+            boards.boards[b].value.linked_canvases = linked
+        }
+        .Draw { board, canvas, .. } => {
+            let _ = canvas_at(boards.boards[board_at(boards, board)?].value, canvas)?
+            next = [.Canvas(command.clone())]
+        }
+    }
+    data.Outcome { answer: data.Answer { made, notes: [] }, next }
+}
+
+priv fn canvas_at(board: data.Board, id: base.TextId<base.of.Canvas>) -> u64 fails { data.Refused } {
+    for i in 0..board.canvases.len() { if board.canvases[i].value.id == id { return i } }
+    fail gone("canvas")
+}
+
+/// A new canvas, or the next version of the one with that id. A next version keeps what isn't given: a blank title, no
+/// summary, no word on being a favorite. An empty summary takes the old one away. Its queries are always those given.
+priv fn publish(mut boards: data.Workspace, b: u64, asked: data.Canvas, by: data.Caller, now: data.Now) -> base.TextId<base.of.Canvas> fails { data.Refused } {
+    let there: Option<u64> = boards.boards[b].value.canvases.find_index({ old => old.value.id == asked.id })
+    let new: json.Kept<data.Canvas> = json.keep(data.Canvas { id: asked.id.clone(), title: UNTITLED, updated_at: now.seen.at })
+    if there is .Some(i) {
+        new = boards.boards[b].value.canvases[i].clone()
+        new.value.version += 1
+        new.value.updated_at = now.seen.at
+    } else if asked.id.text.is_empty() {
+        // Ten hex digits, as Clawban's own ids are.
+        let digits: str = std.text.ascii_lower_str(fresh<base.of.Message>(now, 0)?.text().replace("-", ""))
+        new.value.id = base.TextId<base.of.Canvas> { text: digits[digits.len() - 10..].clone() }
+    } else {
+        // Pages are kept by id alone, and macOS takes "a" and "A" for one file, and so "é" and "É". Older ids may have such
+        // letters and stay as they are; a new one may not, as only plain letters are compared here.
+        if !base.names_a_canvas(asked.id.text) || !is_plain(asked.id.text) { fail no("A new canvas's id is letters from a to z, digits and dashes only.") }
+        for board in boards.boards {
+            if board.value.canvases.any({ old => old.value.id.text.eq_ignore_ascii_case(asked.id.text) }) {
+                fail no_for("Another canvas already has that id. Leave the id out to make a new one.", asked.id.text)
+            }
+        }
+    }
+    let title: str = asked.title.trim()
+    if !title.is_empty() { new.value.title = title }
+    if asked.summary is .Some(text) { new.value.summary = if typed(text) is .Some(line) { .Some(cap(line, 200)) } else { .None } }
+    if asked.favorite is .Some(on) { new.value.favorite = flag(on) }
+    if new.value.mission_id.is_none() { new.value.mission_id = if by is .MissionMate { mission, .. } { .Some(mission) } else { asked.mission_id } }
+    new.value.queries = asked.queries.clone()
+    let id: base.TextId<base.of.Canvas> = new.value.id.clone()
+    if there is .Some(i) { boards.boards[b].value.canvases[i] = new } else { boards.boards[b].value.canvases.push(new) }
+    id
+}
+
+priv fn is_plain(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) >= 128 { return false } }
+    true
+}
+
+/// The canvas a mission shows as its plan. It has to be on the mission's board.
+priv fn set_plan(mut boards: data.Workspace, id: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>>, at: base.Moment) fails { data.Refused } {
+    for b in 0..boards.boards.len() {
+        let key: str = boards.boards[b].value.id.text()
+        let list: Vec<json.Kept<data.Mission>> = boards.missions.lookup(key) ?? { continue }
+        let i: u64 = list.find_index({ mission => mission.value.id == id }) ?? { continue }
+        if canvas is .Some(page) { let _ = canvas_at(boards.boards[b].value, page)? }
+        if list[i].value.canvas_id == canvas { return }
+        list[i].value.canvas_id = canvas.clone()
+        list[i].value.updated_at = at
+        boards.missions.insert(key, list)
+        return
+    }
+    fail gone("mission")
+}
