@@ -86,10 +86,12 @@ test "a shadow is weaker on light, and never darker there than Rust's" {
     assert shadow_of(CARD_SHADOW, dark) == 0.45 && shadow_of(COLUMN_SHADOW, dark) == 0.5
     // Where it is darkest: Rust lays black at 0.6 of the dark strength, a third of it on light, over the colour as the screen has it.
     let ground = light.color(.Column)
-    let floor = ui.linear_to_srgb_u8(ground.r).to_f64() * (1.0 - 0.6 * 0.32)
+    let seen = ui.linear_to_srgb_u8(ground.r).to_f32()
+    let floor = seen * (1.0 - 0.6 * 0.32)
     for on_dark in [CARD_SHADOW, COLUMN_SHADOW] {
         let strength = shadow_of(on_dark, light)
         assert strength > 0.1 && strength < shadow_of(on_dark, dark)
-        assert ui.linear_to_srgb_u8(ground.r * (1.0 - strength)).to_f64() >= floor
+        // As macOS lays the layer over the window, and as Blood mixes where there is no such layer.
+        assert seen * (1.0 - strength) >= floor && ui.linear_to_srgb_u8(ground.r * (1.0 - strength)).to_f32() >= floor
     }
 }
