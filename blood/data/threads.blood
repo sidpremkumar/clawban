@@ -3,10 +3,21 @@
 namespace data
 
 @derive(std.Json, Eq) pub struct Thread {
-    pub created_at: Option<base.Moment> = .None, pub id: base.TextId<base.of.Thread>, pub link: Option<str> = .None
+    pub created_at: Option<base.Moment> = .None
+    /// The folder it works in, as its app has it.
+    pub folder: Option<str> = .None, pub id: base.TextId<base.of.Thread>, pub link: Option<str> = .None
+    /// Of an agent in Rex.
+    pub pane: Option<RexPane> = .None
     pub parent: Option<base.TextId<base.of.Thread>> = .None, pub project: Option<base.TextId<base.of.Project>> = .None
     pub pulls: Vec<PullRequest> = [], pub runtime: Runtime, pub settled: bool = false, pub status: AgentStatus, pub title: str
     pub updated_at: Option<base.Moment> = .None
+}
+
+/// A thread's id without what is before the last colon in some, and in lowercase, to compare two. Only T3's threads go
+/// by more than one name: Rex's ids are its own.
+pub fn thread_key(id: base.TextId<base.of.Thread>) -> str {
+    let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
+    std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
 }
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Speaker { User, Agent, Captain, MissionMate, Minion, Clawban }

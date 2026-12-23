@@ -20,12 +20,13 @@ struct Moves {
     lines: Vec<str>
     /// Files for `icons`, by their names.
     pictures: Vec<(str, Vec<u8>)>
+    redactor: keys.Redactor
 }
 
-fn Moves.new(boards: data.Workspace, on_way: Map<str, bool>) -> Moves {
+fn Moves.new(boards: data.Workspace, on_way: Map<str, bool>, redactor: keys.Redactor) -> Moves {
     let seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>> = Map.new()
     for c in boards.cards { if c.value.last_move is .Some(last) { seen.insert(c.value.id, last.clone()) } }
-    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [], pictures: [] }
+    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [], pictures: [], redactor: redactor.clone() }
     m.note(boards)
     m
 }
@@ -50,7 +51,7 @@ priv fn Moves.look_at_hands(mut m: Moves, mut boards: data.Workspace, at: base.M
         let more: Vec<str> = []
         if is_held && ended > 0 { more.push("cleared $ended PR watch(es)") }
         if queued > 0 { more.push("suppressed $queued queued message(s)") }
-        m.log(at, "$board: ${label(c.value)} hands-off ${if is_held { "ON" } else { "OFF" }}${if more.is_empty() { "" } else { " (${std.text.join(more, ", ")})" }}")
+        m.log(at, "$board: ${m.label(c.value)} hands-off ${if is_held { "ON" } else { "OFF" }}${if more.is_empty() { "" } else { " (${std.text.join(more, ", ")})" }}")
     }
     m.note(boards)
 }
@@ -62,17 +63,18 @@ fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
         m.seen.insert(c.value.id, last.clone())
         let board: str = "?"
         for b in boards.boards { if b.value.id == c.value.board_id { board = b.value.name.clone() } }
-        m.log(last.value.at, "$board: ${label(c.value)} ${last.value.from} → ${last.value.to} by ${last.value.by}")
+        m.log(last.value.at, "$board: ${m.label(c.value)} ${last.value.from} → ${last.value.to} by ${last.value.by}")
     }
     m.look_at_hands(mut boards, at)
 }
 
-priv fn label(card: data.Card) -> str {
-    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${start_of(card.title, 60)}”" }
+priv fn Moves.label(m: Moves, card: data.Card) -> str {
+    // Before it is cut: nobody knows half a secret for one.
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${start_of(m.redactor.clean(card.title), 60)}”" }
 }
 
-/// A line of the log; also what a rule left out, in its own words.
-fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${line.replace("\n", " ").replace("\r", " ")}\n") }
+/// A line of the log; also what a rule left out, in its own words. Secrets go first, for some are longer than a line.
+fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${m.redactor.clean(line).replace("\n", " ").replace("\r", " ")}\n") }
 
 priv fn start_of(text: str, most: u64) -> str {
     let (out, count): (str, u64) = ("", 0)
@@ -90,20 +92,9 @@ fn Moves.write(m: Moves, folder: files.Folder, home: str) -> bool needs { std.sy
     // Else a folder would be made where the data folder was.
     if !folder.is_same() { return false }
     try {
-        let _ = files.Folder.open(std.path.join(home, "logs"))?
-        append(std.path.join(home, "logs/moves.log"), std.text.join(m.lines, ""))?
+        files.Folder.open(std.path.join(home, "logs"))?.append("moves.log", std.text.join(m.lines, ""), MOST_LOG)?
         true
-    } catch { files.Failed { .. } | std.sys.IoError { .. } => false }
-}
-
-priv fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let bytes: Vec<u8> = std.bytes.of_str(text)
-    if std.sys.Fs.exists(path)? && std.sys.Fs.lstat(path)?.len + bytes.len() > MOST_LOG { std.sys.Fs.rename(path, "$path.1")? }
-    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 384)?
-    defer std.sys.Fs.close_quiet(move fd)
-    if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { return }
-    let (end, done): (u64, u64) = (std.sys.Fs.size(fd)?, 0)
-    while done < bytes.len() { done += std.sys.Fs.write_at(fd, end + done, bytes[done..])? }
+    } catch { files.Failed { .. } => false }
 }
 
 /// One plain name, not a hidden one: it comes from a file, and must not lead out of its folder.

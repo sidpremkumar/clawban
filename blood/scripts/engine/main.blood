@@ -10,7 +10,11 @@ const MS: u64 = 1_000_000
 struct Stop { why: str }
 bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes, engine.Limits, std.tasks.Tasks }
 
-pub fn main() -> u8 needs { Needs } {
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, engine.Limits, std.tasks.PoolTasks } { run() }
+}
+
+priv fn run() -> u8 needs { Needs } {
     std.sys.Process.ignore_sigpipe()
     let args = std.os.args()
     try {
@@ -114,7 +118,7 @@ priv fn Line.close(move l: Line) needs { std.sys.Net } {
 priv fn Line.say(l: Line, call: data.Call) -> bool needs { std.sys.Net } {
     let (out, sent) = (std.bytes.Bytes.new(), 0u64)
     out.push_str("${std.json.encode<engine.Asks>(engine.Asks { v: data.WIRE, call: call.clone() })}\n")
-    while sent < out.len() { sent += std.sys.Net.send_from(l.fd, out, sent) catch { _ => return false } }
+    while sent < out.len() { sent += std.sys.Net.send_from(l.fd, out, sent) catch { std.sys.IoError { .. } => return false } }
     true
 }
 
@@ -124,7 +128,7 @@ priv fn Line.hear(l: Line) -> Option<data.Reply> needs { std.sys.Net } {
     while input.is_empty() || input.view_of()[input.len() - 1] != '\n' {
         if (std.sys.Net.recv_upto(l.fd, mut input, 65_536) ?? 0) == 0 { return .None }
     }
-    let says = std.json.decode<engine.Says>(std.text.from_utf8_lossy(input)) catch { _ => return .None }
+    let says = std.json.decode<engine.Says>(std.text.from_utf8_lossy(input)) catch { std.json.Bad { .. } => return .None }
     .Some(says.reply)
 }
 priv fn Line.ask(l: Line, call: data.Call) -> Option<data.Reply> needs { std.sys.Net } { if l.say(call) { l.hear() } else { .None } }

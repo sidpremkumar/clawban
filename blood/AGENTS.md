@@ -8,6 +8,7 @@ line by line. The trials under `spikes/` answer "can Blood do X"; read their REA
 ```sh
 blood/scripts/check.sh                                       # what every change has to pass, about 15 seconds
 blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
+blood/scripts/engine/check.sh                                # after a change to engine or store: kills the real engine 100 times while it saves, 20 seconds
 blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
 blood/scripts/drive/play.sh mac empty /tmp/blood-empty       # the app's empty window
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
@@ -35,7 +36,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `recover`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
-| `recover` | `files` | yes | The Mac app after a fault: the guard, the report, what was typed |
+| `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
 | `chat` | `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
 | `scenes` | `board`, `chat`, `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
@@ -43,13 +44,16 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
 | `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
 | `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
+| `monitor` | `base`, `data`, `json`, `outside` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers |
 | `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
 | `rules` | `base`, `data`, `json` | no | What a command does to boards, cards, the inbox and canvases, and what their pages say: `rules.Rules` |
-| `engine` | `base`, `data`, `files`, `json`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
+| `engine` | `base`, `data`, `files`, `json`, `keys`, `store` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
 | `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
+| `t3` | `base`, `data`, `json`, `outside` | yes | T3 Code: its database, only ever read. Its JSON and SQL stay in here |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
 | `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
 | `store` | `base`, `data`, `files`, `json` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
+| `engine.rounds` | `base`, `data`, `engine`, `files`, `json`, `rules`, `store` | yes | Test only: `engine` as a program and an app that kills it, for `scripts/engine/check.sh` |
 | `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
@@ -79,13 +83,13 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `base.Span` | The time between two: `t.since(earlier)`, `Span.minutes(5)`, `.compact()` "3h", `.ago()` "3h ago" |
 | `base.Id<base.of.Card>` | A UUID that can only be a card's: `Id.parse`, `.text()`, JSON. `base.of` has every kind |
 | `base.TextId<base.of.Thread>` | An id someone else gave out, as they wrote it |
-| `files.Folder.open(path)`, `.save(name, bytes)`, `.load(name, most)`, `.remove(name)` | Bytes under a name, whole even after a crash or a power cut, readable only by the user. `.clear_leftovers()` once at the start. `.remove_older(".png", before)` for what piles up, `.path_of(name)` for what takes a path. `save(…, .Ordered)` is for what is saved at every key. `.known_by(file, id)` is the same folder, which fails with `Gone` once it was moved or replaced. Tests provide `files.Fake` |
+| `files.Folder.open(path)`, `.save(name, bytes)`, `.load(name, most)`, `.remove(name)` | Bytes under a name, whole even after a crash or a power cut, readable only by the user. `.clear_leftovers()` once at the start. `.remove_older(".png", before)` for what piles up, `.path_of(name)` for what takes a path. `save(…, .Ordered)` is for what is saved at every key. `.append(name, entry, most)` is for logs, one caller at a time for each file. `.known_by(file, id)` is the same folder, which fails with `Gone` once it was moved or replaced. Tests provide `files.Fake` |
 | `files.Failed` | What went wrong; `.text()` is a sentence without paths or content |
 | `store.Held.take(place, .Engine)`, `.open()`, `.save(boards)`, `.release()` | The data folder, held against a second engine. `open` gives one of the five cases of `data.Opened`; only after a good one does `save` write. The app takes its own with `.App`, for `ui-state.json` |
 | `held.prefs<T>("settings", now)`, `.save_prefs(p)` | A file that may start over: what doesn't read falls back alone, and a copy stays. Change `p.file.value` in place |
-| `held.inner(.Canvases)` | A `files.Folder` for the pages, or `.Icons`. Like `held.folder`, it fails once the data folder was moved or replaced |
+| `held.inner(.Canvases)` | A `files.Folder` for the pages, or `.Icons` or `.Logs`. Like `held.folder`, it fails once the data folder was moved or replaced |
 | `store.NotHeld.refusal(place)`, `NotSaved.text()`, `NoPrefs.text()` | What to tell the user |
-| `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is a `keys.Redactor` in a mutex, which learns each key that is read or saved |
+| `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is `Shared.new_mutex<keys.Redactor>(keys.Redactor.new())`, which learns each key that is read or saved |
 | `redactor.clean(text)` | `text` without keys, tokens and terminal codes. Whatever is logged or came from a program goes through it |
 | `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
@@ -100,6 +104,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
 | `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
 | `kit.Layers`, with `sheet`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
+| `kit.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |
 | `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
 | `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
 

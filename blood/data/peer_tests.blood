@@ -124,9 +124,7 @@ test "an agent gets only what a tool does" {
         .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .MissionMate(mission()), how: start() }),
         .Crew(.Seat { board: board(), seat: .Minion, thread: .None }),
-        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }),
-        .Crew(.Replace { board: board(), seat: .Captain }),
-        .Crew(.SendAgain { board: board() }),
+        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }), .Crew(.Replace { board: board(), seat: .Captain }), .Crew(.SendAgain { board: board() }),
         .Mission(.Plan { mission: mission(), autonomy: .RunToEnd }),
         .Mission(.ShowLive { board: board(), mission: .None }),
         .Mission(.Approve { mission: mission(), skip_review: false }),
@@ -154,7 +152,7 @@ test "an agent gets only what a tool does" {
         .App(.SignIn),
         .App(.Look { at: .None }),
         .App(.Tools { cli: .Claude, on: true }),
-        .App(.RexHook { on: true }),
+        .App(.RexHook { cli: .Codex, on: true }),
         .App(.Clove { folder: "/work/garden", on: true }),
     ]
     for i in 0..refused.len() {

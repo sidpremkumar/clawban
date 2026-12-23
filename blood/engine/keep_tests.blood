@@ -72,7 +72,7 @@ test "a folder that was moved away, and one put in its place, get no log, lose n
                     std.sys.Fs.make_dir_all(dir.join("data/canvases")?)?
                     for file in [kept.clone(), theirs.clone()] { std.sys.write_text(file, "theirs")? }
                 }
-                let moves: Moves = Moves.new(o.boards.value, o.on_way)
+                let moves: Moves = Moves.new(o.boards.value, o.on_way, o.redactor)
                 moves.log(AT, "a line")
                 assert !moves.write(o.folder, o.home)
                 set_noted(mut o.boards, ["canvases/Beds.html"])
