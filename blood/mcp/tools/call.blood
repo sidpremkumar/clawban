@@ -36,12 +36,12 @@ priv fn said<T: std.Json>(words: str, shown: T) -> Said fails { data.Refused } {
 }
 
 /// What is there for that argument. A `null` is nothing.
-priv fn Call.given(call: Call, name: str) -> Option<std.json.Value> {
+fn Call.given(call: Call, name: str) -> Option<std.json.Value> {
     let found = call.args.get_view(name)?
     if found is .Null { .None } else { .Some(found.to_owned()) }
 }
 
-priv fn Call.wrong(call: Call, name: str, wanted: str) -> data.Refused {
+fn Call.wrong(call: Call, name: str, wanted: str) -> data.Refused {
     data.Refused { why: "clawban_${call.tool}: `$name` must be $wanted. See the tool's schema for what it takes." }
 }
 
