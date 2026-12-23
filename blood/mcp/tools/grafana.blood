@@ -1,0 +1,82 @@
+/// The tools for the user's Grafana: what it reads from, a query to try, and whether a canvas's queries work.
+namespace mcp.tools
+
+/// How many rows of an answer are shown.
+const ROWS: u64 = 5
+const HOUR: u32 = 60
+
+@derive(std.Json) struct SourcesInfo { datasources: Vec<SourceInfo> }
+/// `allowed`: a canvas may read it.
+@derive(std.Json) struct SourceInfo { uid: str, name: str, @std.Json(rename: "type") kind: str, allowed: bool }
+
+fn grafana_datasources(_call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Named(all) = data.Engine.read(.Sources(.GrafanaSources))? else { fail unexpected() }
+    let lines: Vec<str> = ["${one.name} — uid ${one.id}, ${one.more}${if one.canvas_may_read() { "" } else { " (not allowed in canvases)" }}" for one in all]
+    said(if lines.is_empty() { "No datasources." } else { std.text.join(lines, "\n") }, SourcesInfo {
+        datasources: [SourceInfo { uid: one.id.clone(), name: one.name.clone(), kind: one.more.clone(), allowed: one.canvas_may_read() } for one in all]
+    })?
+}
+
+/// How many minutes `15m`, `6h`, `7d` or `2w` are: an hour when it can't be read, 90 days at most.
+fn minutes_of(range: str) -> u32 {
+    let text: str = std.text.lower(range.trim())
+    if text.len() < 2 { return HOUR }
+    let one: u64 = match text.byte(text.len() - 1) { 'm' => 1, 'h' => 60, 'd' => 24 * 60, 'w' => 7 * 24 * 60, _ => return HOUR }
+    let digits: str = text[0..text.len() - 1].clone()
+    if !std.bytes.of_str(digits).all({ b => std.text.is_ascii_digit(b) }) { return HOUR }
+    let most: u64 = 90 * 24 * 60
+    // Only digits, so one that isn't read is too long.
+    let read: Option<u64> = try std.text.parse_u64(digits)
+    let count: u64 = read ?? most
+    if count == 0 { return HOUR }
+    std.num.min(std.num.min(count, most) * one, most).to_u32()
+}
+
+@derive(std.Json) struct FirstRows {
+    columns: Vec<str>, kind: str
+    /// The first few. In a time series the time is in milliseconds, and `null` is no value.
+    rows: Vec<Vec<std.json.Value>>
+    @std.Json(omit_empty: true) series: Option<Vec<str>>
+    total_rows: u64
+    /// Grafana had more rows than were read.
+    @std.Json(omit_empty: true) is_cut: Option<bool>
+}
+
+fn grafana_query(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let source: str = call.words("datasource")? ?? { fail refused("Pass `datasource`.") }
+    let query: data.CanvasQuery = data.CanvasQuery { datasource: source, expr: call.text("expr")?, legend: call.text("legend")?, sql: call.text("sql")? }
+    let .Query(found) = data.Engine.read(.Query { query, minutes: minutes_of(call.words("range")? ?? "1h") })? else { fail unexpected() }
+    let total: u64 = found.rows.len()
+    let first: Vec<Vec<std.json.Value>> = []
+    for i in 0..std.num.min(total, ROWS) { first.push([cell_of(cell, found.timed) for cell in found.rows[i]]) }
+    said("${if found.cut { "More than " } else { "" }}$total row(s); columns: ${call.fence.inline(listed(found.columns))}.", FirstRows {
+        columns: found.columns.clone(), kind: if found.timed { "timeseries" } else { "table" }, rows: first
+        series: if found.timed { .Some(found.columns.slice(1, found.columns.len())) } else { .None }, total_rows: total, is_cut: yes(found.cut)
+    })?
+}
+
+/// A number in a time series, else text.
+priv fn cell_of(cell: str, timed: bool) -> std.json.Value {
+    if !timed { return .Str { value: cell.clone() } }
+    // Neither an empty cell nor an infinite number can be written as one.
+    let number: Option<std.json.Value> = try std.json.Value.parse(cell)
+    number ?? .Null
+}
+
+/// Runs each query once over the last 15 minutes, so that a typo shows now and not as an empty chart later. It never fails: by then
+/// the page is up.
+fn Call.try_queries(call: Call, queries: Map<str, data.CanvasQuery>) -> Vec<str> needs { data.Engine } {
+    let warnings: Vec<str> = []
+    for (name, query) in queries.entries() {
+        let failed: Option<str> = try {
+            if data.Engine.read(.Query { query: query.clone(), minutes: 15 })? is .Query(found) && found.rows.is_empty() { warnings.push("Query \"$name\" returned no rows.") }
+            .None
+        } catch { data.Refused { why, quoted } => .Some(call.in_words(data.Refused { why, quoted })), data.Gone { .. } => .Some("Clawban's engine didn't answer.") }
+        if failed is .Some(why) {
+            // The same for all of them, and nothing more to learn.
+            if why.starts_with("Grafana isn't set up") { return ["Grafana isn't set up, so these queries weren't checked and will fail in the page. The user can add the URL and a token in Clawban → Settings → Grafana."] }
+            warnings.push("Query \"$name\" failed: $why")
+        }
+    }
+    warnings
+}
