@@ -3,7 +3,8 @@ namespace chat
 
 /// What only the app can do. `Screen.take` hands these over.
 pub enum Out {
-    /// The user wrote this. `pictures` are paths. Their files stay, for the agent and for the message's bubble, until `received`.
+    /// The user wrote this. `pictures` are paths. Their files stay, for the agent and for the message's
+    /// bubble: whoever takes this calls `received` once it needs them no more, which removes them with `Order.Forget`.
     Send { chat: str, text: str, pictures: Vec<str> }
     Stop { chat: str }
     Answer { chat: str, item: str, text: str }
@@ -285,7 +286,11 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .CopySelected => s.talks[now].sel.dos.push(.Copy)
         .CopyMessage { seq } => s.outs.push(.Copy { text: s.talks[now].item(seq).source() })
         .Press { on } => match on {
-            .Send => s.send(now)
+            // As Return does, it waits for a picture that is still coming.
+            .Send => {
+                let sendable = s.talks[now].sendable()
+                if s.talks[now].draft.go(.Send, sendable) is .Some(_) { s.send(now) }
+            }
             .Stop => s.outs.push(.Stop { chat: s.talks[now].key.clone() })
             .Focus => s.talks[now].draft.focus()
         }

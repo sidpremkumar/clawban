@@ -805,6 +805,20 @@ test "a picture pasted and sent at once leaves nothing in the box, and its file 
     }
 }
 
+test "Send pressed right behind a paste waits for the picture, and none is left for the next message" {
+    let (a, w) = staged([harbour()])
+    typed(mut a, mut w, "Look")
+    // Both come before a frame has turned the button off.
+    ui.dispatch(mut w, mut a, .Typed { slot: 1, heard: .PictureComing })
+    heard(mut a, mut w, .Press { on: .Send })
+    assert a.sent() == 0 && a.s.talks[0].draft.waiting is .Some(.Send)
+    heard(mut a, mut w, .Typed { slot: 1, heard: .PastePicture { path: "/tmp/one.png" } })
+    assert a.sent() == 1 && a.outs.any({ o => o is .Send { text, pictures, .. } && text == "Look" && pictures == ["/tmp/one.png"] })
+    typed(mut a, mut w, "And this")
+    heard(mut a, mut w, .Press { on: .Send })
+    assert a.sent() == 2 && a.outs.any({ o => o is .Send { text, pictures, .. } && text == "And this" && pictures.is_empty() })
+}
+
 test "Return waits for its picture, and both go to their own chat wherever the user is by then" {
     let (a, w) = staged([harbour(), talk([words("z", .Agent, "Hello")])])
     typed(mut a, mut w, "Look")

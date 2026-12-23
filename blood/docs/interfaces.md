@@ -351,6 +351,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   Two rules end by the clock: a coordinator has a card for three days at most, and a finished agent is news for twelve
   hours. So a card's row has `held_until` and `finished_at`, and a board's row has `held`. `CardRow.asks`, `.has_news` and
   `BoardRow.waiting` work out the rest for a moment. Whoever notifies the user reads there when to look again.
+- **Whoever takes a chat's `Out.Send` removes its pasted pictures** (step 8, which sends for real): their files are the app's own
+  temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
+  `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
+  has to be sent again still needs them.
 - What the user is looking at goes to the engine as `AppCommand.Look`, so that nobody is notified of what they see.
 - **Updates are the app's own**, and no page or command has them. `update` tells the app one of: none, there is one,
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
