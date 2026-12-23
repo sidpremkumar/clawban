@@ -104,7 +104,7 @@ test "a line names the card and what happened, and others' words are marked and 
         ("BRANCH_ALREADY_EXISTS: b", "A git branch with this name (fix-tap) already exists"), ("worktreeLayout in t3.json isn't approved", "Approve it in T3 Code")
         ("The worktree layout command failed", "clove init"), ("Boom", "Check the error")
     ] {
-        assert fix_of(data.Agent { branch: .Some("fix-tap"), failure: .Some(why.clone()), ..an_agent("t-1", .Failed) }).contains(fix)
+        assert data.Agent { branch: .Some("fix-tap"), failure: .Some(why.clone()), ..an_agent("t-1", .Failed) }.suggested_fix().contains(fix)
     }
     let long: data.Agent = data.Agent { last_message: .Some("x".repeat(5000)), ..an_agent("t-1", .Completed) }
     assert said_of(long, .Asks, fence).len() < 1300 && said_of(long, .Finished, fence).len() < 2400

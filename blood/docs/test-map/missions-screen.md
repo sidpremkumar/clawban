@@ -68,3 +68,22 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/workbench/tests.rs` `another_mission_starts_afresh` | later: step 8: the workbench with the canvas beside the decisions |
 | `mac/src/screens/missions/workbench/tests.rs` `both_ways_back_to_the_board` | later: step 8: the workbench with the canvas beside the decisions |
 | `mac/src/screens/missions/workbench/tests.rs` `the_right_side_stays_between_its_widths` | later: step 8: the workbench with the canvas beside the decisions |
+| `mac/src/screens/missions/goldens.rs` `the_boards_own_tab` | `screens/missions/missions_tests.blood` "a build shows its stages, what was proven, and all that a Continue starts", "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
+| `mac/src/screens/missions/goldens.rs` `a_mission_without_a_plan_yet` | later: step 8: `screens.missions`: the questions, with the form of `kit` |
+| `mac/src/screens/missions/goldens.rs` `what_was_decided_and_assumed` | `screens/missions/missions_tests.blood` "a plan shows all that the user approves" |
+| `mac/src/screens/missions/goldens.rs` `a_folded_mission` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
+| `mac/src/screens/missions/goldens.rs` `a_plan_to_approve` | `screens/missions/missions_tests.blood` "a plan shows all that the user approves", "only the plan that stood before the user is approved or sent back" |
+| `mac/src/screens/missions/goldens.rs` `a_plan_that_awaits_its_review` | `screens/missions/missions_tests.blood` "a plan shows all that the user approves" |
+| `mac/src/screens/missions/goldens.rs` `a_mission_being_built` | `screens/missions/missions_tests.blood` "a build shows its stages, what was proven, and all that a Continue starts" |
+| `mac/src/screens/missions/goldens.rs` `an_amendment_and_stale_proof` | `screens/missions/missions_tests.blood` "a change to an approved plan is the user's, one by one, and nothing presses it twice", "a build shows its stages, what was proven, and all that a Continue starts" |
+| `mac/src/screens/missions/goldens.rs` `the_closing_checks` | `screens/missions/missions_tests.blood` "the closing checks run again, or the user finishes without them after a question" |
+| `mac/src/screens/missions/goldens.rs` `cancelling_a_mission` | `screens/missions/missions_tests.blood` "a mission is cancelled from its menu, after it said what that touches" |
+| `mac/src/screens/missions/goldens.rs` `the_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/goldens.rs` `an_empty_message_board` | later: step 8: `screens.inbox`: the message board between the coordinators |
+| `mac/src/screens/missions/goldens.rs` `approving_without_the_review` | `screens/missions/missions_tests.blood` "a plan is only approved without its review after asking" |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_canvas` | later: step 8: the workbench, a page of its own |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_decisions_in_a_queue` | later: step 8: the workbench, a page of its own |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_plan_to_approve` | later: step 8: the workbench, a page of its own |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_of_a_build` | later: step 8: the workbench, a page of its own |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_the_closing_checks` | later: step 8: the workbench, a page of its own |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_nothing_to_decide` | later: step 8: the workbench, a page of its own |
