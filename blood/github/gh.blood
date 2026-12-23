@@ -51,14 +51,15 @@ fn printed(held: Shared<std.sync.Mutex<Held>>, move what: outside.Run) -> str ne
 /// What GitHub answered. It can answer one part of a question and refuse another.
 struct Answer { data: std.json.Value, refused: Option<outside.Failed> }
 
-/// Asks a question in GraphQL. All goes in as input, so that no word of it is in the list of processes, and no value can be read as a
+/// Asks a question in GraphQL. The `values` are JSON. All goes in as input, so that no word of it is in the list of processes, and no value can be read as a
 /// part of the question. `reads` is false for one that changes something.
-fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, std.json.Value)>, reads: bool, timeout_ms: u64) -> Answer needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    let input = body([("query", text(query)), ("variables", object(values))])
+fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>, reads: bool, timeout_ms: u64) -> Answer needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let input = object([("query", quoted(query)), ("variables", object(values))])
     let ran = run_gh(held, gh(["api", "graphql", "-X", "POST", "--input", "-"], reads, timeout_ms, input))?
     // `gh` fails when any part of it did, and prints the rest all the same.
     let answer = std.json.Value.parse(ran.output) ?? std.json.Value.Null
-    let refused: Option<outside.Failed> = if objects_in(answer, "errors").get(0) is .Some(error) { .Some(meant(held, error)) } else { .None }
+    let errors = objects_in(answer, "errors")
+    let refused: Option<outside.Failed> = if errors.is_empty() { .None } else { .Some(meant(held, errors[0])) }
     if answer.get_view("data") is .Some(data) {
         if data.is_object() {
             works(held)
@@ -158,4 +159,8 @@ fn objects_in(from: std.json.Value, key: str) -> Vec<std.json.Value> { if from.g
 /// What GitHub calls the nodes of a connection.
 fn nodes(from: std.json.Value, key: str) -> Vec<std.json.Value> { if from.get_view(key) is .Some(c) { objects_in(c, "nodes") } else { [] } }
 
-fn text(words: str) -> std.json.Value { std.json.Value.Str(words.clone()) }
+// Writing it: the parts of an object are JSON already.
+
+fn quoted(words: str) -> str { std.json.encode<str>(words) }
+fn object(parts: Vec<(str, str)>) -> str { "{${std.text.join(["${quoted(part.0)}:${part.1}" for part in parts], ",")}}" }
+fn list(parts: Vec<str>) -> str { "[${std.text.join(parts, ",")}]" }

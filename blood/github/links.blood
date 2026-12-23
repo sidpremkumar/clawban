@@ -9,11 +9,11 @@ namespace github
 
 /// `.None` when either has a character GitHub doesn't allow.
 fn Repo.of(owner: str, name: str) -> Option<Repo> {
-    for part in [owner, name] {
-        if part.is_empty() || part == "." || part == ".." { return .None }
-        for b in std.bytes.of_str(part) { if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.') { return .None } }
-    }
-    .Some(Repo { owner: owner.clone(), name: name.clone() })
+    if is_name(owner) && is_name(name) { .Some(Repo { owner: owner.clone(), name: name.clone() }) } else { .None }
+}
+
+priv fn is_name(part: str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && std.bytes.of_str(part).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' })
 }
 
 /// Reads `owner/name`.
@@ -25,8 +25,8 @@ fn Repo.parse(text: str) -> Option<Repo> {
 /// Reads the address of a git remote: `https://github.com/o/r.git`, `ssh://git@github.com/o/r.git` or `git@github.com:o/r.git`.
 /// `.None` for any other host.
 fn Repo.of_remote(address: str) -> Option<Repo> {
-    let path = address.trim()
-    if path.strip_prefix("git@github.com:") is .Some(rest) { path = rest.clone() } else { path = std.text.join(path_on(path, ["github.com"])?, "/") }
+    let address = address.trim()
+    let path: str = if address.starts_with("git@github.com:") { address["git@github.com:".len()..].clone() } else { std.text.join(path_on(address, ["github.com"])?, "/") }
     Repo.parse(path.strip_suffix(".git") ?? path)
 }
 
