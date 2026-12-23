@@ -30,8 +30,10 @@ pub struct Launch {
 
 pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<str> }, Rex { folder: str, cli: data.RexCli, args: Vec<str>, owner: PaneOwner } }
 
-/// Who runs in a pane, which decides what it may do in Clawban.
-@derive(Copy, Eq) pub enum PaneRole { Card, Captain, Minion }
+/// Who runs in a pane, which decides what it may do in Clawban. A mission's mate may do more than a card's agent and less than a
+/// captain. The Rust app gives its token the captain's role and finds the mission by the pane at each call; here it is said.
+/// `CLAWBAN_ROLE` in the pane is `mate` for both, as in Rust.
+@derive(Eq) pub enum PaneRole { Card(base.Id<base.of.Card>), Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
 
 /// Whom a new pane is for. The engine makes the id and the token first. The token does nothing until `start` has given the pane.
 @derive(Eq) pub struct PaneOwner {
@@ -42,8 +44,6 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub board_name: str
     /// The board's session in Rex, if it has one already. A new window goes there.
     pub session: Option<str> = .None
-    /// Of a card's agent.
-    pub card: Option<base.Id<base.of.Card>> = .None
     pub seat: PaneRole
 }
 
