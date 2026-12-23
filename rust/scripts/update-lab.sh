@@ -330,6 +330,10 @@ publish beta $OLD 20 old
 echo "<ul><li>Lab</li></ul>" >"$LAB/notes.html"
 ../scripts/rune/appcast.sh $OLD 202601010001 "http://127.0.0.1:$PORT/old.zip" \
   "$("$SPARKLE/bin/sign_update" --ed-key-file "$LAB/feed.key" "$WWW/old.zip")" "$LAB/notes.html" >"$WWW/appcast.xml"
+# Swift copies must still take an update that says it needs Apple Silicon, as every release does.
+grep -Fq '<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>' "$WWW/appcast.xml" || die "the feed has no arm64 line"
+say "  the feed asks for arm64; the Swift app has Sparkle $(plutil -extract CFBundleShortVersionString raw \
+  "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Resources/Info.plist"), on $(uname -m)"
 launch
 expect "^$SWIFT swift beta started"
 expect "^$SWIFT swift Update ready: $OLD"

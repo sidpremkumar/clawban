@@ -3,9 +3,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 command -v cargo >/dev/null || { echo "Install Rust first: https://rustup.rs" >&2; exit 1; }
-IDENTITY="Apple Development: Sidhartha Premkumar (FE376MLGWE)"
+IDENTITY=$(sed -n 's/^ *CODE_SIGN_IDENTITY: *"\(.*\)"$/\1/p' project.yml | head -1)
+TEAM=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -1)
+[ -n "$IDENTITY" ] && [ -n "$TEAM" ] || { echo "error: project.yml names no signing identity" >&2; exit 1; }
 if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "$IDENTITY"; then
-  export APPLE_SIGN_IDENTITY="$IDENTITY"
+  # By its SHA-1: the keychain can hold several with that name, and codesign stops at a name that is ambiguous.
+  APPLE_SIGN_IDENTITY=$(rust/scripts/signing-identity.py find "$IDENTITY" "$TEAM")
+  export APPLE_SIGN_IDENTITY
 else
   echo "Note: Apple Development signing identity not found in Keychain; building with ad-hoc signing (-)." >&2
 fi

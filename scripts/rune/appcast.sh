@@ -14,6 +14,7 @@ cat <<XML
       <sparkle:version>$2</sparkle:version>
       <sparkle:shortVersionString>$1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[$(cat "$5")]]></description>
       <enclosure url="$3" type="application/octet-stream" $4 />
     </item>
