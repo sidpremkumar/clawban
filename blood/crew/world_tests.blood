@@ -1,0 +1,50 @@
+/// Sessions and their restarts in memory, for the tests of `crew`.
+namespace crew
+
+struct Sessions {
+    restarts: Map<str, data.Restarted> = Map.new()
+    /// The file can't be read, or can't be written.
+    unread: bool = false, unsaved: bool = false
+}
+
+layer FakeRestarts(state: Shared<std.sync.Mutex<Sessions>>): outside.Restarts {
+    fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { outside.Failed } {
+        let known: Sessions = Shared.with_mutex(state) { mut s => s.clone() }
+        if known.unread && !known.restarts.contains(thread.text) { fail outside.Failed { fault: .Unreadable, why: "The fake's file can't be read." } }
+        known.restarts.lookup(thread.text) ?? data.Restarted {}
+    }
+    fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { outside.Failed } {
+        let kept: bool = Shared.with_mutex(state) { mut s =>
+            s.restarts.insert(thread.text.clone(), now.clone())
+            !s.unread && !s.unsaved
+        }
+        if !kept { fail outside.Failed { fault: .Unreadable, why: "The fake's file can't be written." } }
+    }
+}
+
+test "a session's restarts are kept by thread, and hold even when they can't be saved" {
+    let (mate, captain) = (base.TextId<base.of.Thread> { text: "mate-1" }, base.TextId<base.of.Thread> { text: "captain-1" })
+    let once: data.Restarted = data.Restarted { build: .Some("0.2.0"), last: .Some(base.Moment { ms: 1_797_336_000_000 }) }
+    // Whether the file can be read and written, and what then can be known of a thread nobody noted.
+    for (unread, unsaved) in [(false, false), (false, true), (true, false)] {
+        let state: Shared<std.sync.Mutex<Sessions>> = Shared.new_mutex<Sessions>(Sessions { unread, unsaved })
+        defer Shared.release_mutex<Sessions>(move state)
+        provide { FakeRestarts(state) } {
+            assert (try outside.Restarts.of(captain)).is_err() == unread
+            assert (try outside.Restarts.note(mate, once)).is_err() == (unread || unsaved)
+            assert outside.Restarts.of(mate)? == once
+            assert unread || outside.Restarts.of(captain)? == data.Restarted {}
+        }
+    }
+}
+
+test "the Rust app's session-restarts.json is read, and written so that it can read it" {
+    let of_rust: str = r#"{"version":1,"threads":{"mate-1":{"build":"0.2.0","last":"2026-12-14T12:00:00Z","recovered":["2026-12-14T12:00:00Z"]},"t-2":{}}}"#
+    let file: data.SessionRestarts = std.json.decode<data.SessionRestarts>(of_rust)?
+    let at: base.Moment = base.Moment.parse("2026-12-14T12:00:00Z") ?? fail std.json.Bad { at: 0, expected: "a moment", found: .Missing }
+    let .Some(mate) = file.threads.lookup("mate-1") else { assert false; return }
+    let .Some(other) = file.threads.lookup("t-2") else { assert false; return }
+    assert file.version == 1 && mate.value == data.Restarted { build: .Some("0.2.0"), last: .Some(at), recovered: [at] } && other.value == data.Restarted {}
+    // What isn't known isn't written: the Rust app takes no `null` for a list.
+    assert std.json.encode<data.SessionRestarts>(file) == r#"{"threads":{"mate-1":{"build":"0.2.0","last":"2026-12-14T12:00:00Z","recovered":["2026-12-14T12:00:00Z"]},"t-2":{}},"version":1}"#
+}
