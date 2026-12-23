@@ -9,7 +9,7 @@ key or a signing identity.
 | Step | Publishes | Who gets it |
 | --- | --- | --- |
 | 1. The runner | nothing | |
-| 2. The manifest key | nothing | |
+| 2. The update key | nothing | |
 | 3. The updater and a dry run | nothing | |
 | 4. The iPhone app | nothing | |
 | 5. The variable | nothing by itself | |
@@ -25,18 +25,19 @@ again.
 - **Check**: the cutover PR's own checks leave the queue and pass.
 - **Go back**: nothing to undo.
 
-## 2. The manifest key
+## 2. The update key
 
-Make it on the build Mac and merge its public half into the cutover PR's branch:
-["Making the manifest key"](releasing-rune.md#making-the-manifest-key). Back the file up at once.
+There is no new key to make: the Sparkle key on the build Mac signs the manifests too, and its public half is in the repo.
+[What that means](releasing-rune.md#the-update-key) if it is lost or leaked. Make sure it is backed up.
 
-- **Check**: `scripts/rune/manifest-key.sh ~/.clawban-release/rune-manifest-ed25519.key` prints `release key SHA256:…`.
-- **Go back**: until step 6, make another key and replace the public half. After step 6, installed copies trust only the
-  key they were built with.
+- **Check**, on the build Mac: `scripts/rune/manifest-key.sh ~/.clawban-release/sparkle-ed25519.key` prints
+  `release key SHA256:…`. If it says the key is in the older 96-byte form, see
+  ["The older key form"](releasing-rune.md#the-older-key-form).
+- **Go back**: nothing to undo. After step 6, installed copies trust only the key they were built with.
 
 ## 3. The updater with the real identity, and a dry run
 
-On the build Mac, on the cutover PR's branch:
+On the build Mac, on `main`:
 
 1. ["The lab run with the real identity"](releasing-rune.md#the-lab-run-with-the-real-identity).
 2. `scripts/rune/publish-update.sh --dry-run`. Don't open the app it writes on a Mac whose Clawban you use: it has the
@@ -57,14 +58,17 @@ On the build Mac, on the cutover PR's branch:
 
 ## 5. The variable
 
-`gh variable set CLAWBAN_RUNE_RELEASE --body 1`, right before the merge.
+`gh variable set CLAWBAN_RUNE_RELEASE --body 1`. Only the board captain sets it, after the PR that makes the
+Sparkle key sign the manifests is merged and a [dry run](#3-the-updater-with-the-real-identity-and-a-dry-run) on the build
+Mac has passed. Agents never set it.
 
-- **Check**: `gh variable list` shows it. On the PR's branch, `CLAWBAN_RUNE_RELEASE=1 scripts/ci-release-plan.sh -v` ends
+- **Check**: `gh variable list` shows it. On `main`, `CLAWBAN_RUNE_RELEASE=1 scripts/ci-release-plan.sh -v` ends
   with `release` and `CLAWBAN_RUNE_RELEASE=1 scripts/ci-promote-plan.sh -v` with `none`. If the second says `promote`,
-  stop: the merge would go to everyone.
+  stop: the next push would go to everyone.
 - **Go back**: `gh variable delete CLAWBAN_RUNE_RELEASE`.
 
-Merged without the variable, no Mac build is published at all, Swift or Rust, until it is set and `main` gets another push.
+The cutover PR (step 6) was merged without the variable, so no Mac build is published at all, Swift or Rust, until it is set
+and `main` gets another push.
 
 ## 6. The merge
 

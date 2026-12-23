@@ -55,30 +55,40 @@ In `~/.clawban-release/`, folder mode 700, files mode 600. None of them is ever 
 | File | Signs | Its public half |
 | --- | --- | --- |
 | `sparkle-ed25519.key` | the zip, for Swift copies | `SUPublicEDKey` in `project.yml` |
-| `rune-manifest-ed25519.key` | `beta.json` and `stable.json` | `scripts/rune/manifest-key.pub`, and from there every bundle |
+| the same file | `beta.json` and `stable.json`, for Rune copies | `scripts/rune/manifest-key.pub`, and from there every bundle |
 
 The app is signed with the same Apple Development identity as today, from the login keychain. It isn't notarised.
 
-## Making the manifest key
+## The update key
 
-Once, on the build Mac, by Sid or the user. **Not an agent, and not on another machine.**
+**There is no new key to make.** The Sparkle key that the build Mac already has signs the manifests too.
 
-```sh
-cd rust
-mkdir -p -m 700 ~/.clawban-release
-"$(scripts/bundle-mac.sh --tool rune-update-sign)" keygen --out ~/.clawban-release/rune-manifest-ed25519.key
-```
-
-1. It prints `public_key_base64: …`. Put that value, alone on a line, at the end of `scripts/rune/manifest-key.pub` and
-   open a PR. That file is the only place it goes: `publish-update.sh` writes it into the bundle.
-2. Check it: `scripts/rune/manifest-key.sh ~/.clawban-release/rune-manifest-ed25519.key`, from the repo's root, must print
-   `release key SHA256:…`. `lab key` means the two halves don't match.
-3. Back the file up where the Sparkle key is backed up. **If it is lost, installed Rune copies can't update any more**:
-   they trust only the key in their own bundle, so everyone would have to download the app by hand. If it leaks, whoever
-   has it can offer an update, but still not one that our Apple certificate didn't sign.
+- **How it is found**: `publish-update.sh` reads `~/.clawban-release/sparkle-ed25519.key`. `CLAWBAN_MANIFEST_KEY_FILE` names
+  another file for the manifests, `CLAWBAN_SPARKLE_KEY_FILE` another one for the zip. Promoting needs no key.
+- **How it is checked**: `scripts/rune/manifest-key.pub` has the same value as `SUPublicEDKey`, and a real run refuses any
+  key that doesn't match it. To check by hand, from the repo's root on the build Mac:
+  `scripts/rune/manifest-key.sh ~/.clawban-release/sparkle-ed25519.key` must print `release key SHA256:…`. It never prints the key.
 
 Every run of `publish-update.sh`, dry runs included, says which key signed the manifests: `lab key`, or
 `release key SHA256:…`. A dry run that says `lab key` proves nothing about a release. A real run refuses it.
+
+**The trade-off**: one key now signs for both updaters, so losing or leaking it affects both.
+
+- **Lost**: no installed copy can update any more, Swift or Rune. Each trusts only the key in its own bundle, so everyone
+  would have to download the app by hand. Keep it backed up.
+- **Leaked**: whoever has it can offer an update to both. The app's Apple signature is still checked separately, so a Rune
+  copy refuses an app that our Apple certificate didn't sign.
+
+It was already the key that updates depend on, and a second one would have been one more to lose.
+
+### The older key form
+
+A Sparkle key file is base64 of a 32-byte seed or, from older versions of Sparkle, of 96 bytes. Sparkle signs with both.
+Manifests need the seed, which can't be worked out from the 96 bytes. If the build Mac has that form, `publish-update.sh`
+stops before building, in a dry run too, and says so. Then the manifests need a key of their own: make one there with
+`"$(rust/scripts/bundle-mac.sh --tool rune-update-sign)" keygen --out <file>`, put the `public_key_base64` it prints in
+`scripts/rune/manifest-key.pub`, and set `CLAWBAN_MANIFEST_KEY_FILE` to the file (for CI, in the runner's
+`.env`). Installed Rune copies trust only the key they were built with, so that is for before the first release.
 
 ## A dry run
 
@@ -97,16 +107,19 @@ stops while the newest build is a Swift one.
 ## The cutover switch
 
 `rune-release.yml` runs on every push to `main`: the checks and the plan. It publishes only when the repository variable
-`CLAWBAN_RUNE_RELEASE` is `1`. [`swap-runbook.md`](swap-runbook.md) has the whole swap, step by step, with the way back from
-each. For the Mac app, in this order:
+`CLAWBAN_RUNE_RELEASE` is `1`. Only the board captain sets it, after the PR that makes the Sparkle key sign the manifests is
+merged and a [dry run](#a-dry-run) on the build Mac has passed. Agents never set it.
 
-1. [Make the manifest key](#making-the-manifest-key) and merge its public half.
+[`swap-runbook.md`](swap-runbook.md) has the whole swap, step by step, with the way back from each. For the Mac app, in
+this order:
+
+1. Nothing to make: [the update key](#the-update-key) is the Sparkle key. The dry run below checks it.
 2. Do the [lab run with the real identity](#the-lab-run-with-the-real-identity).
-3. On the build Mac, on the cutover PR's branch: `scripts/rune/publish-update.sh --dry-run`. It must say
+3. On the build Mac, on `main`: `scripts/rune/publish-update.sh --dry-run`. It must say
    `release key SHA256:…`, the Sparkle key in `project.yml` and the Apple Development identity. The app it writes has the
    installed app's id: don't open it on a Mac whose Clawban you use.
-4. Set the variable, then merge the PR: `gh variable set CLAWBAN_RUNE_RELEASE --body 1`. Merged without the variable,
-   nothing is published until it is set and `main` gets another push.
+4. The board captain sets the variable: `gh variable set CLAWBAN_RUNE_RELEASE --body 1`. The cutover PR was merged without
+   it, so nothing is published until it is set and `main` gets another push.
 5. The first Rune build is a beta. Watch it reach a Swift copy on beta before labelling a PR `release`.
 
 To stop publishing: `gh variable delete CLAWBAN_RUNE_RELEASE`. The next run still checks and plans.
@@ -129,17 +142,19 @@ has a higher version than the Rune ones, but a Rune copy doesn't read `appcast.x
 ## Withdrawing a release
 
 Prefer shipping a fix: label its PR `release`, and every copy moves forward. Withdraw only when copies have to leave the
-release now. It means publishing the older version again on the stable track with a higher sequence, so it needs the
-manifest key, on the build Mac. From the root of an up-to-date `main`, with the good version in `OLD` and the bad one in
+release now. It means publishing the older version again on the stable track with a higher sequence, so it needs
+[the update key](#the-update-key), on the build Mac. From the root of an up-to-date `main`, with the good version in `OLD` and the bad one in
 `BAD`:
 
 ```sh
 OLD=0.1.1004 BAD=0.1.1010 REPO=sidpremkumar/clawban DIR=$(mktemp -d)
+KEY=${CLAWBAN_MANIFEST_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}
+scripts/rune/manifest-key.sh "$KEY"     # must say: release key SHA256:…
 gh release download "v$OLD" --repo $REPO --pattern "Clawban-$OLD.zip" --dir "$DIR"
 "$(rust/scripts/bundle-mac.sh --tool rune-update-sign)" manifest --app clawban --artifact mac --channel stable \
   --version "$OLD" --sequence "$(date -u +%Y%m%d%H%M)" --notes "- $BAD was withdrawn" \
   --target "darwin-aarch64=$DIR/Clawban-$OLD.zip@https://github.com/$REPO/releases/download/v$OLD/Clawban-$OLD.zip" \
-  --key-file ~/.clawban-release/rune-manifest-ed25519.key -o "$DIR/stable.json"
+  --key-file "$KEY" -o "$DIR/stable.json"
 # The label that released BAD counts as done, or the next push would promote again.
 gh release view "v$OLD" --repo $REPO --json body --jq .body |
   sed "s/^Promoted at .*/Promoted at \`$(git rev-parse --short HEAD)\`./" > "$DIR/body.md"

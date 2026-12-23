@@ -87,10 +87,10 @@ The run summary shows both plans and the links.
   `/usr/libexec/PlistBuddy -c "Delete :SessionCreate" <plist>`, then `./svc.sh stop && ./svc.sh start`.
 - `PATH` is in `~/actions-runner-clawban/.path` (needs `/opt/homebrew/bin` for xcodegen, which the iPhone app needs, and gh).
 - `gh` uses the job's `GITHUB_TOKEN`, so the runner doesn't need a gh login.
-- **Manifest key**: `~/.clawban-release/rune-manifest-ed25519.key` (mode 600) signs `beta.json` and `stable.json`:
-  `rust/docs/releasing-rune.md`.
-- **Sparkle key**: `~/.clawban-release/sparkle-ed25519.key` (mode 600), for copies of the Swift app. It must be the private
-  half of `SUPublicEDKey` in `project.yml`, or they reject the update. Export it on the Mac that has the key in
+- **Update key**: `~/.clawban-release/sparkle-ed25519.key` (mode 600), the Sparkle key. It signs `beta.json` and
+  `stable.json`, and the zip for copies of the Swift app, so there is no second key to make
+  ([what that means](../rust/docs/releasing-rune.md#the-update-key)). It must be the private half of `SUPublicEDKey` in
+  `project.yml`, or every copy rejects the update. If the build Mac ever has to get it again, export it on the Mac that has the key in
   its keychain and copy it over:
 
   ```sh
