@@ -15,7 +15,7 @@ fn Timed.name(t: Timed) -> str { match t { .Switch => "switch", .Open => "panel.
 priv const STILL_NS: u64 = 250_000_000
 
 /// What is on show, as far as its changes are timed.
-@derive(Eq) struct OnShow {
+@derive(Copy, Eq) struct OnShow {
     board: Option<base.Id<base.of.Board>> = .None, open: bool = false, width: f32 = 0.0, hidden: bool = false
     tab: screens.captain.Tab = .Chat, mission: Option<base.Id<base.of.Mission>> = .None
 }
@@ -60,7 +60,7 @@ fn Timings.look(mut t: Timings, is: OnShow, now: u64) {
         t.done.push(Timing { what: .Width, ns: drag.moved - drag.start, frames: drag.frames, longest: drag.longest, ended: now })
         t.drag = .None
     }
-    t.was = .Some(is.clone())
+    t.was = .Some(is)
 }
 
 /// A frame went to the display.
