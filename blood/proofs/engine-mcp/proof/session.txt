@@ -1,0 +1,50 @@
+quick: Quick calls while slow ones wait, and cancelling
+  5 times 20 quick calls, nothing else:           middle 0.29 ms, slowest 0.61 ms
+  5 times 20 quick calls, three slow ones wait:   middle 0.27 ms, slowest 0.72 ms
+  closing one slow call ends it in the engine too, and the other two still wait
+extra: The time of the extra step, and of a change
+  a call the server answers itself:  middle 0.14 ms, slowest 0.94 ms
+  the boards, from the engine:       middle 0.22 ms, slowest 1.24 ms
+  so the extra step takes about 0.08 ms
+  a change, which waits for the disk: middle 5.29 ms, slowest 7.93 ms
+right: Who may connect
+  HTTP with the token: 200
+  HTTP with no token: 401
+  HTTP with a wrong token: 401
+  HTTP with a web page's Origin: 403
+  HTTP with another Host: 403
+  a second engine: clawban-engine: another engine has these boards
+  a second server: turned away by the engine, and the first one's mcp.json stays
+  a folder others can read: clawban-engine: CLAWBAN_HOME has to be a folder of mode 0700
+  a folder of another account: clawban-engine: CLAWBAN_HOME is another account's folder
+session: Two agents through the bridge, and a real trap of the server in the middle
+  agent A > clawban_wait {}
+  agent B > clawban_list_boards {}
+  agent B < 2 board(s).
+            - Trailhead (BOARD-0): 2 card(s)
+            - Chores (BOARD-1): 2 card(s)
+          . the server is told to trap when a change is saved and not yet answered
+  agent B > clawban_add_note {"card": "CARD-0", "note": "Buy a map", "change_id": "b-1"}
+  agent B < Lost Clawban on port 59159 before it answered: the connection was closed. What was asked may have been done, so check before trying again.
+  agent A < Lost Clawban on port 59159 before it answered: the connection was closed. What was asked may have been done, so check before trying again.
+          . another server is there 0.16 s later
+  agent B > clawban_add_note {"card": "CARD-0", "note": "Buy a map", "change_id": "b-1"}
+  agent B < Added before, not again (change_id b-1).
+          . the card's notes: ['First line', 'Buy a map']
+          . the first server's last words: 20 out of bounds for len 0
+traps: A real trap of the engine during a change
+  it traps before the save (exit code 101) and is started again: the same call is answered "Added", and the note is there once. The server and a waiting call live on
+  it traps after the save (exit code 101) and is started again: the same call is answered "Added before, not again", and the note is there once. The server and a waiting call live on
+hello: A server that is gone before the engine reads its first words
+  the engine notices, and starts a server as soon as it can
+alone: No engine comes back, or each one ends on the same call
+  without an engine, after 5.0 s: Clawban's engine isn't running, or ended before it answered. Try again.
+  the server ends by itself 10.1 s after its engine
+  a call that ends two engines isn't tried on a third: Clawban's engine isn't running, or ended before it answered. The note may have been added. Try again with change_id bad-one: then it is added only once.
+kills: Killed at random moments while three agents add notes
+  40 kills (engine 20, server 10, both 10): 675 notes, each there once, and the rest of the file as it was, after every kill
+  1620 calls; 9 kills left an unfinished file; 30 retries of saved notes were recognised
+idle: Memory and idle CPU
+  engine: 1.5 MB at the start, 1.9 MB after 1,000 calls, which took 70 ms of CPU; idle for 20 s, three calls waiting: 0.00 ms of CPU, 0 wake-ups
+  server: 1.3 MB at the start, 1.4 MB after 1,000 calls, which took 47 ms of CPU; idle for 20 s, three calls waiting: 0.00 ms of CPU, 0 wake-ups
+all of it passed
