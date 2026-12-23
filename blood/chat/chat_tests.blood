@@ -1,0 +1,620 @@
+/// The chat as a window has it: played through Blood's own scene, with letters 7 points wide.
+namespace chat
+
+priv const W: f32 = 800.0
+priv const H: f32 = 700.0
+
+priv fn wide(text: view str) -> f32 { text.char_count().to_f32() * 7.0 }
+
+/// A screen in a window that isn't there. `outs` are what it asked the app for.
+struct Stage { s: Screen, t: kit.Theme, outs: Vec<Out> = [], w: f32 = W, now: u64 = 1_000_000_000 }
+
+impl ui.App<In> for Stage {
+    fn draw(a: Self, mut v: ui.View<In>) { a.s.draw(a.t, mut v) }
+    fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.update(msg.clone(), mut cmds) }
+}
+
+fn staged(move talks: Vec<Talk>) -> (Stage, ui.Scene<In>) {
+    let a = Stage { s: Screen.new(move talks, ui.Id.root()), t: kit.Theme.new(.Dark) }
+    let w = ui.Scene.open<In>(512, W, H)
+    w.prefer(.Instant)
+    a.frame(mut w)
+    (move a, move w)
+}
+
+fn Stage.lay(mut a: Stage) { a.s.prepare(a.w, a.t, { text, _ => wide(text) }, { text, _, at => [wide(text[..b]) for b in at] }) }
+
+/// A frame as the loop makes it. Traps if it doesn't settle in as many passes as the loop has.
+fn Stage.frame(mut a: Stage, mut w: ui.Scene<In>) {
+    for pass in 0..5 {
+        a.lay()
+        w.invalidate()
+        let _ = w.step_outline(a, mut ui.FakeShell {}, ui.OutlineText {})
+        if !a.s.laid_out(w) { break }
+        assert pass < 4
+    }
+    a.outs.append_move(a.s.take())
+}
+
+fn same(got: str, wanted: str) needs { std.test.Asserts } { std.test.assert_eq(wanted, got, wanted) }
+
+fn talk(move items: Vec<Item>) -> Talk { Talk.new("captain", "Captain", "The captain", move items) }
+
+fn play(mut a: Stage, mut w: ui.Scene<In>, evs: [ui.Input]) {
+    for ev in evs { w.input(mut a, ev) }
+    a.frame(mut w)
+}
+
+fn heard(mut a: Stage, mut w: ui.Scene<In>, it: In) {
+    ui.dispatch(mut w, mut a, it)
+    a.frame(mut w)
+}
+
+/// Lets `ms` go by, a frame at a time, as while a drag scrolls by itself.
+fn wait(mut a: Stage, mut w: ui.Scene<In>, ms: u64) {
+    for _ in 0..ms / 16 {
+        a.now += 16_000_000
+        w.rebase_clock(a.now)
+        play(mut a, mut w, [.Tick { now_ns: a.now }])
+    }
+}
+
+/// The box says that this was typed, with the caret at its end.
+fn typed(mut a: Stage, mut w: ui.Scene<In>, text: str) {
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } })
+}
+
+/// Where `word` is in the window: its left end and the middle of its line. It has to be near the view.
+fn Stage.find(a: Stage, word: str) -> (f32, f32) {
+    let c = a.s.talks[a.s.now]
+    for n in c.near {
+        for b in n.bits {
+            let .Some(from) = std.text.find_sub_in(b.laid.text, 0, b.laid.text.len(), word) else { continue }
+            let band = b.laid.bands(kit.text.Reach { from, to: from + word.len() }, 1.0, { text, _, at => [wide(text[..k]) for k in at] })[0].at
+            let left = a.s.view.x + ((a.s.view.w - c.laid_for.w) / 2.0).round() + b.x + band.x
+            return (left, a.s.view.y + c.scroll.top(c.row_of(n.row.seq, n.row.part)) - c.scroll.offset() + b.y + band.y + band.h / 2.0)
+        }
+    }
+    assert false
+    (0.0, 0.0)
+}
+
+/// The end of `word`.
+fn Stage.past(a: Stage, word: str) -> (f32, f32) {
+    let (x, y) = a.find(word)
+    (x + wide(word), y)
+}
+
+fn Stage.copied(mut a: Stage) -> str {
+    let last = ""
+    for o in a.outs { if o is .Copy { text } { last = text.clone() } }
+    a.outs.clear()
+    last
+}
+
+/// What a screen reader finds, in order: what each thing is, what it says, and whether it is open.
+fn read_out(w: ui.Scene<In>) -> str {
+    let out = ""
+    for n in w.a11y.curr.nodes {
+        if !(n.role is .Label | .Button) { continue }
+        let label = std.text.from_utf8_lossy(w.a11y.curr.bytes[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()])
+        let value = std.text.from_utf8_lossy(w.a11y.curr.bytes[n.value_at.to_u64()..(n.value_at + n.value_len).to_u64()])
+        let kind = if n.role is .Button { "Button" } else { "Label" }
+        out.push("$kind: $label${if label.is_empty() || value.is_empty() { "" } else { ", " }}$value\n")
+    }
+    out
+}
+
+const COPY: ui.Input = ui.Input.Key { key: .Char { ch: 99 }, mods: ui.Mods { cmd: true } }
+
+fn long_chat(count: u64) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in 0..count {
+        out.push(match i % 5 {
+            0 => words("m$i", .You, "Is berth $i free for the night?")
+            1 => Item { id: "m$i", body: .Call { tool: .Command, summary: "Ran `harbour check $i`", input: "", output: "ok   pier\nok   lantern" } }
+            2 => words("m$i", .Agent, "Berth $i is free. ${"The tide is high and the lamps are lit. ".repeat(i % 7)}")
+            3 => words("m$i", .Agent, "Here is number $i.\n\n```\nlet lit = $i\n```\n\n- one\n- two")
+            _ => words("m$i", .Agent, "שלום לכולם, הנמל $i מוכן")
+        })
+    }
+    out
+}
+
+test "two thousand messages: opened at the end, up to the first and back, with only what is near laid out" {
+    let (a, w) = staged([talk(long_chat(2000))])
+    assert a.s.talks[0].scroll.at_end()
+    assert a.s.talks[0].near[a.s.talks[0].near.len() - 1].row.seq == a.s.talks[0].first + 1999
+    let most: u64 = 0
+    let turns: u64 = 0
+    while a.s.talks[0].scroll.offset() > 0.0 {
+        play(mut a, mut w, [.Wheel { x: 400.0, y: 300.0, dy: -1500.0 }])
+        most = std.num.max(most, a.s.talks[0].near.len())
+        turns += 1
+        assert a.s.place().0 < 1.0e6 && turns < 200
+    }
+    let _ = a.find("Is berth 0 free")
+    assert most < 60
+    while !a.s.talks[0].scroll.at_end() { play(mut a, mut w, [.Wheel { x: 400.0, y: 300.0, dy: 1500.0 }]) }
+    let _ = a.find("הנמל 1999")
+}
+
+test "the wheel scrolls wherever the pointer is, and code goes sideways under it" {
+    for y in [100.0f32, 200.0, 300.0, 400.0, 500.0] {
+        let (a, w) = staged([talk(long_chat(40))])
+        let was = a.s.place().0
+        play(mut a, mut w, [.Wheel { x: 200.0, y, dy: -100.0 }])
+        assert was - a.s.place().0 == 100.0
+    }
+    let (a, w) = staged([talk([words("a", .Agent, "```\n${"harbour ".repeat(40)}\n```")])])
+    let (x, y) = a.find("harbour")
+    play(mut a, mut w, [.Wheel { x, y, dy: 2.0, dx: 60.0 }])
+    assert a.s.talks[0].near[0].bits[0].laid.panes[0].shift == 60.0
+}
+
+test "a drag over three messages, one with code and one in Hebrew, copies exactly what it covers" {
+    let items: Vec<Item> = [words("a", .You, "Look at the pier first."), words("b", .Agent, "Here is **the** code:\n\n```\nlet a = 1\nlet b = 2\n```"), words("c", .Agent, "שלום לכולם")]
+    let talks: Vec<Talk> = [talk(move items)]
+    let (a, w) = staged(move talks)
+    let (from, to) = (a.find("pier"), a.past("שלום"))
+    play(mut a, mut w, [.Down { x: from.0, y: from.1 }, .Move { x: 300.0, y: 200.0 }, .Move { x: to.0, y: to.1 }, .Up { x: to.0, y: to.1 }, COPY])
+    let wanted = "pier first.\n\nHere is the code:\nlet a = 1\nlet b = 2\n\nשלום"
+    same(a.copied(), wanted)
+    // Backwards it is the same, and nothing is asked for twice.
+    play(mut a, mut w, [.Down { x: to.0, y: to.1 }, .Move { x: from.0, y: from.1 }])
+    play(mut a, mut w, [.Up { x: from.0, y: from.1 }, COPY])
+    same(a.copied(), wanted)
+    a.frame(mut w)
+    assert a.outs.len() == 0
+}
+
+test "a drag goes on while the list scrolls, also once its first message isn't drawn any more" {
+    let items = [words("n$i", if i % 3 == 0 { .You } else { .Agent }, "Boat number $i leaves.") for i in 0..200]
+    let (a, w) = staged([talk(move items)])
+    heard(mut a, mut w, .Scroll { what: .Home })
+    let from = a.find("number 3 ")
+    play(mut a, mut w, [.Down { x: from.0, y: from.1 }, .Move { x: 200.0, y: 400.0 }])
+    for _ in 0..8 { play(mut a, mut w, [.Wheel { x: 200.0, y: 400.0, dy: 400.0 }]) }
+    let first = a.s.talks[0].near[0].row.seq - a.s.talks[0].first
+    assert first > 20
+    let to = a.past("Boat number ${first + 20}")
+    play(mut a, mut w, [.Move { x: to.0, y: to.1 }, .Up { x: to.0, y: to.1 }, COPY])
+    let wanted = "number 3 leaves."
+    for i in 4..first + 20 { wanted.push("\n\nBoat number $i leaves.") }
+    wanted.push("\n\nBoat number ${first + 20}")
+    same(a.copied(), wanted)
+    // It is still that after going back to where it began.
+    heard(mut a, mut w, .Scroll { what: .Home })
+    play(mut a, mut w, [COPY])
+    same(a.copied(), wanted)
+}
+
+test "a drag past the edge scrolls by itself, until the pointer comes back or goes up" {
+    let (a, w) = staged([talk([words("n$i", .Agent, "Boat number $i leaves.") for i in 0..200])])
+    heard(mut a, mut w, .Scroll { what: .Home })
+    let from = a.find("number 3 ")
+    play(mut a, mut w, [.Down { x: from.0, y: from.1 }, .Move { x: 200.0, y: H - 2.0 }])
+    wait(mut a, mut w, 800)
+    let far = a.s.place().0
+    assert far > 200.0
+    play(mut a, mut w, [.Up { x: 200.0, y: H - 2.0 }])
+    wait(mut a, mut w, 200)
+    assert a.s.place().0 == far
+    play(mut a, mut w, [COPY])
+    assert a.copied().starts_with("number 3 leaves.\n\nBoat number 4")
+}
+
+test "older messages load above without moving what is on screen, and once each time" {
+    let c = talk(long_chat(60))
+    c.has_older = true
+    let (a, w) = staged([move c])
+    assert a.outs.len() == 0 || !a.outs.any({ o => o is .Older { .. } })
+    heard(mut a, mut w, .Scroll { what: .Home })
+    a.frame(mut w)
+    assert [1u64 for o in a.outs if o is .Older { .. }].len() == 1
+    let was = a.find("Is berth 0 free")
+    a.s.talks[0].older(earlier(1), true)
+    a.frame(mut w)
+    assert a.find("Is berth 0 free") == was && a.s.talks[0].rows.len() == 80
+    // What was at the start of the list may join the work before it, but no row changes its key.
+    assert a.s.talks[0].rows[20].seq == a.s.talks[0].first + 20
+}
+
+test "new text keeps the view at the end only if it was there" {
+    let (a, w) = staged([talk(long_chat(60))])
+    a.s.talks[0].put(words("new", .Agent, "The tide turns."))
+    a.frame(mut w)
+    assert a.s.place().1
+    let _ = a.find("The tide turns.")
+    play(mut a, mut w, [.Wheel { x: 400.0, y: 300.0, dy: -500.0 }])
+    let was = a.s.place().0
+    a.s.talks[0].grow("new", " And turns again.\n\nAnd once more.")
+    a.s.talks[0].put(words("newer", .Agent, "Another one."))
+    a.frame(mut w)
+    assert a.s.place().0 == was && !a.s.place().1
+    heard(mut a, mut w, .Latest)
+    assert a.s.place().1
+}
+
+/// Everything at once, long enough to be cut in many places.
+priv fn long_text() -> str {
+    let out = ""
+    for i in 0..12 { out.push("$REPORT\nThen berth $i. ${"The lamps are lit and the tide is high. ".repeat(12)}\n\n") }
+    for i in 0..120 { out.push("- berth $i has a rope and a lamp\n") }
+    out
+}
+
+test "an answer that grows word by word is cut as it would be whole" {
+    let text = long_text()
+    let whole = talk([words("a", .Agent, text)])
+    let grown = talk([words("a", .Agent, "")])
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.num.min(text.floor_char_boundary(at + 7), text.len())
+        grown.grow("a", text[at..end].clone())
+        at = end
+    }
+    assert whole.rows.len() > 12 && grown.rows.len() == whole.rows.len()
+    let next: u32 = 0
+    for i in 0..whole.rows.len() {
+        let (one, other) = (whole.rows[i], grown.rows[i])
+        assert one.from == other.from && one.to == other.to && one.tight == other.tight && one.key() == other.key()
+        assert one.from == next
+        next = one.to
+    }
+    assert next.to_u64() == text.len()
+}
+
+/// What `n` more words cost to take in and lay out, in pieces of memory.
+priv fn cost(mut a: Stage, n: u64) -> u64 {
+    let before = std.perf.heap_allocs()
+    for i in 0..n {
+        a.s.talks[0].grow("a", if i % 60 == 59 { "berth.\n\n" } else { "lamp " })
+        a.lay()
+    }
+    std.perf.heap_allocs() - before
+}
+
+test "a word costs the same at the end of a long answer as at its start" {
+    let (a, w) = staged([talk([Item { id: "a", body: .Words { who: .Agent, text: "It begins. ", pictures: [] }, state: .Running }])])
+    let _ = cost(mut a, 120)
+    a.frame(mut w)
+    let start = cost(mut a, 240)
+    for _ in 0..8 {
+        let _ = cost(mut a, 480)
+        a.frame(mut w)
+    }
+    let end = cost(mut a, 240)
+    assert a.s.talks[0].rows.len() > 30
+    // Room for a table that grows once in a while.
+    assert end <= start * 5 / 4
+}
+
+test "text sent while an answer is written leaves the answer growing where it is" {
+    let (a, w) = staged([talk([words("a", .Agent, "One"), words("b", .You, "Wait")])])
+    a.s.talks[0].grow("a", " two. ${"More of it. ".repeat(60)}\n\nAnd the end.\n")
+    a.frame(mut w)
+    let c = a.s.talks[0]
+    assert c.rows.len() == 3 && c.rows[1].part == 1 && c.rows[2].seq == c.first + 1
+    let _ = a.find("And the end.")
+}
+
+test "a run of work folds into one line, which a screen reader can open and close" {
+    let (a, w) = staged([harbour()])
+    a.s.talks[0].has_older = false
+    let line = "Edited 1 file, ran 2 commands"
+    same(said_of(a.s.talks[0].items[1..5]), line)
+    assert read_out(w).contains("Button: $line · 1 failed, closed")
+    let group = a.s.talks[0].near.view_of().find_index({ n => n.folds.len() > 0 }) ?? 0
+    heard(mut a, mut w, .Fold { id: a.s.talks[0].near[group].folds[0].id })
+    let told = read_out(w)
+    assert told.contains("Button: $line · 1 failed, open") && told.contains("Button: Ran harbour check, closed")
+    assert told.contains("Button: Ran harbour tide --tomorrow, failed, closed")
+    let step = a.s.talks[0].near[group].folds[4].id
+    heard(mut a, mut w, .Fold { id: step })
+    let _ = a.find("no tide table")
+    heard(mut a, mut w, .Fold { id: step })
+    assert !read_out(w).contains("no tide table")
+}
+
+test "long output shows its start until it is asked for" {
+    let output = ""
+    for i in 0..40 { output.push("line $i\n") }
+    let (a, w) = staged([talk([Item { id: "a", body: .Call { tool: .Command, summary: "Ran it", input: "", output: move output } }])])
+    heard(mut a, mut w, .Fold { id: a.s.talks[0].near[0].folds[0].id })
+    assert read_out(w).contains("Button: Show all") && a.s.talks[0].near[0].bits[0].laid.text.ends_with("line 11")
+    let .ShowAll { id, .. } = a.s.talks[0].near[0].presses[0].act else { return }
+    heard(mut a, mut w, .Fold { id })
+    assert read_out(w).contains("Button: Show less") && a.s.talks[0].near[0].bits[0].laid.text.ends_with("line 39")
+}
+
+priv fn lines(n: u64) -> str { "line\n".repeat(n) }
+
+test "a long message of the user's is cut short, and code in it is closed" {
+    assert excerpt("short") is .None && excerpt(lines(15)) is .None && excerpt("a".repeat(1200)) is .None
+    same(excerpt(lines(40)) ?? "", "${lines(12).trim()} …")
+    same(excerpt("é".repeat(2000)) ?? "", "${"é".repeat(900)} …")
+    same(excerpt("```\n${lines(40)}```") ?? "", "```\n${lines(11).trim()}\n```\n\n…")
+    let (a, w) = staged([talk([words("a", .You, lines(40)), words("b", .Agent, lines(40))])])
+    assert read_out(w).contains("Button: Show all")
+    let .ShowAll { id, .. } = a.s.talks[0].near[0].presses[0].act else { return }
+    let was = a.s.talks[0].near[0].h
+    heard(mut a, mut w, .Fold { id })
+    heard(mut a, mut w, .Scroll { what: .Home })
+    assert a.s.talks[0].near[0].h > was * 2.0 && read_out(w).contains("Button: Show less")
+}
+
+test "a click opens a link, and a right click finds it for the menu" {
+    let (a, w) = staged([talk([words("a", .Agent, "See the [notes](https://example.com/notes) **first**.")])])
+    let (x, y) = a.find("notes")
+    play(mut a, mut w, [.Down { x: x + 5.0, y }, .Up { x: x + 5.0, y }])
+    assert a.outs.any({ o => o is .Open { url } && url == "https://example.com/notes" })
+    a.outs.clear()
+    heard(mut a, mut w, .Hand { it: .Right { x: x + 5.0, y } })
+    assert a.outs.any({ o => o is .Menu { link: .Some(url), selected: true, .. } && url == "https://example.com/notes" })
+    play(mut a, mut w, [COPY])
+    same(a.copied(), "notes")
+    // The whole message is copied as it was written, links and all.
+    heard(mut a, mut w, .CopyMessage { seq: a.s.talks[0].first })
+    same(a.copied(), "See the [notes](https://example.com/notes) **first**.")
+    assert read_out(w).contains("notes")
+}
+
+test "code is copied, and says so for a moment" {
+    let (a, w) = staged([talk([words("a", .Agent, "```sh\nharbour check\n```")])])
+    let seq = a.s.talks[0].first
+    heard(mut a, mut w, .Did { seq, part: 0, bit: 0, act: .CopyCode { pane: 1 } })
+    same(a.copied(), "harbour check")
+    assert a.s.copied.pane == 1
+    wait(mut a, mut w, 1000)
+    assert a.s.copied.pane == 1
+    wait(mut a, mut w, 700)
+    assert a.s.copied.pane == 0
+}
+
+test "a question is answered with a choice, with words of one's own, or set aside" {
+    let (a, w) = staged([asking()])
+    let told = read_out(w)
+    assert told.contains("Which rope should I use?") && told.contains("Hemp. What the pier has always had")
+    heard(mut a, mut w, .Reply)
+    assert !a.outs.any({ o => o is .Answer { .. } })
+    heard(mut a, mut w, .Pick { ix: 1 })
+    same(a.s.answer(), "Steel")
+    // What is typed takes the place of what was picked, and the other way round.
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Whatever is there" } } })
+    assert a.s.talks[0].picked is .None
+    same(a.s.answer(), "Whatever is there")
+    heard(mut a, mut w, .Pick { ix: 0 })
+    same(a.s.answer(), "Hemp")
+    heard(mut a, mut w, .Aside { on: true })
+    assert read_out(w).contains("Button: Answer the question")
+    heard(mut a, mut w, .Aside { on: false })
+    heard(mut a, mut w, .Reply)
+    assert a.outs.any({ o => o is .Answer { item, text, .. } && item == "b3" && text == "Hemp" })
+    assert a.s.talks[0].waiting() is .None && a.s.talks[0].items[2].source() == "Which rope should I use?\n\nHemp"
+}
+
+test "an @ lists cards by title or number, and puts in a link" {
+    // What is typed after the "@", with the caret at "|".
+    for (text, wanted) in [("@|", "="), ("a @rope|", "=rope"), ("a @light the|", "=light the"), ("me@home|", ""), ("@a\nb|", ""), ("none|", ""), ("@ro|pe", "=ro")] {
+        let at = std.text.find_byte_in(text, 0, text.len(), '|')
+        same(if token(text.replace("|", ""), at) is .Some(q) { "=$q" } else { "" }, wanted)
+    }
+    let names = harbour_names()
+    for (query, first, many) in [("", "Mend the rope", 4u64), ("LAMP", "Light the lamps", 1), ("14", "Light the lamps", 1), ("a pier", "A pier for the winter", 2), ("paint the", "Paint the pier", 1), ("boat", "", 0)] {
+        let list = found(names, query)
+        assert list.len() == many
+        same(if many > 0 { list[0].title.clone() } else { "" }, first)
+    }
+    let (a, w) = staged([harbour()])
+    a.s.names = move names
+    typed(mut a, mut w, "Ask @la")
+    assert a.s.listed.len() == 1 && read_out(w).contains("Button: HRB-14 Light the lamps")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    assert a.s.talks[a.s.now].draft.markdown().starts_with("Ask [HRB-14 Light the lamps](clawban://card/") && a.s.listed.len() == 0
+    assert !a.outs.any({ o => o is .Send { .. } })
+    // Escape closes the list until something else is typed.
+    a.s.talks[a.s.now].draft.set("")
+    typed(mut a, mut w, "@")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Down })
+    assert a.s.listed.len() == 4 && a.s.light == 1
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Escape })
+    assert a.s.listed.len() == 0
+    typed(mut a, mut w, "@p")
+    assert a.s.listed.len() > 0
+}
+
+test "Return sends, a line break doesn't, and each conversation keeps its own draft" {
+    let (a, w) = staged([harbour(), talk([words("z", .Agent, "Hello")])])
+    typed(mut a, mut w, "First line")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .NewLine })
+    same(a.s.talks[0].draft.markdown(), "First line\n")
+    a.s.show(1)
+    a.frame(mut w)
+    heard(mut a, mut w, .Typed { slot: 2, heard: .Text { edit: 100_000, text: "For the other", links: [], from: 13, to: 13, height: 20.0 } })
+    a.s.show(0)
+    a.frame(mut w)
+    same(a.s.talks[0].draft.markdown(), "First line\n")
+    assert !a.outs.any({ o => o is .Send { .. } })
+    play(mut a, mut w, [.Wheel { x: 400.0, y: 300.0, dy: -300.0 }])
+    heard(mut a, mut w, .Attach { path: "/tmp/plan.png" })
+    // What is heard after the user went to another conversation is still for the first.
+    a.s.show(1)
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    assert a.outs.any({ o => o is .Send { chat, text, pictures } && chat == "captain" && text == "First line" && pictures.len() == 1 })
+    same(a.s.talks[1].draft.markdown(), "For the other")
+    assert a.s.now == 1 && a.s.talks[1].len() == 1
+    a.s.show(0)
+    a.frame(mut w)
+    assert a.s.talks[0].draft.is_empty() && a.s.place().1 && a.s.talks[0].attached.len() == 0
+    let _ = a.find("First line")
+}
+
+/// Whether the one picture near the view has the room its size gives it.
+priv fn Stage.has_shot(a: Stage) -> bool { a.s.talks[0].near.view_of().any({ n => n.shots.len() == 1 && n.shots[0].at.h == 300.0 }) }
+
+test "a picture is asked for near the view only, and let go when it leaves or the window hides" {
+    let items = long_chat(200)
+    items[100] = words("shot", .Agent, "![The pier](/tmp/pier.png)")
+    let (a, w) = staged([talk(move items)])
+    assert !a.outs.any({ o => o is .Picture { .. } })
+    let away = a.s.talks[0].scroll.top(a.s.talks[0].row_of(a.s.talks[0].first + 100))
+    a.s.talks[0].scroll.to(away)
+    a.frame(mut w)
+    assert a.outs.any({ o => o is .Picture { path } && path == "/tmp/pier.png" })
+    heard(mut a, mut w, .Picture { path: "/tmp/pier.png", image: .None, w: 400.0, h: 300.0 })
+    assert a.has_shot()
+    a.outs.clear()
+    heard(mut a, mut w, .Seen { seen: false })
+    assert a.outs.len() == 1 && a.outs[0] is .DropPicture { .. } && a.s.talks[0].near.len() == 0
+    heard(mut a, mut w, .Seen { seen: true })
+    // It has its room at once, before it is read again.
+    assert a.has_shot() && a.outs.len() == 2
+    heard(mut a, mut w, .Latest)
+    assert [1u64 for o in a.outs if o is .DropPicture { .. }].len() == 2
+}
+
+test "only a path that is surely a picture's is ever read" {
+    for (path, may) in [
+        ("/tmp/a.png", true), ("~/harbour/A b.JPEG", true), ("/tmp/50%20.png", true), ("/${"a".repeat(8187)}.png", true)
+        ("/${"a".repeat(8188)}.png", false), ("/tmp/notes.txt", false), ("/etc/passwd", false), ("tmp/a.png", false), ("../a.png", false), ("", false)
+        ("/tmp/a.png\0.txt", false), ("/etc/passwd\0.png", false), ("https://example.com/a.png", false), ("file:///tmp/a.png", false), ("/tmp/a.mp4", false)
+    ] { assert readable(path) == may }
+    // Its extension is what is left once it is decoded.
+    for (text, path) in [("file:///tmp/my%20shot.png", "/tmp/my shot.png"), ("/tmp/a%2Epng", "/tmp/a.png"), ("/tmp/a.png%2Fpasswd", ""), ("/etc/passwd%00.png", ""), ("~/a.png", "~/a.png")] {
+        let (a, w) = staged([talk([words("a", .Agent, "![It]($text)")])])
+        a.frame(mut w)
+        let asked = ""
+        for o in a.outs { if o is .Picture { path } { asked = path.clone() } }
+        same(asked, path)
+    }
+    same(stored("/t3/attachments", "a1-B_2", "png") ?? "", "/t3/attachments/a1-B_2.png")
+    for (id, kind) in [("..", "png"), ("../secret", "png"), ("a/b", "png"), ("a.b", "png"), ("", "png"), ("a\0", "png"), ("a", "png/../../x.png"), ("a", "txt"), ("a", "")] { assert stored("/t3/attachments", id, kind) is .None }
+}
+
+priv fn Stage.is_idle(a: Stage, mut w: ui.Scene<In>) -> bool { w.step_outline(a, mut ui.FakeShell {}, ui.OutlineText {}) is .Idle && !w.wants_frame_now() }
+
+test "nothing is drawn while nothing happens, and a hidden window lays out nothing" {
+    let (a, w) = staged([talk(long_chat(40))])
+    assert a.is_idle(mut w)
+    // A turn that runs only turns the spinner, which is Core Animation's.
+    a.s.talks[0].running = true
+    a.frame(mut w)
+    assert a.is_idle(mut w) && w.next_deadline_ns() is .None
+    heard(mut a, mut w, .Seen { seen: false })
+    a.s.talks[0].put(words("new", .Agent, "While nobody looks"))
+    a.lay()
+    assert a.s.talks[0].near.len() == 0
+    heard(mut a, mut w, .Seen { seen: true })
+    let _ = a.find("While nobody looks")
+}
+
+test "a message is announced once, when it is whole" {
+    let (a, w) = staged([harbour()])
+    a.outs.clear()
+    let answer = a.s.answered(0, 1)
+    while answer.next(mut a.s) { a.frame(mut w) }
+    a.frame(mut w)
+    let says = [text.clone() for o in a.outs if o is .Say { text, .. }]
+    assert says.len() == 1 && !a.s.talks[0].running
+    same(says[0], "Captain: I looked at the berths again. Two are free: 4 and 9. 4 has a new rope. 9 waits for its lamp. The notes say the rest. I'll tell you when the tide turns, and nothing leaves before that.")
+    // Stopped halfway, it stays as far as it came.
+    answer = a.s.answered(0, 2)
+    let _ = answer.next(mut a.s)
+    answer.stop(mut a.s)
+    assert a.s.talks[0].note == "Interrupted" && !a.s.talks[0].running
+    let long = words("l", .Agent, "word ".repeat(200)).said("Captain")
+    assert long.starts_with("Captain: a long message, word") && long.char_count() < 340
+}
+
+test "a transcript says who spoke, what was said with its links, and what a call did" {
+    let (a, w) = staged([harbour()])
+    heard(mut a, mut w, .Scroll { what: .Home })
+    let told = read_out(w)
+    for one in ["You · 14:02", "Is the harbour board ready? The plan is in the picture.", "Captain · 14:05", "HRB-12 Mend the rope", "Picture: plan.png"] {
+        if !told.contains(one) { same(told, one) }
+    }
+}
+
+test "rows follow each other without a gap or an overlap, in both looks and with larger text" {
+    let (a, w) = staged([harbour()])
+    let was = a.s.talks[0].scroll.total()
+    for (look, zoom, w_now) in [(kit.Look.Light, 1.0f64, W), (kit.Look.Dark, 1.4, W), (kit.Look.Dark, 1.0, 420.0)] {
+        a.t = kit.Theme.new(look, .Mac, kit.Zoom.nearest(zoom))
+        a.w = w_now
+        play(mut a, mut w, [.Resize { width: w_now, height: H }])
+        for n in a.s.talks[0].near {
+            for b in n.bits { assert b.x >= 0.0 && b.y >= 0.0 && b.y + b.laid.h <= n.h + 0.5 && b.x + b.w <= a.s.talks[0].laid_for.w + 0.5 }
+            for s in n.shots { assert s.at.x >= 0.0 && s.at.x + s.at.w <= a.s.talks[0].laid_for.w && s.at.y + s.at.h <= n.h }
+        }
+        if zoom > 1.0 { assert a.s.talks[0].scroll.total() > was }
+    }
+}
+
+test "a picture is only ever made smaller, in its own shape" {
+    for (size, most, wanted) in [((100.0f32, 50.0f32), (760.0f32, 460.0f32), (100.0f32, 50.0f32)), ((1520.0, 460.0), (760.0, 460.0), (760.0, 230.0)), ((1000.0, 4600.0), (760.0, 460.0), (100.0, 460.0)), ((0.0, 0.0), (760.0, 460.0), (1.0, 1.0))] {
+        assert fitted(size, most) == wanted
+    }
+}
+
+test "the line that leads back to the app becomes a button" {
+    let link = "clawban://card/6A1C0E52-0D7F-4B57-9D2E-5A4F3C2B1A12"
+    let (a, w) = staged([talk([words("a", .Agent, "It is done.\n\n[Open in Clawban]($link)"), words("b", .Agent, "See [the card]($link).\n\n[Open in Clawban]($link)")])])
+    let c = a.s.talks[0]
+    assert c.near[0].presses.len() == 1 && c.near[0].presses[0].act is .Follow { url, .. } && url == link
+    same(c.near[0].bits[0].laid.text, "It is done.")
+    // The text has the link already.
+    assert c.near[1].presses.len() == 0 && !read_out(w).contains("Open in Clawban")
+}
+
+test "a step that changes keeps its row" {
+    let (a, w) = staged([talk([words("a", .You, "Go"), Item { id: "b", body: .Call { tool: .Command, summary: "Ran it", input: "", output: "" }, state: .Running }])])
+    assert read_out(w).contains("Label: Ran it, running")
+    let rows = a.s.talks[0].rows.clone()
+    a.s.talks[0].put(Item { id: "b", body: .Call { tool: .Command, summary: "Ran it", input: "", output: "ok" } })
+    a.frame(mut w)
+    let c = a.s.talks[0]
+    assert c.rows.len() == 2 && c.rows[0] == rows[0] && c.rows[1].key() == rows[1].key() && c.rows[1].rev > rows[1].rev
+    assert read_out(w).contains("Button: Ran it, closed")
+}
+
+test "a chat without messages says so" {
+    let (a, w) = staged([talk([])])
+    assert read_out(w).contains("No messages yet")
+    typed(mut a, mut w, "Hello")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    let _ = a.find("Hello")
+}
+
+test "a picture or a video opens with a press" {
+    let (a, w) = staged([talk([words("a", .Agent, "![The pier](/tmp/pier.png)\n\n![Tide](/tmp/tide.mp4)")])])
+    let told = read_out(w)
+    assert told.contains("Picture: The pier") && told.contains("Video: Tide")
+    let shot = a.s.talks[0].near[0].shots[1].at
+    let (x, y) = (a.s.view.x + 16.0 + shot.x + 5.0, a.s.view.y + shot.y + 5.0)
+    play(mut a, mut w, [.Down { x, y }, .Up { x, y }])
+    assert a.outs.any({ o => o is .Open { url } && url == "/tmp/tide.mp4" })
+}
+
+test "the measured messages are read as they are written" {
+    let lines = std.json.decode<Lines>("{\"messages\": [{\"id\": \"m1\", \"who\": \"tool\", \"text\": \"ls pier\", \"output\": \"ladder\"}, {\"id\": \"m2\", \"who\": \"captain\", \"text\": \"All green 🎉\", \"output\": null}, {\"id\": \"m3\", \"who\": \"you\", \"text\": \"Good\", \"output\": null}]}")?
+    let items = lines.items()
+    same(line_of(items[0]), "Ran ls pier")
+    assert items[1].body is .Words { who: .Agent, .. } && items[2].body is .Words { who: .You, .. }
+    same(items[1].source(), "All green 🎉")
+}
+
+test "the conversation of the Rust app's picture says the same here" {
+    let (a, w) = staged([store()])
+    a.s.index = store_links()
+    a.t = kit.Theme.new(.Light)
+    heard(mut a, mut w, .Scroll { what: .Home })
+    let told = read_out(w)
+    while !a.s.place().1 {
+        play(mut a, mut w, [.Wheel { x: 400.0, y: 300.0, dy: 200.0 }])
+        told.push(read_out(w))
+    }
+    for one in ["Can you move sessions to the new store? See PLA-142.", "Button: Thought, closed", "Button: Edited store.rs, closed", "Button: Ran cargo test -p store, failed, open", "test result: FAILED. 430 passed; 1 failed", "Searched for sessions", "One thing to decide: PLA-142 asks for a flag, and I left it out.", "Picture: The board after the switch", "Video: A drag, start to end", "Button: Open board"] {
+        if !told.contains(one) { same(told, one) }
+    }
+}

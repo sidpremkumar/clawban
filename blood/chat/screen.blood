@@ -1,0 +1,454 @@
+/// The chat screen: its conversations, the one box to write in, and what is done in them. It answers with `Out`s.
+namespace chat
+
+/// What only the app can do. `Screen.take` hands these over.
+pub enum Out {
+    /// The user wrote this. `pictures` are paths.
+    Send { chat: str, text: str, pictures: Vec<str> }
+    Stop { chat: str }
+    Answer { chat: str, item: str, text: str }
+    /// The view is near the top: `Talk.older` takes what comes.
+    Older { chat: str }
+    Open { url: str }
+    Copy { text: str }
+    Say { text: str, urgent: bool }
+    Menu { x: f32, y: f32, selected: bool, link: Option<str>, seq: u64 }
+    /// For the box in `slot`; what is heard of it comes back with `In.Typed`.
+    Box { slot: u32, order: kit.composer.Order }
+    /// A picture came near the view, or left it. `In.Picture` answers with its pixels.
+    Picture { path: str }
+    DropPicture { path: str }
+}
+
+/// Places are points in the window.
+@derive(Copy)
+pub enum Hand {
+    Down { x: f32, y: f32, clicks: u32, extend: bool, seq: u64, part: u32, bit: u32 }
+    Right { x: f32, y: f32 }
+    Move { x: f32, y: f32 }
+    Up
+    Copy
+    All { seq: u64 }
+    /// Code or a table goes sideways: how far, and where the pointer is.
+    Slide { x: f32, y: f32, by: f32 }
+}
+
+pub enum In {
+    Scroll { what: kit.ScrollIn }
+    Hand { it: Hand }
+    Fold { id: u64 }
+    Did { seq: u64, part: u32, bit: u32, act: kit.text.Act }
+    /// The word "Copied" goes again, unless something else was copied since.
+    CopiedOver { count: u64 }
+    /// The pointer drags past an edge of the view.
+    Creep
+    Latest
+    Show { pick: kit.Pick }
+    Open { url: str }
+    CopyLink { url: str }
+    CopySelected
+    CopyMessage { seq: u64 }
+    Press { on: kit.composer.Press }
+    Typed { slot: u32, heard: kit.composer.Heard }
+    Choose { ix: u64 }
+    Light { ix: u64 }
+    /// A picture was pasted into the box, or taken out again.
+    Attach { path: str }
+    Detach { ix: u64 }
+    Pick { ix: u64 }
+    Own { what: kit.FieldIn }
+    Reply
+    Aside { on: bool }
+    Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
+    Seen { seen: bool }
+}
+
+pub struct Screen {
+    pub talks: Vec<Talk>
+    pub now: u64 = 0
+    pub names: Vec<Name> = []
+    pub index: kit.text.LinkIndex = kit.text.LinkIndex {}
+    /// The widest a line gets; 0 is as wide as the window.
+    pub readable: f32 = 860.0
+    /// Where `draw` puts it.
+    id: ui.Id
+    bars: kit.Bars = .WhenScrolling
+    sizes: kit.text.Sizes = kit.text.Sizes {}
+    outs: Vec<Out> = []
+    /// Where the list is in the window.
+    view: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    /// The names over the box, and which has the light. `shut` is the draft it was closed for.
+    listed: Vec<Name> = []
+    light: u64 = 0
+    typed: u64 = 0
+    shut: str = ""
+    /// The code copied last: its row and text, its pane, and how many there were before.
+    copied: Copied = Copied {}
+    copies: u64 = 0
+    creeping: bool = false
+    hidden: bool = false
+    pixels: Vec<Pixels> = []
+}
+
+/// The code that was copied last.
+@derive(Copy)
+struct Copied { row: u64 = 0, bit: u32 = 0, pane: u32 = 0 }
+
+/// A picture near the view, and its pixels once the app has them.
+struct Pixels { path: str, image: Option<ui.ImageId> = .None }
+
+const EDGE: f32 = 16.0
+
+/// `id` is where `draw` is called: the scope around it.
+pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
+
+/// Hands on what an update of the chat's asked for, as messages of the app's own.
+pub fn hand_on<Msg>(move mine: ui.Cmds<In>, mut cmds: ui.Cmds<Msg>, wrap: |move In| -> Msg from {}) {
+    while mine.pop() is .Some(effect) {
+        match move effect {
+            .After { delay_ns, msg } => cmds.after(std.time.nanos(delay_ns), wrap(move msg))
+            .Focus { key } => cmds.focus(key)
+            // The chat asks for nothing else.
+            _ => {}
+        }
+    }
+}
+
+/// The slots of its boxes, to close them with the screen.
+pub fn Screen.slots(s: Screen) -> Vec<u32> { [slot_of(ix) for ix in 0..s.talks.len()] }
+
+/// Every conversation has a box of its own, so what is heard late still goes to the right one.
+fn slot_of(ix: u64) -> u32 { ix.to_u32() + 1 }
+
+pub fn Screen.take(mut s: Screen) -> Vec<Out> {
+    for ix in 0..s.talks.len() { for order in move s.talks[ix].draft.take_orders() { s.outs.push(.Box { slot: slot_of(ix), order: move order }) } }
+    std.mem.replace(mut s.outs, [])
+}
+
+pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) { s.bars = bars }
+
+pub fn Screen.list_id(s: Screen) -> ui.Id { s.id.child("chat").child("body").child("messages") }
+
+fn Screen.column(s: Screen, w: f32) -> f32 {
+    let all = std.num.max(w - EDGE * 2.0, 60.0)
+    if s.readable > 0.0 { std.num.min(all, s.readable - EDGE * 2.0) } else { all }
+}
+
+/// Before a frame: lays out what is near the view, and finds what was pointed at.
+pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+    let now = s.now
+    if s.talks[now].dressed != .Some((t.look, t.zoom.factor())) {
+        s.talks[now].dressed = .Some((t.look, t.zoom.factor()))
+        let hint = "Message ${s.talks[now].who}, @ for a card…"
+        s.talks[now].draft.dress(hint, t)
+    }
+    if s.hidden { return }
+    let room = Room { w: s.column(w), zoom: t.zoom.factor() }
+    s.talks[s.now].lay_near(room, t, s.index, mut s.sizes, measure)
+    s.talks[s.now].settle(t, s.index, mut s.sizes, mut s.outs, measure, stops)
+    s.want_pictures()
+}
+
+/// Asks for the pixels of pictures that came near the view, and lets go of the others'.
+priv fn Screen.want_pictures(mut s: Screen) {
+    let wanted = if s.hidden { [] } else { s.talks[s.now].wanted() }
+    let had = std.mem.replace(mut s.pixels, [])
+    for p in move had { if wanted.contains(p.path) { s.pixels.push(move p) } else { s.outs.push(.DropPicture { path: p.path.clone() }) } }
+    for path in move wanted {
+        if s.pixels.view_of().any({ p => p.path == path }) { continue }
+        s.outs.push(.Picture { path: path.clone() })
+        s.pixels.push(Pixels { path: move path })
+    }
+}
+
+/// After a layout; for true the loop lays out again.
+pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
+    let id = s.list_id()
+    let .Some(node) = scene.slab.v.decl.find(id) else { return false }
+    s.view = scene.slab.laid.target[node.to_u64()]
+    let changed = s.talks[s.now].scroll.measured(scene, id)
+    // The rows moved under a pointer that didn't.
+    if changed && s.talks[s.now].sel.dragging { s.drag() }
+    let c = s.talks[s.now]
+    if c.has_older && !c.asked_older && c.scroll.offset() < c.scroll.view() {
+        s.outs.push(.Older { chat: c.key.clone() })
+        s.talks[s.now].asked_older = true
+    }
+    changed
+}
+
+/// How far the conversation is scrolled, and whether that is its end.
+pub fn Screen.place(s: Screen) -> (f32, bool) { (s.talks[s.now].scroll.offset(), s.talks[s.now].scroll.at_end()) }
+
+/// The row at a point of the window, and where in it. Past the edges of the view it is the row at the edge.
+fn Screen.spot(s: Screen, x: f32, y: f32) -> Option<Spot> {
+    let c = s.talks[s.now]
+    if c.rows.len() == 0 { return .None }
+    let inside = std.num.clamp(y - s.view.y, 0.0, std.num.max(s.view.h - 1.0, 0.0)) + c.scroll.offset()
+    let (low, high) = (0u64, c.rows.len() - 1)
+    while low < high {
+        let middle = (low + high + 1) / 2
+        if c.scroll.top(middle) <= inside { low = middle } else { high = middle - 1 }
+    }
+    let left = s.view.x + ((s.view.w - c.laid_for.w) / 2.0).round()
+    .Some(Spot { seq: c.rows[low].seq, part: c.rows[low].part, x: x - left, y: inside - c.scroll.top(low) })
+}
+
+priv fn Screen.drag(mut s: Screen) {
+    let (x, y) = (s.talks[s.now].sel.x, s.talks[s.now].sel.y)
+    let .Some(at) = s.spot(x, y) else { return }
+    let dos = s.talks[s.now].sel.dos.len()
+    if dos > 0 && s.talks[s.now].sel.dos[dos - 1] is .Drag { .. } { s.talks[s.now].sel.dos.truncate(dos - 1) }
+    s.talks[s.now].sel.dos.push(.Drag { at })
+}
+
+/// How far the pointer is past an edge of the view while it drags: below zero above it.
+priv fn Screen.beyond(s: Screen) -> f32 {
+    let y = s.talks[s.now].sel.y
+    if y < s.view.y { y - s.view.y } else { std.num.max(y - s.view.y - s.view.h, 0.0) }
+}
+
+pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
+    let now = s.now
+    match move msg {
+        .Scroll { what } => {
+            s.talks[now].scroll.on(what, mut cmds, { what => .Scroll { what } })
+            if s.talks[now].sel.dragging { s.drag() }
+        }
+        .Hand { it } => s.hand(it, mut cmds)
+        .Creep => {
+            s.creeping = false
+            let far = s.beyond()
+            if !s.talks[now].sel.dragging || far == 0.0 { return }
+            let c = s.talks[now]
+            let to = c.scroll.offset() + std.num.clamp(far / 3.0, -40.0, 40.0)
+            s.talks[now].scroll.to(to)
+            s.drag()
+            s.creep(mut cmds)
+        }
+        .Fold { id } => s.talks[now].toggle(id)
+        .Did { seq, part, bit, act } => {
+            let ix = s.talks[now].row_of(seq, part)
+            let .Some(at) = s.talks[now].near_of(s.talks[now].rows[ix]) else { return }
+            let l = s.talks[now].near[at].bits[bit.to_u64()].laid
+            match act {
+                .Open { link } => s.outs.push(.Open { url: l.links[link.to_u64() - 1].clone() })
+                .CopyCode { pane } => {
+                    let .Some(r) = l.panes[pane.to_u64() - 1].code else { return }
+                    s.outs.push(.Copy { text: l.text[r.from..r.to].clone() })
+                    s.copied = Copied { row: s.talks[now].rows[ix].key(), bit, pane }
+                    s.copies += 1
+                    cmds.after(std.time.millis(1500), .CopiedOver { count: s.copies })
+                }
+            }
+        }
+        .CopiedOver { count } => if count == s.copies { s.copied = Copied {} }
+        .Latest => s.talks[now].scroll.to_end()
+        .Show { pick } => {
+            s.show(pick.ix)
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Open { url } => s.outs.push(.Open { url: move url })
+        .CopyLink { url } => s.outs.push(.Copy { text: move url })
+        .CopySelected => s.talks[now].sel.dos.push(.Copy)
+        .CopyMessage { seq } => s.outs.push(.Copy { text: s.talks[now].item(seq).source() })
+        .Press { on } => match on {
+            .Send => s.send(now)
+            .Stop => s.outs.push(.Stop { chat: s.talks[now].key.clone() })
+            .Focus => s.talks[now].draft.focus()
+        }
+        .Typed { slot, heard } => {
+            let ix = slot.to_u64() - 1
+            if ix >= s.talks.len() { return }
+            if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.id.child("chat").child("write").child("middle"), "box")) }
+            let sendable = s.talks[ix].sendable()
+            match s.talks[ix].draft.hear(move heard, sendable) {
+                // Nothing talks to an engine yet, so there is no turn to steer.
+                .Some(.Send) | .Some(.Steer) => s.send(ix)
+                .Some(.List { key }) => if ix == now { s.list_key(key) }
+                .Some(.Look) => if ix == now { s.look() }
+                .None => {}
+            }
+        }
+        .Choose { ix } => s.choose(ix)
+        .Light { ix } => s.light = ix
+        .Attach { path } => s.talks[now].attached.push(move path)
+        .Detach { ix } => if ix < s.talks[now].attached.len() { let _ = s.talks[now].attached.try_remove(ix) }
+        .Pick { ix } => {
+            s.talks[now].picked = .Some(ix)
+            s.talks[now].own = ui.TextField {}
+        }
+        .Own { what } => match what {
+            .Change { change } => {
+                let _ = s.talks[now].own.apply_change(change)
+                if s.talks[now].own.value != "" { s.talks[now].picked = .None }
+            }
+            .Submit => s.reply()
+            .Escape | .Leave => {}
+        }
+        .Reply => s.reply()
+        .Aside { on } => s.talks[now].aside = on
+        .Picture { path, image, w, h } => {
+            let known = s.talks[now].size_of(path)
+            if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image }
+            if w > 0.0 && known != .Some((w, h)) {
+                let _ = s.talks[now].pictures.insert(path.clone(), (w, h))
+                for n in move std.mem.replace(mut s.talks[now].near, []) { if !n.shots.view_of().any({ shot => shot.path == path }) { s.talks[now].near.push(move n) } }
+            }
+        }
+        .Seen { seen } => {
+            s.hidden = !seen
+            // Nobody sees it: only the words themselves stay in memory.
+            if !seen {
+                s.talks[now].near = []
+                s.sizes = kit.text.Sizes {}
+                s.want_pictures()
+            }
+        }
+    }
+}
+
+priv fn Screen.creep(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    if s.creeping || s.beyond() == 0.0 { return }
+    s.creeping = true
+    cmds.after(std.time.millis(16), .Creep)
+}
+
+priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
+    let now = s.now
+    match hand {
+        .Down { x, y, clicks, extend, seq, part, bit } => {
+            let .Some(at) = s.spot(x, y) else { return }
+            let grain: kit.text.Grain = if clicks <= 1 { .Letter } else if clicks == 2 { .Word } else { .Paragraph }
+            s.talks[now].sel.dos.push(.Press { at, grain, extend })
+            s.talks[now].sel.dragging = true
+            s.talks[now].sel.grip = .Some((seq, part, bit))
+            s.talks[now].sel.x = x
+            s.talks[now].sel.y = y
+        }
+        .Right { x, y } => {
+            let .Some(at) = s.spot(x, y) else { return }
+            s.talks[now].sel.dos.push(.Menu { at, x, y })
+        }
+        .Move { x, y } => {
+            if !s.talks[now].sel.dragging { return }
+            s.talks[now].sel.x = x
+            s.talks[now].sel.y = y
+            s.drag()
+            s.creep(mut cmds)
+        }
+        .Up => {
+            if !s.talks[now].sel.dragging { return }
+            s.talks[now].sel.dragging = false
+            s.talks[now].sel.grip = .None
+            let (x, y) = (s.talks[now].sel.x, s.talks[now].sel.y)
+            let .Some(at) = s.spot(x, y) else { return }
+            s.talks[now].sel.dos.push(.Release { at })
+        }
+        .Copy => s.talks[now].sel.dos.push(.Copy)
+        .All { seq } => s.talks[now].sel.whole(seq)
+        .Slide { x, y, by } => {
+            let .Some(at) = s.spot(x, y) else { return }
+            let row = s.talks[now].rows[s.talks[now].row_of(at.seq, at.part)]
+            let .Some(ix) = s.talks[now].near_of(row) else { return }
+            for i in 0..s.talks[now].near[ix].bits.len() {
+                let (left, top) = (s.talks[now].near[ix].bits[i].x, s.talks[now].near[ix].bits[i].y)
+                if s.talks[now].near[ix].bits[i].laid.slide(at.x - left, at.y - top, by) { return }
+            }
+        }
+    }
+}
+
+/// Shows another conversation.
+fn Screen.show(mut s: Screen, ix: u64) {
+    if ix == s.now || ix >= s.talks.len() { return }
+    s.talks[s.now].near = []
+    s.talks[s.now].sel = Selection {}
+    s.now = ix
+    s.shut = ""
+    s.look()
+}
+
+/// Sends what is written in conversation `now`, which needn't be the one that shows.
+priv fn Screen.send(mut s: Screen, now: u64) {
+    if !s.talks[now].sendable() { return }
+    let text = s.talks[now].draft.markdown().trim()
+    let pictures = std.mem.replace(mut s.talks[now].attached, [])
+    let id = "sent-${s.talks[now].first + s.talks[now].items.len()}"
+    s.talks[now].put(Item { id, body: .Words { who: .You, text: text.clone(), pictures: pictures.clone() } })
+    s.talks[now].scroll.to_end()
+    s.talks[now].aside = false
+    s.outs.push(.Send { chat: s.talks[now].key.clone(), text, pictures: move pictures })
+    s.talks[now].draft.set("")
+    if now == s.now { s.look() }
+}
+
+/// Opens or closes the list of names as what is typed asks for it.
+priv fn Screen.look(mut s: Screen) {
+    let now = s.now
+    let text = s.talks[now].draft.markdown()
+    let query = if text == s.shut && !text.is_empty() { Option<str>.None } else { token(text, s.talks[now].draft.caret()) }
+    let was = s.listed.len()
+    s.listed = if query is .Some(q) { found(s.names, q) } else { [] }
+    s.typed = if query is .Some(q) { q.len() + 1 } else { 0 }
+    if s.light >= s.listed.len() || was == 0 { s.light = 0 }
+    let open = s.listed.len() > 0
+    s.talks[now].draft.open_list(open)
+}
+
+priv fn Screen.list_key(mut s: Screen, key: kit.composer.ListKey) {
+    let n = s.listed.len()
+    if n == 0 { return }
+    match key {
+        .Up => s.light = (s.light + n - 1) % n
+        .Down => s.light = (s.light + 1) % n
+        .Tab | .Submit => s.choose(s.light)
+        .Escape => {
+            s.shut = s.talks[s.now].draft.markdown()
+            s.look()
+        }
+    }
+}
+
+priv fn Screen.choose(mut s: Screen, ix: u64) {
+    if ix >= s.listed.len() { return }
+    let link = s.listed[ix].link.clone()
+    let (now, typed) = (s.now, s.typed)
+    s.talks[now].draft.complete(typed, "$link ")
+    s.talks[now].draft.focus()
+    s.look()
+}
+
+/// What answers the question that waits: what was typed, or what was picked.
+fn Screen.answer(s: Screen) -> str {
+    let c = s.talks[s.now]
+    let own = c.own.value.trim()
+    if !own.is_empty() { return own }
+    let (.Some(ix), .Some(at)) = (c.picked, c.waiting()) else { return "" }
+    if c.items[at].body is .Question { choices, .. } { choices[ix].label.clone() } else { "" }
+}
+
+priv fn Screen.reply(mut s: Screen) {
+    let said = s.answer()
+    let now = s.now
+    let .Some(at) = s.talks[now].waiting() else { return }
+    if said.is_empty() { return }
+    let seq = s.talks[now].first + at
+    match move std.mem.replace(mut s.talks[now].items[at].body, .Thought { text: "" }) {
+        .Question { text, choices, .. } => s.talks[now].items[at].body = .Question { text, choices, answer: said.clone() }
+        other => s.talks[now].items[at].body = move other
+    }
+    s.talks[now].items[at].state = .Done
+    let row = s.talks[now].row_of(seq)
+    s.talks[now].rows[row].rev += 1
+    s.talks[now].picked = .None
+    s.talks[now].own = ui.TextField {}
+    s.outs.push(.Answer { chat: s.talks[now].key.clone(), item: s.talks[now].items[at].id.clone(), text: said })
+}
+
+/// Message `id` of conversation `chat` is whole. It is announced, once.
+pub fn Screen.finish(mut s: Screen, chat: u64, id: str) {
+    let text = s.talks[chat].finish(id)
+    s.talks[chat].running = false
+    s.outs.push(.Say { text, urgent: false })
+}

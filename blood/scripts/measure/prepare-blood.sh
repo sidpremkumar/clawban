@@ -23,7 +23,7 @@ set_key CFBundleExecutable -string blood-two-screens
 set_key CFBundlePackageType -string APPL
 set_key NSHighResolutionCapable -bool true
 # 3a and 3b each take their word out here once their screen is real; empty when both are.
-stand_ins="board and chat"
+stand_ins="board"
 [ -z "$stand_ins" ] || set_key MeasuredStandIns -string "$stand_ins"
 # Figures of a build with changes that aren't in the commit must say so.
 changed="$([ -z "$(git status --porcelain -- .)" ] || echo ", changed since")"

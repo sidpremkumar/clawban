@@ -1,0 +1,21 @@
+/// Which pictures a chat may have read. A message can name any path, so whatever isn't surely a picture's stays a frame with a
+/// name. The shell looks at the file itself: that it is one, how large it is, and that it decodes.
+namespace chat
+
+/// Whether `path` may be read for a picture: by the rule of the message parser, whoever the path came from. It has `~/` as it
+/// was written, as only the shell knows the user's folder.
+fn readable(path: str) -> bool {
+    if path.contains("\0") { return false }
+    // The parser reads an address, in which "%" starts a letter's number.
+    if kit.text.media_at(path.replace("%", "%25"), "") is .Some(m) { m.kind is .Image && !m.remote && m.at == path } else { false }
+}
+
+priv fn is_plain(name: str) -> bool { !name.is_empty() && name.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) == name.len() }
+
+/// Where T3 keeps a picture that was sent along. Its id comes out of a message, so one that isn't plain letters and numbers
+/// names nothing: it could lead out of the folder.
+pub fn stored(folder: str, id: str, kind: str) -> Option<str> {
+    if !is_plain(id) || !is_plain(kind) { return .None }
+    let path = "$folder/$id.$kind"
+    if readable(path) { .Some(path) } else { .None }
+}
