@@ -40,6 +40,18 @@ what the clock starts belongs to `monitor`.
 | `clawban-integrations/src/linear/sync/property_tests.rs` `no_edit_is_dropped_without_a_word` | `linear/any_tests.blood` "any mix of edits on both sides settles in one sync, and none of the user's is lost without a word" |
 | `clawban-integrations/src/linear/sync/property_tests.rs` `a_refused_edit_is_undone_and_reported` | `linear/any_tests.blood` "whatever Linear refuses is told by the card's name" |
 
+### Going back to the Rust app
+
+A note `new:<card>:<when>:<id>` stands in `linearSync` under a key that is no issue's id. The Rust app isn't harmed by it, by its
+code: a `LinearIssueId` is any text and the note has all of an `AgreedIssue`, so the file is read whole; `plan` goes through the
+cards and Linear's issues and only looks entries up by an issue's id, so nothing is archived or removed for it; `Applier::agree`
+keeps only the entries of linked issues, so the first pass drops it. The card has no issue yet and gets one, as it always did there.
+
+### Known gap
+
+When the answer to a new issue got lost with a sign-in, whose server takes no id of ours, and somebody renames that very issue in
+Linear before the next pass, it isn't recognized as the card's: it gets a card of its own, and the first card a second issue.
+
 ## Asking Linear
 
 | Rust test | Blood |
