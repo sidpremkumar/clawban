@@ -238,7 +238,8 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
         }
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
-        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { move command }, by_user: ask.by == .User && is_theirs, asked_by })
+        let change: str = if is_kept && answers_late(ask.command) && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
+        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { move command }, by_user: ask.by == .User && is_theirs, asked_by, change })
     }
     drop_completed(mut kept.value, at)
     // Before it is kept: the same change again hears what was so the first time.
@@ -305,6 +306,11 @@ priv fn seat_as(by: data.Caller) -> Option<(base.Id<base.of.Board>, data.Seat)> 
         .MissionMate { board, mission } => .Some((board, .MissionMate(mission)))
         .User | .Agent | .CardAgent { .. } | .Clawban => .None
     }
+}
+
+/// The rules may put a message in other words. It is still the one whose end somebody waits for.
+priv fn is_their_message(asked: data.Command, command: data.Command) -> bool {
+    asked is .Agent(.Send { thread, .. }) && command is .Agent(.Send { thread: there, .. }) && data.same_thread(thread, there)
 }
 
 /// The user's words to a coordinator, with what waits for the user, so that an answer in the chat settles that too.
