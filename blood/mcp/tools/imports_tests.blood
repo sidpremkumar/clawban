@@ -25,13 +25,12 @@ test "an issue becomes a card, or the one that is there is shown" {
     let w: World = world()
     w.open = .Some(GARDEN)
     w.cards[1].imported_from = .Some(json.keep(an_issue("GAR-42")))
-    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let did: Did = brings(w, "import_linear_issue", r#"{"issue":"https://linear.app/example/issue/gar-42/a-title","column":"doing"}"#)
-    assert did.commands() == [.Card(.ImportIssue { board, issue: "GAR-42", column: .Some(in_garden(1)) })]
+    assert did.commands() == [.Card(.ImportIssue { board: garden(), issue: "GAR-42", column: .Some(in_garden(1)) })]
     assert did.words() == "Imported GAR-42 to \"Garden\" · Doing. [Open in Clawban](clawban://card/${card_id(12)})\nIt stays local: edits don't sync and deleting it doesn't touch Linear."
     assert did.at("added") == "true" && did.at("board") == "Garden" && did.at("card.imported_from.identifier") == "GAR-42" && did.at("card.column") == "Doing" && did.at("card.linear") == ""
     let again: Did = with_engine(w, a_call("import_linear_issue", r#"{"issue":"gar-42"}"#, .Agent, false), brought(12, ["That issue is on this board already."]))
-    assert again.commands() == [.Card(.ImportIssue { board, issue: "GAR-42", column: .None })] && again.at("added") == "false"
+    assert again.commands() == [.Card(.ImportIssue { board: garden(), issue: "GAR-42", column: .None })] && again.at("added") == "false"
     assert again.words() == "GAR-42 is already on \"Garden\"; nothing added. [Open in Clawban](clawban://card/${card_id(12)})"
     for (args, why) in [("{}", "Missing `issue`."), (r#"{"issue":"that one"}"#, "\"that one\" isn't a Linear issue identifier"), (r#"{"issue":"GAR-41","column":"nowhere"}"#, "No column \"nowhere\"")] { assert brings(w, "import_linear_issue", args).is_no(why) }
     // Nothing is made yet, so nobody should try again.
