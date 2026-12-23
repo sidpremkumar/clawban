@@ -191,6 +191,13 @@ pub fn Agent.is_working(agent: Agent) -> bool {
     agent.status.is_active() || agent.background_work.is_some() || (agent.runs_in() == .T3 && agent.status == .Waiting && !agent.needs_input())
 }
 
+/// It is in a run, or stopped in the middle of one to wait. In a mission it has one of the parallel places. One whose run is over and
+/// that only watches something, such as its checks, has none: it changes no files, so the next stage needn't wait for it.
+pub fn Agent.holds_a_place(agent: Agent) -> bool { agent.status.is_active() || agent.status == .Waiting || agent.needs_input() }
+
+/// The same, or its run is over and something it started goes on. Another agent beside it would be in its way.
+pub fn Agent.is_live(agent: Agent) -> bool { agent.holds_a_place() || agent.background_work.is_some() }
+
 /// Its own thread sees everything of that pull request but the merge itself. T3 says it as "Watching PR #12" or "Watching PRs #7, #12".
 pub fn Agent.watches_pull(agent: Agent, number: u64) -> bool {
     let work: str = agent.background_work ?? ""

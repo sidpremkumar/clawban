@@ -58,8 +58,7 @@ test "what got stuck shows on its board, and only the user has the Inbox sent ag
 test "with the user's words go the open questions they may answer, a mission's own first for its mate" {
     let w: data.Workspace = at_work(.Running)
     in_mission(mut w, .Build)
-    let all: Vec<data.InboxItem> = [an_item("ib-1", .Decision), an_item("ib-2", .Fyi), data.InboxItem { card_id: .Some(c(1)), digested_at: at(0), ..an_item("ib-3", .Action) }]
-    w.boards[0].value.inbox = [json.keep(item.clone()) for item in all]
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision)), json.keep(an_item("ib-2", .Fyi)), json.keep(data.InboxItem { card_id: .Some(c(1)), digested_at: at(0), ..an_item("ib-3", .Action) })]
     let fence: base.Fence = a_fence(now())?
     // A captain hears of the new ones in its digest.
     for (seat, lists) in [(data.Seat.Captain, "ib-3"), (.Minion, ""), (.MissionMate(n<base.of.Mission>(1)), "ib-3 ib-1")] {

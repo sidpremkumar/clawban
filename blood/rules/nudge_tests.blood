@@ -39,16 +39,15 @@ test "a reminder is for work that waits and that nobody brought to the user" {
         ("failed", "its agent failed 10m ago"), ("failed, settled", ""), ("running", ""), ("paused", ""), ("in Done", ""), ("hands-off", ""), ("board is done", "")
         ("asked", ""), ("asked and answered", ""), ("asked before", "its agent finished"), ("about another card", "its agent finished"), ("no minion", "clawban_notify_user")
     ] {
-        let agent: data.Agent = data.Agent { last_finished_at: .Some(NOW), ..an_agent("t-1", if like.starts_with("failed") { .Failed } else if like == "running" { .Running } else { .Completed }) }
-        if like.starts_with("failed") { agent.failed_at = .Some(NOW) }
-        if like == "failed, settled" { agent.settled = .Some(true) }
+        let how: data.AgentStatus = if like.starts_with("failed") { .Failed } else if like == "running" { .Running } else { .Completed }
+        let agent: data.Agent = data.Agent { failed_at: if how == .Failed { .Some(NOW) } else { .None }, last_finished_at: .Some(NOW), settled: .Some(like == "failed, settled"), ..an_agent("t-1", how) }
         if like == "paused" { agent.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW) })) }
         let w: data.Workspace = with_work(agent)
         if like == "in Done" { w.cards[0].value.column_id = col(GARDEN, 3) }
         if like == "hands-off" { w.cards[0].value.hands_off = .Some(true) }
         if like == "board is done" { w.boards[0].value.completed_at = .Some(NOW) }
         if like == "no minion" { w.boards[0].value.minion = .None }
-        let item: data.InboxItem = data.InboxItem { card_id: .Some(n<base.of.Card>(if like == "about another card" { 2 } else { 1 })), ..an_item("ib-1", .Decision) }
+        let item: data.InboxItem = data.InboxItem { card_id: .Some(c(if like == "about another card" { 2 } else { 1 })), ..an_item("ib-1", .Decision) }
         if like is "asked and answered" | "asked before" { item.resolved_at = .Some(NOW) }
         if like == "asked before" { item.created_at = base.Moment { ms: NOW.ms - 1 } }
         if like.starts_with("asked") || like == "about another card" { w.boards[0].value.inbox = [json.keep(item)] }

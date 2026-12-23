@@ -177,6 +177,9 @@ budget in `scripts/budget.txt`.
   names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
+  - `Noticed.Watched` says which pull requests a seat may be told of now. When that is, is `monitor`'s to say: settled, and at a lull in
+    the chat (`Run.is_quiet`). What is news, and to whom it isn't told, is the rules';
+    a merge can be told a second time when the hearer's own message ended the watch.
   - `Noticed.Clock` says only that time went by: every 15 seconds while a board with a captain and a minion has something in its Inbox
     that somebody may still have to hear of, once a minute while a card or another board's item waits, and otherwise never. The rules
     count reminders and notices themselves, so one that changes nothing is neither saved nor told.

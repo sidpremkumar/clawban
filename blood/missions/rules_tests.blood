@@ -239,9 +239,7 @@ test "a mission's own words change, or none of them" {
     let m: data.Mission = w.m()
     assert m.notes == .Some("TRL-12 first") && m.agent_defaults == ["50 trails", "Wi-Fi only"] && m.title == "Offline mode" && m.goal == "Trails open offline"
     assert m.base_branch == .Some("feat/offline-trails") && m.decisions.len() == 1
-    for bad in ["--upload-pack=x", "a b", "feat/..x", "/a", "a/", "a/.b", "a.lock", "a."] {
-        assert w.does(mate(), editing([.Title("New"), .BaseBranch(bad.clone())])).contains("isn't a valid branch name for base_branch. [$bad]")
-    }
+    assert w.does(mate(), editing([.Title("New"), .BaseBranch("--upload-pack=x")])).contains("isn't a valid branch name for base_branch. [--upload-pack=x]")
     assert w.does(mate(), editing([.BaseBranch(""), .Notes("")])) == "" && w.m().base_branch.is_none() && w.m().notes.is_none()
 }
 

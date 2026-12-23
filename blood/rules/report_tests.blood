@@ -51,16 +51,16 @@ test "an agent's news goes to its mission's mate, else to the minion, else to th
     // What the board is like, and who hears that the agent finished.
     let cases: Vec<(str, str)> = [
         ("", "minion"), ("no minion", "captain"), ("nobody", ""), ("mission", "mission mate"), ("mission is over", "minion"), ("mate has left", "minion")
-        ("hands-off", ""), ("notes are off", ""), ("board is done", ""), ("is the minion", ""), ("is the mate", "")
+        ("hands-off", ""), ("notes are off", ""), ("board is done", ""), ("is the minion", ""), ("is the mate", ""), ("was the mate", "minion")
     ]
     for (like, who) in cases {
-        let thread: str = if like == "is the minion" { "mcp:Minion" } else if like == "is the mate" { "mate" } else { "t-1" }
+        let thread: str = if like == "is the minion" { "mcp:Minion" } else if like is "is the mate" | "was the mate" { "mate" } else { "t-1" }
         let w: data.Workspace = with_work(data.Agent { last_message: .Some("Done."), ..an_agent(thread, .Completed) })
         if like is "no minion" | "nobody" { w.boards[0].value.minion = .None }
         if like == "nobody" { w.boards[0].value.captain = .None }
-        if like is "mission" | "mate has left" | "is the mate" | "hands-off" { in_mission(mut w, .Build) }
+        if like is "mission" | "mate has left" | "is the mate" | "was the mate" | "hands-off" { in_mission(mut w, .Build) }
         if like == "mission is over" { in_mission(mut w, .Done) }
-        if like == "mate has left" {
+        if like is "mate has left" | "was the mate" {
             let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: text_of("mate") }
             w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: .Some(json.keep(left)), phase: .Build, title: "Grow" })])
         }
@@ -96,8 +96,7 @@ test "a line names the card and what happened, and others' words are marked and 
         (.UserWrote { text: "Use\nclay", via: .Clawban }, .Running, "(in Clawban, not through you) — \"Use clay\"")
     ]
     for (what, status, says) in cases {
-        let w: data.Workspace = with_work(an_agent("t-1", status))
-        let lines: Vec<str> = [line.clone() for line in hears(mut w, [what.clone()], .None) if line.starts_with("minion: ")]
+        let lines: Vec<str> = [line.clone() for line in hears(mut with_work(an_agent("t-1", status)), [what.clone()], .None) if line.starts_with("minion: ")]
         std.test.assert_eq(says, lines.len(), 1)
         std.test.assert_eq(says, lines[0].contains(says), true)
     }
@@ -105,8 +104,7 @@ test "a line names the card and what happened, and others' words are marked and 
         ("BRANCH_ALREADY_EXISTS: b", "A git branch with this name (fix-tap) already exists"), ("worktreeLayout in t3.json isn't approved", "Approve it in T3 Code")
         ("The worktree layout command failed", "clove init"), ("Boom", "Check the error")
     ] {
-        let failed: data.Agent = data.Agent { branch: .Some("fix-tap"), failure: .Some(why.clone()), ..an_agent("t-1", .Failed) }
-        assert fix_of(failed).contains(fix)
+        assert fix_of(data.Agent { branch: .Some("fix-tap"), failure: .Some(why.clone()), ..an_agent("t-1", .Failed) }).contains(fix)
     }
     let long: data.Agent = data.Agent { last_message: .Some("x".repeat(5000)), ..an_agent("t-1", .Completed) }
     assert said_of(long, .Asks, fence).len() < 1300 && said_of(long, .Finished, fence).len() < 2400
@@ -133,8 +131,7 @@ test "only a question and a pull request to review reach the user, on a hands-of
             assert !hears(mut w, [what.clone()], .None).any({ line => line.starts_with("user: ") })
         }
     }
-    let rex: data.Workspace = with_work(data.Agent { runtime: .Some(.Rex), ..an_agent("t-1", .Waiting) })
-    assert hears(mut rex, [.Asks], .None)[1].contains("the user's to answer in Rex")
+    assert hears(mut with_work(data.Agent { runtime: .Some(.Rex), ..an_agent("t-1", .Waiting) }), [.Asks], .None)[1].contains("the user's to answer in Rex")
 }
 
 test "what a hands-off card would have said is counted in the log" {
@@ -157,8 +154,7 @@ test "whoever wrote to the agent gets its answer, though its news goes to somebo
         (.Some(.Captain), .PullMerged { pull: AT_SEVEN }, ["minion"]), (.Some(.Captain), .Asks, ["user", "captain"]), (.Some(.Minion), .Finished, ["minion"]), (.None, .Finished, ["minion"])
     ]
     for (asker, what, who) in cases {
-        let w: data.Workspace = at_work(.Completed)
-        let lines: Vec<str> = hears(mut w, [what.clone()], asker)
+        let lines: Vec<str> = hears(mut at_work(.Completed), [what.clone()], asker)
         std.test.assert_eq("who", [line.split(": ")[0].clone() for line in lines], who)
         if lines.len() == 2 && what == .Finished { assert lines[0].contains("don't put it in the Inbox") && lines[1].contains("agent answered the message you sent it") }
         if lines.len() == 2 && what is .Failed | .Stopped { assert lines[1].contains("tell the user it didn't answer") }

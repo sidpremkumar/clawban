@@ -259,3 +259,19 @@ pub struct ReviewAction { pub command: str, pub id: str, @std.Json(omit_empty: t
 pub fn Board.syncs_with(on: Board, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>) -> bool {
     if on.linear is .Some(link) { link.value.team_id == team && link.value.project_id == project } else { false }
 }
+
+/// What `old` watched is watched by the one that takes over from it, each pull request once, also when that one watches it already.
+pub fn Board.hand_watches(mut board: Board, old: base.TextId<base.of.Thread>, new: base.TextId<base.of.Thread>) {
+    let kept: Vec<json.Kept<PrWatch>> = []
+    let has: std.Set<str> = std.Set.new()
+    for watch in board.watched_prs { if same_thread(watch.value.thread_id, new) { let _ = has.insert(pull_key(watch.value.url)) } }
+    for watch in board.watched_prs {
+        let own: json.Kept<PrWatch> = watch.clone()
+        if same_thread(own.value.thread_id, old) {
+            if !has.insert(pull_key(own.value.url)) { continue }
+            own.value.thread_id = new.clone()
+        }
+        kept.push(own)
+    }
+    board.watched_prs = kept
+}

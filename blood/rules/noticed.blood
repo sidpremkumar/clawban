@@ -9,6 +9,7 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
         .Pulls { pulls, happened } => {
             let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(boards, happened)
             pulls_read(mut boards, pulls, now, mut out)?
+            for b in 0..boards.boards.len() { end_watches(mut boards, b, now.seen.at) }
             // `i` is still its place: a read changes a card's own fields, and neither adds, takes away nor reorders any.
             for (i, told) in news { tell_of(mut boards, i, told, now, mut out)? }
         }
@@ -30,6 +31,7 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
             if boards.cards[i].value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) { boards.cards[i].value.agent = .None }
         }
         .Labelled { card, pull, missing } => labelled(mut boards, card_at(boards, card)?, pull, missing)?
+        .Watched { board, seat, pulls } => tell_watchers(mut boards, board_at(boards, board)?, seat, pulls, now, mut out)?
         .Clock { looks } => {
             remind_all(mut boards, settings, now, mut out)
             for look in looks { triage(mut boards, board_at(boards, look.board) ?? { continue }, look, now, mut out)? }

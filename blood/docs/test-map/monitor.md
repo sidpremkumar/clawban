@@ -279,10 +279,10 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/notify/tests/tidy.rs` `what_a_dry_run_kept_from_the_captain_goes_with_the_item` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `a_captain_hears_when_its_pull_request_can_merge_and_when_it_did` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `checks_that_flap_are_not_told` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/watches.rs` `watches_of_a_replaced_captain_and_old_ones_end` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/watches.rs` `watches_of_a_replaced_captain_and_old_ones_end` | `rules/watched_tests.blood` "each watcher hears of its own pull requests, and one that is over isn't watched any more once that was heard" |
 | `clawban-engine/src/notify/tests/watches.rs` `a_captain_that_watches_a_cards_pull_request_hears_of_it_once` | `rules/report_tests.blood` "a pull request that somebody watches already isn't told twice" |
-| `clawban-engine/src/notify/tests/watches.rs` `a_mission_mates_watch_is_kept_and_told_to_it` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/watches.rs` `a_hands_off_cards_watch_is_not_told_and_others_are` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/watches.rs` `a_mission_mates_watch_is_kept_and_told_to_it` | `rules/watched_tests.blood` "each watcher hears of its own pull requests, and one that is over isn't watched any more once that was heard" |
+| `clawban-engine/src/notify/tests/watches.rs` `a_hands_off_cards_watch_is_not_told_and_others_are` | `rules/watched_tests.blood` "a hands-off card's pull request is told to nobody until the card is given back" |
 | `clawban-engine/src/notify/tests/watches.rs` `hands_off_ends_only_that_cards_watches` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/watches.rs` `a_watch_that_could_not_be_told_is_tried_again_after_a_while` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/sync/suggest.rs` `projects_without_a_board_are_suggested_until_they_are_dismissed` | later: step 6: the pace of Linear, due today and suggestions |
