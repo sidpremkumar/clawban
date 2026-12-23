@@ -130,20 +130,20 @@ fn Watcher.announce(mut w: Watcher, boards: data.Workspace, now: base.Moment) ->
     let next: Option<base.Moment> = .None
     let happened: Vec<data.Happened> = []
     let agents: Vec<OnCard> = agents_on(boards)
-    w.reads.for_each_mut { url, mut read =>
+    w.reads.for_each_mut { key, mut read =>
         let (.Some(since), .Some(pull)) = (read.ready_since, read.pull.clone()) else { return }
         let due: base.Moment = since.plus(READY_FOR)
         if due.ms > now.ms {
             next = sooner(next, .Some(due))
             return
         }
-        let i: u64 = has_pull(agents, url) ?? {
+        let i: u64 = has_pull(agents, key) ?? {
             read.ready_since = .None
             return
         }
         if agents[i].agent.is_working() { return }
         read.ready_since = .None
-        if !read.announced { happened.push(data.Happened { card: agents[i].card, what: .PullReady { pull: url.clone(), title: pull.title.clone() } }) }
+        if !read.announced { happened.push(data.Happened { card: agents[i].card, what: .PullReady { pull: pull.url.clone(), title: pull.title.clone() } }) }
         read.announced = true
     }
     if !happened.is_empty() { let _ = w.say(.Pulls { pulls: [], happened })? }
@@ -157,13 +157,12 @@ fn Watcher.say_watched(mut w: Watcher, boards: data.Workspace) needs { data.Engi
         if board.value.completed_at.is_some() { continue }
         for watch in board.value.watched_prs {
             if watch.value.last_reported.is_some() { continue }
-            let key: str = "${data.thread_key(watch.value.thread_id)} ${watch.value.url}"
+            let key: str = "${data.thread_key(watch.value.thread_id)} ${data.pull_key(watch.value.url)}"
             if w.watches_said.contains(key) {
                 new.push(key)
                 continue
             }
-            let known: Option<data.Pull> = if w.reads.get_view(watch.value.url) is .Some(read) { read.pull.clone() } else { .None }
-            let pull: data.Pull = known ?? { continue }
+            let pull: data.Pull = w.pull_at(watch.value.url) ?? { continue }
             new.push(key)
             pulls.push(pull)
         }

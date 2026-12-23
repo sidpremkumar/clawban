@@ -212,6 +212,19 @@ pub fn Agent.is_all_merged(agent: Agent) -> bool {
     agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
 }
 
+/// Labels for GitHub: split at commas, trimmed, and each once whatever its case, as it was first spelled.
+pub fn tidy_labels(labels: Vec<str>) -> Vec<str> {
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<str> = []
+    for entry in labels {
+        for part in entry.split(",") {
+            let label: str = part.trim()
+            if !label.is_empty() && seen.insert(std.text.lower(label)) { out.push(label) }
+        }
+    }
+    out
+}
+
 /// Whether `new` failed in a way that `old` hadn't, also when it failed, ran and failed again between two looks. One that has failed
 /// without a reason is an old record.
 pub fn Agent.failed_anew(old: Agent, new: Agent) -> bool {
