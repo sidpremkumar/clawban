@@ -98,9 +98,9 @@ test "by the tools: one issue with its comments, a search, and what is due" {
     provide { Made(state), std.sys.Clock.Test } { provide { Live } {
         assert told_issues(.One("ENG-404")) == "Refused: Linear said no. | Could not find referenced Issue."
         says(state, "get_issue", tool_issue(""))
-        says(state, "list_comments", r#"{"comments":[{"body":"Hi","createdAt":"2026-12-10T10:00:00Z","author":{"name":"Bo"}},{"body":"Yo","author":"Ada"},{"x":1}]}"#)
+        says(state, "list_comments", r#"{"comments":[{"body":"Hi","createdAt":"2026-12-10T10:00:00Z","author":{"name":"Bo"}},{"body":"Yo","author":"Ada"},{"body":"LONG"},{"x":1}]}"#.replace("LONG", "é".repeat(20_000)))
         let one: data.Issue = outside.Linear.issues(.One("ENG-2"))?[0].clone()
-        assert one.state.text == "s-prog" && std.text.join(["${c.by ?? "-"}:${c.text}:${c.at.is_some()}" for c in one.comments], " ") == "Bo:Hi:true Ada:Yo:false"
+        assert one.state.text == "s-prog" && std.text.join(["${c.by ?? "-"}:${c.text}:${c.at.is_some()}" for c in one.comments[0..2]], " ") == "Bo:Hi:true Ada:Yo:false" && one.comments[2].text.ends_with("é$CUT")
         assert told_issues(.Words("a \"b\"")) == "ENG-2 POD-9" && asked_of(state, "list_issues").starts_with(r#"{"query":"a \"b\"","limit":25"#)
         for (day, overdue, wanted) in [("2026-12-15", false, "ENG-2"), ("2026-12-16", true, "ENG-2"), ("2026-12-16", false, ""), ("2026-12-14", true, "")] {
             assert told_issues(.Due { day: day.clone(), overdue }) == wanted

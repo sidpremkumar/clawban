@@ -28,6 +28,11 @@ priv fn without(words: str, secrets: Vec<str>) -> str {
 /// No more than its first `most` bytes, and no half letter.
 priv fn cut(text: str, most: u64) -> str { text[0..text.floor_char_boundary(std.num.min(text.len(), most))].clone() }
 
+/// The most of one comment that is handed on, and how one ends that had more. Whoever reads it, an agent too, must not take a part for all.
+const MOST_SAID: u64 = 20_000
+const CUT: str = "\n\n[Clawban cut this comment here. The rest is in Linear.]"
+priv fn comment_text(text: str) -> str { if text.len() <= MOST_SAID { text.clone() } else { "${cut(text, MOST_SAID - CUT.len())}$CUT" } }
+
 priv fn number(answer: outside.Response, header: str) -> Option<i64> {
     if answer.headers.get_view_str(header) is .Some(text) { try std.num.parse_i64(text.trim()) } else { .None }
 }
