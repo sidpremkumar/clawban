@@ -2,10 +2,11 @@
 
 What card 6b carries over, by Rust file. A row that waits says which package brings it.
 
-Four things differ from Rust on purpose. A refusal says why in Clawban's words and has the mission's title, or other text from
+Five things differ from Rust on purpose. A refusal says why in Clawban's words and has the mission's title, or other text from
 outside, in `quoted`; Rust puts both in one sentence. The user approves a plan, or sends it back, by its revision: when another one came in
 meanwhile they are asked to read it again. Rust takes the newest.
 While a plan waits for the user, an agent changes nothing they read or approve but by a new plan. Rust lets it change the title, goal, base branch and assumptions.
+A review that blocks a plan stays until there is a new plan, or until the minion, or the captain of a board without one, reviews it again.
 A stage may name at most 50 write scopes, which Rust doesn't limit: each is held against every file of the repository.
 
 ## `clawban-domain/src/mission/tests/validator.rs`
@@ -38,11 +39,11 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/planning.rs` `asking_needs_planning_and_is_capped` | later: step 6: a later part of `missions` |
 | `clawban-domain/src/mission/tests/planning.rs` `updating_sets_validates_and_clears_the_base_branch` | `missions/rules_tests.blood` "a mission's own words change, or none of them" |
 | `clawban-domain/src/mission/tests/planning.rs` `updating_keeps_notes_and_defaults` | `missions/rules_tests.blood` "a mission's own words change, or none of them" |
-| `clawban-domain/src/mission/tests/planning.rs` `a_submitted_plan_waits_for_approval_and_the_minion_vets_it` | later: step 6: a later part of `missions` |
+| `clawban-domain/src/mission/tests/planning.rs` `a_submitted_plan_waits_for_approval_and_the_minion_vets_it` | `missions/plan_tests.blood` "a plan brings its stages, and nothing the build would have to earn", `missions/plan_tests.blood` "a minion is asked to vet the plan", `missions/checks_tests.blood` "the minion is asked for a review until that got through" |
 | `clawban-domain/src/mission/tests/planning.rs` `a_plan_is_refused_with_thin_briefs_waiting_questions_or_in_the_wrong_phase` | `missions/plan_tests.blood` "a plan that isn't ready is refused with what is missing", `missions/plan_tests.blood` "a plan is only taken while it is being planned, and with nothing left to ask" |
 | `clawban-domain/src/mission/tests/planning.rs` `without_a_minion_the_mate_is_told_to_vet_the_plan` | `missions/plan_tests.blood` "a plan brings its stages, and nothing the build would have to earn" |
-| `clawban-domain/src/mission/tests/planning.rs` `the_minion_records_a_verdict_the_mate_hears` | later: step 6: a later part of `missions` |
-| `clawban-domain/src/mission/tests/planning.rs` `resubmitting_clears_the_old_verdict` | later: step 6: a later part of `missions` |
+| `clawban-domain/src/mission/tests/planning.rs` `the_minion_records_a_verdict_the_mate_hears` | `missions/checks_tests.blood` "a review counts only for the plan it read", `missions/checks_tests.blood` "the worst of a review's verdicts counts" |
+| `clawban-domain/src/mission/tests/planning.rs` `resubmitting_clears_the_old_verdict` | `missions/plan_tests.blood` "a plan brings its stages, and nothing the build would have to earn", `missions/checks_tests.blood` "a review counts only for the plan it read" |
 | `clawban-domain/src/mission/tests/planning.rs` `approving_makes_one_linked_card_per_stage_and_starts_the_build` | `missions/build_tests.blood` "approving freezes the plan and makes a card for each stage" |
 | `clawban-domain/src/mission/tests/planning.rs` `keep_planning_sends_it_back_without_cards` | `missions/rules_tests.blood` "a caller hears of its own step in the answer, and another by a message" |
 | `clawban-domain/src/mission/tests/planning.rs` `briefs_without_a_proof_section_are_refused` | `missions/plan_tests.blood` "a plan that isn't ready is refused with what is missing" |
@@ -51,13 +52,33 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/planning.rs` `a_plans_graph_is_validated_and_gives_waves_deps_and_scopes` | `missions/plan_tests.blood` "an order that doesn't hold is refused by name", `missions/scopes_tests.blood` "without a list of files globs are compared as patterns", `missions/plan_tests.blood` "waves follow the order, and a plan without one goes stage by stage" |
 | `clawban-domain/src/mission/tests/planning.rs` `asking_for_a_boards_canvas_names_the_one_to_reuse` | later: step 8: the board's canvas is asked for from its screen |
 
+## `clawban-domain/src/mission/tests/artifacts.rs`
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_mission_from_before_planning_artifacts_decodes_without_loss` | later: step 6: a later part of `missions` |
+| `clawban-domain/src/mission/tests/artifacts.rs` `planning_artifacts_survive_a_save` | later: step 6: a later part of `missions` |
+| `clawban-domain/src/mission/tests/artifacts.rs` `the_plan_digest_is_the_same_as_swifts_and_ignores_what_happens_in_the_build` | `missions/digest_tests.blood` "digests are the Rust app's", "what the build changes isn't in the digest", `missions/amendments_tests.blood` "amendments apply in the order of their numbers, however they were approved" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `scoping_and_criteria_are_validated_and_approving_freezes_the_plan` | `missions/plan_tests.blood` "criteria and scoping are checked", `missions/build_tests.blood` "approving freezes the plan and makes a card for each stage" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_frozen_plan_changes_only_through_amendments_the_user_resolves` | `missions/amendments_tests.blood` "an approved plan changes only through an amendment that the user approves", `missions/build_tests.blood` "approving freezes the plan and makes a card for each stage" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_card_that_drifted_from_its_frozen_brief_cant_start_until_amended` | `missions/amendments_tests.blood` "a new brief goes on the card, and lets a stage start whose notes had drifted", `missions/build_tests.blood` "a stage starts only after those it builds on have really merged" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_criterion_passes_only_on_evidence_of_its_own` | `missions/proof_tests.blood` "criteria turn passing only on evidence of their own, for their stage and a commit", `missions/proof_tests.blood` "a criterion is met only by a line that says so" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `the_handoff_digest_survives_a_save` | later: step 6: a later part of `missions` |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_plan_that_comes_after_approval_or_a_question_is_refused` | `missions/plan_tests.blood` "a plan is only taken while it is being planned, and with nothing left to ask", `missions/build_tests.blood` "approving freezes the plan and makes a card for each stage" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `scoping_and_criteria_cant_be_edited_in_approve` | `missions/plan_tests.blood` "scoping and criteria change only while it is planned" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `amendments_cant_collide_and_apply_in_their_own_order` | `missions/amendments_tests.blood` "amendments apply in the order of their numbers, however they were approved" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_moved_head_makes_passing_criteria_stale_while_the_pull_request_is_open` | `missions/proof_tests.blood` "recorded proof is of the commit that is given, or else of the pull request's" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `amendments_are_only_proposed_in_build` | `missions/amendments_tests.blood` "an amendment that doesn't hold up is refused" |
+| `clawban-domain/src/mission/tests/artifacts.rs` `a_lens_saved_twice_counts_once_and_the_last_wins` | later: step 8: the plan's page puts what is saved in order; no rule saves a lens twice |
+| `clawban-domain/src/mission/tests/artifacts.rs` `lists_and_briefs_have_limits` | `missions/plan_tests.blood` "criteria and scoping are checked", `missions/amendments_tests.blood` "an amendment that doesn't hold up is refused", `missions/amendments_tests.blood` "what planning missed is kept, all of it or none" |
+
 ## `clawban-domain/src/mission/tests/lifecycle.rs`
 
 | Rust test | Blood |
 | --- | --- |
 | `clawban-domain/src/mission/tests/lifecycle.rs` `a_mission_goes_from_proposal_to_done` | later: step 6: a later part of `missions` |
 | `clawban-domain/src/mission/tests/lifecycle.rs` `a_stage_cant_start_before_what_it_builds_on` | `missions/build_tests.blood` "a stage starts only after those it builds on have really merged" |
-| `clawban-domain/src/mission/tests/lifecycle.rs` `each_phase_takes_only_its_own_events` | later: step 6: a later part of `missions` |
+| `clawban-domain/src/mission/tests/lifecycle.rs` `each_phase_takes_only_its_own_events` | `missions/rules_tests.blood` "each phase takes only its own commands" |
 | `clawban-domain/src/mission/tests/lifecycle.rs` `a_cancelled_mission_starts_nothing` | later: step 6: a later part of `missions` |
 
 ## `clawban-domain/src/mission/tests/building.rs`
@@ -73,8 +94,8 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/building.rs` `continue_asks_the_mate_to_start_the_next_stage_after_the_merge` | `missions/build_tests.blood` "Continue lets the next stage go, for the user or whoever they said it to" |
 | `clawban-domain/src/mission/tests/building.rs` `a_pause_does_not_start_the_next_stage_on_its_own_after_a_merge` | `missions/build_tests.blood` "a pause holds after a merge, and a run to the end goes on once" |
 | `clawban-domain/src/mission/tests/building.rs` `run_to_end_starts_the_next_stage_only_after_the_merge_and_once` | `missions/build_tests.blood` "a pause holds after a merge, and a run to the end goes on once", `missions/build_tests.blood` "a pull request that is up is told once, and waits for the agent and for decisions" |
-| `clawban-domain/src/mission/tests/building.rs` `every_stage_merged_moves_to_checks_with_one_message` | later: step 6: a later part of `missions` |
-| `clawban-domain/src/mission/tests/building.rs` `a_failed_send_is_retried_without_duplicates` | later: step 6: a later part of `missions` |
+| `clawban-domain/src/mission/tests/building.rs` `every_stage_merged_moves_to_checks_with_one_message` | `missions/build_tests.blood` "the mission moves to Checks when every stage has merged", `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
+| `clawban-domain/src/mission/tests/building.rs` `a_failed_send_is_retried_without_duplicates` | `missions/build_tests.blood` "a message that didn't get through stays owed", `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
 | `clawban-domain/src/mission/tests/building.rs` `asking_is_allowed_in_build_and_the_stepper_shows_plan_while_it_waits` | later: step 6: a later part of `missions` |
 | `clawban-domain/src/mission/tests/building.rs` `a_stage_shows_its_status_pull_request_and_missing_proof` | `missions/build_tests.blood` "a stage stands where its card does", `missions/build_tests.blood` "a pull request that is up is told once, and waits for the agent and for decisions" |
 | `clawban-domain/src/mission/tests/building.rs` `an_unanswered_question_blocks_the_move_to_checks` | later: step 6: a later part of `missions` |
@@ -117,6 +138,49 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-domain/src/mission/tests/pr_proof.rs` `details_decode_with_and_without_proof_text` | not covered: Rust saved what it read of a pull request. Blood keeps `data.Pull` in memory only |
 | `clawban-domain/src/mission/tests/pr_proof.rs` `the_head_commit_survives_a_save` | not covered: the same; nothing of it is saved |
 
+## `clawban-domain/src/mission/tests/review.rs`
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-domain/src/mission/tests/review.rs` `the_verdict_is_the_worst_of_the_overall_one_and_the_lenses` | `missions/checks_tests.blood` "the worst of a review's verdicts counts" |
+| `clawban-domain/src/mission/tests/review.rs` `a_blocked_lens_blocks_approval_and_the_mate_hears_it` | `missions/checks_tests.blood` "a review counts only for the plan it read", `missions/build_tests.blood` "a plan that is blocked or not reviewed yet isn't approved", `missions/checks_tests.blood` "the worst of a review's verdicts counts" |
+| `clawban-domain/src/mission/tests/review.rs` `each_submission_is_a_new_revision_and_stale_reviews_are_rejected` | `missions/checks_tests.blood` "a review counts only for the plan it read", `missions/plan_tests.blood` "a minion is asked to vet the plan" |
+| `clawban-domain/src/mission/tests/review.rs` `a_lens_review_needs_all_five_once_and_caps_disagreements` | `missions/checks_tests.blood` "a review with lenses has all five, once each", `missions/checks_tests.blood` "a review counts only for the plan it read", `missions/checks_tests.blood` "the worst of a review's verdicts counts" |
+| `clawban-domain/src/mission/tests/review.rs` `approving_waits_for_the_minions_review_of_this_revision` | `missions/build_tests.blood` "a plan that is blocked or not reviewed yet isn't approved" |
+| `clawban-domain/src/mission/tests/review.rs` `approve_anyway_works_while_the_review_is_pending` | `missions/build_tests.blood` "a plan that is blocked or not reviewed yet isn't approved" |
+| `clawban-domain/src/mission/tests/review.rs` `without_a_minion_approval_needs_no_review_but_blocked_still_blocks` | `missions/checks_tests.blood` "the worst of a review's verdicts counts", `missions/build_tests.blood` "approving freezes the plan and makes a card for each stage" |
+| `clawban-domain/src/mission/tests/review.rs` `a_review_from_before_the_lenses_decodes_and_can_still_be_recorded` | later: step 6: a later part of `missions` |
+| `clawban-domain/src/mission/tests/review.rs` `a_lens_review_must_name_its_revision` | `missions/checks_tests.blood` "a review counts only for the plan it read", `missions/checks_tests.blood` "a review with lenses has all five, once each" |
+| `clawban-domain/src/mission/tests/review.rs` `a_lens_saved_twice_shows_once_and_the_worst_opens_first` | later: step 8: the review's page puts what is saved in order; no rule saves a lens twice |
+| `clawban-domain/src/mission/tests/review.rs` `revisions_zero_and_one_are_accepted` | not covered: 0 and 1 were numbers a JSON library read as true and false. Here the field is a `u32` |
+
+## `clawban-domain/src/mission/tests/checking.rs`
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-domain/src/mission/tests/checking.rs` `entering_checks_asks_the_minion_once_and_marks_both_running` | `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
+| `clawban-domain/src/mission/tests/checking.rs` `without_a_minion_the_mate_gets_the_request` | `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
+| `clawban-domain/src/mission/tests/checking.rs` `a_failed_request_is_retried_once_without_duplicates` | `missions/checks_tests.blood` "the checks are asked for once every stage has merged, until that got through" |
+| `clawban-domain/src/mission/tests/checking.rs` `recording_a_pass_and_a_fail` | `missions/checks_tests.blood` "both checks have to pass, and the coordinator hears what the minion found" |
+| `clawban-domain/src/mission/tests/checking.rs` `check_results_are_refused_when_they_say_nothing_or_come_at_the_wrong_time` | `missions/checks_tests.blood` "a result that says nothing is refused, and one that came early is kept" |
+| `clawban-domain/src/mission/tests/checking.rs` `both_passed_finishes_the_mission_and_tells_the_mate_once` | `missions/checks_tests.blood` "both checks have to pass, and the coordinator hears what the minion found" |
+| `clawban-domain/src/mission/tests/checking.rs` `the_mate_runs_the_checks_itself_when_there_is_no_minion` | `missions/checks_tests.blood` "a result that says nothing is refused, and one that came early is kept" |
+| `clawban-domain/src/mission/tests/checking.rs` `running_the_checks_again_resets_them_and_asks_once` | `missions/checks_tests.blood` "both checks have to pass, and the coordinator hears what the minion found" |
+| `clawban-domain/src/mission/tests/checking.rs` `finish_anyway_closes_the_mission_only_from_checks` | `missions/checks_tests.blood` "the user may finish without the checks, but only then" |
+| `clawban-domain/src/mission/tests/checking.rs` `a_result_recorded_while_the_request_was_sending_is_kept` | `missions/checks_tests.blood` "a result that says nothing is refused, and one that came early is kept" |
+| `clawban-domain/src/mission/tests/checking.rs` `old_saved_missions_without_checks_decode` | later: step 6: a later part of `missions` |
+
+## `clawban-domain/src/mission/tests/cancelling.rs`
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-domain/src/mission/tests/cancelling.rs` `only_cards_nothing_was_started_on_are_unstarted` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
+| `clawban-domain/src/mission/tests/cancelling.rs` `the_preview_counts_running_agents_and_open_prs` | later: step 8: the sheet that asks before a mission is cancelled |
+| `clawban-domain/src/mission/tests/cancelling.rs` `the_preview_uses_the_agent_and_pr_predicates` | `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then". The sheet comes with step 8 |
+| `clawban-domain/src/mission/tests/cancelling.rs` `cancelling_drops_the_stages_cards_and_tells_the_coordinator_what_was_deleted` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
+| `clawban-domain/src/mission/tests/cancelling.rs` `the_proposed_path_is_still_not_now` | `missions/rules_tests.blood` "the user says not now to a proposal" |
+| `clawban-domain/src/mission/tests/cancelling.rs` `the_cancelled_message_tells_the_mate_to_stop_and_names_running_agents` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
+
 ## `clawban-engine/src/command/tests/missions.rs`
 
 | Rust test | Blood |
@@ -130,11 +194,11 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-engine/src/command/tests/missions.rs` `opening_a_missions_chat_makes_it_live_and_tells_who_has_it` | later: step 6: a later part of `missions` |
 | `clawban-engine/src/command/tests/missions.rs` `picking_the_board_chat_clears_the_filter` | later: step 6: a later part of `missions` |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_without_a_coordinator_wants_a_mate` | later: step 6: a later part of `missions` |
-| `clawban-engine/src/command/tests/missions.rs` `a_mission_is_cancelled_in_every_open_phase_past_proposed` | later: step 6: a later part of `missions` |
-| `clawban-engine/src/command/tests/missions.rs` `a_mission_that_ended_is_not_cancelled` | later: step 6: a later part of `missions` |
-| `clawban-engine/src/command/tests/missions.rs` `cancelling_releases_the_cards_and_clears_what_waits_on_the_user` | later: step 6: a later part of `missions` |
-| `clawban-engine/src/command/tests/missions.rs` `deleting_the_unstarted_cards_keeps_every_started_one` | later: step 6: a later part of `missions` |
+| `clawban-engine/src/command/tests/missions.rs` `a_mission_is_cancelled_in_every_open_phase_past_proposed` | `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then" |
+| `clawban-engine/src/command/tests/missions.rs` `a_mission_that_ended_is_not_cancelled` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on", `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then" |
+| `clawban-engine/src/command/tests/missions.rs` `cancelling_releases_the_cards_and_clears_what_waits_on_the_user` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on", `missions/checks_tests.blood` "a mission is cancelled in any phase after the proposal, and nothing waits on the user then" |
+| `clawban-engine/src/command/tests/missions.rs` `deleting_the_unstarted_cards_keeps_every_started_one` | `missions/checks_tests.blood` "cancelling stops nothing that runs, and deletes only what nothing was started on" |
 | `clawban-engine/src/command/tests/missions.rs` `cancelling_clears_the_filter_that_shows_the_mission` | later: step 8: the board screen's filter by mission |
-| `clawban-engine/src/command/tests/missions.rs` `a_deleted_stage_card_does_not_hold_up_a_change_of_its_brief` | later: step 6: a later part of `missions` |
+| `clawban-engine/src/command/tests/missions.rs` `a_deleted_stage_card_does_not_hold_up_a_change_of_its_brief` | `missions/amendments_tests.blood` "a stage whose card the user deleted holds nothing up" |
 | `clawban-engine/src/command/tests/missions.rs` `a_caller_hears_its_own_step_in_the_answer_and_another_mate_as_an_errand` | `missions/rules_tests.blood` "a caller hears of its own step in the answer, and another by a message" |
 | `clawban-engine/src/command/tests/missions.rs` `a_stage_has_its_pull_request_and_says_when_its_proof_is_old` | later: step 6: a later part of `missions` |
