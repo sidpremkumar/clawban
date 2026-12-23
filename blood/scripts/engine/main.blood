@@ -102,13 +102,15 @@ priv fn joined(place: store.Place) -> (std.sys.IoChild, Line) needs { Needs } fa
     (move child, move line)
 }
 
-/// Both have said hello.
+/// Both have said hello. Only an engine that hangs takes half a minute, however busy the Mac is.
 priv fn connected(place: store.Place) -> Line needs { Needs } fails { Stop } {
-    for _ in 0..500u64 {
+    for _ in 0..3_000u64 {
         if move (try std.sys.Unix.connect("${place.path()}/${engine.SOCKET}")) is .Ok(fd) {
             let line = Line { fd: move fd }
-            if line.hear() is .Some(.Hello { .. }) && line.ask(.Hello { build: BUILD }) is .Some(.Hello { .. }) { return move line }
+            let said: Option<data.Reply> = if line.hear() is .Some(.Hello { .. }) { line.ask(.Hello { build: BUILD }) } else { .None }
+            if said is .Some(.Hello { .. }) { return move line }
             line.close()
+            if said is .Some(.Refused(why)) { fail Stop { why: why.why } }
         }
         wait(10)
     }
@@ -184,11 +186,11 @@ priv fn quit(place: store.Place) needs { Needs } fails { Stop } {
     let made = line.ask(act("last", .Board(.Create { name: "Last", columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }], edits: [] })))
     let begin = std.sys.Clock.now()
     let bye = line.ask(.Quit)
-    let exit = child.wait_within(5_000 * MS) ?? .None
+    let exit = child.wait_within(30_000 * MS) ?? .None
     let took = (std.sys.Clock.now() - begin) / MS
     line.close()
     std.sys.IoChild.abort(move child)
-    if exit is .None { fail Stop { why: "the engine was still there after five seconds" } }
+    if exit is .None { fail Stop { why: "the engine was still there after half a minute" } }
     if !(made is .Some(.Did(_))) || !(bye is .Some(.Did(_))) { fail Stop { why: "the engine didn't answer" } }
     if std.sys.Fs.exists("${place.path()}/${engine.SOCKET}") ?? true { fail Stop { why: "the socket is still there" } }
     if !(std.sys.Fs.read_text("${place.path()}/workspace.json") ?? "").contains("\"Last\"") { fail Stop { why: "what was confirmed is lost" } }

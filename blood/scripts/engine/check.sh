@@ -27,12 +27,12 @@ CLAWBAN_HOME="$TMP/killed" check "killed while it saves" "$APP" kill "${1:-100}"
 CLAWBAN_HOME="$TMP/quit" check "quits while somebody outside never answers" "$APP" quit
 grep -q watching "$TMP/err" && echo "ok    it was asking somebody then" || { echo "FAIL  nobody was asked"; failed=1; }
 export CLAWBAN_HOME="$TMP/who"
-WHY="no engine answers" check "an app without the hardened runtime is told no" no "$TMP/open/Clawban" kill 1
+WHY="take that from this program" check "an app without the hardened runtime is told no" no "$TMP/open/Clawban" kill 1
 ENGINE="$TMP/link/clawban-engine" CLAWBAN_HOME="$TMP/linked" check "started by a link, the engine still knows its own app" "$APP" kill 1
-ENGINE="$TMP/link/clawban-engine" WHY="no engine answers" check "and not the one beside the link" no "$TMP/link/Clawban" kill 1
+ENGINE="$TMP/link/clawban-engine" WHY="take that from this program" check "and not the one beside the link" no "$TMP/link/Clawban" kill 1
 check "what a program was started with is closed" "$APP" begins 99</dev/null
 # Whoever listens has to be there still, or macOS doesn't say where the connection leads.
 WHY="started with a connection" check "one started with a connection to the engine ends" no perl -MIO::Socket::UNIX -e '
     my $path = "$ENV{TMP}/engine.sock"; my $l = IO::Socket::UNIX->new(Local => $path, Listen => 1) or die; my $s = IO::Socket::UNIX->new(Peer => $path) or die;
-    if (fork) { open(STDIN, "<&", $s) or die; exec(@ARGV) } close(STDERR); close(STDOUT); sleep 2' "$APP" begins
+    if (!fork) { open(STDIN, "<&", $s) or die; exec(@ARGV) } wait; exit($? != 0)' "$APP" begins
 exit $failed
