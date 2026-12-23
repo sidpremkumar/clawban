@@ -12,7 +12,7 @@ layer Stranger: Who {
 layer Quiet: Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
 }
 
 /// A server and its socket in a folder of its own. It is in /tmp, for macOS takes no longer path to a socket than 103 letters. Everything is on the test's thread, so each step is done when it returns.
@@ -256,7 +256,7 @@ test "with 5,000 cards a page and a saved change are soon there (timed)" {
 layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) { Shared.with_mutex(state) { mut all => for m in messages { all.push(m.text.clone()) } } }
-    fn set_up(change: str, what: data.AppCommand, grafana: str) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
 }
 
 test "a message goes out right after the change it comes from, and the engine wakes for the next try" {

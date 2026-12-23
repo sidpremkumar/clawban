@@ -20,7 +20,7 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } {
         let commands: Vec<data.AppCommand> = Shared.with_mutex(ring) { mut d => std.mem.replace(mut d.meanwhile, []) }
-        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, signing_in)? } }
+        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], signing_in)? } }
         told_ring(ring, "sign in")?
         outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
     }
@@ -78,7 +78,7 @@ priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = 
     let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
     defer Shared.release_mutex<SignIns>(move signing_in)
     let came: Vec<Result<SetUp, outside.Failed>> = []
-    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, signing_in)) } }
+    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], signing_in)) } }
     (came, Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) })
 }
 
@@ -165,8 +165,8 @@ test "with two sign-ins only the later one is kept, and giving up without one do
 
 test "looking again asks every service, and T3 Code is asked once it is connected" {
     let (came, ring) = at_ring([.Recheck, .ConnectT3], KeyRing {})
-    assert ring.asked == ["look \"t3\"", "look \"rex\"", "look \"linear\"", "look \"grafana\"", "connect", "look \"t3\""]
-    assert if came[0] is .Ok(done) { done.services.len() == 4 && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len()) } else { false }
+    assert ring.asked == ["look \"t3\"", "look \"rex\"", "look \"linear\"", "look \"grafana\"", "repo /w/atlas", "connect", "look \"t3\""]
+    assert if came[0] is .Ok(done) { done.services.len() == 4 && done.clove.lookup("/w/atlas") == .Some(true) && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len()) } else { false }
     let cases: Vec<(Vec<data.Runtime>, bool)> = [([data.Runtime.T3, .Rex], false), ([.Rex], true), ([.T3], false), ([], false)]
     for (here, only) in cases {
         let (came, _) = at_ring([.Recheck], KeyRing { here: here.clone() })
@@ -182,7 +182,7 @@ test "how the command lines stand is looked at again, and after a change that on
     let .Ok(one) = came[1] else { assert false; return }
     assert all.hooks.map({ row => row.state }) == [.Some(.Missing), .Some(.Missing), .None] && all.hooks[2].trouble == .Some("Not JSON.")
     assert all.tools.map({ row => row.state }) == [.Some(.Installed), .Some(.Installed), .None] && all.tools[2].trouble == .Some("Only the installed Clawban.")
-    assert one.tools == [data.ToolsRow { cli: .Codex, state: .Some(.Installed) }] && ring.asked[4] == "tools \"codex\" true"
+    assert one.tools == [data.ToolsRow { cli: .Codex, state: .Some(.Installed) }] && ring.asked[5] == "tools \"codex\" true"
     let (failed, ring) = at_ring([.Tools { cli: .Claude, on: false }], KeyRing { fails: unwell(.TimedOut) })
     assert fault_of(failed[0]) == .Some(.TimedOut) && ring.asked.len() == 1
 }

@@ -11,6 +11,8 @@ namespace engine
 pub struct SetUp {
     pub answer: data.Answer, pub services: Vec<data.ServiceRow> = [], pub ready: Option<Map<str, bool>> = .None, pub grafana_for: Option<str> = .None, pub only_rex: Option<bool> = .None
     pub hooks: Vec<data.HookRow> = [], pub tools: Vec<data.ToolsRow> = [], pub repo: Option<data.LocalRepo> = .None
+    /// By the path of a repository in the settings, whether it is set up for Clove. One that can't be read now isn't here.
+    pub clove: Map<str, bool> = Map.new()
 }
 
 pub bundle SetsUp = { outside.Accounts, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos }
@@ -25,18 +27,19 @@ const NOWHERE: str = "?"
 fn is_set_up(what: data.AppCommand) -> bool { what is .SetSecret { .. } || what is .SignIn || what is .EndSignIn || what is .Recheck || what is .ConnectT3 || what is .Tools { .. } || what is .AddRepo { .. } }
 
 /// For the worker who does it. `signing_in` is the one that the live `outside.Accounts` looks at too.
-pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str); }
+pub shareable service SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>); }
 
 pub layer InSettingUp(desk: std.sync.Sink<Question>, bell: std.sys.Waker, signing_in: Shared<std.sync.Mutex<SignIns>>): SettingUp needs { SetsUp, Passes } {
-    fn set_up(change: str, what: data.AppCommand, grafana: str) {
-        let came: Result<SetUp, data.Refused> = match (try set_up(what, grafana, signing_in)) { .Ok(done) => .Ok(done), .Err(why) => .Err(refusal(why)) }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {
+        let came: Result<SetUp, data.Refused> = match (try set_up(what, grafana, repos, signing_in)) { .Ok(done) => .Ok(done), .Err(why) => .Err(refusal(why)) }
         // An engine that is gone needs no word of it.
         let _ = (try asked_of(desk, bell, .SetUp { change: change.clone(), came })).is_ok()
     }
 }
 
-/// `Server.came` saw to it that the user asks. What it gives goes to `Owner.has_set_up`. `grafana` is the address in the settings.
-fn set_up(what: data.AppCommand, grafana: str, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
+/// `Server.came` saw to it that the user asks. What it gives goes to `Owner.has_set_up`. `grafana` is the address
+/// in the settings, and `repos` the paths there.
+fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, signing_in: Shared<std.sync.Mutex<SignIns>>) -> SetUp needs { SetsUp } fails { outside.Failed } {
     match what {
         .SetSecret { name, value } => {
             if !SECRETS[..].any({ known => known == name }) { fail not_that("Clawban keeps no secret of that name.") }
@@ -55,6 +58,7 @@ fn set_up(what: data.AppCommand, grafana: str, signing_in: Shared<std.sync.Mutex
         .Recheck => SetUp {
             answer: told_of([]), services: [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana]], ready: ready(), grafana_for: grafana_for(), only_rex: .Some(outside.Accounts.is_here(.Rex) && !outside.Accounts.is_here(.T3))
             hooks: [hook_row(cli) for cli in CLIS], tools: [tools_row(cli) for cli in CLIS]
+            clove: in_clove(repos)
         }
         .Tools { cli, on } => {
             outside.AgentTools.set_tools(cli, on)?
@@ -71,6 +75,12 @@ fn set_up(what: data.AppCommand, grafana: str, signing_in: Shared<std.sync.Mutex
 }
 
 const CLIS: [data.RexCli; 3] = [.Claude, .Codex, .Agy]
+
+priv fn in_clove(repos: Vec<str>) -> Map<str, bool> needs { outside.Repos } {
+    let out: Map<str, bool> = Map.new()
+    for path in repos { if (try outside.Repos.repo(path)) is .Ok(found) { out.insert(path.clone(), found.in_clove) } }
+    out
+}
 
 priv fn tools_row(cli: data.RexCli) -> data.ToolsRow needs { outside.AgentTools } {
     match (try outside.AgentTools.tools(cli)) { .Ok(state) => data.ToolsRow { cli, state: .Some(state) }, .Err(why) => data.ToolsRow { cli, trouble: .Some(why.why.clone()) } }
