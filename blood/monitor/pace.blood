@@ -43,8 +43,6 @@ const AFTER_FAILURE: base.Span = base.Span { ms: 300_000 }
 
 pub fn is_rex(agent: data.Agent) -> bool { agent.runs_in() == .Rex }
 
-fn is_active(status: data.AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
-
 fn is_over(pull: data.PullRequest) -> bool { pull.state is .Some(.Merged | .Closed) }
 
 /// One merged, and none is open.
@@ -56,18 +54,14 @@ pub fn stand(agent: data.Agent) -> Stand {
     let settled: bool = agent.settled ?? false
     if settled && is_rex(agent) { return .Settled }
     if agent.status == .Running { return .Running }
-    if is_active(agent.status) { return .Queued }
-    let waits: bool = agent.status == .Waiting
-    // T3 also says "waiting" of a run that ended while its pull request is watched. In Rex it is always a question.
-    if agent.pending_request_count > 0 || agent.waiting_request.is_some() || (waits && is_rex(agent)) { return .Asks }
-    if waits || agent.background_work.is_some() { return .Background }
+    if agent.status.is_active() { return .Queued }
+    if agent.needs_input() { return .Asks }
+    if agent.is_working() { return .Background }
     if agent.status == .Failed && !settled { return .Failed }
     if agent.status == .Unknown { return .Unknown }
     if agent.status == .Missing { return .Missing }
     if settled { return .Settled }
-    let has_finished: bool = agent.status is .Completed | .Idle
-    let has_open: bool = agent.pull_requests.any { p => p.value.state != .Some(.Closed) }
-    if has_finished && !(agent.turn_dismissed ?? false) && !has_open { .YourTurn } else { .Idle }
+    if agent.gave_back() { .YourTurn } else { .Idle }
 }
 
 fn is_live(now_is: Stand) -> bool { now_is is .Queued | .Running | .Asks | .Background | .Failed | .Unknown }
