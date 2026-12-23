@@ -70,21 +70,11 @@ fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
 
 priv fn Moves.label(m: Moves, card: data.Card) -> str {
     // Before it is cut: nobody knows half a secret for one.
-    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${start_of(m.redactor.clean(card.title), 60)}”" }
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.redactor.clean(card.title), 60)}”" }
 }
 
 /// A line of the log; also what a rule left out, in its own words. Secrets go first, for some are longer than a line.
 fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${m.redactor.clean(line).replace("\n", " ").replace("\r", " ")}\n") }
-
-priv fn start_of(text: str, most: u64) -> str {
-    let (out, count): (str, u64) = ("", 0)
-    for c in std.text.chars(text) {
-        if count == most { break }
-        out.push_char(c)
-        count += 1
-    }
-    out
-}
 
 /// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
 /// a time for a file: this one's is the engine's own thread, which has the `Owner`.

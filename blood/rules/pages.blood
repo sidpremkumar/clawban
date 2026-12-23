@@ -204,7 +204,7 @@ priv fn paused_words(agent: data.Agent) -> str {
 /// A failure in a few words; `.None` when the agent's host gave no reason.
 priv fn failure_words(failure: Option<str>) -> Option<str> {
     let Some(why) = failure.clone() else { return .None }
-    if why == "The agent's run failed in T3 (no error details)." { return .None }
+    if why == data.NO_DETAILS { return .None }
     let lower: str = std.text.lower(why)
     if lower.contains("branch_already_exists") { return .Some("Workspace setup failed: branch already exists") }
     if lower.contains("worktreelayout in t3.json") && lower.contains("approved") { return .Some("Workspace setup failed: worktree command not approved") }

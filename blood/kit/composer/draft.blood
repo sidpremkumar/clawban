@@ -49,9 +49,7 @@ priv fn pill_label(label: str) -> str {
     // A long identifier still leaves a few letters of the title.
     let least = identifier(text)
     let keep = std.num.max(if least > 0 { least + 7 } else { 0 }, LONGEST - 1)
-    let at: u64 = 0
-    for _ in 0..keep { if at < text.len() { at += std.text.decode_char(text, at).len } }
-    "${text[..at].trim_end_view()}…"
+    "${base.first_chars(text, keep).trim_end_view()}…"
 }
 
 /// A change that a new line makes: `from..to` becomes `text`, and the caret goes to `caret`.
