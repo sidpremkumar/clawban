@@ -258,16 +258,21 @@ priv fn one_of_many(ports: Ports, i: u64) -> bool needs { outside.Web, std.tasks
     told == "stopped"
 }
 
+/// Apple lets go of a cancelled request a little later, and tells nobody.
+priv fn all_let_go() -> bool needs { Sys, std.tasks.Tasks } {
+    for _ in 0..200 {
+        if Sys.live() == 0 { return true }
+        let _ = try std.tasks.sleep(std.time.millis(25))
+    }
+    false
+}
+
 test "hundreds of requests, most of them cancelled, leave nothing behind" {
     provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Apple } {
         with_server<std.tasks.NoError> { ports =>
             let went_well = std.tasks.for_n_bounded(300, 8) { i => one_of_many(ports, i) }
             assert went_well.filter({ well => well }).len() == 300
-            for _ in 0..200 {
-                if Sys.live() == 0 { break }
-                let _ = try std.tasks.sleep(std.time.millis(25))
-            }
-            assert Sys.live() == 0
+            assert all_let_go()
         }?
     }
 }
