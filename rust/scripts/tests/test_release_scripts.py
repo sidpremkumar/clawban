@@ -6,6 +6,7 @@ import re
 import shutil
 import time
 import unittest
+from xml.etree import ElementTree
 
 from support import ROOT, RepoTest, run
 
@@ -42,7 +43,7 @@ class Scripts(RepoTest):
         super().setUp()
         for file in ["scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh", "scripts/ci-ios-plan.sh", "project.yml",
                      "rust/apps/mac/rune.toml", "rust/scripts/ed25519.swift", "rust/scripts/bundle-mac.sh",
-                     "rust/scripts/signing-identity.py", "rust/scripts/update-lab.sh"]:
+                     "rust/scripts/signing-identity.py", "rust/scripts/update-lab.sh", "scripts/install.sh"]:
             (self.repo / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, self.repo / file)
         shutil.copytree(ROOT / "scripts/rune", self.repo / "scripts/rune")
@@ -274,6 +275,111 @@ class Publishing(Scripts):
             self.assertEqual(done.stdout, identity, switch)
 
 
+    def test_the_appcast_offers_the_build_to_apple_silicon_only(self):
+        (self.dir / "notes.html").write_text("<ul><li>A &amp; b</li></ul>")
+        feed = self.dir / "appcast.xml"
+        feed.write_text(run(ROOT / "scripts/rune/appcast.sh", "0.1.9", "202612200300", "https://example.com/a.zip",
+                            'sparkle:edSignature="abc" length="1"', self.dir / "notes.html").stdout)
+        run("xmllint", "--noout", feed)
+        item = ElementTree.parse(feed).find("channel/item")
+        sparkle = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+        self.assertEqual([found.text for found in item.findall(f"{sparkle}hardwareRequirements")], ["arm64"])
+        self.assertEqual(item.findtext(f"{sparkle}minimumSystemVersion"), "15.0")
+
+
+# What `rune bundle` leaves for bundle-mac.sh, as far as the script looks at it.
+FAKE_RUNE = """#!/usr/bin/python3 -I
+import pathlib, plistlib, shutil, sys
+option = lambda name: sys.argv[sys.argv.index(name) + 1]
+contents = pathlib.Path(option("--out-dir"), "Clawban.app/Contents")
+for folder in ("MacOS", "Resources"):
+    (contents / folder).mkdir(parents=True)
+shutil.copy(option("--bin-path"), contents / "MacOS/clawban")
+(contents / "Resources/AppIcon.icns").write_text("icon")
+(contents / "Info.plist").write_bytes(plistlib.dumps({
+    "CFBundleExecutable": "clawban", "CFBundleIconFile": "AppIcon", "CFBundleShortVersionString": option("--version"),
+    "CFBundleVersion": option("--build-version"), "CFBundleURLTypes": [{"CFBundleURLSchemes": ["x"]}]}))
+"""
+
+
+class Bundling(Scripts):
+    PROGRAMS = {"clawban": "clawban", "clawban-mcp": "clawban-mcp-bridge", "clawban-mcp-bridge": "clawban-mcp-bridge",
+                "clawban-rex-hook": "clawban-rex-hook"}
+
+    def setUp(self):
+        super().setUp()
+        self.rust = self.repo / "rust"
+        shutil.copy(ROOT / "rust/Cargo.toml", self.rust / "Cargo.toml")
+        rev = re.search(r'^rune = .*rev = "([0-9a-f]+)"', (self.rust / "Cargo.toml").read_text(), re.M)[1]
+        rune = self.rust / f"target/rune-tools/{rev}/bin/rune"
+        rune.parent.mkdir(parents=True)
+        rune.write_text(FAKE_RUNE)
+        rune.chmod(0o755)
+        self.tool("cargo", """#!/bin/sh
+case "$*" in *--release*) profile=release ;; *) profile=debug ;; esac
+folder=${CARGO_TARGET_DIR:-target}/$profile
+mkdir -p "$folder"
+for name in clawban clawban-mcp-bridge clawban-rex-hook; do echo "$name, $profile, just built" >"$folder/$name"; done
+""")
+        self.tool("codesign", """#!/bin/sh
+case "$1" in -dv) echo "Identifier=com.sidpremkumar.clawban.runelab" >&2 ;; esac
+""")
+
+    def bundles(self, profile, *args, **env):
+        """Whatever folder cargo builds in, the bundle is in target/bundle and has what was just built."""
+        shutil.rmtree(self.rust / "target/bundle", ignore_errors=True)
+        for old in ("debug", "release"):
+            (self.rust / "target" / old).mkdir(exist_ok=True)
+            for name in set(self.PROGRAMS.values()):
+                (self.rust / "target" / old / name).write_text("left from an earlier build")
+        done = run(self.rust / "scripts/bundle-mac.sh", *args, env={**self.env, **env}, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        programs = self.rust / "target/bundle/Clawban.app/Contents/MacOS"
+        self.assertEqual({path.name: path.read_text() for path in programs.iterdir()},
+                         {name: f"{built}, {profile}, just built\n" for name, built in self.PROGRAMS.items()})
+
+    def test_the_programs_come_from_where_cargo_built_them(self):
+        for env in ({}, {"CARGO_TARGET_DIR": str(self.dir / "else where")}, {"CARGO_TARGET_DIR": "target/other"}):
+            with self.subTest(env):
+                self.bundles("debug", "--debug", **env)
+                self.bundles("release", **env)
+
+
+class Installing(Scripts):
+    def setUp(self):
+        super().setUp()
+        project = (ROOT / "project.yml").read_text()
+        self.identity = re.search(r'CODE_SIGN_IDENTITY: "(Apple Development: .*)"', project)[1]
+        self.team = re.search(r"DEVELOPMENT_TEAM: (\S+)", project)[1]
+        # The build is a fake that says how it was asked to sign, and fails: the script must never get to where it quits the
+        # running app and replaces the installed one. In case it does, those commands are fakes too.
+        (self.repo / "rust/scripts/bundle-mac.sh").write_text(
+            '#!/bin/sh\necho "shipped $CLAWBAN_SHIPPED, asked for ${APPLE_SIGN_IDENTITY-nothing}"\nexit 1\n')
+        for name in ("pkill", "open"):
+            self.tool(name, "#!/bin/sh\nexit 1\n")
+
+    def install(self, *certificates):
+        self.certificates(*certificates)
+        done = self.script("install.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertFalse((self.home / "Applications").exists(), "it stops at the build")
+        return done
+
+    def test_of_two_certificates_with_the_name_one_signs_by_its_sha1(self):
+        old, new = ("A" * 40, self.identity, self.team, 100), ("B" * 40, self.identity, self.team, 200)
+        for listed, sha1 in [((old,), "A" * 40), ((old, new), "B" * 40), ((new, old), "B" * 40)]:
+            done = self.install(*listed)
+            self.assertEqual(done.stdout, f"shipped 1, asked for {sha1}\n", done.stderr)
+            self.assertIn(f"SHA-1 {sha1[:12]}…", done.stderr)
+
+    def test_without_the_identity_the_build_is_signed_ad_hoc(self):
+        for listed in [(), (("A" * 40, "Apple Development: Someone (ABC)", self.team, 100),)]:
+            done = self.install(*listed)
+            self.assertEqual(done.stdout, "shipped 1, asked for nothing\n")
+            self.assertEqual(done.stderr, "Note: Apple Development signing identity not found in Keychain; "
+                                          "building with ad-hoc signing (-).\n")
+
+
 class SigningIdentity(Scripts):
     NAME, TEAM = "Apple Development: Someone (ABC)", "TEAMAAAAAA"
     OLD, NEW = "A" * 40, "B" * 40
@@ -430,6 +536,7 @@ class Promoting(Scripts):
         xml = (self.dir / "out/appcast.xml").read_text()
         self.assertIn("<li>Fix &lt;this&gt; &amp; that</li>", xml)
         self.assertIn('sparkle:edSignature="abc"', xml)
+        self.assertIn("<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>", xml)
         self.assertEqual((self.dir / "out/release-body.md").read_text().splitlines()[-2:],
                          [f"Built from `{beta}`.", f"Promoted at `{beta}`."])
 
