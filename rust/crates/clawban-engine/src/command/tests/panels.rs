@@ -13,7 +13,7 @@ use clawban_store::settings::ui_state::{
 
 use crate::command::{BoardCommand, CardCommand, CommandError, PanelEdit, UiCommand, Visit};
 use crate::events::Change;
-use crate::query::{captain_chat_shows, captain_width, shows_shipping_yard};
+use crate::query::{PanelPage, captain_chat_shows, captain_width, shows_shipping_yard};
 use crate::testing::{Rig, T0, agent};
 
 fn edit(rig: &Rig, board: BoardId, edit: PanelEdit) -> Vec<Change> {
@@ -392,4 +392,83 @@ fn a_mission_that_ends_no_longer_narrows_its_board() {
     let ended = rig.step(board, export, cancel);
     assert!(ended.changes.contains(&Change::PanelChanged(board)));
     assert_eq!(rig.panel(board).filter_mission, None);
+}
+
+#[test]
+fn an_agents_chat_switches_out_of_other_tabs_and_stands_over_remembered_tabs() {
+    let rig = Rig::new();
+    let board = rig.personal("One");
+    rig.set_captain(board, "captain");
+    let card = rig.add_agent(board, Todo, agent("agent-1", AgentStatus::Running));
+
+    // From any non-chat tab (open or closed), opening an agent chat switches to Chat; switching tabs clears it.
+    for tab in [PanelTab::Inbox, PanelTab::Canvas, PanelTab::Minion] {
+        edit(&rig, board, PanelEdit::OpenOn(tab));
+        rig.run(UiCommand::OpenAgentChat(card));
+        let panel = rig.panel(board);
+        assert_eq!(
+            (panel.open, panel.tab, panel.agent_card),
+            (true, PanelTab::Chat, Some(card)),
+            "open {tab:?}"
+        );
+        assert_eq!(
+            rig.view().panel_page(board, &panel),
+            Some(PanelPage::AgentChat(card))
+        );
+
+        // Switching to another tab leaves the agent chat.
+        edit(&rig, board, PanelEdit::Tab(tab));
+        assert_eq!(rig.panel(board).agent_card, None, "tab {tab:?}");
+
+        // Closed while on another tab, then opening an agent chat still lands on Chat.
+        edit(&rig, board, PanelEdit::Open(false));
+        rig.run(UiCommand::OpenAgentChat(card));
+        let panel = rig.panel(board);
+        assert_eq!(
+            (panel.open, panel.tab, panel.agent_card),
+            (true, PanelTab::Chat, Some(card)),
+            "closed {tab:?}"
+        );
+    }
+
+    // Even if persisted state has another tab beside an active agent_card, panel_page shows the agent chat until the
+    // agent is gone, and ShowCaptain returns to Chat.
+    for tab in [PanelTab::Inbox, PanelTab::Canvas, PanelTab::Minion] {
+        let stale_tab = CaptainPanel {
+            open: true,
+            tab,
+            agent_card: Some(card),
+            ..CaptainPanel::default()
+        };
+        assert_eq!(
+            rig.view().panel_page(board, &stale_tab),
+            Some(PanelPage::AgentChat(card)),
+            "remembered {tab:?}"
+        );
+    }
+
+    // Leaving Shipping Yard after opening an agent chat from Inbox keeps agent_card over Inbox; ShowCaptain resets tab.
+    edit(&rig, board, PanelEdit::OpenOn(PanelTab::Inbox));
+    edit(&rig, board, PanelEdit::ShippingYard(true));
+    rig.run(UiCommand::OpenAgentChat(card));
+    edit(&rig, board, PanelEdit::ShippingYard(false));
+    assert_eq!(
+        rig.view().panel_page(board, &rig.panel(board)),
+        Some(PanelPage::AgentChat(card))
+    );
+    edit(&rig, board, PanelEdit::ShowCaptain);
+    let panel = rig.panel(board);
+    assert_eq!((panel.tab, panel.agent_card), (PanelTab::Chat, None));
+    assert_eq!(
+        rig.view().panel_page(board, &panel),
+        Some(PanelPage::Captain)
+    );
+
+    // Once the agent is gone, a stale agent_card falls back to the tab instead of claiming AgentChat.
+    rig.run(UiCommand::OpenAgentChat(card));
+    rig.run(CardCommand::SetAgent(card, None));
+    assert_eq!(
+        rig.view().panel_page(board, &rig.panel(board)),
+        Some(PanelPage::Captain)
+    );
 }
