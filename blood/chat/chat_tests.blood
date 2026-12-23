@@ -921,6 +921,22 @@ test "a file leaves only by the name of a picture or a video, and never as a fil
     }
 }
 
+test "a file's name is decoded once, whether its picture is drawn or stands in a list as a link" {
+    // On disk it is called "a%20b.png".
+    for (text, path) in [
+        ("![It](/tmp/a%2520b.png)", "/tmp/a%20b.png"), ("- ![It](/tmp/a%2520b.png)", "/tmp/a%20b.png"), ("- ![It](/tmp/a%20b.png)", "/tmp/a b.png")
+        ("- [It](/tmp/a%2520b.png)", "/tmp/a%20b.png"), ("- [It](/tmp/a%20b.png)", "/tmp/a b.png"), ("- [It](/tmp/a.png%252Frun.command)", "")
+    ] {
+        let (a, w) = staged([talk([words("a", .Agent, text)])])
+        if a.s.talks[0].near[0].shots.len() > 0 { heard(mut a, mut w, .OpenShot { path: a.s.talks[0].near[0].shots[0].path.clone() }) } else {
+            heard(mut a, mut w, .Did { seq: a.s.talks[0].first, part: 0, bit: 0, act: .Open { link: 1 } })
+        }
+        let left = ""
+        for o in a.outs { if o is .File { path: one } { left = one.clone() } }
+        same(left, path)
+    }
+}
+
 test "a chat full of pictures comes to rest, and holds only those near the view" {
     let (a, w) = staged([talk([words("p$i", .Agent, "![Pier $i](/tmp/$i.png)") for i in 0..100])])
     for i in 0..100 { heard(mut a, mut w, .Picture { path: "/tmp/$i.png", image: .None, w: 400.0, h: 300.0 }) }

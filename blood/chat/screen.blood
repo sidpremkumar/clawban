@@ -274,8 +274,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             if pick.focus is .Some(id) { cmds.focus(id) }
         }
         .Open { url } => if leaving(url) is .Some(out) { s.outs.push(move out) }
-        // The parser has read this path already, so it isn't read a second time.
-        .OpenShot { path } => if file_kind(path) is .Some(_) { s.outs.push(.File { path: move path }) } else if leaving(path) is .Some(.Open { url }) { s.outs.push(.Open { url: url.clone() }) }
+        .OpenShot { path } => if leaving(path) is .Some(out) { s.outs.push(move out) }
         .CopyLink { url } => s.outs.push(.Copy { text: move url })
         .CopySelected => s.talks[now].sel.dos.push(.Copy)
         .CopyMessage { seq } => s.outs.push(.Copy { text: s.talks[now].item(seq).source() })

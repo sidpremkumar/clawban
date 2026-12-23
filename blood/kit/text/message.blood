@@ -64,7 +64,11 @@ priv fn Laid.flow(mut l: Laid, source: str, spot: Spot, zoom: f32, gap: str, ind
 
 priv fn Laid.words(mut l: Laid, inline: Inline, spot: Spot, zoom: f32, gap: str, measure: |str, ui.Font| -> f32) {
     let before = l.links.len().to_u32()
-    for url in inline.links { l.links.push(url.clone()) }
+    for url in inline.links {
+        // A path to a picture or a video is decoded here, as `media` has it. So nobody decodes one twice.
+        let file = if url.starts_with("/") || url.starts_with("~/") { media_at(url, "") } else { Option<Media>.None }
+        l.links.push(if move file is .Some(m) { m.at.clone() } else { url.clone() })
+    }
     let spans = [Span { text: s.text.clone(), marks: Marks { link: if s.marks.link > 0 { s.marks.link + before } else { 0 }, ..s.marks } } for s in inline.spans]
     l.add(part_emoji(spans), spot, zoom, gap, measure)
 }
