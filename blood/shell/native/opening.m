@@ -29,8 +29,9 @@ static bool looks_seen(NSData *head) {
 
 // What `path` leads to, and in `type` its kind if it is a regular file that is a picture or a video by its name and by what is in it.
 static NSURL *look(NSString *path, UTType **type) {
-    char real[PATH_MAX];
-    if (!path.isAbsolutePath || !realpath(path.fileSystemRepresentation, real)) return nil;
+    char given[PATH_MAX], real[PATH_MAX];
+    // `fileSystemRepresentation` would throw for a path it can't write down, and end the app.
+    if (!path.isAbsolutePath || ![path getFileSystemRepresentation:given maxLength:sizeof given] || !realpath(given, real)) return nil;
     NSURL *file = [NSURL fileURLWithFileSystemRepresentation:real isDirectory:NO relativeToURL:nil];
     // There are no links left in it, unless someone puts one there right now.
     int in = open(real, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY);
@@ -46,6 +47,8 @@ static NSURL *look(NSString *path, UTType **type) {
 }
 
 void shell_open_media(const uint8_t *path, size_t n) {
+    // What is behind a NUL would be left out below, so the path would name another file than it seems to.
+    if (n >= PATH_MAX || memchr(path, 0, n)) return NSBeep();
     NSString *at = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding].stringByExpandingTildeInPath;
     // A disk that is far away or asleep may take its time.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool {
