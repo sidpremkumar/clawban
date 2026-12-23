@@ -71,18 +71,18 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,282 lines of product, 282 over, if every package
-there fills its share. The captain accepted that. The PR that goes over says so.
+budget in `scripts/budget.txt`, but for step 5: 5,132 lines of product and 3,330 of tests, 132
+and 190 over, if every package there fills its share. The captain accepted up to 5,282 of product. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
 | `json` | `Kept` and what else `std.json` lacks | | 5 | 110 | 40 |
 | `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,560 | 400 |
-| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 250 | 150 |
+| `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 300 | 340 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
 | `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 650 |
-| `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,900 | 1,500 |
+| `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 200 | 200 |
 | `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say | `json`, `data` | 6 | 5,000 | 2,400 |
 | `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data` | 6 | 5,000 | 2,400 |
@@ -114,9 +114,10 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 
 - **`store`, 800/650: yes.** The trial has 625 lines for all of it (`boards`, `folder`, `store`), of which `json` and `files` take
   over about 250. Left are the settings, the backup, the lock and the refusals, for about 500 to 700.
-- **`web`, 1,900/1,500: yes for the product, tight for the tests.** The list of the app's calls will show it better. The trial's
-  client has 1,747 lines, sockets and Objective-C with it. Its tests have about 1,900: they fit if the two files of cases become one table, else step 5 is about 400
-  lines of tests over.
+- **`web`, 1,700/1,500: an aim for the product, tight for the tests.** The trial's client has 1,747 lines, sockets and
+  Objective-C with it, and among them streaming over HTTP, which no call of the app needs. Whoever builds it says early if that
+  isn't enough. The trial's tests have about 1,900 lines: they fit if the two files of cases become one table, else step 5
+  has about 400 more.
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
   engine lends them the boards. What follows from a command (a mission's step that makes cards, an agent to start) comes back
@@ -267,17 +268,23 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Programs | `outside.Programs` | `work` | `FakeSystem` |
 | Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
-| T3 Code, Rex | `outside.Agents` | `t3`, `rex` | in the test of who uses it |
-| Linear | `outside.Linear` | `linear` | the same |
-| GitHub | `outside.GitHub` | `github` | the same |
-| Grafana | `outside.Grafana` | `github` | the same |
-| Git and Clove | `outside.Repos` | `work` | the same |
+| T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
+| Linear | `outside.Linear` | `linear` | `FakeLinear` |
+| GitHub | `outside.GitHub` | `github` | `FakeGitHub` |
+| Grafana | `outside.Grafana` | `github` | `FakeGrafana` |
+| Git and Clove | `outside.Repos` | `work` | `FakeRepos` |
 
-- A test of `t3` takes `FakeSystem` for what is below it. A test of `monitor` or `engine` writes a layer
-  for the services it uses, with only what the case needs. `outside.asked(state)` says what the system was asked.
+- A test of `t3` takes `FakeSystem` for what is below it, and `outside.asked(state)` says what the system was asked. A test of
+  `monitor` or `engine` takes the fakes of the services, which share one `outside.Known`: what they know, what fails, and
+  what they were asked. They lie in `outside/services_fake_tests.blood`, so only tests can use them.
+- An address that isn't ours, such as a board's icon, is asked for with `Request.guarded`. Redirects are followed only as often
+  as `Request.redirects` says, which is never unless somebody asks for it.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
-- A dry run is a layer over the services that refuses what would change something, not a question in every caller.
+- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs` and `Desktop`, and not a question in every caller. A `GET`
+  passes, and so does what says that it `reads`: a `Request`, a `Run`, a message to a socket. Everything else is refused, so
+  what forgets to say it is too. Files and `Secrets` aren't behind this gate.
+- `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 
 ## What the screens read
@@ -429,7 +436,7 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
   with code between them. Here a command and a page carry the record of the file.
 - **One set of commands.** The MCP tools have a layer of their own over the engine (`for_mcp.rs`); here they ask as a screen.
 - **One way out.** Hands, eyes, look-ups, runtimes and ports are five sets of interfaces with fakes each. Here it is
-  `outside`, with two fakes.
+  `outside`, with one fake for the system and one for the services.
 - **One reading of a pull request, a thread and a transcript**, not one each for monitor, screen and tool.
 - **One agent interface.** T3 and Rex fill in the same functions, and the "what can it do" table is the failure `Refused`.
 - **One table for the settings**, where the record, the preferences' list, the Settings window and the docs each had one; and
