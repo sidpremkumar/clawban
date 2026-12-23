@@ -66,7 +66,7 @@ layer Outdoors(town: Shared<std.sync.Mutex<Town>>, signing_in: Shared<std.sync.M
 /// What came of `what` in `town`, and the town after it.
 priv enum Step { Whose(str, str), SignIn, Connect, Look }
 
-priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, Town) {
+priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, Town) needs { std.sys.Net, std.sys.Random } {
     let kept: Shared<std.sync.Mutex<Town>> = Shared.new_mutex<Town>(move town)
     defer Shared.release_mutex<Town>(move kept)
     let secrets: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
@@ -75,7 +75,7 @@ priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, To
     defer Shared.release_mutex<engine.SignIns>(move signing_in)
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files: runtime() })
     defer Shared.release_mutex<outside.System>(move system)
-    let said: Vec<str> = provide { std.sys.Net.Live, std.sys.Random.Live, outside.FakeSystem(system) } { provide { Outdoors(kept, signing_in) } {
+    let said: Vec<str> = provide { outside.FakeSystem(system) } { provide { Outdoors(kept, signing_in) } {
         if is_dry { provide { outside.DryRun } { answers(step, secrets, signing_in) } } else { answers(step, secrets, signing_in) }
     } }
     // Whatever was typed is taken out of everything from then on.
@@ -106,62 +106,70 @@ priv fn answers(step: Step, secrets: Shared<std.sync.Mutex<keys.Redactor>>, sign
 priv fn told(came: Result<str, outside.Failed>) -> str { match came { .Ok(who) => who.clone(), .Err(why) => "${if why.fault == .DryRun { "held: " } else { "no: " }}${why.why}" } }
 
 test "a key that was just typed goes to its own service alone, with no redirect, and is hidden from then on" {
-    let one: (Vec<str>, Town) = came(Town {}, .Whose(data.LINEAR_KEY, ""))
-    assert one.0 == ["Ada"] && one.1.sent == ["POST https://api.linear.app/graphql $KEY 0"]
-    let grafana: Step = .Whose(data.GRAFANA_TOKEN, "g.example.com")
-    let two: (Vec<str>, Town) = came(Town {}, .Whose(data.GRAFANA_TOKEN, "g.example.com"))
-    assert two.0 == ["Acme: 1 data source for canvases"] && two.1.sent == ["GET https://g.example.com/api/org Bearer $KEY 0", "GET https://g.example.com/api/datasources Bearer $KEY 0"]
-    // The token works, whatever its sources say.
-    for (sources, wants) in [(Option<str>.Some("[]"), "Acme: no data sources"), (.None, "Acme. Its data sources couldn't be read")] {
-        let town: Town = Town {}
-        let _ = town.says.remove(5)?
-        if sources is .Some(list) { town.says.push(("https://g.example.com/api/datasources", 200, list)) }
-        assert came(town.clone(), grafana).0 == [wants]
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let one: (Vec<str>, Town) = came(Town {}, .Whose(data.LINEAR_KEY, ""))
+        assert one.0 == ["Ada"] && one.1.sent == ["POST https://api.linear.app/graphql $KEY 0"]
+        let grafana: Step = .Whose(data.GRAFANA_TOKEN, "g.example.com")
+        let two: (Vec<str>, Town) = came(Town {}, .Whose(data.GRAFANA_TOKEN, "g.example.com"))
+        assert two.0 == ["Acme: 1 data source for canvases"] && two.1.sent == ["GET https://g.example.com/api/org Bearer $KEY 0", "GET https://g.example.com/api/datasources Bearer $KEY 0"]
+        // The token works, whatever its sources say.
+        for (sources, wants) in [(Option<str>.Some("[]"), "Acme: no data sources"), (.None, "Acme. Its data sources couldn't be read")] {
+            let town: Town = Town {}
+            let _ = town.says.remove(5)?
+            if sources is .Some(list) { town.says.push(("https://g.example.com/api/datasources", 200, list)) }
+            assert came(town.clone(), grafana).0 == [wants]
+        }
+        // It leads elsewhere, and nobody follows.
+        let moved: Town = Town { says: [("https://g.example.com/api/org", 302, "")] }
+        let three: (Vec<str>, Town) = came(moved, grafana)
+        assert three.0[0].starts_with("no: Grafana answered HTTP 302") && three.1.sent.len() == 1
+        let four: (Vec<str>, Town) = came(Town {}, .Whose(data.T3_TOKEN, ""))
+        assert four.0 == ["no: That token isn't typed in. Connect to T3 Code in Settings instead."] && four.1.sent.is_empty()
     }
-    // It leads elsewhere, and nobody follows.
-    let moved: Town = Town { says: [("https://g.example.com/api/org", 302, "")] }
-    let three: (Vec<str>, Town) = came(moved, grafana)
-    assert three.0[0].starts_with("no: Grafana answered HTTP 302") && three.1.sent.len() == 1
-    let four: (Vec<str>, Town) = came(Town {}, .Whose(data.T3_TOKEN, ""))
-    assert four.0 == ["no: That token isn't typed in. Connect to T3 Code in Settings instead."] && four.1.sent.is_empty()
 }
 
 test "each service says how it stands, and what is missing" {
-    let town: Town = Town { has_t3: false, has_rex: false }
-    let one: (Vec<str>, Town) = came(town.clone(), .Look)
-    assert one.0[0] == "\"needsSetup\" T3 Code's command wasn't found (~/.t3/bin/t3)." && one.0[1].starts_with("\"needsSetup\" Rex CLI not found")
-    assert one.0[2] == "\"off\" Not set up" && one.0[3] == "\"off\" Not set up" && one.1.sent.is_empty()
-    for (name, key) in [(data.LINEAR_KEY, KEY), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
-    town.has_t3 = true
-    let two: (Vec<str>, Town) = came(town.clone(), .Look)
-    assert two.0[0] == "\"works\" Connected" && two.0[2] == "\"works\" Connected as Ada." && two.0[3] == "\"works\" Connected as Acme."
-    for line in two.1.sent { assert line.ends_with(" 0") }
-    // A token without an address goes nowhere.
-    town.secrets.insert(data.GRAFANA_ADDRESS.clone(), "?")
-    town.says = [("https://api.linear.app/graphql", 500, "")]
-    let three: (Vec<str>, Town) = came(town.clone(), .Look)
-    assert three.0[0] == "\"refused\" Not reachable. Is T3 Code running?" && three.0[2].starts_with("\"refused\" ") && three.0[3].starts_with("\"needsSetup\" ")
-    assert !three.1.sent.any({ line => line.contains("g.example.com") })
-    town.locked = true
-    let four: (Vec<str>, Town) = came(town.clone(), .Look)
-    assert four.0[2] == "\"unreadable\" The saved keys can't be read." && four.0[3] == four.0[2]
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let town: Town = Town { has_t3: false, has_rex: false }
+        let one: (Vec<str>, Town) = came(town.clone(), .Look)
+        assert one.0[0] == "\"needsSetup\" T3 Code's command wasn't found (~/.t3/bin/t3)." && one.0[1].starts_with("\"needsSetup\" Rex CLI not found")
+        assert one.0[2] == "\"off\" Not set up" && one.0[3] == "\"off\" Not set up" && one.1.sent.is_empty()
+        for (name, key) in [(data.LINEAR_KEY, KEY), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
+        town.has_t3 = true
+        let two: (Vec<str>, Town) = came(town.clone(), .Look)
+        assert two.0[0] == "\"works\" Connected" && two.0[2] == "\"works\" Connected as Ada." && two.0[3] == "\"works\" Connected as Acme."
+        for line in two.1.sent { assert line.ends_with(" 0") }
+        // A token without an address goes nowhere.
+        town.secrets.insert(data.GRAFANA_ADDRESS.clone(), "?")
+        town.says = [("https://api.linear.app/graphql", 500, "")]
+        let three: (Vec<str>, Town) = came(town.clone(), .Look)
+        assert three.0[0] == "\"refused\" Not reachable. Is T3 Code running?" && three.0[2].starts_with("\"refused\" ") && three.0[3].starts_with("\"needsSetup\" ")
+        assert !three.1.sent.any({ line => line.contains("g.example.com") })
+        town.locked = true
+        let four: (Vec<str>, Town) = came(town.clone(), .Look)
+        assert four.0[2] == "\"unreadable\" The saved keys can't be read." && four.0[3] == four.0[2]
+    }
 }
 
 test "when every service answers in the last moment, one look at all of them still ends in time" {
-    let town: Town = Town { slow: true }
-    for (name, key) in [(data.LINEAR_SIGN_IN, EXPIRED), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
-    let one: (Vec<str>, Town) = came(town.clone(), .Look)
-    // Linear's sign-in is renewed twice, which is the most there is.
-    assert one.1.sent.filter({ line => line.contains("linear") }).len() == 4 && one.1.ran.len() == 1
-    assert one.1.now / 1_000_000 > 180_000 && one.1.now / 1_000_000 < engine.Patience {}.long_ms - 60_000
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let town: Town = Town { slow: true }
+        for (name, key) in [(data.LINEAR_SIGN_IN, EXPIRED), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
+        let one: (Vec<str>, Town) = came(town.clone(), .Look)
+        // Linear's sign-in is renewed twice, which is the most there is.
+        assert one.1.sent.filter({ line => line.contains("linear") }).len() == 4 && one.1.ran.len() == 1
+        assert one.1.now / 1_000_000 > 180_000 && one.1.now / 1_000_000 < engine.Patience {}.long_ms - 60_000
+    }
 }
 
 test "a sign-in ends when the user gives it up, and a dry run neither signs in nor connects" {
-    let (said, _): (Vec<str>, Town) = came(Town { gives_up: true }, .SignIn)
-    assert said == ["no: The Linear sign-in was called off."]
-    for step in [Step.SignIn, .Connect] {
-        let (held, after): (Vec<str>, Town) = came(Town { gives_up: true }, step, true)
-        assert held[0].starts_with("held: ") && after.ran.is_empty()
-        assert !after.sent.any({ line => line.starts_with("POST") })
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let (said, _): (Vec<str>, Town) = came(Town { gives_up: true }, .SignIn)
+        assert said == ["no: The Linear sign-in was called off."]
+        for step in [Step.SignIn, .Connect] {
+            let (held, after): (Vec<str>, Town) = came(Town { gives_up: true }, step, true)
+            assert held[0].starts_with("held: ") && after.ran.is_empty()
+            assert !after.sent.any({ line => line.starts_with("POST") })
+        }
     }
 }
