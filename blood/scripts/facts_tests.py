@@ -31,6 +31,11 @@ class Beside(unittest.TestCase):
             ("/bin/bash ./measure.sh --rounds 1", "", {"a measurement"}),
             ("bash -x blood/scripts/measure/measure.sh", "", {"a measurement"}),
             ("/tmp/bin/usage run /tmp/app", "", {"a measurement"}),
+            ("/bin/bash ./measure.sh --rounds 1 --try", "", set()),
+            ("measure-try ./measure.sh --try", "", set()),
+            ("/tmp/bin/usage try /tmp/app", "", set()),
+            ("/tmp/bin/usage may", "", set()),
+            ("python3 blood/scripts/measure/usage_tests.py", "", set()),
             (MENTIONS, "rust", set()),
             ("vim rust/scripts/check.sh", "rust", set()),
             ("/bin/bash scripts/check.sh", "another", set()),
@@ -41,9 +46,10 @@ class Beside(unittest.TestCase):
     def test_the_caller_and_its_parents_do_not_count(self):
         self.assertEqual(self.found("/bin/bash rust/scripts/check.sh", me=41), set())
 
-    def test_a_check_and_a_window_may_run_beside_the_rust_check_but_nothing_beside_a_measurement(self):
+    def test_a_check_may_run_beside_the_rust_check_but_nothing_beside_a_measurement(self):
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
         self.assertNotIn("the Rust check", facts.KEEPS_OUT["window"])
+        self.assertIn("the Rust check", facts.KEEPS_OUT["timed"])
         self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
         self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
 

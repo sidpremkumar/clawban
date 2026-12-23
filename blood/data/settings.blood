@@ -1,0 +1,13 @@
+/// What the settings are made of. The settings themselves are a table, `tables/settings.blood`, and their records are made
+/// from it: `generated/settings.blood`.
+namespace data
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum LinearTarget { Donzo, LinearApp, Browser }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum PrTarget { Browser, LinearApp, DonzoCode, Custom }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum SessionTarget { Clawban, AgentApp }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum MergeMethod { Squash, Merge, Rebase }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct LocalRepo { pub default_branch: str, pub path: str, pub title: str, pub uses_clove: bool = false }
+
+fn no_models() -> json.Kept<ByRole<T3Model>> { json.keep(ByRole<T3Model> {}) }

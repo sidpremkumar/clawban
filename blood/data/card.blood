@@ -1,0 +1,172 @@
+/// A card, its Linear issue and its agent, as `workspace.json` has them; and the thread of a captain, minion or mission mate.
+namespace data
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct Assignee { @std.Json(omit_empty: true, rename: "avatarURL") pub avatar_url: Option<str> = .None, pub is_you: bool, pub name: str }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct IssueLink {
+    @std.Json(omit_empty: true) pub assignee: Option<json.Kept<Assignee>> = .None
+    pub identifier: str
+    @std.Json(rename: "issueID") pub issue_id: base.TextId<base.of.LinearIssue>
+    @std.Json(omit_empty: true, rename: "milestoneID") pub milestone_id: Option<base.TextId<base.of.LinearMilestone>> = .None
+    /// The state the issue stays in although its column stands for another.
+    @std.Json(omit_empty: true, rename: "pinnedStateID") pub pinned_state_id: Option<base.TextId<base.of.LinearState>> = .None
+    @std.Json(omit_empty: true) pub remote_updated_at: Option<base.Moment> = .None
+    pub url: str
+}
+
+/// The board a card came from, until Linear has moved its issue.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct Rehome {
+    pub clear_project: bool
+    @std.Json(rename: "fromBoardID") pub from_board_id: base.Id<base.of.Board>
+    @std.Json(rename: "fromColumnID") pub from_column_id: base.Id<base.of.Column>
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct CardMove { pub at: base.Moment, pub by: str, pub from: str, pub to: str }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum Runtime { T3, Rex }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RexCli { Claude, Codex, Agy }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum WorktreeKind { Clove, Git, None }
+
+/// The pane an agent runs in.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct RexPane {
+    @std.Json(rename: "agentID") pub agent_id: base.TextId<base.of.Agent>
+    @std.Json(rename: "blockID") pub block_id: base.TextId<base.of.RexBlock>
+    pub cli: RexCli
+    @std.Json(omit_empty: true) pub model: Option<str> = .None
+    @std.Json(omit_empty: true) pub pane_count: Option<u32> = .None
+    @std.Json(rename: "sessionID") pub session_id: base.TextId<base.of.RexSession>
+    @std.Json(rename: "windowID") pub window_id: base.TextId<base.of.RexWindow>
+    pub worktree_kind: WorktreeKind
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum AgentStatus {
+    Idle, Preparing, Queued, Starting, Running, Waiting, Completed, Interrupted, Failed, Cancelled, RolledBack, Unknown, Missing
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RequestKind { Approval, Question, Secret, Link }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum PrState { Open, Merged, Closed }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum PrChecks { Passing, Failing, Pending, None }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum PrReview { Approved, ChangesRequested, ReviewRequired, None }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct PullRequest {
+    pub number: u64
+    @std.Json(omit_empty: true) pub repository: Option<str> = .None
+    @std.Json(omit_empty: true) pub state: Option<PrState> = .None
+    pub url: str
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
+pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.Moment }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum LoopKind { CiLoop, SteerLoop, AuthExpired, MissingExe, BadArgs }
+
+/// An agent that fails the same way again and again isn't started again.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct LoopGuard {
+    pub bounce_count: u32
+    @std.Json(omit_empty: true, rename: "inboxItemID") pub inbox_item_id: Option<base.TextId<base.of.InboxItem>> = .None
+    pub kind: LoopKind
+    @std.Json(omit_empty: true) pub last_failure_signature: Option<str> = .None
+    @std.Json(omit_empty: true) pub paused_at: Option<base.Moment> = .None
+    pub seen_attempt_keys: Vec<str> = []
+    @std.Json(omit_empty: true) pub summary: Option<str> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Agent {
+    @std.Json(omit_empty: true) pub background_work: Option<str> = .None
+    @std.Json(omit_empty: true) pub branch: Option<str> = .None
+    /// `.None` is false, as for every `Option<bool>` of an agent but the two that say otherwise.
+    @std.Json(omit_empty: true) pub done_settle_handled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub failed_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub failure: Option<str> = .None
+    @std.Json(omit_empty: true) pub finish_acked_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub last_finished_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub last_message: Option<str> = .None
+    @std.Json(omit_empty: true) pub last_visited_at: Option<base.Moment> = .None
+    /// `.None` when nobody knows, in an older file.
+    @std.Json(omit_empty: true) pub launched_by_clawban: Option<bool> = .None
+    @std.Json(omit_empty: true) pub link: Option<str> = .None
+    @std.Json(omit_empty: true, rename: "loopState") pub loop_guard: Option<json.Kept<LoopGuard>> = .None
+    @std.Json(omit_empty: true) pub nudge: Option<json.Kept<Reminder>> = .None
+    pub pending_request_count: u32 = 0
+    pub pull_requests: Vec<json.Kept<PullRequest>> = []
+    @std.Json(omit_empty: true) pub reminder: Option<json.Kept<Reminder>> = .None
+    @std.Json(omit_empty: true) pub rex: Option<json.Kept<RexPane>> = .None
+    /// `.None` is T3.
+    @std.Json(omit_empty: true) pub runtime: Option<Runtime> = .None
+    @std.Json(omit_empty: true) pub settled: Option<bool> = .None
+    pub started_at: base.Moment
+    pub status: AgentStatus
+    @std.Json(rename: "threadID") pub thread_id: base.TextId<base.of.Thread>
+    @std.Json(omit_empty: true) pub thread_title: Option<str> = .None
+    @std.Json(omit_empty: true) pub title_baseline: Option<str> = .None
+    /// `.None` when the title was never looked at.
+    @std.Json(omit_empty: true) pub title_prefixed: Option<bool> = .None
+    @std.Json(omit_empty: true) pub turn_dismissed: Option<bool> = .None
+    @std.Json(omit_empty: true) pub updated_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub waiting_kind: Option<RequestKind> = .None
+    @std.Json(omit_empty: true) pub waiting_request: Option<str> = .None
+    @std.Json(omit_empty: true) pub worktree_path: Option<str> = .None
+}
+
+/// A captain, a minion or a mission mate.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Coordinator {
+    @std.Json(omit_empty: true) pub instructions_version: Option<u32> = .None
+    @std.Json(omit_empty: true) pub link: Option<str> = .None
+    @std.Json(omit_empty: true) pub rex: Option<json.Kept<RexPane>> = .None
+    /// `.None` is T3.
+    @std.Json(omit_empty: true) pub runtime: Option<Runtime> = .None
+    /// Only of a mission mate; `.None` is false.
+    @std.Json(omit_empty: true) pub settled: Option<bool> = .None
+    pub started_at: base.Moment
+    @std.Json(rename: "threadID") pub thread_id: base.TextId<base.of.Thread>
+}
+
+/// What a coordinator left for the one who takes over.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct HandoffDigest {
+    @std.Json(rename: "pathOrCanvasID") pub path_or_canvas: str
+    @std.Json(rename: "sessionID") pub session_id: base.TextId<base.of.Thread>
+    pub written_at: base.Moment
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Card {
+    @std.Json(omit_empty: true) pub agent: Option<json.Kept<Agent>> = .None
+    /// `.None` is false, as for every `Option<bool>` of a card but `auto_move`.
+    @std.Json(omit_empty: true) pub allow_slash_passthrough: Option<bool> = .None
+    /// Whether the card moves with its agent; `.None` is true.
+    @std.Json(omit_empty: true) pub auto_move: Option<bool> = .None
+    @std.Json(omit_empty: true) pub auto_move_off_by_move: Option<bool> = .None
+    @std.Json(rename: "boardID") pub board_id: base.Id<base.of.Board>
+    @std.Json(rename: "columnID") pub column_id: base.Id<base.of.Column>
+    pub created_at: base.Moment
+    /// Changed here since Linear last heard of it.
+    pub dirty: bool = false
+    @std.Json(omit_empty: true) pub due_date: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub hands_off: Option<bool> = .None
+    pub id: base.Id<base.of.Card>
+    @std.Json(omit_empty: true) pub imported_from: Option<json.Kept<IssueLink>> = .None
+    @std.Json(omit_empty: true, rename: "labelledPRs") pub labelled_prs: Vec<str> = []
+    pub labels: Vec<str> = []
+    @std.Json(omit_empty: true) pub last_move: Option<json.Kept<CardMove>> = .None
+    @std.Json(omit_empty: true) pub linear: Option<json.Kept<IssueLink>> = .None
+    @std.Json(omit_empty: true) pub local_only: Option<bool> = .None
+    @std.Json(omit_empty: true, rename: "missionID") pub mission_id: Option<base.Id<base.of.Mission>> = .None
+    pub notes: str = ""
+    @std.Json(omit_empty: true, rename: "parentCardID") pub parent_card_id: Option<base.Id<base.of.Card>> = .None
+    @std.Json(omit_empty: true) pub parent_identifier: Option<str> = .None
+    @std.Json(omit_empty: true, rename: "pastThreadIDs") pub past_thread_ids: Vec<base.TextId<base.of.Thread>> = []
+    pub pending_archive: bool = false
+    /// `.None` for the board's labels, an empty list for none.
+    @std.Json(omit_empty: true) pub pr_label_override: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub pr_labels: Vec<str> = []
+    /// Linear's: 0 none, 1 urgent to 4 low.
+    pub priority: u8 = 0
+    @std.Json(omit_empty: true) pub rehome: Option<json.Kept<Rehome>> = .None
+    @std.Json(omit_empty: true) pub rex: Option<json.Kept<RexWorkspace>> = .None
+    pub sort_order: json.Order
+    @std.Json(omit_empty: true) pub t3: Option<json.Kept<T3Workspace>> = .None
+    pub title: str
+    @std.Json(omit_empty: true) pub title_follows_thread: Option<bool> = .None
+    pub updated_at: base.Moment
+}

@@ -1,0 +1,60 @@
+/// Every setting, once. The records in `data/generated`, the Settings window, the docs and the check of `AppCommand.Set`
+/// come from here. To add one, add a row in the order of the keys and run `tables.make`.
+namespace tables
+
+/// `key` is its path in the file, `kind` and `start` are Blood as `data` would write them.
+pub struct Setting {
+    pub key: str
+    pub kind: str
+    pub start: str
+    /// As the Settings window says it; empty when the window has no row for it.
+    pub title: str
+    pub about: str
+}
+
+/// `settings.json`: what the user chose. The engine owns it.
+pub fn settings() -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for (key, kind, start, title, about) in [
+        ("app.betaUpdates", "bool", "false", "Beta updates", "Offers every build, not only the released ones."),
+        ("app.dockBadge", "bool", "true", "Badge on the Dock icon", "Counts the cards that wait for you."),
+        ("app.perfTimings", "bool", "false", "Record timings", "Writes how long things take to the log in Diagnostics."),
+        ("app.quickAddBoard", "Option<base.Id<base.of.Board>>", ".None", "Board for quick tasks", "Unset, it is the first personal board."),
+        ("app.tourSeen", "bool", "false", "", "Whether Getting Started was shown."),
+        ("appearance.loudWorkingCards", "bool", "false", "Cards at work stand out", "Colours the whole card while its agent works."),
+        ("appearance.mode", "base.LookMode", ".System", "Appearance", "Light, dark, or as the Mac is."),
+        ("appearance.roleColors", "Map<str, str>", "Map.new()", "Column colours", "A hex colour by the column's role."),
+        ("appearance.statusColors", "bool", "false", "Colour columns by status", ""),
+        ("appearance.syncLinearStatusColors", "bool", "true", "Use Linear's status colours", ""),
+        ("appearance.theme", "str", "\"sync\"", "Theme", "`sync` follows T3 Code's."),
+        ("captain.instructions", "str", "\"\"", "Instructions for every captain", "Each captain reads them when it starts."),
+        ("dueToday.auto", "bool", "false", "Make a board each morning", ""),
+        ("dueToday.includeOverdue", "bool", "false", "Include overdue issues", ""),
+        ("dueToday.instructions", "str", "\"\"", "Instructions for its captain", ""),
+        ("dueToday.startCaptain", "bool", "true", "Start its captain", ""),
+        ("grafana.url", "str", "\"\"", "Grafana address", "The token is a secret and not in this file."),
+        ("linear.teamKeys", "Vec<str>", "[]", "Teams", "The keys of the teams Clawban knows, such as ENG."),
+        ("links.linear", "Option<LinearTarget>", ".None", "Open Linear issues in", "Unset, it goes by which apps are there."),
+        ("links.pullRequestTemplate", "str", "\"\"", "Address for pull requests", "With {owner}, {repo} and {number} in it."),
+        ("links.pullRequests", "Option<PrTarget>", ".None", "Open pull requests in", "Unset, it goes by which apps are there."),
+        ("links.sessions", "SessionTarget", ".Clawban", "Open agents in", ""),
+        ("missions.maxParallelStages", "u32", "0", "Stages at once", "0 is no choice and counts as 2; 12 at most."),
+        ("reminders.afterHours", "u32", "4", "Remind me after", "Hours that a card has waited for you."),
+        ("reminders.waitingThreads", "bool", "true", "Remind me of waiting cards", ""),
+        ("review.actions", "Option<Vec<json.Kept<ReviewAction>>>", ".None", "Actions", "Commands for a pull request. Unset, each board has its own."),
+        ("review.bots", "Vec<str>", "[\"cursor\"]", "Review bots", "Logins whose comments are a bot's."),
+        ("review.mergeMethod", "MergeMethod", ".Squash", "Merge by", ""),
+        ("rex.arguments.agy", "Vec<str>", "[]", "Arguments for Antigravity", ""),
+        ("rex.arguments.claude", "Vec<str>", "[]", "Arguments for Claude Code", ""),
+        ("rex.arguments.codex", "Vec<str>", "[]", "Arguments for Codex", ""),
+        ("rex.defaultCli.captain", "RexCli", ".Claude", "Captains run in", ""),
+        ("rex.defaultCli.card", "RexCli", ".Claude", "Cards run in", ""),
+        ("rex.defaultCli.minion", "RexCli", ".Claude", "Minions run in", ""),
+        ("rex.enabled", "bool", "false", "Use Rex", ""),
+        ("rex.localRepos", "Vec<json.Kept<LocalRepo>>", "[]", "Repositories", ""),
+        ("t3.model", "Option<str>", ".None", "Model", "Unset, it is T3 Code's own choice."),
+        ("t3.models", "json.Kept<ByRole<T3Model>>", "no_models()", "Model for each role", "Unset, it is the model above."),
+        ("t3.provider", "Option<str>", ".None", "Provider", ""),
+    ] { out.push(Setting { key: key.clone(), kind: kind.clone(), start: start.clone(), title: title.clone(), about: about.clone() }) }
+    out
+}
