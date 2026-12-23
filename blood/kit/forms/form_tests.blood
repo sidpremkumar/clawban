@@ -14,14 +14,24 @@ test "an option goes out as it was written and own words trimmed, each once, and
             let a = Asked { words: ui.TextField { value: words.clone() }, look: FormLook { choices: [choice_of(raw) for raw in ["Hemp (Recommended)", "Steel", "Silk", "Wire", "Wool"]], disabled, busy, trouble: "Not now." } }
             let (w, shell) = (ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
             for i in 0..4u64 {
-                w.invalidate()
-                let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)
+                w.invalidate(); let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)
                 let q = w.rect_of(at) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
                 let ev: ui.Input = if click { match i { 1 => .Down { x: q.x + 9.0, y: q.y + 9.0 }, 2 => .Up { x: q.x + 9.0, y: q.y + 9.0 }, _ => .Move { x: q.x + 9.0, y: q.y + 9.0 } } } else if i == 1 { .Key { key: .Enter } } else { .Focus { id: at } }
                 w.input_with(mut a, ev, draw_asked, { a, move m, move cmds => { if a.look.answer(m, a.words.value) is .Some(text) { a.sent.push(text) }; cmds } })
             }
             assert std.text.join(a.sent, "|") == (if disabled || busy { "" } else { want }) && w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).contains("Hemp, recommended") })
         }
+    }
+}
+
+test "several options are marked and then sent, and an approval has only its options" {
+    let (form, option, send, none, one): (ui.Id, ui.Id, ui.Id, Vec<u64>, Vec<u64>) = (ui.key("form"), ui.key("form").child("option-1").child("press"), ui.key("form").child("own").child("send").child("press"), [], [1])
+    for (own, many, picked, words, at, want) in [(true, true, one, "", send, "send"), (true, true, none, "", send, ""), (true, true, none, "Wire", form_field(form), "send"), (true, true, one, "", option, "pick 1"), (false, false, none, "Wire", form_field(form), ""), (false, false, none, "", option, "pick 1")] {
+        let look = FormLook { choices: [choice_of("Hemp"), choice_of("Steel")], own, many, picked: picked.clone(), secret: true }
+        let (a, w, shell) = (Asked { words: ui.TextField { value: words.clone() }, look }, ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
+        for ev in [ui.Input.Focus { id: at }, .Focus { id: at }, .Key { key: .Enter }] { w.invalidate(); let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)
+            w.input_with(mut a, ev, draw_asked, { a, move m, move cmds => { if m is .Send { a.sent.push("send") }; if m is .Pick { ix } { a.sent.push("pick $ix") }; cmds } }) }
+        assert std.text.join(a.sent, "|") == want && w.a11y.speak(option).contains("selected") == (picked.len() > 0) && w.a11y.speak(form_field(form)).contains("text field") == own && !w.a11y.speak(form_field(form)).contains("Wire") && a.look.answer(.Send, "Wire").is_none() && a.look.answer(.Pick { ix: 0 }, "").is_none() == many
     }
 }
 

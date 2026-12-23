@@ -32,6 +32,12 @@ pub struct FormLook {
     pub lit: bool = false
     /// An answer is on its way, and why the last one wasn't taken.
     pub busy: bool = false, pub trouble: str = ""
+    /// Without it there are only the options, as for an approval: no field, and no Send.
+    pub own: bool = true
+    /// Several options may be `picked`, and only Send sends. The screen marks one at each `Pick`, and puts them and the words together.
+    pub many: bool = false, pub picked: Vec<u64> = []
+    /// What is typed shows as stars.
+    pub secret: bool = false
 }
 
 /// Return in the field comes as `Send`, so `Words` never has a `Submit`. Escape and leaving the field come as `Words`.
@@ -47,12 +53,12 @@ pub fn digit(key: ui.KeyIn, mods: ui.Mods) -> Option<u64> {
     if !(mods.cmd || mods.ctrl || mods.opt || mods.shift) && n > 48 && n <= 52 { .Some((n - 49).to_u64()) } else { .None }
 }
 
-/// The one answer that goes out: an option as it was written, or the user's own words. None while nothing can be sent.
+/// The one answer that goes out: an option as it was written, or the user's own words. None while nothing can be sent, and with `many`.
 pub fn FormLook.answer(f: FormLook, what: FormIn, words: str) -> Option<str> {
-    if f.disabled || f.busy { return .None }
+    if f.disabled || f.busy || f.many { return .None }
     match what {
         .Pick { ix } => if ix < f.choices.len() { .Some(f.choices[ix].text.clone()) } else { .None }
-        .Send => if words.trim() == "" { .None } else { .Some(words.trim().clone()) }
+        .Send => if !f.own || words.trim() == "" { .None } else { .Some(words.trim().clone()) }
         .Words { .. } => .None
     }
 }
@@ -61,22 +67,22 @@ pub fn FormLook.answer(f: FormLook, what: FormIn, words: str) -> Option<str> {
 pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui.TextField, f: FormLook, t: Theme, send: |move FormIn| -> Msg from {}) {
     let off = f.disabled || f.busy
     v.col(key, ui.Box { gap: 6.0 }) { mut v =>
-        for i in 0..f.choices.len() { option(mut v, i, f.choices[i], f.lit && !off && i < 4, off, t, send(.Pick { ix: i })) }
-        v.row("own", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-            v.col("words", ui.Box {}) { mut v => field(mut v, "field", label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, all_keys: true }, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what } }) }) }
-            button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || words.value.trim() == "" }, t, send(.Send))
-        }
+        for i in 0..f.choices.len() { option(mut v, i, f.choices[i], f.lit && !off && i < 4, off, if f.many { .Some(f.picked.contains(i)) } else { .None }, t, send(.Pick { ix: i })) }
+        if f.own { v.row("own", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.col("words", ui.Box {}) { mut v => field(mut v, "field", label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, secret: f.secret, all_keys: true }, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what } }) }) }
+            button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || (words.value.trim() == "" && f.picked.len() == 0) }, t, send(.Send))
+        } }
         if f.trouble != "" { v.text_box("trouble", f.trouble, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
     }
 }
 
-priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, c: Choice, lit: bool, off: bool, t: Theme, move msg: Msg) {
+priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, c: Choice, lit: bool, off: bool, on: Option<bool>, t: Theme, move msg: Msg) {
     v.stack("option-$at", ui.Box { min_h: t.touch(), style: v.style(ui.Style { opacity: if off { 0.45 } else { 1.0 } }) }) { mut v =>
         let label = "${c.title}${if c.detail == "" { "" } else { ", ${c.detail}" }}${if c.recommended { ", recommended" } else { "" }}"
         let over = t.color(.SelectionFill)
-        let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(over), pressed_bg: .Some(over), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), hover_border: .Some(t.color(.SelectionBorder)), radius: RADIUS_LG, focus_for: v.scope_id().child("press"), ..unseen() }
+        let look = ui.Style { bg: .Some(if on == .Some(true) { over } else { t.color(.Card) }), hover_bg: .Some(over), pressed_bg: .Some(over), border_w: 1.0, border: .Some(t.color(if on == .Some(true) { .SelectionBorder } else { .HairlineStrong })), hover_border: .Some(t.color(.SelectionBorder)), radius: RADIUS_LG, focus_for: v.scope_id().child("press"), ..unseen() }
         v.button_box("press", label, .Fill, .Fill, v.style(look), move msg)
-        if off { v.describe(ui.DISABLED, "") }
+        v.describe((if off { ui.DISABLED } else { 0u8 }) | (if on is .Some(_) { ui.SELECTABLE } else { 0u8 }) | (if on == .Some(true) { ui.SELECTED } else { 0u8 }), "")
         v.row("face", ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
             v.decorative()
             badge(mut v, "number", "${at + 1}", BadgeLook { as_: .Mono, tint: if lit { .Some(t.shade(.Accent)) } else { .None } }, t)
