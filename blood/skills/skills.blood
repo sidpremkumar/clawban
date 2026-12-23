@@ -18,11 +18,18 @@ priv struct Chosen { off: Map<str, bool>, plugins: Map<str, bool> }
 
 /// The folder T3 Code runs Claude with. `folder` is T3's own. It is the one set there, else `set` (`$CLAUDE_CONFIG_DIR`), else the usual one.
 pub fn claude_folder(folder: str, set: Option<str>, home: str) -> str needs { outside.Others } {
+    let path = (set ?? "").trim().clone()
+    claude_folder_in_t3(folder, home) ?? (if path == "" { "$home/.claude" } else { from_home(path, home) })
+}
+
+/// The one that is set in T3 Code itself.
+pub fn claude_folder_in_t3(folder: str, home: str) -> Option<str> needs { outside.Others } {
     let at = json.parsed(text_of("$folder/userdata/settings.json"))
     for key in ["providerInstances", "claudeAgent", "config"] { at = if at.get_view(key) is .Some(inner) { inner.to_owned() } else { std.json.Value.Null } }
-    let path = json.filled(at, "homePath") ?? (set ?? "").trim().clone()
-    if path == "" { "$home/.claude" } else if path == "~" { home.clone() } else if path.starts_with("~/") { "$home${path[1..]}" } else { path }
+    .Some(from_home(json.filled(at, "homePath")?, home))
 }
+
+priv fn from_home(path: str, home: str) -> str { if path == "~" { home.clone() } else if path.starts_with("~/") { "$home${path[1..]}" } else { path.clone() } }
 
 /// All that `runtime` offers. The first of a name counts. One that can't be read is left out.
 pub fn skills(places: SkillPlaces, runtime: data.Runtime) -> Vec<data.Named> needs { outside.Others } {
