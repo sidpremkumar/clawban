@@ -58,7 +58,7 @@ pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 /// Where `program` really lies, past every link, and the `Info.plist` beside it.
-fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } {
+pub fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } {
     let real = std.sys.Fs.resolve(program) ?? return .None
     let folder = std.path.join(std.path.parent(std.path.parent(real) ?? return .None) ?? return .None, "")
     let bytes: Option<Vec<u8>> = try { files.Folder.open(folder)?.load("Info.plist", 65_536)? } catch { files.Failed { .. } => .None }
@@ -66,13 +66,13 @@ fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } {
 }
 
 /// The bundle that `program` lies in, if `info`, its `Info.plist`, says that it is the installed app.
-fn app_of(program: str, info: str) -> Option<str> {
+pub fn app_of(program: str, info: str) -> Option<str> {
     let parts = program.split("/Contents/MacOS/")
     if parts.len() != 2 || !parts[0].ends_with(".app") || parts[1].is_empty() || parts[1].contains("/") { return .None }
     let after = info.split("<key>CFBundleIdentifier</key>")
     if after.len() == 2 && after[1].trim_start().starts_with("<string>$INSTALLED</string>") { .Some(parts[0].clone()) } else { .None }
 }
-const INSTALLED: str = "com.sidpremkumar.clawban"
+pub const INSTALLED: str = "com.sidpremkumar.clawban"
 
 priv fn names(path: str) -> Vec<str> { path.split("/").filter { n => !n.is_empty() && n != "." } }
 

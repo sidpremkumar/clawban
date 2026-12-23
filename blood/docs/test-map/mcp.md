@@ -58,6 +58,27 @@
 | `clawban-mcp/src/server/config.rs` `a_dev_build_removes_the_file_and_the_shipped_app_leaves_its_mark` | `mcp/serve_tests.blood` "a slow tool holds up nobody, and is still answered when the engine ends": each build takes its file away. No mark stays: whether the bridge may open the app is said by where it lies |
 | `clawban-mcp/src/server/config.rs` `somebody_elses_file_is_left_alone` | `mcp/serve_tests.blood` "it answers what it is asked, and ends when another engine is there" |
 
+## The bridge
+
+| Rust test | Blood |
+| --- | --- |
+| `clawban-mcp-bridge/src/config.rs` `the_file_is_the_one_named_else_the_one_in_the_root_else_the_dev_builds` | `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder" |
+| `clawban-mcp-bridge/src/config.rs` `the_shipped_app_is_never_asked` | `mcp/bridge/bridge_tests.blood` "any other bridge keeps away from the installed app's folder" |
+| `clawban-mcp-bridge/src/config.rs` `the_installed_apps_own_bridge_reads_its_file_and_may_launch_it` | `store/place_tests.blood` "only a program of the installed app's own bundle counts as that app", `mcp/bridge/bridge_tests.blood` "only the installed app's own bridge starts an app, and that one by its full path", `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/config.rs` `the_shipped_app_is_not_asked_through_a_link_before_its_file_is_there` | `store/place_tests.blood` "the installed app's folder is refused however it is written" |
+| `clawban-mcp-bridge/src/config.rs` `a_file_without_a_server_says_whether_the_app_may_be_launched` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice". Only the bridge's own place says whether it may, not the file |
+| `clawban-mcp-bridge/src/config.rs` `a_token_file_is_used_and_nothing_else_ever_is` | `mcp/bridge/bridge_tests.blood` "a pane's token file is an ordinary one, and nothing else is read in its place" |
+| `clawban-mcp-bridge/src/app_tests.rs` `it_speaks_json_rpc` | `mcp/bridge/bridge_tests.blood` "the protocol: what it is, what it doesn't know, and nothing for a notification" |
+| `clawban-mcp-bridge/src/app_tests.rs` `a_list_and_a_call_reach_the_app` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/app_tests.rs` `an_app_that_restarted_is_found_again` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/app_tests.rs` `a_call_that_may_have_been_done_isnt_sent_twice` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/app_tests.rs` `a_token_of_its_own_never_gives_way_to_the_main_one` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice", `mcp/bridge/bridge_tests.blood` "a pane's token file is an ordinary one, and nothing else is read in its place" |
+| `clawban-mcp-bridge/src/app_tests.rs` `a_token_that_isnt_ready_is_waited_for` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/app_tests.rs` `only_the_shipped_app_is_launched` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice", `mcp/bridge/bridge_tests.blood` "only the installed app's own bridge starts an app, and that one by its full path" |
+| `clawban-mcp-bridge/src/app_tests.rs` `the_real_launcher_asks_the_user_instead` | `mcp/bridge/bridge_tests.blood` "the agent gets its answer whatever becomes of the server, and nothing is done twice" |
+| `clawban-mcp-bridge/src/launch.rs` `it_is_opened_by_its_id_and_else_by_where_the_bridge_is` | not covered: it is opened by where the bridge is, so never another copy |
+| `clawban-mcp-bridge/src/launch.rs` `only_the_shipped_apps_bridge_may_open_it` | `store/place_tests.blood` "only a program of the installed app's own bundle counts as that app", `mcp/bridge/bridge_tests.blood` "only the installed app's own bridge starts an app, and that one by its full path" |
+
 ## Telling the command lines
 
 | Rust test | Blood |
