@@ -151,12 +151,14 @@ test "open pull requests are read first and each once" {
     let agents: Vec<data.Agent> = [
         with_pull(with_pull(an_agent("t-1", .Completed), 1, .Merged), 3, .Open), with_pull(with_pull(an_agent("t-2", .Running), 2, .Open), 3, .Open)
     ]
+    // Written in another way.
+    agents[1].pull_requests[1].value.url = "U/3"
     let all: data.Workspace = boards(agents)
     let watch: data.PrWatch = data.PrWatch { number: 9, since: at(0), thread_id: base.TextId<base.of.Thread> { text: "c" }, url: "u/9" }
     all.boards[0].value.watched_prs.push(json.keep(watch))
     assert to_read(all) == ["u/3", "u/2", "u/9", "u/1"]
     let working: std.Set<str> = worked_on(all)
-    assert working.len() == 2 && working.contains("u/2") && working.contains("u/3")
+    assert working.len() == 2 && working.contains(data.pull_key("u/2")) && working.contains(data.pull_key("u/3"))
     all.boards[0].value.completed_at = .Some(at(1))
     assert !to_read(all).contains("u/9")
 }
@@ -189,6 +191,14 @@ test "a clock that was set back holds nothing up" {
         assert w.round(boards([runs.clone()]), at(5000))? == .Some(at(5005))
         assert w.round(boards([runs.clone()]), at(1400))? == .Some(at(1405))
         assert Shared.with_mutex(known) { mut k => k.asked.count { line => line.starts_with("agents.look") } == 2 }
+        // What waits for later goes back as far, so that it lasts as long as it should.
+        for (last, now, held, again) in [(5000i64, 1400i64, 1700i64, 2000i64), (5000, 4999, 5299, 5599), (5000, 5000, 5300, 5600), (5000, 5200, 5300, 5600)] {
+            w.round_at = at(last)
+            w.github_held = .Some(at(5300))
+            w.labels = [Label { card: n<base.of.Card>(1), url: "u/7", again: .Some(at(5600)) }]
+            w.tidy(boards([runs.clone()]), at(now))
+            assert w.github_held == .Some(at(held)) && w.labels[0].again == .Some(at(again))
+        }
     } }
 }
 

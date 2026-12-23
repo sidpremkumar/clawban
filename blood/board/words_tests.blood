@@ -28,6 +28,10 @@ test "several pull requests, the short form, and the icon of the most pressing o
     assert pull_icon([pull(1, .Merged), failing]).0 == "exclamationmark.circle.fill"
 }
 
+test "initials are the first letters of two words" {
+    for (name, says) in [("ada king lovelace", "AK"), ("Bo", "B"), ("", ""), ("élodie  øst", "ÉØ")] { assert Person { name: name.clone() }.initials() == says }
+}
+
 test "subtasks in words" {
     assert Subtasks { all: 3, done: 1 }.words() == "3 subtasks · 1 done"
     assert Subtasks { all: 1, done: 1 }.words() == "1 subtask · all done"

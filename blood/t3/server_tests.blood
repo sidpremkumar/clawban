@@ -19,7 +19,7 @@ test "a frame says how our request ended, or nothing" {
         ("{\"_tag\":\"Defect\",\"defect\":{\"message\":\"bang\"}}", "bang"),
         ("{\"_tag\":\"Defect\"}", "T3 couldn't run the command."),
     ] {
-        let got: str = match reply_in(parsed(text)) { .Some(.Done) => "done", .Some(.No(why)) => why, .None => "nothing" }
+        let got: str = match reply_in(json.parsed(text)) { .Some(.Done) => "done", .Some(.No(why)) => why, .None => "nothing" }
         std.test.assert_eq(text, got, want.clone())
     }
 }
