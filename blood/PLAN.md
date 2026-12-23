@@ -60,7 +60,7 @@ The last two columns are filled in as each step closes.
 | [1 Measuring](#1-measuring) | 0 | 1,050 | | |
 | [2 Window](#2-window) | 15,000 | 5,000 | | |
 | [3 Board and chat](#3-board-and-chat) | 10,000 | 4,000 | | |
-| [4 Early proofs](#4-early-proofs) | 2,000 | 1,000 | 2,349 | 1,093 |
+| [4 Early proofs](#4-early-proofs) | 2,000 | 1,000 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,000 | 3,000 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 32,000 | 14,000 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
