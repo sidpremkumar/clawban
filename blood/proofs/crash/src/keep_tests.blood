@@ -85,3 +85,23 @@ test "broken files and a full folder don't stop it" {
         assert !gone.save(Work {}) && !gone.stopped(TRAP, AT)
     }
 }
+
+test "on the real disk only the user can read the files, and a save that was cut off is cleared" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("crash")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder: str = dir.join("keep")?
+        let k = Keep.at(folder)
+        assert std.sys.Fs.lstat(folder)?.mode & 511 == 448
+        // As `Keep.put` starts it, before the rename.
+        let cut_off = std.sys.AtomicFile.create(std.path.join(folder, "work.json"), 384)?
+        defer std.sys.AtomicFile.abort(move cut_off)
+        let left = std.sys.Fs.list(folder)?
+        assert left.len() == 1 && std.sys.Fs.lstat(std.path.join(folder, left[0].name))?.mode & 511 == 384
+        let _ = k.begin(ms(AT))
+        assert std.sys.Fs.list(folder)?.len() == 1 // Only `running`.
+        assert k.save(Work { open: 1, draft: "text" }) && k.stopped(TRAP, later(1))
+        for entry in std.sys.Fs.list(folder)? { assert std.sys.Fs.lstat(std.path.join(folder, entry.name))?.mode & 511 == 384 }
+        assert std.sys.Fs.list(folder)?.len() == 3
+    }
+}

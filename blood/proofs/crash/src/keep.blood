@@ -87,6 +87,10 @@ priv fn Keep.quick(k: Keep, now_ms: u64) -> u64 needs { std.sys.Fs } {
 
 /// The app opens, or comes to the front again.
 pub fn Keep.begin(k: Keep, now_ms: u64) -> Start needs { std.sys.Fs } {
+    // What a save leaves when the app is killed in the middle of it, with the user's text inside.
+    for entry in std.sys.Fs.list(k.folder) ?? [] {
+        if entry.name.starts_with(".") && entry.name.contains(".blood-tmp-") { let _ = try std.sys.Fs.remove(k.file(entry.name)) }
+    }
     let work: Work = std.json.decode<Work>(k.get("work.json")) catch {
         _ => {
             // Put aside if there is one: the next save would write over whatever can still be read in it.

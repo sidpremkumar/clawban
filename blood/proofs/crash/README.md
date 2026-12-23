@@ -64,15 +64,16 @@ a message when it stays closed; this one doesn't.
 Each change is saved before the app does anything else that could fail. **At most lost:** on the Mac, what was typed in the one turn
 of the main loop that traps, normally less than a frame; on the iPhone, the one change being handled. Saving took 0.2 to 0.3 ms on average for 100 to 10,000 characters and 0.8 ms for a million; the slowest was 8 ms. The file isn't
 flushed to the disk, so a power cut can lose more. Text over 4 MB isn't saved, and the user is told. An unreadable file is put
-aside as `work-broken.json` instead of being written over.
+aside as `work-broken.json` instead of being written over. The files are readable only by the user (0600, tested on the real disk), and
+what a save leaves when the app is killed in the middle is removed at the next start.
 
 ## iPhone
 
 **Without our code** (`proof/phone-frozen.png`): the picture stays with the button still pressed, and no tap does anything. The app
 doesn't close, and iOS doesn't say a word. The user has to swipe it away.
 
-**With it:** every call into Blood goes through `phone/main.m`, which looks for a trap afterwards, writes the report and shows a
-fresh screen in the same process. An iPhone app can't start itself again, so this is the closest there is. After the third fault an alert says so, and only its button goes on.
+**With it:** every call into Blood goes through one function in `phone/main.m`, `ran`, which looks for a trap afterwards, writes the
+report and shows a fresh screen in the same process. An iPhone app can't start itself again, so this is the closest there is. After the third fault an alert says so, and only its button goes on.
 
 - What the old screen held in memory isn't given back. How much that is wasn't measured.
 - Faults that end the app send the user to the home screen. The next start brings the text back and says the app didn't close
@@ -107,5 +108,5 @@ Apple's own reports are outside our control.
 - `assert` and `requires` are for our own mistakes, never for outside data.
 - Give every input a limit, and refuse to write what you would refuse to read. No recursion over outside data without a depth limit.
 - Save the user's work before acting on what they pressed. Never print messages, tokens or paths.
-- On the iPhone look at `blood_last_trap_code()` after every call into Blood.
+- On the iPhone send every call into Blood through one function that looks at `blood_last_trap_code()` afterwards.
 - Ship with `--symbols`.
