@@ -68,6 +68,23 @@ class Lines(unittest.TestCase):
         for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
             self.assertFalse(facts.is_test(file), file)
 
+    def counted(self, budget, have, **limits):
+        """What `lines` finds wrong, and what it prints, for a file of product and one of tests with this many lines."""
+        with tempfile.TemporaryDirectory() as folder:
+            root, said, files = pathlib.Path(folder), io.StringIO(), ["a/b.blood", "a/b_tests.blood"]
+            (root / "scripts").mkdir()
+            (root / "scripts/budget.txt").write_text(budget)
+            (root / "a").mkdir()
+            for name, lines in zip(files, have):
+                (root / name).write_text("x\n" * lines)
+            with mock.patch.multiple(facts, ROOT=root, files=lambda: files, **limits), contextlib.redirect_stdout(said):
+                return "".join(facts.lines()), said.getvalue()
+
+    def test_all_steps_together_have_a_limit_of_their_own(self):
+        self.assertEqual(facts.MOST, 88_000)
+        self.assertEqual(self.counted("4 20 5 a\n", (10, 5), MOST=10)[0], "")
+        self.assertEqual(self.counted("4 20 5 a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
+
     def test_an_accepted_overrun_is_printed_and_ends_at_its_number(self):
         line = "accepted 4 12 7 the captain said so"
         for have, accepted, printed, fails in (
@@ -80,19 +97,12 @@ class Lines(unittest.TestCase):
             ((10, 5), line, "", "step 4 is within its budget again"),
             ((10, 5), "accepted 5 12 7 why", "", "step 5, which it doesn't have"),
         ):
-            with self.subTest(have=have, accepted=accepted), tempfile.TemporaryDirectory() as folder:
-                root, said = pathlib.Path(folder), io.StringIO()
-                (root / "scripts").mkdir()
-                (root / "scripts/budget.txt").write_text(f"4 10 5 a\n{accepted}\n")
-                (root / "a").mkdir()
-                for name, lines in zip(("a/b.blood", "a/b_tests.blood"), have):
-                    (root / name).write_text("x\n" * lines)
-                with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a/b.blood", "a/b_tests.blood"]), contextlib.redirect_stdout(said):
-                    found = "".join(facts.lines())
+            with self.subTest(have=have, accepted=accepted):
+                found, said = self.counted(f"4 10 5 a\n{accepted}\n", have)
                 self.assertEqual(bool(found), bool(fails))
                 self.assertIn(fails, found)
-                self.assertEqual("OVER" in said.getvalue(), bool(printed))
-                self.assertIn(printed, said.getvalue())
+                self.assertEqual("OVER" in said, bool(printed))
+                self.assertIn(printed, said)
 
 
 class Deps(unittest.TestCase):
