@@ -1,0 +1,115 @@
+// The app and its windows as AppKit has them: whether anyone can see a window, what the system looks like, right clicks,
+// and how to end the loop's wait.
+#import "shell.h"
+
+enum { MAX_WINDOWS = 16 };
+static struct { uint64_t host; __weak NSWindow *window; } g_windows[MAX_WINDOWS];
+
+NSWindow *shell_window(uint64_t host) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) return g_windows[i].window;
+    return nil;
+}
+
+uint64_t shell_host(NSWindow *window) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (window && g_windows[i].window == window) return g_windows[i].host;
+    return 0;
+}
+
+static NSEvent *nothing(void) {
+    return [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0
+        windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+}
+
+void shell_wake(void) { [NSApp postEvent:nothing() atStart:NO]; }
+
+// MARK: Right clicks
+
+// Blood 0.0.19 hands right clicks to AppKit instead of its app. This never knows what was clicked: it gives the click back to
+// Blood as a press of the right button, Blood finds the view under it as it does for the left one, and that view answers.
+// A native view in a slot keeps its own. Blood's views are the ones named Ui….
+static bool take_right_click(NSEvent *e) {
+    uint64_t host = shell_host(e.window);
+    NSView *content = e.window.contentView;
+    NSView *hit = [content hitTest:[content.superview convertPoint:e.locationInWindow fromView:nil]];
+    if (!host || !hit || (hit != content && ![NSStringFromClass(hit.class) hasPrefix:@"Ui"])) return false;
+    if (e.type == NSEventTypeRightMouseUp) return true;
+    enum { MOVE = 3, DOWN = 4, UP = 5, RIGHT = 1 << 16, PER_POINT = 16 };
+    int64_t x = llround(e.locationInWindow.x * PER_POINT), y = llround((NSHeight(content.bounds) - e.locationInWindow.y) * PER_POINT);
+    blood_ui_post_event(host, MOVE, 0, x, y);
+    blood_ui_post_event(host, DOWN, RIGHT, x, y);
+    // The menu takes the real release, so Blood gets its own now and doesn't keep the button down.
+    blood_ui_post_event(host, UP, RIGHT, x, y);
+    return true;
+}
+
+// Every event leaves the queue here. A monitor would be too late: Blood drops a right click over a popover before that.
+@interface ShellApplication : NSApplication
+@end
+@implementation ShellApplication
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)until inMode:(NSRunLoopMode)mode dequeue:(BOOL)dequeue {
+    NSEvent *e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue];
+    bool right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp
+        || (e.type == NSEventTypeLeftMouseDown && (e.modifierFlags & NSEventModifierFlagControl));
+    // Menus read their events in another mode and keep them.
+    return right && dequeue && [mode isEqual:NSDefaultRunLoopMode] && take_right_click(e) ? nothing() : e;
+}
+@end
+
+// MARK: What the system looks like
+
+static uint64_t g_system;
+
+static void read_system(void) {
+    enum { DARK = 1, CONTRAST = 2, CALM = 4 };
+    NSAppearanceName name = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    NSWorkspace *space = NSWorkspace.sharedWorkspace;
+    uint64_t now = ([name isEqual:NSAppearanceNameDarkAqua] ? DARK : 0) | (space.accessibilityDisplayShouldIncreaseContrast ? CONTRAST : 0)
+        | (space.accessibilityDisplayShouldReduceMotion ? CALM : 0);
+    if (now != g_system) g_system = now, shell_wake();
+}
+
+uint64_t shell_system(void) { return g_system; }
+
+@interface ShellWatcher : NSObject
+@end
+@implementation ShellWatcher
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    (void)path, (void)object, (void)change, (void)context;
+    read_system();
+}
+@end
+
+// Before Blood opens anything: the first call to sharedApplication decides what NSApp is.
+void shell_start(void) {
+    static ShellWatcher *watcher;
+    if (watcher) return;
+    if (![[ShellApplication sharedApplication] isKindOfClass:ShellApplication.class]) {
+        fprintf(stderr, "shell: something made NSApp first, so there are no right clicks\n");
+    }
+    watcher = [ShellWatcher new];
+    [NSApp addObserver:watcher forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
+    read_system();
+}
+
+// MARK: Windows
+
+void shell_watch(uint64_t host) {
+    NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
+    if (!window || shell_window(host)) return;
+    int free = 0;
+    while (free < MAX_WINDOWS && g_windows[free].window) free++;
+    if (free == MAX_WINDOWS) { fprintf(stderr, "shell: more than %d windows\n", MAX_WINDOWS); return; }
+    g_windows[free].host = host;
+    g_windows[free].window = window;
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:nil
+        usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
+}
+
+// 1 while someone can see the window. The window in front counts, whatever AppKit says of it.
+uint64_t shell_seen(uint64_t host) {
+    NSWindow *window = shell_window(host);
+    if (!window.isVisible || window.isMiniaturized) return 0;
+    return window.isKeyWindow || (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+}

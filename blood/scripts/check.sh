@@ -4,6 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
+# Before you change it, see "At every Blood update" in AGENTS.md.
 WANTED="blood 0.0.19 "
 
 have="$(blood --version 2>/dev/null)"

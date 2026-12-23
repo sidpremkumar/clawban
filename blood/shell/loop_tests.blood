@@ -1,0 +1,82 @@
+namespace shell
+
+test "the wait ends for a timer, for the display while something moves or a frame missed the display, and else hardly ever" {
+    let ms: u64 = 1_000_000
+    let cases: [(u64, bool, Option<u64>, u64); 10] = [
+        (0, false, .None, LONG_MS),
+        (0, true, .None, TICK_MS),
+        // Due already, or right now.
+        (0, false, .Some(5 * ms), 0),
+        (0, true, .Some(10 * ms), 0),
+        // Never before it is due.
+        (0, false, .Some(10 * ms + 1), 1),
+        (0, false, .Some(40 * ms), 31),
+        (0, true, .Some(900 * ms), TICK_MS),
+        // A frame that isn't on screen yet is tried again soon, whatever else there is.
+        (1, false, .None, 4),
+        (2, true, .Some(5 * ms), 0),
+        // And less and less often on a display that takes none.
+        (5_000, true, .None, 1_000),
+    ]
+    for (misses, moving, due, wait) in cases { assert wait_ms(misses, moving, due, 10 * ms) == wait }
+}
+
+@derive(Copy, Eq)
+priv enum Two { First, Second }
+
+@derive(Copy)
+priv enum Told { Close, Open }
+
+/// Has two windows, and when one is asked to close only those in `left` stay.
+priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, asks: Vec<Ask<Two, Told>> = [] }
+
+impl App<Two, Told> for Pair {
+    fn theme(a: Self) -> view kit.Theme { a.theme }
+    /// Closing puts a line before the one that was there.
+    fn menus(a: Self) -> Menu<Told> {
+        let m = Menu.new<Told>()
+        if a.open.len() < 2 { m.item("Open", .Open) }
+        m.item("Close", .Close)
+        m
+    }
+    fn windows(a: Self) -> Vec<Spec<Two>> { [Spec { win, title: "", w: 100.0, h: 100.0 } for win in a.open] }
+    fn draw(_a: Self, _win: Two, mut _v: ui.View<Told>) {}
+    fn update(mut a: Self, _msg: Told, mut _cmds: ui.Cmds<Told>) {
+        a.open = a.left.clone()
+        a.asks.push(.Copy { text: "gone" })
+        a.asks.push(.Say { text: "gone" })
+    }
+    fn hear(_a: Self, event: Event<Two>) -> Option<Told> { if event is .CloseAsked { .. } { .Some(.Close) } else { .None } }
+    fn asks(mut a: Self) -> Vec<Ask<Two, Told>> { std.mem.replace(mut a.asks, []) }
+    fn laid_out(mut _a: Self, _win: Two, _scene: ui.Scene<Told>, _now_ns: u64) -> bool { false }
+    fn due(_a: Self) -> Option<u64> { .None }
+}
+
+test "a window that ends inside AppKit's own loop keeps its place, and the menu bar its lines, until the turn changes them" {
+    provide { ui.WindowHost, Native } {
+        let cases: [Vec<Two>; 3] = [[.Second], [.First], []]
+        for left in cases {
+            let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone() }
+            let bar = App.menus(app)
+            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: move bar, seat: Seat { app: move app, win: .None } }
+            for win in [Two.First, Two.Second] {
+                l.panes.push(Pane { win, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+            }
+            let place = std.hot.box_new<Loop<Pair, Two, Told>>(move l)
+            // Windows without a host all have the handle 0, so this is the first one's.
+            let close = ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 0, a: 0, b: 0, t_ns: 0 }
+            assert live_frame<Pair, Two, Told>(0, close, place) == 1
+            l = std.hot.box_into_inner<Loop<Pair, Two, Told>>(place)
+            assert l.panes.len() == 2
+            assert l.panes[0].gone == !left.contains(.First) && l.panes[1].gone == !left.contains(.Second)
+            // Someone may still have the old menu bar open, so what they pick in it is looked up there.
+            assert l.bar_old && sent_by(l.bar, 0) is .Some(.Close)
+            l.do_asks()
+            l.close_gone()
+            assert [p.win for p in l.panes] == left
+            // Asking when no window is left does nothing.
+            l.seat.app.asks.push(.Copy { text: "late" })
+            l.do_asks()
+        }
+    }
+}

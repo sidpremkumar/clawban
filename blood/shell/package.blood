@@ -1,0 +1,18 @@
+/// The Mac app's main loop, its windows, menus and slots for native views, and all Objective-C beside Blood's own.
+Package {
+    name: "shell"
+    caps: []
+    deps: [
+        Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["shell_*"]
+        macos: Link {
+            c_sources: ["native/app.m", "native/menu.m", "native/moving.m", "native/slots.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit", "QuartzCore"]
+        }
+    }
+}

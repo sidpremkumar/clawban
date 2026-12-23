@@ -4,31 +4,113 @@ namespace mac
 pub enum Win { Main }
 
 @derive(Copy)
-pub enum Msg { Quit }
-
-priv fn shell(t: kit.Theme, mut sh: ui.app.Shell<Win, Msg>) {
-    sh.window_with(.Main, "Clawban", ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.app.Size { w: 1090.0, h: 720.0 }, min: .Some(ui.app.Size { w: 640.0, h: 400.0 }) }
-        theme: if t.look is .Dark { .Dark } else { .Light }
-    })
-    sh.on_quit(.Quit)
+pub enum Msg {
+    Do { it: Command }
+    System { is: shell.System }
+    Choose { row: u64 }
+    /// A right click on a row, in points of the window's content.
+    RowMenu { row: u64, x: f32, y: f32 }
+    Closed
+    Reopened
+    Quit
 }
 
-priv fn draw(_win: Win, t: kit.Theme, mut v: ui.View<Msg>) {
-    v.col("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut _v => }
+pub struct Mac {
+    menu: MenuState = MenuState {}
+    system: shell.System = shell.System {}
+    theme: kit.Theme
+    open: bool = true
+    /// What the window says until it has screens: the last thing a menu asked for.
+    said: str = "Nothing yet"
+    chosen: u64 = 0
+    asks: Vec<shell.Ask<Win, Msg>> = []
 }
 
-priv fn update(mut _t: kit.Theme, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    match msg { .Quit => cmds.quit() }
+priv fn Mac.set_theme(mut a: Mac) { a.theme = kit.Theme.new(a.menu.mode.resolve(a.system.dark), .Mac, a.menu.zoom) }
+
+priv fn Mac.run(mut a: Mac, it: Command) {
+    a.said = "$it"
+    match it {
+        .TextBigger => a.menu.zoom = a.menu.zoom.larger()
+        .TextSmaller => a.menu.zoom = a.menu.zoom.smaller()
+        .TextActual => a.menu.zoom = kit.Zoom.actual()
+        .Theme { at } => a.menu.theme = at
+        .Look { mode } => a.menu.mode = mode
+        // The cards that make the screens answer the others.
+        _ => return
+    }
+    a.set_theme()
 }
 
-/// `mac [light|dark]`. Following the system comes with the native code in `shell`.
+impl shell.App<Win, Msg> for Mac {
+    fn theme(a: Self) -> view kit.Theme { a.theme }
+
+    fn windows(a: Self) -> Vec<shell.Spec<Win>> {
+        [shell.Spec { win: Win.Main, title: "Clawban", w: 1280.0, h: 800.0, min_w: 900.0, min_h: 560.0, shown: a.open }]
+    }
+
+    fn menus(a: Self) -> shell.Menu<Msg> { menu_bar(a.menu) }
+
+    fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) { draw_rows(a, mut v) }
+
+    fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Do { it } => a.run(it)
+            .Choose { row } => {
+                a.chosen += 1
+                a.said = "Card ${row + 1} chosen, ${a.chosen} so far"
+            }
+            .System { is } => {
+                a.system = is
+                a.set_theme()
+            }
+            .RowMenu { row, x, y } => a.asks.push(.Menu { win: .Main, x, y, menu: row_menu(row) })
+            // The app stays in the menu bar.
+            .Closed => a.open = false
+            .Reopened => a.open = true
+            .Quit => cmds.quit()
+        }
+    }
+
+    fn hear(_a: Self, event: shell.Event<Win>) -> Option<Msg> {
+        match event {
+            .QuitAsked => .Some(.Quit)
+            .CloseAsked { .. } => .Some(.Closed)
+            .Reopened => .Some(.Reopened)
+            .System { is } => .Some(.System { is })
+            .Seen { .. } => .None
+        }
+    }
+
+    fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> { std.mem.replace(mut a.asks, []) }
+
+    fn laid_out(mut _a: Self, _win: Win, _scene: ui.Scene<Msg>, _now_ns: u64) -> bool { false }
+
+    fn due(_a: Self) -> Option<u64> { .None }
+}
+
+extern service Live {
+    @c_symbol("clawban_live_frame")
+    fn frame() -> std.ffi.CFn<ui.LiveEventCAbi>
+}
+
+@c_fn("clawban_live_frame")
+fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.WindowHost, shell.Native } {
+    shell.live_frame<Mac, Win, Msg>(host, ev, place)
+}
+
+/// `mac [light|dark]`. Without a word it looks like the rest of the Mac.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
-        let t = kit.Theme.new(if std.sys.Env.arg(0) is .Some(look) && look == "light" { .Light } else { .Dark })
-        let r = ui.app.Runner.open<Win, Msg>()
-        defer r.close()
-        while r.next(mut t, shell, draw, update) {}
+    provide { std.sys.Host, ui.WindowHost, shell.Native, Live } {
+        let a = Mac { theme: kit.Theme.new(.Dark) }
+        match std.sys.Env.arg(0) ?? "" {
+            "light" => a.menu.mode = .Light
+            "dark" => a.menu.mode = .Dark
+            _ => {}
+        }
+        a.set_theme()
+        let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
+        while l.turn() {}
         0
     }
 }

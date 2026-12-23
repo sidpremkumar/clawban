@@ -14,6 +14,10 @@ blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itsel
 
 Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
 
+**At every Blood update**, also play `drive/play.sh windows dialog` and `mac menus`. `shell/native/` knows two things about Blood's
+views that Blood doesn't promise: the one for dialogs is of the class `UiOverlayMetalView` (`slots.m`), and all their classes
+start with `Ui` (`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell.
+
 **GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
 branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
 
@@ -28,6 +32,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `shell` | `base`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
+| `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
 | `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
