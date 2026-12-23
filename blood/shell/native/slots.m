@@ -146,9 +146,17 @@ static void place(ShellSlot *box, const SlotAt *at) {
     if (box.alphaValue != at->light) box.alphaValue = at->light;
 }
 
+// Blood shows a frame at once with the native views when one of them moves or its front view comes or goes. Core Animation would
+// put a frame that is still on its way over that one, and the older picture would stay. A tenth of a second at most, for a GPU
+// that hangs.
+static void let_last_frame_out(uint64_t host) {
+    for (int i = 0; i < 400 && blood_ui_gpu_fence(host, 0); i++) usleep(250);
+}
+
 void shell_slots_place(uint64_t host, const SlotAt *at, size_t count) {
     NSView *content = shell_window(host).contentView;
     if (!content) return;
+    let_last_frame_out(host);
     [CATransaction setDisableActions:YES];
     bool taken[count + 1];
     memset(taken, 0, sizeof taken);
