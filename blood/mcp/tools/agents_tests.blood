@@ -18,7 +18,7 @@ fn chatting(mut w: World, status: data.AgentStatus, items: Vec<data.ChatItem>, r
 fn line(text: str, by: data.Speaker, body: data.ChatBody) -> data.ChatItem { data.ChatItem { body: body.clone(), by, id: text.clone(), text: text.clone() } }
 fn a_question() -> data.Request { data.Request { choices: [data.InboxOption { label: "Oak" }, data.InboxOption { label: "Pine" }], id: "q-1", kind: .Question, text: "Which wood?" } }
 fn starting(edit: fn(data.Start) -> data.Start) -> data.Command {
-    .Agent(.Start { card: fence().id, how: edit(data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }) })
+    .Agent(.Start { card: fence().id, how: edit(data.Start {}) })
 }
 
 test "an agent starts where the card or its board says, or in the project that is asked for" {
