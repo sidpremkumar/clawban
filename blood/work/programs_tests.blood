@@ -306,7 +306,8 @@ test "the last words of a program that was ended are read from both streams, how
             let end = provide { Busy(looks) } { read(id, mut said, mut errors, LAST_WORDS_MS, 1 << 40, true)? }
             if is_written("${h.path}/child") { std.sys.Process.kill(std.num.parse_u64(std.sys.Fs.read_text("${h.path}/child")?.trim())?, 9)? } else { assert std.text.from_utf8_lossy(said) == output }
             Sys.forget(id)
-            assert end is .Exited { .. } && std.text.from_utf8_lossy(errors) == "why\n"
+            assert end is .Exited { .. }
+            assert std.text.from_utf8_lossy(errors) == "why\n"
         }
     }
 }
