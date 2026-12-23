@@ -111,6 +111,13 @@ test "a program is trusted only where nobody else could have put or changed it" 
         }
         allow("$home/real", 448)?
         assert trusted(real, me).is_some()
+        // Whoever may write a folder further up can change the one below for another, but not in one like /tmp.
+        script("$home/up/on/bin", "tool", 493, "exit 0")?
+        for (mode, is_fine) in [(511u32, false), (503, false), (1023, true), (509, true), (493, true)] { for folder in ["up", "up/on"] {
+            allow("$home/$folder", mode)?
+            assert trusted("$home/up/on/bin/tool", me).is_some() == is_fine
+            allow("$home/$folder", 493)?
+        } }
     }
 }
 
