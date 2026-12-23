@@ -34,12 +34,7 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
             return .Some(out)
         }
         .AllPulls => {
-            for b in o.boards.value.boards {
-                if b.value.completed_at.is_some() { continue }
-                for folder in [if b.value.t3 is .Some(t3) { t3.value.workspace_root.clone() } else { "" }, if b.value.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }] {
-                    if !folder.is_empty() && !out.from.contains(folder) { out.from.push(folder.clone()) }
-                }
-            }
+            out.from = folders(o.boards.value)
             for (url, _) in cards_pulls(o.boards.value) { out.named.push(url.clone()) }
         }
         .Pulls(board) => {
@@ -53,6 +48,18 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let i: u64 = o.lists.find_index({ l => l.what == what }) ?? return .Some(out)
     let age: i64 = at.since(o.lists[i].at).ms
     if o.lists[i].wants == out && age >= 0 && age < (if what is .AllPulls { ALL_FOR } else { REVIEWS_FOR }).ms { .None } else { .Some(out) }
+}
+
+/// Where the boards that go on have their repositories, each once. The list of all pull requests is asked for there.
+fn folders(boards: data.Workspace) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in boards.boards {
+        if b.value.completed_at.is_some() { continue }
+        for folder in [if b.value.t3 is .Some(t3) { t3.value.workspace_root.clone() } else { "" }, if b.value.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }] {
+            if !folder.is_empty() && !out.contains(folder) { out.push(folder.clone()) }
+        }
+    }
+    out
 }
 
 /// The pull requests of cards, each once, with the first card that has it.
