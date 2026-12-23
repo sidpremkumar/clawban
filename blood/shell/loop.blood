@@ -417,6 +417,7 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
         Native.slots_place(p.shell.host_handle(), slots)
         p.misses = misses_after(p.misses, p.shell.present(mut p.scene, kind, moving), out)
         p.ticking = moving
+        if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }
     }
     if p.wanted && !p.shown {
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }

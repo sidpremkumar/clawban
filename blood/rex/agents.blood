@@ -283,7 +283,7 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
                 }
                 pane.pane_count = .Some(window.blocks.len().to_u32())
                 // So that it keeps its id until it is put on a card. Which folder it belongs to only the engine says.
-                know(state, pane, "")
+                Shared.with_mutex(state) { mut known => known.panes.insert(thread_of(pane.block_id).text.clone(), pane.clone()) }
                 let status: data.AgentStatus = if program.exit is .Some(code) { if code == 0 { .Completed } else { .Failed } } else if program.name.is_empty() { .Unknown } else { .Running }
                 let title = title_of(block, window, program.folder, session_name)
                 all.push((session_name.clone(), window.label.clone(), block.id.clone(), data.Thread {
