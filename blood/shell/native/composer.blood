@@ -1,0 +1,105 @@
+/// AppKit's box to write a message in (`composer.m`), as the loop drives it for `kit.composer.Draft`: it shows the box where
+/// a frame has its slot, does the draft's orders and hands back what someone did in it.
+namespace shell
+
+pub extern service Composers {
+    fn open(host: u64, slot: u32) = "shell_composer_open";
+    fn close(host: u64, slot: u32) = "shell_composer_close";
+    fn slots(host: u64, mut out: [u8]) -> u64 = "shell_composer_slots";
+    fn look(host: u64, slot: u32, points: f32, colors: [f32]) = "shell_composer_look";
+    fn name(host: u64, slot: u32, label: [u8], hint: [u8]) = "shell_composer_name";
+    fn edit(host: u64, slot: u32, edit: u64, from: u64, to: u64, parts: [u8], caret: u64, fresh: u64) = "shell_composer_edit";
+    fn looks(host: u64, slot: u32, looks: [u32]) = "shell_composer_looks";
+    fn list(host: u64, slot: u32, open: u64) = "shell_composer_list";
+    fn focus(host: u64, slot: u32) = "shell_composer_focus";
+    fn heard(host: u64, slot: u32) -> u64 = "shell_composer_heard";
+    fn text(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_text";
+    fn links(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_links";
+    fn pasted(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_pasted";
+    fn selected(host: u64, slot: u32) -> u64 = "shell_composer_selected";
+    fn edited(host: u64, slot: u32) -> u64 = "shell_composer_edited";
+    fn height(host: u64, slot: u32) -> f32 = "shell_composer_height";
+}
+
+/// Reads text of any length: `read` copies it when it fits, and answers how long it is.
+priv fn read_text(read: |mut [u8]| -> u64) -> str {
+    let room: u64 = 1024
+    loop {
+        let bytes: Vec<u8> = Vec.filled(room, 0)
+        let n = read(mut bytes)
+        if n <= room { return std.text.from_utf8_lossy(bytes[..n]) }
+        room = n
+    }
+}
+
+/// Does one order to the box in `slot`, which it makes when there is none.
+pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composers } {
+    Composers.open(host, slot)
+    match order {
+        .Dress { label, hint, points, colors } => {
+            let parts: Vec<f32> = []
+            for c in colors { for part in [c.r, c.g, c.b, c.a] { parts.push(part) } }
+            Composers.look(host, slot, points, parts)
+            Composers.name(host, slot, std.bytes.of_str(label), std.bytes.of_str(hint))
+        }
+        .Edit { edit, from, to, parts, caret, fresh } => {
+            let all = ""
+            for p in parts { all.push("${p.text}\u{1f}${kit.composer.identifier(p.text)}\u{1f}${p.link}\u{1e}") }
+            Composers.edit(host, slot, edit, from, to, std.bytes.of_str(all), caret, if fresh { 1 } else { 0 })
+        }
+        .Looks { parts } => Composers.looks(host, slot, parts)
+        .List { open } => Composers.list(host, slot, if open { 1 } else { 0 })
+        .Focus => Composers.focus(host, slot)
+        .Close => Composers.close(host, slot)
+    }
+}
+
+/// What someone did in the window's boxes since the last time this was asked, each with its slot.
+pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers } {
+    let out: Vec<(u32, kit.composer.Heard)> = []
+    let slots = read_text({ mut b => Composers.slots(host, mut b) })
+    for name in std.text.split_views(slots, "\u{1e}") {
+        if name.is_empty() { continue }
+        let slot = try { std.num.parse_u64(name.to_owned())?.to_u32() } catch { std.Malformed { .. } | std.Overflow { .. } => continue }
+        loop {
+            let heard: kit.composer.Heard = match Composers.heard(host, slot) {
+                0 => break
+                // Read now, so it is as new as can be, and says up to which edit.
+                1 => text_of(host, slot)
+                2 => .Return
+                3 => .Steer
+                4 => .NewLine
+                5 => .Paste { text: read_text({ mut b => Composers.pasted(host, slot, mut b) }) }
+                6 => .Up
+                7 => .Down
+                8 => .Tab
+                9 => .Escape
+                10 => .Focus
+                _ => .Blur
+            }
+            out.push((slot, move heard))
+        }
+    }
+    out
+}
+
+priv fn text_of(host: u64, slot: u32) -> kit.composer.Heard needs { Composers } {
+    let text = read_text({ mut b => Composers.text(host, slot, mut b) })
+    let all = read_text({ mut b => Composers.links(host, slot, mut b) })
+    let links: Vec<str> = [link.to_owned() for link in std.text.split_views(all, "\u{1e}") if !link.is_empty()]
+    let selected = Composers.selected(host, slot)
+    .Text { edit: Composers.edited(host, slot), text, links, from: selected >> 32, to: selected & 0xffff_ffff, height: Composers.height(host, slot) }
+}
+
+/// What a right click on a message opens. `link` is what the pointer was on, if it was a link.
+pub fn text_menu<Msg>(selected: bool, move copy: Msg, move copy_all: Msg, move open_link: Option<Msg>, move copy_link: Option<Msg>) -> Menu<Msg> {
+    let m = Menu.new<Msg>()
+    if move open_link is .Some(msg) { m.item("Open Link", move msg) }
+    if move copy_link is .Some(msg) {
+        m.item("Copy Link", move msg)
+        m.line()
+    }
+    m.item_if(selected, "Copy", move copy, "⌘C")
+    m.item("Copy Message", move copy_all)
+    m
+}

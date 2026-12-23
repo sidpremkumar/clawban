@@ -102,3 +102,19 @@ test "an emoji of several parts stays whole" {
     s.press(1, 25.0, 5.0, 2, false)
     assert s.settled(l) == "👨‍👩‍👧"
 }
+
+test "a right click keeps what is selected, and elsewhere takes the word there" {
+    let l = laid("Hello there\n\nSecond one", 400.0)
+    let s = Selection {}
+    s.press(1, 0.0, 5.0, 1, false)
+    s.drag(80.0, 5.0)
+    s.release()
+    assert s.settled(l) == "Hello th"
+    s.menu(1, 25.0, 5.0)
+    assert s.settled(l) == "Hello th" && s.said(l) == "Hello th, selected"
+    s.menu(1, 95.0, 5.0)
+    assert s.settled(l) == "there"
+    // Another message's selection goes.
+    s.menu(2, 5.0, l.lines[1].y + 5.0)
+    assert s.of == 2 && s.settled(l) == "Second"
+}

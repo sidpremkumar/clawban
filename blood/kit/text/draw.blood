@@ -3,7 +3,12 @@ namespace kit.text
 
 /// What someone did to a message other than selecting in it.
 @derive(Copy, Eq, Show)
-pub enum Act { CopyCode { pane: u32 } }
+pub enum Act {
+    CopyCode { pane: u32 }
+    /// A link was opened with the keyboard or a screen reader; `Laid.links` has its address at `link - 1`. For the pointer
+    /// there is `Laid.link_under`, because a drag may start on a link.
+    Open { link: u32 }
+}
 
 /// How a message looks besides what it says.
 pub struct Paint {
@@ -21,36 +26,93 @@ priv fn pt(n: f32) -> ui.Sizing { .Fixed { pt: n } }
 
 priv fn at(x: f32, y: f32) -> ui.Insets { ui.Insets { left: x, top: y } }
 
-/// The part of `l` that is in view. Its box is as high as all of the text.
-pub fn Laid.draw<Msg>(l: Laid, paint: Paint, t: kit.Theme, width: f32, mut v: ui.View<Msg>, act: |Act| -> Msg) {
+/// The part of `l` that is in view. Its box is as high as all of the text. `hear` gets what the pointer and the keyboard do on
+/// the text, for `Selection`; places count from the text's top left.
+pub fn Laid.draw<Msg>(l: Laid, paint: Paint, t: kit.Theme, width: f32, mut v: ui.View<Msg>, act: |Act| -> Msg, hear: |move ui.InputEvent| -> ui.Reply<Msg>) {
     v.stack("text", ui.Box { w: pt(width), h: pt(l.h) }) { mut v =>
-        l.draw_in(0, 0.0, 0.0, paint, t, mut v)
-        for i in 0..l.panes.len() {
-            let p = l.panes[i].at
-            if p.y > paint.bottom || p.y + p.h < paint.top { continue }
-            let clip = v.style(ui.Style { clip_children: true, radius: kit.RADIUS_MD })
-            v.col_at("pane", i, ui.Box { pad: at(p.x, p.y) }) { mut v =>
-                v.stack("inside", ui.Box { w: pt(p.w), h: pt(p.h), style: clip }) { mut v =>
-                    l.draw_in(i.to_u32() + 1, p.x + l.panes[i].shift, p.y, paint, t, mut v)
-                    if l.panes[i].code is .Some(_) { draw_code_head(l.panes[i], i.to_u32() + 1, paint.copied == i.to_u32() + 1, t, mut v, act) }
+        l.draw_voice(paint, mut v, act)
+        v.stack("ink", ui.Box { w: pt(width), h: pt(l.h) }) { mut v =>
+            v.decorative()
+            l.draw_in(0, 0.0, 0.0, paint, t, mut v)
+            for i in 0..l.panes.len() {
+                let p = l.panes[i].at
+                if paint.hides(p.y, p.h) { continue }
+                let clip = v.style(ui.Style { clip_children: true, radius: kit.RADIUS_MD })
+                v.col_at("pane", i, ui.Box { pad: at(p.x, p.y) }) { mut v =>
+                    v.stack("inside", ui.Box { w: pt(p.w), h: pt(p.h), style: clip }) { mut v => l.draw_in(i.to_u32() + 1, p.x + l.panes[i].shift, p.y, paint, t, mut v) }
                 }
             }
+        }
+        // Over the links, which are there for the keyboard, and under the buttons.
+        v.rect("paper", ui.Box { w: pt(width), h: pt(l.h) })
+        v.on_input(hear)
+        v.decorative()
+        for i in 0..l.panes.len() {
+            let p = l.panes[i].at
+            if l.panes[i].code is .None || paint.hides(p.y, p.h) { continue }
+            v.col_at("head", i, ui.Box { w: pt(p.x + p.w), pad: at(p.x, p.y) }) { mut v => draw_code_head(l.panes[i], i.to_u32() + 1, paint.copied == i.to_u32() + 1, t, mut v, act) }
+        }
+    }
+}
+
+/// What a screen reader reads: a node for each paragraph rather than for each piece of a line, and one for each link, which
+/// Tab reaches too. Nothing of it is drawn.
+priv fn Laid.draw_voice<Msg>(l: Laid, paint: Paint, mut v: ui.View<Msg>, act: |Act| -> Msg) {
+    let i: u64 = 0
+    while i < l.lines.len() {
+        let first = l.lines[i]
+        let box = ui.Rect.new(first.x, first.y, 0.0, first.h)
+        let end = i
+        while end < l.lines.len() && (end == i || l.text.byte(l.lines[end].from.to_u64() - 1) != 10) {
+            let n = l.lines[end]
+            if n.last > n.first {
+                let p = l.pieces[n.last.to_u64() - 1]
+                let left = std.num.min(box.x, n.x)
+                box = ui.Rect.new(left, box.y, std.num.max(box.x + box.w, n.x + p.x + p.w) - left, n.y + n.h - box.y)
+            }
+            end += 1
+        }
+        if !paint.hides(box.y, box.h) && box.w > 0.0 {
+            v.col_at("paragraph", i, ui.Box { pad: at(box.x - l.shift(first.pane), box.y) }) { mut v =>
+                v.text_box("words", "", pt(box.w), pt(box.h), v.style(ui.Style { skip_text_measure: true }))
+                v.describe(ui.READ_ONLY, l.text[first.from.to_u64()..l.lines[end - 1].to.to_u64()].trim())
+            }
+            for n in l.lines[i..end] { l.draw_link_voices(n, mut v, act) }
+        }
+        i = end
+    }
+}
+
+priv fn Laid.draw_link_voices<Msg>(l: Laid, line: Line, mut v: ui.View<Msg>, act: |Act| -> Msg) {
+    for j in line.first.to_u64()..line.last.to_u64() {
+        let p = l.pieces[j]
+        // One for each link, however many pieces and lines it takes.
+        if p.marks.link == 0 || (j > 0 && l.pieces[j - 1].marks.link == p.marks.link) { continue }
+        let title = ""
+        let k = j
+        while k < l.pieces.len() && l.pieces[k].marks.link == p.marks.link { title.push(l.text[l.pieces[k].from.to_u64()..l.pieces[k].to.to_u64()]); k += 1 }
+        v.col_at("link", j, ui.Box { pad: at(line.x + p.x - l.shift(line.pane), line.y) }) { mut v =>
+            v.rect("open", ui.Box { w: pt(p.w), h: pt(line.h) })
+            v.on_click(act(.Open { link: p.marks.link }))
+            v.describe(0, title)
         }
     }
 }
 
 /// The language and the Copy button of a code block.
 priv fn draw_code_head<Msg>(p: Pane, pane: u32, copied: bool, t: kit.Theme, mut v: ui.View<Msg>, act: |Act| -> Msg) {
-    if !p.language.is_empty() {
-        let faint = v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(.TextFaint)) })
-        v.col("language", ui.Box { pad: at(CODE_LEFT, 6.0) }) { mut v => v.text("name", p.language, faint) }
-    }
-    let button = v.style(ui.Style {
-        font: t.font(.Meta), color: .Some(t.color(if copied { .Green } else { .Text })), bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover))
-        border: .Some(t.color(.CardBorder)), border_w: 1.0, radius: kit.RADIUS_SM, pad: ui.Insets.xy(8.0, 3.0)
-    })
-    v.row("head", ui.Box { justify: .End, pad: ui.Insets { top: 5.0, right: 5.0 } }) { mut v =>
-        v.button_styled("copy", if copied { "Copied" } else { "Copy" }, button, act(.CopyCode { pane }))
+    v.stack("bar", ui.Box { w: pt(p.at.w) }) { mut v =>
+        if !p.language.is_empty() {
+            let faint = v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(.TextFaint)) })
+            v.col("language", ui.Box { pad: at(CODE_LEFT, 6.0) }) { mut v => v.text("name", p.language, faint) }
+        }
+        let button = v.style(ui.Style {
+            font: t.font(.Meta), color: .Some(t.color(if copied { .Green } else { .Text })), bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover))
+            border: .Some(t.color(.CardBorder)), border_w: 1.0, radius: kit.RADIUS_SM, pad: ui.Insets.xy(8.0, 3.0)
+        })
+        v.row("head", ui.Box { justify: .End, pad: ui.Insets { top: 5.0, right: 5.0 } }) { mut v =>
+            v.button_styled("copy", if copied { "Copied" } else { "Copy" }, button, act(.CopyCode { pane }))
+        }
     }
 }
 

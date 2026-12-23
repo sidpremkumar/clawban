@@ -1,0 +1,437 @@
+// The box a message is written in: an NSTextView in a slot, because Blood 0.0.19's own editor of several lines can't be typed
+// in. macOS does the caret, undo, spelling, dead keys and input methods; kit/composer says what a new line does, what gets a
+// look of its own and which links are pills. Places are bytes of UTF-8, as everywhere in Blood.
+#import "shell.h"
+
+// What happened in a box, numbered as composer.blood reads it, and the looks of kit/composer.
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR };
+enum { MARKER, CODE, BLOCK, FENCE, BOX };
+// Room round a code block's own box, which the view has more than the text on both sides: `BLOCK_ROOM` in kit/composer.
+static CGFloat const ROOM = 6;
+
+static NSAttributedStringKey const LINK = @"ClawbanLink";
+
+// A mention: a rounded label that is one character to the caret.
+@interface ComposerPill : NSTextAttachmentCell
+@property NSColor *ink, *back, *ring;
+// How much of the label is an issue number, such as PLA-1.
+@property NSUInteger number;
+@end
+@implementation ComposerPill
+- (NSAttributedString *)label {
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:self.stringValue attributes:@{ NSFontAttributeName: self.font, NSForegroundColorAttributeName: self.ink }];
+    NSRange number = NSMakeRange(0, MIN(self.number, s.length));
+    [s addAttribute:NSFontAttributeName value:[NSFont monospacedSystemFontOfSize:self.font.pointSize * 0.94 weight:NSFontWeightSemibold] range:number];
+    return s;
+}
+- (void)dressFor:(NSTextView *)box ink:(NSColor *)ink accent:(NSColor *)accent {
+    self.font = box.font, self.ink = ink, self.back = [accent colorWithAlphaComponent:0.2], self.ring = [accent colorWithAlphaComponent:0.5];
+}
+- (NSSize)cellSize {
+    NSSize s = self.label.size;
+    return NSMakeSize(ceil(s.width) + 14, ceil(s.height) + 2);
+}
+- (NSPoint)cellBaselineOffset { return NSMakePoint(0, self.font.descender - 1); }
+- (void)drawWithFrame:(NSRect)r inView:(NSView *)view {
+    (void)view;
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, 1.5, 0.5) xRadius:4 yRadius:4];
+    [self.back setFill], [path fill];
+    [self.ring setStroke], [path stroke];
+    [self.label drawAtPoint:NSMakePoint(NSMinX(r) + 7, NSMinY(r) + 1)];
+}
+@end
+
+@interface Composer : NSTextView
+@property NSMutableArray<NSNumber *> *events;
+@property NSMutableArray<NSEvent *> *later;
+@property NSString *pasted;
+@property bool listOpen, waiting;
+// The last edit it was given.
+@property uint64_t edit;
+@property NSColor *ink, *faint, *accent, *codeBack, *blockBack;
+@property NSArray<NSValue *> *blocks;
+@property NSUndoManager *undoes;
+@end
+
+@implementation Composer
+// Its own, not the window's, which a box beside it would share.
+- (NSUndoManager *)undoManager { return self.undoes; }
+- (void)tell:(int)what {
+    [self.events addObject:@(what)];
+    shell_wake();
+}
+
+// Blood answers these with an edit. Keys typed meanwhile wait, so that they come after it.
+- (void)ask:(int)what {
+    self.waiting = true;
+    [self tell:what];
+}
+
+- (void)goOn {
+    self.waiting = false;
+    while (!self.waiting && self.later.count) {
+        NSEvent *e = self.later.firstObject;
+        [self.later removeObjectAtIndex:0];
+        [self keyDown:e];
+    }
+}
+
+- (void)keyDown:(NSEvent *)e {
+    if (self.waiting) [self.later addObject:e];
+    else if (self.hasMarkedText || ![self take:e]) [super keyDown:e];
+}
+
+// Command-Return comes here before it becomes a key press.
+- (BOOL)performKeyEquivalent:(NSEvent *)e {
+    bool mine = self.window.firstResponder == self && !self.hasMarkedText && !self.waiting && (e.keyCode == 36 || e.keyCode == 76);
+    return (mine && [self take:e]) || [super performKeyEquivalent:e];
+}
+
+// A key that means something else here than in any text box. An input method's word is finished before any of this.
+- (bool)take:(NSEvent *)e {
+    enum { RETURN = 36, ENTER = 76, TAB_KEY = 48, ESCAPE_KEY = 53, DOWN_KEY = 125, UP_KEY = 126 };
+    NSEventModifierFlags held = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
+    bool shift = held & NSEventModifierFlagShift, command = held & NSEventModifierFlagCommand, option = held & NSEventModifierFlagOption;
+    switch (e.keyCode) {
+        case RETURN: case ENTER:
+            if (command && shift && !option) [self tell:STEER];
+            else if (shift || option) [self ask:LINE];
+            else [self tell:RETURN];
+            return true;
+        case TAB_KEY:
+            if (held & ~NSEventModifierFlagShift) return false;
+            if (self.listOpen && !shift) [self tell:TAB];
+            else [self leave:e];
+            return true;
+        case ESCAPE_KEY: [self tell:ESCAPE]; return true;
+        case UP_KEY: case DOWN_KEY:
+            if (!self.listOpen || held) return false;
+            [self tell:e.keyCode == UP_KEY ? UP : DOWN];
+            return true;
+    }
+    return false;
+}
+
+// Blood's own focus waits at this box (`stop_id` in kit/composer), so the Tab that leaves it moves on from there.
+- (void)leave:(NSEvent *)e {
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:self.window.contentView];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        if (![NSStringFromClass(views[i].class) isEqual:@"UiMetalView"]) {
+            [views addObjectsFromArray:views[i].subviews];
+            continue;
+        }
+        [self.window makeFirstResponder:views[i]];
+        [views[i] keyDown:e];
+        return;
+    }
+}
+
+- (void)paste:(id)sender {
+    (void)sender;
+    NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+    if (!text.length) return;
+    self.pasted = text;
+    [self ask:PASTE];
+}
+- (void)pasteAsPlainText:(id)sender { [self paste:sender]; }
+- (void)pasteAsRichText:(id)sender { [self paste:sender]; }
+
+// What is copied has the links of its pills.
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type {
+    if (![type isEqual:NSPasteboardTypeString]) return NO;
+    NSMutableString *out = [NSMutableString new];
+    [self.textStorage enumerateAttribute:LINK inRange:self.selectedRange options:0 usingBlock:^(NSString *link, NSRange r, BOOL *stop) {
+        (void)stop;
+        [out appendString:link ?: [self.string substringWithRange:r]];
+    }];
+    return [board setString:out forType:type];
+}
+- (NSArray<NSPasteboardType> *)writablePasteboardTypes { return @[NSPasteboardTypeString]; }
+
+- (NSDictionary<NSAttributedStringKey, id> *)plain { return @{ NSFontAttributeName: self.font, NSForegroundColorAttributeName: self.ink ?: NSColor.textColor }; }
+
+- (void)didChangeText {
+    [super didChangeText];
+    self.typingAttributes = self.plain;
+    self.needsDisplay = YES;
+    [self tell:TEXT];
+}
+- (void)setSelectedRanges:(NSArray<NSValue *> *)ranges affinity:(NSSelectionAffinity)affinity stillSelecting:(BOOL)still {
+    [super setSelectedRanges:ranges affinity:affinity stillSelecting:still];
+    // Behind a pill or code the next letter is plain again.
+    self.typingAttributes = self.plain;
+    if (self.events) [self tell:TEXT];
+}
+- (BOOL)becomeFirstResponder {
+    [self tell:FOCUS];
+    return [super becomeFirstResponder];
+}
+- (BOOL)resignFirstResponder {
+    [self tell:BLUR];
+    return [super resignFirstResponder];
+}
+- (void)setFrameSize:(NSSize)size {
+    bool wider = size.width != self.frame.size.width;
+    [super setFrameSize:size];
+    if (wider && self.events) [self tell:TEXT];
+}
+- (void)drawViewBackgroundInRect:(NSRect)r {
+    [super drawViewBackgroundInRect:r];
+    [self.blockBack setFill];
+    for (NSValue *block in self.blocks) {
+        if (NSMaxRange(block.rangeValue) > self.string.length) continue;
+        NSRange glyphs = [self.layoutManager glyphRangeForCharacterRange:block.rangeValue actualCharacterRange:NULL];
+        NSRect at = [self.layoutManager boundingRectForGlyphRange:glyphs inTextContainer:self.textContainer];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0, NSMinY(at) - 1, NSWidth(self.bounds), NSHeight(at) + 2) xRadius:6 yRadius:6] fill];
+    }
+}
+- (void)drawRect:(NSRect)r {
+    [super drawRect:r];
+    if (self.string.length > 0 || self.hasMarkedText) return;
+    [self.accessibilityPlaceholderValue drawAtPoint:NSMakePoint(ROOM, 0) withAttributes:@{ NSFontAttributeName: self.font, NSForegroundColorAttributeName: self.faint ?: NSColor.placeholderTextColor }];
+}
+// A screen reader hears the pills' labels, not a sign for "something".
+- (NSString *)accessibilityValue {
+    NSMutableString *out = [NSMutableString new];
+    [self.textStorage enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0, self.string.length) options:0 usingBlock:^(NSTextAttachment *a, NSRange r, BOOL *stop) {
+        (void)stop;
+        [out appendString:a ? ((NSCell *)a.attachmentCell).stringValue : [self.string substringWithRange:r]];
+    }];
+    return out;
+}
+@end
+
+// MARK: Boxes by window and slot
+
+static NSMapTable<NSWindow *, NSMutableDictionary<NSNumber *, Composer *> *> *g_boxes;
+
+static Composer *box(uint64_t host, uint32_t slot) {
+    NSWindow *w = shell_window(host);
+    return w ? [g_boxes objectForKey:w][@(slot)] : nil;
+}
+
+static NSString *string(const uint8_t *bytes, size_t n) { return [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] ?: @""; }
+
+static uint64_t copy_out(NSString *s, uint8_t *out, size_t cap) {
+    NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
+    if (d.length <= cap) memcpy(out, d.bytes, d.length);
+    return d.length;
+}
+
+static uint64_t bytes_before(NSString *s, NSUInteger at) { return [[s substringToIndex:at] lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; }
+
+// The place in `s` of `byte`, looked for from `*at` on, which is `*done` bytes in: both move along for the next one.
+static NSUInteger walk(NSString *s, uint64_t byte, NSUInteger *at, uint64_t *done) {
+    while (*at < s.length && *done < byte) {
+        unichar c = [s characterAtIndex:*at];
+        bool pair = CFStringIsSurrogateHighCharacter(c) && *at + 1 < s.length;
+        *done += pair ? 4 : c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+        *at += pair ? 2 : 1;
+    }
+    return *at;
+}
+
+static NSRange range(NSString *s, uint64_t from, uint64_t to) {
+    NSUInteger at = 0;
+    uint64_t done = 0;
+    NSUInteger start = walk(s, from, &at, &done);
+    return NSMakeRange(start, walk(s, to, &at, &done) - start);
+}
+
+void shell_composer_open(uint64_t host, uint32_t slot) {
+    NSWindow *w = shell_window(host);
+    if (!w || box(host, slot)) return;
+    if (!g_boxes) g_boxes = [NSMapTable weakToStrongObjectsMapTable];
+    if (![g_boxes objectForKey:w]) [g_boxes setObject:[NSMutableDictionary new] forKey:w];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 24)];
+    scroll.drawsBackground = NO;
+    scroll.hasVerticalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    // The first storage, container and layout manager are the older kind, which knows attachment cells and line heights.
+    Composer *c = [Composer textViewUsingTextLayoutManager:NO];
+    c.frame = scroll.bounds;
+    c.events = [NSMutableArray new];
+    c.later = [NSMutableArray new];
+    c.undoes = [NSUndoManager new];
+    c.verticallyResizable = YES;
+    c.autoresizingMask = NSViewWidthSizable;
+    c.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
+    c.textContainer.widthTracksTextView = YES;
+    c.textContainer.lineFragmentPadding = 0;
+    c.textContainerInset = NSMakeSize(ROOM, 0);
+    c.drawsBackground = NO;
+    c.richText = YES; // For the looks; pasting always gives plain text.
+    c.importsGraphics = NO;
+    c.usesFontPanel = NO;
+    c.allowsUndo = YES;
+    c.automaticQuoteSubstitutionEnabled = NO;
+    c.automaticDashSubstitutionEnabled = NO;
+    c.automaticLinkDetectionEnabled = NO;
+    c.font = [NSFont systemFontOfSize:12.5];
+    scroll.documentView = c;
+    [g_boxes objectForKey:w][@(slot)] = c;
+    shell_slot_put(host, slot, scroll);
+}
+
+void shell_composer_close(uint64_t host, uint32_t slot) {
+    if (!box(host, slot)) return;
+    shell_slot_put(host, slot, nil);
+    [[g_boxes objectForKey:shell_window(host)] removeObjectForKey:@(slot)];
+}
+
+// Red, green, blue and alpha of the text, the placeholder, the accent and what is behind code and code blocks.
+void shell_composer_look(uint64_t host, uint32_t slot, float points, const float *colors, size_t count) {
+    Composer *c = box(host, slot);
+    if (!c || count < 20) return;
+    NSColor *(^color)(int) = ^(int i) { return [NSColor colorWithSRGBRed:colors[i * 4] green:colors[i * 4 + 1] blue:colors[i * 4 + 2] alpha:colors[i * 4 + 3]]; };
+    c.ink = color(0), c.faint = color(1), c.accent = color(2), c.codeBack = color(3), c.blockBack = color(4);
+    c.font = [NSFont systemFontOfSize:points];
+    c.insertionPointColor = c.accent;
+    c.selectedTextAttributes = @{ NSBackgroundColorAttributeName: [c.accent colorWithAlphaComponent:0.35] };
+    c.typingAttributes = c.plain;
+    [c.textStorage enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0, c.string.length) options:0 usingBlock:^(NSTextAttachment *a, NSRange r, BOOL *stop) {
+        (void)r, (void)stop;
+        [(ComposerPill *)a.attachmentCell dressFor:c ink:c.ink accent:c.accent];
+    }];
+    c.needsDisplay = YES;
+}
+
+void shell_composer_name(uint64_t host, uint32_t slot, const uint8_t *label, size_t n, const uint8_t *hint, size_t m) {
+    Composer *c = box(host, slot);
+    c.accessibilityLabel = string(label, n);
+    c.accessibilityPlaceholderValue = string(hint, m);
+    c.needsDisplay = YES;
+}
+
+static NSAttributedString *pill(Composer *c, NSString *label, NSUInteger number, NSString *link) {
+    ComposerPill *cell = [[ComposerPill alloc] initTextCell:label];
+    cell.number = number;
+    [cell dressFor:c ink:c.ink ?: NSColor.textColor accent:c.accent ?: NSColor.controlAccentColor];
+    NSTextAttachment *a = [NSTextAttachment new];
+    a.attachmentCell = cell;
+    NSMutableAttributedString *s = [[NSAttributedString attributedStringWithAttachment:a] mutableCopy];
+    [s addAttributes:c.plain range:NSMakeRange(0, s.length)];
+    [s addAttribute:LINK value:link range:NSMakeRange(0, s.length)];
+    return s;
+}
+
+// Edit number `edit`: puts `parts` in the place of `from..to` and the caret at `caret`. A part is its text, U+001F, how long the
+// issue number is that it starts with, U+001F, its link and U+001E. It is one step to undo, unless `fresh`: then there is
+// nothing to undo any more.
+void shell_composer_edit(uint64_t host, uint32_t slot, uint64_t edit, uint64_t from, uint64_t to, const uint8_t *parts, size_t n, uint64_t caret, uint64_t fresh) {
+    Composer *c = box(host, slot);
+    if (!c) return;
+    c.edit = edit;
+    if (c.hasMarkedText) [c unmarkText];
+    NSMutableAttributedString *in = [NSMutableAttributedString new];
+    for (NSString *part in [string(parts, n) componentsSeparatedByString:@"\x1e"]) {
+        NSArray<NSString *> *is = [part componentsSeparatedByString:@"\x1f"];
+        if (is.count != 3) continue;
+        if (is[2].length) [in appendAttributedString:pill(c, is[0], (NSUInteger)is[1].integerValue, is[2])];
+        else [in appendAttributedString:[[NSAttributedString alloc] initWithString:is[0] attributes:c.plain]];
+    }
+    NSRange r = range(c.string, from, to);
+    [c breakUndoCoalescing];
+    if ((r.length || in.length) && [c shouldChangeTextInRange:r replacementString:in.string]) {
+        [c.textStorage replaceCharactersInRange:r withAttributedString:in];
+        [c didChangeText];
+    }
+    [c breakUndoCoalescing];
+    [c setSelectedRange:NSMakeRange(range(c.string, 0, caret).length, 0)];
+    [c scrollRangeToVisible:c.selectedRange];
+    if (fresh) [c.undoes removeAllActions];
+    [c goOn];
+}
+
+// Triples of where a look begins and ends and which it is, boxes first. Everything else is plain.
+void shell_composer_looks(uint64_t host, uint32_t slot, const uint32_t *looks, size_t count) {
+    Composer *c = box(host, slot);
+    // An input method's own underlining stays while a word is being put together.
+    if (!c || c.hasMarkedText) return;
+    NSTextStorage *s = c.textStorage;
+    NSFont *mono = [NSFont monospacedSystemFontOfSize:c.font.pointSize * 0.94 weight:NSFontWeightRegular];
+    [s beginEditing];
+    NSRange all = NSMakeRange(0, s.length);
+    [s addAttributes:c.plain range:all];
+    [s removeAttribute:NSBackgroundColorAttributeName range:all];
+    NSUInteger at = 0;
+    uint64_t done = 0;
+    NSMutableArray<NSValue *> *blocks = [NSMutableArray new];
+    size_t i = 0;
+    for (; i + 2 < count && looks[i + 2] == BOX; i += 3) [blocks addObject:[NSValue valueWithRange:range(s.string, looks[i], looks[i + 1])]];
+    c.blocks = blocks;
+    c.needsDisplay = YES;
+    for (; i + 2 < count; i += 3) {
+        NSUInteger start = walk(s.string, looks[i], &at, &done);
+        NSRange r = NSMakeRange(start, walk(s.string, looks[i + 1], &at, &done) - start);
+        if (looks[i + 2] == MARKER) {
+            [s addAttributes:@{ NSFontAttributeName: [NSFont boldSystemFontOfSize:c.font.pointSize], NSForegroundColorAttributeName: c.accent } range:r];
+            continue;
+        }
+        [s addAttribute:NSFontAttributeName value:mono range:r];
+        if (looks[i + 2] == CODE) [s addAttribute:NSBackgroundColorAttributeName value:c.codeBack range:r];
+        if (looks[i + 2] == FENCE) [s addAttribute:NSForegroundColorAttributeName value:c.faint range:r];
+    }
+    [s endEditing];
+}
+
+// Each of these copies text to `out` if it fits, and answers how long it is.
+uint64_t shell_composer_text(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).string ?: @"", out, cap); }
+uint64_t shell_composer_pasted(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) { return copy_out(box(host, slot).pasted ?: @"", out, cap); }
+
+// The pills' links in their order, each with U+001E behind it.
+uint64_t shell_composer_links(uint64_t host, uint32_t slot, uint8_t *out, size_t cap) {
+    NSMutableString *all = [NSMutableString new];
+    NSTextStorage *s = box(host, slot).textStorage;
+    for (NSUInteger i = 0; i < s.length; i++) {
+        NSString *link = [s.string characterAtIndex:i] == 0xfffc ? [s attribute:LINK atIndex:i effectiveRange:NULL] : nil;
+        if (link) [all appendFormat:@"%@\x1e", link];
+    }
+    return copy_out(all, out, cap);
+}
+
+// What is selected: where it begins in the upper half, and where it ends in the lower.
+uint64_t shell_composer_selected(uint64_t host, uint32_t slot) {
+    Composer *c = box(host, slot);
+    if (!c) return 0;
+    NSRange r = c.selectedRange;
+    return bytes_before(c.string, r.location) << 32 | bytes_before(c.string, NSMaxRange(r));
+}
+
+// The last edit that `text` has in it.
+uint64_t shell_composer_edited(uint64_t host, uint32_t slot) { return box(host, slot).edit; }
+
+// How high all of the text is, at least a line.
+float shell_composer_height(uint64_t host, uint32_t slot) {
+    Composer *c = box(host, slot);
+    if (!c) return 0;
+    [c.layoutManager ensureLayoutForTextContainer:c.textContainer];
+    return (float)ceil(fmax([c.layoutManager defaultLineHeightForFont:c.font], NSHeight([c.layoutManager usedRectForTextContainer:c.textContainer])) + 2);
+}
+
+// Every box of a window by its slot, U+001E behind each.
+uint64_t shell_composer_slots(uint64_t host, uint8_t *out, size_t cap) {
+    NSMutableString *all = [NSMutableString new];
+    NSWindow *w = shell_window(host);
+    if (w) for (NSNumber *slot in [g_boxes objectForKey:w]) [all appendFormat:@"%@\x1e", slot];
+    return copy_out(all, out, cap);
+}
+
+// The oldest thing that happened and wasn't told yet; 0 is nothing.
+uint64_t shell_composer_heard(uint64_t host, uint32_t slot) {
+    Composer *c = box(host, slot);
+    if (!c.events.count) return 0;
+    uint64_t what = c.events.firstObject.unsignedLongLongValue;
+    [c.events removeObjectAtIndex:0];
+    // Many changes at once are one: the text is read as it is now.
+    if (what == TEXT && [c.events containsObject:@(TEXT)]) return shell_composer_heard(host, slot);
+    return what;
+}
+
+// Whether a list is open over the box that wants the arrows and Tab.
+void shell_composer_list(uint64_t host, uint32_t slot, uint64_t open) { box(host, slot).listOpen = open; }
+
+void shell_composer_focus(uint64_t host, uint32_t slot) {
+    Composer *c = box(host, slot);
+    if (c.window.firstResponder != c) [c.window makeFirstResponder:c];
+}

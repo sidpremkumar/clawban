@@ -4,12 +4,13 @@
 /// Measuring needs the window's fonts, which this package can't reach, so the caller hands in `measure`.
 namespace kit.text
 
-/// The slanted faces, which Blood doesn't have. The shell gives them their fonts, see `SLANTED`.
+/// The slanted faces, which Blood doesn't have. A window gives them their fonts when it opens, see `slanted`.
 pub const FACE_ITALIC: u8 = ui.FACE_USER
 pub const FACE_ITALIC_BOLD: u8 = ui.FACE_USER + 1
 
-/// The system's slanted font, for `ui.Window.font` to give these faces when a window opens.
-pub const SLANTED: str = "/System/Library/Fonts/SFNSItalic.ttf"
+/// What to call `ui.Window.font` with: face and font. The system's own slanted font would fit better, but Blood takes the
+/// first weight in a font's file, which is its thinnest, and macOS doesn't give that font out by name.
+pub fn slanted() -> [(u8, str); 2] { [(FACE_ITALIC, "HelveticaNeue-Italic"), (FACE_ITALIC_BOLD, "HelveticaNeue-MediumItalic")] }
 
 /// What the text of a block is for. Its size and weight are in `ROWS`.
 @derive(Copy, Eq, Show, std.Enum)
@@ -174,6 +175,37 @@ priv fn each_word(text: view str, each: |view str|) {
     if at > from { each(text[from..at]) }
 }
 
+/// Hebrew, Arabic and the other scripts that run from right to left.
+priv fn is_rtl(c: u32) -> bool { (c >= 0x590 && c < 0x900) || (c >= 0xfb1d && c < 0xfe00) || (c >= 0xfe70 && c < 0xff00) || (c >= 0x10800 && c < 0x11000) || (c >= 0x1e800 && c < 0x1f000) }
+
+priv fn runs_backwards(word: view str) -> bool {
+    let at = word.skip_bytes(0, { b => b < 0x80 })
+    while at < word.len() {
+        let c = std.text.decode_char(word, at)
+        if is_rtl(c.c) { return true }
+        at += c.len
+    }
+    false
+}
+
+/// Calls `each` with the stretches a word that runs backwards is taken apart into: letters, digits, and every other sign alone.
+priv fn each_part(word: view str, each: |view str|) {
+    let from: u64 = 0
+    let at: u64 = 0
+    let was: u8 = 0
+    while at < word.len() {
+        let c = std.text.decode_char(word, at)
+        let kind: u8 = if c.c >= 0x80 { 1 } else { if std.text.is_ascii_digit(c.c.to_u8()) { 2 } else { if std.text.is_ascii_alnum(c.c.to_u8()) { 3 } else { 4 } } }
+        if at > from && (kind != was || kind == 4) {
+            each(word[from..at])
+            from = at
+        }
+        was = kind
+        at += c.len
+    }
+    if at > from { each(word[from..at]) }
+}
+
 impl ui.tokens.RichMeasurer for Widths {
     fn measure_text(m: Widths, text: view str, style: ui.tokens.TextStyle) -> i64 {
         let sum: i64 = 0
@@ -203,6 +235,7 @@ pub fn Laid.add(mut l: Laid, spans: [Span], spot: Spot, zoom: f32, gap: str, mea
     let widths = Widths { words: [] }
     let starts: Vec<u64> = []
     let start = l.text.len()
+    let backwards = spans.any({ s => runs_backwards(s.text) })
     for i in 0..spans.len() {
         let span = spans[i]
         let f = font(rank, span.marks, zoom)
@@ -220,7 +253,8 @@ pub fn Laid.add(mut l: Laid, spans: [Span], spot: Spot, zoom: f32, gap: str, mea
                 if !words.contains(word) {
                     let w = units(measure(word.to_owned(), f))
                     let _ = words.insert(word.to_owned(), w)
-                    if w > units(width) && !(rank is .Code) {
+                    // layout_rich takes these apart: a word too wide for a line, and at commas and digits all words of a block that runs backwards.
+                    if backwards || w > units(width) && !(rank is .Code) {
                         for c in word.chars() {
                             let one = std.text.from_scalar(c)
                             if !words.contains(one) {
@@ -228,6 +262,14 @@ pub fn Laid.add(mut l: Laid, spans: [Span], spot: Spot, zoom: f32, gap: str, mea
                                 let _ = words.insert(move one, part)
                             }
                         }
+                    }
+                    if backwards {
+                        each_part(word, { part =>
+                            if !words.contains(part) {
+                                let part_w = units(measure(part.to_owned(), f))
+                                let _ = words.insert(part.to_owned(), part_w)
+                            }
+                        })
                     }
                 }
             })

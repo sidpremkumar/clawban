@@ -32,7 +32,7 @@ pub fn parts(markdown: str) -> Vec<Part> {
 }
 
 /// How long the issue number is that a card's label starts with, such as "PLA-1"; 0 without one.
-priv fn identifier(label: str) -> u64 {
+pub fn identifier(label: str) -> u64 {
     let end = label.skip_bytes(0, { b => b == '-' || std.text.is_ascii_alnum(b) })
     if label.matches_at(end, " ") && label[..end].contains("-") { end } else { 0 }
 }
@@ -54,7 +54,7 @@ priv fn pill_label(label: str) -> str {
 pub struct NewLine { pub from: u64, pub to: u64, pub text: str, pub caret: u64 }
 
 /// Something in a draft with its own look.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Enum)
 pub enum Look {
     /// A list item's bullet or number.
     Marker
