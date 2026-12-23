@@ -5,7 +5,7 @@ namespace missions
 fn decisions(m: data.Mission) -> str { std.text.join(m.decisions.map { d => "D${d.value.number} ${d.value.answer}" }, "; ") }
 
 fn planning_started(m: data.Mission) -> str {
-    "[Clawban] The user started planning mission \"${m.title}\" (${m.goal}). Autonomy: ${std.text.lower(autonomy_name(m.autonomy))}. You are in the Plan phase: don't create cards or start agents for it yet. Ask one decision at a time with `clawban_mission_ask`, and keep what you assume in `clawban_update_mission` agent_defaults. When the decisions are in, submit the plan as stages with `clawban_submit_plan`; the cards are made only when the user approves it."
+    "[Clawban] The user started planning mission \"${m.title}\" (${m.goal}). Autonomy: ${std.text.lower(m.autonomy.label())}. You are in the Plan phase: don't create cards or start agents for it yet. Ask one decision at a time with `clawban_mission_ask`, and keep what you assume in `clawban_update_mission` agent_defaults. When the decisions are in, submit the plan as stages with `clawban_submit_plan`; the cards are made only when the user approves it."
 }
 
 fn declined(m: data.Mission) -> str {
