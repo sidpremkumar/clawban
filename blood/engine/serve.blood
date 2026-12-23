@@ -192,10 +192,13 @@ priv fn Server.act(mut s: Server, mut hub: Hub, acts: Vec<(u64, data.Ask)>) need
 
 /// Everybody who waited for something new.
 fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
-    let last: u64 = s.owner.last()
     let late: Vec<u64> = []
     for id in s.guests.keys_view() {
-        if s.guests.lookup(id) is .Some(guest) && guest.waits_after is .Some(after) && after < last { late.push(id) }
+        let guest: Guest = s.guests.lookup(id) ?? continue
+        let after: u64 = guest.waits_after ?? continue
+        let news: data.News = s.owner.news(s.owner.name, after)
+        // Something may be new that is for nobody out there.
+        if news.missed || !news.events.is_empty() { late.push(id) }
     }
     for id in late { s.tell_news(mut hub, id) }
 }

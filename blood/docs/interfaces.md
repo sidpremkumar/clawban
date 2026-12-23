@@ -171,7 +171,9 @@ budget in `scripts/budget.txt`.
 - **`Read.Looking` is what the user looks at**, as the app said last with `AppCommand.Look`: the place, and beside it the
   coordinator's chat in view, with when that chat came into view. `monitor` needs it for the Inbox: a captain may ask the user
   only while its chat is open, and nobody is notified of what they see. Only the app says it, and only the watchers within the engine's process read it. It is in
-  memory and nowhere else, and empty once the app's connections have ended.
+  memory and nowhere else, and empty once the app's connections have ended. `board` is the board that place is on, and
+  `crew.Keeps.shown()` is answered with it. `Topic.Looking` says that the user opened another board than before, so that `crew` sees to
+  it at once. The same board again, a card on it or the app going to the back says nothing, and over the socket nobody hears of it.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may

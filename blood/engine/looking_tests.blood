@@ -6,7 +6,7 @@ fn looks(by: data.Caller, thread: str) -> data.Ask { data.Ask { change: "look", 
 test "a chat is in view since it came there, wherever else the user looks meanwhile" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
-        assert o.read(.Looking)? == .Looking { at: .None, chat: .None, since: .None }
+        assert o.read(.Looking)? == .Looking { at: .None, board: .None, chat: .None, since: .None }
         // When, where, which chat, and since when it is in view, -1 for none.
         let steps: Vec<(i64, data.Place, str, i64)> = [
             (0, .Board(HOME), "", -1), (1, .Board(HOME), "captain", 1), (2, .Card(FIRST), "captain", 1), (3, .Inbox(HOME), "captain", 1), (4, .Inbox(HOME), "mate", 4)
@@ -14,10 +14,35 @@ test "a chat is in view since it came there, wherever else the user looks meanwh
         ]
         for (when, at, thread, since) in steps {
             o.look(.Some(at.clone()), chat(thread), later(when))
-            assert o.read(.Looking)? == .Looking { at: .Some(at.clone()), chat: chat(thread), since: if since < 0 { .None } else { .Some(later(since)) } }
+            assert o.read(.Looking)? == .Looking { at: .Some(at.clone()), board: .Some(HOME), chat: chat(thread), since: if since < 0 { .None } else { .Some(later(since)) } }
         }
-        // Nobody hears of it, and from inside or after another command nobody says it.
-        assert o.last() == 0 && why(try o.act(looks(.Clawban, "captain"), AT)).starts_with("Only the app says") && !std.sys.Fs.exists("$FOLDER/$FILE")?
+        // From inside or after another command nobody says it.
+        assert why(try o.act(looks(.Clawban, "captain"), AT)).starts_with("Only the app says") && !std.sys.Fs.exists("$FOLDER/$FILE")?
+    }
+}
+
+test "Clawban's own loops wake when the user opens another board than before, and nobody else hears of it" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let other: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }
+        o.boards.value.boards.push(json.keep(data.Board { id: other, ..o.boards.value.boards[0].value.clone() }))
+        o.boards.value.boards[1].value.canvases = [json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "beds" }, title: "Beds", updated_at: AT })]
+        o.boards.value.cards[1].value.board_id = other
+        o.boards.value.cards[1].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "t" } }))
+        seat_somebody(mut o)
+        // Where the user looks, on which board that is, and whether it wakes the loops.
+        let steps: Vec<(Option<data.Place>, Option<base.Id<base.of.Board>>, bool)> = [
+            (.Some(.Board(HOME)), .Some(HOME), true), (.Some(.Board(HOME)), .Some(HOME), false), (.Some(.Card(FIRST)), .Some(HOME), false), (.None, .None, false), (.Some(.Inbox(HOME)), .Some(HOME), false)
+            (.Some(.Card(SECOND)), .Some(other), true), (.Some(.Thread(base.TextId<base.of.Thread> { text: "t" })), .Some(other), false), (.Some(.Card(base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 9 } })), .None, false), (.Some(.Board(other)), .Some(other), false)
+            (.Some(.Canvas(base.TextId<base.of.Canvas> { text: "beds" })), .Some(other), false), (.Some(.Thread(base.TextId<base.of.Thread> { text: "captain" })), .Some(HOME), true)
+        ]
+        for (at, on, wakes) in steps {
+            let before: u64 = o.last()
+            o.look(at, .None, AT)
+            assert o.read(.Looking)? is .Looking { board, .. } && board == on
+            assert o.news("one", before, true).events == (if wakes { [data.Event.Changed(.Looking)] } else { [] })
+            assert o.news("one", before).events.is_empty() && !o.news("one", before).missed
+        }
     }
 }
 
@@ -33,7 +58,15 @@ test "only the app says what the user looks at, nobody reads it over the socket,
             let app: std.os.Fd = b.joined(listener, .Some(.App))?
             defer std.sys.Net.close_quiet(move app)
             let _ = b.ask(listener, app, .Hello { build: "7" })?
+            // Somebody waits for news meanwhile, and hears none.
+            let waits: std.os.Fd = b.joined(listener, .Some(.Server))?
+            defer std.sys.Net.close_quiet(move waits)
+            let _ = b.ask(listener, waits, .Hello { build: "7" })?
+            send(waits, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .News { engine: "one", after: 0, wait_ms: 60_000 } })}\n")?
+            b.server.turn(mut b.hub, listener)?
             assert b.ask(listener, app, .Act(looks(.User, "captain")))? is .Did(_)
+            let input: std.bytes.Bytes = std.bytes.Bytes.new()
+            assert b.server.owner.last() == 1 && (try std.sys.Net.recv_upto(waits, mut input, 64)).is_err()
             assert b.server.owner.read(.Looking)? is .Looking { at: .Some(.Inbox(_)), chat: .Some(thread), since: .Some(_) } && thread.text == "captain"
             for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] {
                 for call in [data.Call.Act(looks(by, "mate")), .Read(.Looking)] {
@@ -43,11 +76,11 @@ test "only the app says what the user looks at, nobody reads it over the socket,
                     assert is_refused(b.ask(listener, other, call.clone())?, no)
                 }
             }
-            // It is there still, and in no file and no event.
-            assert b.server.owner.read(.Looking)? is .Looking { chat: .Some(_), .. } && b.server.owner.last() == 0 && !std.sys.Fs.exists(dir.join(FILE)?)?
+            // It is there still, and in no file.
+            assert b.server.owner.read(.Looking)? is .Looking { chat: .Some(_), .. } && !std.sys.Fs.exists(dir.join(FILE)?)?
             assert is_refused(b.ask(listener, app, .Read(.Looking))?, no)
         }
         while b.server.has_app() { b.server.turn(mut b.hub, listener)? }
-        assert b.server.owner.read(.Looking)? == .Looking { at: .None, chat: .None, since: .None }
+        assert b.server.owner.read(.Looking)? == .Looking { at: .None, board: .None, chat: .None, since: .None }
     }
 }

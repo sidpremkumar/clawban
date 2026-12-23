@@ -38,7 +38,9 @@ pub struct Owner {
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// What the app said last of what the user looks at. In memory only.
-    looking: data.Page = .Looking { at: .None, chat: .None, since: .None }
+    looking: data.Page = .Looking { at: .None, board: .None, chat: .None, since: .None }
+    /// The board the user looked at last, also while they look at none.
+    priv opened: Option<base.Id<base.of.Board>> = .None
     /// Why the Rust app's unsent messages couldn't be taken over.
     left_behind: Option<data.Trouble> = .None
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
@@ -313,20 +315,39 @@ pub fn Owner.tell(mut o: Owner, topics: Vec<data.Topic>) {
     o.gone += old
 }
 
-/// What the user looks at now. `since` stays for as long as the same chat is in view.
+/// What the user looks at now. `since` stays for as long as the same chat is in view. Another board than before is news.
 fn Owner.look(mut o: Owner, at: Option<data.Place>, chat: Option<base.TextId<base.of.Thread>>, now: base.Moment) {
     let since: Option<base.Moment> = if chat.is_none() { .None } else if o.looking is .Looking { chat: old, since: before, .. } && old == chat { before } else { .Some(now) }
-    o.looking = .Looking { at: at.clone(), chat: chat.clone(), since }
+    let board: Option<base.Id<base.of.Board>> = if at is .Some(place) { board_of(o.boards.value, place) } else { .None }
+    o.looking = .Looking { at: at.clone(), board, chat: chat.clone(), since }
+    if board.is_none() || board == o.opened { return }
+    o.opened = board
+    o.tell([.Looking])
 }
 
 /// The number of the last event.
 pub fn Owner.last(o: Owner) -> u64 { o.gone + o.events.len() }
 
-/// What came after the event `after` of the engine called `engine`.
-pub fn Owner.news(o: Owner, engine: str, after: u64) -> data.News {
+/// The board that something is on, if any.
+priv fn board_of(boards: data.Workspace, place: data.Place) -> Option<base.Id<base.of.Board>> {
+    match place {
+        .Board(board) | .Inbox(board) => return .Some(board)
+        .Card(card) => for c in boards.cards { if c.value.id == card { return .Some(c.value.board_id) } }
+        .Mission(mission) => for b in boards.boards { if (boards.missions.lookup(b.value.id.text()) ?? []).any({ m => m.value.id == mission }) { return .Some(b.value.id) } }
+        .Canvas(canvas) => for b in boards.boards { if b.value.canvases.any({ c => c.value.id == canvas }) { return .Some(b.value.id) } }
+        .Thread(thread) => {
+            if seat_of(boards, thread) is .Some((board, _)) { return .Some(board) }
+            for c in boards.cards { if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) { return .Some(c.value.board_id) } }
+        }
+    }
+    .None
+}
+
+/// What came after the event `after` of the engine called `engine`. Only `inside` its process anybody hears what the user looks at.
+pub fn Owner.news(o: Owner, engine: str, after: u64, inside: bool = false) -> data.News {
     let last: u64 = o.last()
     let missed: bool = engine != o.name || after < o.gone || after > last
-    data.News { engine: o.name.clone(), last, missed, events: if missed { [] } else { o.events.slice(after - o.gone, o.events.len()) } }
+    data.News { engine: o.name.clone(), last, missed, events: if missed { [] } else { o.events.slice(after - o.gone, o.events.len()).filter({ e => inside || e != .Changed(.Looking) }) } }
 }
 
 priv fn joined(lists: Vec<Vec<data.BridgeRow>>) -> Vec<data.BridgeRow> {
