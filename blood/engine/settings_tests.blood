@@ -1,0 +1,103 @@
+namespace engine
+
+const SAVED: str = "/boards/settings.json"
+
+fn setting(key: str, value: str, by: data.Caller = .User) -> data.Ask { data.Ask { change: "$key=$value", by, command: .App(.Set { key: key.clone(), value: value.clone() }) } }
+
+test "a setting is on the disk before it is answered, and is told once" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        assert o.act(setting("appearance.mode", "\"dark\""), AT)? == data.Answer { made: [], notes: [] }
+        let .Settings(page) = o.read(.Settings)? else { assert false; return }
+        assert page.settings.appearance.value.mode == .Dark && page.settings == o.settings.value
+        assert std.json.decode<json.Kept<data.Settings>>(std.sys.Fs.read_text(SAVED)?)? == o.settings
+        assert o.news("one", 0).events == [.Changed(.Settings)]
+        // The same again, as after an answer that got lost, is no news. The boards have nothing of either.
+        let _ = o.act(setting("appearance.mode", "\"dark\""), AT)?
+        assert o.last() == 1 && o.boards.value.changes.is_empty() && !std.sys.Fs.exists("$FOLDER/$FILE")?
+    }
+}
+
+test "each setting can be set to what it is at first, and one that can be unset is unset again" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let first: json.Node = json.located(std.json.encode<json.Kept<data.Settings>>(o.settings))?
+        let text: str = std.json.encode<json.Kept<data.Settings>>(o.settings)
+        for s in tables.settings() {
+            let at: Option<json.Node> = .Some(first.clone())
+            for name in s.key.split(".") { at = if at is .Some(node) { node.get(name) } else { .None } }
+            // Only one that isn't set isn't in the file.
+            assert at.is_some() || s.kind.starts_with("Option<")
+            let _ = o.act(setting(s.key, if at is .Some(node) { text[node.start..node.end].clone() } else { "null" }), AT)?
+        }
+        assert o.settings.value == data.Settings {} && o.last() == 0
+        for (value, is) in [("\"opus\"", Option<str>.Some("opus")), ("\"a \\\"b\\\"\"", .Some("a \"b\"")), ("null", .None)] {
+            let _ = o.act(setting("t3.model", value), AT)?
+            assert o.settings.value.t3.value.model == is
+        }
+    }
+}
+
+test "what is no setting, no value for it or not from the user is refused, and nothing changes" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for (key, value) in [
+            ("appearance", "{}"), ("appearance.moon", "true"), ("", "1"), ("schema", "2"), ("grafana.token", "\"x\""), ("app.dockBadge", "1"), ("app.dockBadge", ""), ("app.dockBadge", "tru")
+            ("appearance.mode", "\"blue\""), ("missions.maxParallelStages", "-1"), ("review.bots", "[1]")
+            // Two settings at once, or the end of the file.
+            ("app.dockBadge", "false,\"tourSeen\":true"), ("app.dockBadge", "false}"), ("app.dockBadge", "false} {"),
+        ] {
+            let came: Result<data.Answer, data.Refused> = try o.act(setting(key, value), AT)
+            assert came is .Err(refused) && refused.quoted == key
+        }
+        for by in agents() { assert why(try o.act(setting("rex.enabled", "true", by), AT)) == "Only the user changes a setting." }
+        assert o.settings.value == data.Settings {} && o.last() == 0 && !std.sys.Fs.exists(SAVED)?
+    }
+}
+
+test "a setting that can't be saved is refused, stays as it was and is told as a trouble until one is saved" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let _ = files.Folder.open(FOLDER)?
+        // In the place of the file, so that it can't be replaced, while the boards can.
+        std.sys.Fs.make_dir_all("$SAVED/in the way")?
+        let done: Done = o.act_all([setting("rex.enabled", "true"), asking("a", "Prune")], AT)
+        assert why(done.answers[0]).starts_with("Nothing was changed.") && done.answers[1].is_ok()
+        assert !o.settings.value.rex.value.enabled && titles(o) == ["Prune", "Weed"]
+        let .Health(troubles) = o.read(.Health)? else { assert false; return }
+        assert troubles.len() == 1 && troubles[0].since == AT
+        std.sys.Fs.remove_tree(SAVED)?
+        // The other way round: a rule that refuses takes no setting back.
+        let next: Done = o.act_all([asking("b", ""), setting("rex.enabled", "true"), asking("c", "half")], AT)
+        assert next.answers.map({ a => a.is_ok() }) == [false, true, false] && o.settings.value.rex.value.enabled
+        let .Health(after) = o.read(.Health)? else { assert false; return }
+        assert after.is_empty()
+    }
+}
+
+test "only the user has Clawban set up outside, no rule is asked, and a key that can't be kept yet is in no answer and no file" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let hook: data.Command = .App(.RexHook { cli: .Codex, on: true })
+        let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: hook.clone() }], AT)
+        assert done.answers[0].is_ok() && done.after == [Errand { command: hook.clone(), by_user: true }]
+        for by in agents() {
+            let refused: Done = o.act_all([data.Ask { change: "b", by, command: hook.clone() }], AT)
+            assert why(refused.answers[0]) == "Only the user changes how Clawban is set up." && refused.after.is_empty()
+        }
+        let secret: Done = o.act_all([data.Ask { change: "c", by: .User, command: .App(.SetSecret { name: "linear", value: .Some("made-up-key") }) }], AT)
+        assert why(secret.answers[0]) == NOT_YET && secret.after.is_empty()
+        assert !std.sys.Fs.read_text("$FOLDER/$FILE")?.contains("made-up-key")
+    }
+}
+
+test "the services are told from the settings alone until somebody asks them" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let .Connections(first) = o.read(.Connections)? else { assert false; return }
+        assert first.map({ row => row.state }) == [.Unchecked, .Off, .Unchecked, .Off]
+        let _ = o.act_all([setting("rex.enabled", "true"), setting("grafana.url", "\"https://grafana.example\"")], AT)
+        let .Settings(page) = o.read(.Settings)? else { assert false; return }
+        assert page.services.len() == 4 && page.services.all({ row => row.state == .Unchecked && row.says.is_empty() })
+    }
+}

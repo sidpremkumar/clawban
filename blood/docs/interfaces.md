@@ -573,7 +573,8 @@ A row in `tables/settings.blood` has a setting's key, kind, first value, title a
 - 3 (`mcpSession…`) the Rust app dropped already.
 
 A setting changes with `AppCommand.Set { key, value }`,
-and the engine refuses a key without a row or a value that doesn't decode.
+and the engine refuses a key without a row or a value that doesn't decode. Only the user changes one (`engine/settings.blood`). It is
+saved before the memory changes, by itself: never with the boards, whose rules don't see it, nor kept back when they refuse something.
 
 Sparkle's two settings (look for updates, install them by itself) stay in the preferences and belong to `update`.
 

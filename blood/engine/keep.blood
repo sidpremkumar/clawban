@@ -2,9 +2,13 @@
 /// sign that there were boards, and its look whether the folder is still ours.
 namespace engine
 
+const SETTINGS: str = "settings"
+
 pub shareable service Keeper {
     /// Replaces the boards in the data folder `home`, or leaves the file as it is.
     fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused };
+    /// The same for `settings.json`. `at` names a copy of a file that can't be read.
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused };
     /// The data folder, or the one of the canvases, icons or logs in it, made when it isn't there. Everything with it fails once the data
     /// folder was moved or replaced.
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused };
@@ -19,6 +23,15 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
         let saved: Result<(), store.NotSaved> = Shared.with_mutex(held) { mut h => try h.save(boards) }
         if saved is .Err(e) { fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. These settings are from another folder." } }
+        Shared.with_mutex(held) { mut h =>
+            // Read once more, so that nothing is put in the place of a newer build's file, or of one nobody has a copy of.
+            let there: store.Prefs<data.Settings> = h.prefs<data.Settings>(SETTINGS, at) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+            there.file = settings.clone()
+            h.save_prefs(there) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+        }
+    }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
         let found: Result<files.Folder, files.Failed> = Shared.with_mutex(held) { mut h =>
@@ -28,12 +41,16 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
     }
 }
 
-/// Reads the boards once, at the start of the engine. A new user's are saved at once: a folder with settings and no boards would
+/// Reads the boards and the settings once, at the start of the engine. A new user's are saved at once: a folder with settings and no boards would
 /// be taken for one that lost them. After any refusal nothing was written, and nothing can be.
-pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move settings: data.Settings, move seen: data.Seen) -> Owner needs { Rules, Saves } fails { data.Refused } {
+pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen) -> Owner needs { Rules, Saves } fails { data.Refused } {
     let found: data.Opened = Shared.with_mutex(held) { mut h => h.open() }
     if found.refusal(place.path()) is .Some(why) { fail why }
     let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(data.Workspace {}) }
     if found is .New { Keeper.save(place.path(), boards)? }
-    Owner.new(name, place.path(), boards, settings, seen)?
+    // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
+    let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at) catch { e => fail data.Refused { why: e.text() } } }
+    let o: Owner = Owner.new(name, place.path(), boards, settings.file.value.clone(), seen)?
+    o.settings = settings.file
+    o
 }
