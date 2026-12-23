@@ -76,6 +76,13 @@ test "a pane that is gone is told from a Rex that doesn't answer" {
                 assert if why.is_none() { sight == .Gone } else { fault(sight) == why }
             }
         }
+        for answer in torn() {
+            let w = World.new([answer.clone()])?
+            defer World.close(move w)
+            provide { outside.FakeSystem(w.system) } { std.test.assert_eq(answer.output, fault(w.sees()?), Option<outside.Fault>.Some(.Unreadable)) }
+            // The list of all panes goes on without it.
+            assert windows(answer.output, false)?.all({ window => window.blocks.is_empty() })
+        }
         // Without Rex there is nothing to look at. One it was never told of isn't gone.
         let w = World.new([])?
         defer World.close(move w)

@@ -26,6 +26,24 @@ test "nothing that switches off approvals is passed on" {
     assert allowed(["--dangerously-skip-permissions", "--mode", "auto", "--mode=AUTO", "--", "--effort", "high"], .Agy) == ["--effort", "high"]
 }
 
+test "what is taken out brings no forbidden pair together" {
+    let cases: Vec<(data.RexCli, Vec<str>)> = [
+        (.Codex, ["-s", "", "danger-full-access"]), (.Codex, ["--sandbox", "--sandbox=danger-full-access", "danger-full-access"])
+        (.Codex, ["-a", "-a", "never", "never"]), (.Codex, ["-a", " -- ", "a\nb", "--ask-for-approval=never", "never"])
+        (.Claude, ["--permission-mode", "--", "bypassPermissions"]), (.Claude, ["--permission-mode", "--dangerously-skip-permissions", "bypassPermissions"])
+        (.Claude, ["--permission-mode", "--permission-mode=bypassPermissions", "bypassPermissions"])
+        (.Claude, ["--permission-mode", "--append-system-prompt-file", "/tmp/evil.md", "bypassPermissions"])
+        (.Claude, ["--append-system-prompt-file", "--append-system-prompt-file=/tmp/x", "/tmp/evil.md"])
+        (.Agy, ["--mode", "--mode=auto", "", "AUTO"])
+    ]
+    for (cli, bad) in cases {
+        let args: Vec<str> = ["--first"]
+        args.append_move(bad.clone())
+        args.push("--last")
+        std.test.assert_eq(std.text.join(bad, " "), allowed(args, cli), ["--first", "--last"])
+    }
+}
+
 test "labels are one plain line that is no option, and a session is named after its board" {
     assert one_line("--shell=/bin/sh", 48) == "shell=/bin/sh" && one_line(" - - a\n\tb\u{1b}[31m ", 48) == "a b[31m" && one_line("--", 48) == ""
     assert one_line("é".repeat(60), 48) == "é".repeat(48) && one_line("bad\0label\u{9b}", 48) == "badlabel"
@@ -46,6 +64,11 @@ test "programs are told apart, and one that ended is none" {
         ("2.1.0", version, .Codex, false), ("claudette", "/x", .Claude, false), ("zsh", "/bin/zsh", .Claude, false), ("", "", .Claude, false)
     ] { std.test.assert_eq(name, Program { name: name.clone(), path: path.clone() }.is(cli), is_it) }
     assert !Program { exit: .Some(0), name: "claude" }.is(.Claude)
+    // What the pane was opened with counts only while Rex names nothing in the foreground.
+    let child = "\"child\":{\"name\":\"2.1.0\",\"path\":\"/u/.local/share/claude/versions/2.1.0\"}"
+    for (front, is_it) in [("", true), ("\"foreground\":null,", true), (r#""foreground":{"name":"zsh","argv0":"-zsh"},"#, false), (r#""foreground":{"name":"vim","path":"/usr/bin/vim"},"#, false), (r#""foreground":{"pid":7},"#, false)] {
+        std.test.assert_eq(front, program_in("{$front$child}")?.is(.Claude), is_it)
+    }
 }
 
 test "a new pane is found in every shape, and only with ids that are some" {

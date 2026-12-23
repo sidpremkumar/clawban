@@ -193,7 +193,7 @@ fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<k
 /// only when it doesn't even list its sessions: any other trouble says nothing about the pane.
 priv fn beside(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) -> u64 needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let until = std.sys.Clock.now() + LOOK_MS * MS
-    let windows = inspect(secrets, pane.session_id.text, until) catch { e => {
+    let windows = inspect(secrets, pane.session_id.text, true, until) catch { e => {
         let is_down = if (try read_rex(secrets, ["ls", "--json"], until)) is .Err(why) { why.fault == .Unreachable } else { false }
         if e.fault == .Unreachable && is_down { [] } else { fail e }
     } }
@@ -256,7 +256,7 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     let trouble: Option<outside.Failed> = .None
     for (session, session_name) in sessions(read_rex(secrets, ["ls", "--json"], until)?)? {
         let hangs = false
-        let windows = inspect(secrets, session, until) catch { e => {
+        let windows = inspect(secrets, session, false, until) catch { e => {
             trouble = .Some(e)
             continue
         } }
