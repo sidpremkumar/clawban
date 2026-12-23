@@ -120,3 +120,29 @@ test "boards that turn up, can't be read or are missing are never written over" 
         }
     }
 }
+
+test "a link in the place of the logs gets no line, nothing is written where it leads, and the work goes on" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text(dir.join("data/workspace.json")?, START)?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        let elsewhere: str = dir.join("elsewhere")?
+        std.sys.Fs.make_dir_all(elsewhere)?
+        std.sys.write_text(dir.join("elsewhere/moves.log")?, "theirs\n")?
+        std.sys.Fs.symlink(elsewhere, dir.join("data/logs")?)?
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, data.Settings {}, seen())?
+            let _ = o.act(asking("a", "to Done"), AT)?
+            assert titles(o)[0] == "to Done" && text_of(dir.join("data/workspace.json")?)?.contains("\"to Done\"")
+            assert text_of(dir.join("elsewhere/moves.log")?)? == "theirs\n" && std.sys.Fs.list(elsewhere)?.len() == 1
+            // Without the link there is a log, so it was the link.
+            std.sys.Fs.remove(dir.join("data/logs")?)?
+            let _ = o.act(asking("b", "to Trash"), AT)?
+            assert text_of(dir.join("data/logs/moves.log")?)?.ends_with("→ Trash by you\n") && text_of(dir.join("elsewhere/moves.log")?)? == "theirs\n"
+        }
+    }
+}
