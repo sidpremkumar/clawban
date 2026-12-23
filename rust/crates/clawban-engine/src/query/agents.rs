@@ -11,7 +11,7 @@ use clawban_domain::time::Timestamp;
 use clawban_domain::yard::AgentGroup;
 use clawban_store::workspace::Place;
 
-use super::{Seen, View};
+use super::{Seen, View, scans};
 
 /// The cards of one group of the Agents list, in the order they are stored.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +41,7 @@ impl View {
 
     /// Agents at work, waiting or just finished, by group. Groups without one are left out.
     pub fn agent_groups(&self, seen: Seen<'_>) -> Vec<AgentCards<'_>> {
+        scans::workspace();
         self.grouped(seen, |_| true)
     }
 

@@ -18,33 +18,59 @@ pub struct Items<'a> {
     pub open: Vec<&'a InboxItem>,
     /// What the captain looks at first.
     pub in_review: Vec<&'a InboxItem>,
-    /// The newest first.
+    /// The newest first, as many as the tab lists.
     pub resolved: Vec<&'a InboxItem>,
 }
 
-impl<'a> Items<'a> {
-    pub fn of(board: &'a Board) -> Self {
+/// The same by their places on the board, which hold as long as the board stays as it is.
+#[derive(Default)]
+pub struct Places {
+    open: Vec<usize>,
+    in_review: Vec<usize>,
+    resolved: Vec<usize>,
+}
+
+impl Places {
+    pub fn of(board: &Board) -> Self {
         Self::among(&board.inbox, |item| board.is_pending_captain_review(item))
     }
 
-    fn among(items: &'a [InboxItem], is_in_review: impl Fn(&InboxItem) -> bool) -> Self {
+    fn among(items: &[InboxItem], is_in_review: impl Fn(&InboxItem) -> bool) -> Self {
         let mut out = Self::default();
-        for item in items {
+        for (at, item) in items.iter().enumerate() {
             if !item.is_open() {
-                out.resolved.push(item);
+                out.resolved.push(at);
             } else if is_in_review(item) {
-                out.in_review.push(item);
+                out.in_review.push(at);
             } else {
-                out.open.push(item);
+                out.open.push(at);
             }
         }
         for open in [&mut out.open, &mut out.in_review] {
-            open.sort_by_key(|item| (item.is_held(), Reverse(item.created_at)));
+            open.sort_by_key(|at| (items[*at].is_held(), Reverse(items[*at].created_at)));
         }
-        out.resolved.sort_by_key(|item| Reverse(item.resolved_at));
+        out.resolved
+            .sort_by_key(|at| Reverse(items[*at].resolved_at));
+        out.resolved.truncate(RESOLVED_ON_PAGE);
         out
     }
 
+    /// The items there. `board` is the one these are of, as it was then.
+    pub fn on<'a>(&self, board: &'a Board) -> Items<'a> {
+        self.found_in(&board.inbox)
+    }
+
+    fn found_in<'a>(&self, items: &'a [InboxItem]) -> Items<'a> {
+        let there = |places: &[usize]| places.iter().filter_map(|at| items.get(*at)).collect();
+        Items {
+            open: there(&self.open),
+            in_review: there(&self.in_review),
+            resolved: there(&self.resolved),
+        }
+    }
+}
+
+impl Items<'_> {
     /// Those that wait on the user, and those that only tell something. What the captain holds is neither.
     fn split(&self) -> (usize, usize) {
         let mine = self.open.iter().filter(|item| !item.is_held());
@@ -109,14 +135,13 @@ mod tests {
     }
 
     fn all(items: &[InboxItem]) -> Items<'_> {
-        Items::among(items, |_| false)
+        Places::among(items, |_| false).found_in(items)
     }
 
     /// With a captain that looks at each item before the user does.
     fn reviewed(items: &[InboxItem]) -> Items<'_> {
-        Items::among(items, |item| {
-            !item.is_held() && !item.is_reviewed_by_captain()
-        })
+        let is_new = |item: &InboxItem| !item.is_held() && !item.is_reviewed_by_captain();
+        Places::among(items, is_new).found_in(items)
     }
 
     #[test]

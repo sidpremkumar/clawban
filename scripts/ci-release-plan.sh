@@ -15,26 +15,19 @@
 #
 # Usage: scripts/ci-release-plan.sh [-v]   (-v explains the decision on stderr)
 #   CLAWBAN_RELEASES_REPO  where releases live (default sidpremkumar/clawban). Needs gh (GH_TOKEN works).
-#   CLAWBAN_RUNE_RELEASE=1 Clawban.app is the Rune app (rust/). Without it nothing is published, and the paths are those of
-#                          the Swift app, which is gone: rust/docs/releasing-rune.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
 REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
 
-# Paths that never change what Clawban.app contains. Extended regex, matched per file.
-NOT_APP='^(docs/|design/|Tests/|\.github/|\.claude/)|\.md$|^\.gitignore$'
-NOT_APP+='|^scripts/(install|ci-release-plan|ci-promote-plan)\.sh$|^scripts/beta-notes\.py$'
-# Clawban for iPhone and its TestFlight tooling (.github/workflows/ios.yml) never change the Mac app.
-NOT_APP+='|^Sources/ClawbanIOS/|^rust/apps/ios/|^scripts/(testflight\.sh|ci-ios-plan\.sh|ios-signing\.py|testflight-status\.py)$'
-APP=
-if [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ]; then
-  # Only rust/ is in the app, without its docs, tests, dev app and iPhone app.
-  APP='^rust/'
-  NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench)/|/tests/|(/|_)tests\.rs$|\.md$|^rust/clippy\.toml$'
-  NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|lab-data|render-tour-video|sparkle|build-ios-xcframework)\.sh$'
-  NOT_APP+='|^rust/scripts/(ed25519\.swift$|sparkle-host/)'
-fi
+# What Clawban.app is built from: rust/, without its docs, tests, dev app and iPhone app, and the scripts that only check or
+# release it. Sample data under tests/ or fixtures/ doesn't count, though --demo has some. Extended regexes, matched per file.
+APP='^rust/'
+NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench)/|/(tests|fixtures|examples)/|(/|_)tests\.rs$|/(testing|goldens)\.rs$|^rust/clippy\.toml$'
+# Not every .md: what the captain and the minion are told is compiled in.
+NOT_APP+='|/(README|AGENTS)\.md$'
+NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|lab-data|render-tour-video|sparkle|build-ios-xcframework)\.sh$'
+NOT_APP+='|^rust/scripts/(ed25519\.swift$|signing-identity\.py$|sparkle-host/)'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 
@@ -50,7 +43,6 @@ if [ -z "$base" ]; then
   say "Newest build's commit (${last:-none found}) isn't an ancestor of HEAD → release"
   echo release; exit 0
 fi
-[ -z "$APP" ] || say "CLAWBAN_RUNE_RELEASE is 1: the app is built from rust/"
 say "Newest build was built from ${base:0:7}; HEAD is $(git rev-parse --short HEAD)"
 
 for c in $(git rev-list --no-merges "$base..HEAD"); do

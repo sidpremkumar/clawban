@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::command::ReviewEdit;
 use clawban_integrations::github::diff::Side;
-use clawban_integrations::github::review::{ChangedFile, FileStatus};
+use clawban_integrations::github::review::{ChangedFile, FileStatus, Thread};
 use clawban_integrations::github::tree::{self, Node, NodeKind};
 use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
@@ -40,7 +40,9 @@ fn is_stacked(page: &Page<'_>) -> bool {
 pub fn view(page: &Page<'_>) -> El {
     let theme = page.theme;
     let viewed = page.app.viewed_files(page.pr);
-    let (side, diffs) = (side(page, &viewed), diffs(page, &viewed));
+    let threads = by_file(&page.detail.threads);
+    let marks = (&viewed, &threads);
+    let (side, diffs) = (side(page, marks), diffs(page, marks));
     if is_stacked(page) {
         return col()
             .w_full()
@@ -57,8 +59,11 @@ pub fn view(page: &Page<'_>) -> El {
         .child(el().grow(1.0).min_w(0.0).h_full().child(diffs))
 }
 
+/// The files that are marked viewed, and the review threads of each file.
+type Marks<'a> = (&'a HashSet<String>, &'a HashMap<&'a str, Vec<&'a Thread>>);
+
 /// Every file's diff, each folding by its header.
-fn diffs(page: &Page<'_>, viewed: &HashSet<String>) -> El {
+fn diffs(page: &Page<'_>, (viewed, threads): Marks<'_>) -> El {
     let (theme, pull) = (page.theme, page.pull);
     let middle = |child: El| el().w_full().h_full().center().child(child);
     if pull.files.is_empty() {
@@ -82,7 +87,12 @@ fn diffs(page: &Page<'_>, viewed: &HashSet<String>) -> El {
     };
     let width = page.width - beside - 24.0;
     let cards = pull.files.iter();
-    let cards = cards.map(|file| diff::card(page, file, viewed.contains(&file.path), width));
+    let cards = cards.map(|file| {
+        let threads = threads
+            .get(file.path.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        diff::card(page, file, (viewed.contains(&file.path), threads), width)
+    });
     col()
         .key(DIFFS)
         .role("region")
@@ -91,10 +101,6 @@ fn diffs(page: &Page<'_>, viewed: &HashSet<String>) -> El {
         .h_full()
         .scroll(ScrollSpec::default())
         .child(col().w_full().gap(12.0).padding(12.0).children(cards))
-}
-
-fn nodes(pull: &Pull) -> Vec<Node> {
-    tree::build(&tree::filtered(&pull.files, &pull.filter.text))
 }
 
 /// The folders that are folded. What is typed looks into all of them.
@@ -106,26 +112,23 @@ fn folded(pull: &Pull) -> HashSet<String> {
     }
 }
 
-fn under<'a>(files: &'a [ChangedFile], folder: &'a str) -> impl Iterator<Item = &'a str> {
-    let is_in = move |path: &&str| {
-        let rest = path.strip_prefix(folder);
-        rest.is_some_and(|rest| rest.starts_with('/'))
-    };
-    files.iter().map(|file| file.path.as_str()).filter(is_in)
+/// The review threads of each file.
+fn by_file(threads: &[Thread]) -> HashMap<&str, Vec<&Thread>> {
+    let mut out: HashMap<&str, Vec<&Thread>> = HashMap::new();
+    for thread in threads {
+        out.entry(&thread.path).or_default().push(thread);
+    }
+    out
 }
 
-fn side(page: &Page<'_>, viewed: &HashSet<String>) -> El {
+fn side(page: &Page<'_>, (viewed, threads): Marks<'_>) -> El {
     let (theme, p, pull) = (page.theme, &page.theme.p, page.pull);
-    let nodes = nodes(pull);
+    let nodes = pull.tree.nodes(&pull.files, &pull.filter.text);
     let rows = tree::rows(&nodes, &folded(pull));
-    let mut threads: HashMap<&str, usize> = HashMap::new();
-    for thread in &page.detail.threads {
-        *threads.entry(&thread.path).or_default() += 1;
-    }
     let at = pull.tree_at.as_ref().or(pull.file.as_ref());
     let rows = rows.into_iter().map(|(node, depth)| {
         let is_picked = at == Some(&node.path);
-        let count = threads.get(node.path.as_str()).copied().unwrap_or(0);
+        let count = threads.get(node.path.as_str()).map_or(0, Vec::len);
         node_row(page, node, depth, (is_picked, count), viewed)
     });
     let cut = pull.is_cut.then(|| {
@@ -277,8 +280,9 @@ fn node_row(
                 ))
         }
         NodeKind::Folder(_) => {
-            let all: Vec<&str> = under(&page.pull.files, &path).collect();
-            let seen = all.iter().filter(|path| viewed.contains(**path)).count();
+            let folders = page.pull.tree.folders(&page.pull.files);
+            let all = folders.get(&path).map_or(&[][..], Vec::as_slice);
+            let seen = all.iter().filter(|path| viewed.contains(*path)).count();
             line.label(format!("{}, {seen} of {} viewed", node.name, all.len()))
                 .expanded(!is_folded)
                 .children(folder_parts(page, node, is_folded, (seen, all.len())))
@@ -418,7 +422,7 @@ fn keys(app: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     };
     let pull = app.pull_mut(&pr);
-    let nodes = nodes(pull);
+    let nodes = pull.tree.nodes(&pull.files, &pull.filter.text);
     let rows = tree::rows(&nodes, &folded(pull));
     let at = pull.tree_at.as_ref().or(pull.file.as_ref());
     let at = rows.iter().position(|(node, _)| Some(&node.path) == at);
@@ -555,10 +559,9 @@ impl AppState {
         };
         let mut viewed = self.viewed_files(&pr);
         let pull = self.pull_mut(&pr);
-        let mut paths: Vec<String> = under(&pull.files, path).map(str::to_owned).collect();
-        if paths.is_empty() {
-            paths.push(path.to_owned());
-        }
+        let folders = pull.tree.folders(&pull.files);
+        let paths = folders.get(path).cloned();
+        let paths = paths.unwrap_or_else(|| vec![path.to_owned()]);
         if paths.iter().all(|path| viewed.contains(path)) {
             viewed.retain(|path| !paths.contains(path));
             pull.open.extend(paths);

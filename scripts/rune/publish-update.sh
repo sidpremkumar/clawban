@@ -10,11 +10,10 @@
 #   beta.json, stable.json               offer it to Rune copies. Both are signed now, so promoting needs no key:
 #                                        nobody reads stable.json until scripts/rune/promote-release.sh
 #
-# Keys are files on the build Mac, never in this repo:
-#   ~/.clawban-release/sparkle-ed25519.key         the Sparkle key, as today (or CLAWBAN_SPARKLE_KEY_FILE)
-#   ~/.clawban-release/rune-manifest-ed25519.key   signs the manifests       (or CLAWBAN_MANIFEST_KEY_FILE)
-# Without them, and without the Apple Development identity, a dry run makes throwaway ones and says so. A real run
-# refuses to start with a lab key, and unless CLAWBAN_RUNE_RELEASE is 1.
+# One key signs both, a file on the build Mac and never in this repo: ~/.clawban-release/sparkle-ed25519.key, the Sparkle key.
+# CLAWBAN_SPARKLE_KEY_FILE names another file for the zip's Sparkle signature, CLAWBAN_MANIFEST_KEY_FILE for the manifests.
+# Without it, and without the Apple Development identity, a dry run makes throwaway ones and says so. A real run
+# refuses to start with a lab key, and for any commit that isn't on origin/main.
 #
 # Version: 0.1.<commit count>. Build number, and the manifests' sequence: the UTC time.
 set -euo pipefail
@@ -46,24 +45,24 @@ done
 for tool in cargo swift ditto git python3 xmllint plutil; do command -v "$tool" >/dev/null || die "$tool not found"; done
 
 # --- Which keys, before anything is built ---------------------------------------------------------------------------
-MANIFEST_KEY=${CLAWBAN_MANIFEST_KEY_FILE:-$HOME/.clawban-release/rune-manifest-ed25519.key}
+MANIFEST_KEY=${CLAWBAN_MANIFEST_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}
 SPARKLE_KEY=${CLAWBAN_SPARKLE_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}
 read -r BUNDLE_ID _ <<<"$(CLAWBAN_SHIPPED=1 rust/scripts/bundle-mac.sh --identity)"
 SPARKLE_PUBLIC=$(project SUPublicEDKey)
 IDENTITY=$(project CODE_SIGN_IDENTITY)
 TEAM=$(project DEVELOPMENT_TEAM)
-has_identity() { security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$IDENTITY\""; }
+# The certificate's SHA-1: the keychain can hold several with that name, and codesign stops at a name that is ambiguous.
+find_identity() { rust/scripts/signing-identity.py find "$IDENTITY" "$TEAM"; }
 
 if [ "$DRY_RUN" = 0 ]; then
   [ -f "$MANIFEST_KEY" ] || die "no manifest key at $MANIFEST_KEY (rust/docs/releasing-rune.md)"
   SIGNED_WITH=$(scripts/rune/manifest-key.sh "$MANIFEST_KEY")
   echo "signed with: $SIGNED_WITH"
   case "$SIGNED_WITH" in "release key "*) ;; *) die "refusing to publish with a lab key: $MANIFEST_KEY isn't the key in scripts/rune/manifest-key.pub" ;; esac
-  [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ] || die "CLAWBAN_RUNE_RELEASE isn't 1: the Rune app doesn't ship yet"
   [ "$BUNDLE_ID" = "$RELEASE_ID" ] || die "rust/apps/mac/rune.toml has the bundle id $BUNDLE_ID, not $RELEASE_ID"
   [ -f "$SPARKLE_KEY" ] || die "no Sparkle key at $SPARKLE_KEY (docs/releasing.md)"
   [ "$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
-  has_identity || die "no signing identity \"$IDENTITY\" in the keychain"
+  SIGNER=$(find_identity)
   command -v gh >/dev/null && gh auth status >/dev/null 2>&1 || die "gh isn't logged in (gh auth login)"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || die "there are uncommitted changes: a release has to be a commit"
   git fetch origin main --quiet
@@ -93,6 +92,8 @@ if [ "$DRY_RUN" = 1 ]; then
     "$(rust/scripts/bundle-mac.sh --tool rune-update-sign)" keygen --out "$MANIFEST_KEY" >/dev/null
   fi
   SIGNED_WITH=$(scripts/rune/manifest-key.sh "$MANIFEST_KEY")
+  echo "signed with: $SIGNED_WITH"
+  SIGNER=$(find_identity) || { SIGNER=; echo "note: a dry run goes on without it"; }
 fi
 MANIFEST_PUBLIC=$(swift rust/scripts/ed25519.swift public "$MANIFEST_KEY")
 ZIP_PUBLIC=$SPARKLE_PUBLIC ZIP_SIGNED_WITH="the Sparkle key in project.yml"
@@ -101,15 +102,21 @@ if [ "$DRY_RUN" = 1 ] && [ ! -f "$SPARKLE_KEY" ]; then
   (umask 077 && head -c 32 /dev/urandom | base64 >"$SPARKLE_KEY")
   ZIP_PUBLIC=$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")
   ZIP_SIGNED_WITH="lab key (Swift copies refuse it)"
+elif [ "$DRY_RUN" = 1 ]; then
+  [ "$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
 fi
-if has_identity; then
-  SIGNER="$IDENTITY" SIGN_HOME=$HOME APP_SIGNED_WITH="$IDENTITY"
+if [ -n "$SIGNER" ]; then
+  SIGN_HOME=$HOME APP_SIGNED_WITH="$IDENTITY, SHA-1 $SIGNER"
 else
   # shellcheck source=rust/scripts/lab-signing.sh
   . rust/scripts/lab-signing.sh
   lab_signing_setup "$WORK/signing" LAB
   SIGNER=$(lab_sha1 LAB) SIGN_HOME=$LAB_SIGNING/home APP_SIGNED_WITH="a self-signed lab certificate (this Mac has no Apple Development identity)"
 fi
+# Before the build, which takes minutes: a wrong key or certificate shows at once.
+echo "manifests will be signed with: $SIGNED_WITH, public key $MANIFEST_PUBLIC"
+echo "zip will be signed for Sparkle with: $ZIP_SIGNED_WITH"
+echo "app will be signed with: $APP_SIGNED_WITH"
 
 # --- Build ----------------------------------------------------------------------------------------------------------
 say "Building Clawban $VERSION ($BUILD) from $SHA"
@@ -134,6 +141,8 @@ for name in clawban clawban-mcp clawban-mcp-bridge clawban-rex-hook; do
   printf '  Contents/MacOS/%-20s signed as %s\n' "$name" "$(codesign -dv "$APP/Contents/MacOS/$name" 2>&1 | sed -n 's/^Identifier=//p')"
 done
 echo "  codesign --verify --deep --strict: ok"
+# Would installed copies accept it? A lab certificate is one that they refuse.
+[ "$SIGN_HOME" != "$HOME" ] || rust/scripts/signing-identity.py check "$APP" "$BUNDLE_ID" "$IDENTITY" "$TEAM"
 echo "  Info.plist: $(plist CFBundleIdentifier), $(plist CFBundleShortVersionString) ($(plist CFBundleVersion)), SUPublicEDKey as in project.yml"
 echo "  app signed with: $APP_SIGNED_WITH"
 

@@ -20,7 +20,19 @@ static NSEvent *nothing(void) {
         windowNumber:0 context:nil subtype:0 data1:0 data2:0];
 }
 
-void shell_wake(void) { [NSApp postEvent:nothing() atStart:NO]; }
+// With a pool of its own: another thread may have none.
+void shell_wake(void) { @autoreleasepool { [NSApp postEvent:nothing() atStart:NO]; } }
+
+// What AppKit hands out lives until the pool around it is emptied, and nothing but this puts one around the loop: a closed window
+// would stay for good. The loop swaps it right before each wait, when nothing of the last turn is in use any more. Blood's calls
+// have pools of their own inside.
+void *objc_autoreleasePoolPush(void);
+void objc_autoreleasePoolPop(void *pool);
+void shell_drain(void) {
+    static void *pool;
+    if (pool) objc_autoreleasePoolPop(pool);
+    pool = objc_autoreleasePoolPush();
+}
 
 // What AppKit hands out lives until the pool around it is emptied, and nothing but this puts one around the loop: a closed window
 // would stay for good. The loop swaps it right before each wait, when nothing of the last turn is in use any more. Blood's calls
