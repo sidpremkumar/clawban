@@ -1,0 +1,129 @@
+/// A folder of private files. Whoever reads one, even after a crash or a power cut, sees all of the old content or all of
+/// the new. It writes as `atomic.rs` of the Rust app's `clawban-store` does, so either clears what the other left.
+namespace files
+
+const FILE_MODE: u32 = 384 // 0600
+const FOLDER_MODE: u32 = 448 // 0700
+const TEMP_SUFFIX: str = ".clawban-tmp"
+
+/// Any number of these may lead to one folder: a lock that keeps a second writer out will be a value of its own.
+@derive(Eq)
+pub struct Folder { priv path: str }
+
+/// Makes the folder and whatever is missing above it, private to the user. One that is there stays as it is.
+pub fn Folder.open(path: str) -> Folder needs { std.sys.Fs } fails { Failed } {
+    if !path.starts_with("/") || path.split("/").contains("..") { fail Failed { doing: .Open, name: "", why: .BadName } }
+    try { make_private(path)? } catch { e => fail failed(.Open, "", e.kind) }
+    Folder { path: path.clone() }
+}
+
+priv fn make_private(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let missing: Vec<str> = []
+    let at = path.clone()
+    while !std.sys.Fs.exists(at)? {
+        missing.push(at.clone())
+        at = std.path.parent(at) catch { NotFound { .. } => break }
+    }
+    missing.reverse()
+    for dir in missing {
+        std.sys.Fs.create_dir_mode(dir, FOLDER_MODE) catch {
+            // Another process was faster. Whether it made a folder is looked at below.
+            e => if !(e.kind is .Exists) { fail e }
+        }
+    }
+    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir) { fail std.sys.io(.NotDir, path) }
+}
+
+/// Names are the app's own. One that leads elsewhere, or that `clear_leftovers` could take, is a mistake.
+priv fn Folder.file(f: Folder, doing: Doing, name: str) -> str fails { Failed } {
+    if name.is_empty() || name.starts_with(".") || name.contains("/") || name.contains("\0") { fail Failed { doing, name: name.clone(), why: .BadName } }
+    std.path.join(f.path, name)
+}
+
+/// Replaces the file `name` with `bytes`. When that fails, it is as it was and nothing is left beside it.
+///
+/// `.Stable` waits until the drive has the bytes for good. `.Ordered` is for what is saved at every key: just as whole after
+/// a power cut, but it may be the content from before.
+pub fn Folder.save(f: Folder, name: str, bytes: [u8], sync: std.os.SyncMode = .Stable) needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    let _ = f.file(.Save, name)?
+    try { stage(f.path, name, bytes, sync)?.commit(sync)? } catch { e => fail failed(.Save, name, e.kind) }
+}
+
+/// The file's bytes, or `.None` when there is no such file. One with more than `most` bytes isn't read, and a link isn't
+/// followed.
+pub fn Folder.load(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failed } {
+    let path = f.file(.Load, name)?
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch {
+        e => if e.kind is .NotFound { return .None } else { fail failed(.Load, name, e.kind) }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let out = std.bytes.Bytes.new()
+    let ordinary = try {
+        let is_file = std.sys.Fs.stat_fd(fd)?.kind is .File
+        while is_file && out.len() <= most && std.sys.Fs.read_some(fd, mut out)? > 0 {}
+        is_file
+    } catch { e => fail failed(.Load, name, e.kind) }
+    if !ordinary { fail Failed { doing: .Load, name: name.clone(), why: .NotAFile } }
+    if out.len() > most { fail Failed { doing: .Load, name: name.clone(), why: .TooBig } }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Takes the file away. One that isn't there is as good.
+pub fn Folder.remove(f: Folder, name: str) needs { std.sys.Fs } fails { Failed } {
+    let path = f.file(.Remove, name)?
+    std.sys.Fs.remove(path) catch { e => if !(e.kind is .NotFound) { fail failed(.Remove, name, e.kind) } }
+}
+
+/// Deletes what saves that were killed left behind, with the user's text in it. For the start, before anything else writes
+/// here: it would also take a file that is just being saved.
+pub fn Folder.clear_leftovers(f: Folder) needs { std.sys.Fs } fails { Failed } {
+    let entries = std.sys.Fs.list(f.path) catch { e => fail failed(.Clear, "", e.kind) }
+    let bad: Option<Failed> = .None
+    for entry in entries {
+        if !entry.name.starts_with(".") || !entry.name.ends_with(TEMP_SUFFIX) || entry.kind is .Dir { continue }
+        // The others still go when one doesn't.
+        std.sys.Fs.remove(std.path.join(f.path, entry.name)) catch { e => { bad = .Some(failed(.Clear, "", e.kind)) } }
+    }
+    if bad is .Some(e) { fail e }
+}
+
+/// New content on the disk beside its target, not yet in its place.
+linear struct Staged { priv temp: str, priv target: str }
+
+fn stage(folder: str, name: str, bytes: [u8], sync: std.os.SyncMode) -> Staged needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let random = std.sys.Random.bytes(4) catch { std.os.Errno { code } => fail std.sys.io_of(code, name) }
+    let temp = "$folder/.$name.${std.text.to_hex(random)}$TEMP_SUFFIX"
+    // `CreateNew` is O_EXCL: it neither follows a link planted there nor takes a file that is there. Private from here on.
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .CreateNew, FILE_MODE)?
+    let bad: Option<std.sys.IoError> = try {
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, sync)?
+        .None
+    } catch { e => .Some(e) }
+    std.sys.Fs.close_quiet(move fd)
+    if bad is .Some(e) {
+        let _ = took_away(temp)
+        fail e
+    }
+    Staged { temp, target: std.path.join(folder, name) }
+}
+
+fn Staged.commit(move s: Staged, sync: std.os.SyncMode) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Staged { temp, target } = move s
+    if (try std.sys.Fs.rename(temp, target)) is .Err(e) {
+        let _ = took_away(temp)
+        fail e.clone()
+    }
+    // The rename has to reach the drive too. The content is whole either way, so this is no reason to report a failure.
+    if !(sync is .Stable) { return }
+    let _ = synced(std.path.parent(target) ?? "/")
+}
+
+priv fn synced(folder: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// The save has failed already and says why. What this can't take away, `clear_leftovers` will.
+priv fn took_away(temp: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(temp)?; true } catch { std.sys.IoError { .. } => false }
+}
