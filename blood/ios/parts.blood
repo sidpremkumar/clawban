@@ -3,8 +3,6 @@ namespace ios
 
 /// Beside everything on a screen.
 const SIDE: f32 = 16.0
-/// The least a finger needs.
-const TOUCH: f32 = 44.0
 /// An inset at least this wide on the right is a column for the clock and not a landscape phone's notch: the rail goes there.
 const RAIL: f32 = 64.0
 /// How far down the clock and the battery go in it.
@@ -56,7 +54,7 @@ fn answers(mut v: ui.View<In>, asked: data.Request, t: kit.Theme) {
     v.col("answers", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
         for i in 0..asked.choices.len() {
             let choice = asked.choices[i].label.clone()
-            tap(mut v, "answer-$i", choice, .Fill, ui.Box { min_h: TOUCH, align: .Center, gap: 10.0, style: look }, t, .Answer { request: asked.id.clone(), choice: choice.clone() }) { mut v =>
+            tap(mut v, "answer-$i", choice, .Fill, ui.Box { min_h: t.touch(), align: .Center, gap: 10.0, style: look }, t, .Answer { request: asked.id.clone(), choice: choice.clone() }) { mut v =>
                 v.text_box("words", choice, .Fill, .Hug, t.strong(mut v, .Body, .Text))
                 kit.symbol(mut v, "sends", "arrow.up", t.icon(.Meta), amber.color())
             }
@@ -97,7 +95,7 @@ fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
 fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
     let t = p.t
     let empty = p.draft().trim_view().is_empty()
-    let high = std.num.max(std.num.min(p.draft_h, t.scaled(120.0)), TOUCH)
+    let high = std.num.max(std.num.min(p.draft_h, t.scaled(120.0)), t.touch())
     v.row("composer", ui.Box { w: .Fill, gap: 8.0, align: .End, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
         let box_ = v.style(ui.Style { bg: .Some(t.color(.CardHover)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_MD })
         v.stack("field", ui.Box { w: .Fill, h: kit.pt(high), style: box_ }) { mut v =>
@@ -158,7 +156,7 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
 
 /// How much waits for the user on the board: questions of its missions, and cards.
 pub fn Phone.waiting(p: Phone) -> u64 {
-    let count: u64 = if p.board is .Some(board) { board.cards.count({ c => c.needs.is_some() }) } else { 0 }
+    let count: u64 = if p.board is .Some(board) { board.cards.count({ c => c.asks(p.now).is_some() }) } else { 0 }
     for m in p.missions { count += m.mission.questions.len() }
     count
 }
@@ -170,7 +168,7 @@ priv fn header(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32, r
     let t = p.t
     let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets { left: SIDE, right: SIDE, top: 4.0, bottom: 10.0 } })
     v.col("header", ui.Box { w: .Fill, gap: 8.0, style: bar }) { mut v =>
-        v.row("name", ui.Box { w: .Fill, min_h: TOUCH, gap: 9.0, align: .Center }) { mut v =>
+        v.row("name", ui.Box { w: .Fill, min_h: t.touch(), gap: 9.0, align: .Center }) { mut v =>
             kit.board_icon(mut v, "icon", .Symbol { name: board.board.symbol.clone() }, t.scaled(24.0), t.color(.Accent))
             headline(mut v, "words", board.board.name, .Fill, t)
         }
@@ -213,7 +211,7 @@ priv fn draw_rail(mut v: ui.View<In>, p: Phone, wide: f32) {
                         if page.row.mission is .Some(mission) { rail_button(mut v, "scope", "Mission", dim, false, 0, t, .OpenMission { mission }) }
                         for pull in page.row.pulls { rail_face(mut v, "arrow.triangle.pull", "PR #${pull.number}", t.color(if pull.checks is .Failing { .Red } else { .TextDim }), 0, t) }
                         rail_face(mut v, "terminal", runs_in(page.row), dim, 0, t)
-                        if page.row.needs == .Some(.Review) { rail_button(mut v, "checkmark.circle", "Approve", t.color(.Green), false, 0, t, .Approve) }
+                        if page.row.asks(p.now) == .Some(.Review) { rail_button(mut v, "checkmark.circle", "Approve", t.color(.Green), false, 0, t, .Approve) }
                     } else {
                         for (place, name, icon) in PLACES {
                             let on = place == p.place

@@ -1,6 +1,6 @@
 /// The boards, missions and chats the phone shows until it can reach a Mac: `data.Engine`, answered out of memory. No clock and no
 /// chance of its own: the time comes in with `pass`, and replies are given in turn.
-namespace ios
+namespace ios.made_up
 
 /// The columns of every made-up board, left to right: what needs the user first, so that it shows without scrolling.
 priv const COLUMNS: [(str, str, data.ColumnRole); 5] = [
@@ -325,10 +325,11 @@ fn MadeUp.read(m: MadeUp, what: data.Read) -> data.Page fails { data.Refused } {
 }
 
 /// Does what the user asked for on the made-up boards. True when something on screen changed.
-pub fn Phone.turn_here(mut p: Phone, mut m: MadeUp) -> bool {
+pub fn MadeUp.turn(mut m: MadeUp, mut p: ios.Phone) -> bool {
     // Not a `Shared`: its lock brings Blood's threads along, which look Apple's unpublished waits up by name.
+    let now = m.now
     let at = std.hot.box_new<MadeUp>(std.mem.replace(mut m, MadeUp {}))
-    let changed = provide { Here(at) } { p.turn() }
+    let changed = provide { Here(at) } { p.turn(now) }
     if std.hot.try_box_take<MadeUp>(at) is .Some(now) {
         m = move now
         std.hot.box_put<MadeUp>(at, MadeUp {})
