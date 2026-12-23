@@ -26,7 +26,8 @@ pub fn Command.has_tool(command: Command) -> bool {
         .Board(what) => match what {
             .Create { edits, .. } => !edits.any({ e => !e.has_tool(true) })
             .Edit { edits, .. } => !edits.any({ e => !e.has_tool(false) })
-            .DueToday { .. } | .Delete { .. } => true
+            .DueToday { edits, .. } => !edits.any({ e => !e.has_tool(true) })
+            .Delete { .. } => true
             _ => false
         }
         .Card(what) => match what {
