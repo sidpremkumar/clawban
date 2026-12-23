@@ -49,7 +49,7 @@ test "arguments are read in the ways agents write them" {
     let call: Call = a_call("add_cards", r#"{"yes":" True ","no":false,"n":-3,"one":"bug, help","none":[],"cards":[{"title":" A "},{"title":"B"}],"in":{"n":7}}"#, .Agent, false)
     assert call.flag("yes")? == .Some(true) && call.flag("no")? == .Some(false) && call.number("n")? == .Some(-3)
     assert call.texts("one")? == .Some(["bug, help"]) && call.texts("none")? == .Some([])
-    assert labels_in(["bug, help", " Bug", "", "new"]) == ["bug", "help", "new"]
+    assert data.tidy_labels(["bug, help", " Bug", "", "new"]) == ["bug", "help", "new"]
     let cards: Vec<Call> = call.records("cards")? ?? []
     assert cards.len() == 2 && cards[0].needed("title")? == "A" && cards[1].tool == "add_cards" && cards[1].change == "call-1"
     assert call.record("in")? is .Some(inner) && inner.number("n")? == .Some(7)
