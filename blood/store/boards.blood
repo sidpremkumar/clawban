@@ -34,6 +34,7 @@ pub fn NotSaved.text(e: NotSaved) -> str {
 /// The boards. Only the engine asks, once, right after `take`. After any answer but `New` and `Boards`, `save` refuses, and always
 /// to the app.
 pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs } {
+    h.seen = h.look_now()
     let found = look(h.place) ?? read_boards(h.folder)
     h.boards = match found { .New if h.who is .Engine => .New, .Boards(_) if h.who is .Engine => .Open, _ => .Closed }
     if h.boards is .Open { let _ = h.has_sign() }
@@ -44,6 +45,10 @@ priv fn read_boards(folder: files.Folder) -> data.Opened needs { std.sys.Fs } {
     let read = folder.load(BOARDS, MOST) catch { e => return .Unreadable { why: e.text() } }
     // It was there a moment ago.
     let .Some(bytes) = read else { return .Missing }
+    boards_in(bytes)
+}
+
+priv fn boards_in(bytes: [u8]) -> data.Opened {
     try {
         let doc = strict(bytes)?
         let schema = schema_of(doc) ?? fail Unfit { why: "the file doesn't say which schema it has" }
@@ -115,9 +120,22 @@ fn Held.write(h: Held, name: str, text: str) needs { std.sys.Fs, std.sys.Random 
     h.folder.save(name, bytes) catch { e => fail .Disk(e) }
 }
 
+priv fn Held.look_now(h: Held) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?) } catch { std.sys.IoError { .. } => .None }
+}
+
 /// Copies the boards that an earlier process left, before this one's first save. A copy less than a day older than they are
 /// stays, so that an engine that starts again and again doesn't push the good one out. A save doesn't fail over it.
+///
+/// Something else may have changed the file since `open`. If it can't be read now, the copy stays and it goes beside it.
 priv fn Held.has_backup(h: Held) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let looks = h.look_now()
+    if looks is .Some(file) && looks != h.seen {
+        let now = try { h.folder.load(BOARDS, MOST)? } catch { files.Failed { .. } => .None }
+        if now is .Some(bytes) && !(boards_in(bytes) is .Boards(_)) {
+            return try { h.keep_copy("workspace.unreadable-", bytes, base.Moment.at(file.modified))?; true } catch { files.Failed { .. } => false }
+        }
+    }
     let is_fresh = try {
         let boards = std.sys.Fs.lstat("${h.place.path()}/$BOARDS")?.modified.ns
         let copy = std.sys.Fs.lstat("${h.place.path()}/$BACKUP")?.modified.ns

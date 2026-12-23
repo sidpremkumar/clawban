@@ -4,6 +4,8 @@ namespace store
 /// With an unknown key `new` in objects of every depth, also inside a map.
 const FILE: str = r#"{"boards":[{"columns":[{"hidden":false,"id":"00000000-0000-4000-8000-0000000000C1","name":"Todo","new":1,"role":"todo"}],"createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000B1","name":"Garden","new":{"deep":[1,{"a":null}]},"sortOrder":1.0,"symbol":"leaf"}],"cards":[],"linearSync":{"00000000-0000-4000-8000-0000000000B1":{"i-1":{"description":"","new":2,"priority":0,"title":"Water"}}},"minor":7,"new":"Ü\u001b","schema":3}"#
 
+const CARD: str = r#"{"boardID":"00000000-0000-4000-8000-0000000000B1","columnID":"00000000-0000-4000-8000-0000000000C1","createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000A1","new":1,"sortOrder":1.0,"title":"","updatedAt":"2026-03-01T09:00:00Z"}"#
+
 fn now() -> base.Moment { base.Moment { ms: 1_772_400_000_000 } }
 
 /// A folder's names and content, to see that nothing at all changed.
@@ -134,6 +136,18 @@ test "what can't be read is refused, never quoted and never written over" {
             held.release()
             assert std.sys.Fs.read_text(path)? == broken && left_in(place.path())? == ["store.lock", "workspace.json"]
         }
+        // A byte that isn't UTF-8, in a board's name, a key and a value this build doesn't know, and a string cut within a letter.
+        for (text, byte) in [(FILE.replace("Garden", "tulip~"), 255u8), (FILE.replace("\"deep\"", "\"tulip~\""), 255), (FILE.replace("Ü", "tulip~"), 195)] {
+            let bytes = std.bytes.of_str(text)
+            bytes[std.bytes.find_byte(bytes, 0, bytes.len(), '~')] = byte
+            std.sys.Fs.write(path, bytes)?
+            let said = refusal(place)
+            assert said.starts_with("${unreadable}line 1") && !said.contains("tulip") && !said.contains("\u{fffd}")
+            let held = Held.take(place, .Engine)?
+            assert case_of(held.open()) == "unreadable" && (try held.save(json.keep(data.Workspace {}))).is_err()
+            held.release()
+            assert std.sys.Fs.read(path)? == bytes && left_in(place.path())? == ["store.lock", "workspace.json"]
+        }
         // An older one gets the words of the old Swift data.
         for old in [r#"{"schema":2,"boards":[],"cards":[]}"#, r#"{"version":1}"#] {
             std.sys.write_text(path, old)?
@@ -163,10 +177,29 @@ test "unknown keys at every level come back byte for byte, and a deleted board t
 
         edit(place) { mut w => w.boards[0].value.name = "Next" }?
         assert std.sys.Fs.read_text(path)? == first.replace("Garden", "Next")
-        edit(place) { mut w => { w.boards.clear(); w.origin = .Some(.ImportedFromReal) } }?
+        edit(place) { mut w => { w.boards.push(w.boards[0].clone()); w.boards[1].extras = [json.Extra { key: "new", raw: "\"the other's\"" }] } }?
+        edit(place) { mut w => { w.boards = [w.boards[1].clone()]; w.origin = .Some(.ImportedFromReal) } }?
         let left = std.sys.Fs.read_text(path)?
-        assert !left.contains("deep") && left.contains("\"i-1\"") && left.contains("\"origin\": \"importedFromReal\"")
+        assert !left.contains("deep") && left.contains("\"new\": \"the other's\"") && left.contains("\"i-1\"") && left.contains("\"origin\": \"importedFromReal\"")
         edit(place) { mut w => { assert w.origin == .Some(.ImportedFromReal) } }?
+    }
+}
+
+test "a key that this build has learnt since is written once, and its own value wins" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        std.sys.Fs.make_dir_all("/home/data")?
+        std.sys.write_text("/home/data/workspace.json", FILE)?
+        let held = Held.take(Place.new("/home/data")?, .Engine)?
+        defer held.release()
+        let .Boards(boards) = held.open() else { assert false; return }
+        boards.value.boards[0].value.name = "Next"
+        boards.value.boards[0].extras.push(json.Extra { key: "name", raw: "\"Old\"" })
+        boards.extras.push(json.Extra { key: "boards", raw: "[]" })
+        held.save(boards)?
+        let text = std.sys.Fs.read_text("/home/data/workspace.json")?
+        assert text.split("\"boards\":").len() == 2 && !text.contains("Old") && text.contains("\"name\": \"Next\"") && text.contains("deep")
+        // The strict reader takes it.
+        assert case_of(held.open()) == "boards"
     }
 }
 
@@ -182,6 +215,11 @@ test "any text, number and date comes back as it was" (seed: u64) {
             board.value.sort_order = json.Order { value: place_in_order }
             board.value.created_at = base.Moment { ms: (seed * 100_003 + i).to_i64() * 86_399_999 }
             boards.value.boards.push(board)
+            let card = std.json.decode<json.Kept<data.Card>>(CARD)?
+            card.value.title = "${texts[i]}${texts[(seed + i) % 5]}"
+            card.value.due_date = .Some(base.Moment { ms: (seed * 700_001 + i).to_i64() * 86_399_999 / 100 })
+            card.value.sort_order = json.Order { value: 0.0 - place_in_order }
+            boards.value.cards.push(card)
         }
         let held = Held.take(place, .Engine)?
         defer held.release()
@@ -214,6 +252,32 @@ test "the backup holds the boards from before the first save, and stays for a da
     }
 }
 
+test "a file that was spoiled after it was opened never takes the backup's place, and is kept" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let changed_boards = FILE.replace("Garden", "Elsewhere")
+        for (name, now, backup) in [("spoiled", "{ not json", FILE), ("changed", changed_boards.clone(), changed_boards)] {
+            let place = Place.new(dir.join(name)?)?
+            let folder = place.path()
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.write_text("$folder/workspace.json", FILE)?
+            std.sys.write_text("$folder/workspace.backup.json", FILE)?
+            // So old that this run replaces it.
+            std.sys.Fs.set_times("$folder/workspace.backup.json", .Omit, .At(std.time.Timestamp { ns: 1_000_000_000 }))?
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            assert case_of(held.open()) == "boards"
+            std.sys.write_text("$folder/workspace.json", now)?
+            held.save(json.keep(data.Workspace {}))?
+            assert std.sys.Fs.read_text("$folder/workspace.backup.json")? == backup && case_of(held.open()) == "boards"
+            let kept = [n.clone() for n in left_in(folder)? if n.starts_with("workspace.unreadable-")]
+            assert kept.len() == (if name == "spoiled" { 1 } else { 0 })
+            if name == "spoiled" { assert std.sys.Fs.read_text("$folder/${kept[0]}")? == now }
+        }
+    }
+}
+
 test "one engine and one app at a time, and the refused one learns who it is" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("store")?
@@ -232,6 +296,17 @@ test "one engine and one app at a time, and the refused one learns who it is" {
             assert std.sys.Fs.lstat("${place.path()}/store.lock")?.mode & 511 == 384 && std.sys.Fs.lstat(place.path())?.mode & 511 == 448
             // The app never writes boards.
             assert case_of(app.open()) == "new" && why(try app.save(json.keep(data.Workspace {}))).contains("aren't open")
+        }
+        assert opened(place) == "new"
+
+        // Someone who holds it and left no note.
+        if true {
+            std.sys.write_text("${place.path()}/store.lock", "")?
+            let other = std.sys.Fs.open("${place.path()}/store.lock", .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move other)
+            std.sys.Fs.lock(other, .ExclusiveNonBlocking)?
+            let who = try { Held.take(place, .Engine)?.release(); "nobody" } catch { NotHeld.Busy { pid } => if pid.is_none() { "unknown" } else { "known" }, _ => "" }
+            assert who == "unknown"
         }
         assert opened(place) == "new"
 
@@ -314,12 +389,17 @@ test "canvases and icons lie in folders of their own, and no name leads out" {
         let pages = held.inner(.Canvases)?
         assert pages.load("abc-1.html", 100)?.is_none()
         pages.save("abc-1.html", "<p>hi</p>")?
-        held.inner(.Icons)?.save("a.png", "png")?
+        let icons = held.inner(.Icons)?
+        icons.save("b.png", "png")?
+        icons.remove("b.png")?
+        assert icons.load("b.png", 100)?.is_none()
+        icons.save("a.png", "png")?
         assert held.inner(.Canvases)?.load("abc-1.html", 100)? == Option.Some(std.bytes.of_str("<p>hi</p>"))
-        for bad in ["", "..", ".hidden", "../x.png", "a/b.png", "/etc/x", "a\0b"] { assert (try pages.save(bad, "x")).is_err() }
+        for bad in ["", "..", ".hidden", "../x.png", "a/b.png", "/etc/x", "a\0b"] { assert (try pages.save(bad, "x")).is_err() && (try icons.save(bad, "x")).is_err() && (try icons.load(bad, 1)).is_err() }
         assert left_in(place.path())? == ["canvases", "canvases/abc-1.html", "icons", "icons/a.png", "store.lock"]
         pages.remove("abc-1.html")?
         pages.remove("abc-1.html")?
+        assert pages.load("abc-1.html", 100)?.is_none()
         std.sys.Fs.remove("${place.path()}/canvases")?
         std.sys.Fs.symlink(dir.path(), "${place.path()}/canvases")?
         assert (try held.inner(.Canvases)).is_err()

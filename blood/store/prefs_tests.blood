@@ -38,6 +38,47 @@ test "settings come back as they were, with a newer build's fields and number" {
     }
 }
 
+test "a change is saved beside a newer build's keys, and a map that is cleared is cleared in the file" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let held = Held.take(Place.new("/home/data")?, .Engine)?
+        defer held.release()
+        let _ = held.open()
+        held.save(json.keep(data.Workspace {}))?
+        std.sys.write_text("/home/data/settings.json", r#"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1}}"#)?
+        let prefs = held.prefs<data.Settings>("settings", now())?
+        prefs.file.value.app.value.beta_updates = false
+        prefs.file.value.missions.value.max_parallel_stages = 40
+        prefs.file.value.appearance.value.role_colors.insert("done", "#00FF88")
+        held.save_prefs<data.Settings>(prefs)?
+        let again = held.prefs<data.Settings>("settings", now())?
+        assert again.file.value == prefs.file.value
+        again.file.value.appearance.value.role_colors.clear()
+        held.save_prefs<data.Settings>(again)?
+        let text = std.sys.Fs.read_text("/home/data/settings.json")?
+        for part in ["\"roleColors\": {}", "\"betaUpdates\": false", "\"later\": 1", "\"minor\": 4", "\"maxParallelStages\": 40"] { assert text.contains(part) }
+    }
+}
+
+test "bytes that aren't UTF-8 stay in a copy before anything else is saved, and another broken file gets one of its own" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let held = Held.take(Place.new("/home/data")?, .Engine)?
+        defer held.release()
+        let _ = held.open()
+        held.save(json.keep(data.Workspace {}))?
+        let bytes: Vec<u8> = b"{\"schema\":1,\"app\":{\"tourSeen\":true,\"later\":\"\xff\"}}"
+        std.sys.Fs.write("/home/data/settings.json", bytes)?
+        let prefs = held.prefs<data.Settings>("settings", now())?
+        let copies = [name.clone() for name in left_in("/home/data")? if name.contains("unreadable")]
+        assert copies.len() == 1 && std.bytes.eq(std.sys.Fs.read("/home/data/${copies[0]}")?, bytes)
+        assert std.bytes.eq(std.sys.Fs.read("/home/data/settings.json")?, bytes)
+        held.save_prefs<data.Settings>(prefs)?
+        assert std.bytes.eq(std.sys.Fs.read("/home/data/${copies[0]}")?, bytes) && !std.sys.Fs.read_text("/home/data/settings.json")?.contains("\u{fffd}")
+        std.sys.write_text("/home/data/settings.json", "not json")?
+        let _ = held.prefs<data.Settings>("settings", now())?
+        assert [name.clone() for name in left_in("/home/data")? if name.contains("unreadable")].len() == 2
+    }
+}
+
 test "what the Rust app writes is read: null is unset" {
     provide { std.sys.MemFs, std.sys.Random.Live } {
         let rust = r#"{"schema":1,"minor":0,"app":{"quickAddBoard":null,"tourSeen":true},"links":{"linear":null,"pullRequests":null},"review":{"actions":null},"t3":{"model":null,"provider":null}}"#

@@ -19,6 +19,8 @@ pub linear struct Held {
     priv place: Place
     folder: files.Folder
     boards: Boards
+    /// What the file that `open` read looked like.
+    seen: Option<std.sys.Stat>
     /// The boards from before this process were copied, or it was tried.
     is_backed_up: bool
 }
@@ -90,7 +92,7 @@ pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs } fails { No
     // The lock holds without the note, and saves work beside leftovers.
     let _ = has_left_note(fd)
     if who is .Engine { let _ = has_cleared(folder) }
-    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, is_backed_up: false }
+    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, seen: .None, is_backed_up: false }
 }
 
 pub fn Held.release(move h: Held) needs { std.sys.Fs } {

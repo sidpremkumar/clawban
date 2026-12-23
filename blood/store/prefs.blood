@@ -82,7 +82,7 @@ pub fn Held.save_prefs<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs 
 }
 
 /// Copies `bytes` to `<stem><time>.json`, once however often the app is opened on the same broken file.
-priv fn Held.keep_copy(h: Held, stem: str, bytes: Vec<u8>, now: base.Moment) needs { std.sys.Fs, std.sys.Random } fails { files.Failed } {
+fn Held.keep_copy(h: Held, stem: str, bytes: Vec<u8>, now: base.Moment) needs { std.sys.Fs, std.sys.Random } fails { files.Failed } {
     let first = "$stem${now.text().replace("-", "").replace(":", "").replace(".", "")}"
     let name = "$first.json"
     let n: u64 = 2

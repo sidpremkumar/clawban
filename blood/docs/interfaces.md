@@ -176,8 +176,10 @@ taken for a new user. `store` looks at the folder first and answers with one cas
 | `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
 
 The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
-the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal(folder)` has the
+the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. So a folder of the Rust app's
+where somebody began empty and changed only a setting is `Missing`: rare, and nothing is lost. `Opened.refusal(folder)` has the
 words. Whoever wants to begin anew moves the sign away as well.
+After `New`, a `workspace.json` that turns up before the first save makes that save refuse: nobody has read it.
 `store`'s card tests each case on a real disk.
 
 ### A folder with only the old Swift data
