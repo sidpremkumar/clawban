@@ -298,6 +298,19 @@ pub fn Owner.news(o: Owner, engine: str, after: u64) -> data.News {
     data.News { engine: o.name.clone(), last, missed, events: if missed { [] } else { o.events.slice(after - o.gone, o.events.len()) } }
 }
 
+priv fn joined(lists: Vec<Vec<data.BridgeRow>>) -> Vec<data.BridgeRow> {
+    let out: Vec<data.BridgeRow> = []
+    for list in lists { for row in list { out.push(row.clone()) } }
+    out
+}
+
+/// The Bridge with the missions that wait for a Continue: after the agents and the missions' questions, before the inbox.
+priv fn with_paused(rows: Vec<data.BridgeRow>, paused: Vec<data.BridgeRow>) -> Vec<data.BridgeRow> {
+    let first: u64 = 0
+    while first < rows.len() && rows[first].blocking && !(rows[first].what is .Inbox(_)) { first += 1 }
+    joined([rows.slice(0, first), paused.clone(), rows.slice(first, rows.len())])
+}
+
 /// A page from memory.
 pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     match what {
@@ -312,7 +325,11 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         }
         _ => ()
     }
-    if data.BoardRules.page(o.boards.value, o.settings, what, o.seen) is .Some(page) { return page }
-    if data.MissionRules.page(o.boards.value, o.settings, what, o.seen) is .Some(page) { return page }
+    let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings, what, o.seen)
+    if data.BoardRules.page(o.boards.value, o.settings, what, o.seen) is .Some(page) {
+        if page is .Bridge(rows) && missions is .Some(.Bridge(paused)) { return .Bridge(with_paused(rows, paused)) }
+        return page
+    }
+    if missions is .Some(page) { return page }
     fail data.Refused { why: "That isn't there any more." }
 }

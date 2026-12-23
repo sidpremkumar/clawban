@@ -208,6 +208,9 @@ test "what an agent asked for in secret is never in the file, nor anything to gu
             hashes.push(data.Ask { change: "same", by: .User, command }.hash())
         }
         assert hashes[0] == hashes[1] && letters(o).len() == 1
+        let keys: Vec<Option<str>> = [.None, .Some("made-up-secret"), .Some("another")]
+        let of_keys: Vec<u64> = keys.map({ v => data.Ask { change: "k", by: .User, command: .App(.SetSecret { name: "linear", value: v.clone() }) }.hash() })
+        assert of_keys[0] == of_keys[1] && of_keys[1] == of_keys[2]
         assert asking("same", "x").hash() != asking("same", "y").hash()
     }
 }
