@@ -315,10 +315,7 @@ priv fn edit_review(mut review: data.ReviewConfig, edit: data.ReviewEdit, at: ba
 
 /// The seats of a board whose coordinator is a T3 thread: captain, minion, and the mates of missions that are open.
 priv fn t3_seats(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<data.Seat> {
-    let seats: Vec<data.Seat> = [.Captain, .Minion]
-    for mission in boards.missions.lookup(id.text()) ?? [] { if is_open(mission.value) { seats.push(.MissionMate(mission.value.id)) } }
-    seats.retain({ seat => if sits(boards, id, seat) is .Some(one) { one.runs_in() == .T3 } else { false } })
-    seats
+    [seat for (seat, who) in boards.seats_on(id) if who.runs_in() == .T3]
 }
 
 /// The board's cards whose agent is done: nothing runs or waits, and no pull request of it is open or was never read.

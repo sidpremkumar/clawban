@@ -5,38 +5,6 @@ const TITLE_LIMIT: u64 = 80
 const REASON_LIMIT: u64 = 160
 const WATCHED_FOR: base.Span = base.Span { ms: 1_209_600_000 }
 
-/// The parts of a pull request a watcher hears about. While GitHub works out whether it conflicts, it doesn't.
-priv fn pull_stands(pull: data.Pull) -> data.PrSeen {
-    data.PrSeen {
-        checks: pull.checks, conflicting: pull.conflicts ?? false, in_merge_queue: pull.queued, is_draft: pull.draft, review: pull.review, state: pull.state
-    }
-}
-
-/// Somebody can press merge: approved or without a need for it, its checks passed or there are none.
-priv fn can_merge(now: data.PrSeen) -> bool {
-    now.state == .Open && !now.is_draft && now.review is .Approved | .None && now.checks is .Passing | .None && !now.conflicting && !now.in_merge_queue
-}
-
-/// What is news to somebody who was last told `old`. Whoever was told nothing yet, or that it was closed, hears what needs somebody
-/// to act, and not that it still waits.
-priv fn pull_news(old: Option<data.PrSeen>, now: data.PrSeen) -> Vec<str> {
-    if now.state != .Open {
-        if old is .Some(was) && was.state == now.state { return [] }
-        return [if now.state == .Merged { "merged" } else { "closed without merging" }]
-    }
-    let (was, is_first): (data.PrSeen, bool) = if old is .Some(last) && last.state == .Open { (last, false) } else { (NOTHING_YET, true) }
-    if is_first && can_merge(now) { return ["ready to merge"] }
-    let steps: Vec<(bool, str)> = [
-        (now.review == .Approved && was.review != .Approved && !is_first, "approved"), (now.review == .ChangesRequested && was.review != .ChangesRequested, "changes requested")
-        (now.checks == .Passing && was.checks != .Passing && !is_first, "checks passing"), (now.checks == .Failing && was.checks != .Failing, "checks failing")
-        (now.conflicting && !was.conflicting, "merge conflicts"), (now.in_merge_queue && !was.in_merge_queue, "entered the merge queue")
-        (can_merge(now) && !can_merge(was), "ready to merge")
-    ]
-    [text.clone() for (is_new, text) in steps if is_new]
-}
-
-const NOTHING_YET: data.PrSeen = data.PrSeen { checks: .Pending, conflicting: false, in_merge_queue: false, is_draft: true, review: .None, state: .Open }
-
 /// `open · approved · checks passing · no conflicts`
 priv fn pull_summary(now: data.PrSeen) -> str {
     let parts: Vec<str> = [if now.is_draft { "draft" } else { "open" }]
@@ -101,9 +69,9 @@ priv fn tell_watchers(
         if !data.same_thread(watch.thread_id, who.thread_id) { continue }
         for pull in pulls {
             if data.pull_key(pull.url) != data.pull_key(watch.url) { continue }
-            let stands: data.PrSeen = pull_stands(pull)
+            let stands: data.PrSeen = pull.stands()
             let last: Option<data.PrSeen> = if watch.last_reported is .Some(seen) { .Some(seen.value) } else { .None }
-            let news: Vec<str> = pull_news(last, stands)
+            let news: Vec<str> = stands.news_since(last)
             // Without news this is what the next look compares with. News nobody is told yet stays news.
             if news.is_empty() {
                 heard_pull(mut boards.boards[b].value, who.thread_id, watch.url, stands)

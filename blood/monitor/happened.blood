@@ -96,26 +96,11 @@ pub fn pull_news(old: Option<data.Pull>, now: data.Pull, is_old: bool, agent: da
             (is_open && now.queued && !was.queued, .Queued), (is_going_in, .ReadyToMerge)
         ]
         // An agent that watches it sees these itself.
-        if !watches(agent, now.number) { for (is_so, change) in changes { if is_so { out.push(.PullChanged { pull: pull.clone(), title: title.clone(), change }) } } }
+        if !agent.watches_pull(now.number) { for (is_so, change) in changes { if is_so { out.push(.PullChanged { pull: pull.clone(), title: title.clone(), change }) } } }
     }
     let was_failing: bool = if old is .Some(was) { was.checks == .Failing } else { is_old }
     if now.state == .Open && now.checks == .Failing && !was_failing { out.push(.ChecksFail { pull, title }) }
     out
-}
-
-/// T3 says it so: "Watching PR #12".
-priv fn watches(agent: data.Agent, number: u64) -> bool {
-    let what: str = agent.background_work ?? ""
-    if !what.starts_with("Watching PR") { return false }
-    let digits: str = "$number"
-    for part in what.split("#") {
-        if part.starts_with(digits) {
-            let rest: str = part[digits.len()..].clone()
-            let bytes: [u8] = rest[..]
-            if bytes.len() == 0 || bytes[0] < 48 || bytes[0] > 57 { return true }
-        }
-    }
-    false
 }
 
 /// The first card that has it.
@@ -148,25 +133,4 @@ fn Watcher.announce(mut w: Watcher, boards: data.Workspace, now: base.Moment) ->
     }
     if !happened.is_empty() { let _ = w.say(.Pulls { pulls: [], happened })? }
     next
-}
-
-/// A pull request that a coordinator only began to watch may be known for long. It is said once more, for whoever watches it.
-fn Watcher.say_watched(mut w: Watcher, boards: data.Workspace) needs { data.Engine } fails { data.Gone } {
-    let (new, pulls): (Vec<str>, Vec<data.Pull>) = ([], [])
-    for board in boards.boards {
-        if board.value.completed_at.is_some() { continue }
-        for watch in board.value.watched_prs {
-            if watch.value.last_reported.is_some() { continue }
-            let key: str = "${data.thread_key(watch.value.thread_id)} ${data.pull_key(watch.value.url)}"
-            if w.watches_said.contains(key) {
-                new.push(key)
-                continue
-            }
-            let pull: data.Pull = w.pull_at(watch.value.url) ?? { continue }
-            new.push(key)
-            pulls.push(pull)
-        }
-    }
-    w.watches_said = new
-    if !pulls.is_empty() { let _ = w.say(.Pulls { pulls, happened: [] })? }
 }

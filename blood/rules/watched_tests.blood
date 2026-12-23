@@ -17,23 +17,23 @@ test "what a watcher hears is what changed since it was last told, and at first 
         // A new push isn't news, and neither is what stayed.
         (green, WAITS, []), (READY, READY, []), (closed, READY, ["ready to merge"]), (closed, red, ["checks failing"])
     ]
-    for (old, now, news) in cases { std.test.assert_eq("news", pull_news(.Some(old), now), news) }
+    for (old, now, news) in cases { std.test.assert_eq("news", now.news_since(.Some(old)), news) }
     let first: Vec<(data.PrSeen, Vec<str>)> = [
         (WAITS, []), (approved, []), (green, []), (READY, ["ready to merge"]), (red, ["checks failing"]), (merged, ["merged"]), (closed, ["closed without merging"])
         (data.PrSeen { conflicting: true, review: .ChangesRequested, ..WAITS }, ["changes requested", "merge conflicts"])
     ]
-    for (now, news) in first { std.test.assert_eq("first look", pull_news(.None, now), news) }
+    for (now, news) in first { std.test.assert_eq("first look", now.news_since(.None), news) }
 }
 
 test "a pull request can be merged once nothing stands in its way" {
-    assert can_merge(READY) && can_merge(data.PrSeen { checks: .None, review: .None, ..WAITS })
+    assert READY.can_merge() && data.PrSeen { checks: .None, review: .None, ..WAITS }.can_merge()
     for not_yet in [
         data.PrSeen { review: .ReviewRequired, ..READY }, data.PrSeen { checks: .Pending, ..READY }, data.PrSeen { conflicting: true, ..READY }
         data.PrSeen { is_draft: true, ..READY }, data.PrSeen { in_merge_queue: true, ..READY }, data.PrSeen { state: .Merged, ..READY }
-    ] { assert !can_merge(not_yet) }
+    ] { assert !not_yet.can_merge() }
     // That GitHub still works out the conflicts is no change.
     let pull: data.Pull = data.Pull { checks: .Passing, number: 7, review: .Approved, state: .Open, title: "", url: "" }
-    assert pull_stands(pull) == READY && pull_stands(data.Pull { conflicts: .Some(false), ..pull }) == READY
+    assert pull.stands() == READY && data.Pull { conflicts: .Some(false), ..pull }.stands() == READY
 }
 
 test "a watcher's message says what is new, how it stands, what it promised and what to do" {
@@ -76,7 +76,7 @@ test "each watcher hears of its own pull requests, and one that is over isn't wa
     let runs: data.Pull = data.Pull { checks: .None, number: 8, review: .ReviewRequired, state: .Open, title: "", url: "https://github.com/o/r/pull/8" }
     let (lines, notes) = watchers_hear(mut w, [merged.clone(), runs.clone()], 1)
     assert lines.len() == 2 && lines[0].starts_with("captain: [Clawban] Watched PR update: PR #7 ${a_fence(now())?.inline("Tap")} (o/r): merged.") && lines[1].starts_with("minion: ") && lines[1].contains("clawban_tell_mate")
-    assert w.boards[0].value.watched_prs.len() == 4 && w.boards[0].value.watched_prs[2].value.last_reported == .Some(json.keep(pull_stands(runs)))
+    assert w.boards[0].value.watched_prs.len() == 4 && w.boards[0].value.watched_prs[2].value.last_reported == .Some(json.keep(runs.stands()))
     // While the captain's letter is on its way only the minion hears, and once it is given up both do.
     for (given_up, count) in [(Option<str>.None, 1u64), (.Some("No"), 2)] {
         let sent: data.Workspace = w.clone()
