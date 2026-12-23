@@ -167,5 +167,7 @@ test "when the time for it runs out, whoever waits hears so, and nothing else is
         assert [if r is .Refused(why) { if why.may_have_happened { "may be" } else { "no" } } else { "done" } for r in replies] == ["may be", "no", "may be", "may be"]
         let o: Owner = b.server.owner
         assert o.holds.is_empty() && o.seen.starting.is_empty() && !o.is_starting(HOME, .Captain) && b.server.late.all({ l => l.reply.is_some() })
+        // The card has no agent, and says why.
+        assert o.boards.value.cards[0].value.agent.is_none() && o.boards.value.boards[0].value.inbox.any({ i => i.value.card_id == .Some(FIRST) && i.value.summary.starts_with("Couldn't start: ") && i.value.detail.contains("may have happened") && i.value.resolved_at.is_none() })
     }
 }

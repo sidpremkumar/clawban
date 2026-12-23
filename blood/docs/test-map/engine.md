@@ -48,7 +48,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/outbound/tests.rs` `a_linear_project_is_made_once_with_leave_and_not_in_a_dry_run` | `engine/first_tests.blood` "a new project is made in Linear, then its board in one change with the link", `engine/first_tests.blood` "without its project there is no board, and when nobody knows whether it was made, that is said"; the gate itself is `outside.DryRun` |
 | `clawban-engine/src/outbound/tests.rs` `an_answer_is_written_down_without_what_it_says` | later: step 6: `engine`: the gate |
 | `clawban-engine/src/outbound/tests.rs` `what_only_t3_can_do_is_refused_for_a_pane_in_rex` | `rex/agents_tests.blood` "what Rex can't do is refused" |
-| `clawban-engine/src/outbound/tests.rs` `live_is_refused_for_imported_boards_while_the_shipped_app_has_its_data_open` | later: step 6: `engine`: whether an `origin` in the file still counts |
+| `clawban-engine/src/outbound/tests.rs` `live_is_refused_for_imported_boards_while_the_shipped_app_has_its_data_open` | `engine/main/main_tests.blood` "only a program of the installed app acts for real", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
 | `clawban-engine/src/outbound/tests.rs` `acts_are_held_once_the_shipped_app_opens_its_data` | later: step 6: `engine`: whether an `origin` in the file still counts |
 | `clawban-engine/src/outbound/tests.rs` `the_shipped_apps_lock_is_seen_and_never_kept` | later: step 6: `engine`: whether an `origin` in the file still counts |
 | `clawban-engine/src/outbound/tests.rs` `the_shipped_app_is_told_from_others_by_its_bundle_id` | later: step 6: `engine`: whether an `origin` in the file still counts |
@@ -76,7 +76,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/outbound/github/tests.rs` `a_thread_is_answered_resolved_and_reopened_by_its_id` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_review_command_gets_its_values_as_variables_and_says_how_it_went` | `github/acts_tests.blood` "a command of the user's gets the values as variables, and says how it went" |
 | `clawban-engine/src/outbound/github/tests.rs` `githubs_refusal_comes_back` | `github/acts_tests.blood` "what GitHub refuses comes back in its words, and nothing is sent a second time" |
-| `clawban-engine/src/outbound/github/tests.rs` `a_github_act_is_held_once_the_shipped_app_opens_its_data` | later: step 6: `engine`: whether an `origin` in the file still counts |
+| `clawban-engine/src/outbound/github/tests.rs` `a_github_act_is_held_once_the_shipped_app_opens_its_data` | `engine/main/main_tests.blood` "only a program of the installed app acts for real", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_dry_run_posts_no_picture` | later: step 6: `engine`: the gate |
 | `clawban-engine/src/outbound/github/tests.rs` `with_leave_a_picture_is_stored_then_posted_and_written_down_without_its_bytes` | `github/acts_tests.blood` "a picture is stored and then shown, in a comment or in the description" |
 | `clawban-engine/src/outbound/github/tests.rs` `a_picture_that_isnt_stored_or_is_too_large_is_not_posted` | `github/acts_tests.blood` "a picture that isn't stored is linked to nowhere, and each failure says at which step" |
@@ -132,7 +132,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | --- | --- |
 | `clawban-engine/src/services/tests.rs` `a_dry_run_keeps_the_board_current_and_only_writes_down_what_it_would_do` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `live_services_act` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
-| `clawban-engine/src/services/tests.rs` `live_is_refused_for_imported_boards_beside_the_installed_app` | later: step 6: `engine`: whether an `origin` in the file still counts |
+| `clawban-engine/src/services/tests.rs` `live_is_refused_for_imported_boards_beside_the_installed_app` | `engine/main/main_tests.blood` "only a program of the installed app acts for real", `engine/main/main_tests.blood` "a dry run holds back a message, a start, a push and a key, and a GET passes" |
 | `clawban-engine/src/services/tests.rs` `everybody_gets_the_one_set_for_as_long_as_it_runs` | later: step 6: `engine`: one engine for a data folder |
 | `clawban-engine/src/services/tests.rs` `many_at_once_start_one_set` | later: step 6: `engine`: one engine for a data folder |
 | `clawban-engine/src/services/tests.rs` `one_set_runs_without_an_outside_too` | not covered: an engine in Blood always has an outside; its dry run is the gate's |
