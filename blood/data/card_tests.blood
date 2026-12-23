@@ -38,6 +38,18 @@ test "an agent in T3 is ours when Clawban began it, or changed its title before 
     for (launched_by_clawban, title_prefixed, runtime, is_ours) in cases { assert Agent { launched_by_clawban, title_prefixed, runtime, ..plain.clone() }.is_ours_in_t3() == is_ours }
 }
 
+test "an agent has a chat to open while its thread or its pane is there" {
+    let plain: Agent = Agent { started_at: base.Moment { ms: 0 }, status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t-1" } }
+    assert plain.can_chat() && Agent { settled: .Some(true), ..plain.clone() }.can_chat() && !Agent { runtime: .Some(.Rex), ..plain.clone() }.can_chat()
+    assert !Agent { status: .Missing, ..plain.clone() }.can_chat() && !Agent { thread_id: base.TextId<base.of.Thread> { text: "" }, ..plain.clone() }.can_chat()
+    let pane: RexPane = RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }
+    let in_rex: Agent = Agent { rex: .Some(json.keep(pane)), ..plain }
+    assert in_rex.can_chat() && !Agent { settled: .Some(true), ..in_rex }.can_chat()
+}
+
 test "an issue is named by its name in any case, or by its address at Linear and nowhere else" {
     for (text, name) in [
         (" eng-123 ", "ENG-123"), ("abc_d-10", "ABC_D-10"), ("http://linear.app/acme/issue/eng-1?a=b#c", "ENG-1"), ("WWW.Linear.app/acme/issue/ENG-1/a-title", "ENG-1")
