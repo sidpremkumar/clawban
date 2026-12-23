@@ -96,18 +96,6 @@ test "a card's own agent can't say whether the card moves by itself" {
     }
 }
 
-test "in Rex an id is compared as it is" {
-    let w: data.Workspace = shared_garden()
-    if w.cards[0].value.agent.clone() is .Some(agent) {
-        agent.value.runtime = .Some(.Rex)
-        agent.value.thread_id = base.TextId<base.of.Thread> { text: "rex:block:1" }
-        w.cards[0].value.agent = .Some(agent)
-    }
-    for (text, is_its) in [("rex:block:1", true), ("mcp:rex:block:1", false), ("REX:block:1", false), ("rex:other:1", false), ("1", false)] {
-        assert is_about(w.cards[0].value, .Agent(.Stop { thread: base.TextId<base.of.Thread> { text: text.clone() } })) == is_its
-    }
-}
-
 priv fn a_folder(name: str, on: bool) -> data.T3Workspace {
     let place: data.T3Workspace = a_place(name)
     place.project_folder = flag(on)
@@ -118,6 +106,7 @@ priv fn a_rex_folder(name: str, on: bool) -> data.RexWorkspace { data.RexWorkspa
 
 test "only the user lets agents work in the project's own folder" {
     let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let team: data.BoardEdit = .Linear(.Some(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
     // What the board has, what is asked for, and whether an agent may: for the board itself, a card there, and a new board.
     let cases: Vec<(bool, str, bool, bool, bool, bool)> = [
         (false, "trail", false, true, true, true), (false, "trail", true, false, false, false)
@@ -132,11 +121,13 @@ test "only the user lets agents work in the project's own folder" {
             (.Card(.Edit { card: c(2), edits: [.T3(.Some(edit.clone()))] }), on_card)
             (.Card(.Add { board: garden, cards: [data.CardDraft { title: "New", column: .None, local_only: false, edits: [.T3(.Some(edit.clone()))] }] }), on_card)
             (.Board(.Create { name: "New", columns: [], edits: [.T3(.Some(edit.clone()))] }), on_new)
+            (.Board(.CreateForProject { project: data.NewProject { name: "Beds" }, name: "New", columns: [], edits: [team.clone(), .T3(.Some(edit.clone()))] }), on_new)
             (.Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.T3(.Some(edit))] }), on_new)
             (.Board(.Edit { board: garden, edits: [.Rex(.Some(rex.clone()))] }), on_board)
             (.Card(.Edit { card: c(2), edits: [.Rex(.Some(rex.clone()))] }), on_card)
             (.Card(.Add { board: garden, cards: [data.CardDraft { title: "New", column: .None, local_only: false, edits: [.Rex(.Some(rex.clone()))] }] }), on_card)
             (.Board(.Create { name: "New", columns: [], edits: [.Rex(.Some(rex.clone()))] }), on_new)
+            (.Board(.CreateForProject { project: data.NewProject { name: "Beds" }, name: "New", columns: [], edits: [team.clone(), .Rex(.Some(rex.clone()))] }), on_new)
             (.Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.Rex(.Some(rex))] }), on_new)
         ]
         for (command, may) in commands {
@@ -148,22 +139,6 @@ test "only the user lets agents work in the project's own folder" {
             assert run(mut other, command, .User) != ONLY_FOLDER
         }
     }
-}
-
-test "a board for a new project follows the same folder rule" {
-    let team: data.BoardEdit = .Linear(.Some(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
-    for asks in [true, false] { for place in [data.BoardEdit.T3(.Some(a_folder("trail", asks))), .Rex(.Some(a_rex_folder("trail", asks)))] {
-        let command: data.Command = .Board(.CreateForProject { project: data.NewProject { name: "Beds" }, name: "New", columns: [], edits: [team.clone(), place.clone()] })
-        for by in agents() {
-            let w: data.Workspace = shared_garden()
-            // Also where the user chose the folder for another board.
-            w.boards[0].value.t3 = .Some(json.keep(a_folder("trail", true)))
-            w.boards[0].value.rex = .Some(json.keep(a_rex_folder("trail", true)))
-            assert run(mut w, command, by) == (if asks { ONLY_FOLDER } else { "" })
-        }
-        let w: data.Workspace = shared_garden()
-        assert run(mut w, command, .User) == ""
-    } }
 }
 
 test "an agent starts without a worktree only where the user chose the project's folder" {

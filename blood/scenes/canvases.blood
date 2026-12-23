@@ -20,7 +20,7 @@ fn CanvasesScene.new() -> CanvasesScene {
     let row = data.Board { created_at: DRAWN, id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: 1 } }, name: "Harbour", sort_order: json.Order { value: 1.0 } }
     row.linked_canvases = [json.keep(data.LinkedCanvas { added_at: DRAWN, id: base.TextId<base.of.Canvas> { text: "roadmap-1" }, title: "Roadmap" })]
     let a = CanvasesScene { s: screens.canvases.Screen.new(all.child("canvases"), all.child("above")), board: data.BoardPage { board: row }, page }
-    a.s.show(a.board.clone(), a.page.clone())
+    a.s.show(a.board.clone(), a.page.clone(), .None)
     a
 }
 
@@ -45,7 +45,7 @@ fn CanvasesScene.asks(mut a: CanvasesScene) -> Vec<shell.Ask<Win, Msg>> {
             _ => ()
         }
     }
-    if did { a.s.show(a.board.clone(), a.page.clone()) }
+    if did { a.s.show(a.board.clone(), a.page.clone(), .None) }
     out
 }
 

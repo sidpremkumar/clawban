@@ -5,7 +5,7 @@ namespace screens.canvases
 @derive(Eq) pub enum Out {
     /// For the engine.
     Do(data.CanvasCommand)
-    /// This canvas was picked in the captain's panel: the app keeps that and gives it back in `picked`.
+    /// This canvas was picked in the captain's panel: the app keeps that and gives it back to `show`.
     Keep(base.TextId<base.of.Canvas>)
     /// Words for the box of the chat. Nothing is sent.
     Quote { text: str }
@@ -61,8 +61,8 @@ pub struct Screen {
     pub at: ui.Id
     pub over: ui.Id
     pub place: Place = .Panel
-    /// The canvas the app keeps as picked in the panel.
-    pub picked: Option<base.TextId<base.of.Canvas>> = .None
+    /// The canvas picked in the panel.
+    picked: Option<base.TextId<base.of.Canvas>> = .None
     pub bars: kit.Bars = .WhenScrolling
     pub outs: Vec<Out> = []
     board: Option<data.BoardPage> = .None
@@ -83,13 +83,14 @@ pub fn Screen.new(at: ui.Id, over: ui.Id) -> Screen { Screen { at, over, tabs: k
 /// How wide a tab is taken to be until a layout finds out.
 priv const GUESS: f32 = 120.0
 
-/// The pages `Board` and `Canvases` of one board, whenever one of them is another.
-pub fn Screen.show(mut s: Screen, move board: data.BoardPage, move page: data.CanvasesPage) {
+/// The pages `Board` and `Canvases` of one board, whenever one of them is another. `kept` is what the app keeps as picked for this board. It
+/// counts when the board comes: from then on the screen knows it itself.
+pub fn Screen.show(mut s: Screen, move board: data.BoardPage, move page: data.CanvasesPage, kept: Option<base.TextId<base.of.Canvas>>) {
     let same = if s.board is .Some(old) { old.board.id == board.board.id } else { false }
     if !same {
         s.asking = .None
         s.yard = .None
-        s.picked = .None
+        s.picked = kept.clone()
     }
     let ids = s.rows.map { r => r.canvas.id.clone() }
     s.board = .Some(move board)

@@ -26,6 +26,10 @@ line here is open**, that is until every line says "merged".
 | The settings say which model a project starts with | 6 | 6e | merged | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
+| The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
+| The program keeps the MCP server running | 6 | 6a, right after the program | not begun | 10 / – |
+| An engine says which starts of agents the one before it left unfinished | 6 | 6a | being built | 74 / 44 |
+| The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
@@ -40,7 +44,11 @@ line here is open**, that is until every line says "merged".
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox | 8 | 6a | being built | – |
-| Canvases | 8 | 6h | merged | – |
+| Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
+| Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | in PR #602 | – |
+| Canvases: the page on show, with its queries, its links, and a part of it quoted in the chat | 8 | 6h | not begun | – |
+| Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
+| Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, its pull requests, and starting an agent | 8 | 3c | not begun | |
