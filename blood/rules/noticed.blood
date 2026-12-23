@@ -192,7 +192,7 @@ priv fn labelled(mut boards: data.Workspace, i: u64, pull: str, missing: Vec<str
         boards.boards[b].value.pr_label_error = .None
         return
     }
-    let of_board: Vec<str> = [std.text.lower(name) for name in tidy_labels(boards.boards[b].value.pr_labels)]
+    let of_board: Vec<str> = [std.text.lower(name) for name in data.tidy_labels(boards.boards[b].value.pr_labels)]
     let own: Vec<str> = [name.clone() for name in missing if !of_board.contains(std.text.lower(name))]
     let place: str = if data.pull_parts(pull) is .Some((repo, _)) { " in $repo" } else { "" }
     let why: str = "GitHub has no label ${in_quotes(missing)}$place. Create it on GitHub (Clawban doesn't create labels), then use Label existing PRs."

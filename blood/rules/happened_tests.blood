@@ -8,7 +8,7 @@ test "what a look at an agent says happened is news once, and only when the card
     let merged: data.Happening = .PullMerged { pull: "$URL/7" }
     let (first, untimed): (data.Agent, data.Agent) = (data.Agent { failed_at: .Some(at_minute(1)), failure: .Some("Out of seeds."), ..failed.clone() }, data.Agent { failure: .Some("No."), ..failed.clone() })
     let again: data.Agent = data.Agent { failed_at: .Some(at_minute(2)), ..first.clone() }
-    let missing: data.Agent = in_t3(.Missing, [])
+    let (missing, still_asks): (data.Agent, data.Agent) = (in_t3(.Missing, []), data.Agent { status: .Completed, ..asks.clone() })
     for (old, new, what) in [
         (runs.clone(), asks.clone(), data.Happening.Asks), (asks.clone(), runs.clone(), .Answered { text: .None }), (runs.clone(), done.clone(), .Finished)
         (runs.clone(), done, merged), (runs.clone(), failed.clone(), .Failed), (runs.clone(), gone, .Stopped)
@@ -19,8 +19,8 @@ test "what a look at an agent says happened is news once, and only when the card
         // The same look again, and one that the card didn't believe.
         assert still_new(new, new, said).is_empty() && still_new(old, old, said).is_empty()
     }
-    // An old record has no reason. Nobody answers one that ended, and a bad end is no finish.
-    for (old, new, what) in [(failed, again, data.Happening.Failed), (asks.clone(), missing, .Answered { text: .None }), (asks, first.clone(), .Answered { text: .None }), (runs, first, .Finished)] {
+    // An old record has no reason. Nobody answers one that ended, a bad end is no finish, and one that still asks isn't finished.
+    for (old, new, what) in [(failed, again, data.Happening.Failed), (asks.clone(), missing.clone(), .Answered { text: .None }), (asks.clone(), first.clone(), .Answered { text: .None }), (runs.clone(), first, .Finished), (runs.clone(), missing, .Finished), (runs, still_asks.clone(), .Finished), (asks, still_asks, .Finished)] {
         assert still_new(old, new, [what.clone()]).is_empty()
     }
 }
