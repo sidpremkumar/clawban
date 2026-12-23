@@ -35,10 +35,14 @@ fn env_for(folder: str) -> Vec<str> needs { std.sys.Env } {
 /// open but its input, its output and what it prints errors to, and none of them leads to another program's socket.
 ///
 /// One that can't begin says why in a line on its standard output, a `data.Refused`, and ends. Otherwise it writes nothing there.
-layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>): data.EngineHost, Wishes needs { Hosts } {
-    fn answer(number: u64, granted: bool, why: str) { engine.tell_granted(socket, build, number, granted, why) }
+layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<std.sync.Mutex<Own>>, starts: Shared<std.sync.Mutex<Starts>>): data.EngineHost, ForApp needs { Hosts } {
+    fn answer(number: u64, granted: bool, why: str) { let _told: Option<()> = try engine.tell_engine(socket, build, .Granted { number, granted, why: why.clone() }, ANSWER_MS) }
 
-    fn hello(mine: str) -> Option<str> { engine.build_at(socket, mine, ANSWER_MS) }
+    fn listen(name: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        provide { engine.Beside(socket, build, engine.Patience { asks_again: false }) } { data.Engine.news(name, after, wait_ms)? }
+    }
+
+    fn hello(mine: str) -> Option<str> { engine.build_there(socket, mine, ANSWER_MS) }
 
     fn start() fails { data.Refused } {
         let end = std.sys.Clock.now() + UP_MS * MS
@@ -48,7 +52,7 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
             let is_there = Shared.with_mutex(own) { mut o => o.started(program, env) }
             if !is_there { fail data.Refused { why: "Clawban's engine can't be started. Install Clawban again." } }
             loop {
-                if engine.build_at(socket, build, ANSWER_MS).is_some() { return }
+                if engine.build_there(socket, build, ANSWER_MS).is_some() { return }
                 let doing = Shared.with_mutex(own) { mut o => o.doing() }
                 if doing is .Ended { said } {
                     if (try std.json.decode<data.Refused>(said)) is .Ok(why) { fail why.clone() }
@@ -61,11 +65,11 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
         }
     }
 
-    /// One of another build takes no word from this app. It ends by itself, `data.ALONE_MS` after its own app is gone.
+    /// One that an update left behind takes no word from this app. It ends by itself, `data.ALONE_MS` after its own app is gone.
     fn end() fails { data.Refused } {
-        let _ = engine.quit_at(socket, build, ANSWER_MS)
+        let _told: Option<()> = try engine.tell_engine(socket, build, .Quit, ANSWER_MS)
         let end = std.sys.Clock.now() + (data.ALONE_MS.to_u64() + UP_MS) * MS
-        while engine.build_at(socket, build, ANSWER_MS).is_some() {
+        while engine.build_there(socket, build, ANSWER_MS).is_some() {
             if std.sys.Clock.now() >= end { fail data.Refused { why: "Another Clawban's engine is still running. Quit that Clawban first." } }
             nap(LOOK_MS)
         }
