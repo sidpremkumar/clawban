@@ -106,7 +106,11 @@ fn Boxes.update(mut p: Boxes, it: BoxesMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .Higher { is } => p.higher = is
         .Focus { slot } => if slot == UNDER { p.under.focus() } else { p.above.focus() }
-        .Click => p.clicks += 1
+        .Click => {
+            p.clicks += 1
+            // A click on what Blood draws in front takes the keyboard, so the app gives it back to the box, as after a mention.
+            if p.higher is .List { p.above.focus() }
+        }
         .Scroll { what } => p.list.on(what, mut cmds, { what => .Boxes { it: .Scroll { what } } })
     }
 }
