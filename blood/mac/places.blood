@@ -18,12 +18,12 @@ fn read_link(url: str) -> Option<kit.text.AppLink> {
 fn Window.follow(mut w: Window, url: str) -> bool {
     let .Some(link) = read_link(url) else { return false }
     let goal: Option<Goal> = match link.place {
-        // A board's captain and inbox open with it.
         .Board | .Captain | .Inbox => base.Id.parse<base.of.Board>(link.id).map({ move id => Goal.Board(id) })
         .Card | .AgentChat => base.Id.parse<base.of.Card>(link.id).map({ move id => Goal.Card(id) })
         .Mission => .Some(.Mission)
     }
     w.goal = goal
+    w.tab = match link.place { .Captain => .Some(.Chat), .Inbox => .Some(.Inbox), _ => .None }
     goal is .Some(_)
 }
 
@@ -38,7 +38,11 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
     // Before the first page nobody knows which boards there are.
     if w.goal is .Some(.Board(id)) && w.revision > 0 {
         w.goal = .None
-        if w.has(id) { w.side.on = .Board(id) } else { says = .Some(kit.Toast { mood: .Info, title: "What that link opens is gone.", key: "link" }) }
+        if w.has(id) {
+            w.side.on = .Board(id)
+            w.panel_comes(.Some(id))
+            if std.mem.replace(mut w.tab, .None) is .Some(tab) { w.panel.open(tab) }
+        } else { says = .Some(kit.Toast { mood: .Info, title: "What that link opens is gone.", key: "link" }) }
     }
     if !(w.side.on is .Nothing) { w.been.visit(w.side.on) }
     w.side.can_back = w.been.can_back()
