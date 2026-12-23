@@ -202,10 +202,15 @@ void shell_lights(uint64_t host, float x, float y) {
 }
 
 // 1 while someone can see the window. The window in front counts, whatever AppKit says of it.
-uint64_t shell_seen(uint64_t host) {
-    NSWindow *window = shell_window(host);
-    if (!window.isVisible || window.isMiniaturized) return 0;
+static bool is_seen(NSWindow *window) {
+    if (!window.isVisible || window.isMiniaturized) return false;
     return window.isKeyWindow || (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+}
+uint64_t shell_seen(uint64_t host) { return is_seen(shell_window(host)); }
+
+bool shell_any_seen(void) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (g_windows[i].host && is_seen(g_windows[i].window)) return true;
+    return false;
 }
 
 void shell_show_other(uint64_t pid) {

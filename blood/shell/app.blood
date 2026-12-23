@@ -105,6 +105,9 @@ pub trait App<Win, Msg> {
     fn asks(mut a: Self) -> Vec<Ask<Win, Msg>>
     /// Looks at a frame before it is shown, such as to learn how high rows turned out. True draws it again.
     fn laid_out(mut a: Self, win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool
+    /// A frame of the window was handed to the display, at a moment on the clock of `laid_out`. Whether it is on the glass yet nobody
+    /// says. It is for measuring only: what this changes in the app isn't drawn.
+    fn shown(mut _a: Self, _win: Win, _now_ns: u64) {}
     /// When to draw again even if nothing happens until then, such as for a tooltip, on the clock of `laid_out`. Each time
     /// counts once.
     fn due(a: Self) -> Option<u64>

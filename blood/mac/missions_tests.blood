@@ -13,11 +13,21 @@ priv fn at_missions() -> Rig {
     r.missions(1, screens.missions.made_up_missions())
     r
 }
+/// The mission that is being built asks something, and its tab is open.
+priv fn Rig.asked(mut r: Rig) -> data.Mission {
+    let page = screens.missions.made_up_missions()
+    page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
+    let asks = page.missions[1].mission.clone()
+    r.missions(1, page)
+    r.hear(.Missions { what: .Tab { mission: .Some(asks.id) } })
+    let _ = r.commands()
+    asks
+}
 priv fn Rig.key(mut r: Rig, ch: u32, down: bool) {
     if shell.App.hear(r.a, shell.Event<Win>.Key { win: .Main, key: .Char { ch }, mods: ui.Mods {}, down }) is .Some(msg) { r.hear(msg) }
 }
 
-test "the missions stand over the captain's chat, and not over the minion's, another board's or a closed panel" {
+test "the missions stand over the captain's chat, and not over another board's or a closed panel" {
     let r = at_missions()
     assert r.a.window.reads.contains(.Missions(number(1))) && r.says("Missions")
     r.hear(.Side { what: .Go(.Board(number(2))) })
@@ -29,6 +39,25 @@ test "the missions stand over the captain's chat, and not over the minion's, ano
     assert r.a.window.has_missions() && r.a.window.missions.screen.on is .None
     r.hear(.Captain)
     assert !r.a.window.has_missions() && !r.a.window.reads.contains(.Missions(number(2)))
+}
+
+test "over the minion's chat and that of a card's agent stand no missions, and a number key answers nothing there" {
+    let r = crewed()
+    let asks = r.asked()
+    let to: Vec<(screens.captain.In, str)> = [(.Tab { tab: .Minion, focus: .None }, "minion-1"), (.Switch { card: .Some(number(9)) }, "agent")]
+    for (what, whose) in to {
+        assert r.a.window.has_missions() && r.says("Hemp or steel?")
+        r.presses(what.clone())
+        assert r.a.window.chats.thread == .Some(chat_of(whose)) && !r.a.window.has_missions() && !r.says("Missions") && !r.says("Hemp or steel?")
+        r.key('1', true)
+        r.key('1', false)
+        assert r.commands().is_empty()
+        r.presses(.Back)
+        r.presses(.Tab { tab: .Chat, focus: .None })
+    }
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Mission(.Answer { mission, .. }) && mission == asks.id
 }
 
 test "a mission's button is sent once, waits, and says there why it wasn't done" {
@@ -49,12 +78,7 @@ test "a mission's button is sent once, waits, and says there why it wasn't done"
 
 test "a number key answers the question on show once, a held one nothing more, and it answers nothing while the panel is closed" {
     let r = at_missions()
-    let page = screens.missions.made_up_missions()
-    page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
-    let asks = page.missions[1].mission
-    r.missions(1, page)
-    r.hear(.Missions { what: .Tab { mission: .Some(asks.id) } })
-    let _ = r.commands()
+    let asks = r.asked()
     r.key('1', true)
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 == .Mission(.Answer { mission: asks.id, question: number(70), answer: "Hemp" })
