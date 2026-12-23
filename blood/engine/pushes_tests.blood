@@ -71,17 +71,17 @@ test "a push that wasn't saved with its change isn't on its way, and an answer t
 }
 
 test "what is for the loops in the engine's process nobody else reads, says or hears" {
-    let suggested: data.Command = .Noticed(.Fleeting(.Suggested { projects: [] }))
+    let only_kept: Vec<data.Command> = [.Noticed(.Fleeting(.Suggested { projects: [] })), asked_with("t", ["a-1"]).command]
     let clawban: data.Caller = .Clawban
     let callers: Vec<data.Caller> = [.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, clawban]
     for program in [data.Program.App, .Server] {
         assert !data.Call.Read(.Pushes { board: HOME }).may_come_from(.Some(program))
         assert data.Call.Read(.Looking).may_come_from(.Some(program)) == (program == .Server)
-        for by in callers { assert !data.Call.Act(data.Ask { change: "a", by, command: suggested.clone() }).may_come_from(.Some(program)) }
+        for by in callers { for command in only_kept { assert !data.Call.Act(data.Ask { change: "a", by, command: command.clone() }).may_come_from(.Some(program)) } }
     }
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
-        for by in callers { assert o.act_all([data.Ask { change: "a", by, command: suggested.clone() }], AT).answers[0].is_ok() == (by == clawban) }
+        for by in callers { for command in only_kept { assert o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT).answers[0].is_ok() == (by == clawban) } }
         for (event, is_inside) in [
             (data.Event.SyncNow { board: HOME }, true), (.LabelNow { board: HOME }, true), (.PullsLabelled { board: HOME, went: data.LabelsWent {} }, false), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
             (.Changed(.Boards), false), (.Changed(.Board(HOME)), false), (.Changed(.Pull("p")), false), (.Changed(.Chat(text_id("t"))), false), (.Changed(.Health), false)
