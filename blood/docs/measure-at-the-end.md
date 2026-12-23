@@ -16,6 +16,9 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   `clawban/blood-build-2d-scrolling-and-the-basic-s-71c4`, which adds only `spikes/list-sweep/`, with a README on how to run it.
 - **2e, the web view for canvases:** five rounds of memory, with the web view's own processes counted, on both sides.
   The branch of 2e has the view (`shell/page.blood`); no script for this is on it yet.
+- **3b, a table that is still being written:** it is laid out whole for each word that comes in. One more word cost 0.3 ms at 50 rows of
+  four cells, 0.9 ms at 200 and 1.7 to 1.9 ms at 400 (release, the whole frame without a window, on a busy Mac, 24 words each).
+  To see at the end: whether a frame drops while a table of 200 rows is written in a window.
 - **4a, engine and MCP server:** `quick`, `extra` and `idle`, three rounds, 75 seconds to 2.5 minutes, no window. At 200% of a core or more
   for the rest of the Mac a case is spoiled and repeated once. How: [the proof's README](../proofs/engine-mcp/README.md#still-to-measure).
 - **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
