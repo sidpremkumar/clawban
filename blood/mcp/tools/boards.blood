@@ -1,0 +1,20 @@
+/// The tools that read boards.
+namespace mcp.tools
+
+@derive(std.Json) struct BoardsInfo { boards: Vec<BoardInfo> }
+
+priv fn list_boards(_call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let open: Option<base.Id<base.of.Board>> = if data.Engine.read(.Looking)? is .Looking { board, .. } { board } else { .None }
+    let all: Vec<BoardInfo> = []
+    for row in boards()? {
+        let info: BoardInfo = board_info(board_page(row.id)?)
+        info.selected_in_app = yes(open == .Some(row.id))
+        all.push(info)
+    }
+    said("${all.len()} board(s).", BoardsInfo { boards: all })?
+}
+
+priv fn get_board(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    said("Board \"${page.board.name}\". ${open_in_clawban(board_link(page.board.id))}", call.whole_board(page)?)?
+}

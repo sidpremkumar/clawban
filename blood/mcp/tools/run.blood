@@ -1,0 +1,11 @@
+/// Which function does which tool. Whether the caller may use it at all, the server asked before.
+namespace mcp.tools
+
+/// `call.tool` is one of `tables.tools()`.
+pub fn run(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    match call.tool {
+        "list_boards" => list_boards(call)?
+        "get_board" => get_board(call)?
+        _ => fail data.Refused { why: "Unknown tool \"clawban_${call.tool}\". Call tools/list to see the clawban_* tools." }
+    }
+}
