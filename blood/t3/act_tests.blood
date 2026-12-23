@@ -37,6 +37,7 @@ test "each act is the command T3 knows for it" {
             assert it.failed.is_none() && it.said.is_empty()
         }
         let after = went(sent(), BUSY, "t", send("Hello\nthere", .AfterTurn))?
+        assert went(sent(), BUSY, "--json", send("Hello", .AfterTurn))?.said.is_empty()
         assert after.failed.is_none() && after.said == ["t3 thread send t - < Hello\nthere"]
     }
 }

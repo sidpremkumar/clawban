@@ -18,7 +18,7 @@ fn request_kind(item: str) -> Option<data.RequestKind> {
 /// Whether the user hasn't answered it yet. T3 leaves the item of an answered secret or link waiting for a while.
 fn still_waits(request: std.json.Value) -> bool {
     if !request.is_object() { return false }
-    for key in ["secretStatus", "linkStatus"] { if text_in(request, key) is .Some(status) { if status != "pending" { return false } } }
+    for key in ["secretStatus", "linkStatus"] { if json.text_in(request, key) is .Some(status) { if status != "pending" { return false } } }
     true
 }
 
@@ -38,7 +38,7 @@ fn request_title(kind: data.RequestKind, request: std.json.Value, mask: |str| ->
 }
 
 priv fn asked(request: std.json.Value) -> Option<str> {
-    let questions = objects_in(request, "questions")
+    let questions = json.objects_in(request, "questions") ?? []
     if questions.is_empty() { return .None }
     for key in ["header", "question", "id"] { if filled(questions[0], key) is .Some(text) { return .Some(text) } }
     .None
@@ -56,12 +56,12 @@ fn first_line(text: str, most: u64) -> str {
 /// while it runs, and a background task that the agent awaits or that is neither a plain command nor a monitor.
 fn background_work(thread: std.json.Value, subagents: Vec<str>, tasks: Vec<std.json.Value>) -> Option<str> {
     let watched: Vec<str> = []
-    for pull in objects_in(thread, "pullRequests") {
-        let state: Option<str> = if pull.get_view("snapshot") is .Some(snapshot) { text_in(snapshot, "state") } else { .None }
-        let over = text_in(pull, "source") == .Some("stack-dismissed") || state == .Some("merged")
+    for pull in json.objects_in(thread, "pullRequests") ?? [] {
+        let state: Option<str> = if pull.get_view("snapshot") is .Some(snapshot) { json.text_in(snapshot, "state") } else { .None }
+        let over = json.text_in(pull, "source") == .Some("stack-dismissed") || state == .Some("merged")
         let watch: bool = if pull.get_view("watch") is .Some(watch) { !watch.is_null() } else { false }
         if over || !watch { continue }
-        if number_in(pull, "number") is .Some(n) { if !watched.contains("#$n") { watched.push("#$n") } }
+        if json.number_in(pull, "number") is .Some(n) { if !watched.contains("#$n") { watched.push("#$n") } }
     }
     if !watched.is_empty() { return .Some("Watching ${if watched.len() == 1 { "PR" } else { "PRs" }} ${std.text.join(watched, ", ")}") }
     if !subagents.is_empty() {
@@ -70,8 +70,8 @@ fn background_work(thread: std.json.Value, subagents: Vec<str>, tasks: Vec<std.j
         return .Some(if names.is_empty() { "$many running" } else { "$many: ${std.text.join(names, ", ")}" })
     }
     for task in tasks {
-        if (text_in(task, "taskId") ?? "") == "" { continue }
-        let kind = text_in(task, "kind") ?? ""
+        if (json.text_in(task, "taskId") ?? "") == "" { continue }
+        let kind = json.text_in(task, "kind") ?? ""
         let awaited: bool = if task.get_view("awaited") is .Some(said) { said.as_bool() == .Some(true) } else { false }
         if !awaited && (kind == "command" || kind == "monitor") { continue }
         return .Some(filled(task, "description") ?? if kind == "subagent" { "Subagent running" } else { "Background task running" })
