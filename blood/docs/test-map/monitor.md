@@ -273,18 +273,18 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/notify/tests/tidy.rs` `that_a_pull_request_was_announced_goes_with_its_card` | `monitor/happened_tests.blood` "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" |
 | `clawban-engine/src/notify/tests/tidy.rs` `when_an_agent_was_answered_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
 | `clawban-engine/src/notify/tests/tidy.rs` `what_the_user_said_last_goes_with_its_card` | `monitor/carried_tests.blood` "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" |
-| `clawban-engine/src/notify/tests/tidy.rs` `a_note_about_a_watch_goes_with_the_watch` | `monitor/happened_tests.blood` "a pull request that was read before is said once more for who only began to watch it" |
+| `clawban-engine/src/notify/tests/tidy.rs` `a_note_about_a_watch_goes_with_the_watch` | `monitor/watched_tests.blood` "a watcher is told of a merge at once, of anything else once it lasted, and at a lull if it talks with the user" |
 | `clawban-engine/src/notify/tests/tidy.rs` `what_is_known_of_an_inbox_goes_with_its_board` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `that_a_notification_was_taken_back_is_known_while_it_is_asked_about` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/notify/tests/tidy.rs` `what_a_dry_run_kept_from_the_captain_goes_with_the_item` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/watches.rs` `a_captain_hears_when_its_pull_request_can_merge_and_when_it_did` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/watches.rs` `checks_that_flap_are_not_told` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/watches.rs` `a_captain_hears_when_its_pull_request_can_merge_and_when_it_did` | `monitor/watched_tests.blood` "a watcher is told of a merge at once, of anything else once it lasted, and at a lull if it talks with the user", `rules/watched_tests.blood` "each watcher hears of its own pull requests, and one that is over isn't watched any more once that was heard" |
+| `clawban-engine/src/notify/tests/watches.rs` `checks_that_flap_are_not_told` | `monitor/watched_tests.blood` "a watcher is told of a merge at once, of anything else once it lasted, and at a lull if it talks with the user" |
 | `clawban-engine/src/notify/tests/watches.rs` `watches_of_a_replaced_captain_and_old_ones_end` | `rules/watched_tests.blood` "each watcher hears of its own pull requests, and one that is over isn't watched any more once that was heard" |
 | `clawban-engine/src/notify/tests/watches.rs` `a_captain_that_watches_a_cards_pull_request_hears_of_it_once` | `rules/report_tests.blood` "a pull request that somebody watches already isn't told twice" |
 | `clawban-engine/src/notify/tests/watches.rs` `a_mission_mates_watch_is_kept_and_told_to_it` | `rules/watched_tests.blood` "each watcher hears of its own pull requests, and one that is over isn't watched any more once that was heard" |
 | `clawban-engine/src/notify/tests/watches.rs` `a_hands_off_cards_watch_is_not_told_and_others_are` | `rules/watched_tests.blood` "a hands-off card's pull request is told to nobody until the card is given back" |
 | `clawban-engine/src/notify/tests/watches.rs` `hands_off_ends_only_that_cards_watches` | later: step 6: telling coordinators and the user |
-| `clawban-engine/src/notify/tests/watches.rs` `a_watch_that_could_not_be_told_is_tried_again_after_a_while` | later: step 6: telling coordinators and the user |
+| `clawban-engine/src/notify/tests/watches.rs` `a_watch_that_could_not_be_told_is_tried_again_after_a_while` | `monitor/watched_tests.blood` "a watcher is told of a merge at once, of anything else once it lasted, and at a lull if it talks with the user" |
 | `clawban-engine/src/sync/suggest.rs` `projects_without_a_board_are_suggested_until_they_are_dismissed` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/suggest.rs` `a_failure_keeps_the_last_ones_and_no_key_clears_them` | later: step 6: the pace of Linear, due today and suggestions |
 | `clawban-engine/src/sync/suggest.rs` `a_new_board_takes_the_workspace_of_the_newest_board_on_the_projects_team` | later: step 6: the pace of Linear, due today and suggestions |

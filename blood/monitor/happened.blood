@@ -149,24 +149,3 @@ fn Watcher.announce(mut w: Watcher, boards: data.Workspace, now: base.Moment) ->
     if !happened.is_empty() { let _ = w.say(.Pulls { pulls: [], happened })? }
     next
 }
-
-/// A pull request that a coordinator only began to watch may be known for long. It is said once more, for whoever watches it.
-fn Watcher.say_watched(mut w: Watcher, boards: data.Workspace) needs { data.Engine } fails { data.Gone } {
-    let (new, pulls): (Vec<str>, Vec<data.Pull>) = ([], [])
-    for board in boards.boards {
-        if board.value.completed_at.is_some() { continue }
-        for watch in board.value.watched_prs {
-            if watch.value.last_reported.is_some() { continue }
-            let key: str = "${data.thread_key(watch.value.thread_id)} ${data.pull_key(watch.value.url)}"
-            if w.watches_said.contains(key) {
-                new.push(key)
-                continue
-            }
-            let pull: data.Pull = w.pull_at(watch.value.url) ?? { continue }
-            new.push(key)
-            pulls.push(pull)
-        }
-    }
-    w.watches_said = new
-    if !pulls.is_empty() { let _ = w.say(.Pulls { pulls, happened: [] })? }
-}

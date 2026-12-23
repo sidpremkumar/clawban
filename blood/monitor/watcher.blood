@@ -46,8 +46,8 @@ pub struct Watcher {
     /// When the watching began, and the pull requests that there were then.
     priv began: Option<base.Moment> = .None
     priv pulls_then: Option<std.Set<str>> = .None
-    /// The watches of coordinators that were told nothing yet, and whose pull request was said for them.
-    priv watches_said: Vec<str> = []
+    /// By the watch: its thread, its pull request and when it began.
+    priv offered: Map<str, Offer> = Map.new()
     /// By `data.pull_key`.
     priv reads: Map<str, Read> = Map.new()
     /// Those that no card and no watch has any more. One that comes back, as when a deletion is undone, isn't new.
@@ -152,9 +152,9 @@ pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -
     }
     if w.asks.contains(.GitHub) {
         w.find_new(boards)
-        w.say_watched(boards)?
         next = sooner(next, w.read(boards, now)?)
         next = sooner(next, w.announce(boards, now)?)
+        next = sooner(next, w.tell_watched(boards, now)?)
         next = sooner(next, w.label(boards, now)?)
     }
     for on in agents { next = sooner(next, next_look(on.agent, w.last_look(on), w.in_front)) }
@@ -174,6 +174,7 @@ fn Watcher.tidy(mut w: Watcher, boards: data.Workspace, now: base.Moment) {
     w.round_at = now
     w.github_held = went_back(w.github_held, by)
     for label in mut w.labels { label.again = went_back(label.again, by) }
+    w.offered.for_each_mut { _, mut offer => offer.again = went_back(offer.again, by) }
     w.tidied_at = not_after(w.tidied_at, now)
     let is_time: bool = if w.tidied_at is .Some(at) { now.since(at).ms >= TIDY_EVERY.ms } else { true }
     if is_time { w.tidied_at = .Some(now) }

@@ -177,20 +177,3 @@ test "a pull request is ready once it stayed so for two minutes and its agent st
         } }
     }
 }
-
-test "a pull request that was read before is said once more for who only began to watch it" {
-    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 7, .Open)]
-    let (plain, watched): (data.Workspace, data.Workspace) = (boards(agents), boards(agents))
-    watched.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: at(0), thread_id: base.TextId<base.of.Thread> { text: "t-cap" }, url: "u/7" })]
-    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: plain.clone(), ends_s: 60 })
-    defer Shared.release_mutex<Night>(move night)
-    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { pulls: [a_pull(7, .Open, .Passing)] })
-    defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-        let w: Watcher = Watcher.new(true, [.GitHub])
-        for (when, there, want) in [(0i64, plain.clone(), 1u64), (5, plain.clone(), 1), (10, watched.clone(), 2), (15, watched.clone(), 2), (20, plain.clone(), 2), (25, watched, 3)] {
-            let _ = w.round(there, at(when))?
-            assert Shared.with_mutex(night) { mut n => n.asks.count { ask => ask.command is .Noticed(.Pulls { .. }) } } == want
-        }
-    } }
-}
