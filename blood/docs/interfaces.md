@@ -85,7 +85,7 @@ over, if every package there fills its share. The captain accepted up to 5,282. 
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 200 | 200 |
 | `rules` | What a command does to boards, cards, columns, sections, inbox and canvases, and what the pages of those say | `json`, `data`, `prompts` | 6 | 5,000 | 2,400 |
-| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `prompts` | 6 | 4,900 | 2,380 |
+| `missions` | The same for missions: phases, plan, stages, proofs, checks, amendments, digests | `json`, `data`, `outside`, `prompts` | 6 | 4,900 | 2,380 |
 | `prompts` | The sections that the captain's prompt in `rules` and a mission mate's in `missions` share | | 6 | 100 | 20 |
 | `engine` | One owner of the boards: takes commands in turn, saves, tells, answers pages; the socket | `json`, `data`, `outside`, `store`, `files`; in `engine.main` alone also all of step 6 and the live packages | 6 | 4,500 | 2,000 |
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
@@ -131,7 +131,15 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
     that up before it asks the rules. It never does so for a page.
   - What isn't in it wasn't looked up, so a command takes it with `Seen.issue`, `.all_due`, `.thread`, `.pull` or
     `.repo_files`. These refuse in Clawban's words, and nothing is changed.
+  - `files` is the repo's when a plan is submitted (`Submit`). For a board without a repo the engine passes `.Some([])`: with
+    `.None` every plan is refused, as nobody can tell whether two stages would write the same file.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
+- **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
+  stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
+- **What a mission owes is told once.** `missions` returns `CrewCommand.Tell` with a `MissionNote`, and again at every
+  `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
+  through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
+  send a note, so it can't make one count as told.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
     move to another board isn't logged, as in the Rust app. Linking an issue may take the card to the column of its state: that
@@ -259,12 +267,16 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
-  too, and so is the user's word inside a record: an amendment that says it is approved. A new inbox item is an `InboxDraft`, which
-  has no room for what became of it, and a canvas is published as a `CanvasDraft`, without version and date. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
-  The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead` without a card reads by the same.
-- **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. The engine checks
-  that `Ask.by` is one of the two, refuses all other agents, and its record says who passed it on. `Approve`, `SendBack`,
-  `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
+  too, and so is the user's word inside a record. What an agent hands in comes as `StageDraft`, `AmendmentDraft`, `InboxDraft` or
+  `CanvasDraft`, which have no room for it or for what became of it. On the Bridge, screens show the rows of which
+  `BridgeRow.waits(at)` is true. The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
+  without a card reads by the same.
+- **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
+  `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
+  `Decision.answered_by` and `Stage.continued_by` say whose word it was, by who asked and never by what they claim. Missing is
+  "not known". `Approve`, `SendBack`, `ResolveAmendment`, `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
+- **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
+  itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` edit by an agent that changes the board's `project_folder`.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
