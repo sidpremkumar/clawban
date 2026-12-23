@@ -229,7 +229,7 @@ fn Watcher.look(mut w: Watcher, agents: Vec<OnCard>, rex: bool, now: base.Moment
             let _ = w.looks.put(key, on.unseen())
             continue
         }
-        let _ = w.say(.Agent { card: on.card, agent: agent.clone() })?
+        let _ = w.say(.Agent { card: on.card, agent: agent.clone(), happened: [] })?
         let _ = w.looks.put(key, Look { at: .Some(now), seen_at: .Some(now), said: .Some((agent.clone(), on.agent.clone())), ..on.unseen() })
     }
 }
@@ -356,7 +356,7 @@ fn Watcher.read_due(mut w: Watcher, wanted: Vec<str>, at_work: std.Set<str>, now
         })
         if changed && there is .Some(pull) { news.push(pull) }
     }
-    if !news.is_empty() { let _ = w.say(.Pulls { pulls: news })? }
+    if !news.is_empty() { let _ = w.say(.Pulls { pulls: news, happened: [] })? }
 }
 
 /// Whether the engine took it. What it refuses it would refuse again, so nobody says that twice.
