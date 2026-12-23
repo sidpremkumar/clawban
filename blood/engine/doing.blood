@@ -111,12 +111,15 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
     if worktree is .Some(path) { try outside.Repos.remove(path, going, steps) } else { .Ok(()) }
 }
 
-/// A pane is let go of, and a thread in T3 Code goes on as it is. Neither is ended, but the pane's token is.
+/// A pane is let go of, and a thread in T3 Code goes on as it is. Neither is ended, but the pane's token is. The agent leaves the card
+/// only once that worked.
 priv fn detach(card: base.Id<base.of.Card>, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let agent: data.Agent = match agent_of(card)? { .Ok((agent, _)) => agent.clone(), .Err(why) => return .Err(why.clone()) }
-    if agent.runs_in() != .Rex { return .Ok(()) }
-    if (try outside.Agents.act(agent.thread_id, .LetGo, by_user)) is .Err(why) { return .Err(why.clone()) }
-    end_token(agent)
+    if agent.runs_in() == .Rex {
+        if (try outside.Agents.act(agent.thread_id, .LetGo, by_user)) is .Err(why) { return .Err(why.clone()) }
+        end_token(agent)
+    }
+    tell(.Detached { card, thread: agent.thread_id.clone() })?
     .Ok(())
 }
 
