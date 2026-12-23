@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""The rules of facts.py for what may run beside what, and for the test map. Processes, locks and files are made up."""
+import contextlib
+import io
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+import facts  # noqa: E402
+
+MENTIONS = "bash -c sleep 2; : rust/scripts/check.sh blood/scripts/measure/measure.sh"
+
+
+class Beside(unittest.TestCase):
+    def found(self, command, folder="", me=0):
+        return facts.running(f"  1     0 /sbin/launchd\n 40     1 {command}\n 41    40 python3 facts.py busy\n", me, lambda _: folder)
+
+    def test_who_is_running(self):
+        for command, folder, want in (
+            ("/bin/bash scripts/check.sh", "rust", {"the Rust check"}),
+            ("/bin/bash rust/scripts/check.sh", "", {"the Rust check"}),
+            ("/bin/bash scripts/check.sh", "blood", {"a Blood check"}),
+            ("/bin/bash /made/up/blood/scripts/check.sh --alone", "", {"a Blood check"}),
+            ("/bin/bash ./measure.sh --rounds 1", "", {"a measurement"}),
+            ("bash -x blood/scripts/measure/measure.sh", "", {"a measurement"}),
+            ("/tmp/bin/usage run /tmp/app", "", {"a measurement"}),
+            (MENTIONS, "rust", set()),
+            ("vim rust/scripts/check.sh", "rust", set()),
+            ("/bin/bash scripts/check.sh", "another", set()),
+        ):
+            with self.subTest(command=command, folder=folder):
+                self.assertEqual(self.found(command, folder), want)
+
+    def test_the_caller_and_its_parents_do_not_count(self):
+        self.assertEqual(self.found("/bin/bash rust/scripts/check.sh", me=41), set())
+
+    def test_a_check_may_run_beside_the_rust_check_but_nothing_beside_a_measurement(self):
+        self.assertNotIn("the Rust check", facts.KEEPS_OUT["check"])
+        self.assertIn("the Rust check", facts.KEEPS_OUT["window"])
+        self.assertTrue(all("a measurement" in jobs for jobs in facts.KEEPS_OUT.values()))
+        self.assertLessEqual({"the Rust check", "a Blood check"}, set(facts.KEEPS_OUT["measurement"]))
+
+
+class Lines(unittest.TestCase):
+    def test_what_only_runs_tests_counts_as_tests(self):
+        tests = "base/ids_tests.blood scripts/drive/drive.m phone/ui/PhoneTests.swift proofs/a/proof.py proofs/a/tests/proof.sh proofs/a/scripts/x/y.sh"
+        for file in (tests + " proofs/a/native/drive.m proofs/a/check-archive.sh").split():
+            self.assertTrue(facts.is_test(file), file)
+        for file in "base/ids.blood shell/native/drive.m kit/scripts/a.blood proofs/a/src/app.blood proofs/a/native/mac.m proofs/a/upload.sh".split():
+            self.assertFalse(facts.is_test(file), file)
+
+    def test_an_accepted_overrun_is_printed_and_ends_at_its_number(self):
+        line = "accepted 4 12 7 the captain said so"
+        for have, accepted, printed, fails in (
+            ((10, 5), "", "", ""),
+            ((12, 5), "", "", "2 over its budget"),
+            ((12, 5), line, "OVER BUDGET by 2 lines of product, accepted up to 12: the captain said so", ""),
+            ((10, 7), line, "OVER BUDGET by 2 lines of tests, accepted up to 7: the captain said so", ""),
+            ((13, 5), line, "", "3 over its budget, accepted up to 12"),
+            ((12, 6), "accepted 4 12 0 why", "OVER BUDGET by 2 lines of product", "6 lines of tests, 1 over its budget"),
+            ((10, 5), line, "", "step 4 is within its budget again"),
+            ((10, 5), "accepted 5 12 7 why", "", "step 5, which it doesn't have"),
+        ):
+            with self.subTest(have=have, accepted=accepted), tempfile.TemporaryDirectory() as folder:
+                root, said = pathlib.Path(folder), io.StringIO()
+                (root / "scripts").mkdir()
+                (root / "scripts/budget.txt").write_text(f"4 10 5 a\n{accepted}\n")
+                (root / "a").mkdir()
+                for name, lines in zip(("a/b.blood", "a/b_tests.blood"), have):
+                    (root / name).write_text("x\n" * lines)
+                with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a/b.blood", "a/b_tests.blood"]), contextlib.redirect_stdout(said):
+                    found = "".join(facts.lines())
+                self.assertEqual(bool(found), bool(fails))
+                self.assertIn(fails, found)
+                self.assertEqual("OVER" in said.getvalue(), bool(printed))
+                self.assertIn(printed, said.getvalue())
+
+
+class Map(unittest.TestCase):
+    def problems(self, says, *closing):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder) / "blood"
+            for name, text in (
+                ("scripts/budget.txt", "# STEP PRODUCT TESTS\n6      10 10\n11+12  10 10\n"),
+                ("docs/test-map/made-up.md", f"| `a/src/a.rs` `it_works` | {says} |\n"),
+                ("../rust/crates/a/src/a.rs", "#[test]\nfn it_works() {}\n"),
+            ):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                return facts.test_map(*closing)
+
+    def test_the_tests_a_macro_makes_count_too(self):
+        plain = "#[test]\n#[ignore]\n// Why.\nfn plain() {}\nfn helper() {}\n"
+        self.assertEqual(facts.rust_tests(plain), {"plain"})
+        # One of each kind the Rust app has, as it is written there.
+        for macro, made in (
+            ("webkit_tests", "    /// Why.\n    fn made() {\n        fn inner() {}\n    }\n"),
+            ("goldens", '    made => "board/busy",\n'),
+            ("goldens", '    made: "open" => "prs",\n'),
+            ("workbenches", '    made => "workbench", "missions/workbench";\n'),
+            ("reached_with_tab", '    made => "missions/board";\n'),
+        ):
+            for test, want in (("$(#[test]\n        ", {"plain", "made"}), ("", {"plain"})):
+                with self.subTest(macro=macro, made=made, makes_tests=bool(test)):
+                    rules = f"macro_rules! {macro} {{\n    () => {{\n        {test}fn $name() {{}}\n    }};\n}}\n"
+                    self.assertEqual(facts.rust_tests(f"{plain}{rules}{macro}! {{\n{made}}}\n"), want)
+        proptest = "proptest! {\n    #![proptest_config(ProptestConfig::with_cases(9))]\n    #[test]\n    fn made(n in 0..9) {}\n}\n"
+        self.assertEqual(facts.rust_tests(plain + proptest), {"plain", "made"})
+
+    def test_a_step_is_not_done_while_a_row_waits_for_it(self):
+        for says, closing, wants in (
+            ("later: step 6: why", (), None),
+            ("later: step 6: why", ("11",), None),
+            ("later: step 6: why", ("6",), "it_works still waits for step 6"),
+            ("later: step 12: why", ("12",), "it_works still waits for step 12"),
+            ("later: step 7: why", (), "no step 7"),
+            ("not covered: why", ("6",), None),
+            ("not covered: why", ("7",), "no step 7"),
+            ("later: step 6:", (), "no reason and no later step"),
+            ("later: why", (), "no reason and no later step"),
+        ):
+            with self.subTest(says=says, closing=closing):
+                found = self.problems(says, *closing)
+                self.assertEqual(len(found), 1 if wants else 0, found)
+                self.assertIn(wants or "", "".join(found))
+
+
+class Alone(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.lock = pathlib.Path(folder.name) / "check.lock"
+
+    def start(self, *command, minutes=1):
+        code = "import facts, pathlib, sys; print(*facts.alone(*sys.argv[3:], lock=pathlib.Path(sys.argv[1]), minutes=float(sys.argv[2])))"
+        args = [sys.executable, "-B", "-c", code, str(self.lock), str(minutes), *command]
+        process = subprocess.Popen(args, cwd=pathlib.Path(__file__).parent, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def owner(self):
+        """Has the lock, and a child that outlives it."""
+        process = self.start("/bin/bash", "-c", "sleep 30 >/dev/null & echo $!; wait")
+        child = int(process.stdout.readline())
+        self.addCleanup(os.kill, child, signal.SIGKILL)
+        return process
+
+    def test_a_second_check_waits_and_says_for_whom(self):
+        first = self.owner()
+        second = self.start("/bin/echo", "in")
+        self.assertIn(f"for the Blood check of process {first.pid} in ", second.stdout.readline())
+        time.sleep(1.5)
+        self.assertIsNone(second.poll())
+        first.terminate()
+        self.assertEqual(second.stdout.readline(), "in\n")
+
+    def test_the_lock_of_a_killed_check_is_free_though_its_child_lives(self):
+        first = self.owner()
+        first.kill()
+        first.wait()
+        second = self.start("/bin/echo", "in")
+        self.assertEqual(second.stdout.readline(), "in\n")
+
+    def test_waiting_ends(self):
+        self.owner()
+        second = self.start("/bin/echo", "in", minutes=0.01)
+        self.assertIn("FAIL  busy: waited 0.01 minutes for the Blood check of process", second.communicate(timeout=20)[0])
+
+    def test_it_runs_under_nice(self):
+        nice = self.start("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
+        self.assertEqual(int(nice), min(os.nice(0) + 10, 19))
+
+
+if __name__ == "__main__":
+    unittest.main()

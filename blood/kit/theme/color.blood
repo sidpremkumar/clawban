@@ -24,3 +24,46 @@ priv fn linear(part: f64) -> f64 {
 pub fn Srgb.color(c: Srgb) -> ui.Color {
     ui.Color { r: linear(c.r).to_f32(), g: linear(c.g).to_f32(), b: linear(c.b).to_f32(), a: c.a.to_f32() }
 }
+
+priv fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
+
+/// With its opacity multiplied by `by`.
+pub fn Srgb.thinned(c: Srgb, by: f64) -> Srgb { Srgb { a: clamp01(c.a * by), ..c } }
+
+/// Mixes towards `other` by `t`: 0 is this colour, 1 the other.
+pub fn Srgb.blended(c: Srgb, other: Srgb, t: f64) -> Srgb {
+    let u: f64 = clamp01(t)
+    Srgb { r: c.r + (other.r - c.r) * u, g: c.g + (other.g - c.g) * u, b: c.b + (other.b - c.b) * u, a: c.a + (other.a - c.a) * u }
+}
+
+/// Straight-line distance, 0 to √3. Tells whether two surfaces look different.
+pub fn Srgb.distance(c: Srgb, other: Srgb) -> f64 {
+    let (r, g, b): (f64, f64, f64) = (c.r - other.r, c.g - other.g, c.b - other.b)
+    std.f64.sqrt(r * r + g * g + b * b)
+}
+
+/// WCAG 2.1's: 0 is black, 1 is white.
+pub fn Srgb.luminance(c: Srgb) -> f64 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+
+/// WCAG 2.1's, from 1 to 21. It looks past opacity.
+pub fn Srgb.contrast(c: Srgb, other: Srgb) -> f64 {
+    let (a, b): (f64, f64) = (c.luminance(), other.luminance())
+    (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05)
+}
+
+/// Moves towards `target` until the contrast on `background` reaches `ratio`.
+pub fn Srgb.ensuring_contrast(c: Srgb, background: Srgb, ratio: f64, target: Srgb) -> Srgb {
+    if c.contrast(background) >= ratio { return c }
+    let (low, high): (f64, f64) = (0.0, 1.0)
+    for _ in 0..14 {
+        let middle: f64 = (low + high) / 2.0
+        if c.blended(target, middle).contrast(background) >= ratio { high = middle } else { low = middle }
+    }
+    c.blended(target, high)
+}
+
+/// White or dark ink, whichever reads better on this colour.
+pub fn Srgb.foreground(c: Srgb) -> Srgb {
+    let dark: Srgb = rgb(0.08, 0.08, 0.10)
+    if white(1.0).contrast(c) >= dark.contrast(c) { white(1.0) } else { dark }
+}

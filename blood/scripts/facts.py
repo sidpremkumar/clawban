@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
-"""What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, and how many
-lines each step has. facts.py busy | deps | lines | lint"""
+"""What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
+each step has, and which Rust tests are covered. facts.py busy [check | measurement] | deps | lines | map [STEP] | lint
+facts.py alone COMMAND.. runs COMMAND when no other Blood check runs."""
+import fcntl
 import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".sh", ".swift"}
+# Outside the worktrees, so that all of them share it.
+LOCK = pathlib.Path.home() / "Library/Caches/clawban-blood-trials/check.lock"
+# What each kind of work can't have beside it. "window" is also for release builds and simulators.
+KEEPS_OUT = {
+    "window": ("a measurement", "the Rust check"),
+    "check": ("a measurement",),
+    "measurement": ("a measurement", "the Rust check", "a Blood check"),
+}
+CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
 def files():
@@ -18,33 +29,65 @@ def files():
     return sorted(f for f in set(listed.stdout.splitlines()) if not f.startswith("spikes/") and (ROOT / f).is_file())
 
 
-def busy():
-    """A measurement, or the Rust check, whose results a build or a window would spoil.
+def folder_of(pid):
+    cwd = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True).stdout
+    return pathlib.PurePath(cwd.strip().splitlines()[-1]).name if cwd.strip() else ""
 
-    Only the script a shell runs counts, not one that is mentioned further on, and never the caller or its parents."""
-    listed = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], check=True, capture_output=True, text=True).stdout
-    running = {int(pid): (int(parent), command) for pid, parent, command in re.findall(r"^ *(\d+) +(\d+) (.*)$", listed, re.M)}
-    ours, pid = set(), os.getpid()
-    while pid in running and pid not in ours:
-        ours.add(pid)
-        pid = running[pid][0]
+
+def running(listed, me, folder_of):
+    """The measurements and checks in a list of "pid parent command" lines.
+
+    Only the script a shell runs counts, not one that is mentioned further on, and never `me` or its parents."""
+    processes = {int(pid): (int(parent), command) for pid, parent, command in re.findall(r"^ *(\d+) +(\d+) (.*)$", listed, re.M)}
+    ours = set()
+    while me in processes and me not in ours:
+        ours.add(me)
+        me = processes[me][0]
     found = set()
-    for pid, (_, command) in running.items():
+    for pid, (_, command) in processes.items():
         script = re.match(r"(?:\S*/)?(?:ba|z)?sh (?:-(?!\S*c)\S+ )*(\S+\.sh)(?: |$)", command)
         if pid in ours or not script and not re.match(r"\S*/usage run ", command):
             continue
         path = pathlib.PurePath(script[1]) if script else None
         if not path or path.name == "measure.sh":
-            found.add("a measurement is running on this Mac; try again when it is done")
+            found.add("a measurement")
         elif path.name == "check.sh":
-            # Ours has the same name, so a path that doesn't tell needs the folder the script works in: rust or blood.
-            folder = path.parts[-3] if len(path.parts) > 2 else ""
-            if not folder:
-                cwd = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True).stdout
-                folder = pathlib.PurePath(cwd.strip().splitlines()[-1]).name if cwd.strip() else ""
-            if folder == "rust":
-                found.add("the Rust check is running on this Mac; try again when it is done")
-    return sorted(found)
+            # Both have the same name, so a path that doesn't tell needs the folder the script works in.
+            folder = path.parts[-3] if len(path.parts) > 2 else folder_of(pid)
+            found |= {{"rust": "the Rust check", "blood": "a Blood check"}.get(folder)} - {None}
+    return found
+
+
+def busy(work="window"):
+    listed = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], check=True, capture_output=True, text=True).stdout
+    found = running(listed, os.getpid(), folder_of)
+    return [f"{job} is running on this Mac; try again when it is done" for job in KEEPS_OUT[work] if job in found]
+
+
+def alone(*command, lock=LOCK, minutes=30):
+    """Becomes COMMAND, under `nice`, once this process has the lock. The system frees it when the process ends in any way.
+
+    It is a lock of `lockf`'s kind because that stays with this one process: children it leaves behind don't keep it."""
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    file = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    end, said = time.monotonic() + minutes * 60, None
+    while True:
+        try:
+            fcntl.lockf(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except (BlockingIOError, PermissionError):
+            owner = os.pread(file, 1000, 0).decode()
+            if time.monotonic() > end:
+                return [f"FAIL  busy: waited {minutes} minutes for the Blood check of {owner}"]
+            if owner != said:
+                print(f"wait  up to {minutes} minutes for the Blood check of {owner}", flush=True)
+                said = owner
+            time.sleep(0.5)
+    os.ftruncate(file, 0)
+    os.pwrite(file, f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~").encode(), 0)
+    os.set_inheritable(file, True)
+    os.nice(10)
+    os.execv(command[0], command)
 
 
 def allowed():
@@ -73,10 +116,20 @@ def deps():
     return bad
 
 
+def is_test(f):
+    """Tests, and scripts that only start, check or picture a proof. What a proof's app is made of, or the real app will take
+    over, such as a script that uploads it, is product."""
+    proof = r"proofs/[^/]+/(.*/)?((scripts|tests)/.*|(proof|drive)\.\w+|check-[^/]*)"
+    return bool(re.fullmatch(rf"scripts/.*|.*_tests\.blood|.*Tests\.swift|{proof}", f))
+
+
 def lines():
-    steps, paths, count, generated, bad = [], {}, {}, 0, []
+    steps, paths, count, generated, bad, lasting, accepted = [], {}, {}, 0, [], [0, 0], {}
     for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
-        if row and not row.startswith("#"):
+        if row.startswith("accepted "):
+            _, step, product, tests, why = row.split(maxsplit=4)
+            accepted[step] = (int(product), int(tests), why)
+        elif row and not row.startswith("#"):
             step, product, tests, *own = row.split()
             steps.append((step, int(product), int(tests)))
             count[step] = [0, 0]
@@ -89,16 +142,79 @@ def lines():
         elif path.suffix in CODE:
             fits = [p for p in paths if f == p or f.startswith(p + "/")]
             if fits:
-                count[paths[max(fits, key=len)]][f.endswith("_tests.blood") or f.startswith("scripts/")] += n
+                count[paths[max(fits, key=len)]][is_test(f)] += n
+                lasting[is_test(f)] += 0 if f.startswith("proofs/") else n
             else:
                 bad.append(f"{f} belongs to no step in scripts/budget.txt")
     for step, *most in steps:
-        for have, limit, kind in zip(count[step], most, ("product", "tests")):
-            if have > limit:
-                bad.append(f"step {step} has {have} lines of {kind}, {have - limit} over its budget")
+        *agreed, why = accepted.pop(step, (0, 0, ""))
+        if why and all(have <= limit for have, limit in zip(count[step], most)):
+            bad.append(f"step {step} is within its budget again: take its accepted line out of scripts/budget.txt")
+        for have, limit, also, kind in zip(count[step], most, agreed, ("product", "tests")):
+            if have > max(limit, also):
+                bad.append(f"step {step} has {have:,} lines of {kind}, {have - limit:,} over its budget" + (f", accepted up to {also:,}" if also > limit else ""))
+            elif have > limit:
+                print(f"step {step}: OVER BUDGET by {have - limit:,} lines of {kind}, accepted up to {also:,}: {why}")
         if any(count[step]):
             print("step {}: product {:,} of {:,}, tests {:,} of {:,}".format(step, count[step][0], most[0], count[step][1], most[1]))
+    bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
+    print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, tests {lasting[1]:,}")
     print(f"generated: {generated:,}")
+    return bad
+
+
+def rust_tests(text):
+    """The names of the tests in a Rust file, also those a macro of that file makes, such as `goldens!` or `webkit_tests!`."""
+    names = re.findall(r"#\[test\]\s*(?:#\[[^\n]*\]\s*|//[^\n]*\n\s*)*fn (\w+)", text)
+    for macro, body in re.findall(r"^macro_rules! (\w+) \{\n(.*?)^\}", text, re.M | re.S):
+        if "#[test]" in body:
+            for made in re.findall(rf"^{macro}! \{{\n(.*?)^\}}", text, re.M | re.S):
+                names += re.findall(r"^    (?:fn )?(\w+)(?:\(\)| =>|:) ", made, re.M)
+    return set(names)
+
+
+def test_map(closing=None):
+    """Reads the tables of docs/test-map/*.md, whose README has their form. With a step, also lists what still waits for it."""
+    rust, bad, rows, waived, later = ROOT.parent / "rust", [], 0, 0, 0
+    # A line for two steps has both, as in 11+12.
+    steps = set(re.findall(r"\d+", " ".join(re.findall(r"(?m)^[\d+]+", (ROOT / "scripts/budget.txt").read_text()))))
+    if closing and closing not in steps:
+        bad.append(f"scripts/budget.txt has no step {closing}")
+    for page in sorted((ROOT / "docs/test-map").glob("*.md")):
+        if page.name == "README.md":
+            continue
+        listed = {}
+        for left, right in re.findall(r"^\| (`.*?) \| (.*) \|$", page.read_text(), re.M):
+            rows += 1
+            names = re.findall(r"`([^`]+)`", left)
+            if len(names) != 2:
+                bad.append(f"{page.name}: {left}: wanted `file` `test`")
+                continue
+            listed.setdefault(names[0], set()).add(names[1])
+            if re.match(r"not covered: \S", right):
+                waived += 1
+                continue
+            if waits := re.match(r"later: step (\d+): \S", right):
+                later += 1
+                if waits[1] not in steps:
+                    bad.append(f"{page.name}: {names[1]}: scripts/budget.txt has no step {waits[1]}")
+                elif waits[1] == closing:
+                    bad.append(f"{page.name}: {names[1]} still waits for step {closing}")
+                continue
+            covers = re.findall(r'`([^`]+_tests\.blood)`((?:,? "[^"]+")+)', right)
+            cases = re.findall(r"`(scripts/drive/cases/[^`]+)`", right)
+            if not covers and not cases:
+                bad.append(f"{page.name}: {names[1]}: names no Blood test, no reason and no later step")
+            for file, tests in covers:
+                there = (ROOT / file).read_text() if (ROOT / file).is_file() else ""
+                bad += [f"{page.name}: no test {t} in {file}" for t in re.findall('"[^"]+"', tests) if f"test {t}" not in there]
+            bad += [f"{page.name}: no case {c}" for c in cases if not (ROOT / c).is_file()]
+        for file, have in listed.items():
+            found = [f for f in (rust / part / file for part in ("crates", "apps", "bins")) if f.is_file()]
+            tests = rust_tests(found[0].read_text()) if found else set()
+            bad += [f"{page.name}: {file} has no test {t}" for t in sorted(have - tests)]
+            bad += [f"{page.name}: {file} {t} has no row" for t in sorted(tests - have)]
+    print(f"{rows} Rust tests mapped, {later} of them for a later step, {waived} never covered")
     return bad
 
 
@@ -112,7 +228,8 @@ def lint():
 
 
 if __name__ == "__main__":
-    problems = {"busy": busy, "deps": deps, "lines": lines, "lint": lint}[sys.argv[1]]()
+    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint}
+    problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)
     sys.exit(bool(problems))

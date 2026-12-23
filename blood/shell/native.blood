@@ -1,0 +1,36 @@
+/// The Objective-C under native/. A function a card adds for its own view goes in a service of its own, not here.
+namespace shell
+
+/// Where a slot is in the frame about to be shown: points from the content's top left.
+@repr(C, nopad)
+@derive(Copy)
+pub struct SlotAt {
+    id: u32
+    shown: u32
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    clip_x: f32
+    clip_y: f32
+    clip_w: f32
+    clip_h: f32
+    radius: f32
+    /// Whether it is in something drawn over the rest, such as a dialog.
+    over: u32
+}
+
+pub extern service Native {
+    fn start() = "shell_start";
+    fn wake() = "shell_wake";
+    /// `System` as bits.
+    fn system() -> u64 = "shell_system";
+    fn watch(host: u64) = "shell_watch";
+    fn seen(host: u64) -> u64 = "shell_seen";
+    fn slots_place(host: u64, slots: [SlotAt], after: u64) = "shell_slots_place";
+    fn moving_run(host: u64, run: u64) = "shell_moving_run";
+    fn tints(parts: [f32]) = "shell_tints";
+    fn bar(lines: [u8]) = "shell_bar";
+    fn bar_picked() -> i64 = "shell_bar_picked";
+    fn popup(host: u64, x: f32, y: f32, lines: [u8]) -> i64 = "shell_popup";
+}
