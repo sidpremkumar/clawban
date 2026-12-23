@@ -32,9 +32,11 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `scenes` | `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
 | `windows` | `kit`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
 | `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
+| `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
 | `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
 | `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
 
@@ -62,6 +64,13 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
 | `kit.Look`, `kit.LookMode` | Dark or Light; and what Settings holds: System, Dark, Light |
 | `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's |
+| `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
+| `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
+| `kit.Layers`, with `sheet`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
+| `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
+| `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
+
+`mac parts` shows them all and `kit/parts/scenes.blood` is the example for each.
 
 Put a new colour or size in those tables, never in a screen.
 
@@ -118,6 +127,9 @@ answer is exit 0, or exit 1 with the reason:
 
 ## Limits of Blood 0.0.19 that cost the trials time
 
+- `describe`, `decorative` and `on_key` go to the node declared last, which after a closed container is its last descendant:
+  write them as the first lines inside it. `on_input` does go to the container just closed, and makes it a stop for Tab.
+- A box with the `overlay` style takes the pointer and keys from whatever it covers, also from the box around it.
 - `[T; N]` takes a number, not a named constant. A labelled argument can't skip one with a default before it.
 - No `Copy` over 64 bytes: `lint` counts it as a finding. Parameters borrow anyway.
 - `ui.app.Runner` draws before the app can place a native view, so it trails by a frame: hence our loop in `shell`.

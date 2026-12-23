@@ -17,19 +17,28 @@ pub fn LookMode.resolve(mode: LookMode, system_dark: bool) -> Look {
     }
 }
 
+/// What each tone gives way to when the user asks macOS for more contrast. The tones that aren't here have enough.
+priv const STRONGER: [(Tone, Tone); 11] = [
+    (.TextFaint, .TextDim), (.TextDim, .Text), (.SidebarMuted, .SidebarText)
+    (.Hairline, .TextFaint), (.HairlineStrong, .TextDim), (.CardBorder, .TextDim), (.ToolbarBorder, .TextDim), (.SidebarBorder, .TextDim)
+    (.SelectionFill, .HairlineStrong), (.SelectionBorder, .Text), (.FocusRing, .Text)
+]
+
 pub struct Theme {
     pub look: Look
     pub device: Device
     pub zoom: Zoom
+    /// Follows macOS's Increase Contrast.
+    pub contrast: bool
     priv colors: [ui.Color; 35]
 }
 
-pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual()) -> Theme {
+pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme {
     let colors: [ui.Color; 35] = [ui.Color.clear(); 35]
     for s in shades() {
-        colors[std.arena.Ordinal.index(s.tone)] = if look is .Dark { s.dark.color() } else { s.light.color() }
+        colors[std.arena.Ordinal.index(s.tone)] = shade_in(s.tone, look, contrast).color()
     }
-    Theme { look, device, zoom, colors }
+    Theme { look, device, zoom, contrast, colors }
 }
 
 pub fn Theme.color(t: Theme, tone: Tone) -> ui.Color { t.colors[std.arena.Ordinal.index(tone)] }
@@ -43,8 +52,12 @@ pub fn Theme.font(t: Theme, role: TextRole) -> ui.Font {
 pub fn Theme.scaled(t: Theme, points: f32) -> f32 { points * t.zoom.factor() }
 
 /// A colour as it is written, for mixing and measuring. Drawing takes `color`.
-pub fn Theme.shade(t: Theme, tone: Tone) -> Srgb {
-    for s in shades() { if s.tone == tone { return if t.look is .Dark { s.dark } else { s.light } } }
+pub fn Theme.shade(t: Theme, tone: Tone) -> Srgb { shade_in(tone, t.look, t.contrast) }
+
+priv fn shade_in(tone: Tone, look: Look, contrast: bool) -> Srgb {
+    let wanted = tone
+    if contrast { for (faint, stronger) in STRONGER { if faint == tone { wanted = stronger } } }
+    for s in shades() { if s.tone == wanted { return if look is .Dark { s.dark } else { s.light } } }
     Srgb { r: 0.0, g: 0.0, b: 0.0 }
 }
 

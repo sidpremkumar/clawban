@@ -79,11 +79,12 @@ static bool needs_answer(NSEvent *e) {
 static uint64_t g_system;
 
 static void read_system(void) {
-    enum { DARK = 1, CONTRAST = 2, CALM = 4 };
+    enum { DARK = 1, CONTRAST = 2, CALM = 4, BARS = 8 };
     NSAppearanceName name = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
     NSWorkspace *space = NSWorkspace.sharedWorkspace;
     uint64_t now = ([name isEqual:NSAppearanceNameDarkAqua] ? DARK : 0) | (space.accessibilityDisplayShouldIncreaseContrast ? CONTRAST : 0)
-        | (space.accessibilityDisplayShouldReduceMotion ? CALM : 0);
+        | (space.accessibilityDisplayShouldReduceMotion ? CALM : 0)
+        | (NSScroller.preferredScrollerStyle == NSScrollerStyleLegacy ? BARS : 0);
     if (now != g_system) g_system = now, shell_wake();
 }
 
@@ -108,6 +109,8 @@ void shell_start(void) {
     watcher = [ShellWatcher new];
     [NSApp addObserver:watcher forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSPreferredScrollerStyleDidChangeNotification
         object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
     read_system();
 }

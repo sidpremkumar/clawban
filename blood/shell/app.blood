@@ -34,6 +34,8 @@ pub struct System {
     pub dark: bool = false
     pub contrast: bool = false
     pub less_motion: bool = false
+    /// "Show scroll bars", in the Appearance settings.
+    pub bars: kit.Bars = .WhenScrolling
 }
 
 /// What only the loop can do for an app. An update leaves them in the app's state, and `asks` hands them over.
@@ -43,8 +45,8 @@ pub enum Ask<Win, Msg> {
     Copy { text: str }
     /// Something to do to the box to write in that `win` shows in `slot`.
     Box { win: Win, slot: u32, order: kit.composer.Order }
-    /// Has VoiceOver say something.
-    Say { text: str }
+    /// Has VoiceOver say something: when it is done with what it says now, or at once if it is urgent.
+    Say { text: str, urgent: bool = false }
 }
 
 pub trait App<Win, Msg> {

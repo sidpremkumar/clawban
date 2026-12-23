@@ -126,6 +126,7 @@ one() {
         cp -R "$out/data/whole/$screen/" "$own/"
         with=(HOME="$own/home" CLAWBAN_HOME="$own/clawban")
     fi
+    if [ "$1" = drag ] && [[ "$(key MeasuredStandIns)" == *board* ]]; then echo "drag round $2 not started: this app's board is a stand-in and can't drag" >&2; return 1; fi
     if in_its_way; then echo "$1 round $2 not started: 47822 is taken, or the update lab runs" >&2; return 1; fi
     line="$(env "${with[@]}" MEASURE_SHARED="$own/shared" MEASURE_PROBE="$out/bin/probe.dylib" "$usage" "$([ -n "$trying" ] && echo try || echo run)" "$own/shared" \
         "$out/samples/$name.tsv" "$out/samples/$name.log" "$wait" "$seconds" "$action" "$picture" -- "${command[@]}")" || { echo "$1 round $2 failed; see $out/samples/$name.log" >&2; return 1; }
