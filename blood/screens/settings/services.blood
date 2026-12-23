@@ -104,18 +104,15 @@ fn Screen.press(mut s: Screen, what: Press) {
 priv fn Screen.linear_busy(s: Screen) -> bool { s.is_busy(.SignIn) || s.is_busy(.Key(data.LINEAR_KEY.clone())) || s.is_busy(.Key(data.LINEAR_SIGN_IN.clone())) }
 priv fn Screen.grafana_busy(s: Screen) -> bool { s.services.tries || s.is_busy(.Look) || s.is_busy(.Key(data.GRAFANA_TOKEN.clone())) }
 priv fn Screen.can_keep_grafana(s: Screen) -> bool {
-    !s.grafana_busy() && web_address(s.services.address.value) is .Some(_) && (s.is_token_for(s.services.address.value) || s.services.token.value.trim() != "")
+    !s.grafana_busy() && data.web_address(s.services.address.value) is .Some(_) && (s.is_token_for(s.services.address.value) || s.services.token.value.trim() != "")
 }
 
 /// Whether the token that is kept may go to this address: only to the one it was entered for, by scheme, host and port. The engine
 /// holds to the same, and says that there is none when the saved address is another one by now.
 priv fn Screen.is_token_for(s: Screen, typed: str) -> bool {
     if !s.has_secret(data.GRAFANA_TOKEN) { return false }
-    let (.Some(new), .Some(old)) = (web_address(typed), web_address(s.text(ADDRESS))) else { return false }
-    new.scheme == old.scheme && new.host == old.host && port_of(new) == port_of(old)
+    data.is_same_server(typed, s.text(ADDRESS))
 }
-
-priv fn port_of(url: std.url.Url) -> u32 { if url.port is .Some(p) { p.to_u32() } else if url.scheme == "https" { 443 } else { 80 } }
 
 /// The address goes first: a token is only tried where the user wants it to go.
 priv fn Screen.keep_grafana(mut s: Screen) {
@@ -167,19 +164,11 @@ fn Screen.forget_keys(mut s: Screen) {
     s.services.token = ui.TextField {}
 }
 
-/// Typed without `https://`, it gets that. `.None` when it isn't a web address, or has a name or password in it.
-priv fn web_address(typed: str) -> Option<std.url.Url> {
-    let bare = typed.trim()
-    let url = (try std.url.parse(if bare.contains("://") { bare.clone() } else { "https://$bare" })).ok()?
-    if (url.scheme != "https" && url.scheme != "http") || url.host.is_empty() || !url.userinfo.is_empty() { return .None }
-    .Some(move url)
-}
-
 priv const NO_PART: u64 = 256
 
 /// Whether anybody on the way could read a token that goes there: `http` to a host with a full name, which is out on the internet.
 priv fn is_open(typed: str) -> bool {
-    let .Some(url) = web_address(typed) else { return false }
+    let .Some(url) = data.web_address(typed) else { return false }
     let is_number = url.host.starts_with("[") || url.host.contains(":") || !url.host.split(".").any({ part => (std.num.parse_u64(part) ?? NO_PART) > 255 })
     url.scheme == "http" && url.host.contains(".") && !is_number
 }
@@ -245,7 +234,7 @@ fn draw_linear(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
 fn draw_address(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
     let typed = s.services.address.value
     v.text("name", title, t.words(mut v, .Body, .TextDim))
-    let look = kit.FieldLook { hint: "https://grafana.example.com", role: .Mono, invalid: typed.trim() != "" && web_address(typed) is .None, disabled: s.grafana_busy() }
+    let look = kit.FieldLook { hint: "https://grafana.example.com", role: .Mono, invalid: typed.trim() != "" && data.web_address(typed) is .None, disabled: s.grafana_busy() }
     kit.field(mut v, "control", title, s.services.address, look, t, { move what => In.Entry { which: .Address, what: move what } })
     if is_open(typed) { draw_warning(mut v, "open", "This address isn't encrypted, so anyone on the way there can read the token. Use https:// if your Grafana has it.", t) }
 }
@@ -262,7 +251,7 @@ fn draw_grafana(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if s.is_unreadable(.Grafana) { return }
     let kept = s.has_secret(data.GRAFANA_TOKEN)
     let busy = s.grafana_busy()
-    let moved = kept && web_address(s.services.address.value) is .Some(_) && !s.is_token_for(s.services.address.value)
+    let moved = kept && data.web_address(s.services.address.value) is .Some(_) && !s.is_token_for(s.services.address.value)
     v.text("token-name", "Service-account token", t.words(mut v, .Body, .TextDim))
     kit.field(mut v, "token", "Service-account token", s.services.token, secret_look(kept && !moved, if moved { "Enter it again for this address" } else { "glsa_…" }, busy), t, { move what => In.Entry { which: .Token, what: move what } })
     buttons(mut v, "buttons") { mut v =>
