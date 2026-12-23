@@ -28,7 +28,24 @@ test "the Rust app's messages are taken over once, shown, and go out only when t
         assert first.len() == 1 && first[0].text == "one" && first[0].may_be_there
         o.sent(first[0].id, .Arrived, later(99_999))
         let second: Vec<Message> = o.due(later(99_999))
-        assert second.len() == 1 && second[0].text == "two\n\nthree" && !second[0].may_be_there
+        assert second.len() == 1 && second[0].text == "two\n\nthree" && second[0].may_be_there
+    }
+}
+
+test "what the Rust app was just sending when it ended counts as perhaps there" {
+    // It saves after the send, so on the disk the batch was never tried, and the lines aren't even in one.
+    let during: str = r#"{"version":2,"pending":{"captain":[{"text":"two"}]},"batches":[{"id":"00000000-0000-0009-0000-000000000002","threadID":"captain","lines":[{"text":"one"}],"stage":{"waiting":"2026-02-20T09:00:00Z"},"attempts":0,"failedSends":0,"deferrals":1}]}"#
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        put(RUSTS, during)?
+        let o: Owner = seated_owner("one")?
+        o.take_rusts(AT)
+        assert texts(o) == ["one", "two"] && !letters(o).any({ l => !l.is_out || l.given_up.is_none() })
+        let _ = o.act(again(.User, "a"), AT)?
+        for text in ["one", "two"] {
+            let out: Vec<Message> = o.due(AT)
+            assert out.len() == 1 && out[0].text == text && out[0].may_be_there
+            o.sent(out[0].id, .Arrived, AT)
+        }
     }
 }
 

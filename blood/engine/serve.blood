@@ -27,6 +27,8 @@ pub shareable service Who { fn is_there(fd: std.os.BorrowedFd) -> Option<Peer>; 
 /// with `Owner.sent`.
 pub shareable service Outside {
     fn after(commands: Vec<data.Command>);
+    /// Every one of these gets its `Owner.sent`, also when it ran into its time limit or the sending trapped (`.Failed`). One
+    /// that doesn't is on its way for good: neither it nor what waits behind it goes out before the next engine.
     fn send(messages: Vec<Message>);
 }
 

@@ -170,6 +170,7 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   mission mate they are shown as from before the change, and go out only if the user sends them again. Then the file goes. Left
   there, the Rust app would send them by itself after a change back, a second time if they went out here. So the Rust app
   doesn't know of them any more, and they wait in `workspace.json`. A file that can't be read stays, and Clawban says so.
+  All of them go out as ones that may be there already: the Rust app saves only after a send.
 - **No answer to a secret request is in `workspace.json`.** It is handed to the agent's app and forgotten; if it doesn't arrive, the
   request is still open and asks again. The hash in `changes` leaves out the text of an answer and the value of a key.
 - Ids and time come from `base`. An id Clawban makes is a `base.Id`; one from elsewhere is a `base.TextId`.

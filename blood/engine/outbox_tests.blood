@@ -156,6 +156,23 @@ test "a message that waited for more than a day, as after a spell with the Rust 
     }
 }
 
+test "a new line isn't given up with an old letter: it joins for an hour, and goes once the old one is given up" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        for (change, seconds) in [("one", 0i64), ("two", 3_599), ("three", 3_600), ("four", 86_339)] {
+            let _ = o.act(asking(change, "tell $change"), later(seconds))?
+            // The captain is busy all day.
+            for m in o.due(later(seconds)) { o.sent(m.id, .NotNow, later(seconds)) }
+        }
+        assert letters(o).map({ l => l.lines.len() }) == [2, 1, 1] && o.due(later(86_399)).map({ m => m.text.clone() }) == ["tell one\n\ntell two"]
+        o.sent(letters(o)[0].id, .NotNow, later(86_399))
+        assert o.due(later(86_401)).map({ m => m.text.clone() }) == ["tell three"] && troubles(o)?.len() == 1
+        o.sent(letters(o)[1].id, .Arrived, later(86_401))
+        assert o.due(later(86_401)).map({ m => m.text.clone() }) == ["tell four"]
+    }
+}
+
 test "the age is the message's own, whatever the Rust app saved in between" {
     provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
         let o: Owner = opened("one")?

@@ -1,20 +1,21 @@
 /// The Rust app keeps its unsent messages in `outbox.json`. After a change to this app they are taken over once, given up:
 /// they are shown, and go out only when the user says so. The file goes, or the Rust app would send them as well as soon as
 /// somebody changes back.
+///
+/// Any of them may have arrived. The Rust app sends first and saves after, so when it ended in the middle of a send the file
+/// has what was on its way as if it had never been tried: a batch with `failedSends` 0, or lines still in `pending`.
 namespace engine
 
 const RUSTS: str = "outbox.json"
 /// Its name from when the Rust app can't find it any more until its messages are saved here.
 const TAKEN: str = "outbox.json.taken"
-const FROM_BEFORE: str = "it still waited when you changed over from the older Clawban. It goes out only if you send it again."
+const FROM_BEFORE: str = "the older Clawban still had it when you changed over, and it may have arrived all the same. It goes out only if you send it again."
 
 @derive(std.Json) priv struct RustLine { text: str, @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct RustBatch {
     id: str
     @std.Json(rename: "threadID") thread: str
     lines: Vec<RustLine>
-    /// Any means that it may have arrived.
-    failed_sends: u32
     first_failed_at: Option<base.Moment> = .None
 }
 @derive(std.Json) priv struct RustOutbox { version: u32, pending: Map<str, Vec<RustLine>>, batches: Vec<RustBatch> }
@@ -25,10 +26,10 @@ priv fn read(bytes: Vec<u8>) -> Vec<RustBatch> fails { data.Refused } {
     let out: Vec<RustBatch> = move all.batches
     for thread in all.pending.keys_view() {
         let lines: Vec<RustLine> = all.pending.lookup(thread) ?? []
-        // Lines that were never sent have no id. This one is the same when the same file is read again.
+        // Lines in no batch have no id. This one is the same when the same file is read again.
         let words: str = std.json.encode<Vec<RustLine>>(lines)
         let hash: [u8; 32] = std.crypto.sha256(std.bytes.of_str("$thread $words"))
-        out.push(RustBatch { id: std.text.to_hex(hash[..].to_vec()), thread: thread.clone(), lines, failed_sends: 0 })
+        out.push(RustBatch { id: std.text.to_hex(hash[..].to_vec()), thread: thread.clone(), lines })
     }
     out.filter({ b => !b.lines.is_empty() })
 }
@@ -72,7 +73,7 @@ priv fn Owner.take(mut o: Owner, at: base.Moment, is_again: bool) needs { Rules,
         let .Some((board, seat)) = seat_of(next.value, b.thread) else { continue }
         if next.value.outbox.any({ l => l.value.id == b.id }) { continue }
         next.value.outbox.push(json.keep(data.Letter {
-            at, board, given_up: .Some(FROM_BEFORE), id: b.id.clone(), is_out: is_again || b.failed_sends > 0
+            at, board, given_up: .Some(FROM_BEFORE), id: b.id.clone(), is_out: true
             lines: b.lines.map({ l => json.keep(data.LetterLine { card: l.card, text: l.text.clone() }) }), seat, since: b.first_failed_at ?? at
         }))
     }
