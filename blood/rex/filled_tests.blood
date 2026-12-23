@@ -8,7 +8,7 @@ test "a run goes on until its turn or its program ends, and what the user typed 
             let at: Option<base.Moment> = .Some(base.Moment { ms: 5_000 })
             let (done, broke): (Option<data.Run>, Option<data.Run>) = (.Some(.Over { at, cleanly: true }), .Some(.Over { at, cleanly: false }))
             for (said, run) in [("", Option<data.Run>.None), ("running", .Some(.Active)), ("waiting", .Some(.Active)), ("completed", done), ("failed", broke)] {
-                if !said.is_empty() { w.states.save(state_file(AGENT, BLOCK), state(said, ",\"updated_at_epoch\":5"))? }
+                if !said.is_empty() { w.states.save(base.state_file(AGENT, BLOCK), state(said, ",\"updated_at_epoch\":5"))? }
                 std.test.assert_eq(said, outside.Agents.runs([thread("block:02"), thread()])? == [.None, run], true)
             }
             // The end of the program counts before what the hook said earlier.

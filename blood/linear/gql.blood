@@ -33,7 +33,7 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
     teams: Option<Rows<Ref>> = .None, @std.Json(rename: "type") kind: Option<str> = .None, url: Option<str> = .None
 }
 @derive(std.Json) struct TeamRow { projects: Option<Rows<NamedRow>> = .None, states: Option<Rows<NamedRow>> = .None }
-@derive(std.Json) @std.Json(rename_all: "camelCase") struct ProjectRow { project_milestones: Rows<NamedRow>, url: Option<str> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ProjectRow { project_milestones: Page<NamedRow>, url: Option<str> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct SavedRow {
     description: Option<str> = .None, id: str, identifier: str, title: Option<str> = .None, updated_at: Option<str> = .None, url: str
 }
@@ -175,10 +175,17 @@ priv fn gql_names(key: outside.Secret, what: data.Source) -> Vec<data.Named> nee
             [named(row, row.kind.clone() ?? "") for row in rows]
         }
         .LinearMilestones { project } => {
-            let query: str = "query($$id: String!) { project(id: $$id) { url projectMilestones(first: 100) { nodes { id name description } } } }"
-            let row: ProjectRow = ask(key, query, id_only(project), true)?.project ?? { fail unreadable() }
-            // A milestone has no page of its own.
-            [data.Named { id: m.id.clone(), more: m.description.clone() ?? "", name: m.name.clone(), url: row.url.clone() } for m in row.project_milestones.nodes]
+            let query: str = "query($$id: String!, $$after: String) { project(id: $$id) { url projectMilestones(first: 100, after: $$after) { nodes { id name description } $PAGE } } }"
+            let (out, after): (Vec<data.Named>, Option<str>) = ([], .None)
+            // To the end or not at all: one that is missing counts as deleted.
+            for _ in 0..MOST_MILESTONE_PAGES {
+                let row: ProjectRow = ask(key, query, "{\"id\":${quote(project)},\"after\":${std.json.encode<Option<str>>(after)}}", true)?.project ?? { fail unreadable() }
+                // A milestone has no page of its own.
+                for m in row.project_milestones.nodes { out.push(data.Named { url: row.url.clone(), ..named(m, m.description.clone() ?? "") }) }
+                if !row.project_milestones.page_info.has_next_page { return out }
+                after = .Some(row.project_milestones.page_info.end_cursor.clone() ?? { fail unreadable() })
+            }
+            fail too_many_milestones()
         }
         _ => fail failed(.Refused, "Linear has no such list.")
     }

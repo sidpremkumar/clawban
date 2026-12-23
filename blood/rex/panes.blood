@@ -29,7 +29,7 @@ priv fn windows(answer: str, whole: bool) -> Vec<Window> fails { outside.Failed 
         if whole && !has_all_blocks(window) { fail unreadable("a window's panes") }
         let blocks: Vec<Block> = []
         for block in blocks_in(window) {
-            let .Some(b) = id_in(block, "block_id", { id => is_block(id) }) else { if whole { fail unreadable("a pane") } else { continue } }
+            let .Some(b) = id_in(block, "block_id", { id => base.is_block(id) }) else { if whole { fail unreadable("a pane") } else { continue } }
             blocks.push(Block { id: b, label: json.text_in(block, "label") ?? "", creator: json.text_in(block, "creator_name") ?? "" })
         }
         out.push(Window { label: json.text_in(window, "label") ?? id.clone(), id, blocks })
@@ -121,7 +121,7 @@ priv fn opened(answer: str, session: Option<str>) -> (str, str, str) fails { out
     }
     if block.is_none() { block = first_block(all) }
     let found: (str, str, str) = (json.text_in(all, "session_id") ?? session.clone() ?? "", window ?? "", block ?? "")
-    if !is_session(found.0) || !is_window(found.1) || !is_block(found.2) { fail unreadable("the new pane") }
+    if !is_session(found.0) || !is_window(found.1) || !base.is_block(found.2) { fail unreadable("the new pane") }
     found
 }
 

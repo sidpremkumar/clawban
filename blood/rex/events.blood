@@ -24,7 +24,7 @@ pub fn Event.parse(line: str) -> Option<Event> {
 
 priv fn event_of(kind: str, pane: Option<str>, code: i32) -> Option<Event> {
     let block = pane.clone()?
-    if !is_block(block) { return .None }
+    if !base.is_block(block) { return .None }
     match kind {
         "child_exited" | "process_exited" => .Some(.Ended { block, code }),
         "block_close" | "block_closed" => .Some(.Closed { block }),

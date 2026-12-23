@@ -55,7 +55,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     let .Rex { folder, cli, args, owner } = launch.works_in else { fail refused("That is no place in Rex.") }
     let agent = owner.agent.text.clone()
     let model = (launch.model.clone() ?? "").trim().clone()
-    if !is_agent(agent) { fail refused("That isn't the id of an agent in Rex.") }
+    if !base.is_agent(agent) { fail refused("That isn't the id of an agent in Rex.") }
     if !folder.starts_with("/") || folder.contains("\0") { fail refused("The folder of an agent in Rex has to be a whole path.") }
     if !model.is_empty() && !is_model(model) { fail outside.Failed { fault: .Refused, why: "That isn't the name of a model.", quoted: model } }
     let program = outside.Programs.find(tool_of(cli)) ?? fail outside.Failed { fault: .NotReady, why: "${tool_of(cli)} CLI was not found in a trusted directory." }
@@ -212,7 +212,7 @@ priv fn drop_prompt(places: Places, agent: str) -> bool needs { std.sys.Fs } {
 /// Forgets the pane, with the files that were kept about it. What can't be deleted goes after a week.
 priv fn clean_up(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, event: str)
     needs { std.sys.Clock, std.sys.Fs } {
-    let _ = is_agent(pane.agent_id.text) && drop_prompt(places, pane.agent_id.text)
+    let _ = base.is_agent(pane.agent_id.text) && drop_prompt(places, pane.agent_id.text)
     let _ = try { forget(state, places.states, pane)?; true } catch { files.Failed { .. } => false }
     Entry.of(event, pane).note(state, secrets, places.logs)
 }
@@ -221,7 +221,7 @@ priv fn clean_up(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.
 fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
     needs { outside.Programs, outside.Desktop, std.sys.Clock } fails { outside.Failed } {
     let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
-    if !is_session(session) || !is_block(block) { fail refused("That isn't a pane in Rex.") }
+    if !is_session(session) || !base.is_block(block) { fail refused("That isn't a pane in Rex.") }
     let trouble: Option<outside.Failed> = .None
     let app = client(read_rex(secrets, ["client", "ls", "--json"], std.sys.Clock.now() + LOOK_MS * MS) ?? "")
     if app is .Some(id) {
@@ -245,7 +245,7 @@ priv fn client(answer: str) -> Option<str> {
     for one in json.objects_in(json.object_of(answer)?, "clients")? {
         let kind: Option<str> = if json.object_in(one, "info") is .Some(info) { json.text_in(info, "kind") } else { .None }
         if kind == .Some("app") && json.text_in(one, "connection_state") == .Some("connected") {
-            if id_in(one, "client_id", { id => has_form(id, "client:") }) is .Some(id) { return .Some(id) }
+            if id_in(one, "client_id", { id => base.has_form(id, "client:") }) is .Some(id) { return .Some(id) }
         }
     }
     .None

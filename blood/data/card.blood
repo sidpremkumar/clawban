@@ -205,6 +205,16 @@ pub fn Agent.is_all_merged(agent: Agent) -> bool {
     agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
 }
 
+/// Whether `new` failed in a way that `old` hadn't, also when it failed, ran and failed again between two looks. One that has failed
+/// without a reason is an old record.
+pub fn Agent.failed_anew(old: Agent, new: Agent) -> bool {
+    if new.status != .Failed || (old.status == .Failed && old.failure.is_none()) { return false }
+    old.failure.is_none() || new.failed_at != old.failed_at
+}
+
+/// Whether what `old` asked was answered by the time of `new`. Nobody answers one that ended.
+pub fn Agent.was_answered(old: Agent, new: Agent) -> bool { old.needs_input() && !new.needs_input() && !(new.status is .Failed | .Missing) }
+
 /// How far the update time of an agent may move, with nothing else new, before that is news. At work it moves with every look.
 const TIME_SLACK: base.Span = base.Span { ms: 60_000 }
 
@@ -250,7 +260,7 @@ pub fn pull_parts(url: str) -> Option<(str, u64)> {
 }
 
 /// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.
-priv fn is_repo_part(text: str) -> bool {
+pub fn is_repo_part(text: str) -> bool {
     let only_dots: bool = true
     let bytes: [u8] = text[..]
     for b in bytes {

@@ -17,41 +17,17 @@ fn with_agent(in_rex: bool, kind: data.WorktreeKind = .Git, steps: Option<bool> 
     .Everything(boards)
 }
 
-/// As `outside.FakeRepos`, and says why a worktree goes and whether the repository's own commands may run.
-layer Trees(state: Shared<std.sync.Mutex<outside.Known>>): outside.Repos {
-    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
-    fn repo(folder: str) -> outside.Repo fails { outside.Failed } { fail outside.Failed { fault: .NotFound, why: "None." } }
-    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> fails { outside.Failed } { [] }
-    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made fails { outside.Failed } {
-        note_down(state, "repos.make $folder $branch $base_branch${if steps { " with steps" } else { "" }}")?
-        outside.Made { path: "$folder-$branch", branch: "$branch-2", kind: .Git }
-    }
-    fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { note_down(state, "repos.can_remove $worktree ${going_text(why)}")? }
-    fn remove(worktree: str, why: outside.Going, steps: bool) fails { outside.Failed } { note_down(state, "repos.remove $worktree ${going_text(why)}${if steps { " with steps" } else { "" }}")? }
-    fn set_clove(folder: str, on: bool) fails { outside.Failed } { }
-}
-
 /// Gives the token of `cb_new`.
 layer Passed(state: Shared<std.sync.Mutex<outside.Known>>): Passes {
     fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } {
-        note_down(state, "passes.issue") catch { e => fail data.Refused { why: e.why.clone() } }
+        let _ = outside.told(state, "passes.issue") catch { e => fail data.Refused { why: e.why.clone() } }
         (base.TextId<base.of.Agent> { text: "cb_new" }, "/boards/tokens/cb_new.token")
     }
     fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } {
-        note_down(state, "passes.activate ${agent.text} ${block.text}") catch { e => fail data.Refused { why: e.why.clone() } }
+        let _ = outside.told(state, "passes.activate ${agent.text} ${block.text}") catch { e => fail data.Refused { why: e.why.clone() } }
     }
-    fn revoke(agent: base.TextId<base.of.Agent>) { let _ = (try note_down(state, "passes.revoke ${agent.text}")).is_ok() }
+    fn revoke(agent: base.TextId<base.of.Agent>) { let _ = (try outside.told(state, "passes.revoke ${agent.text}")).is_ok() }
 }
-
-fn note_down(state: Shared<std.sync.Mutex<outside.Known>>, line: str) fails { outside.Failed } {
-    let known: outside.Known = Shared.with_mutex(state) { mut k => {
-        k.asked.push(line.clone())
-        k.clone()
-    } }
-    for (begins, why) in known.fails { if line.starts_with(begins) { fail why.clone() } }
-}
-
-fn going_text(why: outside.Going) -> str { match why { .GivenUp => "given up", .Merged(pulls) => "merged ${std.text.join([p.url.clone() for p in pulls], " ")}" } }
 
 fn failing(line: str, fault: outside.Fault) -> outside.Known { outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work.", quoted: "no" })] } }
 
@@ -65,7 +41,7 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known) -> 
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, page.clone())] })
     defer Shared.release_mutex<data.Pretend>(move engine)
-    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), Trees(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state) } {
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state) } {
         let failed: Vec<(u64, outside.Failed)> = carry_out(errands)?
         let told: Vec<data.Noticed> = []
         let asks: Vec<data.Ask> = Shared.with_mutex(engine) { mut s => s.asks.clone() }
@@ -129,17 +105,39 @@ test "taking the agent off a card lets go of a pane and leaves a thread be" {
     assert nobody.asked.is_empty() && nobody.failed[0].1.fault == .NotFound
 }
 
-test "a message that is to reset a paused loop does so once it got through, for the card of its thread" {
-    // Whether it says so, whether the user sent it, to which thread, what goes wrong, and whether the loop is reset.
-    let cases: Vec<(bool, bool, str, Option<outside.Fault>, bool)> = [
-        (true, false, "t", .None, true), (false, false, "t", .None, false), (true, true, "t", .None, false), (true, false, "nobody's", .None, false)
-        (true, false, "t", .Some(.Refused), false), (true, false, "t", .Some(.TimedOut), false)
+test "once a message got through the engine hears that the user wrote, or that somebody else's resets the loop, and never both" {
+    let wrote: Vec<data.Noticed> = [.UserWrote { card: FIRST, text: "Go on.", via: .Clawban }]
+    let resets: Vec<data.Noticed> = [.LoopReset { card: FIRST }]
+    // Whether it is to reset the loop, whether the user sent it, to which thread, and what the engine hears.
+    let cases: Vec<(bool, bool, str, Vec<data.Noticed>)> = [
+        (true, false, "t", resets), (false, false, "t", []), (false, true, "t", wrote.clone()), (true, true, "t", wrote)
+        (true, false, "nobody's", []), (false, true, "nobody's", [])
     ]
-    for (reset_loop, by_user, thread, fault, is_reset) in cases {
+    for (reset_loop, by_user, thread, heard) in cases {
         let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go on.", deliver: .Steer, reset_loop })
-        let came: Seen = does([Errand { command: send, by_user }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
-        assert came.asked.len() == 1 && came.failed.is_empty() == fault.is_none()
-        assert came.told == (if is_reset { [data.Noticed.LoopReset { card: FIRST }] } else { [] })
+        for fault in [Option<outside.Fault>.None, .Some(.Refused), .Some(.TimedOut), .Some(.DryRun)] {
+            let came: Seen = does([Errand { command: send.clone(), by_user }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
+            assert came.asked.len() == 1 && came.failed.is_empty() == fault.is_none()
+            assert if fault.is_none() { came.told == heard } else { came.told.is_empty() }
+        }
+    }
+}
+
+test "a paused loop goes on after the user wrote to the agent, and not when the message didn't get there" {
+    provide { files.Fake, rules.Rules, Syncs, NoMissions, Plain, OnThisMac } {
+        for (known, goes_on) in [(outside.Known {}, true), (failing("agents.act", .TimedOut), false)] {
+            let o: Owner = opened("one")?
+            let .Everything(boards) = with_agent(false)? else { assert false; return }
+            let .Some(agent) = boards.cards[0].value.agent.clone() else { assert false; return }
+            agent.value.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(AT) }))
+            boards.cards[0].value.agent = .Some(agent)
+            o.boards.value = boards.clone()
+            let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: "t" }, text: "Go on.", deliver: .Steer })
+            let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: send }], AT)
+            let came: Seen = does_on(.Everything(o.boards.value.clone()), done.after, known.clone())?
+            for what in came.told { let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, AT)? }
+            assert came.asked.len() == 1 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
+        }
     }
 }
 

@@ -1,0 +1,76 @@
+/// Where a link to Linear opens: in the browser, in Linear's app, or in Donzo when that tracks the ticket.
+namespace linear
+
+/// Its name when a text is one of an issue, such as `ENG-123`. An underscore may be in it, as in Linear's own search.
+priv fn is_identifier(text: str) -> bool {
+    let parts: Vec<str> = text.split("-")
+    if parts.len() != 2 || parts[0].is_empty() || parts[0].len() > 10 || parts[1].is_empty() { return false }
+    std.text.is_ascii_alpha(parts[0].byte(0)) && std.bytes.of_str(parts[0]).all({ b => std.text.is_ascii_alnum(b) || b == '_' }) && is_number(parts[1])
+}
+priv fn is_number(text: str) -> bool { !text.is_empty() && std.bytes.of_str(text).all({ b => std.text.is_ascii_digit(b) }) }
+
+/// The parts of an address's path.
+priv fn parts_of(path: str) -> Vec<str> { [p.clone() for p in path.split("/") if !p.is_empty()] }
+
+/// The issue an address leads to.
+pub fn identifier(url: str) -> Option<str> {
+    let at: std.url.Url = std.url.parse(url) ?? return .None
+    if at.host != "linear.app" && at.host != "www.linear.app" { return .None }
+    let parts: Vec<str> = parts_of(at.path)
+    if parts.len() >= 3 && parts[1] == "issue" && is_identifier(parts[2]) { .Some(parts[2].clone()) } else { .None }
+}
+
+/// The address that opens the same page in Linear's app. `.None` for one it can't show, such as the page of a sign-in, which Linear
+/// itself sends to the browser.
+pub fn app_url(url: str) -> Option<str> {
+    if !base.is_web(url) { return .None }
+    let at: std.url.Url = std.url.parse(url) ?? return .None
+    // From the path on, as it was written.
+    let start: u64 = (url.find("://") ?? 0) + 3
+    let from: u64 = start
+    while from < url.len() && url.byte(from) != '/' && url.byte(from) != '?' && url.byte(from) != '#' { from += 1 }
+    if url[start..from].contains("@") { return .None }
+    let rest: str = if from == url.len() || url.byte(from) != '/' { "/${url[from..]}" } else { url[from..].clone() }
+    let parts: Vec<str> = parts_of(at.path)
+    match at.host {
+        "linear.app" | "www.linear.app" => if parts == ["oauth", "authorize"] { .None } else { .Some("linear://linear.app$rest") }
+        "linear.review" | "www.linear.review" => if parts.len() >= 4 && parts[2] == "pull" && is_number(parts[3]) { .Some("linear://linear.app/review$rest") } else { .None }
+        _ => .None
+    }
+}
+
+/// Where links open until the user picks. `opens` tells whether an app on this Mac opens such an address.
+pub fn first_target(opens: |str| -> bool) -> data.LinearTarget { if opens("donzo://") { .Donzo } else if opens("linear://") { .LinearApp } else { .Browser } }
+
+/// The address to open for a link. `task` is what `donzo_task` gave for its ticket. Donzo and Linear's app give way to the next one that can.
+pub fn destination(url: str, target: data.LinearTarget, task: Option<str>, opens: |str| -> bool) -> str {
+    if target == .Donzo && task is .Some(id) { let to: str = donzo_url(id); if opens(to) { return to } }
+    if target != .Browser && app_url(url) is .Some(to) { if opens(to) { return to } }
+    url.clone()
+}
+
+/// Donzo leaves the colon in its tasks' names bare.
+priv fn donzo_url(task: str) -> str {
+    let out: str = "donzo://task/"
+    for b in std.bytes.of_str(task) {
+        if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' || b == ':' { out.push(std.text.from_utf8_lossy([b])) } else { out.push("%${HEX[(b / 16).to_u64()]}${HEX[(b % 16).to_u64()]}") }
+    }
+    out
+}
+const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+
+/// Donzo's task for a ticket, from its own database, which is only read. `.None` too when Donzo isn't here or is writing: the link opens
+/// in Linear then. Someone is waiting for that, so it has half a second.
+pub fn donzo_task(home: str, ticket: str) -> Option<str> needs { outside.Programs } {
+    // Nothing else may get into the question.
+    if !is_identifier(ticket) { return .None }
+    let ran: outside.Ran = outside.Programs.run(outside.Run {
+        // With no settings of the user's own.
+        tool: "sqlite3", reads: true, timeout_ms: 2_000, args: [
+            "-init", "/dev/null", "-batch", "-readonly", "-list", "-noheader", "-cmd", ".timeout 500", "$home/Library/Application Support/app.donzo.sidpremkumar/donzo.db"
+            "SELECT task_id FROM linear_issue_links WHERE identifier = '$ticket' COLLATE NOCASE AND deleted_at IS NULL LIMIT 1"
+        ]
+    }) ?? return .None
+    let task: str = ran.output.trim()
+    if ran.status != 0 || task.is_empty() || task.contains("\n") { .None } else { .Some(task) }
+}

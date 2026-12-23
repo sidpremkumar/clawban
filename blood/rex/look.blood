@@ -84,7 +84,7 @@ priv fn agent_in(
 /// What runs in a pane now.
 fn program_of(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, block: str, until: u64) -> Program
     needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    if !is_session(session) || !is_block(block) { fail outside.Failed { fault: .NotFound, why: "That isn't a pane in Rex." } }
+    if !is_session(session) || !base.is_block(block) { fail outside.Failed { fault: .NotFound, why: "That isn't a pane in Rex." } }
     program_in(read_rex(secrets, ["block", "call", "process", "-s", session.clone(), "-b", block.clone()], until)?)?
 }
 
