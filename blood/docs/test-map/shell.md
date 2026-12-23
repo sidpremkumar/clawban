@@ -48,7 +48,9 @@ New here, without a Rust test because Rune does it:
 - `shell/loop_tests.blood`: how long the loop waits, played in `scripts/drive/cases/mac/frames.txt`; and a window that closes,
   and a menu bar that changes, while AppKit is in a loop of its own.
 - `scripts/drive/cases/windows/close.txt`: two windows, of which either closes first, or both at once.
-- `scripts/drive/cases/windows/dialog.txt`: what moves shows in a dialog, and not through it.
+- `scripts/drive/cases/windows/dialog.txt`: what moves shows in a dialog, and not through it. The loop rests meanwhile.
+- `scripts/drive/cases/windows/boxes.txt`: a box to write in inside a dialog, a popover and a toast; under a list, a menu and a
+  second dialog; and the one behind, which gets no click, key or VoiceOver until the dialog closes.
 - `scripts/drive/cases/windows/covered.txt`: a window nobody can see isn't woken by the display.
 - `shell/press_tests.blood`: a press outlives a repeated frame and a resize. Played in `scripts/drive/cases/mac/press.txt`.
 - `shell/menu_tests.blood`: menus as text for AppKit.

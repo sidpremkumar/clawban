@@ -11,6 +11,8 @@ pub enum Msg {
     RowMenu { row: u64, x: f32, y: f32 }
     /// On the text page.
     Text { it: TextMsg }
+    Toasts { what: kit.ToastIn }
+    Unsaved
     Closed
     Reopened
     Quit
@@ -28,6 +30,26 @@ pub struct Mac {
     /// `mac text` shows `page` instead of the rows.
     shows_text: bool = false
     page: TextPage
+    toasts: kit.Toasts = kit.Toasts.new()
+    /// Counts messages: while it stands still, there is nothing new to save.
+    changes: u64 = 0
+    /// What to say about the last time, once there is a window.
+    notice: str = ""
+}
+
+priv fn Mac.work(a: Mac) -> recover.Work { recover.Work { screen: if a.shows_text { "text" } else { "" }, draft: a.page.draft.markdown() } }
+
+priv fn Mac.restore(mut a: Mac, move back: recover.Start) {
+    a.shows_text = back.work.screen == "text"
+    a.page.draft.set(back.work.draft)
+    if a.shows_text { a.page.draft.focus() }
+    a.notice = back.notice.clone()
+}
+
+/// Stays until it is dismissed: nobody may be there when the app comes back.
+priv fn Mac.tell(mut a: Mac, move title: str, mut cmds: ui.Cmds<Msg>) {
+    if title.is_empty() { return }
+    let _ = a.toasts.show(kit.Toast { mood: .Warning, title, key: "recover", stays: true }, mut cmds, { what => .Toasts { what } })
 }
 
 priv fn Mac.set_theme(mut a: Mac) {
@@ -46,6 +68,7 @@ priv fn Mac.run(mut a: Mac, it: Command) {
         .TextActual => a.menu.zoom = kit.Zoom.actual()
         .Theme { at } => a.menu.theme = at
         .Look { mode } => a.menu.mode = mode
+        .ToggleBridge => a.shows_text = !a.shows_text
         // The cards that make the screens answer the others.
         _ => return
     }
@@ -66,12 +89,16 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
-        if a.shows_text { a.page.draw(a.theme, mut v) } else { draw_rows(a, mut v) }
+        v.stack("mac", ui.Box.fill()) { mut v =>
+            if a.shows_text { a.page.draw(a.theme, mut v) } else { draw_rows(a, mut v) }
+            kit.toasts(mut v, a.toasts, a.theme, { what => .Toasts { what } })
+        }
     }
 
     fn typed(_a: Self, _win: Win, _slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Text { it: .Typed { heard: move heard } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        a.changes += 1
         match msg {
             .Do { it } => a.run(it)
             .Choose { row } => {
@@ -81,9 +108,13 @@ impl shell.App<Win, Msg> for Mac {
             .System { is } => {
                 a.system = is
                 a.set_theme()
+                a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
             .RowMenu { row, x, y } => a.asks.push(.Menu { win: .Main, x, y, menu: row_menu(row) })
             .Text { it } => a.page.update(it.clone(), mut a.asks, mut cmds)
+            // None of them has a button of its own.
+            .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
+            .Unsaved => a.tell("What you type can't be saved right now.", mut cmds)
             // The app stays in the menu bar.
             .Closed => a.open = false
             .Reopened => a.open = true
@@ -101,7 +132,10 @@ impl shell.App<Win, Msg> for Mac {
         }
     }
 
-    fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> { std.mem.replace(mut a.asks, []) }
+    fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> {
+        for one in a.toasts.to_say() { a.asks.push(.Say { text: one.text.clone(), urgent: one.urgent }) }
+        std.mem.replace(mut a.asks, [])
+    }
 
     fn laid_out(mut _a: Self, _win: Win, _scene: ui.Scene<Msg>, _now_ns: u64) -> bool { false }
 
@@ -121,15 +155,26 @@ fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.
 }
 
 /// `mac [light|dark|text]`, or `mac parts [light|dark]` for the scene viewer. Without a word it looks like the rest of the Mac.
-/// "text" is the page of `text.blood`.
+/// "text" is the page of `text.blood`. "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Composers, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Composers, recover.Native, Live } {
         if std.sys.Env.arg(0) is .Some(what) && what == "parts" {
             open_parts(if std.sys.Env.arg(1) is .Some(look) && look == "light" { .Light } else { .Dark })
             return 0
         }
+        let word = std.sys.Env.arg(0) ?? ""
+        if word == "guard" {
+            recover.guard(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+            return 0
+        }
+        if word == "stopped" {
+            shell.Native.start()
+            if recover.Native.ask() == 0 { return 0 }
+        }
+        let kept = recover.watched()
         let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new() }
-        match std.sys.Env.arg(0) ?? "" {
+        a.restore(kept.begin(recover.ms(std.sys.Clock.wall()), word == "stopped"))
+        match word {
             "light" => a.menu.mode = .Light
             "dark" => a.menu.mode = .Dark
             "text" => a.shows_text = true
@@ -137,7 +182,19 @@ pub fn main() -> u8 {
         }
         a.set_theme()
         let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-        while l.turn() {}
+        let seen: u64 = 0
+        let saved = true
+        let told = true
+        while l.turn_keeping({ a =>
+            if a.changes != seen {
+                seen = a.changes
+                saved = kept.save(a.work())
+            }
+        }) {
+            if !saved && told { l.send(.Unsaved) }
+            told = saved
+        }
+        kept.end()
         0
     }
 }

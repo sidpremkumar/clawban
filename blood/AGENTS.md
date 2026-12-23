@@ -15,10 +15,11 @@ blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itsel
 
 Blood is exactly 0.0.19, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
 
-**At every Blood update**, also play `drive/play.sh windows dialog`, `mac menus` and `mac write`. `shell/native/` knows three things about Blood's
-views that Blood doesn't promise: the one for dialogs is of the class `UiOverlayMetalView` (`slots.m`), the
-one that takes keys is of the class `UiMetalView` (`composer.m`, for Tab out of the box to write in), and all their classes start
-with `Ui` (`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell.
+**At every Blood update**, also play `drive/play.sh windows dialog`, `windows boxes`, `mac menus`, `mac write` and `mac recover`.
+`shell/native/` knows three things about Blood's views that Blood doesn't promise: it hands clicks, the wheel and keys to any view
+beside its own, and keeps them only where a dialog covers all of that view (`slots.m`, for native views in dialogs); the one that takes keys is of
+the class `UiMetalView` (`composer.m`, for a box to write in that gives up the keyboard); and all their classes start with `Ui`
+(`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell.
 
 **GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
 branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
@@ -33,7 +34,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `kit`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `mac` | `base`, `kit`, `recover`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
+| `recover` | `files` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
 | `chat` | `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
 | `scenes` | `base`, `board`, `chat`, `data`, `json`, `kit`, `shell`, `sidebar`, `ui` | no | One screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
@@ -44,8 +46,9 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `prompts` | nothing | no | The sections that the captain's and a mission mate's prompts share |
 | `rules` | `base`, `data`, `json` | no | What a command does to boards, cards, the inbox and canvases, and what their pages say: `rules.Rules` |
 | `engine` | `base`, `data`, `files`, `json` | no | The one owner of the boards: commands in turn, saves, events, and `engine.sock` |
-| `web` | `base`, `outside` | yes | `outside.Web` through Apple's networking |
+| `web` | `base`, `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
 | `tables` | nothing | no | The settings and the MCP tools, a row each, and what is made from them |
+| `keys` | `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
 | `store` | `base`, `data`, `files`, `json` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
 | `store.rounds` | `base`, `data`, `files`, `json`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
@@ -76,12 +79,14 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `base.Span` | The time between two: `t.since(earlier)`, `Span.minutes(5)`, `.compact()` "3h", `.ago()` "3h ago" |
 | `base.Id<base.of.Card>` | A UUID that can only be a card's: `Id.parse`, `.text()`, JSON. `base.of` has every kind |
 | `base.TextId<base.of.Thread>` | An id someone else gave out, as they wrote it |
-| `files.Folder.open(path)`, `.save(name, bytes)`, `.load(name, most)`, `.remove(name)` | Bytes under a name, whole even after a crash or a power cut, readable only by the user. `.clear_leftovers()` once at the start. `save(…, .Ordered)` is for what is saved at every key. Tests provide `files.Fake` |
+| `files.Folder.open(path)`, `.save(name, bytes)`, `.load(name, most)`, `.remove(name)` | Bytes under a name, whole even after a crash or a power cut, readable only by the user. `.clear_leftovers()` once at the start. `.remove_older(".png", before)` for what piles up, `.path_of(name)` for what takes a path. `save(…, .Ordered)` is for what is saved at every key. `.known_by(file, id)` is the same folder, which fails with `Gone` once it was moved or replaced. Tests provide `files.Fake` |
 | `files.Failed` | What went wrong; `.text()` is a sentence without paths or content |
 | `store.Held.take(place, .Engine)`, `.open()`, `.save(boards)`, `.release()` | The data folder, held against a second engine. `open` gives one of the five cases of `data.Opened`; only after a good one does `save` write. The app takes its own with `.App`, for `ui-state.json` |
 | `held.prefs<T>("settings", now)`, `.save_prefs(p)` | A file that may start over: what doesn't read falls back alone, and a copy stays. Change `p.file.value` in place |
-| `held.inner(.Canvases)` | A `files.Folder` for the pages, or `.Icons` |
+| `held.inner(.Canvases)` | A `files.Folder` for the pages, or `.Icons`. Like `held.folder`, it fails once the data folder was moved or replaced |
 | `store.NotHeld.refusal(place)`, `NotSaved.text()`, `NoPrefs.text()` | What to tell the user |
+| `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is a `keys.Redactor` in a mutex, which learns each key that is read or saved |
+| `redactor.clean(text)` | `text` without keys, tokens and terminal codes. Whatever is logged or came from a program goes through it |
 | `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
 | `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
 | `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
@@ -102,6 +107,24 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 
 Put a new colour or size in those tables, never in a screen.
 
+## When something goes wrong
+
+A trap ends the whole app. `recover` has a second process, the guard, that then writes `crash-<time>.txt` without anything private in
+it and opens the app again, with only a message at the third time within a minute or the fifth within ten. `Mac.work` says what comes
+back: add the screen and the unsent text of every new screen there. So that it is rarely needed:
+
+- Read lists with `get_view(i)` and `let .Some(x) = … else { … }`. Write `v[i]` only where the line above proves `i`.
+- Cut text only at `floor_char_boundary` or a place `find` gave. `a - b` on unsigned numbers needs `a >= b` first, and sums of
+  outside numbers `checked_add`. `to_u8()` and its kind cut without a word: check the range before.
+- Anything from a file, the network or another program may be wrong: ids that are gone, lengths, sizes. Give each a limit, don't
+  write what you would refuse to read, and use `assert` and `requires` only for our own mistakes.
+- No recursion over outside data without a depth limit: a stack that runs over can't be caught.
+- Never print messages, tokens or paths.
+- Ship with `--symbols`, or the reports have no names of functions.
+
+`CLAWBAN_REOPEN=off` runs the app without all this, as `play.sh` does for the cases that aren't about it, and as a measurement
+of the app's own process should.
+
 ## Line budget
 
 `scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
@@ -117,6 +140,8 @@ PR text says that they agreed. `check.sh` prints it every time. It is no room fo
   `not covered: why` means never, `later: step 6: why` means then.
 - Whoever writes a row of the test map opens the Rust test and names what its Blood test asserts; the review samples ten.
 - **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
+- A case whose app opens again by itself has parts named `again` or `updated`, and runs only when nobody is at the Mac: see the
+  top of `play.sh`.
 - In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
   `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
   tree: use it before a `shot`.
@@ -165,6 +190,8 @@ answer is exit 0, or exit 1 with the reason:
 - `ui.app.Runner` draws before the app can place a native view, so it trails by a frame: hence our loop in `shell`.
 - The loop has one autorelease pool, emptied each turn before it waits (`shell_drain`). Native code that it calls needs none
   of its own; what may run on another thread, such as `shell_wake`, does.
+- In our Objective-C, `fileSystemRepresentation` throws for a path with a NUL or one too long, and that ends the app: use
+  `getFileSystemRepresentation:maxLength:`.
 - Blood sees no right clicks, no system dark mode, no Increase Contrast, and can't type into its own editor of several lines.
 - A moving thing redraws the whole window at the display's rate, also when hidden: a spinner took 23% of a core. Use a Core
   Animation layer.

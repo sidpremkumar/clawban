@@ -1,0 +1,58 @@
+/// The two sides of the guard: how the app starts it, and what it does. `mac guard FOLDER PID` is the guard and `mac stopped`
+/// the message after the last of too many faults; both are for the app itself to run.
+namespace recover
+
+pub extern service Native {
+    fn guard_start(folder: [u8]) = "recover_guard_start";
+    fn guard_next(pid: u64, mut printed: [u8]) -> i64 = "recover_guard_next";
+    fn ask() -> u64 = "recover_ask";
+}
+
+/// A trap prints a few thousand bytes, and only the end matters.
+priv const KEPT: u64 = 32_768
+
+/// The app's bundle, or empty when it runs outside of one.
+fn bundle_of(program: str) -> str { program[..std.text.find(program, "/Contents/MacOS/") ?? 0].clone() }
+
+/// Starts the guard, first thing in the app, and gives the folder it shares with it. Outside a bundle nothing is kept, as there
+/// is nothing to open again, nor with `CLAWBAN_REOPEN=off`, which is for measuring and for tests of something else.
+pub fn watched() -> Keep needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home = std.sys.Env.var("CLAWBAN_HOME") ?? ""
+    // A place of its own until the storage step decides on one.
+    if home.is_empty() { home = "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Clawban Blood" }
+    if (std.sys.Env.var("CLAWBAN_REOPEN") ?? "") == "off" || bundle_of(std.sys.Process.self_path() ?? "").is_empty() { return Keep { folder: .None } }
+    let path = std.path.join(home, "recovery")
+    Native.guard_start(std.bytes.of_str(path))
+    Keep.at(path)
+}
+
+/// Waits until the app is gone, writes down why, and opens it again or has it say that it stays closed.
+pub fn guard(folder: str, pid: str) needs { Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let some: [u8; 4096] = [0; 4096]
+    let printed = std.bytes.Bytes.new()
+    loop {
+        let n = Native.guard_next(std.num.parse_u64(pid) ?? 0, mut some)
+        if n < 0 { break }
+        printed.push_bytes(some[0..n.to_u64()])
+        if printed.len() > KEPT * 2 {
+            let end = printed.view_of()[printed.len() - KEPT..].to_vec()
+            printed.clear()
+            printed.push_bytes(end)
+        }
+    }
+    let next = Keep.at(folder).stopped(std.text.from_utf8_lossy(printed), std.sys.Clock.wall())
+    if next is .Nothing { return }
+    let home = std.sys.Env.var("CLAWBAN_HOME") ?? ""
+    let open = std.sys.command(std.sys.Env.var("CLAWBAN_REOPEN") ?? "/usr/bin/open")
+    // `-g`: the app comes to the front by itself.
+    for arg in opening(bundle_of(std.sys.Process.self_path() ?? ""), home, next) { std.sys.arg(mut open, arg) }
+    let _ = (try std.sys.Process.run_status(open)).is_ok()
+}
+
+fn opening(bundle: str, home: str, next: Next) -> Vec<str> {
+    let out: Vec<str> = ["-n", "-g"]
+    if !home.is_empty() { for arg in ["--env", "CLAWBAN_HOME=$home"] { out.push(arg.clone()) } }
+    out.push(bundle.clone())
+    if next is .Ask { for arg in ["--args", "stopped"] { out.push(arg.clone()) } }
+    out
+}

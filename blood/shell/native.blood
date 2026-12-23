@@ -6,7 +6,9 @@ namespace shell
 @derive(Copy)
 pub struct SlotAt {
     id: u32
-    shown: u32
+    /// Bits: 1 is shown, 2 is in something drawn over the rest, such as a dialog, and 4 has such a thing over it that takes its
+    /// clicks and keys.
+    is: u32
     x: f32
     y: f32
     w: f32
@@ -16,8 +18,13 @@ pub struct SlotAt {
     clip_w: f32
     clip_h: f32
     radius: f32
-    /// Whether it is in something drawn over the rest, such as a dialog.
-    over: u32
+    /// The piece of it that something later in the front hides. Nothing at all is no such piece.
+    cut_x: f32
+    cut_y: f32
+    cut_w: f32
+    cut_h: f32
+    /// How much of its light is left under a second dialog that darkens it: 1 for all.
+    light: f32
 }
 
 pub extern service Native {
@@ -33,7 +40,7 @@ pub extern service Native {
     fn seen(host: u64) -> u64 = "shell_seen";
     /// Waits until the window's last frame can't cover the next one any more. 0 if that took too long.
     fn frame_out(host: u64) -> u64 = "shell_frame_out";
-    fn slots_place(host: u64, slots: [SlotAt], after: u64) = "shell_slots_place";
+    fn slots_place(host: u64, slots: [SlotAt]) = "shell_slots_place";
     fn moving_run(host: u64, run: u64) = "shell_moving_run";
     fn tints(parts: [f32]) = "shell_tints";
     fn bar(lines: [u8]) = "shell_bar";
@@ -42,5 +49,6 @@ pub extern service Native {
     fn picture_next(mut out: [u64]) -> u64 = "shell_picture_next";
     fn picture_drop(host: u64, number: u64) = "shell_picture_drop";
     fn pictures_drop(host: u64) = "shell_pictures_drop";
+    fn open_media(path: [u8]) = "shell_open_media";
     fn popup(host: u64, x: f32, y: f32, lines: [u8]) -> i64 = "shell_popup";
 }
