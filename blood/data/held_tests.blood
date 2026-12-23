@@ -60,3 +60,20 @@ test "a page is read again only for what it shows" {
     ]
     for (what, topic, shows) in cases { assert what.shows(topic) == shows }
 }
+
+test "the Bridge lists a card only when no coordinator has it" {
+    let until: base.Moment = base.Moment { ms: 1000 }
+    let card: CardRow = CardRow {
+        board: board(), column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 5, lo: 1 } }, id: base.Id<base.of.Card> { uuid: std.Uuid { hi: 3, lo: 4 } }
+        needs: .Some(.Look), order: json.Order {}, title: "Water"
+    }
+    // Up to when it is held, the time, and whether it waits on the user.
+    let cases: Vec<(Option<base.Moment>, i64, bool)> = [(.None, 0, true), (.Some(until), 999, false), (.Some(until), 1000, false), (.Some(until), 1001, true)]
+    for (held_until, ms, waits) in cases {
+        card.held_until = held_until
+        let row: BridgeRow = BridgeRow { blocking: false, board: board(), board_name: "Garden", what: .Card { row: card.clone(), thread: .None, requests: [] } }
+        assert row.waits(base.Moment { ms }) == waits
+    }
+    let mission: Waits = .Continue { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 3, lo: 4 } }, title: "Paths", wave: 2, stages: [] }
+    assert BridgeRow { blocking: true, board: board(), board_name: "Garden", what: mission }.waits(until)
+}
