@@ -1,0 +1,162 @@
+namespace rules
+
+priv fn text_of(id: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: id.clone() } }
+priv fn a_thread(id: str, status: data.AgentStatus, pulls: Vec<Option<data.PrState>>) -> data.Thread {
+    let list: Vec<data.PullRequest> = [data.PullRequest { number: i + 1, state: pulls[i], url: "https://github.com/acme/garden/pull/${i + 1}" } for i in 0..pulls.len()]
+    data.Thread { id: text_of(id), pulls: list, runtime: .T3, status, title: "Fix login" }
+}
+priv fn taking(id: str, card: Option<base.Id<base.of.Card>>, board: u64) -> data.Command {
+    .Agent(.Import { board: n<base.of.Board>(board), thread: text_of(id), card, column: .None, ticket: .None, hands_off: true })
+}
+priv fn saw(threads: Vec<data.Thread>) -> data.Seen { data.Seen { at: NOW, zone_minutes: 0, threads: threads.clone(), projects: [a_place("p-1"), a_place("p-2")] } }
+
+test "a thread's card goes where its state says, without Clawban's mark" {
+    // The thread's title, state and pull requests, and the card's title and column.
+    let cases: Vec<(str, data.AgentStatus, Vec<Option<data.PrState>>, str, u64)> = [
+        ("Fix login", .Running, [], "Fix login", 1), ("[🦞 Old] Fix login", .Waiting, [], "Fix login", 1), ("[🦞 Old]", .Idle, [], "Untitled T3 session", 0)
+        ("", .Completed, [.Some(.Open), .Some(.Merged)], "Untitled T3 session", 2), ("## Fix", .Completed, [.Some(.Merged), .Some(.Closed)], "Fix", 3)
+        ("#7 is red", .Completed, [.Some(.Merged), .None], "#7 is red", 0), ("[🦞 A] [🦞 B] # Fix", .Completed, [.Some(.Closed)], "Fix", 0)
+    ]
+    for (title, status, pulls, wanted, at) in cases {
+        let thread: data.Thread = a_thread("mcp:abc-1", status, pulls)
+        thread.title = title.clone()
+        thread.settled = true
+        let w: data.Workspace = world()
+        let came: data.Outcome = with_issues(mut w, taking("mcp:abc-1", .None, GARDEN), saw([thread.clone()]), data.Settings {})?
+        let card: view data.Card = w.cards[0].value
+        assert card.title == wanted && card.column_id == col(GARDEN, at) && came.answer.made == [.Card(card.id)] && came.next.is_empty()
+    }
+    // Without In Review it is In Progress; without either To Do; else the first on show.
+    for (left, wanted) in [(3u64, 1u64), (1u64, 0u64)] {
+        let w: data.Workspace = world()
+        while w.boards[0].value.columns.len() > left { let _ = w.boards[0].value.columns.pop()? }
+        if left == 1 { w.boards[0].value.columns[0].value.role = .Backlog }
+        if left == 3 { w.boards[0].value.columns[2].value.role = .Done }
+        let _ = with_issues(mut w, taking("a", .None, GARDEN), saw([a_thread("a", .Completed, [.Some(.Open)])]), data.Settings {})?
+        assert w.cards[0].value.column_id == col(GARDEN, wanted)
+    }
+}
+
+test "a thread's card has its link, its agent and its project" {
+    let thread: data.Thread = a_thread("mcp:abc-1", .Completed, [.Some(.Open)])
+    thread.link = .Some("https://example.com/threads/abc-1")
+    thread.project = .Some(a_place("p-1").project_id)
+    let own: data.T3Workspace = a_place("p-1")
+    own.project_title = "Then"
+    own.base_branch = "dev"
+    // The project of the board, and the branch the card starts from.
+    for (id, branch) in [("p-1", "dev"), ("p-2", "main")] {
+        let w: data.Workspace = world()
+        own.project_id = a_place(id).project_id
+        w.boards[0].value.t3 = .Some(json.keep(own.clone()))
+        let _ = with_issues(mut w, taking("mcp:abc-1", .None, GARDEN), saw([thread.clone()]), data.Settings {})?
+        let card: view data.Card = w.cards[0].value
+        assert card.notes == "Imported from T3: https://example.com/threads/abc-1" && card.hands_off == .Some(true) && card.title_follows_thread == .Some(true) && !card.dirty
+        let .Some(place) = card.t3.clone() else { assert false; return }
+        assert place.value.base_branch == branch && place.value.project_title == "Now p-1" && place.value.workspace_root == "/now/p-1"
+        let .Some(agent) = card.agent.clone() else { assert false; return }
+        assert agent.value.thread_id == thread.id && agent.value.title_prefixed.is_none() && agent.value.launched_by_clawban == .Some(false)
+        assert agent.value.started_at == NOW && agent.value.pull_requests.len() == 1 && agent.value.thread_title == .Some("Fix login")
+    }
+    let w: data.Workspace = world()
+    let _ = with_issues(mut w, taking("x", .None, GARDEN), saw([a_thread("x", .Idle, [])]), data.Settings {})?
+    assert w.cards[0].value.notes == "Imported from T3: thread x" && w.cards[0].value.t3.is_none()
+}
+
+test "a session has an issue if that is asked for, else if the board says so" {
+    let how: data.Start = NOTHING_CHOSEN
+    how.prompt = .Some("Weed")
+    // What was asked for, what the board says, and whether there is one.
+    let cases: Vec<(Option<bool>, Option<bool>, bool)> = [(.None, .None, true), (.Some(false), .None, false), (.None, .Some(false), false), (.Some(true), .Some(false), true)]
+    for (ticket, board_says, has_one) in cases {
+        let w: data.Workspace = world()
+        w.boards[2].value.create_ticket_for_sessions = board_says
+        w.boards[2].value.t3 = .Some(json.keep(a_place("p-1")))
+        let board: base.Id<base.of.Board> = n<base.of.Board>(ENG)
+        let commands: Vec<data.Command> = [
+            .Agent(.Import { board, thread: text_of("a"), card: .None, column: .None, ticket, hands_off: false })
+            .Agent(.QuickTask { board, column: .None, ticket, hands_off: false, how: how.clone() })
+        ]
+        for command in commands { let _ = with_issues(mut w, command, saw([a_thread("a", .Running, [])]), data.Settings {})? }
+        for card in w.cards { assert card.value.dirty == has_one && (card.value.local_only ?? false) != has_one && card.value.hands_off.is_none() }
+    }
+}
+
+test "a thread that somebody has, or that nobody read, is not taken" {
+    let w: data.Workspace = world()
+    w.boards[1].value.captain = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: text_of("mcp:mate-1") }))
+    let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+    w.cards[i].value.agent = .Some(json.keep(an_agent("mcp:ABC-1", .Idle)))
+    let rex: u64 = with_card(mut w, 2, GARDEN, 0, "Pane")
+    w.cards[rex].value.agent = .Some(json.keep(an_agent("free-1", .Idle)))
+    if w.cards[rex].value.agent.clone() is .Some(agent) { agent.value.runtime = .Some(.Rex); w.cards[rex].value.agent = .Some(agent) }
+    let going: u64 = with_card(mut w, 3, GARDEN, 0, "Going")
+    w.cards[going].value.agent = .Some(json.keep(an_agent("freed-1", .Idle)))
+    w.cards[going].value.pending_archive = true
+    let lost: data.Thread = a_thread("lost", .Idle, [])
+    lost.project = .Some(a_place("p-9").project_id)
+    let pane: data.Thread = a_thread("block:1", .Idle, [])
+    pane.runtime = .Rex
+    let threads: Vec<data.Thread> = [a_thread(id, .Idle, []) for id in ["mate-1", "abc-1", "free-1", "freed-1"]]
+    threads.push(lost)
+    threads.push(pane)
+    let mine: Option<base.Id<base.of.Card>> = .Some(n<base.of.Card>(1))
+    let cases: Vec<(str, Option<base.Id<base.of.Card>>, u64, str)> = [
+        ("mate-1", .None, GARDEN, "That thread coordinates a board, so it can't be on a card. [House]"), ("abc-1", .None, HOUSE, "That thread is on a card already. [Water]")
+        ("free-1", .None, GARDEN, ""), ("freed-1", .None, GARDEN, ""), ("abc-1", mine, GARDEN, ""), ("free-1", mine, HOUSE, "That card no longer exists.")
+        ("abc-1", .Some(n<base.of.Card>(2)), GARDEN, "That thread is on a card already. [Water]"), ("abc-1", .None, 9, "That board no longer exists.")
+        ("lost", .None, GARDEN, "Clawban hasn't read that thread's project, so nothing was changed.")
+        ("block:1", .None, GARDEN, "Clawban hasn't read that Rex pane, so nothing was changed.")
+        ("new", .None, GARDEN, "Clawban hasn't read that thread, so nothing was changed. [new]")
+    ]
+    for (id, card, board, wanted) in cases {
+        let one: data.Workspace = w.clone()
+        assert why_not(mut one, taking(id, card, board), saw(threads)) == wanted
+    }
+}
+
+test "another thread on a card leaves it where it is and remembers the old one" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 2, "Water")
+    let last: data.Agent = an_agent("mcp:last", .Completed)
+    last.title_prefixed = .Some(false)
+    w.cards[i].value.agent = .Some(json.keep(last))
+    let card: Option<base.Id<base.of.Card>> = .Some(n<base.of.Card>(1))
+    // Each thread it goes to, and those it had before.
+    for (id, past) in [("mcp:other", "mcp:last"), ("mcp:last", "mcp:other"), ("third", "mcp:other,mcp:last"), ("other", "mcp:last,third")] {
+        let _ = with_issues(mut w, taking(id, card, GARDEN), saw([a_thread(id, .Running, [])]), data.Settings {})?
+        let names: Vec<str> = [one.text.clone() for one in w.cards[i].value.past_thread_ids]
+        assert std.text.join(names, ",") == past && w.cards[i].value.column_id == col(GARDEN, 2) && w.cards[i].value.hands_off.is_none()
+        let .Some(agent) = w.cards[i].value.agent.clone() else { assert false; return }
+        assert agent.value.title_prefixed == .Some(true) && agent.value.launched_by_clawban == .Some(true) && agent.value.status == .Running
+    }
+    for k in 0..30u64 { let _ = with_issues(mut w, taking("t-$k", card, GARDEN), saw([a_thread("t-$k", .Idle, [])]), data.Settings {})? }
+    assert w.cards[i].value.past_thread_ids.len() == 20 && w.cards[i].value.past_thread_ids[19].text == "t-28"
+}
+
+test "a quick task is a card named after its first line, and its agent starts" {
+    let long: str = "a".repeat(80)
+    let titles_of: Vec<(str, str)> = [
+        ("Fix the login bug\nIt fails.", "Fix the login bug"), ("\n\n  Bump deps  \nmore", "Bump deps"), ("```\nDeploy Bot [12:54 PM]\nBlocked", "Deploy Bot [12:54 PM]")
+        ("```", "```"), (long.clone(), long.clone()), ("${long}b", "${"a".repeat(79)}…")
+    ]
+    for (prompt, title) in titles_of { assert task_title(prompt) == title }
+
+    let how: data.Start = NOTHING_CHOSEN
+    let task: data.Command = .Agent(.QuickTask { board: n<base.of.Board>(GARDEN), column: .None, ticket: .None, hands_off: true, how: how.clone() })
+    let w: data.Workspace = world()
+    assert why_not(mut w, task, saw([])) == "Say what the agent should do."
+    how.prompt = .Some(" /review it ")
+    task = .Agent(.QuickTask { board: n<base.of.Board>(GARDEN), column: .None, ticket: .None, hands_off: true, how: how.clone() })
+    assert why_not(mut w, task, saw([])) == "Choose where that board's agents work first. [Garden]"
+    // T3 or Rex, and the project the board remembers.
+    for (in_rex, project) in [(false, "p-1"), (true, "/work/garden")] {
+        w = world()
+        if in_rex { w.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/garden", repo_title: "garden" })) } else { w.boards[0].value.t3 = .Some(json.keep(a_place("p-1"))) }
+        let came: data.Outcome = with_issues(mut w, task, saw([]), data.Settings {})?
+        let card: view data.Card = w.cards[0].value
+        assert came.next == [.Agent(.Start { card: card.id, how: how.clone() })] && came.answer.made == [.Card(card.id)]
+        assert card.title == "/review it" && card.notes == "/review it" && card.column_id == col(GARDEN, 1) && card.hands_off == .Some(true) && card.allow_slash_passthrough == .Some(true)
+        assert card.title_follows_thread.is_none() == in_rex && w.boards[0].value.last_task_project_id == .Some(base.TextId<base.of.Project> { text: project.clone() })
+    }
+}
