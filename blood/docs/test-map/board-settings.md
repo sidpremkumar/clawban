@@ -18,12 +18,12 @@ The sheet is `screens.board_settings`; what it asks for is done by `rules` and `
 | `mac/src/screens/board_settings/tests.rs` `how_each_state_looks` | not covered: the scene `board-settings` shows it, and another toolkit draws it |
 | `mac/src/screens/board_settings/tests.rs` `the_sheet_opens_within_its_budget` | later: step 11: the measuring at the end |
 | `mac/src/screens/board_settings/tests.rs` `a_picture_is_downloaded_only_by_a_live_app` | `engine/first_tests.blood` "an icon from the web goes into a board's settings before any of them is saved, or none is" |
-| `mac/src/screens/board_settings/tests.rs` `a_new_board_is_named_made_and_shown` | later: step 8: `screens.board_settings`: new boards |
-| `mac/src/screens/board_settings/tests.rs` `a_linear_board_gets_the_teams_columns` | later: step 8: `screens.board_settings`: new boards |
-| `mac/src/screens/board_settings/tests.rs` `a_day_board_is_named_after_its_day_until_the_user_names_it` | later: step 8: `screens.board_settings`: new boards |
-| `mac/src/screens/board_settings/tests.rs` `a_new_linear_board_gets_its_teams_when_the_look_around_ends_late` | later: step 8: `screens.board_settings`: new boards |
-| `mac/src/screens/board_settings/tests.rs` `a_new_boards_captain_starts_only_in_a_live_app` | later: step 8: `screens.board_settings`: new boards |
-| `mac/src/screens/board_settings/tests.rs` `a_day_board_takes_over_rex_from_the_misc_board_and_keeps_what_was_picked` | later: step 8: `screens.board_settings`: new boards |
+| `mac/src/screens/board_settings/tests.rs` `a_new_board_is_named_made_and_shown` | `screens/board_settings/sheet_tests.blood` "a new board is one command, and what was typed is still there when it is refused". The window for new boards shows it afterwards |
+| `mac/src/screens/board_settings/tests.rs` `a_linear_board_gets_the_teams_columns` | `screens/board_settings/fresh_tests.blood` "a team's board needs Linear and a team, takes the team's name until the user writes one, and has its columns", `screens/board_settings/sheet_tests.blood` "a team's board asks Linear once it is connected, and shows what there is to choose" |
+| `mac/src/screens/board_settings/tests.rs` `a_day_board_is_named_after_its_day_until_the_user_names_it` | `screens/board_settings/fresh_tests.blood` "a day's board is named after its day until the user names it, and what they leave is up to the settings" |
+| `mac/src/screens/board_settings/tests.rs` `a_new_linear_board_gets_its_teams_when_the_look_around_ends_late` | `screens/board_settings/sheet_tests.blood` "a team's board asks Linear once it is connected, and shows what there is to choose" |
+| `mac/src/screens/board_settings/tests.rs` `a_new_boards_captain_starts_only_in_a_live_app` | later: step 8: `screens.board_settings`: agents and models |
+| `mac/src/screens/board_settings/tests.rs` `a_day_board_takes_over_rex_from_the_misc_board_and_keeps_what_was_picked` | later: step 8: `screens.board_settings`: agents and models |
 | `mac/src/screens/board_settings/tests.rs` `a_new_rex_board_keeps_its_models_and_labels_and_a_t3_board_has_nothing_of_rex` | later: step 8: `screens.board_settings`: agents and models |
 | `mac/src/screens/board_settings/tests.rs` `another_runtime_is_asked_about_while_agents_run` | later: step 8: `screens.board_settings`: agents and models |
 | `mac/src/screens/board_settings/tests.rs` `a_board_on_t3_says_nothing_of_rex_while_rex_is_off` | later: step 8: `screens.board_settings`: agents and models |
