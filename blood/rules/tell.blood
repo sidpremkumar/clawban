@@ -24,7 +24,10 @@ priv fn tell(
             .Minion => {
                 if by is .Minion { .. } { fail no("That is for the board's captain. The minion can't tell itself.") }
                 if by is .MissionMate { .. } { fail no("That is for the board's captain. A mission's mate reports to the board with a note.") }
-                if by is .CardAgent { card: own, .. } { said = from_card(boards, own, words, now)? } else {
+                if by is .CardAgent { card: own, .. } { said = from_card(boards, own, words, now)? } else if by == .Agent {
+                    let fence: base.Fence = a_fence(now)?
+                    said = "[An agent of the user] ${fence.inline(first_chars(words, NOTE_LIMIT))}\n${fence.instruction()}"
+                } else {
                     settle_named(mut boards.boards[b].value, words, by, now.seen.at)
                     // The captain passes on what the user wants, so this isn't fenced.
                     said = "[Captain] $words (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"

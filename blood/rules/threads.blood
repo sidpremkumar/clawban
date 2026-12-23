@@ -89,6 +89,11 @@ priv fn thread_key(id: base.TextId<base.of.Thread>) -> str {
     std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
 }
 
+/// Whether both name one thread. T3's go by more than one name; Rex's ids are its own.
+fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.Thread>) -> bool {
+    one == other || (!one.text.starts_with("rex:") && !other.text.starts_with("rex:") && thread_key(one) == thread_key(other))
+}
+
 /// A thread is on one card, or a coordinator's. A card on its way out holds none; Rex's ids are its own.
 priv fn check_free(boards: data.Workspace, thread: base.TextId<base.of.Thread>, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
     let key: str = thread_key(thread)
