@@ -102,5 +102,6 @@ In all of these the script starts the engine again, as the app would.
 
 ## Size
 
-883 lines of Blood, manifests, comments and blank lines included; 700 or so without comments and blank lines. About ten of them
-are only there to trap on request. Tests: 102 lines of Blood and 387 of Python and shell. No native code.
+As `blood/scripts/facts.py lines` counts, comments and blank lines included: 1,270 lines of product and 102 of tests. The product
+is 883 lines of Blood and 387 of `proof.py` and `proof.sh`, which only test. Without comments and blank lines the Blood is 709
+lines, 9 over the 700 this card had; about ten are only there to trap on request. No native code.
