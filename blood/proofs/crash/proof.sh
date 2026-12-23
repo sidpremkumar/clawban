@@ -6,7 +6,13 @@ cd "$(dirname "$0")"
 export PATH="$HOME/.blood/bin:$PATH"
 [[ "$(blood --version)" == "blood 0.0.19 "* ]] || { echo "This needs blood 0.0.19" >&2; exit 1; }
 work=$(mktemp -d) sim=""
-trap 'pkill -f "$work" || true; [ -z "$sim" ] || xcrun simctl delete "$sim"; rm -rf "$work"' EXIT
+# Ends what is left of our own apps, by process id: only programs inside our temporary folder, and each guard before its app.
+end_ours() {
+    local ours pid
+    ours=$(ps -axo pid=,ppid=,comm= | awk -v dir="/${work##*/}/" 'index($0, dir) { up[$1] = $2 } END { for (p in up) print (up[p] in up ? 0 : 1), p }' | sort -n)
+    while read -r _ pid; do [ -z "$pid" ] || kill "$pid" 2> /dev/null || true; done <<< "$ours"
+}
+trap 'end_ours; [ -z "$sim" ] || xcrun simctl delete "$sim"; rm -rf "$work"' EXIT
 
 blood build --release --symbols
 swiftc -O scripts/shot.swift -o "$work/shot"
