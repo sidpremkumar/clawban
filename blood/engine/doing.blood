@@ -69,7 +69,11 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
             // With nobody there by now there is nothing to do. The board shows nothing of it.
             let .Some(boards) = boards_now()? else { return .Ok(()) }
             let .Some(who) = seated(boards, board, seat).0 else { return .Ok(()) }
-            try outside.Agents.act(who.thread_id, .Settle(settled), errand.by_user)
+            let came: Result<(), outside.Failed> = try outside.Agents.act(who.thread_id, .Settle(settled), errand.by_user)
+            // As for a card's agent: a pane that nobody can reach any more has gone with Rex.
+            if came is .Err(why) && !(settled && who.rex.is_some() && why.fault == .Unreachable) { return came }
+            if settled && who.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
+            .Ok(())
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }

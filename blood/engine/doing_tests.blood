@@ -156,6 +156,14 @@ test "the threads of a completed board's coordinators are filed away and taken b
         assert came.asked == ["agents.act captain {\"Settle\":{\"0\":$settled}}", "agents.act mate {\"Settle\":{\"0\":$settled}}"]
         assert came.failed.len() == 1 && came.failed[0].0 == 0 && came.told.is_empty()
     }
+    // A pane's token ends with it, also when Rex isn't there any more.
+    let .Everything(paned) = with_agent(true)? else { assert false; return }
+    let .Some(agent) = paned.cards[0].value.agent.clone() else { assert false; return }
+    boards.boards[0].value.captain = .Some(json.keep(data.Coordinator { rex: agent.value.rex.clone(), started_at: AT, thread_id: text_id("pane") }))
+    for (settled, fault, ends) in [(true, outside.Fault.Unreachable, true), (true, .TimedOut, false), (false, .Unreachable, false)] {
+        let came: Seen = does_on(.Everything(boards.clone()), [Errand { command: .Crew(.Settle { board: HOME, seat: .Captain, settled }), by_user: false }], failing("agents.act pane", fault))?
+        assert came.failed.is_empty() == ends && came.asked.contains("passes.revoke cb_1") == ends
+    }
 }
 
 test "once a message got through the engine hears that the user wrote, or that somebody else's resets the loop, and never both" {
