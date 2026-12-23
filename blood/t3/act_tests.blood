@@ -113,8 +113,12 @@ test "T3's command comes back in time and says what to do" {
         assert failure_of(never).fault == .TimedOut && never.took_ms == 60_000 && never.said.len() == 1
         let cases: Vec<(i32, str, str, outside.Fault, str)> = [
             (1, "no", " bad \n", outside.Fault.Refused, "bad"), (1, "no", "", .Refused, "no"), (3, "", "", .Refused, ""),
-            (1, "", "connect ECONNREFUSED", .Unreachable, "connect ECONNREFUSED"), (1, "", "The connection closed: timed out", .TimedOut, "The connection closed: timed out"),
         ]
+        // Only these say that the message never got there. After any other word of a connection it may have.
+        for never in ["connect ECONNREFUSED", "Could not connect", "cannot connect to T3", "Unable to connect"] { cases.push((1, "", never.clone(), .Unreachable, never.clone())) }
+        for lost in ["The connection closed: timed out", "Disconnected", "disconnected: cannot connect again", "Reconnect failed", "Connection reset", "ETIMEDOUT", "write EPIPE"] {
+            cases.push((1, "", lost.clone(), .TimedOut, lost.clone()))
+        }
         for (status, output, errors, fault, quoted) in cases {
             let it = went(World { ran: [outside.Ran { status, output: output.clone(), errors: errors.clone() }] }, "", "t", send("Hi", .AfterTurn))?
             assert failure_of(it).fault == fault && failure_of(it).quoted == quoted

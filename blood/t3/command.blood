@@ -25,10 +25,12 @@ fn t3(args: Vec<str>, input: str, due: Due, aim: Aim) -> str needs { outside.Pro
     let said = ran.errors.trim().clone()
     if said == "" && aim != .Secret { said = ran.output.trim().clone() }
     let low = std.text.ascii_lower_str(said)
-    for lost in ["timed out", "timeout", "econnreset", "hang up", "connection closed", "connection lost"] {
-        if low.contains(lost) { fail outside.Failed { quoted: said, ..unsure("T3 Code's command lost its connection") } }
-    }
-    if low.contains("connect") || low.contains("econnrefused") {
+    // A message may have arrived before the connection went. Only words that say it was never there rule that out.
+    let lost = has(low, ["timed out", "timeout", "etimedout", "econnreset", "epipe", "hang up", "disconnect", "connection closed", "connection lost"])
+    let never = has(low, ["econnrefused", "could not connect", "cannot connect", "unable to connect"])
+    let other = low.contains("connect")
+    if lost || other && !never && aim == .Change { fail outside.Failed { quoted: said, ..unsure("T3 Code's command lost its connection") } }
+    if never || other {
         fail outside.Failed { fault: .Unreachable, why: "T3 Code's command can't reach it. Is T3 Code running?", quoted: said }
     }
     fail outside.Failed { fault: .Refused, why: "T3 Code's command failed with the status ${ran.status}.", quoted: said }
@@ -42,4 +44,9 @@ fn connect_by(due: Due) needs { outside.Programs, outside.Secrets, std.sys.Clock
     let token = t3([word.clone() for word in asks.split(" ")], "", due, .Secret)?.trim().clone()
     for odd in [" ", "\n", "\t"] { if token == "" || token.contains(odd) { fail failed(.Unreadable, "T3 didn't return a token.") } }
     outside.Secrets.set(TOKEN, .Some(outside.Secret.new(token)))?
+}
+
+priv fn has(text: str, words: [str]) -> bool {
+    for word in words { if text.contains(word) { return true } }
+    false
 }
