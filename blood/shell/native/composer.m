@@ -56,6 +56,14 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 @implementation Composer
 // Its own, not the window's, which a box beside it would share.
 - (NSUndoManager *)undoManager { return self.undoes; }
+// The Edit menu would ask the window, which has another one.
+- (void)undo:(id)sender { (void)sender, [self.undoes undo]; }
+- (void)redo:(id)sender { (void)sender, [self.undoes redo]; }
+- (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+    if (item.action == @selector(undo:)) return self.undoes.canUndo;
+    if (item.action == @selector(redo:)) return self.undoes.canRedo;
+    return [super validateUserInterfaceItem:item];
+}
 - (void)tell:(int)what {
     [self.events addObject:@(what)];
     shell_wake();
@@ -89,11 +97,11 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 
 // A key that means something else here than in any text box. An input method's word is finished before any of this.
 - (bool)take:(NSEvent *)e {
-    enum { RETURN = 36, ENTER = 76, TAB_KEY = 48, ESCAPE_KEY = 53, DOWN_KEY = 125, UP_KEY = 126 };
+    enum { RETURN_KEY = 36, ENTER_KEY = 76, TAB_KEY = 48, ESCAPE_KEY = 53, DOWN_KEY = 125, UP_KEY = 126 };
     NSEventModifierFlags held = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
     bool shift = held & NSEventModifierFlagShift, command = held & NSEventModifierFlagCommand, option = held & NSEventModifierFlagOption;
     switch (e.keyCode) {
-        case RETURN: case ENTER:
+        case RETURN_KEY: case ENTER_KEY:
             if (command && shift && !option) [self tell:STEER];
             else if (shift || option) [self ask:LINE];
             else [self tell:RETURN];
@@ -121,7 +129,10 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
             continue;
         }
         [self.window makeFirstResponder:views[i]];
-        [views[i] keyDown:e];
+        // Blood reads keys off the queue. This one goes back to its front, before those that were typed behind it.
+        for (NSEvent *next in self.later.reverseObjectEnumerator) [NSApp postEvent:next atStart:YES];
+        [self.later removeAllObjects];
+        [NSApp postEvent:e atStart:YES];
         return;
     }
 }
@@ -283,7 +294,14 @@ void shell_composer_close(uint64_t host, uint32_t slot) {
 void shell_composer_look(uint64_t host, uint32_t slot, float points, const float *colors, size_t count) {
     Composer *c = box(host, slot);
     if (!c || count < 20) return;
-    NSColor *(^color)(int) = ^(int i) { return [NSColor colorWithSRGBRed:colors[i * 4] green:colors[i * 4 + 1] blue:colors[i * 4 + 2] alpha:colors[i * 4 + 3]]; };
+    // Blood's colours are linear.
+    CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
+    NSColorSpace *space = [[NSColorSpace alloc] initWithCGColorSpace:linear];
+    CGColorSpaceRelease(linear);
+    NSColor *(^color)(int) = ^(int i) {
+        CGFloat parts[4] = { colors[i * 4], colors[i * 4 + 1], colors[i * 4 + 2], colors[i * 4 + 3] };
+        return [[NSColor colorWithColorSpace:space components:parts count:4] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    };
     c.ink = color(0), c.faint = color(1), c.accent = color(2), c.codeBack = color(3), c.blockBack = color(4);
     c.font = [NSFont systemFontOfSize:points];
     c.insertionPointColor = c.accent;
