@@ -15,9 +15,10 @@
 # After each of them the made-up boards in the lab's own data folder are still there and open in the running app.
 # The lab's Swift app has no boards: how the real one's are taken over is tested in clawban-store (`takeover`).
 #
-# With APPLE_SIGN_IDENTITY set, every build is signed with it and checked by the policy that ships: an Apple Development
-# certificate of that team. Without it the builds are self-signed. macOS won't start a self-signed app that names a team,
-# so then 1, 2 and 4 accept any valid signature, and the team check in 3 stops at "Update ready" for the right team.
+# With APPLE_SIGN_IDENTITY set to an identity's name, every build is signed with it and checked by the policy that ships: an
+# Apple Development certificate of our team. Which certificate that is: signing-identity.py, as in a release.
+# Without it the builds are self-signed. macOS won't start a self-signed app that names a team, so then 1, 2 and 4 accept any
+# valid signature, and the team check in 3 stops at "Update ready" for the right team.
 #
 # One throwaway key signs the manifests and Sparkle's feed, as in a release. It has the form of Sparkle's own key file.
 #
@@ -38,6 +39,9 @@ SWIFT=0.1.900 OLD=0.1.1001 NEW=0.1.1002 BAD=0.1.1003
 TEAM=LABTEAMAAA OTHER_TEAM=LABTEAMBBB
 APPLE=${APPLE_SIGN_IDENTITY:-}
 unset APPLE_SIGN_IDENTITY
+if [ -n "$APPLE" ]; then
+  APPLE=$(scripts/signing-identity.py find "$APPLE" "$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' ../project.yml | head -1)")
+fi
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*"; }

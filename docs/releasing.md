@@ -3,8 +3,7 @@
 **Merging or pushing to `main` publishes a beta.** Copies opted in to beta updates (Settings → Updates → Beta
 updates, off by default) offer it within 30 min. **Merging a PR labelled `release` also releases it to everyone.**
 
-Betas and releases are published only while the repository variable `CLAWBAN_RUNE_RELEASE` is `1`; without it a push to
-`main` is checked and planned, and nothing goes out.
+No switch has to be on for it. How to stop it: ["Stopping releases"](#stopping-releases).
 
 This page is the Mac app (`rust/`). The keys, the feeds' format, the switch from the Swift app and withdrawing a release
 are in [`rust/docs/releasing-rune.md`](../rust/docs/releasing-rune.md). The iPhone app ships to TestFlight from its own workflow: `docs/ios.md`.
@@ -50,11 +49,11 @@ On the push, `.github/workflows/rune-release.yml`:
 
 1. **check**: `rust/scripts/check.sh` again, on the commit that would ship. Then the plan:
    - `scripts/ci-release-plan.sh` compares `main` with the commit the newest build (beta or release) was built from (its
-     body says ``Built from `sha` ``). If only docs, tests, the iPhone app, `.github/`, `*.md` or tooling changed, it
-     prints `none` and no beta is built.
+     body says ``Built from `sha` ``). Only what the app is built from in `rust/` counts. If only docs, tests, the iPhone app,
+     `.github/` or the release scripts changed, it prints `none` and no beta is built.
    - `scripts/ci-promote-plan.sh` prints `promote` when a PR labelled `release` was merged (or a `Release: stable` commit
      landed) after the commit the latest release names as ``Promoted at `sha` ``.
-2. **release**, only after the check, and only with `CLAWBAN_RUNE_RELEASE` set to `1`:
+2. **release**, only after the check, and only on a push to `main`:
    - **Publish beta**: `scripts/rune/publish-update.sh` builds the app signed with the Apple Development identity, signs
      the feeds, creates the prerelease `v0.1.<commit count>` and copies the feeds to `beta-feed`.
    - **Release to everyone**: `scripts/rune/promote-release.sh` promotes the newest beta (see above).
@@ -66,15 +65,25 @@ The run summary shows both plans and the links.
   promotion: a label stays pending until a release records a newer ``Promoted at``.
 - Opt a commit out with `[skip release]` in its message (or a `Release: none` line). Its changes go out with the next
   build that something else triggers.
-- Check the plans before pushing: `CLAWBAN_RUNE_RELEASE=1 ./scripts/ci-release-plan.sh -v` and
-  `CLAWBAN_RUNE_RELEASE=1 ./scripts/ci-promote-plan.sh -v`.
+- Check the plans before pushing: `./scripts/ci-release-plan.sh -v` and `./scripts/ci-promote-plan.sh -v`.
 - After fixing the runner, re-run the failed jobs of the last run (`gh run rerun <id> --failed`), or push again. The
   version is the commit count, and `publish-update.sh` refuses a tag that already exists.
 - Actions → Rune release → Run workflow is a dry run: it builds and signs everything and uploads nothing.
 - **Don't also run `scripts/rune/publish-update.sh` or `scripts/rune/promote-release.sh` by hand after pushing.** Check
-  `gh run list --workflow rune-release.yml -L 3` first. Manual runs are for when the runner is down, with
-  `CLAWBAN_RUNE_RELEASE=1`: `publish-update.sh`, then `promote-release.sh` to release it (`--dry-run` shows what either
+  `gh run list --workflow rune-release.yml -L 3` first. Manual runs are for when the runner is down, on the build
+  Mac and on an up-to-date `main`: `publish-update.sh`, then `promote-release.sh` to release it (`--dry-run` shows what either
   would do).
+
+## Stopping releases
+
+- **Everything**: `gh workflow disable rune-release.yml`. Pushes to `main` are then not checked, built, published or promoted by
+  it, and it can't do a dry run. A run that has started goes on: `gh run list --workflow rune-release.yml -L 3`, and
+  `gh run cancel <id>` if it has to stop. `gh workflow enable rune-release.yml` turns it on again. Nothing is lost: the next push compares with
+  the last published build and the last promotion.
+- **One commit**: `[skip release]` in its message, or a `Release: none` line. For a squash merge that is the message of the squash.
+  It doesn't hold back earlier commits that still wait for a build, and it doesn't stop a promotion.
+
+Neither takes back a beta that is out: ["After a beta is out"](../rust/docs/swap-runbook.md#after-a-beta-is-out).
 
 ## The runner on the build Mac
 
@@ -101,7 +110,9 @@ The run summary shows both plans and the links.
   mkdir -p ~/.clawban-release && mv sparkle-ed25519.key ~/.clawban-release/ && chmod 600 ~/.clawban-release/sparkle-ed25519.key
   ```
 
-- Code signing uses `Apple Development: Sidhartha Premkumar (FE376MLGWE)` from the login keychain. Keep that
+- Code signing uses `Apple Development: Sidhartha Premkumar (FE376MLGWE)` from the login keychain. The keychain may hold
+  several valid certificates with that name: `rust/scripts/signing-identity.py` takes the one of our team that expires last, and the
+  run says which. Updates check the name and the team, so which one it is makes no difference to installed copies. Keep that
   identity (same name) so the Keychain keeps trusting the app's saved secrets across updates. If a keychain dialog
   shows up on the build Mac, the run waits until someone clicks **Always Allow**.
 

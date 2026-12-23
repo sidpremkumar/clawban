@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import time
 import unittest
 
 from support import ROOT, RepoTest, run
@@ -40,7 +41,8 @@ class Scripts(RepoTest):
     def setUp(self):
         super().setUp()
         for file in ["scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh", "scripts/ci-ios-plan.sh", "project.yml",
-                     "rust/apps/mac/rune.toml", "rust/scripts/ed25519.swift", "rust/scripts/bundle-mac.sh"]:
+                     "rust/apps/mac/rune.toml", "rust/scripts/ed25519.swift", "rust/scripts/bundle-mac.sh",
+                     "rust/scripts/signing-identity.py", "rust/scripts/update-lab.sh"]:
             (self.repo / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, self.repo / file)
         shutil.copytree(ROOT / "scripts/rune", self.repo / "scripts/rune")
@@ -69,6 +71,36 @@ class Scripts(RepoTest):
     def save(self, message):
         self.git("add", ".")
         self.git("commit", "-q", "-m", message)
+
+    def tool(self, name, text):
+        """A fake command, found before the real one."""
+        (self.gh / name).write_text(text)
+        (self.gh / name).chmod(0o755)
+
+    def certificates(self, *listed):
+        """Fakes `security` and `openssl` with these identities: (SHA-1, name, team, expiry in days). Listing an expired one is
+        more than the real `security find-identity -v` does."""
+        identities, pems = [], {}
+        for index, (sha1, name, team, days) in enumerate(listed, 1):
+            identities.append(f'  {index}) {sha1} "{name}"')
+            expiry = time.strftime("%b %e %H:%M:%S %Y GMT", time.gmtime(time.time() + days * 86400))
+            pems[sha1] = (f"sha1 Fingerprint={':'.join(re.findall('..', sha1))}\nnotAfter={expiry}\nsubject=\n"
+                          f"    commonName                = {name}\n    organizationalUnitName    = {team}\n")
+        (self.gh / "identities").write_text("\n".join([*identities, f"     {len(identities)} valid identities found", ""]))
+        (self.gh / "certificates").write_text(json.dumps(pems))
+        fake = "#!/usr/bin/python3 -I\nimport json, os, sys\nfolder = os.path.dirname(os.path.abspath(__file__))\n"
+        self.tool("security", fake + """
+if sys.argv[1:] == ["find-identity", "-v", "-p", "codesigning"]:
+    print(open(folder + "/identities").read(), end="")
+elif sys.argv[1:4] == ["find-certificate", "-a", "-c"] and sys.argv[5:] == ["-p"]:
+    for sha1 in json.load(open(folder + "/certificates")):
+        print(f"-----BEGIN CERTIFICATE-----\\n{sha1}\\n-----END CERTIFICATE-----")
+else:
+    sys.exit(f"unexpected security {sys.argv[1:]}")
+""")
+        self.tool("openssl", fake + """
+print(json.load(open(folder + "/certificates"))[sys.stdin.read().splitlines()[1]], end="")
+""")
 
     def key(self, name="manifest.key", form=32):
         """A throwaway key file, of as many bytes as `form`: a seed, or Sparkle's older 96."""
@@ -115,24 +147,24 @@ class Publishing(Scripts):
 
     def test_the_default_key_is_the_sparkle_key_and_the_override_wins(self):
         self.trust(self.public(self.default_key()))
-        done = self.refuses("CLAWBAN_RUNE_RELEASE isn't 1")
+        done = self.refuses("isn't the key in project.yml's SUPublicEDKey")
         self.assertRegex(done.stdout, r"signed with: release key SHA256:[0-9a-f]{64}\n")
         other = self.key()
-        done = self.refuses(f"{other} isn't the key in", CLAWBAN_MANIFEST_KEY_FILE=str(other), CLAWBAN_RUNE_RELEASE="1")
+        done = self.refuses(f"{other} isn't the key in", CLAWBAN_MANIFEST_KEY_FILE=str(other))
         self.assertIn("signed with: lab key", done.stdout)
 
     def test_a_lab_key_in_the_default_place_is_refused(self):
         key = self.default_key()
-        self.refuses("refusing to publish with a lab key", CLAWBAN_RUNE_RELEASE="1")
+        self.refuses("refusing to publish with a lab key")
         # Not even when it is the Sparkle key.
         self.sparkle_trusts(self.public(key))
-        self.refuses("refusing to publish with a lab key", CLAWBAN_RUNE_RELEASE="1")
+        self.refuses("refusing to publish with a lab key")
 
     def test_a_key_that_cannot_sign_manifests_stops_a_real_run_and_a_dry_run_before_the_build(self):
         key = self.default_key(form=96)
         self.trust(self.public(key))
         for args in ([], ["--dry-run"]):
-            done = self.script("rune/publish-update.sh", *args, CLAWBAN_RUNE_RELEASE="1")
+            done = self.script("rune/publish-update.sh", *args)
             self.assertEqual(done.returncode, 1)
             self.assertEqual(done.stderr.count("error:"), 1, done.stderr)
             self.assertIn(f"{key} is in Sparkle's older 96-byte form", done.stderr)
@@ -140,50 +172,50 @@ class Publishing(Scripts):
             self.assertNotIn("Building", done.stdout)
             self.assertFalse((self.repo / "rust/target").exists(), "nothing was built")
         key.write_text("not a key\n")
-        self.refuses("isn't base64", CLAWBAN_RUNE_RELEASE="1")
+        self.refuses("isn't base64")
         self.default_key(form=31)
-        self.refuses("isn't an Ed25519 key", CLAWBAN_RUNE_RELEASE="1")
+        self.refuses("isn't an Ed25519 key")
 
     def test_with_the_right_key_every_other_guard_still_holds(self):
-        def tool(name, text):
-            (self.gh / name).write_text("#!/bin/sh\n" + text)
-            (self.gh / name).chmod(0o755)
-
-        on = {"CLAWBAN_RUNE_RELEASE": "1"}
         key = self.default_key()
         public = self.public(key)
         self.trust(public)
-        self.refuses("CLAWBAN_RUNE_RELEASE isn't 1", CLAWBAN_RUNE_RELEASE="0")
-        self.refuses("isn't the key in project.yml's SUPublicEDKey", **on)
+        self.refuses("isn't the key in project.yml's SUPublicEDKey")
         self.sparkle_trusts(public)
 
         rune = self.repo / "rust/apps/mac/rune.toml"
         shipped = rune.read_text()
         rune.write_text(shipped.replace('id = "com.sidpremkumar.clawban"', 'id = "com.example.other"'))
-        self.refuses("has the bundle id com.example.other", **on)
+        self.refuses("has the bundle id com.example.other")
         rune.write_text(shipped)
 
-        tool("security", "exit 0\n")
-        self.refuses("no signing identity", **on)
-        identity = re.search(r'CODE_SIGN_IDENTITY: "(Apple Development: .*)"', (ROOT / "project.yml").read_text())[1]
-        tool("security", f"echo '  1) 0123 \"{identity}\"'\n")
-        tool("gh", "exit 1\n")
-        self.refuses("gh isn't logged in", **on)
+        project = (ROOT / "project.yml").read_text()
+        identity = re.search(r'CODE_SIGN_IDENTITY: "(Apple Development: .*)"', project)[1]
+        team = re.search(r"DEVELOPMENT_TEAM: (\S+)", project)[1]
+        self.certificates()
+        self.refuses(f'no signing identity "{identity}" of team {team}')
+        self.certificates(("A" * 40, identity, "OTHERTEAM1", 100))
+        self.refuses(f'no signing identity "{identity}" of team {team}')
+        # Two with the name don't stop it: one is chosen.
+        self.certificates(("A" * 40, identity, team, 100), ("B" * 40, identity, team, 200))
+        self.tool("gh", "#!/bin/sh\nexit 1\n")
+        done = self.refuses("gh isn't logged in")
+        self.assertIn("SHA-1 BBBBBBBBBBBB…", done.stderr)
         (self.gh / "gh").write_text(FAKE_GH)
-        self.refuses("there are uncommitted changes", **on)
+        self.refuses("there are uncommitted changes")
 
         self.git("init", "-q", "--bare", self.dir / "origin.git")
         self.git("remote", "add", "origin", self.dir / "origin.git")
         self.git("push", "-q", "origin", "main")
         self.save("The release key")
-        self.refuses("HEAD isn't on origin/main", **on)
+        self.refuses("HEAD isn't on origin/main")
         # The last guard before the build.
         version = self.git("rev-list", "--count", "HEAD")
         self.git("push", "-q", "origin", "main", f"main:refs/tags/v0.1.{version}")
-        self.refuses(f"tag v0.1.{version} already exists", **on)
+        self.refuses(f"tag v0.1.{version} already exists")
 
     def test_a_real_run_with_a_lab_key_refuses_to_start(self):
-        done = self.script("rune/publish-update.sh", CLAWBAN_MANIFEST_KEY_FILE=str(self.key()), CLAWBAN_RUNE_RELEASE="1")
+        done = self.script("rune/publish-update.sh", CLAWBAN_MANIFEST_KEY_FILE=str(self.key()))
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("signed with: lab key", done.stdout)
         self.assertIn("refusing to publish with a lab key", done.stderr)
@@ -191,7 +223,7 @@ class Publishing(Scripts):
         self.assertFalse((self.repo / "rust/target").exists(), "nothing was built")
 
     def test_a_real_run_without_any_key_refuses_to_start(self):
-        done = self.script("rune/publish-update.sh", CLAWBAN_RUNE_RELEASE="1")
+        done = self.script("rune/publish-update.sh")
         self.assertEqual(done.returncode, 1)
         self.assertIn("no manifest key", done.stderr)
         self.assertEqual(self.calls(), [])
@@ -203,12 +235,35 @@ class Publishing(Scripts):
         self.assertEqual(done.returncode, 1)
         self.assertRegex(done.stdout, r"signed with: release key SHA256:[0-9a-f]{64}\n")
         self.assertNotIn(key.read_text().strip(), done.stdout + done.stderr)
-        self.assertIn("CLAWBAN_RUNE_RELEASE isn't 1", done.stderr)
-
-        done = self.script("rune/publish-update.sh", CLAWBAN_MANIFEST_KEY_FILE=str(key), CLAWBAN_RUNE_RELEASE="1")
-        self.assertEqual(done.returncode, 1)
         self.assertIn("no Sparkle key", done.stderr)
         self.assertEqual(self.calls(), [])
+
+    def test_a_dry_run_says_which_key_and_certificate_sign_before_it_builds(self):
+        identity, team = "Apple Development: Someone (ABC)", "TEAMAAAAAA"
+        project = self.repo / "project.yml"
+        text = re.sub(r"(CODE_SIGN_IDENTITY: ).*", lambda m: f'{m[1]}"{identity}"', project.read_text())
+        project.write_text(re.sub(r"(DEVELOPMENT_TEAM: ).*", lambda m: m[1] + team, text))
+        self.certificates(("A" * 40, identity, team, 200), ("B" * 40, identity, team, 100))
+        key = self.default_key()
+        public = self.public(key)
+        self.trust(public)
+        self.sparkle_trusts(public)
+        other = self.script("rune/publish-update.sh", "--dry-run", CLAWBAN_SPARKLE_KEY_FILE=str(self.key()))
+        self.assertIn("isn't the key in project.yml's SUPublicEDKey", other.stderr)
+        self.assertNotIn("Building", other.stdout)
+        # The build itself is a fake that says how it was asked to sign, and fails.
+        shutil.copy(self.repo / "rust/scripts/bundle-mac.sh", self.repo / "rust/scripts/real.sh")
+        (self.repo / "rust/scripts/bundle-mac.sh").write_text(
+            '#!/bin/sh\n[ $# = 0 ] || exec "$(dirname "$0")/real.sh" "$@"\necho "asked for $APPLE_SIGN_IDENTITY"\nexit 1\n')
+        for args in ([], ["--out", str(self.dir / "out")]):
+            done = self.script("rune/publish-update.sh", "--dry-run", *args)
+            self.assertEqual(done.returncode, 1)
+            before = done.stdout[:done.stdout.index("==> Building")]
+            self.assertRegex(before, r"manifests will be signed with: release key SHA256:[0-9a-f]{64}, public key " + re.escape(public))
+            self.assertIn(f"app will be signed with: {identity}, SHA-1 {'A' * 40}\n", before)
+            self.assertIn(f"asked for {'A' * 40}\n", done.stderr)
+            self.assertNotIn(key.read_text().strip(), done.stdout + done.stderr)
+            self.assertEqual(self.calls(), [])
 
     def test_only_a_build_made_to_ship_has_the_installed_apps_identity(self):
         shipped = "com.sidpremkumar.clawban clawban\n"
@@ -217,6 +272,88 @@ class Publishing(Scripts):
                                  ({"CLAWBAN_SHIPPED": "1"}, shipped)]:
             done = run(ROOT / "rust/scripts/bundle-mac.sh", "--identity", env={**self.env, **switch})
             self.assertEqual(done.stdout, identity, switch)
+
+
+class SigningIdentity(Scripts):
+    NAME, TEAM = "Apple Development: Someone (ABC)", "TEAMAAAAAA"
+    OLD, NEW = "A" * 40, "B" * 40
+
+    def find(self, *listed):
+        self.certificates(*listed)
+        return run(self.repo / "rust/scripts/signing-identity.py", "find", self.NAME, self.TEAM, env=self.env, check=False)
+
+    def finds(self, sha1, *listed):
+        done = self.find(*listed)
+        self.assertEqual((done.returncode, done.stdout), (0, sha1 + "\n"), done.stderr)
+        self.assertEqual(done.stderr.count("\n"), 1, "one line")
+        self.assertRegex(done.stderr, rf'"{re.escape(self.NAME)}", SHA-1 {sha1[:12]}…, expires \w+ +\d+ [\d:]+ \d+ GMT')
+        return done.stderr
+
+    def finds_none(self, *listed):
+        done = self.find(*listed)
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn(f'no signing identity "{self.NAME}" of team {self.TEAM}', done.stderr)
+
+    def test_one_match(self):
+        self.assertNotIn("the last to expire", self.finds(self.OLD, (self.OLD, self.NAME, self.TEAM, 100)))
+
+    def test_of_two_with_the_name_the_last_to_expire_signs_in_whatever_order(self):
+        old, new = (self.OLD, self.NAME, self.TEAM, 100), (self.NEW, self.NAME, self.TEAM, 200)
+        for listed in [(old, new), (new, old)]:
+            self.assertIn("the last to expire of 2", self.finds(self.NEW, *listed))
+        same_day = (self.OLD, self.NAME, self.TEAM, 200)
+        self.assertEqual(self.find(new, same_day).stdout, self.find(same_day, new).stdout)
+
+    def test_a_certificate_listed_twice_counts_once(self):
+        one = (self.OLD, self.NAME, self.TEAM, 100)
+        self.assertNotIn("the last to expire", self.finds(self.OLD, one, one))
+
+    def test_another_team_another_name_and_an_expired_one_never_sign(self):
+        one = (self.OLD, self.NAME, self.TEAM, 100)
+        for other in [(self.NEW, self.NAME, "TEAMBBBBBB", 200), (self.NEW, self.NAME, self.TEAM, -1),
+                      (self.NEW, self.NAME + " 2", self.TEAM, 200)]:
+            self.finds(self.OLD, one, other)
+            self.finds_none(other)
+
+    def test_none(self):
+        self.finds_none()
+
+    def test_the_update_lab_finds_it_the_same_way(self):
+        self.certificates((self.OLD, self.NAME, "TEAMBBBBBB", 100))
+        done = run(self.repo / "rust/scripts/update-lab.sh", env={**self.env, "APPLE_SIGN_IDENTITY": self.NAME}, check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(f'no signing identity "{self.NAME}" of team ', done.stderr)
+        self.assertFalse((self.repo / "rust/target").exists(), "it stops before it does anything")
+
+    def test_a_signed_app_has_to_be_one_that_installed_copies_accept(self):
+        app = "com.example.app"
+        own = (f'identifier "{app}" and anchor apple generic and certificate leaf[subject.CN] = "{self.NAME}" and '
+               "certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */")
+
+        bundle = self.dir / "A.app"
+        (bundle / "Contents/MacOS").mkdir(parents=True)
+        (bundle / "Contents/MacOS/helper").touch()
+
+        def check(name=self.NAME, team=self.TEAM, designated=own, refuse="nothing", helper=self.TEAM):
+            self.tool("codesign", f"""#!/bin/sh
+case "$*" in
+  *--verbose=2*/helper) printf '%s\\n' 'Authority={self.NAME}' 'TeamIdentifier={helper}' ;;
+  *--verbose=2*) printf '%s\\n' 'Authority={name}' 'Authority=Apple Root CA' 'TeamIdentifier={team}' ;;
+  *-r-*) printf '%s\\n' 'designated => {designated}' ;;
+  *--verify*'{refuse}'*) echo 'failed to satisfy' >&2; exit 3 ;;
+esac
+""")
+            return run(self.repo / "rust/scripts/signing-identity.py", "check", bundle, app, self.NAME, self.TEAM, env=self.env, check=False)
+
+        self.assertEqual(check().returncode, 0, check().stderr)
+        for done, why in [(check(team="TEAMBBBBBB"), "signed by team TEAMBBBBBB"), (check(team="not set"), "signed by team not set"),
+                          (check(helper="TEAMBBBBBB"), "helper is signed by team TEAMBBBBBB"),
+                          (check(name="Someone else"), 'signed by "Someone else"'),
+                          (check(refuse="subject.CN"), "Swift copies (Sparkle) would refuse"),
+                          (check(refuse="subject.OU"), "Rune copies would refuse"),
+                          (check(designated='cdhash H"00"'), "designated requirement has changed")]:
+            self.assertEqual(done.returncode, 1)
+            self.assertIn(why, done.stderr)
 
 
 class Workflows(unittest.TestCase):
@@ -238,9 +375,24 @@ class Workflows(unittest.TestCase):
         release = texts["rune-release.yml"]
         self.assertNotIn("pull_request:", release)
         job = release[release.index("\n  release:"):release.index("\n  dry-run:")]
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CLAWBAN_RUNE_RELEASE == '1'", job)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'\n      && (needs", job)
         self.assertEqual(release.count("contents: write"), 1)
         self.assertIn("contents: write", job)
+        self.assertIn("on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n\n", release)
+        self.assertNotIn("vars.", release, "no switch outside the repo")
+
+    def test_a_dry_run_has_no_token_to_write_with_and_uploads_nothing(self):
+        release = (ROOT / ".github/workflows/rune-release.yml").read_text()
+        job = release[release.index("\n  dry-run:"):]
+        self.assertIn("if: github.event_name == 'workflow_dispatch'\n", job)
+        self.assertEqual(re.findall(r"permissions:\n((?: {6}.*\n)+)", job), ["      contents: read\n"])
+        self.assertIn("scripts/rune/publish-update.sh --dry-run --out", job)
+        for word in ["GH_TOKEN", "github.token", "secrets.", "upload-artifact", "promote-release"]:
+            self.assertNotIn(word, job)
+
+    def test_the_workflows_parse(self):
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            run("/usr/bin/ruby", "-ryaml", "-e", "YAML.load_file(ARGV[0]).fetch('jobs')", path)
 
 
 class Promoting(Scripts):
@@ -287,28 +439,41 @@ class Promoting(Scripts):
         self.assertEqual(done.returncode, 1)
         self.assertIn("it is a Swift build", done.stderr)
 
-    def test_a_real_run_needs_the_switch(self):
+    def test_a_real_run_only_promotes_from_main(self):
+        self.published(["Clawban-0.1.9.zip", "appcast.xml", "beta.json", "stable.json"])
+        self.git("init", "-q", "--bare", self.dir / "origin.git")
+        self.git("remote", "add", "origin", self.dir / "origin.git")
+        self.git("push", "-q", "origin", "main")
+        self.commit("Not on main", "rust/a.rs")
         done = self.script("rune/promote-release.sh")
         self.assertEqual(done.returncode, 1)
-        self.assertIn("CLAWBAN_RUNE_RELEASE isn't 1", done.stderr)
-        self.assertEqual(self.calls(), [])
+        self.assertIn("HEAD isn't on origin/main", done.stderr)
+        self.assertEqual(self.calls(), ["auth status"])
 
 
 class Plans(Scripts):
-    def plan(self, *files, message="Change", switch=True):
-        """What the release plan says about one commit since the newest build."""
+    def plan(self, *files, message="# Change"):
+        """What the release plan says about one commit since the newest build. The message is also added to the files, and one
+        of them is the plan itself: hence a comment."""
         built = self.git("rev-parse", "--short", "HEAD")
         self.releases([{"tag_name": "v0.1.1", "draft": False, "prerelease": True, "body": f"Built from `{built}` (build `1`)."}])
         self.commit(message, *files)
-        done = self.script("ci-release-plan.sh", "-v", **({"CLAWBAN_RUNE_RELEASE": "1"} if switch else {}))
+        done = self.script("ci-release-plan.sh", "-v")
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 
-    def test_with_the_switch_only_what_the_rune_app_is_built_from_counts(self):
+    def test_only_what_the_app_is_built_from_counts(self):
         for file in ["rust/apps/mac/src/main.rs", "rust/crates/clawban-engine/src/lib.rs", "rust/Cargo.lock",
-                     "rust/bins/clawban-rex-hook/src/main.rs", "rust/scripts/bundle-mac.sh", "rust/apps/mac/rune.toml"]:
+                     "rust/bins/clawban-rex-hook/src/main.rs", "rust/scripts/bundle-mac.sh", "rust/apps/mac/rune.toml",
+                     "rust/crates/clawban-engine/src/crew/texts/captain.md"]:
             self.assertEqual(self.plan(file), "release", file)
         for file in ["rust/docs/releasing-rune.md", "rust/goldens/a/b.png", "rust/crates/clawban-kit/tests/a.rs",
+                     "rust/crates/clawban-integrations/fixtures/linear/a.json", "rust/crates/clawban-engine/examples/a.rs",
+                     "rust/crates/clawban-store/src/testing.rs", "rust/apps/mac/src/shell/goldens.rs",
+                     "rust/apps/mac/src/screens/README.md",
+                     "rust/scripts/signing-identity.py", ".github/workflows/rune-release.yml", ".github/workflows/ci.yml",
+                     "scripts/rune/promote-release.sh", "scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh",
+                     "scripts/beta-notes.py", "scripts/testflight.sh", "Sources/ClawbanIOS/Assets.xcassets/Contents.json",
                      "rust/crates/clawban-engine/src/board/tests.rs", "rust/crates/clawban-engine/src/board_tests.rs",
                      "rust/apps/workbench/src/main.rs", "rust/apps/ios/src/lib.rs", "rust/scripts/tests/test_x.py",
                      "rust/scripts/check.sh", "rust/scripts/sparkle-host/main.swift", "rust/AGENTS.md",
@@ -317,22 +482,15 @@ class Plans(Scripts):
             self.assertEqual(self.plan(file), "none", file)
         self.assertEqual(self.plan("rust/docs/a.md", "rust/crates/a/src/lib.rs"), "release")
         self.assertEqual(self.plan("rust/crates/a/src/lib.rs", message="Later\n\n[skip release]"), "none")
+        self.assertEqual(self.plan("rust/crates/a/src/lib.rs", message="Later\n\nRelease: none"), "none")
 
-    def test_without_the_switch_the_swift_app_counts_as_before(self):
-        for file, plan in [("Sources/Clawban/App.swift", "release"), ("project.yml", "release"), ("docs/a.md", "none"),
-                           ("Tests/A.swift", "none"), ("Sources/ClawbanIOS/A.swift", "none"), ("rust/apps/ios/src/lib.rs", "none"),
-                           ("rust/a.rs", "release")]:
-            self.assertEqual(self.plan(file, switch=False), plan, file)
-
-    def test_a_label_promotes_with_or_without_the_switch(self):
+    def test_a_label_promotes_and_nothing_else_does(self):
         built = self.git("rev-parse", "--short", "HEAD")
         self.releases([{"tag_name": "v0.1.1", "draft": False, "prerelease": False, "body": f"Built from `{built}`."}])
         self.commit("Labelled", "rust/a.rs")
-        for env in ({}, {"CLAWBAN_RUNE_RELEASE": "1"}):
-            self.pull_requests([])
-            self.assertEqual(self.script("ci-promote-plan.sh", **env).stdout, "none\n")
-            self.pull_requests([{"number": 1, "title": "T", "mergeCommit": {"oid": self.git("rev-parse", "HEAD")}}])
-            self.assertEqual(self.script("ci-promote-plan.sh", **env).stdout, "promote\n")
+        self.assertEqual(self.script("ci-promote-plan.sh").stdout, "none\n")
+        self.pull_requests([{"number": 1, "title": "T", "mergeCommit": {"oid": self.git("rev-parse", "HEAD")}}])
+        self.assertEqual(self.script("ci-promote-plan.sh").stdout, "promote\n")
 
     def test_a_label_waits_for_the_next_push_however_many_betas_came_since_the_release(self):
         released = self.git("rev-parse", "--short", "HEAD")
