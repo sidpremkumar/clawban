@@ -12,6 +12,14 @@ layer Rules: data.MissionRules {
     fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
     fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
+        // What follows from a command comes from Clawban, and the command itself was judged.
+        if by is .User | .Clawban { return }
+        let gathers: bool = match command {
+            .Card(.Edit { edits, .. }) => edits.any { edit => edit is .Mission(_) }
+            .Card(.Add { cards, .. }) => cards.any { card => card.edits.any({ edit => edit is .Mission(_) }) }
+            _ => false
+        }
+        if gathers { fail no("An agent puts cards into a mission, or takes them out, only with clawban_update_mission.", "") }
     }
 }
 
@@ -23,15 +31,6 @@ struct Step {
     by: data.Caller
     answer: data.Answer = data.Answer { made: [], notes: [] }
     next: Vec<data.Command> = []
-}
-
-/// What only the user decides, whoever claims to pass it on.
-priv fn is_users_alone(what: data.MissionCommand) -> bool {
-    match what {
-        .Plan { .. } | .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } => true
-        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .SyncToLinear { .. } => true
-        _ => false
-    }
 }
 
 /// What the user may also say in a chat, whose coordinator then records it.
@@ -101,8 +100,12 @@ priv fn Step.ask_review(mut step: Step, m: data.Mission) {
 }
 
 priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.MissionCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-    if is_users_alone(what) && by != .User { fail no("Only the user decides that, in Clawban.", "") }
-    if what is .Propose { board, goal, title, autonomy, milestone } { return propose(mut boards, board, goal, title, autonomy, milestone, now)? }
+    // What has no tool is the user's alone, so a new command is too until `has_tool` names it. `together` asks for each part.
+    if by != .User && !(what is .Together(_)) && !data.Command.Mission(what.clone()).has_tool() { fail no("Only the user decides that, in Clawban.", "") }
+    if what is .Propose { board, goal, title, autonomy, milestone } {
+        if by != .User && by != .Agent && by != (.Captain { board }) { fail no("Only the user or that board's own captain proposes a mission there.", "") }
+        return propose(mut boards, board, goal, title, autonomy, milestone, now)?
+    }
     let .Some(id) = mission_of(what) else { fail no("That command names no mission.", "") }
     let found: Found = find(boards, id)?
     if !may_do(boards, found, id, what, by) { fail no("Only the mission's own coordinator does that, or the board's minion when it reviews or checks.", "") }

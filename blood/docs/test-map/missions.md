@@ -2,9 +2,8 @@
 
 What card 6b carries over, by Rust file. A row that waits says which package brings it.
 
-Five things differ from Rust on purpose. A refusal says why in Clawban's words and has the mission's title, or other text from
-outside, in `quoted`; Rust puts both in one sentence. And the SHA-256 under a digest is Apple's, passed in, so the tests here
-compare the exact text that Rust hashes. The user approves a plan, or sends it back, by its revision: when another one came in
+Four things differ from Rust on purpose. A refusal says why in Clawban's words and has the mission's title, or other text from
+outside, in `quoted`; Rust puts both in one sentence. The user approves a plan, or sends it back, by its revision: when another one came in
 meanwhile they are asked to read it again. Rust takes the newest.
 While a plan waits for the user, an agent changes nothing they read or approve but by a new plan. Rust lets it change the title, goal, base branch and assumptions.
 A stage may name at most 50 write scopes, which Rust doesn't limit: each is held against every file of the repository.

@@ -22,6 +22,37 @@ test "a mission is proposed once, and only so many at a time" {
     assert w.does(.Agent, .Propose { board: nil<base.of.Board>(), goal: "Elsewhere", title: .None, autonomy: .None, milestone: .None }).contains("board no longer exists")
 }
 
+test "no agent takes a card out of an open mission, or puts it into one, by editing or adding the card" {
+    let w: World = World.new()?
+    let board: base.Id<base.of.Board> = board_id()
+    let card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 4, lo: 1 } }
+    let ways: Vec<Option<base.Id<base.of.Mission>>> = [.None, .Some(mission_id())]
+    for to in ways {
+        let edits: Vec<data.CardEdit> = [.Notes("n"), .Mission(to)]
+        for what in [data.Command.Card(.Edit { card, edits: edits.clone() }), .Card(.Add { board, cards: [data.CardDraft { title: "t", column: .None, local_only: false, edits: edits.clone(), id: .None }] })] {
+            for by in [mate(), data.Caller.Agent, .Captain { board }, .Minion { board }, .CardAgent { board, card }] { assert w.leaves(by, what).starts_with("An agent puts cards into a mission") }
+            assert w.leaves(.User, what) == "" && w.leaves(.Clawban, what) == ""
+        }
+    }
+    assert w.leaves(mate(), .Card(.Edit { card, edits: [.Notes("n")] })) == ""
+}
+
+test "who may propose a mission on a board, and what no agent sends at all" {
+    let (id, board): (base.Id<base.of.Mission>, base.Id<base.of.Board>) = (mission_id(), board_id())
+    let callers: Vec<(data.Caller, bool)> = [
+        (.User, true), (.Agent, true), (.Captain { board }, true), (.Captain { board: nil<base.of.Board>() }, false), (mate(), false), (.Minion { board }, false)
+        (.CardAgent { board, card: nil<base.of.Card>() }, false), (.Clawban, false)
+    ]
+    for (by, may) in callers {
+        let w: World = World.new()?
+        let said: str = w.does(by, .Propose { board, goal: "Find water", title: .None, autonomy: .None, milestone: .None })
+        assert if may { said == "" } else { said.starts_with("Only the user") }
+        for what in [data.MissionCommand.ShowLive { board, mission: .Some(id) }, .RequestReview { mission: id }, .RequestChecks { mission: id, by: .Mate }] {
+            assert by == .User || w.does(by, what).starts_with("Only the user decides that")
+        }
+    }
+}
+
 test "the user says not now to a proposal" {
     let w: World = World.new()?
     w.phase(.Proposed)
@@ -104,8 +135,8 @@ test "nothing an agent sends changes a plan that waits, but a new plan" {
     let w: World = World.new()?
     let id: base.Id<base.of.Mission> = mission_id()
     assert w.does(mate(), submitting(numbered(2), [.Acceptance([criterion("AC-1", "S1")])])) == ""
-    let (seat, m): (data.Coordinator, data.Mission) = (data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-min" } }, w.m())
-    w.boards.boards[0].value.minion = .Some(json.keep(seat))
+    w.gets_minion()
+    let m: data.Mission = w.m()
     m.questions = [json.keep(data.Question { id: nil<base.of.Question>(), question: "Which edit wins?" })]
     w.set(m)
     let card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 4, lo: 1 } }
@@ -115,7 +146,7 @@ test "nothing an agent sends changes a plan that waits, but a new plan" {
         .Answer { mission: id, question: nil<base.of.Question>(), answer: "The last" }, .Ask { mission: id, question: data.QuestionDraft { question: "Another?" } }
         .Prove { mission: id, stage: .Some("S1"), card: .None, proof: "Saw it", head: .Some("abc1234567890"), meets: [data.PassingDraft { id: "AC-1", evidence: .Some("Saw it") }] }
         .Amend { mission: id, amendment: data.AmendmentDraft { affected_stages: ["S1"], reason: "r", summary: "s" } }, .Continue { mission: id, stage: .None }
-        .Check { mission: id, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Fine" } }, .RequestChecks { mission: id, by: .Mate }
+        .Check { mission: id, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Fine" } }, .RequestChecks { mission: id, by: .Mate }, .RequestReview { mission: id }
     ]
     for change in edits { refused.push(.Edit { mission: id, edits: [change.clone()] }) }
     let free: Vec<data.MissionCommand> = [.Edit { mission: id, edits: [.Notes("Changed")] }]

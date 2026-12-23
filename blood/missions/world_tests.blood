@@ -30,6 +30,9 @@ fn World.m(w: World) -> data.Mission { w.boards.missions.values_view()[0][0].val
 fn World.set(mut w: World, m: data.Mission) { w.boards.missions.with_value_mut(0) { mut all => all[0].value = m.clone() } }
 fn World.phase(mut w: World, phase: data.Phase) { let m: data.Mission = w.m(); m.phase = phase; w.set(m) }
 
+/// The board has a minion.
+fn World.gets_minion(mut w: World) { w.boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-min" } })) }
+
 /// Does it, or says why not. A refusal that changed something says so instead.
 fn World.does(mut w: World, by: data.Caller, what: data.MissionCommand) -> str { w.runs(by, .Mission(what.clone())) }
 
@@ -87,8 +90,15 @@ fn missing(text: str, parts: Vec<str>) -> Vec<str> { parts.filter { p => !text.c
 
 const LATER: base.Moment = base.Moment { ms: 1_772_400_000_000 }
 
-/// Stands in for Apple's SHA-256 where a test only asks whether two plans differ.
-layer Folded: Hashes {
+/// Why a command that isn't about a mission may not happen, or nothing.
+fn World.leaves(w: World, by: data.Caller, command: data.Command) -> str {
+    provide { Folded, Rules } {
+        if (try data.MissionRules.allows(w.boards, w.settings, w.seen(), command, by)) is .Err(refused) { refused.why.clone() } else { "" }
+    }
+}
+
+/// Stands in for Apple's SHA-256 where a test only asks whether two plans differ: only a test itself may call Apple's, no helper.
+layer Folded: outside.Hashes {
     fn sha256(bytes: Vec<u8>) -> Vec<u8> {
         let sum: u64 = 7
         for b in bytes { sum = (sum * 257 + b.to_u64() + 1) % 1_000_000_007 }
