@@ -202,7 +202,7 @@ priv fn Step.poll(mut step: Step, mut m: data.Mission) {
 /// A message that is owed until it got through.
 priv fn Step.owe(mut step: Step, m: data.Mission, to_minion: bool, text: str, note: data.MissionNote) {
     let seat: data.Seat = if to_minion { .Minion } else if has_mate(m) { .MissionMate(m.id) } else { .Captain }
-    step.next.push(.Crew(.Tell { board: step.board.id, seat, card: .None, text: text.clone(), note: .Some(data.Owed { mission: m.id, note }) }))
+    step.next.push(.Crew(.Tell { board: step.board.id, seat, card: .None, text: text.clone(), notes: [.Mission { mission: m.id, note }] }))
 }
 
 /// Without a minion the coordinator reviews the plan itself, which it hears when it hands it in.
@@ -325,7 +325,7 @@ priv fn show_live(mut boards: data.Workspace, settings: data.Settings, board: ba
     if boards.boards[b].value.captain.is_some() && !has_mate(m) {
         let old: Option<str> = .None
         for other in all[..] { if before == .Some(other.value.id) { old = .Some(other.value.title.clone()) } }
-        out.next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: focus(m, old), note: .None }))
+        out.next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: focus(m, old), notes: [] }))
     }
     boards.boards[b].value.live_mission_id = mission
     out
@@ -347,7 +347,7 @@ fn Step.tell(mut step: Step, m: data.Mission, text: str) {
         _ => false
     }
     if is_asking { step.answer.notes.push(text.clone()); return }
-    step.next.push(.Crew(.Tell { board: step.board.id, seat: if has_mate(m) { .MissionMate(m.id) } else { .Captain }, card: .None, text: text.clone(), note: .None }))
+    step.next.push(.Crew(.Tell { board: step.board.id, seat: if has_mate(m) { .MissionMate(m.id) } else { .Captain }, card: .None, text: text.clone(), notes: [] }))
 }
 
 /// Shows the user a notification that opens the mission.
