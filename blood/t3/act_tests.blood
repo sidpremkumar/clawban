@@ -6,7 +6,7 @@ INSERT INTO orchestration_v2_projection_messages VALUES ('m2', '{\"text\":\"firs
 INSERT INTO orchestration_v2_projection_runs VALUES ('r1', 't', 1, 'running', NULL, '{}'),
   ('r3', 't', 3, 'queued', NULL, '{\"userMessageId\":\"m3\",\"queuePosition\":3}'), ('r2', 't', 2, 'queued', NULL, '{\"userMessageId\":\"m2\",\"queuePosition\":2}');"
 
-priv fn set(run: str, status: str) -> str { "UPDATE orchestration_v2_projection_runs SET status = '$status' WHERE run_id = '$run'" }
+fn set(run: str, status: str) -> str { "UPDATE orchestration_v2_projection_runs SET status = '$status' WHERE run_id = '$run'" }
 priv fn sent() -> World { World { ran: [outside.Ran { status: 0, output: "", errors: "" }] } }
 priv fn send(text: str, deliver: data.Deliver) -> outside.AgentAct { .Send { text: text.clone(), deliver } }
 
@@ -19,8 +19,10 @@ test "each act is the command T3 knows for it" {
             ("t", send("Stop", .Steer), "\"attachments\":[],\"createdBy\":\"agent\",\"creationSource\":\"mcp\",\"deliveryIntent\":\"steer\",\"dispatchMode\":{\"type\":\"queue_after_active\"},\"messageId\":\"ID\",\"text\":\"Stop\",\"threadId\":\"t\",\"type\":\"message.dispatch\""),
             ("t", .Stop, "\"holdQueue\":true,\"reason\":\"Stopped by the user\",\"runId\":\"r1\",\"threadId\":\"t\",\"type\":\"run.interrupt\""),
             ("t", .Unsend { message: "r3" }, "\"runId\":\"r3\",\"threadId\":\"t\",\"type\":\"queued-run.cancel\""),
-            ("thread-maps", .SetModel { model: data.T3Model { model: "claude-haiku-5-5", provider: "claudeAgent" } }, "\"modelSelection\":{\"instanceId\":\"claudeAgent\",\"model\":\"claude-haiku-5-5\"},\"threadId\":\"thread-maps\",\"type\":\"thread.model-selection.set\""),
-            ("thread-maps", .SetModel { model: data.T3Model { model: "gpt-6", provider: "codex" } }, "\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-6\"},\"threadId\":\"thread-maps\",\"type\":\"provider.switch\""),
+            ("thread-maps", .SetModel { model: data.T3Model { model: "claude-haiku-5-5", provider: "claudeAgent" }, options: [] }, "\"modelSelection\":{\"instanceId\":\"claudeAgent\",\"model\":\"claude-haiku-5-5\"},\"threadId\":\"thread-maps\",\"type\":\"thread.model-selection.set\""),
+            ("thread-maps", .SetModel { model: data.T3Model { model: "gpt-6", provider: "codex" }, options: [] }, "\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-6\"},\"threadId\":\"thread-maps\",\"type\":\"provider.switch\""),
+            ("thread-maps", .SetModel { model: data.T3Model { model: "opus-1", provider: "claudeAgent" }, options: [option("effort", "low"), option("fast", "true")] }, "\"modelSelection\":{\"instanceId\":\"claudeAgent\",\"model\":\"opus-1\",\"options\":[{\"id\":\"effort\",\"value\":\"low\"},{\"id\":\"fast\",\"value\":true}]},\"threadId\":\"thread-maps\",\"type\":\"thread.model-selection.set\""),
+            ("t", .Push { message: "r3", deliver: .Steer }, "\"queuedRunId\":\"r3\",\"targetRunId\":\"r1\",\"threadId\":\"t\",\"type\":\"queued-message.promote-to-steer\""),
             ("thread-maps", .Restart, "\"providerSessionId\":\"session-maps\",\"reason\":\"client-requested\",\"threadId\":\"thread-maps\",\"type\":\"provider-session.detach\""),
         ] {
             let it = went(World {}, BUSY, id, what)?
@@ -29,6 +31,11 @@ test "each act is the command T3 knows for it" {
         }
         // An idle thread has nothing to stop.
         assert went(World {}, BUSY, "thread-sharing", .Stop)?.said.is_empty()
+        // Clawban lets go of it by itself, and a message that waits for the turn's end does so already.
+        for what in [outside.AgentAct.LetGo, .Push { message: "r3", deliver: .AfterTurn }] {
+            let it = went(World {}, BUSY, "t", what)?
+            assert it.failed.is_none() && it.said.is_empty()
+        }
         let after = went(sent(), BUSY, "t", send("Hello\nthere", .AfterTurn))?
         assert after.failed.is_none() && after.said == ["t3 thread send t - < Hello\nthere"]
     }
@@ -39,7 +46,9 @@ test "what can't be done any more is refused, and nothing is sent" {
         for (what, fault, why) in [
             (outside.AgentAct.Settle(true), outside.Fault.Refused, "This thread is still running. Settle it once the agent has finished."),
             (.Unsend { message: "r1" }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
+            (.Push { message: "r1", deliver: .Interrupt }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
             (.Answer { request: "item-maps-8", picked: [], text: .Some("x") }, .NotFound, "That question isn't open any more."),
+            (.SetModel { model: data.T3Model { model: "opus-1", provider: "claudeAgent" }, options: [option("effort", "huge")] }, .Refused, "The model Opus doesn't take \"huge\" for \"effort\". It takes low, high."),
         ] {
             let it = went(World {}, BUSY, "t", what)?
             assert it.failed == .Some(failed(fault, why)) && it.said.is_empty()
@@ -50,16 +59,18 @@ test "what can't be done any more is refused, and nothing is sent" {
 test "nothing gets past a dry run" {
     provide { std.sys.Host, Sqlite, Writer } {
         for (id, what) in [
-            ("t", outside.AgentAct.Settle(false)), ("t", .Rename(.None)), ("t", .Stop), ("t", .Unsend { message: "r3" }), ("thread-maps", .Restart),
-            ("t", send("Hi", .Steer)), ("t", send("Hi", .AfterTurn)), ("t", send("Hi", .Interrupt)), ("t", .SetModel { model: data.T3Model { model: "m", provider: "p" } }),
+            ("t", outside.AgentAct.Settle(false)), ("t", .Rename(.None)), ("t", .Stop), ("t", .Unsend { message: "r3" }), ("t", .Push { message: "r3", deliver: .Steer }), ("thread-maps", .Restart),
+            ("t", send("Hi", .Steer)), ("t", send("Hi", .AfterTurn)), ("t", send("Hi", .Interrupt)), ("t", .SetModel { model: data.T3Model { model: "m", provider: "p" }, options: [] }),
             ("thread-cleanup", .Answer { request: "item-cleanup-1", picked: ["Decline"], text: .None }),
             ("thread-weather", .Answer { request: "item-weather-1", picked: [], text: .Some("s3cr3t") }),
         ] {
             for token in [Option<str>.Some("sample-token"), .None] {
-                let it = went(World { token: token.clone(), dry: true, ..sent() }, BUSY, id, what)?
-                assert it.said.is_empty() && it.token == token
-                // Without a token some fail before the gate.
-                if it.failed is .Some(why) { assert why.fault == .DryRun || token.is_none() && why.fault == .NotReady } else { assert false }
+                for by_user in [false, true] {
+                    let it = went(World { token: token.clone(), dry: true, by_user, ..sent() }, BUSY, id, what)?
+                    assert it.said.is_empty() && it.token == token
+                    // Without a token some fail before the gate.
+                    if it.failed is .Some(why) { assert why.fault == .DryRun || token.is_none() && why.fault == .NotReady } else { assert false }
+                }
             }
         }
     }
@@ -92,6 +103,21 @@ test "a message sent past the queue comes next" {
 }
 
 fn failure_of(it: Went) -> outside.Failed { if it.failed is .Some(why) { why.clone() } else { failed(.Refused, "It didn't fail.") } }
+
+test "a message that waits is pushed in front, and what half worked says so" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let push: outside.AgentAct = .Push { message: "r3", deliver: .Interrupt }
+        let held = went(World { pauses: [set("r1", "interrupted")] }, BUSY, "t", push)?
+        assert held.failed.is_none() && kinds(held) == ["queued-run.reorder", "run.interrupt", "queued-run.start"]
+        // With no turn it starts, whichever way it was to go.
+        let idle = "$BUSY${set("r1", "completed")};"
+        for deliver in [data.Deliver.Steer, .Interrupt] { assert kinds(went(World {}, idle, "t", .Push { message: "r3", deliver })?) == ["queued-run.start"] }
+        // Refused at once, nothing has changed. After T3 has moved it, something has.
+        assert failure_of(went(World { plays: [.Refuses("no")] }, BUSY, "t", push)?).fault == .Refused
+        let half = failure_of(went(World { plays: [.Does, .Refuses("no")] }, BUSY, "t", push)?)
+        assert half.fault == .TimedOut && half.quoted == "no" && half.why.starts_with("The message is the first in T3's queue now")
+    }
+}
 
 test "a message that was sent never counts as not sent" {
     provide { std.sys.Host, Sqlite, Writer } {
