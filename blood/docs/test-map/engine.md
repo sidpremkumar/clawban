@@ -22,7 +22,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-engine/src/outbox/mail.rs` `a_question_nobody_waits_on_any_more_is_forgotten` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/mail.rs` `a_question_nobody_waits_on_any_more_is_forgotten` | `rules/waiting_tests.blood` "whoever wrote to an agent hears its answer once, while the card has that agent and its board" |
 | `clawban-engine/src/outbox/tests.rs` `it_comes_back_from_disk_as_it_was_in_a_file_only_the_user_can_read` | `engine/outbox_tests.blood` "an engine that ends before, during or after a send loses no message and sends none twice" |
 | `clawban-engine/src/outbox/tests.rs` `a_file_that_cannot_be_read_is_an_error_and_never_replaced` | not covered: the messages are in `workspace.json`, and one rule in `store` refuses a file that can't be read |
 | `clawban-engine/src/outbox/tests.rs` `the_swift_apps_outbox_is_read` | not covered: the Swift app's data isn't taken over: one rule in `store` refuses it |
@@ -31,13 +31,13 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/outbox/tests.rs` `a_failed_send_waits_then_goes_again_with_new_lines_behind_it` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
 | `clawban-engine/src/outbox/tests.rs` `the_fifth_failure_makes_a_dead_letter` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
 | `clawban-engine/src/outbox/tests.rs` `dead_letters_go_again_ahead_of_newer_lines` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
-| `clawban-engine/src/outbox/tests.rs` `dropping_a_thread_forgets_its_batches_and_says_which_events_were_in_them` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `events_belong_to_their_own_lines` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/tests.rs` `dropping_a_thread_forgets_its_batches_and_says_which_events_were_in_them` | `engine/notes_tests.blood` "completing a board forgets its messages, and neither a send that ends later nor opening it again brings one back" |
+| `clawban-engine/src/outbox/tests.rs` `events_belong_to_their_own_lines` | `engine/notes_tests.blood` "all that a message had to say counts as told once it arrived, in the save it is gone with, and what is refused takes nothing from the rest" |
 | `clawban-engine/src/outbox/tests.rs` `a_batch_held_back_keeps_its_attempts` | `engine/outbox_tests.blood` "messages for one seat go in their order, and those that wait go together" |
 | `clawban-engine/src/outbox/tests.rs` `a_new_thread_takes_over_what_waits_for_the_old_one` | `engine/outbox_tests.blood` "a message goes to whoever has the seat then, and is given up when nobody has it" |
 | `clawban-engine/src/outbox/tests.rs` `only_the_newest_hundred_dead_letters_are_kept` | `engine/outbox_tests.blood` "the newest hundred that were given up are kept" |
 | `clawban-engine/src/outbox/tests.rs` `a_card_that_goes_hands_off_takes_back_only_its_own_lines` | `engine/outbox_tests.blood` "a card that goes hands-off takes back only its own lines, and not what is just being sent" |
-| `clawban-engine/src/outbox/tests.rs` `no_line_is_lost_or_overtaken` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/tests.rs` `no_line_is_lost_or_overtaken` | `engine/notes_tests.blood` "no line is lost or there twice, and a seat never gets two messages at once, whatever happens in between" |
 
 ## The one way out
 
@@ -45,7 +45,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | --- | --- |
 | `clawban-engine/src/outbound/tests.rs` `a_dry_run_reaches_no_runtime_github_or_linear` | later: step 6: `engine`: the gate |
 | `clawban-engine/src/outbound/tests.rs` `with_leave_every_act_is_done` | later: step 6: `engine`: the gate |
-| `clawban-engine/src/outbound/tests.rs` `a_linear_project_is_made_once_with_leave_and_not_in_a_dry_run` | later: step 6: `engine`: the gate |
+| `clawban-engine/src/outbound/tests.rs` `a_linear_project_is_made_once_with_leave_and_not_in_a_dry_run` | `engine/first_tests.blood` "a new project is made in Linear, then its board in one change with the link", `engine/first_tests.blood` "without its project there is no board, and when nobody knows whether it was made, that is said"; the gate itself is `outside.DryRun` |
 | `clawban-engine/src/outbound/tests.rs` `an_answer_is_written_down_without_what_it_says` | later: step 6: `engine`: the gate |
 | `clawban-engine/src/outbound/tests.rs` `what_only_t3_can_do_is_refused_for_a_pane_in_rex` | `rex/agents_tests.blood` "what Rex can't do is refused" |
 | `clawban-engine/src/outbound/tests.rs` `live_is_refused_for_imported_boards_while_the_shipped_app_has_its_data_open` | later: step 6: `engine`: whether an `origin` in the file still counts |

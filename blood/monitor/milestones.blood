@@ -23,9 +23,7 @@ struct Compared {
 /// Without what Linear changes by itself: spaces and the ends of lines.
 priv fn even(text: str) -> str { std.text.join([word.clone() for word in std.text.split_whitespace(text)], " ") }
 
-/// Whether the user is reading its plan, or the new one. Nothing may change under their eyes then.
-priv fn waits(m: data.Mission) -> bool { m.phase == .Approve || m.amendments.any { a => a.value.status == .Pending } }
-priv fn may_write(m: data.Mission) -> bool { m.phase is .Build | .Checks | .Done && !waits(m) }
+priv fn may_write(m: data.Mission) -> bool { m.phase is .Build | .Checks | .Done && !m.is_being_read() }
 
 /// Its milestone, if that is in this project. A board that moved to another one gets a new milestone there.
 priv fn milestone_of(m: data.Mission, project: base.TextId<base.of.LinearProject>) -> Option<data.MissionLinear> {
@@ -81,12 +79,12 @@ pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> M
     for m in synced {
         if milestone_of(m, project) is .Some(to) {
             let .Some(there) = listed.find({ l => l.id == to.milestone_id.text }) else {
-                if !is_whole || waits(m) { continue }
+                if !is_whole || m.is_being_read() { continue }
                 done.said.push(.MilestoneGone { mission: m.id, milestone: to.milestone_id.clone(), project: project.clone() })
                 trouble.push("Mission “${m.title}”: its Linear milestone was deleted, so sync was turned off.")
                 continue
             }
-            if waits(m) { continue }
+            if m.is_being_read() { continue }
             let c: Compared = compare(m, to, there)
             if c.is_torn { trouble.push("Mission “${m.title}”: its goal was changed here and in Linear, so neither was changed. Make them the same to sync it again.") }
             if c.write.clone() is .Some((name, goal)) {

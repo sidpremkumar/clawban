@@ -90,6 +90,23 @@ class Lines(unittest.TestCase):
                 self.assertIn(printed, said.getvalue())
 
 
+class Deps(unittest.TestCase):
+    def test_what_is_only_for_tests_stands_in_test_deps(self):
+        table = "| `a` | `b`, `c`, `d` | no | What it is. `c` and `d` only for its tests |\n"
+        dep = lambda name: f'Dep {{ name: "{name}", source: .Path {{ path: "../{name}" }}, caps: [.Fs] }}'
+        late = lambda name: f"a/package.blood: {name} is only for the tests of a, so it belongs in test_deps"
+        for product, tests, found in (("b", "cd", []), ("bc", "d", [late("c")]), ("bcd", "", [late("c"), late("d")]), ("", "bc", []), ("b", "e", ["a/package.blood: a may not depend on e"])):
+            lists = [f"deps: [{' '.join(map(dep, product))}]", f"test_deps: [{' '.join(map(dep, tests))}]"]
+            for order in (lists, lists[::-1]):
+                with self.subTest(product=product, tests=tests, order=order), tempfile.TemporaryDirectory() as folder:
+                    root = pathlib.Path(folder)
+                    (root / "a").mkdir()
+                    (root / "a/package.blood").write_text('Package {\n name: "a", caps: []\n ' + "\n ".join(order) + "\n}\n")
+                    (root / "AGENTS.md").write_text(table)
+                    with mock.patch.multiple(facts, ROOT=root, files=lambda: ["a/package.blood"]):
+                        self.assertEqual(facts.deps(), found)
+
+
 class Colours(unittest.TestCase):
     def test_no_package_thins_a_finished_colour(self):
         table = "| `a` | none | no |\n"

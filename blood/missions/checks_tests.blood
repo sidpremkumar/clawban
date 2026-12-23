@@ -37,7 +37,7 @@ test "the minion is asked for a review until that got through" {
 test "a note names its mission, whoever is told" {
     let w: World = submitted_to_minion()?
     assert w.notices(.LookAtMissions { board: board_id() }) == ""
-    assert w.last.next.any({ c => c is .Crew(.Tell { seat: .Minion, note: .Some(owed), .. }) && owed == data.Owed { mission: mission_id(), note: .ReviewAsked(1) } })
+    assert w.last.next.any({ c => c is .Crew(.Tell { seat: .Minion, notes, .. }) && notes == [data.Owed.Mission { mission: mission_id(), note: .ReviewAsked(1) }] })
 }
 
 test "a review counts only for the plan it read" {
@@ -168,7 +168,7 @@ test "cancelling stops nothing that runs, and deletes only what nothing was star
         assert deleted == (if delete { [.Card(.Delete { card: w.card_id(0) })] } else { [] })
         assert w.last.next.filter({ c => c is .Card(.Edit { .. }) }).len() == 5
         let text: str = w.told()
-        assert missing(text, ["it was in Plan", "start no more agents", "did not stop: \"Stage 2\"."]) == [] && text.contains("1 unstarted card was deleted") == delete
+        assert missing(text, ["it was in Plan", "start no more agents", "did not stop: \"Stage 2\", \"Stage 3\"."]) == [] && text.contains("1 unstarted card was deleted") == delete
         assert w.m().phase == .Cancelled && w.m().questions.is_empty() && w.m().stages.all({ s => s.value.card_id.is_none() })
         assert w.does(.User, .Cancel { mission: mission_id(), delete_unstarted: delete }).contains("can't happen there") && w.looks() == ""
     }

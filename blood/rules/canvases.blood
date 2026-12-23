@@ -50,8 +50,11 @@ priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, 
             linked.retain({ old => old.value.id != canvas })
             boards.boards[b].value.linked_canvases = linked
         }
-        .Draw { board, canvas, .. } => {
+        .Draw { board, canvas, width, scale, .. } => {
             let _ = canvas_at(boards.boards[board_at(boards, board)?].value, canvas)?
+            // Whether the file may be written the engine says, which looks at it.
+            if width < 320 || width > 2400 { fail data.Refused { why: "A picture is 320 to 2400 wide." } }
+            if scale < 1 || scale > 3 { fail data.Refused { why: "A picture's scale is 1, 2 or 3." } }
             next = [.Canvas(command.clone())]
         }
     }
