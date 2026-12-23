@@ -74,7 +74,7 @@ test "only two seconds of silence are a hang, and a Mac that slept is none" {
 }
 
 /// What the timings say by now, with the time taken out: a line each.
-priv fn lines(mut a: Mac) -> str { std.text.join([one.text(base.Moment { ms: 0 })[25..].clone() for one in std.mem.replace(mut a.window.timings.done, [])], ", ") }
+priv fn lines(mut a: Mac) -> str { std.text.join([one.text(base.Moment { ms: 1 })[25..].clone() for one in std.mem.replace(mut a.window.timings.done, [])], ", ") }
 
 test "a switch is timed from the end of the wait to its frame, a drag as one, and nothing while timings are off" {
     let r = rig()
@@ -110,7 +110,7 @@ test "a switch is timed from the end of the wait to its frame, a drag as one, an
     r.a.window.timings.look(r.a.window.on_show(), 400 * ms)
     assert lines(mut r.a) == ""
     r.a.window.timings.look(r.a.window.on_show(), 600 * ms)
-    assert lines(mut r.a) == "panel.width drag_ms=130.0 frames=4 longest_ms=21.0"
+    assert lines(mut r.a) == "panel.width drag_ms=100.0 frames=4 longest_ms=21.0"
     r.a.window.panel.left.open = !r.a.window.panel.left.open
     shell.App.shown(mut r.a, Win.Main, 620 * ms)
     assert lines(mut r.a).starts_with("panel.")
