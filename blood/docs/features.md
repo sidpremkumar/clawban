@@ -43,18 +43,19 @@ line here is open**, that is until every line says "merged".
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
-| Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
+| Settings: what Rex still needs, line by line | 8 | 6e | in PR #653 | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
-| The Inbox | 8 | 6a | being built | – |
+| The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
+| The Inbox: the message board | 8 | 6a | being built | 150 / 80 |
 | Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
-| Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | in PR #645 |  |
+| Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
 | Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |

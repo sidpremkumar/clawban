@@ -73,10 +73,10 @@ pub fn Sent.trouble_of(s: Sent, key: str) -> Option<Trouble> { s.troubles.find({
 /// For the line under a form.
 pub fn Trouble.line(t: Trouble) -> str { if t.quoted == "" { t.why.clone() } else { "${t.why} ${t.quoted}" } }
 
-/// The next page of the rows is here.
-pub fn Sent.news(mut s: Sent) {
-    s.asked.retain({ one => !one.is_over })
-    for i in 0..s.asked.len() { s.asked[i].had_news = true }
+/// The next page of the rows is here. With `about`, only of those whose key starts so.
+pub fn Sent.news(mut s: Sent, about: str = "") {
+    s.asked.retain({ one => !(one.is_over && one.key.starts_with(about)) })
+    for i in 0..s.asked.len() { if s.asked[i].key.starts_with(about) { s.asked[i].had_news = true } }
 }
 
 /// Forgets the drafts of what isn't asked any more, and a secret once another row is picked.

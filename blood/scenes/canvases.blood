@@ -33,7 +33,7 @@ fn CanvasesScene.new() -> CanvasesScene {
     let row = data.Board { created_at: DRAWN, id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: 1 } }, name: "Harbour", sort_order: json.Order { value: 1.0 } }
     row.linked_canvases = [json.keep(data.LinkedCanvas { added_at: DRAWN, id: base.TextId<base.of.Canvas> { text: "roadmap-1" }, title: "Roadmap" })]
     let a = CanvasesScene { s: screens.canvases.Screen.new(all.child("canvases"), all.child("above"), CANVAS_SLOT), board: data.BoardPage { board: row }, page }
-    a.s.now = DRAWN
+    a.s.page.now = DRAWN
     a.s.show(a.board.clone(), a.page.clone(), .None)
     a.read()
     a
@@ -57,8 +57,13 @@ fn CanvasesScene.asks(mut a: CanvasesScene) -> Vec<shell.Ask<Win, Msg>> {
             .Menu { of, x, y } => out.push(.Menu { win: .Main, x, y, menu: a.s.menu(of, { what => Msg.Canvases { what: what.clone() } }) })
             .Copy { text } => out.push(.Copy { text: text.clone() })
             .Do(command) => { a.obey(command); did = true }
-            .Again(_) => a.had = .None
-            .Ask { query, minutes } => a.s.answered(query, minutes, .Err(data.Refused { why: data.GRAFANA_UNSET }))
+            _ => ()
+        }
+    }
+    for one in std.mem.replace(mut a.s.page.outs, []) {
+        match one {
+            .Again => a.had = .None
+            .Ask { query, minutes } => a.s.page.answered(query, minutes, .Err(data.Refused { why: data.GRAFANA_UNSET }))
             .Tell { slot, name, json } => out.push(.Tell { win: .Main, slot, name: name.clone(), json: json.clone() })
             _ => ()
         }
@@ -74,9 +79,9 @@ fn CanvasesScene.read(mut a: CanvasesScene) {
     if id == a.had { return }
     a.had = id.clone()
     let .Some(canvas) = id else { return }
-    let what: screens.canvases.Got = .Failed { why: "Nobody has drawn it yet." }
+    let what: screens.page.Got = .Failed { why: "Nobody has drawn it yet." }
     for r in a.page.canvases {
-        for (name, html) in DRAWINGS { if r.canvas.id == canvas && canvas.text == name { what = .Page(data.CanvasPage { canvas: r.canvas.clone(), html: html.clone() }) } }
+        for (name, html) in DRAWINGS { if r.canvas.id == canvas && canvas.text == name { what = .Page(screens.page.Source.of(data.CanvasPage { canvas: r.canvas.clone(), html: html.clone() })) } }
     }
     a.s.came(canvas, move what)
 }
