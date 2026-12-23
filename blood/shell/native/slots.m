@@ -2,7 +2,7 @@
 // Blood puts both in one transaction, so a view never trails what is drawn around it.
 #import "shell.h"
 
-typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius; } SlotAt;
+typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius; uint32_t over; } SlotAt;
 
 // Cuts its view off where the slot's surroundings do, such as a scrolling list's edge.
 @interface ShellSlot : NSView
@@ -20,6 +20,36 @@ typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w,
 @end
 
 static ShellSlot *slot_in(NSView *view) { return [view isKindOfClass:ShellSlot.class] ? (ShellSlot *)view : nil; }
+
+// Blood draws dialogs, popovers and the like in a view of its own, which every frame puts above all others in the window. What
+// moves in them has to lie in that view. It is there only while such a thing is drawn and the window has native views at all.
+static NSView *front(NSView *content) {
+    for (NSView *view in content.subviews) if ([NSStringFromClass(view.class) isEqual:@"UiOverlayMetalView"]) return view;
+    return nil;
+}
+
+// An empty view for Blood to count, so that it doesn't take its front view away again when nothing else is in the window.
+@interface ShellAnchor : NSView
+@end
+@implementation ShellAnchor
+@end
+
+static void anchor(NSView *content, bool wanted) {
+    NSView *has = nil;
+    for (NSView *view in content.subviews) if ([view isKindOfClass:ShellAnchor.class]) has = view;
+    if (wanted && !has) [content addSubview:[[ShellAnchor alloc] initWithFrame:NSZeroRect]];
+    if (!wanted) [has removeFromSuperview];
+}
+
+// Only for what moves: Blood keeps all clicks on its front view for itself, so an app's own view would be no use there.
+static bool is_over(const SlotAt *at) { return at->over && at->slot >= MOVING_SLOTS; }
+
+static NSArray<ShellSlot *> *boxes(NSView *content) {
+    NSMutableArray<ShellSlot *> *all = [NSMutableArray new];
+    for (NSView *view in content.subviews) if (slot_in(view)) [all addObject:slot_in(view)];
+    for (NSView *view in front(content).subviews) if (slot_in(view)) [all addObject:slot_in(view)];
+    return all;
+}
 
 static ShellSlot *find(NSView *content, uint32_t slot) {
     for (NSView *view in content.subviews) if (slot_in(view).slot == slot && slot_in(view)) return slot_in(view);
@@ -74,27 +104,29 @@ void shell_slots_place(uint64_t host, const SlotAt *at, size_t count) {
     [CATransaction setDisableActions:YES];
     bool taken[count + 1];
     memset(taken, 0, sizeof taken);
+    bool any_over = false;
+    for (size_t i = 0; i < count; i++) any_over |= is_over(&at[i]);
+    anchor(content, any_over);
+    NSView *above = front(content);
     // What moves shares slot numbers with all of its kind, so every view takes the first place that is still free.
-    for (NSView *view in content.subviews.copy) {
-        ShellSlot *box = slot_in(view);
-        if (!box) continue;
+    for (ShellSlot *box in boxes(content)) {
         size_t i = 0;
-        while (i < count && (taken[i] || at[i].slot != box.slot)) i++;
+        while (i < count && (taken[i] || at[i].slot != box.slot || is_over(&at[i]) != (box.superview == above))) i++;
         if (i < count) taken[i] = true, place(box, &at[i]);
         else if (box.slot >= MOVING_SLOTS || !box.subviews.count) [box removeFromSuperview];
         else if (!box.hidden) box.hidden = YES;
     }
     for (size_t i = 0; i < count; i++) {
-        if (taken[i]) continue;
-        ShellSlot *box = add(content, at[i].slot);
+        if (taken[i] || (is_over(&at[i]) && !above)) continue;
+        ShellSlot *box = add(is_over(&at[i]) ? above : content, at[i].slot);
         if (box.slot >= MOVING_SLOTS) [box addSubview:[[ShellMoving alloc] initWithSlot:at[i].slot]];
         place(box, &at[i]);
     }
 }
 
 void shell_moving_run(uint64_t host, uint64_t run) {
-    for (NSView *view in shell_window(host).contentView.subviews) {
-        NSView *inner = slot_in(view).subviews.firstObject;
+    for (ShellSlot *box in boxes(shell_window(host).contentView)) {
+        NSView *inner = box.subviews.firstObject;
         if ([inner isKindOfClass:ShellMoving.class]) [(ShellMoving *)inner run:run != 0];
     }
 }

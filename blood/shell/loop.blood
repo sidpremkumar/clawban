@@ -39,6 +39,8 @@ pub struct Loop<A, Win, Msg> {
     priv system: Option<System> = .None
     priv tints: Vec<f32> = []
     priv bar: Menu<Msg>
+    /// Whether the app may want another menu bar than `bar`.
+    priv bar_old: bool = false
     priv opened: u64 = 0
     /// The last of the app's own times that was answered.
     priv looked: Option<u64> = .None
@@ -126,15 +128,13 @@ fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost 
     }
 }
 
-/// Tells AppKit what the app's state says now: windows, menus and the colours of what moves.
+/// Tells AppKit what the app's state says now: windows and the colours of what moves. The menu bar waits for `sync_bar`.
 priv fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     if !l.seat.changed { return }
     l.seat.changed = false
     l.sync_windows()
     for p in mut l.panes { p.scene.invalidate() }
-    let bar = App.menus(l.seat.app)
-    if bar.lines() != l.bar.lines() { Native.bar(bar.lines()) }
-    l.bar = move bar
+    l.bar_old = true
     let tints: Vec<f32> = []
     for tone in std.Variants.values<kit.Tone>() {
         let c = App.theme(l.seat.app).color(tone)
@@ -146,10 +146,26 @@ priv fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + 
     }
 }
 
+/// Puts up the menu bar the app wants now. Only `turn` may, once it has answered what was picked: a pick is a line of the bar
+/// it was made in, and the user may have that one open while AppKit is in a loop of its own.
+priv fn Loop.sync_bar<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { Native } {
+    if !l.bar_old { return }
+    l.bar_old = false
+    let bar = App.menus(l.seat.app)
+    if bar.lines() != l.bar.lines() { Native.bar(bar.lines()) }
+    l.bar = move bar
+}
+
 priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Reduced } else { .Full } }
 
+/// Has the display stop waking us. Blood tells it so only with a frame, so the last one is shown again.
+priv fn Pane.rest<Win, Msg>(mut p: Pane<Win, Msg>) needs { ui.WindowHost } {
+    let _ = p.shell.present(mut p.scene, .Idle, false)
+    p.ticking = false
+}
+
 /// Tells the app what changed around it.
-priv fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { Native } {
+priv fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     let bits = Native.system()
     let is = System { dark: (bits & 1) != 0, contrast: (bits & 2) != 0, less_motion: (bits & 4) != 0 }
     if l.system is .None || l.system is .Some(was) && was != is {
@@ -162,6 +178,7 @@ priv fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clon
         let seen = l.panes[i].shown && Native.seen(host) == 1
         if seen == l.panes[i].seen { continue }
         l.panes[i].seen = seen
+        if !seen && l.panes[i].ticking { l.panes[i].rest() }
         Native.moving_run(host, if seen { 1 } else { 0 })
         let win = l.panes[i].win
         l.hear(.Seen { win, seen })
@@ -226,11 +243,13 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
         p.scene.invalidate()
     }
     let moving = p.scene.wants_frame_now()
-    if !(kind is .Idle) || p.misses > 0 || p.ticking && !moving {
+    if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
         let slots: Vec<SlotAt> = [slot_at(s) for s in p.scene.surfaces()]
         Native.slots_place(p.shell.host_handle(), slots)
         // The time it took, and 0 when Blood dropped the frame. It forgets it then, but still has it to show again.
         p.misses = if p.shell.present(mut p.scene, kind, moving) == 0 { p.misses + 1 } else { 0 }
+        // Blood makes the view for a dialog as it shows the dialog's first frame, so what moves in it can't go in earlier.
+        if slots.view_of().any({ s => s.over == 1 }) { Native.slots_place(p.shell.host_handle(), slots) }
         p.ticking = moving
     }
     if p.wanted && !p.shown {
@@ -241,7 +260,8 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
 
 priv fn slot_at(s: ui.engine.SurfacePlacement) -> SlotAt {
     let shown: u32 = if s.visible { 1 } else { 0 }
-    SlotAt { id: s.slot_id, shown, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h, clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl }
+    let over: u32 = if s.overlay { 1 } else { 0 }
+    SlotAt { id: s.slot_id, shown, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h, clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl, over }
 }
 
 /// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
@@ -267,6 +287,7 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
     // Only now, as `laid_out` may have just set it.
     let own = App.due(l.seat.app)
     if own != l.looked && own is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+    l.sync_bar()
     l.do_asks()
     l.close_gone()
     if l.panes.len() == 0 { return false }

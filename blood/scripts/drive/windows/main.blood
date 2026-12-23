@@ -1,12 +1,16 @@
 namespace windows
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq)
 pub enum Win { First, Second }
+
+priv fn name(win: Win) -> str { if win is .First { "First" } else { "Second" } }
 
 @derive(Copy)
 pub enum Msg {
     Count { win: Win }
     Close { first: bool, second: bool }
+    Ask { open: bool }
+    Turn
     Quit
 }
 
@@ -15,6 +19,9 @@ pub struct Both {
     open: Vec<Win>
     first: u64 = 0
     second: u64 = 0
+    asking: bool = false
+    /// Whether Blood itself draws something that keeps moving.
+    turning: bool = false
     asks: Vec<shell.Ask<Win, Msg>> = []
 }
 
@@ -24,22 +31,33 @@ priv fn line(t: kit.Theme, mut v: ui.View<Msg>, key: str, says: str, msg: Msg) {
         v.on_click(msg)
         kit.spinner(mut v, "turns", .Text, 16.0)
         v.text("says", says, v.style(ui.Style { font: t.font(.Title), color: .Some(t.color(.Text)) }))
+        // Where the dialog comes to lie over it.
+        if key == "both" { kit.moving(mut v, "works", .Comet, .Blue, .Fixed { pt: 200.0 }, .Fixed { pt: 40.0 }, 8.0) }
     }
 }
 
 impl shell.App<Win, Msg> for Both {
     fn theme(a: Self) -> view kit.Theme { a.theme }
     fn menus(_a: Self) -> shell.Menu<Msg> { shell.Menu.new<Msg>() }
-    fn windows(a: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win, title: "$win", w: 500.0, h: 400.0 } for win in a.open] }
+    fn windows(a: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win, title: name(win), w: 500.0, h: 500.0 } for win in a.open] }
 
     fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
         let clicks = if win is .First { a.first } else { a.second }
         let back = v.style(ui.Style { bg: .Some(a.theme.color(.Canvas)), pad: ui.Insets { top: 40.0, left: 20.0 } })
-        v.col("window", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
-            line(a.theme, mut v, "count", "$win has $clicks clicks of ${a.open.len()} windows", .Count { win })
-            line(a.theme, mut v, "first", "Close the first", .Close { first: true, second: false })
-            line(a.theme, mut v, "second", "Close the second", .Close { first: false, second: true })
-            line(a.theme, mut v, "both", "Close both", .Close { first: true, second: true })
+        v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("window", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+                line(a.theme, mut v, "count", "${name(win)} has $clicks clicks of ${a.open.len()} windows", .Count { win })
+                line(a.theme, mut v, "first", "Close the first", .Close { first: true, second: false })
+                line(a.theme, mut v, "second", "Close the second", .Close { first: false, second: true })
+                line(a.theme, mut v, "both", "Close both", .Close { first: true, second: true })
+                line(a.theme, mut v, "ask", "Ask something", .Ask { open: true })
+                line(a.theme, mut v, "turn", "Let Blood draw what moves", .Turn)
+                if a.turning { ui.kit.spinner(mut v, "blood", 40.0, a.theme.color(.Red)) }
+            }
+            ui.kit.dialog(mut v, "asks", a.asking, "Really", .Dark, .Ask { open: false }) { mut v =>
+                kit.moving(mut v, "waits", .Shimmer, .Text, .Fill, .Fixed { pt: 40.0 })
+                kit.spinner(mut v, "turns", .Red, 40.0)
+            }
         }
     }
 
@@ -50,6 +68,8 @@ impl shell.App<Win, Msg> for Both {
                 a.open = [win for win in a.open if !(if win is .First { first } else { second })]
                 a.asks.push(.Copy { text: "closed" })
             }
+            .Ask { open } => a.asking = open
+            .Turn => a.turning = !a.turning
             .Quit => cmds.quit()
         }
     }

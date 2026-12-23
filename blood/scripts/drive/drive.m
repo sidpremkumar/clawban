@@ -11,7 +11,8 @@
 //   key CODE [cmd,shift,opt,ctrl] · type TEXT · shot NAME · ax NAME · press LABEL (through accessibility)
 //   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
 //   a few tenths of a second behind that tree: use it before a shot)
-//   drop N (the display takes none of the next N frames)
+//   drop N (the display takes none of the next N frames) · turns MS LEAST MOST (fails unless the app looks for events that many
+//   times meanwhile)
 //   pixel X Y RRGGBB (waits until the window's picture has about that colour there)
 //   cover on|off (as if other windows lay over it or not; it counts as seen until then) · hide · show · menu PATH (picks
 //   an item of the menu bar, such as View/Theme/Light) · pick PATH (the same in the right-click menu that opens next)
@@ -33,7 +34,7 @@ static NSPasteboard *g_clip;
 static bool g_covered;
 static NSString *g_pick;
 static bool g_right;
-static atomic_int g_drop;
+static atomic_int g_drop, g_turns;
 
 enum { IDLE_SECONDS = 300, LIMIT_SECONDS = 120, PER_SECOND = 120 };
 
@@ -186,6 +187,25 @@ static void refuse_frames(void) {
     });
 }
 
+// MARK: How busy the app is
+
+static void count_turns(void) {
+    SEL name = @selector(nextEventMatchingMask:untilDate:inMode:dequeue:);
+    NSEvent *(*real)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL) = (void *)method_getImplementation(class_getInstanceMethod(NSApplication.class, name));
+    replace(NSApplication.class, name, ^NSEvent *(id app, NSEventMask mask, NSDate *until, NSRunLoopMode mode, BOOL dequeue) {
+        atomic_fetch_add(&g_turns, 1);
+        return real(app, name, mask, until, mode, dequeue);
+    });
+}
+
+static void turns(int ms, int least, int most) {
+    atomic_store(&g_turns, 0);
+    usleep((useconds_t)ms * 1000);
+    int many = atomic_load(&g_turns);
+    fprintf(stderr, "drive: %d turns in %d ms\n", many, ms);
+    if (many < least || many > most) stop(1, "that is too few or too many", "");
+}
+
 // MARK: The script
 
 static void find_window(NSString *title) {
@@ -264,6 +284,7 @@ static void run_line(NSString *line) {
         for (int i = 1; i <= MAX(1, (int)c); i++) mouse(NSEventTypeLeftMouseDown, a, b, i), mouse(NSEventTypeLeftMouseUp, a, b, i);
     });
     else if (is(@"drop")) atomic_store(&g_drop, (int)a);
+    else if (is(@"turns")) turns((int)a, (int)b, (int)c);
     else if (is(@"right")) on_main(^{ mouse(NSEventTypeRightMouseDown, a, b, 1), mouse(NSEventTypeRightMouseUp, a, b, 1); });
     else if (is(@"wheel")) evenly(MAX(1, (int)d), ^(int i) { (void)i; wheel(a, b, c); });
     else if (is(@"key")) on_main(^{ key((CGKeyCode)a, flags_in(words), nil); });
@@ -290,6 +311,7 @@ __attribute__((constructor)) static void start(void) {
     alarm(LIMIT_SECONDS);
     if (!g_focus) stay_behind(), answer_menus();
     refuse_frames();
+    count_turns();
     g_clip = [NSPasteboard pasteboardWithUniqueName];
     replace(object_getClass(NSPasteboard.class), @selector(generalPasteboard), ^NSPasteboard *(id class) { (void)class; return g_clip; });
     double before = untouched();

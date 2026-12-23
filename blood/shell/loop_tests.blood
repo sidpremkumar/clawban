@@ -25,14 +25,20 @@ test "the wait ends for a timer, for the display while something moves or a fram
 priv enum Two { First, Second }
 
 @derive(Copy)
-priv enum Told { Close }
+priv enum Told { Close, Open }
 
 /// Has two windows, and when one is asked to close only those in `left` stay.
 priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, asks: Vec<Ask<Two, Told>> = [] }
 
 impl App<Two, Told> for Pair {
     fn theme(a: Self) -> view kit.Theme { a.theme }
-    fn menus(_a: Self) -> Menu<Told> { Menu.new<Told>() }
+    /// Closing puts a line before the one that was there.
+    fn menus(a: Self) -> Menu<Told> {
+        let m = Menu.new<Told>()
+        if a.open.len() < 2 { m.item("Open", .Open) }
+        m.item("Close", .Close)
+        m
+    }
     fn windows(a: Self) -> Vec<Spec<Two>> { [Spec { win, title: "", w: 100.0, h: 100.0 } for win in a.open] }
     fn draw(_a: Self, _win: Two, mut _v: ui.View<Told>) {}
     fn update(mut a: Self, _msg: Told, mut _cmds: ui.Cmds<Told>) {
@@ -46,12 +52,13 @@ impl App<Two, Told> for Pair {
     fn due(_a: Self) -> Option<u64> { .None }
 }
 
-test "a window that ends inside AppKit's own loop keeps its place until the turn closes it" {
+test "a window that ends inside AppKit's own loop keeps its place, and the menu bar its lines, until the turn changes them" {
     provide { ui.WindowHost, Native } {
         let cases: [Vec<Two>; 3] = [[.Second], [.First], []]
         for left in cases {
             let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone() }
-            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: move app, win: .None } }
+            let bar = App.menus(app)
+            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: move bar, seat: Seat { app: move app, win: .None } }
             for win in [Two.First, Two.Second] {
                 l.panes.push(Pane { win, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
             }
@@ -62,6 +69,8 @@ test "a window that ends inside AppKit's own loop keeps its place until the turn
             l = std.hot.box_into_inner<Loop<Pair, Two, Told>>(place)
             assert l.panes.len() == 2
             assert l.panes[0].gone == !left.contains(.First) && l.panes[1].gone == !left.contains(.Second)
+            // Someone may still have the old menu bar open, so what they pick in it is looked up there.
+            assert l.bar_old && sent_by(l.bar, 0) is .Some(.Close)
             l.do_asks()
             l.close_gone()
             assert [p.win for p in l.panes] == left
