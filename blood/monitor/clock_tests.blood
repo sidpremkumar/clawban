@@ -32,6 +32,17 @@ priv fn before_them(like: str, since: base.Moment) -> data.Page {
     }
 }
 
+/// What the clock's loop says in a night, how often it wakes, and how much it asks outside.
+priv fn clock_through(move night: Night) -> (Vec<data.Ask>, u64, u64) needs { std.sys.Clock } {
+    let there: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(move night)
+    defer Shared.release_mutex<Night>(move there)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { Sleeps(there), outside.FakeAgents(known) } { let _ = (try run_clock()).is_err() }
+    let asked: u64 = Shared.with_mutex(known) { mut k => k.asked.len() }
+    Shared.with_mutex(there) { mut n => (n.asks.clone(), n.wakes, asked) }
+}
+
 test "the clock is told while somebody may still have to hear of something, and otherwise there is no timer" {
     // How often in 130 seconds: each 15 seconds, once a minute, or not at all.
     let cases: Vec<(str, u64)> = [
@@ -51,16 +62,11 @@ test "the clock is told while somebody may still have to hear of something, and 
             if from > 0 && changes == 60 { continue }
             let later: Vec<(i64, data.Workspace, data.Event)> = [(3 + i * 2, there.clone(), data.Event.Changed(.Boards)) for i in 0..changes]
             if from > 0 { later.push((from, there.clone(), .Changed(.Looking))) }
-            let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: there.clone(), ends_s: 130, later, shown: [(from, before_them(like, at(from)))] })
-            defer Shared.release_mutex<Night>(move night)
-            let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
-            defer Shared.release_mutex<outside.Known>(move known)
-            provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeAgents(known) } { let _ = (try run_clock()).is_err() } }
-            let (asks, wakes): (Vec<data.Ask>, u64) = Shared.with_mutex(night) { mut n => (n.asks.clone(), n.wakes) }
+            let (asks, wakes, asked): (Vec<data.Ask>, u64, u64) = provide { std.sys.Clock.Test } { clock_through(Night { boards: there.clone(), ends_s: 130, later, shown: [(from, before_them(like, at(from)))] }) }
             std.test.assert_eq(like, asks.len(), times)
             if times == 0 { assert wakes == changes.to_u64() }
             // Only of a captain is it asked how its run stands.
-            assert Shared.with_mutex(known) { mut k => k.asked.len() } == if like.contains("crew") { times } else { 0 }
+            assert asked == if like.contains("crew") { times } else { 0 }
         }
     }
 }
@@ -85,4 +91,20 @@ test "only the captain's own chat and a card of the board count as before the us
     assert look_of(board, both) == data.InboxLook { open: .Some(n<base.of.Card>(1)), ..bare }
     board.id = n<base.of.Board>(2)
     assert look_of(board, both) == data.InboxLook { board: board.id }
+}
+
+test "missions under way are looked at first of all, when their board has news, and every five minutes" {
+    let board: data.Topic = .Board(n<base.of.Board>(1))
+    // What is new and when, for how long, and how often they are looked at. `Done` is the board here, in the middle of a build.
+    let cases: Vec<(data.Phase, Vec<(i64, data.Topic)>, i64, u64)> = [
+        (.Build, [], 299, 1), (.Build, [], 700, 3), (.Build, [(20, board.clone()), (22, board.clone()), (23, board.clone())], 200, 3), (.Build, [(20, .Missions(n<base.of.Board>(1)))], 200, 2), (.Checks, [(20, board.clone())], 200, 2), (.Approve, [], 200, 1)
+        (.Build, [(20, .Looking), (30, .Boards), (40, .Missions(n<base.of.Board>(2)))], 200, 1), (.Planning, [(20, board.clone())], 700, 0), (.Done, [(20, board)], 700, 0)
+    ]
+    for (phase, news, ends_s, times) in cases {
+        let there: data.Workspace = building(if phase == .Done { .Build } else { phase })
+        if phase == .Done { there.boards[0].value.completed_at = .Some(at(0)) }
+        let later: Vec<(i64, data.Workspace, data.Event)> = [(second, there.clone(), data.Event.Changed(topic.clone())) for (second, topic) in news]
+        let asks: Vec<data.Ask> = provide { std.sys.Clock.Test } { clock_through(Night { boards: there, ends_s, later }).0 }
+        assert asks.len() == times && asks.all({ ask => ask.command == .Noticed(.LookAtMissions { board: n<base.of.Board>(1) }) })
+    }
 }

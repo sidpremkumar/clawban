@@ -173,16 +173,6 @@ pub fn is_over(board: data.Board, card: data.Card) -> bool { if column_at(board,
 
 pub fn priority_name(priority: u8) -> str { match priority { 1 => "urgent", 2 => "high", 3 => "medium", 4 => "low", _ => "none" } }
 
-/// Names of labels, also when one text has several with commas: each once, whatever its case.
-pub fn labels_in(texts: Vec<str>) -> Vec<str> {
-    let (out, seen): (Vec<str>, std.Set<str>) = ([], std.Set.new())
-    for text in texts { for part in text.split(",") {
-        let name: str = part.trim()
-        if !name.is_empty() && seen.insert(std.text.lower(name)) { out.push(name) }
-    } }
-    out
-}
-
 /// A board in short, as `list_boards` has it.
 fn board_info(page: data.BoardPage) -> BoardInfo {
     let board: view data.Board = page.board
@@ -264,10 +254,10 @@ fn Call.card_info(call: Call, card: data.Card, board: data.Board, among: Vec<dat
         if syncs && !local { info.linear = value_of("pending sync") }
         if card.imported_from is .Some(link) { info.imported_from = .Some(IssueInfo { syncs: .Some(false), ..issue_info(link.value) }) }
     }
-    if card.pr_label_override is .Some(own) { info.pr_labels = .Some(labels_in(own)) } else if !card.pr_labels.is_empty() {
+    if card.pr_label_override is .Some(own) { info.pr_labels = .Some(data.tidy_labels(own)) } else if !card.pr_labels.is_empty() {
         let both: Vec<str> = board.pr_labels.clone()
         for one in card.pr_labels { both.push(one.clone()) }
-        info.pr_labels = .Some(labels_in(both))
+        info.pr_labels = .Some(data.tidy_labels(both))
     }
     if card.due_date is .Some(due) { info.due_date = .Some(call.day(due)) }
     if hands_off { info.hands_off_note = .Some("$HANDS_OFF No agent details are shown.") } else if card.agent is .Some(agent) {
