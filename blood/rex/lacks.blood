@@ -22,7 +22,7 @@ pub fn lacks(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> str needs { outs
     let listed = read_rex(secrets, ["ls", "--json"], until) catch { why =>
         return if why.fault == .TimedOut { SLOW.clone() } else { "Rex server not running — open Rex.app or start a Rex agent to launch it." }
     }
-    let count = (sessions(listed) catch { why => return "${why.why} Update Rex." }).len()
+    let count = (sessions(listed, false) catch { why => return "${why.why} Update Rex." }).len()
     let clients = (try read_rex(secrets, ["client", "ls", "--json"], until))
     if clients is .Err(why) && why.fault == .TimedOut { return SLOW.clone() }
     if clients is .Ok(answer) && client(answer).is_some() { return "" }

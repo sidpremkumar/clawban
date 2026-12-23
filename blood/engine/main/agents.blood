@@ -33,6 +33,13 @@ pub layer WithRex(state: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.
         for one in given(panes) { all.push(one.clone()) }
         all
     }
+    /// As with `threads`, but one app alone is all there is only when the other isn't on this Mac.
+    fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } {
+        let all: Vec<outside.AtWork> = outside.Agents.at_work() catch { why => if why.fault == .NotReady { [] } else { fail why } }
+        let panes: Vec<outside.AtWork> = provide { rex.Rex(state, secrets, places) } { outside.Agents.at_work()? } catch { why => if why.fault == .NotReady { [] } else { fail why } }
+        for one in panes { all.push(one.clone()) }
+        all
+    }
     /// Rex has no such lists.
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { if what == .Models(.Rex) { [] } else { outside.Agents.names(what)? } }
     fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } {

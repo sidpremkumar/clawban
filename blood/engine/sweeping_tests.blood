@@ -5,11 +5,9 @@ priv const POND: str = "/work/garden.worktrees/pond"
 priv fn tree(path: str = TREE, branch: str = "water", why_not: Vec<str> = []) -> outside.Worktree {
     outside.Worktree { path: path.clone(), branch: .Some(branch.clone()), head: .Some("abc"), kind: .Git, bytes: .Some(4_096), why_not: why_not.clone(), ignored: ["notes.txt"], made_again: [data.MadeAgain { path: "build", bytes: .Some(1_024) }] }
 }
-priv fn thread_in(folder: Option<str>, status: data.AgentStatus = .Running, project: str = "") -> data.Thread {
-    data.Thread { folder: folder.clone(), id: text_id("t"), project: if project == "" { .None } else { .Some(base.TextId<base.of.Project> { text: project.clone() }) }, runtime: .T3, status, title: "Dig" }
-}
+priv fn at(folder: str) -> outside.AtWork { outside.AtWork { folder: folder.clone(), title: "Dig" } }
 priv fn merged() -> data.PullPage { data.PullPage { pull: data.Pull { branch: .Some("water"), checks: .Passing, number: 7, review: .None, state: .Merged, title: "Water", url: "u/7" } } }
-priv fn trees(threads: Vec<data.Thread> = []) -> outside.Known { outside.Known { worktrees: [tree(), tree(POND, "pond", ["1 uncommitted change"])], pulls: [merged()], threads: threads.clone() } }
+priv fn trees(at_work: Vec<outside.AtWork> = []) -> outside.Known { outside.Known { worktrees: [tree(), tree(POND, "pond", ["1 uncommitted change"])], pulls: [merged()], at_work: at_work.clone() } }
 
 /// `/link` is a link to the worktree.
 priv layer Linked: outside.Repos needs { outside.Repos } {
@@ -24,7 +22,7 @@ priv fn rows_of(move known: outside.Known) -> Vec<data.WorktreeRow> fails { outs
 test "a board's worktrees come with why each stays, what goes along and the card it belongs to" {
     let (came, asked) = far(.Sources(.Worktrees { board: HOME }), Needed { from: ["/work/garden"] }, trees())
     let rows: Vec<data.WorktreeRow> = if came is .Ok(.Own(.Worktrees(all))) { all.clone() } else { [] }
-    assert asked == ["agents.threads", "repos.worktrees /work/garden", "github.find /work/garden water pond", "repos.worktrees /work/garden"]
+    assert asked == ["agents.at_work", "repos.worktrees /work/garden", "github.find /work/garden water pond", "repos.worktrees /work/garden"]
     assert rows[0].why_not.is_empty() && rows[0].ignored == ["notes.txt"] && rows[0].made_again == [data.MadeAgain { path: "build", bytes: .Some(1_024) }] && rows[0].card.is_none()
     assert rows[1].why_not == ["1 uncommitted change"] && rows[0].pull == .Some("u/7") && rows[0].head == .Some("abc") && rows[1].pull.is_none()
     // The card's, on this board alone. An agent that works keeps it, and one that is done doesn't.
@@ -41,21 +39,13 @@ test "a board's worktrees come with why each stays, what goes along and the card
     }
 }
 
-test "a worktree stays while a thread or a pane on no card works or waits in it, and when nobody can say" {
+test "a worktree stays while anybody at work is in it, and every one of them when it can't be told who works where" {
     let there: str = "An agent works or waits in it: Dig"
-    let cases: Vec<(data.Thread, bool)> = [
-        (thread_in(.Some(TREE)), true), (thread_in(.Some("$TREE/src"), .Waiting), true), (thread_in(.Some(TREE), .Unknown), true), (thread_in(.Some(TREE), .Queued), true)
-        (thread_in(.Some(TREE), .Completed), false), (thread_in(.Some("${TREE}s")), false), (thread_in(.Some("/work/garden")), false)
-        // Without a folder of its own it works in its project's.
-        (thread_in(.None, .Running, "p"), true)
-    ]
-    for (thread, stays) in cases {
-        let known: outside.Known = trees([thread.clone()])
-        known.names = [(.Projects, [data.Named { id: "p", name: "Garden", more: TREE.clone() }])]
-        assert rows_of(known)?[0].why_not == (if stays { [there.clone()] } else { [] })
+    for (folder, stays) in [(TREE, true), ("$TREE/src", true), ("${TREE}s", false), ("/work/garden", false)] {
+        assert rows_of(trees([at(folder)]))?[0].why_not == (if stays { [there.clone()] } else { [] })
     }
     // By a link, which the repository's own path tells.
-    let linked: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(trees([thread_in(.Some("/link"))]))
+    let linked: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(trees([at("/link")]))
     defer Shared.release_mutex<outside.Known>(move linked)
     provide { outside.FakeAgents(linked), outside.FakeRepos(linked), outside.FakeGitHub(linked), Passed(linked) } {
         provide { Linked } { assert worktrees(["/work/garden"])?[0].why_not == [there.clone()] }
@@ -63,10 +53,10 @@ test "a worktree stays while a thread or a pane on no card works or waits in it,
     let program: outside.Known = trees()
     program.worktrees[0].used_by = .Some("vim (pid 7)")
     assert rows_of(program)?[0].why_not == ["vim (pid 7) is using it"]
-    // A thread that is nowhere, an app that doesn't answer, and GitHub.
-    let nowhere: Vec<data.WorktreeRow> = rows_of(trees([thread_in(.None)]))?
+    // One who is nowhere, an app that doesn't answer, and GitHub.
+    let nowhere: Vec<data.WorktreeRow> = rows_of(trees([at("/work/hill"), at("")]))?
     assert nowhere.all({ row => row.why_not.contains("Whether an agent works in it isn't known: Where \"Dig\" works can't be told.") })
-    for (fails, says) in [("agents.threads", "Whether an agent works in it isn't known: It didn't work."), ("github.find", "Which pull requests were merged isn't known: It didn't work.")] {
+    for (fails, says) in [("agents.at_work", "Whether an agent works in it isn't known: It didn't work."), ("github.find", "Which pull requests were merged isn't known: It didn't work.")] {
         assert rows_of(outside.Known { fails: failing(fails, .TimedOut).fails, ..trees() })?.all({ row => row.why_not.contains(says) })
     }
     assert (try rows_of(outside.Known { fails: failing("repos.worktrees", .NotFound).fails, ..trees() })).is_err()
@@ -93,10 +83,10 @@ test "a sweep takes what the user ticked, one after the other, and says why the 
         let more: str = if steps.is_some() { " with steps" } else { "" }
         assert removed == ["$line$more", "repos.remove $POND swept u/7 with  and $more"]
         // Whether an agent has it is asked anew for each, right before.
-        assert came.asked.filter({ a => a == "agents.threads" }).len() == 2
+        assert came.asked.filter({ a => a == "agents.at_work" }).len() == 2
     }
     // An agent that came since the user looked.
-    let (reply, removed) = swept(does_on(with_agent(true)?, [sweeping(picks.slice(0, 1))], trees([thread_in(.Some(TREE))]))?)?
+    let (reply, removed) = swept(does_on(with_agent(true)?, [sweeping(picks.slice(0, 1))], trees([at(TREE)]))?)?
     assert removed.is_empty() && reply == did(data.Swept { stayed: [stayed(TREE, "An agent works or waits in it: Dig")] })
     // Nobody but the user, and not on another board's word.
     let others: Seen = does_on(with_agent(true)?, [sweeping(picks, false)], trees())?
@@ -111,14 +101,23 @@ test "a sweep stops at the first answer that doesn't come in time, and in a dry 
         assert removed.len() == 1 && reply == did(data.Swept { stayed: [not_reached.clone()], unsure: .Some(TREE.clone()) })
     }
     // One that only looks takes nothing, so nothing is unsure.
-    let late: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("agents.threads", .TimedOut).fails, ..trees() })?
+    let late: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("agents.at_work", .TimedOut).fails, ..trees() })?
     assert swept(late)? == (did(data.Swept { stayed: [stayed(TREE, "Whether an agent works in it isn't known: It didn't work."), not_reached] }), [])
-    // An app that can't say holds each of them, and asks again for the next.
-    let mute: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("agents.threads", .Unreachable).fails, ..trees() })?
-    assert swept(mute)?.1.is_empty() && mute.asked.filter({ a => a == "agents.threads" }).len() == 2
     let dry: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("repos.remove", .DryRun).fails, ..trees() })?
     assert dry.failed.len() == 1 && dry.failed[0].1.fault == .DryRun && swept(dry)?.0 == .Did(data.Answer { made: [], notes: [] })
     // Without its pull requests nothing is tried.
     let blind: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("github.find", .Unreachable).fails, ..trees() })?
     assert blind.failed.len() == 1 && swept(blind)?.1.is_empty()
+}
+
+test "a sweep takes nothing while it can't be told who works where, whatever the reason" {
+    let picks: Vec<data.SweepPick> = [data.SweepPick { path: TREE.clone() }, data.SweepPick { path: POND.clone() }]
+    for fault in [outside.Fault.Unreachable, .Unreadable, .NotReady, .NotFound, .Refused] {
+        let mute: Seen = does_on(with_agent(true)?, [sweeping(picks)], outside.Known { fails: failing("agents.at_work", fault).fails, ..trees() })?
+        let why: str = "Whether an agent works in it isn't known: It didn't work."
+        // Each is asked about anew.
+        assert swept(mute)? == (did(data.Swept { stayed: [stayed(TREE, why), stayed(POND, why)] }), []) && mute.asked.filter({ a => a == "agents.at_work" }).len() == 2
+    }
+    let lost: str = "Whether an agent works in it isn't known: Where \"Dig\" works can't be told."
+    assert swept(does_on(with_agent(true)?, [sweeping(picks)], trees([at("/work/hill"), at("")]))?)? == (did(data.Swept { stayed: [stayed(TREE, lost), stayed(POND, lost)] }), [])
 }

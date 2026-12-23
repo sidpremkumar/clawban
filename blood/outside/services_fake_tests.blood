@@ -6,7 +6,7 @@ pub struct Known {
     /// By the name of the command line.
     pub hooks: Map<str, data.HookState> = Map.new(), pub tools: Map<str, data.ToolsState> = Map.new()
     pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
-    pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub chats: Vec<data.ChatPage> = []
+    pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub at_work: Vec<AtWork> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
     pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
     /// What `news` gives, from its front. With none left it doesn't know since when.
@@ -70,6 +70,7 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed } {
         [t.clone() for t in told(state, "agents.threads")?.threads if project.is_none() || t.project == project]
     }
+    fn at_work() -> Vec<AtWork> fails { Failed } { told(state, "agents.at_work")?.at_work }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
     fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { Failed } { each(told(state, "agents.said ${std.json.encode(threads)}")?.said, threads) }
     fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { Failed } { each(told(state, "agents.runs ${std.json.encode(threads)}")?.runs, threads) }

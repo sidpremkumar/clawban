@@ -318,6 +318,34 @@ test "all panes are listed in order, without starting Rex" {
     }
 }
 
+test "who is at work in Rex is all of it or a failure: one session, window or pane that doesn't answer beside one that does" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let two = ok(r#"{"sessions":[{"session_id":"session:b","label":"b"},{"session_id":"session:a","label":"a"}]}"#)
+        let web = ok(r#"{"foreground":{"name":"vim","cwd":"/dev/web"}}"#)
+        let over = ok(r#"{"last_exit":{"code":0},"foreground":null}"#)
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            // Whatever program goes on counts, and one whose place Rex doesn't say has none.
+            w.answers([two.clone(), session(["block:7", "block:8"]), web.clone(), over, session(["block:9"]), runs()])
+            assert [one.folder.clone() for one in outside.Agents.at_work()?] == ["/dev/web", ""]
+            for asked in outside.asked(w.system) { assert asked.starts_with("run rex --autostart=false ") }
+            let last: Vec<Vec<outside.Ran>> = [[ok("<html>")], [no("timeout")], [no("session not found")], [session(["block:9"]), no("")], [session(["block:9"]), ok("<html>")], [ok(r#"{"session_id":"session:a","windows":[{"window_id":7}]}"#)]]
+            for answers in last {
+                let all: Vec<outside.Ran> = [two.clone(), session(["block:7"]), web.clone()]
+                for one in answers { all.push(one.clone()) }
+                w.answers(all)
+                assert (try outside.Agents.at_work()).is_err()
+                // The list of the user's panes still shows the other one.
+                w.answers(all)
+                assert outside.Agents.threads(.None)?.any({ one => one.folder == .Some("/dev/web") })
+            }
+            w.answers([ok(r#"{"sessions":[{"session_id":"session:b"},{"label":"a"}]}"#), session(["block:7"]), web])
+            assert (try outside.Agents.at_work()).is_err()
+        } }
+    }
+}
+
 fn a_block(label: str) -> Block { Block { id: BLOCK.clone(), label: label.clone(), creator: "" } }
 
 test "a title says something, and so do the names around a pane of its command line" {

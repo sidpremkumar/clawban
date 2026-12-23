@@ -79,6 +79,9 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
 // Every call below comes back: after its limit it fails as `TimedOut`, whatever it waits for, also with the network gone or the Mac
 // just awake. Nobody who calls can cut one off, so the live packages have to. The limits are the Rust app's.
 
+/// Somebody at work. `folder` is empty when their app doesn't say where that is.
+@derive(Eq) pub struct AtWork { pub folder: str, pub title: str }
+
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
     /// What can be seen of each now, in the same order. Only what the agent's app knows is filled in. Fails as a whole only when
@@ -96,6 +99,9 @@ pub shareable service Agents {
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
+    /// Everybody who works somewhere, or waits there for the user: archived threads and subagents too, and every pane whose program goes
+    /// on. Never a part of it: it fails when any of it can't be read. An app that isn't on this Mac has nobody.
+    fn at_work() -> Vec<AtWork> fails { Failed };
     /// Projects and models; the package `skills` lists the skills. `Source` says what there is to list, here and in the other services.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     // The next three answer for each thread in the same order. `.None` is "can't say", for that thread alone. They fail as a whole
