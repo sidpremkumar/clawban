@@ -19,11 +19,11 @@ line here is open**, that is until every line says "merged".
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
-| A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | in review | – |
+| A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | merged | – |
 | Pasted pictures in the chat of an agent in Rex, and not the lines with their paths | 6 | 6c | in review | – |
 | The first board's name, the line, name and size of a pasted picture, and whether a service needs the user: written down once, in `data` | 6 | 6c | in review | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
-| Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
+| Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | in PR #620 | – |
@@ -39,24 +39,25 @@ line here is open**, that is until every line says "merged".
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
-| The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | the app's part is merged; the engine's part, and Take back with pictures, in PR #650 | |
+| The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | merged | |
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
-| Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
+| Settings: what Rex still needs, line by line | 8 | 6e | in PR #653 | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
-| The Inbox | 8 | 6a | being built | – |
+| The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
+| The Inbox: the message board | 8 | 6a | being built | 150 / 80 |
 | Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
-| Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | in PR #645 |  |
+| Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | merged |  |
 | Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | not begun | 150 / 50 |

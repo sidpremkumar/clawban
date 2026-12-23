@@ -1,5 +1,6 @@
 /// Pictures that go with a message. What was pasted lies in macOS's folder for passing files, so before the message goes to the engine each
 /// is copied to where the agent finds it later, and the message has the copies' names. A copy stays once its message may have been sent.
+/// When Clawban ends before that, the engine clears it a week later: `engine.UNSENT` marks each until the engine has taken its message.
 namespace mac
 
 pub shareable service Copies {
@@ -28,7 +29,11 @@ priv fn copied(all: Option<files.Folder>, path: str) -> str needs { std.sys.Fs, 
     let .Some(folder) = all else { fail data.Refused { why: "Clawban can't use its folder for pictures." } }
     let picture = read_pasted(path)?
     let name = try { std.Uuid.v4()?.text().replace("-", "") } catch { std.os.Errno { .. } => fail data.Refused { why: "macOS gave no random number." } }
-    try { files.Folder.open(folder.path_of(name)?)?.unlinked()?.save(data.PICTURE_FILE, picture)? } catch { why => {
+    try {
+        let own = files.Folder.open(folder.path_of(name)?)?.unlinked()?
+        own.save(engine.UNSENT, [])?
+        own.save(data.PICTURE_FILE, picture)?
+    } catch { why => {
         remove(all, [name])
         fail data.Refused { why: "The picture can't be kept: ${why.text()}" }
     } }
@@ -47,7 +52,9 @@ priv fn remove(all: Option<files.Folder>, names: [str]) needs { std.sys.Fs } {
     let .Some(folder) = all else { return }
     for name in names {
         let _ = (try {
-            files.Folder.open(folder.path_of(name)?)?.unlinked()?.remove(data.PICTURE_FILE)?
+            let own = files.Folder.open(folder.path_of(name)?)?.unlinked()?
+            own.remove(data.PICTURE_FILE)?
+            own.remove(engine.UNSENT)?
             folder.remove(name)?
         }).is_ok()
     }

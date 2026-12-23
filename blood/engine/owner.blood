@@ -43,7 +43,7 @@ pub struct Owner {
     /// What is on its way to Linear: a board and a card for each push without an answer.
     pushes: Vec<(base.Id<base.of.Board>, base.Id<base.of.Card>)> = []
     /// How the services stood when somebody asked them last, and which secrets there are. In memory only.
-    stood: Vec<data.ServiceRow> = [], ready: Map<str, bool> = Map.new(), only_rex: bool = false, grafana_for: str = "", hooks: Vec<data.HookRow> = [], tools: Vec<data.ToolsRow> = []
+    stood: Vec<data.ServiceRow> = [], ready: Map<str, bool> = Map.new(), only_rex: bool = false, grafana_for: str = "", hooks: Vec<data.HookRow> = [], tools: Vec<data.ToolsRow> = [], needs: Vec<data.NeedRow> = []
     /// The path of the MCP bridge in this app, from whoever starts the engine.
     pub bridge: str = ""
     /// What came back of it. In memory only.
@@ -306,7 +306,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
         let change: str = if is_kept && ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
         let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { Errand { command: move command, by_user: false } }
-        errand.command = attached(home, without_secrets(errand.command, moves.redactor))?
+        errand.command = attached(home, without_secrets(errand.command, moves.redactor), at)?
         after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, ..errand })
     }
     drop_completed(mut kept.value, at)

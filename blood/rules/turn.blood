@@ -66,8 +66,13 @@ priv fn is_ask(item: data.InboxItem) -> bool { item.resolved_at.is_none() && ite
 
 /// Whether it asks the user now. With a captain and a minion, the captain sees it first; and what it talks through isn't open.
 priv fn asks_user(board: data.Board, item: data.InboxItem) -> bool {
-    if !is_ask(item) || item.discussed_at.is_some() { return false }
-    board.captain.is_none() || board.minion.is_none() || item.reviewed_at.is_some() || item.notified_at.is_some()
+    is_ask(item) && item.discussed_at.is_none() && !in_review(board, item)
+}
+
+/// Whether it waits for the captain, also when it is only for information.
+priv fn in_review(board: data.Board, item: data.InboxItem) -> bool {
+    if board.captain.is_none() || board.minion.is_none() || item.resolved_at.is_some() || item.discussed_at.is_some() { return false }
+    item.reviewed_at.is_none() && item.notified_at.is_none()
 }
 
 /// The latest open question about the card.
