@@ -62,6 +62,12 @@ test "a full chat warns in the line, and its captain is replaced once, by whoeve
     assert r.outs() == "do 3 captain is nobody"
 }
 
+test "a new session is started in the place of the captain whom the user sees" {
+    let r = rig(crewed())
+    r.a.s.on(.Run { wish: .Start, seat: .Captain, turn: r.a.s.turn }, mut ui.Cmds.new<In>())
+    assert r.outs() == "do 1 captain instead"
+}
+
 test "whoever is gone is replaced without notes, at the user's press and only while they are gone" {
     let r = rig(two())
     r.p.seats = [seat(.Captain, .Missing), seat(.Minion, .Missing)]

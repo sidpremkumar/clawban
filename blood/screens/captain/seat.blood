@@ -99,7 +99,8 @@ fn Panel.run(mut s: Panel, k: Known, wish: Wish, seat: data.Seat, turn: u64) {
         .SendInbox => if !s.is_sending(wish) { s.asks(k, wish, .Captain, .SendInbox { board }) }
         _ if s.is_changing(k, seat) => {}
         .Start => {
-            s.asks(k, wish, seat, .Start { board, seat, how: FREELY })
+            // Nobody is replaced whom the user didn't see there.
+            s.asks(k, wish, seat, .Start { board, seat, how: data.Start { replace: k.holder(seat).is_some() } })
             if seat is .Captain { s.asked[s.asked.len() - 1].is_alone = k.minion.is_none() }
         }
         .Leave => s.asks(k, wish, seat, .Seat { board, seat, thread: .None })
@@ -116,7 +117,7 @@ fn Panel.joined(mut s: Panel, board: base.Id<base.of.Board>) {
     if has_one || s.asked.view_of().any({ one => one.board == board && one.seat is .Minion }) { return }
     s.count += 1
     s.asked.push(Asked { n: s.count, board, wish: .Start, seat: .Minion, was: .None, stuck: [] })
-    s.outs.push(.Do { n: s.count, command: .Crew(.Start { board, seat: .Minion, how: FREELY }) })
+    s.outs.push(.Do { n: s.count, command: .Crew(.Start { board, seat: .Minion, how: data.Start {} }) })
 }
 
 fn Panel.asks(mut s: Panel, k: Known, wish: Wish, seat: data.Seat, move command: data.CrewCommand) {

@@ -130,7 +130,7 @@ priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fail
 priv fn missions_on(boards: data.Workspace, board: base.Id<base.of.Board>) -> Vec<json.Kept<data.Mission>> { boards.missions.get_cloned_str(board.text()) ?? [] }
 
 fn site_of(boards: data.Workspace, board: u64, settings: data.Settings, seen: data.Seen) -> Site {
-    Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: side_by_side(settings) }
+    Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: data.stages_at_once(settings.missions.value.max_parallel_stages) }
 }
 
 /// Whether an agent may start on a card, for its mission's sake: asked before, and again when it has its thread, `new`, as others may
@@ -189,7 +189,7 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                     .Crew { now: mate, was, handoff, .. } => {
                         let before: Option<json.Kept<data.Coordinator>> = kept.value.mate.clone()
                         step.seat(mut kept.value, mate, was, handoff)?
-                        if handoff.is_some() && before is .Some(old) && kept.value.mate is .Some(new) && !data.same_thread(old.value.thread_id, new.value.thread_id) {
+                        if was.is_some() && before is .Some(old) && kept.value.mate is .Some(new) && !data.same_thread(old.value.thread_id, new.value.thread_id) {
                             boards.boards[found.board].value.hand_watches(old.value.thread_id, new.value.thread_id)
                         }
                     }
@@ -375,7 +375,7 @@ priv fn show_live(mut boards: data.Workspace, settings: data.Settings, board: ba
 
 /// What it runs on comes from the board and the settings.
 priv fn mate_start(told: str) -> data.Start {
-    data.Start { prompt: .Some(told.clone()), runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    data.Start { prompt: .Some(told.clone()) }
 }
 
 /// Its own mate has it. Until then, or once that one is settled, the captain does.
@@ -394,7 +394,7 @@ fn Step.tell(mut step: Step, m: data.Mission, text: str) {
 
 /// Shows the user a notification that opens the mission.
 priv fn Step.notify(mut step: Step, m: data.Mission, title: str, text: str) {
-    step.next.push(.Crew(.NotifyUser { board: step.board.id, card: .None, mission: .Some(m.id), title: title.clone(), text: one_line(text, 200), action: .None }))
+    step.next.push(.Crew(.NotifyUser { board: .Some(step.board.id), card: .None, mission: .Some(m.id), title: title.clone(), text: one_line(text, 200), action: .None }))
 }
 
 priv fn need(m: data.Mission, phase: data.Phase) fails { data.Refused } {

@@ -1,0 +1,48 @@
+/// The tools that list what a board can be linked to: repos, projects of T3 Code, and Linear's teams and projects.
+namespace mcp.tools
+
+@derive(std.Json) struct FolderInfo { path: str, title: str, default_branch: str, clove_initialized: bool }
+@derive(std.Json) struct ReposInfo { repos: Vec<FolderInfo> }
+@derive(std.Json) struct T3Info { id: str, title: str, path: str }
+@derive(std.Json) struct T3sInfo { projects: Vec<T3Info> }
+@derive(std.Json) struct TeamInfo { id: str, key: str, name: str }
+@derive(std.Json) struct TeamsInfo { teams: Vec<TeamInfo> }
+@derive(std.Json) struct LinearProjectInfo { id: str, name: str, state: str }
+@derive(std.Json) struct LinearProjectsInfo { team: str, projects: Vec<LinearProjectInfo> }
+
+/// Those the user put into the settings.
+priv fn list_repos(_call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let repos: Vec<FolderInfo> = [
+        FolderInfo { path: repo.value.path.clone(), title: repo.value.title.clone(), default_branch: repo.value.default_branch.clone(), clove_initialized: repo.value.uses_clove }
+        for repo in settings()?.rex.value.local_repos
+    ]
+    said("${repos.len()} local repo(s).", ReposInfo { repos })?
+}
+
+priv fn list_t3_projects(_call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let found: Vec<data.Named> = choices(.Projects)?
+    // Nothing is wrong: the user has to add one.
+    if found.is_empty() { return Said { words: "No T3 Code projects found. Add the repo in T3 Code first." } }
+    said("${found.len()} T3 project(s).", T3sInfo { projects: [T3Info { id: one.id.clone(), title: one.name.clone(), path: one.more.clone() } for one in found] })?
+}
+
+priv fn list_linear_teams(_call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let found: Vec<data.Named> = choices(.LinearTeams)?
+    said("${found.len()} team(s).", TeamsInfo { teams: [TeamInfo { id: one.id.clone(), key: one.more.clone(), name: one.name.clone() } for one in found] })?
+}
+
+priv fn list_linear_projects(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let team: data.Named = call.linear_team("team")?
+    let found: Vec<data.Named> = choices(.LinearProjects { team: .Some(team.id.clone()) })?
+    let projects: Vec<LinearProjectInfo> = [LinearProjectInfo { id: one.id.clone(), name: one.name.clone(), state: one.more.clone() } for one in found]
+    said("${found.len()} project(s) in ${team.name}.", LinearProjectsInfo { team: team.name, projects })?
+}
+
+/// The team that argument means: by its id, its key or its name.
+pub fn Call.linear_team(call: Call, name: str) -> data.Named needs { data.Engine } fails { data.Refused, data.Gone } {
+    let wanted: str = call.words(name)? ?? { fail refused("Missing `$name`. Pass a team id, key or name (see clawban_list_linear_teams).") }
+    let teams: Vec<data.Named> = choices(.LinearTeams)?
+    teams.find({ team => team.id == wanted || is_same(team.more, wanted) || is_same(team.name, wanted) }) ?? {
+        fail refused("No Linear team \"$wanted\". Teams: ${listed(["${team.more} (${team.name})" for team in teams])}.")
+    }
+}

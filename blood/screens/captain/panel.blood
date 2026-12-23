@@ -149,10 +149,10 @@ pub struct Panel {
 pub fn Panel.new(at: ui.Id, over: ui.Id) -> Panel { Panel { at, over, spots: (ui.Rect.zero(), ui.Rect.zero()) } }
 
 /// How wide it is now: as the user wants it, as far as there is room.
-pub fn Panel.wide(s: Panel) -> f32 { if s.left.open && s.known.is_some() { s.within(s.width) } else { 0.0 } }
+pub fn Panel.wide(s: Panel) -> f32 { if s.left.open && s.known.is_some() { within(s.width, s.room) } else { 0.0 } }
 
-fn Panel.within(s: Panel, width: f32) -> f32 {
-    let most = if s.room > 0.0 { std.num.max(std.f32.floor(s.room * MOST), LEAST) } else { std.f32.MAX }
+fn within(width: f32, room: f32) -> f32 {
+    let most = if room > 0.0 { std.num.max(std.f32.floor(room * MOST), LEAST) } else { std.f32.MAX }
     std.num.clamp(if width.is_finite() { width } else { WIDTH }, LEAST, most)
 }
 
@@ -180,7 +180,7 @@ pub fn Panel.show(mut s: Panel, page: data.BoardPage, revision: u64) {
         if c.needs is .Some(.Answer) { k.waiting += 1 }
         let .Some(thread) = c.thread else { continue }
         k.agents.push(c.clone())
-        if s.left.agent_card == .Some(c.id) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), false), app: c.runtime ?? .T3 })) }
+        if s.left.agent_card == .Some(c.id) { k.agent = .Some((c.title.clone(), Sitter { thread: thread.clone(), is: standing(c.agent, c.needs is .Some(.Answer), page.starting.contains(c.id)), app: c.runtime ?? .T3 })) }
     }
     if s.trouble is .Some(t) && t.board == k.id && k.holder(t.seat) != t.was { s.trouble = .None }
     // Whoever comes back to a board sees it as it is by then.
@@ -199,14 +199,14 @@ fn standing_in(seats: [data.SeatRow], seat: data.Seat) -> Standing {
     .Unseen
 }
 
-/// `needs_user` says nothing without a status.
+/// `needs_user` says nothing without a status. Who waits and doesn't need the user watches something, such as its checks.
 fn standing(status: Option<data.AgentStatus>, needs_user: bool, starting: bool) -> Standing {
     if starting { return .Starting }
     let .Some(is) = status else { return .Unseen }
     match is {
         .Missing => .Gone
         .Failed => .Failed
-        _ => if needs_user || is is .Waiting { .NeedsUser } else {
+        _ => if needs_user { .NeedsUser } else {
             match is { .Interrupted | .Cancelled | .RolledBack => .Interrupted, .Idle | .Completed => .Ready, .Unknown => .Unseen, _ => .Working }
         }
     }
@@ -277,8 +277,6 @@ priv fn Panel.close(mut s: Panel) {
     s.outs.push(.Keep)
 }
 
-const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
-
 /// How a command of this screen ended. True when the panel says what there is to say: then the window needn't.
 pub fn Panel.went(mut s: Panel, n: u64, how: How) -> bool {
     let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
@@ -342,9 +340,9 @@ pub fn Panel.on(mut s: Panel, what: In, mut cmds: ui.Cmds<In>) {
         }
         .Edge { what } => {
             // It starts from what shows, which may be less than the user once wanted.
-            let now = s.within(s.width)
-            let (to, bounds) = (now, Panel { room: s.room, ..Panel.new(s.at, s.over) })
-            if s.edge.on(what, mut to, { w => bounds.within(w) }) { s.outs.push(.Keep) }
+            let (now, room) = (within(s.width, s.room), s.room)
+            let to = now
+            if s.edge.on(what, mut to, { w => within(w, room) }) { s.outs.push(.Keep) }
             if to != now { s.width = to }
         }
         .Close => s.close()
