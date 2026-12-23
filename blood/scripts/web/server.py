@@ -147,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
             route(body)
         except (OSError, ssl.SSLError):
             self.close_connection = True
-            NOTES.add(self.key + ":gone")
+            NOTES.add(self.key + ":gone", path="gone")
 
     def reply(self, status, value, headers=()):
         data = value if isinstance(value, bytes) else json.dumps(value).encode()
@@ -181,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
         self.request.settimeout(20)
         self.rfile.read(1)
         self.close_connection = True
-        NOTES.add(self.key + ":gone")
+        NOTES.add(self.key + ":gone", path="gone")
 
     # Pages
 
