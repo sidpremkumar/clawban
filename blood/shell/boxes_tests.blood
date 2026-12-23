@@ -17,7 +17,7 @@ impl App<Side, Wrote> for Desk {
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.button("write", "Write", .Send)
             v.button("next", "Next", .Send)
-            if a.has_field { v.text_field("field", "Name", ui.TextField {}, ui.FieldSpec {}, { _ => .Send }) }
+            if a.has_field { v.text_field("field", "Name", ui.TextField {}, ui.FieldSpec {}, { move _ => .Send }) }
         }
     }
     fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
@@ -99,7 +99,7 @@ test "Return and Space that are held down press a button once, and a field gets 
         // The button has the keyboard.
         l.hear_box(.Left, 1, .Focus)
         l.outline(0)
-        let (first, again) = (0i32, ui.engine.MOD_REPEAT)
+        let (first, again) = (0u32, ui.engine.MOD_REPEAT)
         let presses: u64 = 0
         for a in [ui.engine.HOST_KEY_ENTER, 32] {
             // Held for a while, and then pressed once more.
