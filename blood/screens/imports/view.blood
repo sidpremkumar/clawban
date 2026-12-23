@@ -1,0 +1,195 @@
+/// Draws the sheet: what it is for, a field to look with, the rows, and where what is picked goes.
+namespace screens.imports
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Import, t: kit.Theme) {
+    let (title, icon, subtitle) = s.head()
+    let look = kit.SheetLook { title, icon, subtitle, w: 600.0, h: 520.0 }
+    kit.sheet(mut v, key, look, t, .Close, { mut v =>
+        // For who uses both.
+        if s.has_choice() && s.uses_rex && !s.is_first {
+            v.stack("from", ui.Box.hug()) { mut v =>
+                kit.segmented(mut v, "which", "Import from", ["T3 Code", "Rex"], if s.from == .Rex { 1 } else { 0 }, t, { pick => In.Switch { from: if pick.ix == 1 { .Rex } else { .T3 } } })
+            }
+        }
+    }, { mut v =>
+        v.col("all", ui.Box { gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL), ..ui.Box.fill() }) { mut v =>
+            if s.has_choice() {
+                v.key(.Down, ui.Mods {}, .Step { down: true })
+                v.key(.Up, ui.Mods {}, .Step { down: false })
+            }
+            if s.from == .Rex && !s.uses_rex { return draw_offer(mut v, s, t) }
+            if s.from == .Linear && s.linear is .Off | .NeedsSetup {
+                return kit.empty_state(mut v, "none", .Empty, "link", "Connect Linear in Settings to import issues.", "", t) { mut v => kit.button(mut v, "settings", "Open Settings…", kit.ButtonLook {}, t, .Settings) }
+            }
+            if s.from == .Linear && s.linear is .Unreadable {
+                return kit.empty_state(mut v, "none", .Failed, "", "Clawban can't read its saved keys", "", t) { mut v => kit.button(mut v, "settings", "Open Settings…", kit.ButtonLook {}, t, .Settings) }
+            }
+            if s.from != .Due { draw_field(mut v, s, t) }
+            v.col("found", ui.Box.fill()) { mut v => draw_found(mut v, s, t) }
+            if s.has_choice() && !s.is_first && s.board.board.linear.is_some() {
+                kit.toggle(mut v, "ticket", "Create Linear ticket", kit.ToggleLook { on: s.makes_ticket() }, t, .Ticket)
+            }
+            if s.trouble != "" { v.text_box("trouble", s.trouble, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+        }
+    }, { mut v =>
+        v.row("goes", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text_box("words", s.foot(), .Fill, .Hug, t.words(mut v, .Meta, .TextFaint)) }
+        kit.button(mut v, "close", if s.is_first { "Done" } else { "Cancel" }, kit.ButtonLook {}, t, .Close)
+        kit.button(mut v, "import", s.main(), kit.ButtonLook { kind: .Primary, disabled: !s.can_go(), busy: s.sent.is_some() }, t, .Go)
+    })
+}
+
+priv fn Import.head(s: Import) -> (str, str, str) {
+    match s.from {
+        .Linear => ("Import from Linear", "square.and.arrow.down", "Add a Linear issue to this board as a card. Search by title, or paste its ID or link.")
+        .T3 => ("Import T3 Session", "bolt.fill", "Add a thread you started in T3 Code to this board as a card. Clawban tracks it and notifies you, but the captain leaves it alone.")
+        .Rex => if s.is_first {
+            ("Use Rex Runtime", "terminal", "Enable Rex Runtime to launch and track Claude Code, Codex, and Antigravity panes. Import any active Rex panes below as hands-off cards.")
+        } else { ("Import Rex Session", "terminal", "Import an active Rex pane as a hands-off card so you can track its status and PRs on this board.") }
+        .Due => ("Resync Due Tickets", "arrow.triangle.2.circlepath", "Tickets due on this board's day that aren't on it. New ones show up on their own every few minutes; ones you deleted stay off until you add them back here.")
+    }
+}
+
+/// What the main button says.
+fn Import.main(s: Import) -> str {
+    match s.from {
+        .Linear => "Import"
+        .T3 => if s.current() is .Some(i) && s.all[i].on.is_some() { "Show Card" } else { "Import" }
+        .Rex => "Import Pane"
+        .Due => if s.count() == 0 { "Add" } else { "Add ${s.count()}" }
+    }
+}
+
+/// Where it goes, and what becomes of it there.
+fn Import.foot(s: Import) -> str {
+    let board = s.board.board.clone()
+    let place: str = ""
+    for column in board.columns { if s.column == .Some(column.value.id) { place = " · ${column.value.name}" } }
+    match s.from {
+        .Linear => if board.linear.is_some() { "Adds a synced card to ${board.name}, in the issue's own status column." } else { "Adds a card to ${board.name}$place. Edits stay local and never sync." }
+        .T3 => {
+            let linear: str = if board.linear.is_none() { "" } else if s.makes_ticket() { " Becomes a Linear issue on next sync." } else { " Stays local (no Linear issue)." }
+            "Adds a hands-off card to ${board.name}${if place == "" { ", in a column that fits the session's state" } else { place }}.$linear"
+        }
+        .Rex => "↑/↓ select · ↩ import · esc close"
+        .Due => ""
+    }
+}
+
+priv fn draw_offer(mut v: ui.View<In>, s: Import, t: kit.Theme) {
+    let why = "Enabling Rex Runtime keeps all T3 boards untouched and lets you link boards to local git repos."
+    kit.empty_state(mut v, "offer", .Empty, "sparkles", "Rex Runtime is turned off", if s.trouble == "" { why } else { s.trouble }, t) { mut v =>
+        kit.button(mut v, "enable", "Enable Rex Runtime", kit.ButtonLook { kind: .Primary, busy: s.sent.is_some() }, t, .TurnOn)
+    }
+}
+
+priv fn draw_field(mut v: ui.View<In>, s: Import, t: kit.Theme) {
+    let (label, hint): (str, str) = match s.from {
+        .Linear => ("Issue to import", "ENG-123, a Linear issue URL, or search text")
+        .Rex => ("Filter Rex sessions", "Filter Rex sessions, panes, CLI, or folder…")
+        _ => ("Search sessions", "Search sessions by title or project")
+    }
+    v.row("ask", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        kit.field(mut v, "field", label, s.field, kit.FieldLook { hint }, t, { move what => In.Field { what: move what } })
+        if s.from == .Rex { kit.icon_button(mut v, "again", "Refresh Rex sessions", "arrow.clockwise", kit.ButtonLook { disabled: s.found is .Looking }, t, .Again) }
+    }
+}
+
+priv fn draw_found(mut v: ui.View<In>, s: Import, t: kit.Theme) {
+    let (looking, failed, none): (str, str, str) = match s.from {
+        .Linear => ("Searching…", "Linear didn't answer", "No matching issues.")
+        .T3 => ("Loading T3 sessions…", "T3 Code didn't list its sessions", if s.all.is_empty() { "No T3 sessions found." } else { "No matching sessions." })
+        .Rex => (
+            "Inspecting active Rex sessions…", "Rex didn't list its sessions"
+            if s.all.is_empty() { "No active Rex panes found. Start a session in Rex.app and click Refresh." } else { "No Rex panes match \"${s.field.value}\"." }
+        )
+        .Due => ("Checking Linear…", "Clawban couldn't check Linear", "Up to date. Every ticket due is on this board.")
+    }
+    if s.from == .Linear {
+        if s.named() is .Some(name) { return v.text("named", "Press Return to import $name.", t.words(mut v, .Meta, .TextDim)) }
+        if s.asked == "" { return }
+    }
+    match s.found {
+        .Looking => return kit.empty_state(mut v, "looking", .Loading, "", looking, "", t) { _ => }
+        .Failed { why } => return kit.empty_state(mut v, "failed", .Failed, "", failed, why, t) { mut v => kit.button(mut v, "retry", "Try Again", kit.ButtonLook {}, t, .Again) }
+        .Here => {}
+    }
+    let shown = s.shown()
+    if shown.is_empty() { return kit.empty_state(mut v, "none", .Empty, if s.from == .Due { "checkmark.circle.fill" } else { "magnifyingglass" }, none, "", t) { _ => } }
+    kit.scroll(mut v, "list", "Results", s.rows.list, kit.ScrollLook { bars: s.bars }, t, { what => In.List { what } }) { mut v, i =>
+        if s.from == .Linear { return draw_issue(mut v, s, s.issues[shown[i]], t) }
+        match s.all[shown[i]].what {
+            .Issue(issue) => draw_ticket(mut v, s, s.all[shown[i]], issue, t)
+            .Thread(thread) => draw_thread(mut v, s, s.all[shown[i]], thread, t)
+        }
+    }
+}
+
+/// A row with two lines of words, the second only when it says something.
+priv struct Words { key: str, title: str, under: str, spoken: str, help: str }
+
+@inline
+priv fn draw_row(mut v: ui.View<In>, w: Words, chosen: bool, press: In, open: Option<In>, t: kit.Theme, before: |mut ui.View<In>| -> (), after: |mut ui.View<In>| -> ()) {
+    v.stack(w.key, ui.Box { h: kit.pt(t.scaled(if w.under == "" { 20.0 } else { 34.0 }) + 12.0), pad: ui.Insets { bottom: 2.0 } }) { mut v =>
+        kit.pressable(mut v, w.spoken, kit.RowLook { chosen, help: w.help }, t, press.clone())
+        if open is .Some(twice) { v.on_input { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(twice.clone()) } else { .Pass } } }
+        kit.row_face(mut v, kit.SPACE_MD, kit.SPACE_MD) { mut v =>
+            before(mut v)
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                kit.row_name(mut v, w.title, 1.0, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
+                if w.under != "" { v.row("under", ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", w.under, t.words(mut v, .Meta, .TextFaint)) } }
+            }
+            after(mut v)
+        }
+    }
+}
+
+priv fn draw_issue(mut v: ui.View<In>, s: Import, issue: data.Issue, t: kit.Theme) {
+    let (name, on) = (issue.link.identifier.clone(), s.has_issue(issue))
+    let w = Words { key: issue_key(issue), title: issue.title, under: "", spoken: "$name ${issue.title}${if on { ", on this board" } else { "" }}", help: if on { "Already on this board: selects its card" } else { "Import $name" } }
+    draw_row(mut v, w, false, .Take { key: w.key.clone() }, .None, t, { mut v => kit.badge(mut v, "id", name, kit.BadgeLook { as_: .Mono }, t) }, { mut v =>
+        if on { kit.badge(mut v, "on", "On board", kit.BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
+    })
+}
+
+/// A ticket of the board's day, to tick.
+priv fn draw_ticket(mut v: ui.View<In>, s: Import, one: data.Importable, issue: data.Issue, t: kit.Theme) {
+    let key = issue_key(issue)
+    let on = s.ticked.contains(key)
+    v.row(key, ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(kit.SPACE_MD, 5.0) }) { mut v =>
+        kit.toggle(mut v, "tick", "${issue.link.identifier}  ${issue.title}", kit.ToggleLook { on }, t, .Tick { key: key.clone() })
+        if one.was_removed { kit.badge(mut v, "gone", "removed", kit.BadgeLook { icon: "trash" }, t) }
+    }
+}
+
+priv fn draw_thread(mut v: ui.View<In>, s: Import, one: data.Importable, thread: data.Thread, t: kit.Theme) {
+    let key = key_of(one)
+    let title = data.without_mark(thread.title)
+    let status = status_of(thread)
+    let ago: str = if thread.updated_at is .Some(at) { s.now.since(at).ago() } else { "" }
+    let on: str = if one.on is .Some(on) { "On ${on.name}" } else { "" }
+    let w = if thread.pane is .Some(pane) {
+        let folder: str = thread.folder.clone() ?? ""
+        Words {
+            key: key.clone(), title, under: joined([pane.session_id.text.clone(), folder]), help: ""
+            spoken: "$title, ${cli_name(pane.cli)}, session ${pane.session_id.text}, ${if on == "" { "Available to import" } else { on }}"
+        }
+    } else {
+        let under = joined([one.project.clone(), ago])
+        Words {
+            key: key.clone(), title, under, spoken: std.text.join([part.clone() for part in [title, under, on, status] if part != ""], ", ")
+            help: if one.on is .Some(on) { "Already on ${on.name}: selects its card" } else { "Double-click or press Return to import" }
+        }
+    }
+    draw_row(mut v, w, s.rows.on == key, .Pick { key: key.clone() }, .Some(.Take { key: key.clone() }), t, { mut v =>
+        if thread.pane.is_some() { kit.symbol(mut v, "icon", "terminal", t.icon(.Body), t.color(.TextDim)) }
+    }, { mut v =>
+        if on != "" { kit.badge(mut v, "on", on, kit.BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
+        if thread.pane is .Some(pane) { return kit.badge(mut v, "cli", cli_name(pane.cli), kit.BadgeLook { as_: .Mono }, t) }
+        if thread.settled { kit.badge(mut v, "settled", "Settled", kit.BadgeLook {}, t) }
+        let tint: Option<kit.Srgb> = if thread.status is .Waiting { .Some(t.shade(.Amber)) } else if thread.status.is_active() { .Some(t.shade(.Blue)) } else { .None }
+        kit.badge(mut v, "status", status, kit.BadgeLook { tint }, t)
+    })
+}
+
+priv fn joined(parts: Vec<str>) -> str { std.text.join([part.clone() for part in parts if part != ""], " · ") }
