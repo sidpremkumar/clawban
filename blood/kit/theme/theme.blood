@@ -28,15 +28,37 @@ pub struct Theme {
     /// Follows macOS's Increase Contrast.
     pub contrast: bool
     priv colors: [ui.Color; 35]
+    /// Between its darkest and its lightest ground: see-through colours are worked out over this one.
+    priv middle: Srgb
 }
 
 pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme {
+    let middle = middle_of([shade_in(g, look, contrast) for g in GROUNDS])
     let colors: [ui.Color; 35] = [ui.Color.clear(); 35]
     for s in shades() {
-        colors[std.arena.Ordinal.index(s.tone)] = shade_in(s.tone, look, contrast).color()
+        colors[std.arena.Ordinal.index(s.tone)] = shade_in(s.tone, look, contrast).over(middle)
     }
-    Theme { look, device, zoom, contrast, colors }
+    Theme { look, device, zoom, contrast, colors, middle }
 }
+
+/// What lines, washes and text lie on.
+const GROUNDS: [Tone; 5] = [.Canvas, .Sidebar, .Column, .Card, .CardHover]
+
+/// The ground over which see-through colours are exact. At this one they are about as far off over the darkest as over the lightest.
+fn middle_of(grounds: Vec<Srgb>) -> Srgb {
+    let (low, high) = (grounds[0], grounds[0])
+    for g in grounds {
+        if g.luminance() < low.luminance() { low = g }
+        if g.luminance() > high.luminance() { high = g }
+    }
+    low.blended(high, 0.45)
+}
+
+/// For drawing a colour that is see-through, or is to be: its opacity times `by`.
+pub fn Theme.laid(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { (Srgb { a: std.f64.clamp(c.a * by, 0.0, 1.0), ..c }).over(t.middle) }
+
+/// White on dark, black on light.
+pub fn Theme.ink(t: Theme) -> Srgb { if t.look is .Dark { white(1.0) } else { black(1.0) } }
 
 pub fn Theme.color(t: Theme, tone: Tone) -> ui.Color { t.colors[std.arena.Ordinal.index(tone)] }
 
@@ -59,7 +81,7 @@ priv fn shade_in(tone: Tone, look: Look, contrast: bool) -> Srgb {
 }
 
 /// Neutral ink for see-through washes: white on dark, black on light.
-pub fn Theme.wash(t: Theme, opacity: f64) -> ui.Color { (if t.look is .Dark { white(opacity) } else { black(opacity) }).color() }
+pub fn Theme.wash(t: Theme, opacity: f64) -> ui.Color { t.laid(t.ink(), opacity) }
 
 /// Lighter in the light look, where shadows would look muddy.
 pub fn Theme.shadow(t: Theme, opacity_on_dark: f64) -> ui.Color {

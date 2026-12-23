@@ -48,46 +48,47 @@ pub struct Paint {
     pub hover_edge: ui.Color
     pub ink: ui.Color
     pub hover_ink: ui.Color
+    /// The shortcut beside a label, fainter than it.
+    pub keys: ui.Color
     pub radius: f32
 }
 
 /// The table. `tint` is a colour with a meaning, such as amber to warn; `on` is for one that stays on.
 pub fn Theme.paint(t: Theme, kind: Kind, tint: Option<Srgb>, on: bool) -> Paint {
     let clear = ui.Color.clear()
-    let text = t.color(.Text)
+    let text = t.shade(.Text)
     let picked = t.color(.SelectionFill)
     let picked_edge = t.color(.SelectionBorder)
     // A tint of its own, or the kind's.
     let written = tint ?? t.shade(match kind { .Danger => .RedText, .PrimaryDanger => .Red, _ => .Text })
-    let own = written.color()
     let tinted = kind is .Danger | .PrimaryDanger || tint is .Some(_)
     //                                 fill, hover, press, edge, hover_edge, ink, hover_ink, radius
     match kind {
         .Primary | .PrimaryDanger => {
-            let fill = if tinted { own } else { t.color(.Accent) }
-            let ink = if tinted { written.foreground().color() } else { t.color(.AccentForeground) }
-            shades_of(fill.scale_alpha(0.9), fill, fill.scale_alpha(0.78), clear, clear, ink, ink, RADIUS_MD)
+            let fill = if tinted { written } else { t.shade(.Accent) }
+            let ink = if tinted { written.foreground() } else { t.shade(.AccentForeground) }
+            t.shades_of(t.laid(fill, 0.9), fill.color(), t.laid(fill, 0.78), clear, clear, ink, ink, RADIUS_MD)
         }
         .Plain | .Danger => if tinted {
-            let edge = own.scale_alpha(if on { 0.48 } else { 0.30 })
-            shades_of(own.scale_alpha(if on { 0.10 } else { 0.05 }), own.scale_alpha(0.10), own.scale_alpha(0.16), edge, own.scale_alpha(0.48), own, own, RADIUS_MD)
+            let edge = t.laid(written, if on { 0.48 } else { 0.30 })
+            t.shades_of(t.laid(written, if on { 0.10 } else { 0.05 }), t.laid(written, 0.10), t.laid(written, 0.16), edge, t.laid(written, 0.48), written, written, RADIUS_MD)
         } else if on {
-            shades_of(picked, picked, t.wash(0.12), picked_edge, picked_edge, text, text, RADIUS_MD)
+            t.shades_of(picked, picked, t.wash(0.12), picked_edge, picked_edge, text, text, RADIUS_MD)
         } else {
-            shades_of(t.wash(0.03), t.wash(0.08), t.wash(0.12), t.color(.HairlineStrong), picked_edge, text, text, RADIUS_MD)
+            t.shades_of(t.wash(0.03), t.wash(0.08), t.wash(0.12), t.color(.HairlineStrong), picked_edge, text, text, RADIUS_MD)
         }
         .Bare => {
-            let quiet = if tinted { own.scale_alpha(0.85) } else { t.color(.TextDim) }
-            if on && tinted { shades_of(own.scale_alpha(0.14), own.scale_alpha(0.18), own.scale_alpha(0.22), own.scale_alpha(0.45), own.scale_alpha(0.45), own, own, RADIUS_SM) }
-            else if on { shades_of(picked, picked, t.wash(0.16), picked_edge, picked_edge, text, text, RADIUS_SM) }
-            else if tinted { shades_of(clear, own.scale_alpha(0.09), own.scale_alpha(0.14), clear, clear, quiet, own, RADIUS_SM) }
-            else { shades_of(clear, t.wash(0.09), t.wash(0.14), clear, clear, quiet, own, RADIUS_SM) }
+            let quiet = if tinted { Srgb { a: written.a * 0.85, ..written } } else { t.shade(.TextDim) }
+            if on && tinted { t.shades_of(t.laid(written, 0.14), t.laid(written, 0.18), t.laid(written, 0.22), t.laid(written, 0.45), t.laid(written, 0.45), written, written, RADIUS_SM) }
+            else if on { t.shades_of(picked, picked, t.wash(0.16), picked_edge, picked_edge, text, text, RADIUS_SM) }
+            else if tinted { t.shades_of(clear, t.laid(written, 0.09), t.laid(written, 0.14), clear, clear, quiet, written, RADIUS_SM) }
+            else { t.shades_of(clear, t.wash(0.09), t.wash(0.14), clear, clear, quiet, written, RADIUS_SM) }
         }
     }
 }
 
-priv fn shades_of(fill: ui.Color, hover: ui.Color, press: ui.Color, edge: ui.Color, hover_edge: ui.Color, ink: ui.Color, hover_ink: ui.Color, radius: f32) -> Paint {
-    Paint { fill, hover, press, edge, hover_edge, ink, hover_ink, radius }
+priv fn Theme.shades_of(t: Theme, fill: ui.Color, hover: ui.Color, press: ui.Color, edge: ui.Color, hover_edge: ui.Color, ink: Srgb, hover_ink: Srgb, radius: f32) -> Paint {
+    Paint { fill, hover, press, edge, hover_edge, ink: t.laid(ink), hover_ink: t.laid(hover_ink), keys: t.laid(ink, 0.78), radius }
 }
 
 /// The style of a control with this look. Blood puts a label at the top of a control over 2.2 times its size, unless it is

@@ -23,14 +23,14 @@ pub struct BadgeLook {
 
 pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, text: str, b: BadgeLook, t: Theme) {
     let dark = t.look is .Dark
-    let (base, ink) = match b.tint { .Some(c) => (c.color(), c.color()), .None => (t.wash(1.0), t.color(.TextDim)) }
+    let (base, ink) = match b.tint { .Some(c) => (c, c.color()), .None => (t.ink(), t.color(.TextDim)) }
     let role: TextRole = match b.as_ { .Mono => .Mono, .Chip => .Meta, .Pill => .Micro }
     // How strong the fill and the edge are.
-    let (fill, edge): (f32, f32) = match b.tint {
+    let (fill, edge): (f64, f64) = match b.tint {
         .Some(_) => if b.as_ is .Pill { (0.12, 0.28) } else if dark { (0.13, 0.30) } else { (0.12, 0.30) }
         .None => ((if b.as_ is .Mono { 0.05 } else { 0.04 }) + (if dark { 0.0 } else { 0.01 }), if dark { 0.10 } else { 0.14 })
     }
-    let style = ui.Style { bg: .Some(base.scale_alpha(fill)), border_w: 0.5, border: .Some(base.scale_alpha(edge)), radius: RADIUS_SM, pad: ui.Insets.xy(6.0, 2.0) }
+    let style = ui.Style { bg: .Some(t.laid(base, fill)), border_w: 0.5, border: .Some(t.laid(base, edge)), radius: RADIUS_SM, pad: ui.Insets.xy(6.0, 2.0) }
     v.stack(key, ui.Box.hug()) { mut v =>
         v.row("badge", ui.Box { w: .Hug, align: .Center, gap: 3.0, style: v.style(style) }) { mut v =>
             if b.busy is .Some(tone) { spinner(mut v, "busy", tone, t.icon(.Micro)) } else if b.icon != "" { symbol(mut v, "icon", b.icon, t.icon(.Micro), ink) }
