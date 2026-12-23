@@ -88,6 +88,13 @@ pub shareable service Agents {
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
     /// Projects, models and skills. `Source` says what there is to list, here and in the other services.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
+    // The next three answer for each thread in the same order. `.None` is "can't say", for that thread alone. They fail as a whole
+    // only when the app isn't there. The limits are those of `look`.
+    /// What the user typed last, in T3 Code; messages from Clawban, a coordinator or another thread don't count. `.None` too when they typed nothing yet. Rex
+    /// always says `.None`.
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Said>> fails { Failed };
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { Failed };
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { Failed };
 }
 
 /// Clawban's hook in the settings of the agents' command lines.

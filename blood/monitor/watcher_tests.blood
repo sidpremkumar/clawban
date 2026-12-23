@@ -67,6 +67,23 @@ test "an agent that can't be read isn't gone, and hides no other" {
     }
 }
 
+test "what was typed, how a run stands and how full a chat is can be said of one thread and not of another" {
+    let known: outside.Known = outside.Known {}
+    let _ = known.said.put("t-1", data.Said { id: "m-1", text: "Water them." })
+    let _ = known.runs.put("t-1", .Over { at: .Some(at(5)), cleanly: true })
+    let _ = known.filled.put("t-1", data.Filled { tokens: 9, limit: 10, exact: true })
+    known.fails.push(("agents.filled [\"t-2\"]", outside.Failed { fault: .Unreachable, why: "T3 isn't there." }))
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    provide { outside.FakeAgents(state) } {
+        let ids: Vec<base.TextId<base.of.Thread>> = [an_agent("t-2", .Idle).thread_id, an_agent("t-1", .Idle).thread_id]
+        assert outside.Agents.said(ids)? == [.None, .Some(data.Said { id: "m-1", text: "Water them." })]
+        assert outside.Agents.runs(ids)? == [.None, .Some(.Over { at: .Some(at(5)), cleanly: true })]
+        assert outside.Agents.filled(ids)? == [.None, .Some(data.Filled { tokens: 9, limit: 10, exact: true })]
+        assert (try outside.Agents.filled([ids[0].clone()])).is_err()
+    }
+}
+
 test "an agent that is gone is said once, also when the engine refuses" {
     for refuses in [false, true] {
         provide { std.sys.Clock.Test } {
