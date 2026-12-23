@@ -25,12 +25,23 @@ fn Watcher.hear_user(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) need
         let news: Option<data.Said> = .None
         let _ = w.heard.modify(due[i].card.text(), { mut heard =>
             let is_answer: bool = if heard.answered_at is .Some(at) { now.since(at).ms < ANSWER.ms } else { false }
-            if !is_answer { news = newly_typed(heard.last, found[i]) }
+            let new: Option<data.Said> = newly_typed(heard.last, found[i])
+            if !is_answer { heard.reply = .None } else if new is .Some(said) { heard.reply = .Some(said.text.clone()) }
+            if !is_answer { news = new }
             if found[i].is_some() { heard.last = found[i].clone() }
             heard.owed = false
         })
         if news is .Some(said) { let _ = w.say(.UserWrote { card: due[i].card, text: said.text.clone(), via: .T3 })? }
     }
+}
+
+/// What the user answered, when T3 can say. An older message isn't the answer.
+fn Watcher.answer(w: Watcher, on: OnCard) -> Option<str> needs { outside.Agents } {
+    let found: Vec<Option<data.Typed>> = try { outside.Agents.said([on.agent.thread_id.clone()])? } catch { outside.Failed { .. } => { return .None } }
+    if found.is_empty() { return .None }
+    let .Some(heard) = w.heard.get_view(on.card.text()) else { return .None }
+    let words: Option<str> = if newly_typed(heard.last, found[0]) is .Some(said) { .Some(said.text.clone()) } else { heard.reply.clone() }
+    if words == .Some("") { .None } else { words }
 }
 
 fn Watcher.owes(w: Watcher, on: OnCard) -> bool { if w.heard.get_view(on.card.text()) is .Some(heard) { heard.owed } else { false } }
