@@ -27,7 +27,7 @@ Unless the table says otherwise an answer may have 32 MB, and a redirect isn't f
 - **GitHub** goes only through the program `gh`, and its token never comes near Clawban.
 - **Git and Clove** are programs too.
 - **Rex** has a socket file and its own command, not the network.
-- **Canvases** get no network at all: their page forbids every request.
+- **Canvases** stay offline in Blood; that is 2e's and not `web`'s.
 - **The MCP server** listens on `127.0.0.1`. That is step 7's own code and not `web`'s.
 - The links people click open in their browser.
 
