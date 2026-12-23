@@ -191,9 +191,8 @@ priv fn gql_names(key: outside.Secret, what: data.Source) -> Vec<data.Named> nee
     }
 }
 
-/// A team without a key goes by its name.
 fn in_teams(project: data.Named, teams: Vec<data.Named>) -> data.Named {
-    data.Named { more: std.text.join([if t.more.is_empty() { t.name.clone() } else { t.more.clone() } for t in teams], ", "), teams: [t.id.clone() for t in teams], ..project.clone() }
+    data.Named { more: if teams.is_empty() { "" } else { teams[0].more.clone() }, teams: [t.id.clone() for t in teams], ..project.clone() }
 }
 
 /// The user's projects that are still going on, newest first, with their teams. Five hundred are plenty.
