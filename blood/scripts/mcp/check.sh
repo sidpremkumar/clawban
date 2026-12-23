@@ -1,13 +1,13 @@
 #!/bin/bash
-# The MCP server as the engine starts it, both as programs of their own: in a temporary folder with made-up boards, on a port that
-# macOS picks. Usage: check.sh [--built]
+# The MCP server as the engine starts it, and the bridge that an agent's command line starts, all as programs of their own: in a
+# temporary folder with made-up boards, on a port that macOS picks. Usage: check.sh [--built]
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
 if [ "${1:-}" != --built ]; then
     if ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
     mkdir -p build/db
-    for one in engine.rounds:engine-rounds mcp.server:clawban-mcp-server; do
+    for one in engine.rounds:engine-rounds mcp.server:clawban-mcp-server mcp.bridge:clawban-mcp; do
         nice blood --db build/db/build build "${one%:*}.main" -o "build/${one#*:}" || exit 1
     done
 fi
@@ -16,7 +16,7 @@ export TMP; TMP="$(mktemp -d /tmp/clawban-mcp.XXXXXX)" && [ -n "$TMP" ] || exit 
 # As macOS says it, which is what `ps` shows.
 TMP="$(cd "$TMP" && pwd -P)"
 # The app ends when its input does, and the engine and the server with it.
-ended() { exec 7>&-; wait; rm -rf "$TMP"; }
+ended() { exec 7>&- 8>&-; wait; rm -rf "$TMP"; }
 trap ended EXIT
 failed=0
 ok() { echo "ok    $1"; }
@@ -27,7 +27,7 @@ sign() { codesign --force "${@:2}" --sign - "$1" 2>/dev/null || exit 1; }
 bundle() {
     mkdir "$TMP/$1" "$TMP/$1.home" || exit 1
     for name in Clawban clawban-engine; do cp build/engine-rounds "$TMP/$1/$name" && sign "$TMP/$1/$name" --options runtime; done
-    cp build/clawban-mcp-server "$TMP/$1/" && sign "$TMP/$1/clawban-mcp-server" "${@:2}"
+    cp build/clawban-mcp "$TMP/$1/" && cp build/clawban-mcp-server "$TMP/$1/" && sign "$TMP/$1/clawban-mcp-server" "${@:2}"
 }
 # The servers of this folder, by pid. There may be others on this Mac, which are nobody's business here.
 servers() { ps -axo pid=,command= | awk -v path="$TMP/$1/clawban-mcp-server" '$2 == path { print $1 }'; }
@@ -86,7 +86,7 @@ lied_to() {
 stranger >"$TMP/stranger" & strange=$!
 lied_to >"$TMP/lied" & lied=$!
 
-mkfifo "$TMP/lines"
+mkfifo "$TMP/lines" "$TMP/asks" "$TMP/told"
 hold app <"$TMP/lines" >"$TMP/up" 2>"$TMP/err" &
 exec 7>"$TMP/lines"
 until_so has_file app || { no "no server came up: $(tail -1 "$TMP/err")"; exit 1; }
@@ -94,16 +94,27 @@ first="$(servers app)" told="$(cat "$TMP/app.home/mcp.json" 2>/dev/null)"
 is "the engine has one server" "$(echo "$first" | grep -c .)" 1
 case "$told" in *'"port":47821'*) no "it took the installed app's port" ;; *) ok "on a port of its own" ;; esac
 
+# One bridge, as an agent has it, for all that follows.
+CLAWBAN_HOME="$TMP/app.home" "$TMP/app/clawban-mcp" <"$TMP/asks" >"$TMP/told" 2>/dev/null &
+exec 8>"$TMP/asks" 9<"$TMP/told"
+ask() { echo "$1" >&8; answer=""; IFS= read -r -t 60 answer <&9; }
+tools() { ask "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/list\"}"; echo "$answer" | grep -c '"clawban_get_board"'; }
+ask '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"made up","version":"1"}}}'
+case "$answer" in *serverInfo*) ok "the bridge says who it is" ;; *) no "the bridge doesn't answer: $answer" ;; esac
+is "it has the server's tools" "$(tools 2)" 1
+
 echo next >&7
 until_so is_another || no "no other server came"
 until_so test "$(servers app | grep -c .)" = 1
 sleep 2
 is "after another engine there is one server again" "$(servers app | grep -c .)" 1
+is "and the same bridge goes on" "$(tools 3)" 1
 kill -9 "$(servers app)"
 first=""; told="$(cat "$TMP/app.home/mcp.json")"
 until_so is_another || no "no server came for the one that died"
 is "a server that dies gets one in its place" "$(servers app | grep -c .)" 1
-exec 7>&-
+is "and the bridge still goes on" "$(tools 4)" 1
+exec 7>&- 8>&-
 if until_so none_left; then ok "no server is left when the engine is gone"; else no "a server is left"; fi
 if has_file app; then no "its mcp.json is left"; else ok "nor its mcp.json"; fi
 
