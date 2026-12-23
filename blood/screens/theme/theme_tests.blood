@@ -81,3 +81,23 @@ test "every theme is offered once in today's order, and the picked one is ticked
     let first = offers(data.SettingsAppearance {}.theme, Known {})
     assert first.len() == 8 && first[0].is_on && first.all({ o => !(o.group is .Made) }) && offers("gone", Known {}).all({ o => !o.is_on })
 }
+
+test "a kind of column has the user's colour, and the theme's where that is none" {
+    let all: [data.ColumnRole; 7] = [.Triage, .Backlog, .Todo, .InProgress, .Review, .Done, .Canceled]
+    let set = data.SettingsAppearance {}
+    // By the name that the settings know it by, which is the one a board's file has.
+    for role in all { std.test.assert_eq(role_name(role), std.json.encode<data.ColumnRole>(role), "\"${role_id(role)}\"") }
+    for (id, said) in [("inProgress", "#0f8"), ("done", "green"), ("In Progress", "#123456")] { let _ = set.role_colors.insert(id.clone(), said.clone()) }
+    for id in ["clawban-classic", "paper"] {
+        let t = kit.Theme.of(palette(id, .System, t3("", "", "", .System), false))
+        for role in all { std.test.assert_eq(role_name(role), role_colour(role, set, t).hex(), if role == .InProgress { "#00FF88" } else { role_shade(role, t).hex() }) }
+        for i in 1..all.len() { assert !all[..i].any({ other => role_shade(other, t) == role_shade(all[i], t) }) }
+    }
+}
+
+test "no kind of column is amber or red by itself" {
+    for theme in kit.built_in_themes() { for mode in [base.LookMode.Light, .Dark] {
+        let t = kit.Theme.of(palette(theme.id, mode, Known {}, false))
+        for role in [data.ColumnRole.Triage, .Backlog, .Todo, .InProgress, .Review, .Done, .Canceled] { assert role_shade(role, t) != t.shade(.Amber) && role_shade(role, t) != t.shade(.Red) }
+    } }
+}

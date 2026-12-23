@@ -62,28 +62,30 @@ The last two columns are filled in as each step closes.
 | [2 Window](#2-window) | 12,450 | 8,400 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,450 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,400 | 3,960 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 26,400 | 25,440 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,430 | 3,960 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 26,700 | 26,000 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 15,722 | 4,770 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 23,470 | 12,600 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **81,232** | **54,140** | | |
+| **Total** | **89,310** | **62,530** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
 on a busy Mac, the pictures an app holds and the verdict on memory. That is step 1's last increase. The verdict's lines aren't used yet: its
 script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
 
-The captain has set every row anew since. **The total, 135,212, is a ceiling that doesn't go up, and it counts what is left after step 12:**
-81,232 lines of product and 54,140 of tests. Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
+The captain has set every row anew since, and those of steps 6 and 8 once more: the review pages and the other screens were estimated too
+low, and no feature was added for it. **Product code stays under 88,000 lines in all, counted without the proofs.** The rows together allow
+a little more than that, so not every step can fill its own. Below 88,000, lines may move between steps when the pull request names it.
+Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
 950 lines of product went to tests: 800 to steps 6 and 7, of which steps 2 and 3 gave 300 each and steps 11 and 12 gave 200, and 150 to
 step 2's own, with the made-up pages that moved out of the app into a test program. No feature is cut for it.
 
-What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, not handed to a later step.
+What a package of step 6 needs more comes from another of its rows. Lines of product it doesn't use are saved, unless a pull request moves them.
 Whoever sees that step 7's packages don't fit says so before the lines are written. The
 engine's side of the settings, `engine/settings.blood` and `engine/checking.blood` with their tests, counts in step 8, whose screen it is for.
 
@@ -191,7 +193,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 6,400 lines, 3,960 of tests.*
+*Budget: 6,430 lines, 3,960 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -201,7 +203,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 26,400 lines, 25,440 of tests.*
+*Budget: 26,700 lines, 26,000 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -222,7 +224,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 15,722 lines, 4,770 of tests.*
+*Budget: 23,470 lines, 12,600 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
