@@ -20,7 +20,12 @@ pub enum Msg {
     /// "Try Again", when the engine stopped too often.
     Again
     Now { at: base.Moment }
+    Front { is: bool }
     Minute
+    /// What was changed as change number `n` has rested a moment.
+    Rested { n: u64 }
+    /// How the window is left can't be saved.
+    NotLeft { why: str }
     Unsaved
     Closed
     Reopened
@@ -57,6 +62,12 @@ priv fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.page.draft.set(back.work.draft)
     if a.shows_text { a.page.draft.focus() }
     a.notice = back.notice.clone()
+}
+
+/// Before the window opens.
+fn Mac.restore_left(mut a: Mac, left: json.Kept<Left>) {
+    a.menu.zoom = kit.Zoom.nearest(left.value.zoom)
+    a.window.restore(left)
 }
 
 /// Stays until it is dismissed: nobody may be there when the app comes back.
@@ -108,8 +119,16 @@ priv fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
             return
         }
     }
+    let zoom = std.f64.round(a.menu.zoom.factor().to_f64() * 10.0) / 10.0
+    if a.shows_window && a.window.left.value.zoom != zoom {
+        a.window.left.value.zoom = zoom
+        a.window.rests += 1
+    }
     a.set_theme()
 }
+
+/// How long after a change the way the window is left is saved: a drag or a row of presses writes it once.
+priv const RESTS_MS: i64 = 1_000
 
 impl shell.App<Win, Msg> for Mac {
     fn theme(a: Self) -> view kit.Theme { a.theme }
@@ -136,6 +155,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
+        let rests = a.window.rests
         match msg {
             .Do { it } => a.run(it, mut cmds)
             .Canvas { it } => a.do_canvas(it)
@@ -160,15 +180,23 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.stand = .Starting
                 a.window.orders.push(.Again)
             }
+            .Front { is } => a.window.is_front = is
             .Now { at } => a.window.side.now = at
             // It only wakes the loop: `main` reads the clock.
             .Minute => cmds.after(std.time.millis(60_000), .Minute)
+            .Rested { n } => a.window.is_due = n == a.window.rests
+            .NotLeft { why } => a.show(kit.Toast { mood: .Warning, title: "How the window is left can't be saved.", detail: why.clone(), key: "left" }, mut cmds)
             .Unsaved => a.tell("What you type can't be saved right now.", mut cmds)
             // The app stays in the menu bar.
             .Closed => a.open = false
             .Reopened => a.open = true
-            .Quit => cmds.quit()
+            .Quit => {
+                a.window.is_due = true
+                cmds.quit()
+            }
         }
+        a.window.look(a.open)
+        if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
 
     fn hear(_a: Self, event: shell.Event<Win>) -> Option<Msg> {
@@ -176,9 +204,10 @@ impl shell.App<Win, Msg> for Mac {
             .QuitAsked => .Some(.Quit)
             .CloseAsked { .. } => .Some(.Closed)
             .Reopened => .Some(.Reopened)
+            .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
-            .Front { .. } | .Seen { .. } | .Picture { .. } | .NoPicture { .. } => .None
+            .Seen { .. } | .Picture { .. } | .NoPicture { .. } => .None
         }
     }
 
@@ -229,9 +258,17 @@ priv fn turn(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, hand: |mut Mac|) -
 }
 
 /// The window in front of an engine, until the app quits.
-fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link) needs { Screen, std.sys.Clock } {
+fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, mut prefs: store.Prefs<Left>) needs { Screen, std.sys.Clock } {
     let minute: i64 = 0
-    while turn(mut l, mut s, { mut a => a.window.hand_over(link) }) {
+    let trouble = ""
+    while turn(mut l, mut s, { mut a =>
+        a.window.hand_over(link)
+        if a.window.to_save() is .Some(left) {
+            prefs.file = left.clone()
+            trouble = try { held.save_prefs<Left>(prefs)?; "" } catch { why => why.text() }
+        }
+    }) {
+        if trouble != "" { l.send(.NotLeft { why: std.mem.replace(mut trouble, "") }) }
         for it in link.take() { l.send(.Came { it: it.clone() }) }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 == minute { continue }
@@ -244,12 +281,12 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link) needs
 
 /// The window, and the engine's threads beside it. Quitting ends the engine, and with that whatever a thread still waits for.
 fn run_beside(
-    build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link
+    build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, mut prefs: store.Prefs<Left>
     wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) needs { Screen, std.sys.Clock, Threads, std.tasks.Tasks } {
     scope {
         let threads = fork { run_link(build, wants, orders, long, came, tries) }
-        run_window(mut l, mut s, link)
+        run_window(mut l, mut s, link, held, mut prefs)
         // From here on nobody opens the app again.
         s.kept.end()
         link.close()

@@ -4,7 +4,7 @@ namespace mac
 priv fn number<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
 priv fn boards(count: u64) -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n + 1), name: "Board ${n + 1}", symbol: "tray", open: 2 } for n in 0..count] }) }
 
-priv struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0 }
+priv struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0, looks: Vec<data.Command> = [] }
 
 priv fn rig() -> Rig {
     let r = Rig { a: Mac { theme: kit.Theme.new(.Dark), page: TextPage.new(), shows_window: true }, w: ui.Scene.open<Msg>(4096, 1280.0, 800.0) }
@@ -34,7 +34,7 @@ priv fn Rig.says(r: Rig, text: str) -> bool { r.w.a11y.curr.nodes.view_of().any(
 /// The commands that wait for the engine, which gets them now.
 priv fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
     let out: Vec<(u64, data.Command)> = []
-    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command } { out.push((n, command.clone())) } }
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command } { if !(command is .App(.Look { .. })) { out.push((n, command.clone())) } else { r.looks.push(command.clone()) } } }
     out
 }
 
@@ -77,9 +77,28 @@ test "a board just made shows, whether its page or the answer comes first" {
         if page_first { r.page(boards(2)) }
         r.came(move answer)
         if !page_first {
-            assert r.a.window.board() is .None
+            assert r.a.window.board() is .Some(row) && row.name == "Board 1"
             r.page(boards(2))
         }
         assert r.a.window.board() is .Some(row) && row.name == "Board 2"
     }
+}
+
+test "each engine hears what the user looks at, and that it is nothing once the app is behind" {
+    let r = rig()
+    r.page(boards(2))
+    r.hear(.Front { is: true })
+    let _ = r.commands()
+    assert r.looks.is_empty()
+    r.came(.Joined)
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.hear(.Now { at: base.Moment { ms: 0 } })
+    r.hear(.Front { is: false })
+    r.came(.Ended { n: 1, how: .Gone(data.Gone { may_have_acted: true }) })
+    assert !r.says("didn't answer")
+    r.came(.Joined)
+    r.hear(.Front { is: true })
+    let _ = r.commands()
+    let want: Vec<Option<data.Place>> = [.Some(.Board(number(1))), .Some(.Board(number(2))), .None, .None, .Some(.Board(number(2)))]
+    assert r.looks == [data.Command.App(.Look { at: at.clone() }) for at in want]
 }

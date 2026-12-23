@@ -26,7 +26,18 @@ pub struct Window {
     count: u64 = 0
     /// A board just made. It shows once the sidebar's page has it.
     made: Option<base.Id<base.of.Board>> = .None
+    /// Whether what is typed goes to the app.
+    is_front: bool = false
+    /// What this engine was last told that the user looks at, and which orders told it so.
+    looked: Option<Option<data.Place>> = .None
+    looks: Vec<u64> = []
     boards: data.BoardsPage = data.BoardsPage {}
+    revision: u64 = 0
+    /// How the window was left. `rests` counts its changes: once they stop for a moment, or the app quits, it is saved.
+    left: json.Kept<Left> = json.keep(Left {})
+    rests: u64 = 0
+    saved: u64 = 0
+    is_due: bool = false
 }
 
 fn Window.new() -> Window {
@@ -39,6 +50,15 @@ fn Window.act(mut w: Window, move command: data.Command) {
     w.orders.push(.Act { n: w.count, command: move command })
 }
 
+/// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
+fn Window.look(mut w: Window, is_open: bool) {
+    let at: Option<data.Place> = if !w.is_front || !is_open { .None } else if w.side.on is .Board(id) { .Some(.Board(id)) } else { .None }
+    if !(w.stand is .There) || w.looked == .Some(at.clone()) { return }
+    w.looked = .Some(at.clone())
+    w.act(.App(.Look { at }))
+    w.looks.push(w.count)
+}
+
 fn Window.board(w: Window) -> Option<data.BoardRow> {
     let .Board(at) = w.side.on else { return .None }
     for b in w.boards.boards { if b.id == at { return .Some(b.clone()) } }
@@ -47,14 +67,24 @@ fn Window.board(w: Window) -> Option<data.BoardRow> {
 
 /// Takes what the engine's threads brought. It gives what the user has to be told.
 fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
+    // The user did nothing there, and the next engine is told anew.
+    if what is .Ended { n, .. } && w.looks.contains(n) {
+        w.looks.retain { one => one != n }
+        return .None
+    }
     match what {
-        .Joined => w.stand = .There
+        .Joined => {
+            w.stand = .There
+            w.looked = .None
+        }
         .Apart { why, gave_up } => w.stand = .Apart { why: why.clone(), gave_up }
         .Page { it } => match it.page {
             .Boards(page) => {
                 w.boards = page.clone()
+                w.revision = it.revision
                 w.go_to_made()
-                w.side.show(page, it.revision)
+                if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
+                w.show_boards()
             }
             .Bridge(rows) => w.side.waiting = rows.len()
             _ => ()
@@ -74,6 +104,39 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         .Wished { .. } => ()
     }
     .None
+}
+
+/// The boards, without the suggestions that the user waved away.
+priv fn Window.show_boards(mut w: Window) {
+    let page = w.boards.clone()
+    let away = w.left.value.dismissed.value.suggested_captains
+    page.suggested.retain { p => !away.contains(p.id) }
+    // Each wave makes it another page, and each of the engine's too.
+    w.side.show(page, w.revision * 1_000 + away.len())
+}
+
+/// Before the first page: the window as `ui-state.json` has it.
+fn Window.restore(mut w: Window, left: json.Kept<Left>) {
+    w.left = left.clone()
+    let (panels, folded) = (left.value.panels.value, left.value.collapsed.value)
+    w.side.width = sidebar.within((panels.sidebar ?? sidebar.WIDTH.to_f64()).to_f32())
+    w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains }
+}
+
+/// Takes over what the sidebar keeps.
+priv fn Window.keep(mut w: Window) {
+    w.left.value.panels.value.sidebar = .Some(std.f64.round(w.side.width.to_f64()))
+    w.left.value.collapsed.value.completed_boards = w.side.folded.completed
+    w.left.value.collapsed.value.suggested_captains = w.side.folded.suggested
+    w.rests += 1
+}
+
+/// What to save now, if anything.
+fn Window.to_save(mut w: Window) -> Option<json.Kept<Left>> {
+    if w.saved == w.rests || !w.is_due { return .None }
+    w.saved = w.rests
+    w.is_due = false
+    .Some(w.left.clone())
 }
 
 /// The page with it may come before the answer that names it, or after.
@@ -104,10 +167,15 @@ fn Window.heed(mut w: Window) -> str {
         match one {
             .Do(command) => w.act(.Board(command.clone()))
             .Menu { .. } => w.side.outs.push(one.clone())
-            .Show(_) | .Keep => ()
+            .Show(_) => ()
+            .Keep => w.keep()
+            .Unsuggest { project } => {
+                w.left.value.dismissed.value.suggested_captains.push(project.clone())
+                w.rests += 1
+                w.show_boards()
+            }
             .Settings(_) => later = "Board settings"
             .NewBoard | .NewBoardFor { .. } => later = "Making a board"
-            .Unsuggest { .. } => later = "Hiding a suggestion"
             .Browse { .. } => later = "Opening a page"
         }
     }
