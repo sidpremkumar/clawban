@@ -1,0 +1,39 @@
+namespace mac
+
+priv fn wide(text: str) -> f32 { std.text.grapheme_count(text).to_f32() * 8.0 }
+
+/// As the loop does it before a frame; answers how many texts were measured.
+priv fn TextPage.ready(mut p: TextPage, w: f32, mut asks: Vec<shell.Ask<Win, Msg>>) -> u64 {
+    let n: u64 = 0
+    p.prepare(ui.Size { w, h: 800.0 }, 1.0, mut asks, { text, _ => n += 1; wide(text) }, { text, _, at => [wide(text[..b]) for b in at] })
+    n
+}
+
+priv fn TextPage.hands(mut p: TextPage, id: u64, hands: [Hand], mut asks: Vec<shell.Ask<Win, Msg>>) {
+    let cmds = ui.Cmds<Msg>.new()
+    for hand in hands { p.update(.On { id, hand }, mut asks, mut cmds) }
+    let _ = p.ready(720.0, mut asks)
+}
+
+test "words are measured once, whatever the window's width" {
+    let p = TextPage.new()
+    let asks: Vec<shell.Ask<Win, Msg>> = []
+    assert p.ready(720.0, mut asks) > 10
+    assert p.ready(720.0, mut asks) == 0 && p.ready(500.0, mut asks) == 0
+}
+
+test "a drag, a copy and a right click ask the loop for the right things" {
+    let p = TextPage.new()
+    let asks: Vec<shell.Ask<Win, Msg>> = []
+    let _ = p.ready(720.0, mut asks)
+    let second = p.talk[0].laid.lines[1].y + 5.0
+    p.hands(1, [.Down { x: 33.0, y: 5.0, clicks: 1, shift: false }, .Move { x: 79.0, y: second }, .Up, .Copy], mut asks)
+    assert asks.any({ a => a is .Copy { text } && text == "pier is ready. See the harbour notes first.\nThen comes" })
+    asks.clear()
+    p.hands(2, [.Menu { x: 2.0, y: 5.0, at_x: 42.0, at_y: 99.0 }], mut asks)
+    assert asks.len() == 1 && asks[0] is .Menu { x, y, .. } && x == 42.0 && y == 99.0
+    // It opens once.
+    asks.clear()
+    let _ = p.ready(720.0, mut asks)
+    assert asks.len() == 0
+}
