@@ -11,6 +11,9 @@ pub enum Msg {
     /// A line of the item in the menu bar.
     Tray { what: TrayIn }
     Chat { it: chat.In }
+    Panel { what: screens.captain.In }
+    /// The button that shows the captain's panel or hides it.
+    Captain
     /// The engine's threads brought something.
     Came { it: Came }
     /// "Try Again", when the engine stopped too often.
@@ -71,7 +74,8 @@ priv fn Mac.set_theme(mut a: Mac) {
 
 priv fn Mac.show(mut a: Mac, move toast: kit.Toast, mut cmds: ui.Cmds<Msg>) { let _ = a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }) }
 
-priv fn Mac.reopen(mut a: Mac) {
+/// The window is there again, with what the chat had in it.
+fn Mac.reopen(mut a: Mac) {
     if !a.open { a.window.shows_chat(true) }
     a.open = true
 }
@@ -87,6 +91,14 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
     let later = a.window.heed()
     if later != "" { a.not_yet(later, mut cmds) }
+}
+
+fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
+    // A press may come after the board it was meant for.
+    if a.window.page is .None { return }
+    let asked = ui.Cmds.new<screens.captain.In>()
+    a.window.panel.on(what, mut asked)
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Panel { what } })) })
 }
 
 fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
@@ -132,7 +144,8 @@ impl shell.App<Win, Msg> for Mac {
     fn tray(a: Self) -> Option<shell.Tray<Msg>> { if a.has_tray { .Some(tray_of(a.window.boards, a.window.side.now)) } else { .None } }
 
     fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
-        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(size.w - a.window.side.wide(), a.theme, measure, stops) }
+        a.window.panel.room = size.w - a.window.side.wide()
+        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
     }
 
     fn draw(a: Self, _win: Win, mut v: ui.View<Msg>) {
@@ -159,6 +172,7 @@ impl shell.App<Win, Msg> for Mac {
             // None of them has a button of its own.
             .Toasts { what } => { let _ = a.toasts.on(what, mut cmds, { what => .Toasts { what } }) }
             .Chat { it } => {
+                if a.window.chats.is_left_by(it) { a.on_panel(.Close, mut cmds) }
                 let asked = ui.Cmds.new<chat.In>()
                 a.window.chats.screen.update(it.clone(), mut asked)
                 asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
@@ -166,6 +180,8 @@ impl shell.App<Win, Msg> for Mac {
                 if later != "" { a.not_yet(later, mut cmds) }
             }
             .Side { what } => a.on_side(what.clone(), mut cmds)
+            .Panel { what } => a.on_panel(what, mut cmds)
+            .Captain => a.window.panel.toggle()
             .Tray { what } => a.on_tray(what, mut cmds)
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
@@ -173,7 +189,10 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.orders.push(.Again)
             }
             .Front { is } => a.window.is_front = is
-            .Now { at } => a.window.side.now = at
+            .Now { at } => {
+                a.window.side.now = at
+                a.window.panel.now = at
+            }
             // It only wakes the loop: `main` reads the clock.
             .Minute => cmds.after(std.time.millis(60_000), .Minute)
             .Rested { n } => a.window.is_due = n == a.window.rests
@@ -195,6 +214,8 @@ impl shell.App<Win, Msg> for Mac {
             }
         }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
+        let later = a.window.heed_panel()
+        if later != "" { a.not_yet(later, mut cmds) }
         a.window.read()
         a.window.look(a.open)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
@@ -224,6 +245,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
         let moved = a.window.side.measured(scene)
+        if a.window.panel.measured(scene) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
