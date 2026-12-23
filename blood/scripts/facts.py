@@ -16,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOCK = pathlib.Path.home() / "Library/Caches/clawban-blood-trials/check.lock"
 # What each kind of work can't have beside it. "window" is also for release builds and simulators.
 KEEPS_OUT = {
-    "window": ("a measurement", "the Rust check"),
+    "window": ("a measurement",),
     "check": ("a measurement",),
     "measurement": ("a measurement", "the Rust check", "a Blood check"),
 }
