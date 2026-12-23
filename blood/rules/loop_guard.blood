@@ -31,8 +31,6 @@ priv fn loop_name(kind: data.LoopKind) -> str {
     match kind { .CiLoop => "ci_loop", .SteerLoop => "steer_loop", .AuthExpired => "auth_expired", .MissingExe => "missing_exe", .BadArgs => "bad_args" }
 }
 
-fn is_of_the_mac(kind: data.LoopKind) -> bool { kind is .AuthExpired | .MissingExe | .BadArgs }
-
 /// Counts the run of an agent that failed.
 priv fn count_run(mut agent: data.Agent, card: data.Card, mut board: data.Board, at: base.Moment) {
     if agent.status != .Failed || (agent.settled ?? false) { return }
@@ -86,7 +84,7 @@ priv fn count(mut agent: data.Agent, card: data.Card, mut board: data.Board, fai
     guard.bounce_count += 1
     guard.last_failure_signature = .Some(mark)
     // Once it is known that something on the Mac has to change, only another such thing says more.
-    if is_of_the_mac(kind) || !is_of_the_mac(guard.kind) { guard.kind = kind }
+    if kind.is_of_the_mac() || !guard.kind.is_of_the_mac() { guard.kind = kind }
     let summary: str = one_line(failure.summary)
     if !summary.is_empty() { guard.summary = .Some(cap(summary, 180)) }
     if guard.paused_at.is_none() && guard.bounce_count >= FAILURES { guard.paused_at = .Some(at) }
