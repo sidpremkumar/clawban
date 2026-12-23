@@ -174,7 +174,7 @@ priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agen
     if !moves { return out }
     let at: data.ColumnRole = board.columns[here].value.role
     let follows: bool = card.auto_move ?? true
-    if follows && is_active(new.status) && !is_active(old.status) && step_of(at) < step_of(.InProgress) {
+    if follows && new.status.is_active() && !old.status.is_active() && step_of(at) < step_of(.InProgress) {
         go(mut out, mut at, board, .InProgress, "its agent started running")
     }
     // The user did that, so the card's own switch doesn't hold it.
@@ -190,12 +190,12 @@ priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agen
         go(mut out, mut at, board, role, "its agent opened another PR after its work merged")
     }
     // It stays where it is until the work ends.
-    if is_working(new) { return out }
-    let stopped: bool = is_working(old)
+    if new.is_working() { return out }
+    let stopped: bool = old.is_working()
     if is_all_done(new) && (stopped || !is_all_done(old)) {
         if step_of(at) < step_of(.Done) { go(mut out, mut at, board, .Done, "all its PRs merged or closed") }
     } else if step_of(at) < step_of(.Review) {
-        let ended: bool = stopped && new.status is .Completed | .Idle && new.pull_requests.is_empty() && !needs_input(new)
+        let ended: bool = stopped && new.status is .Completed | .Idle && new.pull_requests.is_empty() && !new.needs_input()
         if has_open(new) && (stopped || !has_open(old)) { go(mut out, mut at, board, .Review, "its agent opened a PR") }
         else if ended && reviews { go(mut out, mut at, board, .Review, "its agent finished") }
     }

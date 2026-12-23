@@ -71,7 +71,7 @@ fn to_read(boards: data.Workspace) -> Vec<str> {
 fn worked_on(boards: data.Workspace) -> std.Set<str> {
     let out: std.Set<str> = std.Set.new()
     for on in agents_on(boards) {
-        if is_active(on.agent.status) { for pull in on.agent.pull_requests { let _ = out.insert(pull.value.url.clone()) } }
+        if on.agent.status.is_active() { for pull in on.agent.pull_requests { let _ = out.insert(pull.value.url.clone()) } }
     }
     out
 }

@@ -292,7 +292,7 @@ test "no look leaves things that contradict each other" {
                     let .Some(new) = after_look(agent, .Some(seen), at_minute(6)) else { continue }
                     steps += 1
                     assert new.failure.is_some() == (new.status == .Failed) && new.failed_at.is_some() == (new.status == .Failed)
-                    assert new.waiting_kind.is_none() && !(new.background_work.is_some() && is_active(new.status))
+                    assert new.waiting_kind.is_none() && !(new.background_work.is_some() && new.status.is_active())
                     if !next.contains(new) { next.push(new) }
                 }
             }

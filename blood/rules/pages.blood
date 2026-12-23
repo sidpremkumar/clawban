@@ -53,7 +53,7 @@ priv fn board_row(boards: data.Workspace, board: data.Board) -> data.BoardRow {
     for card in boards.cards {
         if card.value.board_id != board.id || card.value.pending_archive { continue }
         if !is_closed(board, card.value.column_id) { row.open += 1 }
-        if card.value.agent is .Some(agent) { if is_active(agent.value.status) { row.at_work += 1 } }
+        if card.value.agent is .Some(agent) { if agent.value.status.is_active() { row.at_work += 1 } }
         let turn: Turn = turn_of(boards, board, card.value)
         if turn.held_until is .Some(until) { row.held.push(until) } else if turn.needs.is_some() { row.needs_user += 1 }
     }
@@ -123,8 +123,8 @@ priv fn card_row(boards: data.Workspace, board: data.Board, i: u64, family: Fami
         let agent: data.Agent = kept.value
         row.agent = .Some(agent.status)
         row.runtime = .Some(runtime_of(agent))
-        row.background = is_working(agent) && !is_active(agent.status)
-        row.to_review = agent.pull_requests.any({ pull => pull.value.state == .Some(.Open) }) && !is_working(agent) && !needs_input(agent)
+        row.background = agent.is_working() && !agent.status.is_active()
+        row.to_review = agent.pull_requests.any({ pull => pull.value.state == .Some(.Open) }) && !agent.is_working() && !agent.needs_input()
             && !(agent.settled ?? false) && !is_closed(board, card.column_id)
         row.finished_at = unread_finish(agent)
         for pull in agent.pull_requests { if pull_row(pull.value, seen) is .Some(known) { row.pulls.push(known) } }
@@ -148,7 +148,7 @@ priv fn recently_finished(boards: data.Workspace, seen: data.Seen) -> Vec<u64> {
 /// When the agent finished, if the user hasn't looked since. A visit within five seconds is the one it finished under.
 priv fn unread_finish(agent: data.Agent) -> Option<base.Moment> {
     let .Some(finished) = agent.last_finished_at else { return .None }
-    if agent.status is .Preparing | .Queued | .Starting | .Running { return .None }
+    if agent.status.is_active() { return .None }
     if agent.last_visited_at is .Some(at) { if at.since(finished).ms > 5000 { return .None } }
     if agent.finish_acked_at is .Some(at) { if at.ms >= finished.ms { return .None } }
     .Some(finished)
@@ -166,7 +166,7 @@ priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) 
     if turn.needs == .Some(.Failed) { return if is_paused(agent) { paused_words(agent) } else { failure_words(agent.failure) ?? "Agent failed" } }
     if turn.needs == .Some(.Answer) { return one_line(agent.waiting_request.clone() ?? "Needs input") }
     if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(without_tag(item.summary)), 70) } }
-    if is_active(agent.status) { return "Running" }
+    if agent.status.is_active() { return "Running" }
     if agent.background_work is .Some(work) { return work.clone() }
     let open: u64 = 0
     let merged: u64 = 0

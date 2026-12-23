@@ -38,7 +38,7 @@ priv fn take_status(mut new: data.Agent, old: data.Agent, seen: data.Agent, at: 
     new.waiting_request = seen.waiting_request.clone()
     new.waiting_kind = if seen.waiting_request.is_some() { seen.waiting_kind } else { .None }
     // Only an agent whose run ended is held for work in the background.
-    new.background_work = if is_active(seen.status) { .None } else { seen.background_work.clone() }
+    new.background_work = if seen.status.is_active() { .None } else { seen.background_work.clone() }
     if runtime_of(old) == .Rex && seen.status == .Completed && old.status != .Completed { new.last_finished_at = .Some(seen.last_finished_at ?? at) }
     if seen.status != .Failed {
         new.failure = .None
@@ -76,7 +76,7 @@ priv fn learn_details(mut agent: data.Agent, seen: data.Agent) {
         }
         agent.pull_requests = pulls
     }
-    if is_working(agent) || needs_input(agent) { agent.turn_dismissed = .None }
+    if agent.is_working() || agent.needs_input() { agent.turn_dismissed = .None }
 }
 
 priv fn take_title(mut agent: data.Agent, title: str) {
