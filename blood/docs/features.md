@@ -24,7 +24,7 @@ line here is open**, that is until every line says "merged".
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | being built | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
-| Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | not begun | – |
+| Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | in PR #621 | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
 | The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
 | The program keeps the MCP server running | 6 | 6a, right after the program | not begun | 10 / – |
@@ -47,7 +47,7 @@ line here is open**, that is until every line says "merged".
 | The Inbox | 8 | 6a | being built | – |
 | Canvases: their tabs, menus and sheets | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
-| Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | being built | 330 / 200, with the next one |
+| Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | in PR #623 | 330 / 200, with the next one |
 | Canvases: the queries of the page on show, and the button that runs them again | 8 | 6h | not begun |  |
 | Canvases: a page in a chat, in an inbox item and in the Bridge | 8 | 6h | not begun | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
