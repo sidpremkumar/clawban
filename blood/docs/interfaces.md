@@ -199,6 +199,7 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 | `ui-state.json` | in `mac` | the Mac app | the Mac app |
 | `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
 | `canvases/<id>.html` | the page | the engine | the engine |
+| `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
 | `mcp.json`, 0600 | port and token | the MCP server | the bridge |
 
 - **A key nobody knows stays where it was, at every level.** Each object in a file is a `json.Kept<T>`: the record in
@@ -385,6 +386,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | SHA-256: digests, sign-ins, tokens | `outside.Hashes`, 32 bytes. `missions.Hashes` is the same for that package alone; the entry passes it on to this one | `outside.AppleHashes` with `outside.CommonCrypto`, both from the entry | none: the real one works in tests |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
 | Clawban's hook in the command lines' settings | `outside.RexHooks` | `rex`, over `Others` | `FakeRexHooks` |
+| Restarts of coordinators' sessions | `outside.Restarts` | `engine`, over the data folder | `FakeRestarts` in `crew`'s tests |
 | Linear | `outside.Linear` | `linear` | `FakeLinear` |
 | GitHub | `outside.GitHub` | `github` | `FakeGitHub` |
 | Grafana | `outside.Grafana` | `github` | `FakeGrafana` |
