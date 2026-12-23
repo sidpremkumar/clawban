@@ -1,0 +1,11 @@
+/// Whether the user typed something new to an agent.
+namespace monitor
+
+/// What the user typed since `before`, which is the last that T3 could say, `.None` if it never could. Then it may be old, so it is
+/// only to be remembered.
+pub fn newly_typed(before: Option<data.Typed>, now: Option<data.Typed>) -> Option<data.Said> {
+    if before is .Some(was) && now is .Some(.Last { said }) {
+        return if was is .Last { said: old } && old.id == said.id { .None } else { .Some(said.clone()) }
+    }
+    .None
+}

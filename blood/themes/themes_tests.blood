@@ -12,9 +12,7 @@ priv fn varied(value: u64, mut out: Vec<u8>) {
     }
     out.push(left.to_u8())
 }
-priv fn low_first(value: u64, count: u64) -> Vec<u8> {
-    [(value >> (8 * i) & 255).to_u8() for i in 0..count]
-}
+priv fn low_first(value: u64, count: u64) -> Vec<u8> { [(value >> (8 * i) & 255).to_u8() for i in 0..count] }
 priv fn append(mut out: Vec<u8>, bytes: [u8]) { for b in bytes { out.push(b) } }
 priv fn joined(parts: Vec<Vec<u8>>) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -99,16 +97,11 @@ priv fn disk(files: Vec<(str, Vec<u8>)>, at: i64 = 0) -> outside.System {
     system
 }
 
-priv fn theme_of(files: Vec<(str, Vec<u8>)>) -> Option<data.T3Theme> {
+/// The theme that these files give, and what they say of it in the app's database.
+priv fn read(files: Vec<(str, Vec<u8>)>) -> (Option<data.T3Theme>, Map<str, str>) {
     let system = Shared.new_mutex<outside.System>(disk(files))
     defer Shared.release_mutex<outside.System>(move system)
-    provide { outside.FakeSystem(system) } { read_theme(theme_places("/h")) }
-}
-
-priv fn kept_in(files: Vec<(str, Vec<u8>)>) -> Map<str, str> {
-    let system = Shared.new_mutex<outside.System>(disk(files))
-    defer Shared.release_mutex<outside.System>(move system)
-    provide { outside.FakeSystem(system) } { stored(DB, ORIGIN, THEME) }
+    provide { outside.FakeSystem(system) } { (read_theme(theme_places("/h")), stored(DB, ORIGIN, THEME)) }
 }
 
 test "Snappy's literals and back references are unpacked, and a broken one isn't" {
@@ -120,11 +113,7 @@ test "Snappy's literals and back references are unpacked, and a broken one isn't
 }
 
 /// UTF-16, of plain letters.
-priv fn wide(s: str) -> Vec<u8> {
-    let out: Vec<u8> = [0]
-    for b in text(s) { append(mut out, [b, 0]) }
-    out
-}
+priv fn wide(s: str) -> Vec<u8> { joined([if i == 0 { [0] } else { [text(s)[i - 1], 0] } for i in 0..s.len() + 1]) }
 
 test "keys and values are read in each way a Chromium app writes them" {
     for name in [joined([[1], text(THEME)]), wide(THEME)] { assert key_of(joined([text("_$ORIGIN"), [0], name.clone()])) == .Some("$ORIGIN\0$THEME") }
@@ -140,8 +129,8 @@ test "the newest write wins, deletions count, and a long write is put together" 
     let long = "x".repeat(100_000)
     for packed in [false, true] {
         let old = ("$DB/000001.ldb", table([("halves", 11, "ocean"), (THEME, 10, "grove")], packed))
-        assert kept_in([old.clone()]).lookup(THEME) == .Some("grove")
-        let now = kept_in([old.clone(), ("$DB/000002.log", log(20, [(THEME, .Some("iris")), ("halves", .None), ("long", .Some(long.clone()))]))])
+        assert read([old.clone()]).1.lookup(THEME) == .Some("grove")
+        let now = read([old.clone(), ("$DB/000002.log", log(20, [(THEME, .Some("iris")), ("halves", .None), ("long", .Some(long.clone()))]))]).1
         assert now.len() == 2 && now.lookup(THEME) == .Some("iris") && now.lookup("long") == .Some(long.clone())
     }
 }
@@ -152,20 +141,21 @@ test "the theme, one for each appearance and the user's own are read, and only c
     let kept: Vec<(str, Option<str>)> = [
         (THEME, .Some("iris")), ("t3code:theme-appearance-mode", .Some("system")), ("t3code:theme-halves:v1", .Some("{\"light\":\"ocean\",\"dark\":\"ultraviolet\"}")), ("t3code:themes:v1", .Some(list)),
     ]
-    let theme = theme_of([("$DB/000001.log", log(1, kept)), ("$DATA/themes/ultraviolet.json", text(own)), ("$DATA/themes/broken.json", text("{"))]) ?? data.T3Theme { mode: .System }
+    let theme = theme_of([("$DB/000001.log", log(1, kept)), ("$DATA/themes/ultraviolet.json", text(own)), ("$DATA/themes/broken.json", text("{"))]).0 ?? data.T3Theme { mode: .System }
     assert theme.id == .Some("iris") && theme.mode == .System && theme.light == .Some("ocean") && theme.dark == .Some("ultraviolet")
     assert [made.name.clone() for made in theme.made] == ["dawn", "Ultraviolet"]
     let (dawn, violet) = (theme.made[0].clone(), theme.made[1].clone())
     assert dawn.light.lookup("canvas") == .Some("#fff") && dawn.dark.lookup("canvas") == .Some("#000")
     assert violet.id == "ultraviolet" && !violet.is_light && violet.light.is_empty() && violet.dark.len() == 2 && violet.dark.lookup("accent") == .Some("oklch(0.7 0.1 300 / 50%)")
-    assert theme_of([]).is_none()
+    assert read([]).0.is_none()
 }
 
 test "only what could be a colour gets through" {
-    for good in ["#fff", " #140D24 ", "#12345678", "rgb(1, 2, 3)", "HSL(120deg 50% 50% / .5)", "oklch(0.7 0.1 none)"] { std.test.assert_eq(good, is_colour(good), true) }
-    for bad in ["", "red", "#ff", "#ff;x", "url(#fff)", "URL(x)", "var(--x)", "rgb(var(--x))", "rgb(1,2,3) url(x)", "rgb()", "rgb(${"1".repeat(100)})", "rgb(1;2)", "linear-gradient(#fff,#000)"] {
-        std.test.assert_eq(bad, is_colour(bad), false)
-    }
+    let cases: Vec<(bool, Vec<str>)> = [
+        (true, ["#fff", " #140D24 ", "#12345678", "rgb(1, 2, 3)", "HSL(120deg 50% 50% / .5)", "oklch(0.7 0.1 none)"]),
+        (false, ["", "red", "#ff", "#ff;x", "url(#fff)", "URL(x)", "var(--x)", "rgb(var(--x))", "rgb(1,2,3) url(x)", "rgb()", "rgb(${"1".repeat(100)})", "rgb(1;2)", "linear-gradient(#fff,#000)"]),
+    ]
+    for (want, all) in cases { for one in all { std.test.assert_eq(one, is_colour(one), want) } }
 }
 
 test "a newer default in the settings counts until the app takes it over" {
@@ -174,15 +164,14 @@ test "a newer default in the settings counts until the app takes it over" {
         ("$DATA/environment-id", text("env-123\n")), ("$DB/000001.log", log(1, [(THEME, .Some("grove"))])),
         ("$DATA/settings.json", text("{\"defaultTheme\":\"iris\",\"defaultThemeSetAt\":\"$at\",\"defaultAppearance\":\"dark\",\"defaultAppearanceSetAt\":\"$at\"}")),
     ]
-    let before = theme_of(files) ?? data.T3Theme { mode: .System }
+    let before = read(files).0 ?? data.T3Theme { mode: .System }
     assert before.id == .Some("iris") && before.mode == .Dark
     files.push(("$DB/000002.log", log(10, [("t3code:default-theme-applied:v2:env-123", .Some("iris@$at")), (THEME, .Some("ember"))])))
-    assert (theme_of(files) ?? data.T3Theme { mode: .System }).id == .Some("ember")
+    assert (read(files).0 ?? data.T3Theme { mode: .System }).id == .Some("ember")
 }
 
 test "broken files give what can be read and never stop the program" {
-    let whole = [table([(THEME, 1, "iris")], true), table([(THEME, 1, "iris")], false), log(1, [(THEME, .Some("iris"))])]
-    for file in whole {
+    for file in [table([(THEME, 1, "iris")], true), table([(THEME, 1, "iris")], false), log(1, [(THEME, .Some("iris"))])] {
         for i in 0..file.len() {
             for to in [0u8, 1, 127, 255] {
                 let odd = file.clone()
@@ -218,11 +207,7 @@ test "a change is told once, while T3's theme or one made there is shown" {
     for (picked, files, is_news, want) in steps {
         Shared.with_mutex(system) { mut s => s = disk(files) }
         let told = provide { outside.FakeSystem(system) } { follower.look(picked) }
-        let now = "none"
-        if follower.theme() is .Some(theme) {
-            now = theme.id ?? ""
-            for m in theme.made { now = "$now ${m.name}" }
-        }
+        let now = if follower.theme() is .Some(theme) { "${theme.id ?? ""}${std.text.join([" ${m.name}" for m in theme.made], "")}" } else { "none" }
         std.test.assert_eq("$picked $want", "$told $now", "$is_news $want")
         assert follower.is_missing() == (want == "none")
     }
@@ -240,8 +225,7 @@ priv layer Moving(moves: u64, seen: Shared<std.sync.Mutex<u64>>): outside.Others
     }
     fn list(folder: str, under: str, most: u32) -> Option<Vec<outside.Found>> fails { outside.Failed } {
         let n = Shared.with_mutex(seen) { mut s => s += 1; s }
-        let name = if n <= moves * 2 { "$n.log" } else { "9.log" }
-        .Some([outside.Found { name: each.clone(), is_folder: false, bytes: 1, changed_at: base.Moment { ms: 0 } } for each in [name, "CURRENT", "LOCK", "MANIFEST-1"]])
+        .Some([outside.Found { name: each.clone(), is_folder: false, bytes: 1, changed_at: base.Moment { ms: 0 } } for each in ["${if n <= moves * 2 { n } else { 9 }}.log", "CURRENT", "LOCK", "MANIFEST-1"]])
     }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: path.clone() } }
 }

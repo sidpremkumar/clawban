@@ -57,10 +57,10 @@ priv fn is_written(file: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read(fi
 
 /// How a run that never ends by itself fails at its limit. A busy Mac can take long to start a script, so one that hadn't
 /// written the file `ready` by then gets another run with twice the time.
-priv fn timed_out(ready: str, reads: bool = true) -> outside.Failed needs { outside.Programs, std.sys.Fs } {
+priv fn timed_out(ready: str, reads: bool = true, what: outside.Run = rex([])) -> outside.Failed needs { outside.Programs, std.sys.Fs } {
     let ms: u64 = 500
     loop {
-        let run = rex([])
+        let run = what.clone()
         run.timeout_ms = ms
         run.reads = reads
         let why = failure(try outside.Programs.run(run))
@@ -202,6 +202,9 @@ test "at its limit a program ends with all it started, and its last line is in t
             // One that was to change something may have done it.
             let unsure = timed_out("$home/parent", false)
             assert unsure.why == "rex took too long and was ended. Clawban doesn't know whether it did what it was asked to."
+            // A command of the user's own shows more of what it said.
+            let theirs = timed_out("$home/late", true, outside.Run { tool: "zsh", args: ["-lc", "echo one; echo; echo two; echo three >&2; echo > ~/late; exec sleep 86400"] })
+            assert theirs.fault is .TimedOut && theirs.quoted == "one\ntwo\nthree"
         }
     }
 }

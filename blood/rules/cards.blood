@@ -247,43 +247,10 @@ priv fn set_hands_off(mut boards: data.Workspace, id: base.Id<base.of.Card>, on:
     let pulls: Vec<str> = []
     if boards.cards[i].value.agent.clone() is .Some(agent) {
         agent.value.nudge = .None
-        for pull in agent.value.pull_requests { pulls.push(pull_key(pull.value.url)) }
+        for pull in agent.value.pull_requests { pulls.push(data.pull_key(pull.value.url)) }
         boards.cards[i].value.agent = .Some(agent)
     }
     let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
-    watched.retain({ w => if w.value.card_id is .Some(card) { card != id } else { !pulls.contains(pull_key(w.value.url)) } })
+    watched.retain({ w => if w.value.card_id is .Some(card) { card != id } else { !pulls.contains(data.pull_key(w.value.url)) } })
     boards.boards[b].value.watched_prs = watched
-}
-
-/// To compare two addresses of pull requests. GitHub takes them in any case.
-priv fn pull_key(url: str) -> str {
-    let lower: str = std.text.lower(url.trim())
-    if pull_parts(lower) is .Some(parts) { "github.com/${parts.0}/pull/${parts.1}" } else { with_scheme(lower) }
-}
-
-/// People leave out `https://`.
-priv fn with_scheme(url: str) -> str { if std.text.lower(url).starts_with("http") { url.clone() } else { "https://$url" } }
-
-/// The repository and the number of a pull request's address: `acme/garden` and 7, whatever follows them. `.None` for any other address.
-priv fn pull_parts(url: str) -> Option<(str, u64)> {
-    let parts: Vec<str> = [part.clone() for part in with_scheme(url.trim()).split("/") if !part.is_empty()]
-    if parts.len() < 6 || !(std.text.lower(parts[1]) is "github.com" | "www.github.com") || parts[4] != "pull" { return .None }
-    let number: str = parts[5].split("?")[0].split("#")[0].clone()
-    if !is_repo_part(parts[2]) || !is_repo_part(parts[3]) || number.is_empty() { return .None }
-    let digits: [u8] = number[..]
-    for b in digits { if b < 48 || b > 57 { return .None } }
-    let parsed: Option<u64> = try std.text.parse_u64(number)
-    let known: u64 = parsed ?? { return .None }
-    .Some(("${parts[2]}/${parts[3]}", known))
-}
-
-/// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.
-priv fn is_repo_part(text: str) -> bool {
-    let only_dots: bool = true
-    let bytes: [u8] = text[..]
-    for b in bytes {
-        if b != 46 { only_dots = false }
-        if !(b == 45 || b == 46 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { return false }
-    }
-    !only_dots
 }
