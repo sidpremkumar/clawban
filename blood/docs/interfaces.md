@@ -112,7 +112,7 @@ where its packages' rows add up to more.
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 167 |
-| `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the

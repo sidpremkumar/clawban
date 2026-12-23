@@ -1,0 +1,220 @@
+namespace ios
+
+/// The phone as a finger meets it, over the made-up engine.
+priv struct Rig { p: Phone, w: ui.Scene<In>, made: MadeUp, now: base.Moment = base.Moment { ms: 1_773_489_600_000 } }
+
+priv fn hear(mut p: Phone, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    p.on(move m, mut cmds)
+    cmds
+}
+
+/// The app at a size, as `place` and `card` have it.
+priv fn rig(place: Place = .Captain, card: u64 = 0, w: f32 = 393.0, h: f32 = 852.0, room: Room = Room { top: 59.0, bottom: 34.0 }) -> Rig {
+    let r = Rig { p: Phone.new(ui.key(ROOT)), w: ui.Scene.open<In>(16_384, w, h), made: MadeUp.new() }
+    r.w.prefer(.Instant)
+    let _ = r.p.set_room(room)
+    r.p.place = place
+    if card > 0 { r.p.card = .Some(card_id(card)) }
+    r.settle()
+    r
+}
+
+priv fn Rig.settle(mut r: Rig) {
+    let shell = ui.FakeShell {}
+    let _ = r.p.turn_here(mut r.made)
+    r.w.invalidate()
+    for _ in 0..12 {
+        let _ = r.w.step_with(r.p, mut shell, ui.OutlineText {}, draw)
+        if !r.p.measured(r.w) { return }
+        r.w.invalidate()
+    }
+    assert false
+}
+
+priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.p, ev, draw, hear)
+    r.settle()
+}
+
+priv fn Rig.words(r: Rig) -> Vec<str> { [r.w.a11y.speak(id) for id in r.w.slab.v.decl.id if r.w.a11y.speak(id) != ""] }
+priv fn Rig.says(r: Rig, text: str) -> bool { r.words().any({ w => w.contains(text) }) }
+
+/// Where something whose name begins so is.
+priv fn Rig.spot(r: Rig, name: str) -> Option<ui.Rect> {
+    for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains(name) && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { return r.w.rect_of(id) } }
+    .None
+}
+
+priv fn Rig.tap(mut r: Rig, name: str) {
+    let .Some(at) = r.spot(name) else { return }
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+}
+
+/// A card as the board on screen has it, and those of a column in their order.
+priv fn Rig.row(r: Rig, n: u64) -> data.CardRow {
+    if r.p.board is .Some(board) { for row in board.cards { if row.id == card_id(n) { return row.clone() } } }
+    data.CardRow { board: board_id(0), column: column_id(0), id: card_id(0), order: json.Order { value: 0.0 }, title: "no such card" }
+}
+priv fn Rig.in_column(r: Rig, col: u64) -> Vec<base.Id<base.of.Card>> { if r.p.board is .Some(board) { [board.cards[i].id for i in r.p.lanes[col].0] } else { [] } }
+
+/// A second passes, and replies come in.
+priv fn Rig.wait(mut r: Rig) {
+    r.now = r.now.plus(REPLY_AFTER)
+    r.made.pass(r.now)
+    r.settle()
+}
+
+test "it opens at the captain, and the places are a tap away" {
+    let r = rig()
+    assert r.says("Clawban") && r.p.place == .Captain
+    r.tap("Inbox 4")
+    assert r.p.place == .Inbox
+    r.tap("Board")
+    assert r.p.place == .Board && r.says("Add review step to the ship flow")
+}
+
+test "an answer goes to the agent, which works again and replies a second later" {
+    let r = rig(.Board, 212)
+    assert r.says("The agent asks") || r.says("THE AGENT ASKS")
+    r.tap("Only warn, and let me merge anyway")
+    let row = r.row(212)
+    assert row.column == column_id(WORKING) && row.needs == .None && row.says == .Some("Working on: Only warn, and let me merge anyway")
+    assert r.p.chat.len() == 2 && r.p.chat[1].by == .User
+    r.wait()
+    assert r.p.chat.len() == 3 && r.p.chat[2].by == .Agent
+    // It asked once, so a second answer has no question.
+    r.p.todo.push(.Agent(.Answer { thread: card_thread("CLW-212"), request: "q-212", picked: ["Block"], text: .None }))
+    r.settle()
+    assert r.p.trouble == "That question has its answer." && r.p.chat.len() == 3
+}
+
+test "a mission's question is answered once, and the answer is its next decision" {
+    let r = rig()
+    let mission = mission_id(2)
+    r.p.todo.push(.Mission(.Answer { mission, question: made(5, 0), answer: "Whole screen" }))
+    r.p.mission = .Some(mission)
+    r.settle()
+    let m = r.p.missions[2].mission.clone()
+    assert m.questions.len() == 0 && m.decisions.len() == 1 && m.decisions[0].value.answer == "Whole screen" && m.decisions[0].value.answered_by == .Some(.User)
+    assert [i.by for i in r.p.chat] == [data.Speaker.MissionMate, .User, .MissionMate] && r.p.waiting() == 3
+}
+
+test "only a card in review can be approved, and Back leads to where it was opened" {
+    let r = rig(.Board, 212)
+    assert r.spot("Approve") is .None
+    r.p.card = .Some(card_id(208))
+    r.settle()
+    assert r.says("Want changes? Tell the agent below.")
+    r.tap("Approve & merge")
+    assert r.row(208).column == column_id(DONE) && r.spot("Approve") is .None && r.p.chat[1].text == "Approved. Merging now."
+    r.tap("Back")
+    assert r.p.place == .Board && r.p.card is .None && r.p.open is .None
+}
+
+test "what is typed is kept for each chat, and sent without the spaces around it" {
+    let r = rig(.Board, 219)
+    r.p.typed("  \n")
+    r.settle()
+    r.tap("Send")
+    assert r.p.chat.len() == 1
+    r.p.typed(" Ship it ")
+    let before = r.p.refills
+    r.input(.Down { x: 5.0, y: 5.0 })
+    r.tap("Back")
+    assert r.p.refills > before && r.p.draft() == ""
+    r.p.on(.Open { card: card_id(219) }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.p.draft() == " Ship it "
+    r.tap("Send")
+    assert r.p.draft() == "" && r.p.chat[1].text == "Ship it"
+    r.wait()
+    assert r.p.chat.len() == 3 && r.p.body.at_end()
+}
+
+test "a card that is held moves with the finger, and lies where it is let go" {
+    let r = rig(.Board, 0, 900.0)
+    let .Some(at) = r.spot("Add review step") else { assert false; return }
+    let (x, y) = (at.x + 20.0, at.y + 20.0)
+    assert !r.p.pick_up(r.w, 2.0, 2.0) && r.p.pick_up(r.w, x, y)
+    // Let go in its own place, or taken away by the phone: nothing moves.
+    r.p.put_down(true)
+    assert r.p.todo.is_empty() && r.p.pick_up(r.w, x, y)
+    r.p.carry(r.w, 600.0, 600.0, 0.0)
+    assert r.p.held is .Some(h) && h.to == (REVIEW, 2)
+    r.p.put_down(false)
+    assert r.p.todo.is_empty() && r.p.pick_up(r.w, x, y)
+    // Over the upper half of the second card there it goes before it.
+    let .Some(second) = r.spot("Move cards to Review") else { assert false; return }
+    r.p.carry(r.w, second.x + 5.0, second.y + 5.0, 0.0)
+    r.p.put_down(true)
+    r.settle()
+    assert r.in_column(REVIEW) == [card_id(208), card_id(212), card_id(215)] && r.p.lanes[NEEDS_YOU].0.is_empty() && r.says("Nothing here")
+    // At the edge the columns go by, as long as it stays there.
+    let .Some(again) = r.spot("Add review step") else { assert false; return }
+    assert r.p.pick_up(r.w, again.x + 5.0, again.y + 5.0)
+    for _ in 0..200 {
+        r.p.carry(r.w, 895.0, 400.0, 0.016)
+        r.settle()
+    }
+    assert r.p.held is .Some(h) && h.to.0 == DONE && r.p.across.at_end()
+}
+
+test "fingers scroll the column they are on, or the columns, and open nothing" {
+    let r = rig(.Board, 0, 393.0, 300.0)
+    r.p.across.to(300.0)
+    r.settle()
+    let was = r.p.across.offset()
+    r.input(.Down { x: 200.0, y: 250.0 })
+    r.input(.Cancel)
+    r.input(.Wheel { x: 200.0, y: 250.0, dy: 60.0, precise: true })
+    assert r.p.lanes[REVIEW].1.offset() != 0.0 && r.p.across.offset() == was && r.p.card is .None
+    r.input(.Wheel { x: 200.0, y: 250.0, dx: 80.0, dy: 3.0, precise: true })
+    assert r.p.across.offset() != was && r.p.card is .None
+}
+
+test "boards without cards or missions say so, and the made-up engine refuses what it can't do" {
+    let r = rig(.Board)
+    r.p.on = board_id(4)
+    r.settle()
+    assert r.says("No cards yet") && r.p.waiting() == 0 && r.p.missions.is_empty()
+    r.p.todo.push(.Card(.Delete { card: card_id(212) }))
+    r.settle()
+    assert r.p.trouble.starts_with("These boards are made up")
+    r.p.on = board_id(77)
+    r.settle()
+    assert r.p.board is .None && r.p.pages.unread.len() == 1
+}
+
+test "a mission opens from its card, and the rail has what the bars have" {
+    let r = rig(.Board, 212)
+    r.tap("Mission Review before merge")
+    assert r.p.place == .Captain && r.p.card is .None && r.p.thread() == .Some(thread("mate-0"))
+    // The column of the clock, on the right.
+    let r = rig(.Board, 208, 744.0, 402.0, Room { right: 90.0 })
+    assert r.spot("Approve,") is .Some(a) && a.x > 654.0 && r.spot("Back") is .Some(b) && b.x > 654.0
+    r.tap("Back")
+    r.tap("Inbox, 4")
+    assert r.p.place == .Inbox
+}
+
+test "all that can be pressed is wide enough for a finger, says what it is, and stays on the screen at every text size" {
+    for text in [1.0f32, 1.3, 2.0, 3.1] {
+        for card in [0u64, 212, 208] {
+            let r = rig(.Board, card, 375.0, 667.0, Room { text, top: 20.0 })
+            let count: u64 = 0
+            for i in 0..r.w.slab.v.decl.len() {
+                let id = r.w.slab.v.decl.id[i]
+                let .Some(sem) = r.w.a11y.node(id) else { continue }
+                if !(sem.role is .Button) { continue }
+                count += 1
+                let .Some(at) = r.w.rect_of(id) else { continue }
+                let name = r.w.a11y.speak(id)
+                assert name != "" && at.w >= TOUCH && at.h >= TOUCH
+                if card > 0 { assert "$name ${at.x >= 0.0 && at.x + at.w <= 375.5} $text" == "$name true $text" }
+            }
+            assert count >= 3
+        }
+    }
+}

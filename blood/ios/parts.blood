@@ -1,0 +1,209 @@
+/// What several screens of the phone use, and the frame around them.
+namespace ios
+
+/// Beside everything on a screen.
+const SIDE: f32 = 16.0
+/// The least a finger needs.
+const TOUCH: f32 = 44.0
+/// An inset at least this wide on the right is a column for the clock and not a landscape phone's notch: the rail goes there.
+const RAIL: f32 = 64.0
+/// How far down the clock and the battery go in it.
+priv const STATUS: f32 = 170.0
+/// With less than this over the keyboard, as in landscape, what is typed has the screen to itself.
+priv const CRAMPED: f32 = 300.0
+/// The place of UIKit's text view, which the phone lays over the box.
+pub const SLOT_TEXT: u32 = 1
+
+/// "Needs you", "Working" and Rex in small text: the tones themselves are too dark for that.
+fn soft(tone: kit.Tone) -> kit.Srgb { hex(if tone is .Purple { "#B897FF" } else { "#7D9DFF" }) }
+
+fn room(w: f32, pad: ui.Insets, gap: f32) -> ui.Box { ui.Box { w: .Fill, pad, gap } }
+
+/// The name of a board or a card, where it is what the screen is about.
+fn headline(mut v: ui.View<In>, key: str, text: str, w: ui.Sizing, t: kit.Theme) {
+    v.text_box(key, text, w, .Hug, v.style(ui.Style { font: ui.Font.sized(t.scaled(22.0), ui.FACE_BOLD), color: .Some(t.color(.Text)) }))
+}
+
+/// "NEEDS YOU".
+fn label(mut v: ui.View<In>, key: str, text: str, ink: ui.Color, t: kit.Theme) {
+    v.text(key, std.text.ascii_upper_str(text), v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_BOLD), color: .Some(ink) }))
+}
+
+fn small(mut v: ui.View<In>, key: str, text: str, ink: ui.Color, face: u8, t: kit.Theme) {
+    v.text(key, text, v.style(ui.Style { font: t.font_in(.Meta, face), color: .Some(ink) }))
+}
+
+fn sentence(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Body, tone)) }
+
+/// Something to press that looks like what is drawn in it, and says `name`.
+@inline
+fn tap(mut v: ui.View<In>, key: str, name: str, w: ui.Sizing, b: ui.Box, t: kit.Theme, move msg: In, face: |mut ui.View<In>| -> ()) {
+    v.stack(key, ui.Box { w, h: .Hug }) { mut v =>
+        v.row("face", ui.Box { w: if w is .Hug { .Hug } else { .Fill }, ..b }) { mut v =>
+            v.decorative()
+            face(mut v)
+        }
+        let clear = ui.Color.clear()
+        let over = v.style(ui.Style { radius: kit.RADIUS_LG, bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(t.wash(0.08)), color: .Some(clear), pad: ui.Insets.zero(), font: ui.Font.sized(0.0, 0) })
+        v.button_box("press", name, .Fill, .Fill, over, move msg)
+    }
+}
+
+/// The answers to a question. A press sends one.
+fn answers(mut v: ui.View<In>, asked: data.Request, t: kit.Theme) {
+    let amber = t.shade(.Amber)
+    let look = v.style(ui.Style { bg: .Some(t.laid(amber, 0.10)), border_w: 1.0, border: .Some(t.laid(amber, 0.30)), radius: kit.RADIUS_LG, pad: ui.Insets.xy(13.0, 10.0) })
+    v.col("answers", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        for i in 0..asked.choices.len() {
+            let choice = asked.choices[i].label.clone()
+            tap(mut v, "answer-$i", choice, .Fill, ui.Box { min_h: TOUCH, align: .Center, gap: 10.0, style: look }, t, .Answer { request: asked.id.clone(), choice: choice.clone() }) { mut v =>
+                v.text_box("words", choice, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+                kit.symbol(mut v, "sends", "arrow.up", t.icon(.Meta), amber.color())
+            }
+        }
+    }
+}
+
+/// "#170 · checks pass · +214 −38".
+fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
+    let (dim, passes) = (t.color(.TextDim), !(pull.checks is .Failing))
+    let says = match pull.checks { .Failing => "checks failing", .Pending => "checks running", _ => "checks pass" }
+    let (added, removed) = (pull.added ?? 0, pull.removed ?? 0)
+    v.row("pull", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        v.describe(0, "Pull request ${pull.number}, $says, ${kit.counted(added.to_u64(), "line")} added, $removed removed")
+        kit.symbol(mut v, "icon", "arrow.triangle.pull", t.icon(.Meta), dim)
+        small(mut v, "number", "#${pull.number}", dim, ui.FACE_SEMIBOLD, t)
+        small(mut v, "dot", "·", dim, ui.FACE_MEDIUM, t)
+        kit.symbol(mut v, "state", if passes { "checkmark.circle.fill" } else { "xmark.circle.fill" }, t.icon(.Meta), t.color(if passes { .Green } else { .Red }))
+        small(mut v, "checks", says, dim, ui.FACE_MEDIUM, t)
+        small(mut v, "dot-2", "·", dim, ui.FACE_MEDIUM, t)
+        v.text("lines", "+$added −$removed", t.words(mut v, .Mono, .TextDim))
+    }
+}
+
+/// The box a message is typed in, at the foot of a screen. UIKit's text view lies over its slot; Blood draws what it would say when empty.
+fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
+    let t = p.t
+    let empty = p.draft().trim_view().is_empty()
+    let high = std.num.max(std.num.min(p.draft_h, t.scaled(120.0)), TOUCH)
+    v.row("composer", ui.Box { w: .Fill, gap: 8.0, align: .End, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+        let box_ = v.style(ui.Style { bg: .Some(t.color(.CardHover)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_MD })
+        v.stack("field", ui.Box { w: .Fill, h: kit.pt(high), style: box_ }) { mut v =>
+            if p.draft() == "" {
+                v.row("hint", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    v.decorative()
+                    v.text("words", hint, t.words(mut v, .Body, .TextFaint))
+                }
+            }
+            v.surface("text", SLOT_TEXT, .Fill, .Fill)
+        }
+        kit.icon_button(mut v, "send", "Send", "arrow.up", kit.ButtonLook { kind: .Plain, tint: .Some(t.shade(.Accent)), on: .Some(true), disabled: empty }, t, .Send)
+    }
+}
+
+/// What the box is for, which UIKit's text view says to VoiceOver.
+pub fn Phone.hint(p: Phone) -> str {
+    if p.open is .Some(page) { "Message the agent on ${page.row.issue ?? page.row.title}" } else { "Message the captain" }
+}
+
+/// The open card, or else the place the user is at, and the ways to the others.
+pub fn draw(p: Phone, mut v: ui.View<In>) {
+    let t = p.t
+    let (r, window) = (p.room, v.vp())
+    let rail = r.right >= RAIL
+    let wide = window.w - r.left - r.right
+    let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
+    v.stack(ROOT, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.row("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: r.bottom, left: r.left } }) { mut v =>
+            v.col("main", ui.Box { w: kit.pt(wide), h: .Fill }) { mut v =>
+                // Every screen starts with a bar, whose colour goes on behind the clock.
+                if r.top > 0.0 { v.rect("clock", ui.Box { w: .Fill, h: kit.pt(r.top), style: bar }) }
+                // A phone on its side leaves next to nothing over the keyboard.
+                let cramped = r.typing && window.h - r.top - r.bottom < t.scaled(CRAMPED)
+                if p.card is .Some(_) && p.open is .Some(page) { draw_card(mut v, p, page, wide, rail || cramped) }
+                else if p.board is .Some(board) {
+                    if !cramped { header(mut v, p, board, wide, rail) }
+                    match p.place {
+                        .Board => draw_board(mut v, p, board, wide)
+                        _ => {
+                            let captain = p.place is .Captain
+                            kit.empty_state(mut v, "soon", .Empty, if captain { "sparkles" } else { "tray" }, if captain { "Captain" } else { "Inbox" }, "This screen comes with the next part of the app.", t) { mut _ => {} }
+                        }
+                    }
+                }
+            }
+            if rail { draw_rail(mut v, p, r.right) }
+        }
+        if p.held is .Some(held) && p.board is .Some(board) { draw_held(mut v, p, board, held) }
+    }
+}
+
+/// How much waits for the user on the board: questions of its missions, and cards.
+pub fn Phone.waiting(p: Phone) -> u64 {
+    let count: u64 = if p.board is .Some(board) { board.cards.count({ c => c.needs.is_some() }) } else { 0 }
+    for m in p.missions { count += m.mission.questions.len() }
+    count
+}
+
+priv const PLACES: [(Place, str, str); 3] = [(.Captain, "Captain", "sparkles"), (.Inbox, "Inbox", "tray"), (.Board, "Board", "rectangle.split.3x1")]
+
+/// The board's name, and under it the three places. The rail has those where there is one.
+priv fn header(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32, rail: bool) {
+    let t = p.t
+    let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets { left: SIDE, right: SIDE, top: 4.0, bottom: 10.0 } })
+    v.col("header", ui.Box { w: .Fill, gap: 8.0, style: bar }) { mut v =>
+        v.row("name", ui.Box { w: .Fill, min_h: TOUCH, gap: 9.0, align: .Center }) { mut v =>
+            kit.board_icon(mut v, "icon", .Symbol { name: board.board.symbol.clone() }, t.scaled(24.0), t.color(.Accent))
+            headline(mut v, "words", board.board.name, .Fill, t)
+        }
+        if rail { return }
+        let waiting = p.waiting()
+        let chosen: u64 = match p.place { .Captain => 0, .Inbox => 1, .Board => 2 }
+        kit.segmented(mut v, "places", "View", ["Captain", if waiting > 0 { "Inbox $waiting" } else { "Inbox" }, "Board"], chosen, t, { pick => In.Go { place: PLACES[pick.ix].0 } }, wide - 2.0 * SIDE, true)
+    }
+}
+
+priv fn rail_face(mut v: ui.View<In>, icon: str, name: str, ink: ui.Color, badge: u64, t: kit.Theme) {
+    v.col("face", ui.Box { w: .Fill, min_h: 52.0, align: .Center, justify: .Center, gap: 5.0, pad: ui.Insets.xy(0.0, 5.0) }) { mut v =>
+        kit.symbol(mut v, "icon", icon, t.scaled(17.0), ink)
+        v.row("words", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            v.text("name", name, v.style(ui.Style { font: t.font(.Micro), color: .Some(ink) }))
+            if badge > 0 { v.text("badge", "$badge", v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_BOLD), color: .Some(t.color(.AmberText)) })) }
+        }
+    }
+}
+
+priv fn rail_button(mut v: ui.View<In>, icon: str, name: str, ink: ui.Color, on: bool, badge: u64, t: kit.Theme, move msg: In) {
+    v.stack("rail-$name", ui.Box { w: .Fill, style: v.style(ui.Style { radius: kit.RADIUS_LG, bg: if on { .Some(t.color(.CardHover)) } else { .None } }) }) { mut v =>
+        tap(mut v, "tap", if badge > 0 { "$name, $badge" } else { name.clone() }, .Fill, ui.Box {}, t, move msg) { mut v => rail_face(mut v, icon, name, ink, badge, t) }
+    }
+}
+
+/// Getting around from the right edge, on phones that keep a column there for the clock and the battery: the places, or Back and what
+/// the open card has.
+priv fn draw_rail(mut v: ui.View<In>, p: Phone, wide: f32) {
+    let t = p.t
+    let dim = t.color(.TextDim)
+    v.row("rail", ui.Box { w: kit.pt(wide), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+        v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) })
+        v.col("under", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: STATUS } }) { mut v =>
+            v.scroll("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("all", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+                    if p.open is .Some(page) && p.card is .Some(_) {
+                        rail_button(mut v, "chevron.left", "Back", dim, false, 0, t, .Back)
+                        kit.rule(mut v, "rule", t)
+                        if page.row.mission is .Some(mission) { rail_button(mut v, "scope", "Mission", dim, false, 0, t, .OpenMission { mission }) }
+                        for pull in page.row.pulls { rail_face(mut v, "arrow.triangle.pull", "PR #${pull.number}", t.color(if pull.checks is .Failing { .Red } else { .TextDim }), 0, t) }
+                        rail_face(mut v, "terminal", runs_in(page.row), dim, 0, t)
+                        if page.row.needs == .Some(.Review) { rail_button(mut v, "checkmark.circle", "Approve", t.color(.Green), false, 0, t, .Approve) }
+                    } else {
+                        for (place, name, icon) in PLACES {
+                            let on = place == p.place
+                            rail_button(mut v, icon, name, t.color(if on { .Text } else { .TextDim }), on, if place is .Inbox { p.waiting() } else { 0 }, t, .Go { place })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
