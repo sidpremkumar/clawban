@@ -92,6 +92,7 @@ test "a board's page has its cards by column, with their family and pull request
     let agent: json.Kept<data.Agent> = json.keep(an_agent("t-1", .Completed))
     agent.value.pull_requests = [a_pull(7, .Some(.Open)), a_pull(8, .Some(.Merged)), a_pull(9, .None)]
     w.cards[0].value.agent = .Some(agent)
+    w.cards[0].value.hands_off = .Some(true)
     let seen: data.Seen = now().seen
     seen.pulls = [data.Pull { checks: .Passing, number: 7, review: .Approved, state: .Open, title: "Water it", url: "https://github.com/acme/garden/pull/7/files" }]
     seen.starting = [n<base.of.Card>(3), n<base.of.Card>(99)]
@@ -100,6 +101,8 @@ test "a board's page has its cards by column, with their family and pull request
     assert page.starting == [n<base.of.Card>(3)]
     let row: view data.CardRow = page.cards[1]
     assert row.subtasks == [1, 3] && page.cards[0].parent == .Some(n<base.of.Card>(1)) && row.says == .Some("PR open")
+    // A hands-off card too leads the user to its agent.
+    assert row.hands_off && row.agent_since == .Some(NOW) && row.thread == .Some(base.TextId<base.of.Thread> { text: "t-1" })
     // The one GitHub was asked about, and what the file knows of the other; nothing of one that was never read.
     assert row.pulls.len() == 2 && row.pulls[0].title == "Water it" && row.pulls[1].state == .Merged && row.pulls[1].title == ""
     let .Some(.Card(card)) = page_for(w, .Card(n<base.of.Card>(1)), seen) else { assert false; return }
