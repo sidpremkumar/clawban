@@ -1,8 +1,6 @@
 /// The tools that make a board and set it up. All that a call says is looked at before anything is made.
 namespace mcp.tools
 
-const LONGEST_SLUG: u64 = 80
-
 /// The project of T3 Code that `text` means: by its id, its title or its folder.
 fn Call.t3_project(call: Call, text: str) -> data.Named needs { data.Engine } fails { data.Refused, data.Gone } {
     let all: Vec<data.Named> = choices(.Projects)?
@@ -45,8 +43,7 @@ fn Call.rex_choice(call: Call, usual: data.RexChoice) -> data.RexChoice fails { 
         choice.cli = match std.text.lower(cli) { "claude" => .Claude, "codex" => .Codex, "agy" => .Agy, _ => fail refused("Unknown `cli` \"$cli\". Use claude, codex, or agy.") }
     }
     if call.text("model")? is .Some(model) && !model.trim().is_empty() {
-        let fits: bool = std.bytes.of_str(model).all({ b => std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == ':' || b == '/' || b == '-' }) && std.text.is_ascii_alnum(model.byte(0))
-        if !fits || model.len() > LONGEST_SLUG { fail refused("Invalid model slug \"$model\". Allowed: letters, digits, ., _, :, /, - (1–80 chars, starting with alphanumeric).") }
+        if !base.is_model(model) { fail refused("Invalid model slug \"$model\". Allowed: letters, digits, ., _, :, /, - (1–80 chars, starting with alphanumeric).") }
         choice.model = .Some(model)
     }
     choice
@@ -140,7 +137,7 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     let starts: bool = call.flag("start_mate")? ?? false
     if starts && !has_place { fail refused("`start_mate: true` requires `t3_project`.") }
     if call.text("mate_instructions")? is .Some(text) { edits.push(.CaptainInstructions(.Some(text))) }
-    if call.texts("pr_labels")? is .Some(labels) { edits.push(.PrLabels(labels_in(labels))) }
+    if call.texts("pr_labels")? is .Some(labels) { edits.push(.PrLabels(data.tidy_labels(labels))) }
     let seats: bool = !starts && (call.flag("make_me_mate")? ?? true)
     let given: Option<str> = call.words("mate_thread_id")?
     // On a Rex board a new session takes the seat, so the calling thread can't.

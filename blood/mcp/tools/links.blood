@@ -57,20 +57,3 @@ fn OnGitHub.is_of(it: OnGitHub, agent: data.Agent) -> bool {
         }
     }
 }
-
-/// The name of a Linear issue, such as `ENG-123`, from that name in any case or from a link to the issue. In capitals.
-priv fn issue_named(text: str) -> Option<str> {
-    let bare: str = text.trim()
-    if !bare.contains("/") { return if is_issue(bare) { .Some(std.text.upper(bare)) } else { .None } }
-    let parts: Vec<str> = parts_of(if bare.contains("://") { bare } else { "https://$bare" })
-    let host: str = std.text.lower(parts.get_cloned(1)?)
-    if host != "linear.app" && !host.ends_with(".linear.app") { return .None }
-    for i in 2..parts.len() - 1 { if parts[i] == "issue" { return if is_issue(parts[i + 1]) { .Some(std.text.upper(parts[i + 1])) } else { .None } } }
-    .None
-}
-
-priv fn is_issue(text: str) -> bool {
-    let parts: Vec<str> = text.split("-")
-    if parts.len() != 2 || parts[0].is_empty() || parts[0].len() > 10 || parts[1].is_empty() || !std.text.is_ascii_alpha(parts[0].byte(0)) { return false }
-    std.bytes.of_str(parts[0]).all({ b => std.text.is_ascii_alnum(b) || b == '_' }) && std.bytes.of_str(parts[1]).all({ b => std.text.is_ascii_digit(b) })
-}

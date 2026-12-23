@@ -55,13 +55,11 @@ priv fn is_address(query: str) -> bool {
 priv fn is_named(card: data.Card, agent: data.Agent, query: str) -> bool {
     let lower: str = std.text.lower(query)
     let identifier: str = if issue_of(card) is .Some(link) { std.text.lower(link.value.identifier) } else { "" }
+    if data.issue_named(query) is .Some(name) && std.text.lower(name) == identifier { return true }
     if is_address(query) {
-        let parts: Vec<str> = lower.split("/issue/")
-        if !identifier.is_empty() && lower.contains("linear.app/") && parts.len() == 2 { return parts[1].split("/")[0] == identifier }
         let link: str = data.pull_key(lower)
         return agent.pull_requests.any({ pull => data.pull_key(pull.value.url) == link })
     }
-    if identifier == lower { return true }
     let digits: str = if lower.starts_with("#") { lower[1..].clone() } else { lower }
     if digits.len() > 9 { return false }
     let number: Option<u64> = try std.text.parse_u64(digits)

@@ -89,8 +89,10 @@ test "the inbox, the missions and the last messages are in the status" {
     w.ask(data.InboxItem { card_id: .Some(n<base.of.Card>(12)), ..an_item("ib-1", "Pick a bed") })
     w.ask(data.InboxItem { resolved_at: .Some(NOW), ..an_item("ib-2", "Old news") })
     let question: data.Question = data.Question { id: n<base.of.Question>(1), question: "Which?" }
+    // A mate that was settled is none any more.
+    let settled = json.keep(data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: a_thread("t-old") })
     let missions: Vec<data.Mission> = [
-        data.Mission { goal: "", id: n<base.of.Mission>(1), title: "Pond", phase: .Build, mate: a_seat("t-mate") }, data.Mission { goal: "", id: n<base.of.Mission>(2), title: "Hedge", phase: .Build, questions: [json.keep(question)] }
+        data.Mission { goal: "", id: n<base.of.Mission>(1), title: "Pond", phase: .Build, mate: a_seat("t-mate") }, data.Mission { goal: "", id: n<base.of.Mission>(2), title: "Hedge", phase: .Build, mate: .Some(settled), questions: [json.keep(question)] }
         data.Mission { goal: "", id: n<base.of.Mission>(3), title: "Shed", phase: .Done }
     ]
     for mission in missions { w.missions.push((GARDEN, mission.clone())) }

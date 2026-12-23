@@ -9,6 +9,8 @@ namespace engine
 /// made of it. The engine sets it from the connection.
 @derive(Eq) pub struct Errand {
     pub command: data.Command, pub by_user: bool
+    /// What counts as heard once this message got through.
+    pub heard: Option<data.Noticed> = .None
     /// Who lost their seat in a pane of Rex by a `Crew.Seat`. The boards don't know them any more.
     pub leaver: Option<data.Coordinator> = .None
 }
@@ -68,7 +70,9 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
 priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, reset_loop: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let came: Result<(), outside.Failed> = try simply(errand)
     Chairs.sent(thread)
+    // After `TimedOut` nothing counts as heard: an Inbox item that a coordinator hears twice is better than one it never hears.
     if came is .Err(why) { return .Err(why.clone()) }
+    if errand.heard is .Some(what) { tell(what)? }
     if (errand.by_user || reset_loop) && boards_now()? is .Some(boards) {
         for c in boards.cards {
             if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) {
