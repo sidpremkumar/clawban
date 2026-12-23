@@ -20,7 +20,7 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/tests.rs` `what_was_just_typed_is_saved_when_the_card_is_put_away` | `screens/card/card_tests.blood` "what was just typed is saved before anything could take it away" |
 | `mac/src/screens/card/tests.rs` `notes_an_agent_wrote_meanwhile_are_kept_when_nothing_was_typed_since` | `screens/card/card_tests.blood` "notes an agent wrote come in, but not over what the user types" |
 | `mac/src/screens/card/tests.rs` `what_was_typed_for_a_card_that_is_deleted_is_dropped` | `screens/card/card_tests.blood` "what was just typed is saved before anything could take it away" |
-| `mac/src/screens/card/tests.rs` `a_due_date_is_set_picked_and_removed` | `screens/card/card_tests.blood` "a due date is set, picked and removed", `kit/parts/calendar_tests.blood` "the keys go from day to day and the month goes along, its buttons turn it, and a day is picked with Return or the pointer" |
+| `mac/src/screens/card/tests.rs` `a_due_date_is_set_picked_and_removed` | `screens/card/card_tests.blood` "a due date is set, picked and removed", `kit/parts/calendar_tests.blood` "the keys go from day to day, and the month goes along" |
 | `mac/src/screens/card/tests.rs` `the_column_and_priority_change_from_their_menus` | `screens/card/card_tests.blood` "the column and the priority change from their menus" |
 | `mac/src/screens/card/tests.rs` `many_pull_requests_are_filtered_and_built_a_piece_at_a_time` | later: step 8: the card's agent, with its main button and its pull requests |
 | `mac/src/screens/card/tests.rs` `the_cards_pull_requests_are_these_in_this_order` | later: step 8: the card's agent, with its main button and its pull requests |
