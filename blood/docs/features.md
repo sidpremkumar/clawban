@@ -14,12 +14,14 @@ line here is open**, that is until every line says "merged".
 | The pull requests of agents that work in Rex | 6 | 6d | merged | 220 / 130, with the next four |
 | The board's mark on a T3 thread | 6 | 6d | merged |  |
 | Rex's events | 6 | 6d | merged | |
-| After a restart of the engine, the panes of Rex on cards and in coordinators' seats are known before the first look | 6 | 6d | being built | |
+| After a restart of the engine, the panes of Rex on cards and in coordinators' seats are known before the first look | 6 | 6d | merged | |
 | A board that comes to the front is looked at right away | 6 | 6d | merged |  |
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
-| A notification is taken back once it no longer holds | 6 | 6c | in PR #619 | – |
+| A notification is taken back once it no longer holds | 6 | 6c | merged | – |
+| A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | in review | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
+| Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | in PR #620 | – |
@@ -35,20 +37,21 @@ line here is open**, that is until every line says "merged".
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
-| The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | being built: the app's part is merged. Open: Take back brings the pictures along, or isn't offered; with the engine's part | |
+| The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | the app's part is merged; the engine's part, and Take back with pictures, in PR #650 | |
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
-| Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
+| Settings: what Rex still needs, line by line | 8 | 6e | in PR #653 | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
-| The Inbox | 8 | 6a | being built | – |
+| The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
+| The Inbox: the message board | 8 | 6a | being built | 150 / 80 |
 | Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
@@ -68,7 +71,7 @@ line here is open**, that is until every line says "merged".
 | Why a card stays in its column, and where it goes next | 8 | 3c | not begun | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
-| What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | in PR #607 | 110 / 60 |
+| What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: files, threads, what the user does, a review board's queue and the chat beside it | 8 | 6d | not begun | 3,140 / 2,050 |
 | In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the Bridge and the pull requests | 8 | 6f, in the shared `Rows` | being built | – |
@@ -86,14 +89,14 @@ line here is open**, that is until every line says "merged".
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | in PR #626 | 351 / 184, without its agents |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
-| Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | in PR #619 | 250 / 80 |
+| Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
 | The texts for a bug report and for a chat's debug text | 8 | 6c | not begun | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
-| The Getting Started tour, and Diagnostics | 8 | 6e | in PR #644 | 748 / 165 |
-| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 2 | 6e | not begun | 180 / 60 |
+| The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
+| Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | in PR #649 | 277 / 162 |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | being built | 620 / 120 |

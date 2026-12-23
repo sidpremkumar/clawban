@@ -36,13 +36,13 @@ pub enum Part { Card { at: Slot }, Header { col: u64 } }
 /// Everything the board hears, from its own views, menus and timers. Points are the window's.
 pub enum In {
     Down { on: Part, x: f32, y: f32, clicks: u32 }
-    Context { on: Part, x: f32, y: f32 }
+    Context { on: Part, at: kit.MenuPress }
     Move { x: f32, y: f32, t_ns: u64 }
     Up
     /// The system took the pointer away, or the focus went elsewhere.
     Lost
     Blur
-    Key { on: Part, key: ui.KeyIn, shift: bool }
+    Key { on: Part, key: ui.KeyIn }
     Wheel { col: u64, dx: f32, dy: f32, t_ns: u64, precise: bool }
     /// By the column's id, as a list's timers may go off once the columns have changed places.
     Cards { column: str, what: kit.ScrollIn }
@@ -480,7 +480,7 @@ priv fn way_of(key: ui.KeyIn) -> Option<Way> {
     }
 }
 
-priv fn Board.key(mut b: Board, on: Part, key: ui.KeyIn, shift: bool, mut cmds: ui.Cmds<In>) {
+priv fn Board.key(mut b: Board, on: Part, key: ui.KeyIn, mut cmds: ui.Cmds<In>) {
     if b.drag is .Dragging { .. } | .Pressed { .. } {
         if key is .Escape { b.let_go(true, mut cmds) }
         return
@@ -495,11 +495,7 @@ priv fn Board.key(mut b: Board, on: Part, key: ui.KeyIn, shift: bool, mut cmds: 
     }
     let _ = b.is_free()
     if !b.has(on) { return }
-    if key is .F { n: 10 } && shift {
-        b.size_up(held_of(on))
-        let (x, y) = (b.pressed.x + 12.0, b.pressed.y + 24.0)
-        b.menu(on, x, y)
-    } else if key is .Space {
+    if key is .Space {
         let held = held_of(on)
         b.size_up(held)
         b.gap = b.pressed
@@ -707,7 +703,12 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
             b.pressed = b.pointer
             b.drags(.Press { held }, mut cmds)
         }
-        .Context { on, x, y } => if b.is_free() && b.has(on) { b.menu(on, x, y) }
+        .Context { on, at } => if b.is_free() && b.has(on) {
+            if !at.by_key { b.menu(on, at.x, at.y); return }
+            // By key it stands under the first line of what has the keyboard.
+            b.size_up(held_of(on))
+            b.menu(on, b.pressed.x + 12.0, b.pressed.y + 24.0)
+        }
         .Move { x, y, t_ns } => {
             b.pointer = Pt { x, y }
             if b.drag is .Dragging { held: Held { column: false, .. }, .. } {
@@ -726,7 +727,7 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Lost => b.let_go(true, mut cmds)
         .Blur => if b.drag is .Lifted { .. } { b.let_go(true, mut cmds) }
-        .Key { on, key, shift } => b.key(on, key, shift, mut cmds)
+        .Key { on, key } => b.key(on, key, mut cmds)
         .Wheel { col, dx, dy, t_ns, precise } => b.wheel(col, dx, dy, t_ns, precise, mut cmds)
         .Cards { column, what } => if column_at(b.cols, column) is .Some(col) {
             if what is .Past { dx, dy, t_ns, precise } { b.wheel(col, dx, dy, t_ns, precise, mut cmds) }

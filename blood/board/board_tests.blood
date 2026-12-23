@@ -568,12 +568,17 @@ test "a card's menu and a column's do what they say, and only what they can" {
     assert r.outs() == [Out.Collapsed { column: "a", is: true }]
 }
 
-test "Shift-F10 asks for the menu of the card with the keyboard" {
+test "Shift-F10 asks for the menu of the card or column with the keyboard, under its first line" {
     let r = rig(cols([3]))
     r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 1 }) })
     r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
     let asks = std.mem.replace(mut r.a.b.asks, [])
-    assert asks.len() == 1 && asks[0] is .CardMenu { at: Slot { col: 0, ix: 1 }, .. }
+    let card = r.a.b.card_rect(Slot { col: 0, ix: 1 })
+    assert asks.len() == 1 && asks[0] is .CardMenu { at: Slot { col: 0, ix: 1 }, x, y } && x == card.x + 12.0 && y == card.y + 24.0
+    r.input(.Focus { id: r.a.b.header_id(0) })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    let (asks, column) = (std.mem.replace(mut r.a.b.asks, []), r.a.b.column_rect(0))
+    assert asks.len() == 1 && asks[0] is .ColumnMenu { col: 0, x, y } && x == column.x + 12.0 && y == column.y + 24.0
 }
 
 /// A card with all there is on one.
@@ -1254,7 +1259,7 @@ test "a card is never in the hand and in the claw at once" {
                 r.carry(1, 1, 400.0, 300.0)
             }
             1 => {
-                r.tell(.Key { on: .Card { at }, key: .Space, shift: false })
+                r.tell(.Key { on: .Card { at }, key: .Space })
                 r.settle()
             }
             2 => {

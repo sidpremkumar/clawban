@@ -247,7 +247,10 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
     pub requests: Vec<Request> = [], pub row: CardRow
 }
 
-@derive(std.Json, Eq) pub struct InboxRow { pub board: base.Id<base.of.Board>, pub item: InboxItem, pub needs_user: bool }
+/// `card` is the one the item names, also when only a link in its text does. With `in_review` the captain has yet to see it.
+@derive(std.Json, Eq) pub struct InboxRow {
+    pub board: base.Id<base.of.Board>, pub card: Option<base.Id<base.of.Card>> = .None, pub in_review: bool = false, pub item: InboxItem, pub needs_user: bool
+}
 
 /// One thing that waits on the user. They come in the order to take them: what holds up an agent or a mission, then finished
 /// and failed work, each with the longest wait first. FYIs and boards that are completed have none.
@@ -412,7 +415,14 @@ pub const T3_APP: str = "t3"
 /// Clawban's tools in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
 @derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None }
 
+/// `Optional`: it isn't there, and doesn't have to be.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum NeedState { Works, Warning, Missing, Optional }
+/// One of the things agents in Rex need on this Mac: how it is, and what mends it.
+@derive(std.Json, Eq) pub struct NeedRow { pub name: str, pub state: NeedState, pub says: str }
+
 @derive(std.Json, Eq) pub struct SettingsPage {
+    /// What Rex needs. Empty until somebody looked.
+    pub needs: Vec<NeedRow> = []
     pub hooks: Vec<HookRow> = [], pub services: Vec<ServiceRow> = [], pub tools: Vec<ToolsRow> = []
     /// The whole path of the bridge that agents' command lines start, for one that Clawban can't tell itself.
     pub bridge: str = ""
