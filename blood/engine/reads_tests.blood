@@ -117,6 +117,8 @@ test "each list to choose from comes from the service that has it" {
     }
     let (due, asked) = far(.Sources(.DueIssues { overdue: false }), Needed { from: ["2026-03-14"] }, outside.Known {})
     assert due is .Ok(.Issues(_)) && asked.len() == 1 && asked[0].contains("2026-03-14")
+    let (found, asked) = far(.SearchIssues("pond"), Needed {}, outside.Known {})
+    assert found is .Ok(.Issues(_)) && asked == ["linear.issues ${std.json.encode<outside.IssueQuery>(.Words("pond"))}"]
     assert far(.Pull(SEVEN.clone()), Needed {}, outside.Known { pulls: [data.PullPage { pull: pull_at(7) }] }).0 is .Ok(.Pull(page)) && page.pull.title == "P7"
     // What has no way yet asks nobody.
     let (came, asked) = far(.Settings, Needed {}, outside.Known {})
