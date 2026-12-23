@@ -64,7 +64,7 @@ priv fn serve(place: store.Place) needs { Needs } fails { Stop } {
             provide { engine.Inside(desk.door, desk.bell) } {
                 let with_server = std.sys.Env.var("WITH_SERVER").is_some()
                 scope {
-                    let watch = fork { if with_server { engine.keep_server(["CLAWBAN_HOME=${place.path()}"]) } else { hangs() } }
+                    let watch = fork { if with_server { engine.keep_server(place, "/Users/nobody") } else { hangs() } }
                     server.run(mut hub, listener, desk)
                     std.tasks.Task.join_ok(move watch)
                 }

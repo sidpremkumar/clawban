@@ -1,5 +1,5 @@
-/// The program itself. The engine tells it in the environment which folder is its own (`CLAWBAN_HOME`). An engine
-/// of another build doesn't answer it.
+/// The program itself. The engine tells it in the environment which folder is its own (`CLAWBAN_HOME`), and where
+/// the user's is (`HOME`). An engine of another build doesn't answer it.
 namespace mcp.server
 
 struct Stop { why: str }
@@ -21,9 +21,9 @@ pub fn main() -> u8 {
 priv fn said(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("clawban-mcp-server: $why"); 1 }
 
 priv fn run() needs { Needs } fails { Stop } {
-    let told: str = std.sys.Env.var("CLAWBAN_HOME") ?? ""
-    if told.is_empty() { fail Stop { why: "The engine has to say which folder is its own." } }
-    let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(told), std.sys.Env.var("HOME") ?? "/") catch { e => fail Stop { why: e.text() } }
+    let (told, home): (str, str) = (std.sys.Env.var("CLAWBAN_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
+    if told.is_empty() || home.is_empty() { fail Stop { why: "The engine has to say which folder is its own, and which the user's." } }
+    let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(told), home) catch { e => fail Stop { why: e.text() } }
     let socket: str = std.path.join(place.path(), engine.SOCKET)
     let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
     let listener: std.os.Fd = mcp.listen() catch { e => fail Stop { why: "It can't listen on this Mac: ${e.kind.message()}" } }
