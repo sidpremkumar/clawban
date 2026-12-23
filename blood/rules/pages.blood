@@ -243,32 +243,10 @@ priv fn says(board: data.Board, card: data.Card, agent: data.Agent, turn: Turn) 
     if turn.needs == .Some(.Failed) { return if is_paused(agent) { paused_words(agent) } else { failure_words(agent.failure) ?? "Agent failed" } }
     if turn.needs == .Some(.Answer) { return one_line(agent.waiting_request.clone() ?? "Needs input") }
     if turn.needs.is_some() { if ask_about(board, card.id) is .Some(item) { return cap(one_line(without_tag(item.summary)), 70) } }
-    if agent.status.is_active() { return "Running" }
-    if agent.background_work is .Some(work) { return work.clone() }
-    if agent.is_all_merged() { return "PR merged" }
-    let open: u64 = agent.pull_requests.count { pull => pull.value.state == .Some(.Open) }
-    if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
-    match agent.status {
-        .Completed | .Idle => "Finished"
-        .Failed => "Failed"
-        .Interrupted | .Cancelled | .RolledBack => "Stopped"
-        .Missing => if agent.runs_in() == .Rex { "Pane missing" } else { "Thread missing" }
-        .Waiting => "Waiting"
-        _ => "Unknown"
-    }
+    agent.state()
 }
 
-priv fn paused_words(agent: data.Agent) -> str {
-    let Some(guard) = agent.loop_guard.clone() else { return "Agent failed" }
-    let n: u32 = guard.value.bounce_count
-    match guard.value.kind {
-        .CiLoop => "Loop paused · ${n}x CI"
-        .SteerLoop => "Loop paused · ${n}x steer"
-        .AuthExpired => "Auth expired"
-        .MissingExe => "Missing CLI"
-        .BadArgs => "Bad CLI args"
-    }
-}
+priv fn paused_words(agent: data.Agent) -> str { if agent.loop_guard is .Some(guard) { guard.value.badge() } else { "Agent failed" } }
 
 /// A failure in a few words; `.None` when the agent's host gave no reason.
 priv fn failure_words(failure: Option<str>) -> Option<str> {
