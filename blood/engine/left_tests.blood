@@ -30,6 +30,11 @@ test "no rule starts somebody beside a coordinator who was starting when an engi
             assert o.say_left(AT).is_empty()
             assert underway(o.boards).len() == left && underway(o.boards).all({ u => u.is_left }) && o.boards.value.boards[0].value.name == "$named, failed"
             for ask in [plan("$name plan"), data.Ask { change: "$name agent", by: .Agent, ..open_tab("") }, data.Ask { change: "", by: .Clawban, ..open_tab("") }] { assert o.act_all([ask.clone()], later(100_000)).after.is_empty() }
+            // What `clawban_start_mate` sends, also beside a rule that wants the same.
+            for seat in [data.Seat.Captain, .MissionMate(MISSION)] {
+                let heard = o.act_all([data.Ask { by: .Agent, ..press("$name $left ${seat.name()}", seat) }, data.Ask { change: "", by: .Clawban, ..open_tab("") }], later(100_000))
+                assert heard.after.is_empty() && heard.answers[0] is .Err(no) && no.why == LEFT && underway(o.boards).len() == left
+            }
             if left == 2 { assert o.act_all([press("m", .Minion)], AT).after.len() == 1 }
         }
         // By opening the mission's tab, though not within five minutes, or with the button.

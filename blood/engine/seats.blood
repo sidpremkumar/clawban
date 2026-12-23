@@ -1,7 +1,8 @@
 /// Starting captains, minions and missions' mates: one start at a time for a seat, and after a failure a while without.
 ///
 /// The rules can't see either. They ask for a mission's mate whenever it has none, so planning and the tab opened right after it
-/// would start two. As in the Rust app this is only in memory: the engine that dies takes its starts along.
+/// would start two. A failure is only in memory. A start that is under way is in the boards' file too, and the next engine finds it there:
+/// `engine/left.blood`.
 namespace engine
 
 /// How long after a failure a rule's next wish for the same seat is dropped. Whoever asks for the start itself, such as with the
@@ -28,12 +29,15 @@ fn seat_for(command: data.Command) -> Option<(base.Id<base.of.Board>, data.Seat)
 
 fn Owner.is_starting(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> bool { o.starts.any({ s => s.board == board && s.seat == seat && s.ended.is_none() }) }
 
-/// A rule's wish waits a while after a failure, and beside somebody who may be running until the user asks, if only by opening the mission's tab.
+/// A rule's wish waits a while after a failure. Beside somebody who may be running since an engine ended, every start waits until the user
+/// asks for one, if only by opening the mission's tab.
 fn Owner.holds_off(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, asks: Vec<data.Ask>, at: base.Moment) -> bool {
-    if asks.any({ a => seat_for(a.command) == .Some((board, seat)) }) { return false }
-    let opens: bool = seat is .MissionMate(id) && asks.any({ a => a.by == .User && a.command is .Mission(.ShowLive { mission, .. }) && mission == .Some(id) })
-    (!opens && underway(o.boards).any({ u => u.is_left && u.what == .Seat { board, seat } }))
-        || o.starts.any({ s => s.board == board && s.seat == seat && s.ended is .Some(why) && at.since(why.since).ms < RETRY_AFTER.ms })
+    let is_asked: bool = asks.any({ a => seat_for(a.command) == .Some((board, seat)) })
+    if is_left(o.boards, board, seat) {
+        if asks.any({ a => a.by == .User && seat_for(a.command) == .Some((board, seat)) }) { return false }
+        if !(seat is .MissionMate(id) && asks.any({ a => a.by == .User && a.command is .Mission(.ShowLive { mission, .. }) && mission == .Some(id) })) { return true }
+    }
+    !is_asked && o.starts.any({ s => s.board == board && s.seat == seat && s.ended is .Some(why) && at.since(why.since).ms < RETRY_AFTER.ms })
 }
 
 /// `errands` without the starts that aren't to be made now. Those that stay are under way from here on. Who asked for one that is
