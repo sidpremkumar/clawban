@@ -34,6 +34,20 @@ layer NoGitHub: outside.GitHub {
     fn run(pull: str, command: str) -> str fails { outside.Failed } { fail nothing() }
     fn picture(pull: str, picture: outside.Picture, in_text: bool) -> str fails { outside.Failed } { fail nothing() }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn repo(folder: str) -> str fails { outside.Failed } { fail nothing() }
+}
+layer NoGrafana: outside.Grafana {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { outside.Failed } { fail nothing() }
+}
+/// No file of another app is there, wherever it is looked for, and none is made.
+layer NoFiles: outside.Others {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } { fail nothing() }
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } { fail nothing() }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } { fail nothing() }
 }
 layer NoLinear: outside.Linear needs { std.sys.Stdio, std.sys.Clock } {
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
@@ -94,9 +108,9 @@ priv fn begin() -> u8 needs { Needs } {
             let _ = (try std.sys.Stdio.write_out(engine.main.said(why))).is_ok()
             return 1
         } }
-        provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoLinear, NoRepos, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
+        provide { engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear, NoRepos, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
             provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-                engine.main.run(mut b, engine.main.open_up(""), if std.sys.Env.var("WITH_SERVER").is_some() { std.sys.Env.var("HOME") } else { .None })
+                engine.main.run(mut b, engine.main.open_up(""), engine.Homes { home: std.sys.Env.var("HOME") ?? "" }, std.sys.Env.var("WITH_SERVER").is_some())
             }
         }
         b.release()

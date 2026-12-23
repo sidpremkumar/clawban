@@ -14,6 +14,7 @@ layer Quiet: Outside {
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) {}
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn read(what: data.Read, wants: Needed) {}
 }
 
 /// A folder of its own with the engine's socket in it. It is in /tmp, for macOS takes no longer path to a socket than 103 letters.
@@ -259,6 +260,7 @@ layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn send(messages: Vec<Message>) { Shared.with_mutex(state) { mut all => for m in messages { all.push(m.text.clone()) } } }
     fn show(wish: data.Wish) {}
     fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn read(what: data.Read, wants: Needed) {}
 }
 
 test "a message goes out right after the change it comes from, and the engine wakes for the next try" {

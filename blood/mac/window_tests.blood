@@ -132,6 +132,12 @@ test "a click on a notification opens the window at its board, also before the f
     r.page(boards(3))
     r.hear(.Clicked { at: opened_by("https://example.com") })
     assert r.a.open && r.a.window.side.on == .Board(number(2)) && !r.says("That is gone.")
+    // The part that a link before it waits to open stays closed, and one about the inbox opens that.
+    r.hear(.Link { url: "clawban://card/${number<base.of.Card>(31).text()}/chat" })
+    r.hear(.Clicked { at: Opens { at: .Some(.Board(number(3))) } })
+    assert r.a.window.side.on == .Board(number(3)) && !r.a.window.panel.left.open
+    r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(2))) } })
+    assert r.a.window.side.on == .Board(number(2)) && r.a.window.panel.left.open && r.a.window.panel.left.tab == .Inbox
     r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(4))) } })
     assert r.a.window.side.on == .Board(number(2)) && r.says("That is gone.")
 }

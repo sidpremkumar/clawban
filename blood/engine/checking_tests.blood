@@ -270,7 +270,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
     defer std.sync.Channel.release(move denials)
     let log: std.sync.Sink<data.Denial> = denials.sink()
     defer log.release()
-    provide { std.sys.Host, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), Shows(state), Offline, NoPocket, Notes(state) } {
+    provide { std.sys.Host, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Shows(state), Offline, NoFiles, NoPocket, Notes(state) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let redactor: keys.Redactor = keys.Redactor.new()
@@ -300,7 +300,7 @@ test "only the user gets as far as the workers, a sign-in is given up while it w
             let said: Vec<str> = []
             let went: Option<bool> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), InSettingUp(desk.door, desk.bell, signing_in) } {
                 scope {
-                    let workers = fork { work_off(3) }
+                    let workers = fork { work_off(Homes { home: "/h" }, 3) }
                     let went: Option<bool> = try {
                         asks_for(app, "in", .SignIn)?
                         while !Shared.with_mutex(ring, { mut d => d.asked.contains("sign in") }) { b.server.turn(mut b.hub, listener, std.sys.Clock.now() + 1_000_000)? }

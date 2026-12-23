@@ -59,6 +59,7 @@ pub struct Window {
     rests: u64 = 0
     saved: u64 = 0
     is_due: bool = false
+    quick: Quick = Quick {}
 }
 
 fn Window.new() -> Window {
@@ -100,6 +101,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // The panel says it where the user pressed.
         if w.panel_went(n, how) { return .None }
     }
+    if w.quick.came(what) { return .None }
     match what {
         .Wished { .. } => ()
         .Joined => {
@@ -147,10 +149,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         }
         .Ended { how: .Refused(why), .. } => return .Some(refusal(why))
         // The user looks and decides: a second try could do it twice.
-        .Ended { how: .Gone(gone), .. } => return .Some(kit.Toast {
-            mood: .Warning, title: "Clawban's engine didn't answer.", stays: true
-            detail: if gone.may_have_acted { "What you did last may be done already. Look before you do it again." } else { "What you did last wasn't done." }
-        })
+        .Ended { how: .Gone(gone), .. } => return .Some(no_answer(gone))
     }
     .None
 }
@@ -165,6 +164,7 @@ fn Window.read(mut w: Window) {
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) { reads.push(.Card(id)) }
     reads.append_move(w.chats.reads())
+    for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
     if reads == w.reads { return }
     w.reads = reads.clone()
     w.orders.push(.Show(move reads))
@@ -226,6 +226,13 @@ priv fn Window.go_to_made(mut w: Window) {
 
 /// Clawban's own words first; what somebody outside said stands below them.
 fn refusal(why: data.Refused) -> kit.Toast { kit.Toast { mood: .Warning, title: why.why.clone(), detail: why.quoted.clone(), stays: true } }
+
+fn no_answer(gone: data.Gone) -> kit.Toast {
+    kit.Toast {
+        mood: .Warning, title: "Clawban's engine didn't answer.", stays: true
+        detail: if gone.may_have_acted { "What you did last may be done already. Look before you do it again." } else { "What you did last wasn't done." }
+    }
+}
 
 fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
     for one in std.mem.replace(mut w.orders, []) {
