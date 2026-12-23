@@ -96,7 +96,11 @@ fn Owner.seats(o: Owner, board: base.Id<base.of.Board>) -> Vec<data.SeatRow> {
     for seat in all {
         let row: data.SeatRow = data.SeatRow { seat, starting: o.is_starting(board, seat) }
         let there: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
-        if there is .Some(who) && found_of(o.found, who.thread_id).gone { row.status = .Some(.Missing) }
+        if there is .Some(who) {
+            let last: crew.Found = found_of(o.found, who.thread_id)
+            row.status = last.status
+            row.needs_user = last.needs_user
+        }
         if there.is_some() || row.starting { out.push(row) }
     }
     out
@@ -120,6 +124,8 @@ pub shareable service Chairs {
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed };
     /// It is over, also after a time limit or a trap: until then no other agent starts on the card.
     fn card_ended(card: base.Id<base.of.Card>);
+    /// An `Agent.Send` is over, however it went, so the next message can go to its thread.
+    fn sent(thread: base.TextId<base.of.Thread>);
 }
 
 pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
@@ -131,6 +137,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
         match wished(desk, bell, .Card { card, how: how.clone(), by_user, ticket: ticket.clone() })? { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
     }
     fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
+    fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try wished(desk, bell, .SendEnded(thread.clone()))).is_ok() }
 }
 
 fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {

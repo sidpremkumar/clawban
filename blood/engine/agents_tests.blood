@@ -20,6 +20,7 @@ layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Cha
             match answer { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
         }
     }
+    fn sent(thread: base.TextId<base.of.Thread>) {}
     fn card_ended(card: base.Id<base.of.Card>) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.CardEnded(card), AT) } }
 }
 

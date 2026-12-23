@@ -66,7 +66,9 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
 /// A message to the agent of a card. Once it got through, and not when nobody knows whether it did, the engine hears that the user
 /// wrote, or that somebody else's is to reset the loop. Never both: the user's own resets it anyway. A coordinator is on no card.
 priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, reset_loop: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
-    if (try simply(errand)) is .Err(why) { return .Err(why.clone()) }
+    let came: Result<(), outside.Failed> = try simply(errand)
+    Chairs.sent(thread)
+    if came is .Err(why) { return .Err(why.clone()) }
     if (errand.by_user || reset_loop) && boards_now()? is .Some(boards) {
         for c in boards.cards {
             if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) {

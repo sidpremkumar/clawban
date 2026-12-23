@@ -38,6 +38,7 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) { let _ = (try outside.told(state, "chairs.ended ${trouble ?? "well"}")).is_ok() }
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } { fail failed(.NotFound, "No card.") }
     fn card_ended(card: base.Id<base.of.Card>) {}
+    fn sent(thread: base.TextId<base.of.Thread>) { let _ = (try outside.told(state, "chairs.sent ${thread.text}")).is_ok() }
 }
 
 fn failing(line: str, fault: outside.Fault) -> outside.Known { outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work.", quoted: "no" })] } }
@@ -144,7 +145,8 @@ test "once a message got through the engine hears that the user wrote, or that s
         let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go on.", deliver: .Steer, reset_loop })
         for fault in [Option<outside.Fault>.None, .Some(.Refused), .Some(.TimedOut), .Some(.DryRun)] {
             let came: Seen = does([Errand { command: send.clone(), by_user }], false, if fault is .Some(why) { failing("agents.act", why) } else { outside.Known {} })?
-            assert came.asked.len() == 1 && came.failed.is_empty() == fault.is_none()
+            // However it went, the next can go to that thread now.
+            assert came.asked.len() == 2 && came.asked[1] == "chairs.sent $thread" && came.failed.is_empty() == fault.is_none()
             assert if fault.is_none() { came.told == heard } else { came.told.is_empty() }
         }
     }
@@ -163,7 +165,7 @@ test "a paused loop goes on after the user wrote to the agent, and not when the 
             let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: send }], AT)
             let came: Seen = does_on(.Everything(o.boards.value.clone()), done.after, known.clone())?
             for what in came.told { let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) }, AT)? }
-            assert came.asked.len() == 1 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
+            assert came.asked.len() == 2 && o.boards.value.cards[0].value.agent is .Some(now) && now.value.loop_guard.is_none() == goes_on
         }
     }
 }
@@ -181,8 +183,9 @@ test "an act says whether the user did it, and none is done again by itself" {
         for fault in [outside.Fault.TimedOut, .Unreachable] {
             // The first fails, and the others go all the same.
             let came: Seen = does(errands, false, failing("agents.act t {\"Send\"", fault))?
-            assert came.asked.len() == acts.len() && came.asked.all({ line => line.ends_with(" by the user") == by_user })
-            assert came.asked[5].contains("\"small\"") && came.asked[5].contains("\"effort\"") && came.asked[5].contains("\"high\"")
+            let asked: Vec<str> = came.asked.filter({ a => !a.starts_with("chairs.") })
+            assert asked.len() == acts.len() && asked.all({ line => line.ends_with(" by the user") == by_user })
+            assert asked[5].contains("\"small\"") && asked[5].contains("\"effort\"") && asked[5].contains("\"high\"")
             assert came.failed.len() == 1 && came.failed[0].0 == 0 && in_words(came.failed[0].1).contains("may have happened") == (fault == .TimedOut)
         }
     }
