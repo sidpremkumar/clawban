@@ -89,6 +89,8 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Bridge => (topic is .Boards || topic is .Card(_) || topic is .Inbox(_) || topic is .Missions(_))
         .Pulls(board) => topic == .Pulls(board)
         .Pull(url) => topic == .Pull(url.clone())
+        // Another card has one now, too.
+        .AllPulls => topic is .AllPulls || topic is .Pulls(_)
         .Canvas { canvas, .. } => topic == .Canvas(canvas.clone())
         .Canvases { board } => topic == .Board(board) || topic == .Missions(board)
         .Chat { thread, .. } => topic == .Chat(thread.clone())
