@@ -64,6 +64,10 @@ pub enum Want {
 }
 
 pub struct Draft {
+    /// What a screen reader calls the box.
+    pub name: str = "Message"
+    /// Only text: Return starts a line, nothing becomes a pill, and no picture is taken. For instructions and other long settings.
+    pub plain: bool = false
     /// The box's own text, with `PILL` for each of `links`.
     pub text: str = ""
     pub links: Vec<str> = []
@@ -89,6 +93,15 @@ pub fn Draft.new(markdown: str) -> Draft {
     d.set(markdown)
     d
 }
+
+/// A box for long text that isn't a message.
+pub fn Draft.plain(name: str, text: str) -> Draft {
+    let d = Draft { name: name.clone(), plain: true }
+    d.set(text)
+    d
+}
+
+priv fn Draft.parted(d: Draft, text: str) -> Vec<Part> { if d.plain && text != "" { [Part { text: cleaned(text) }] } else { parts(text) } }
 
 /// What to do to the box since the last time this was asked.
 pub fn Draft.take_orders(mut d: Draft) -> Vec<Order> { std.mem.replace(mut d.orders, []) }
@@ -160,13 +173,13 @@ pub fn Draft.set_caret(mut d: Draft, place: u64) {
 pub fn Draft.set(mut d: Draft, markdown: str) {
     d.waiting = .None
     let end = d.text.len()
-    d.edit(0, end, parts(markdown), std.u64.MAX, true)
+    d.edit(0, end, d.parted(markdown), std.u64.MAX, true)
 }
 
 /// Puts Markdown in the place of what is selected, with its links as pills: a mention, a quote, or what was pasted.
 pub fn Draft.insert(mut d: Draft, markdown: str) {
     let (from, to) = (d.from, d.to)
-    d.edit(from, to, parts(markdown), std.u64.MAX, false)
+    d.edit(from, to, d.parted(markdown), std.u64.MAX, false)
 }
 
 /// Puts a mention in the place of the last `typed` bytes before the caret, such as "@pla".
@@ -180,7 +193,7 @@ pub fn Draft.focus(mut d: Draft) { d.orders.push(.Focus) }
 /// How the box looks and what it is called. For when it is first shown, and again when the theme, the zoom or the hint changes.
 pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme) {
     d.orders.push(.Dress {
-        label: "Message", hint: hint.clone(), points: t.scaled(kit.TextRole.Body.points(t.device))
+        label: d.name.clone(), hint: hint.clone(), points: t.scaled(kit.TextRole.Body.points(t.device))
         colors: [t.shade(.Text), t.shade(.TextFaint), t.shade(.Accent), t.shade(.Hairline), t.shade(.CodeBackground)]
     })
     // The letters that are there already take the new colours and size with their looks.
@@ -243,6 +256,10 @@ priv fn Draft.edit(mut d: Draft, from: u64, to: u64, move parts: Vec<Part>, care
 
 priv fn Draft.look(mut d: Draft) {
     let out: Vec<u32> = []
+    if d.plain {
+        d.orders.push(.Looks { parts: move out })
+        return
+    }
     for b in code_blocks(d.text) { for n in [b.from.to_u32(), b.to.to_u32(), BLOCK_BOX] { out.push(n) } }
     for l in looks(d.text) { for n in [l.from.to_u32(), l.to.to_u32(), std.arena.Ordinal.index(l.look).to_u32()] { out.push(n) } }
     d.orders.push(.Looks { parts: move out })
@@ -253,6 +270,7 @@ priv const BLOCK_BOX: u32 = 4
 
 /// Starts a line, going on with a list or into a code block.
 pub fn Draft.new_line(mut d: Draft) {
+    if d.plain { return d.insert("\n") }
     let (from, to) = (d.from, d.to)
     let n = if from == to { kit.composer.new_line(d.text, to) } else { NewLine { from, to, text: "\n", caret: from + 1 } }
     let caret = n.caret
@@ -276,10 +294,15 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
             if changed { d.look() }
             .Some(.Look)
         }
+        .Return if d.plain => {
+            d.new_line()
+            .Some(.Look)
+        }
         .Return => if d.list_open { .Some(.List { key: .Submit }) } else { d.go(.Send, sendable) }
         .Steer => d.go(.Steer, sendable)
         .PictureComing => {
-            d.coming += 1
+            // Its file is thrown away when it comes, as there is none to wait for.
+            if !d.plain { d.coming += 1 }
             .None
         }
         .NewLine => {

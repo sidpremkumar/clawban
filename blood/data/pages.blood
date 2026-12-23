@@ -53,6 +53,8 @@ namespace data
 @derive(std.Json, Eq) pub enum Source {
     /// Of the branches, the one that new work starts from comes first, with `default` in `more`.
     Projects, Repos, Files { folder: str }, Branches { folder: str }, Models(Runtime), Labels { folder: str }
+    /// The one model somebody names, also by another name or when the user hid it. Its id is `provider/model`.
+    Model { name: str, provider: Option<str> }
     /// What to choose from after a `/`, for an agent of this runtime. `folder`: the project's, if there is one.
     Skills { folder: Option<str>, runtime: Runtime }
     /// Who can be asked to review a pull request.
@@ -141,6 +143,12 @@ pub fn CardRow.group(row: CardRow, at: base.Moment) -> Option<AgentGroup> {
     if status.is_active() { return .Some(.Running) }
     if row.background { return .Some(.Background) }
     if row.has_news(at) { .Some(.RecentlyFinished) } else { .None }
+}
+
+/// Whether `group` has one for it at any moment.
+pub fn CardRow.has_group(row: CardRow) -> bool {
+    let Some(status) = row.agent else { return false }
+    status.is_active() || row.background || row.needs.is_some() || row.to_review || row.held_until.is_some() || row.finished_at.is_some()
 }
 
 @derive(std.Json, Eq) pub struct BoardRow {
@@ -239,6 +247,8 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 
 @derive(std.Json, Eq) pub struct StageRow {
     pub card: Option<CardRow> = .None
+    /// The stages it builds on directly that haven't merged, by their tags.
+    pub after: Vec<str> = []
     /// The last commit of its pull request, while that is open.
     pub head: Option<str> = .None, pub stage: Stage
     /// Proof or criteria that no longer fit the head of the pull request, in words.
@@ -251,10 +261,26 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
     pub wave: u32 = 1
 }
 
+/// What cancelling a mission would touch.
+@derive(std.Json, Eq) pub struct CancelPreview {
+    /// Its cards that nothing was ever started on, so they may be deleted, and how many of them have an issue in Linear.
+    pub unstarted: Vec<base.Id<base.of.Card>> = [], pub in_linear: u32 = 0
+    /// The titles of the cards whose agent goes on, and how many pull requests stay open.
+    pub running: Vec<str> = [], pub open_prs: u32 = 0
+}
+
+/// What the user can do for a mission now. Each is a `MissionCommand` of theirs.
+@derive(std.Json, Eq) pub enum Press {
+    Plan, Decline, Approve, SendBack, ApproveAnyway, ResolveAmendment, Rerun, FinishAnyway, Cancel(CancelPreview)
+    /// The stages of that wave that haven't started, by their tags. `shared` when the wave has more than one, started or not.
+    Continue { wave: u32, stages: Vec<str>, shared: bool }
+}
+
 @derive(std.Json, Eq) pub struct MissionRow {
-    pub done: u32, pub mission: Mission
-    /// What the user can do now, as the buttons say it.
-    pub next: Vec<str> = [], pub stages: Vec<StageRow> = []
+    /// How many of its cards are in a Done column, and how many it has.
+    pub done: u32, pub cards: u32 = 0, pub mission: Mission
+    /// The next step first.
+    pub next: Vec<Press> = [], pub stages: Vec<StageRow> = []
     /// By the id of a passing criterion, how far its pull request has moved on since: `abc1234 → def5678`.
     pub stale: Map<str, str> = Map.new()
     /// What counts of the review: the worst of its own verdict and its lenses'.
@@ -338,8 +364,15 @@ pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
 /// Clawban's hook in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
 @derive(std.Json, Eq) pub struct HookRow { pub cli: RexCli, pub state: Option<HookState> = .None, pub trouble: Option<str> = .None }
 
+/// `NoProgram`: this Mac doesn't have the command line. `Elsewhere`: what it has for Clawban isn't this app's.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ToolsState { NoProgram, Missing, Elsewhere, Installed }
+/// Clawban's tools in the settings of one command line. Without a `state` they can't be read, and `trouble` says why.
+@derive(std.Json, Eq) pub struct ToolsRow { pub cli: RexCli, pub state: Option<ToolsState> = .None, pub trouble: Option<str> = .None }
+
 @derive(std.Json, Eq) pub struct SettingsPage {
-    pub hooks: Vec<HookRow> = []
+    pub hooks: Vec<HookRow> = [], pub tools: Vec<ToolsRow> = []
+    /// The whole path of the bridge that agents' command lines start, for one that Clawban can't tell itself.
+    pub bridge: str = ""
     /// By service, tool or secret: whether it is there. Never a secret's value.
     pub ready: Map<str, bool> = Map.new(), pub settings: Settings
     /// The theme in use, hex colours by the name of the kit's tone.

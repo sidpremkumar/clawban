@@ -21,16 +21,18 @@ echo "{\"why\":\"${CLAWBAN_HOME:0:9}$more\",\"quoted\":\"\"}"
 
 priv fn how_it_ends() -> str needs { data.EngineHost } { try { data.EngineHost.end()?; "over" } catch { data.Refused { why, .. } => why.clone() } }
 
+priv fn put_program(program: str, text: str, socket: str) needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero } {
+    let news = line(.News(data.News { engine: "one", last: 0, events: [] }))
+    std.sys.write_text(program, text.replace("SOCKET", socket).replace("HELLO", line(.Hello { build: "7", engine: "one" })).replace("DID", line(.Did(data.Answer { made: [], notes: [] }))).replace("NEWS", news))?
+    let _ = std.sys.Process.run(std.sys.Command { args: ["700", program.clone()], ..std.sys.command("/bin/chmod") })?
+}
+
 /// What becomes of a start with `text` as the engine's program, or with none, and then of its end.
 priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket) = (dir.join("engine")?, dir.join(engine.SOCKET)?)
-    if text != "" {
-        let news = line(.News(data.News { engine: "one", last: 0, events: [] }))
-        std.sys.write_text(program, text.replace("SOCKET", socket).replace("HELLO", line(.Hello { build: "7", engine: "one" })).replace("DID", line(.Did(data.Answer { made: [], notes: [] }))).replace("NEWS", news))?
-        let _ = std.sys.Process.run(std.sys.Command { args: ["700", program.clone()], ..std.sys.command("/bin/chmod") })?
-    }
+    if text != "" { put_program(program, text, socket)? }
     let own = Shared.new_mutex<Own>(Own {})
     defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
     // Two were started just now, so a program that dies at once is given up after three more.
@@ -63,5 +65,50 @@ test "the app starts its engine, says why it can't, and has ended it when it qui
         defer std.sys.Net.close_quiet(move listener)
         assert how_it_goes(LOOKS)?[0] == "/private/"
         assert how_it_goes("")?[0] == "Clawban's engine can't be started. Install Clawban again."
+    }
+}
+
+priv fn text_in(path: str) -> str needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text ?? ""
+}
+
+/// Quits the app while another thread starts the engine, which takes a second to come up. `before` starts were just now. It gives what the
+/// program wrote down, and whether that took less than ten seconds: one that hears nothing is ended by force after thirty.
+priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
+    let slow = ANSWERS.replace(r#"my $l"#, r#"open my $f, '>>', 'NOTES'; $f->autoflush(1); print $f 'started'; sleep 1; my $l"#).replace("{ unlink", r#"{ print $f ', told to quit'; unlink"#)
+    put_program(program, slow.replace("NOTES", notes), socket)?
+    let own = Shared.new_mutex<Own>(Own {})
+    defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+    let starts = Shared.new_mutex<Starts>(Starts { at_ms: [(std.sys.Clock.now() / MS).to_i64() for _ in 0..before] })
+    defer Shared.release_mutex<Starts>(move starts)
+    let from: u64 = 0
+    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, Waits {}) } {
+        scope {
+            let starting = fork { let _ = (try data.EngineHost.start()).is_ok() }
+            // Until the start is under way: in its pause, or with the program running.
+            for _ in 0..200 {
+                let pauses = before > 0 && (Shared.with_mutex(starts) { mut s => s.at_ms.len() > before })
+                if pauses || text_in(notes) != "" { break }
+                nap(LOOK_MS)
+            }
+            from = std.sys.Clock.now()
+            ForApp.quit()
+            let _ = (try data.EngineHost.end()).is_ok()
+            std.tasks.Task.join_ok(move starting)
+        }
+    }
+    let took = std.sys.Clock.now() - from
+    (text_in(notes), took < 10_000 * MS)
+}
+
+test "an engine that only comes up when the app quits is told so, and in the pause before a start none is started" {
+    provide { std.sys.Host, engine.Codes, std.tasks.PoolTasks } {
+        assert how_it_quits(0)? == ("started, told to quit", true)
+        // The fifth start waits eight seconds.
+        assert how_it_quits(4)? == ("", true)
     }
 }

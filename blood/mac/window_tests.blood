@@ -114,3 +114,13 @@ test "each engine hears what the user looks at, and that it is nothing once the 
     ]
     assert r.looks == [data.Command.App(.Look { at: w.0.clone(), chat: w.1.clone() }) for w in want]
 }
+
+test "the sidebar's agents stay folded the next time, and one is marked as read by the engine" {
+    let r = rig()
+    r.hear(.Side { what: .Fold { part: .Agents } })
+    r.hear(.Side { what: .Read { card: .Some(number(31)) } })
+    assert r.commands().map({ c => c.1.clone() }) == [data.Command.Card(.MarkRead { card: .Some(number(31)) })]
+    let next = Window.new()
+    next.restore(r.a.window.left)
+    assert next.side.folded.agents
+}

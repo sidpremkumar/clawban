@@ -59,7 +59,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/captain/goldens.rs` `a_board_without_a_captain` | later: step 8: the panel round the chat isn't in this screen |
+| `mac/src/screens/captain/goldens.rs` `a_board_without_a_captain` | `screens/captain/panel_tests.blood` "a board without a captain says what one is, and starts it with its minion" |
 | `mac/src/screens/captain/goldens.rs` `an_agent_that_failed` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/goldens.rs` `a_conversation` | `scripts/drive/cases/chat/select.txt`, `scripts/drive/cases/chat/looks.txt` |
 | `mac/src/screens/captain/goldens.rs` `a_chat_loading` | later: step 8: needs the engine and its threads |
@@ -95,18 +95,18 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests.rs` `a_failed_reading_keeps_what_was_read_and_a_lost_thread_says_so` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `a_sent_message_goes_once_the_thread_has_it` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `a_queued_message_goes_from_the_chat_once_t3_lists_it` | later: step 8: needs the engine and its threads |
-| `mac/src/screens/captain/tests.rs` `escape_closes_the_panel_and_dragging_its_edge_is_remembered` | later: step 8: the panel round the chat isn't in this screen |
-| `mac/src/screens/captain/tests.rs` `every_control_of_the_panel_has_a_name_and_the_keyboard_gets_to_it` | later: step 8: the panel round the chat isn't in this screen |
+| `mac/src/screens/captain/tests.rs` `escape_closes_the_panel_and_dragging_its_edge_is_remembered` | `screens/captain/panel_tests.blood` "its edge makes it wider to the left, from 300 points to three quarters of the room". Escape in the chat's box is step 8's, in `mac` |
+| `mac/src/screens/captain/tests.rs` `every_control_of_the_panel_has_a_name_and_the_keyboard_gets_to_it` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" |
 | `mac/src/screens/captain/tests.rs` `a_card_named_from_elsewhere_goes_in_at_the_caret` | later: step 8: cards are named from the board, which is another screen |
 | `mac/src/screens/captain/tests.rs` `a_ticket_no_card_has_is_linked_when_linear_lists_its_team` | later: step 8: Linear's teams |
 | `mac/src/screens/captain/tests.rs` `command_return_steers_only_while_a_turn_runs` | later: step 8: steering a turn needs the engine |
 | `mac/src/screens/captain/tests/mentions.rs` `an_at_and_a_slash_list_these_in_this_order` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link". Skills after a slash are step 8's |
 | `mac/src/screens/captain/tests/mentions.rs` `a_redraw_looks_for_no_card_again` | not covered: there is nothing kept that could be stale. Cards are looked for when something is typed (`Screen.update`), and a frame has no way to do it |
 | `mac/src/screens/captain/tests/mentions.rs` `a_redraw_looks_for_no_skill_again` | later: step 8: skills after a slash |
-| `mac/src/screens/captain/tests/panels.rs` `an_agents_chat_takes_the_place_of_its_card` | later: step 8: the panel round the chat isn't in this screen |
-| `mac/src/screens/captain/tests/panels.rs` `the_captain_comes_back_whatever_ends_the_agents_chat` | later: step 8: the panel round the chat isn't in this screen |
-| `mac/src/screens/captain/tests/panels.rs` `a_card_without_a_thread_has_no_chat` | later: step 8: the panel round the chat isn't in this screen |
-| `mac/src/screens/captain/tests/panels.rs` `a_panel_is_open_for_each_board_by_itself` | later: step 8: the panel round the chat isn't in this screen |
+| `mac/src/screens/captain/tests/panels.rs` `an_agents_chat_takes_the_place_of_its_card` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate". Which board and card show is step 8's, in `mac` |
+| `mac/src/screens/captain/tests/panels.rs` `the_captain_comes_back_whatever_ends_the_agents_chat` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
+| `mac/src/screens/captain/tests/panels.rs` `a_card_without_a_thread_has_no_chat` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
+| `mac/src/screens/captain/tests/panels.rs` `a_panel_is_open_for_each_board_by_itself` | later: step 8: `mac` keeps how each board's panel was left |
 | `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_whatever_it_is_known_by` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link" for its number and its title in any order. By branch or pull request is step 8's |
 | `mac/src/screens/captain/tests/panels.rs` `an_at_sign_finds_a_card_by_its_pull_requests_title` | later: step 8: what is known of a pull request comes from the engine |
 | `mac/src/screens/captain/tests/panels.rs` `a_picture_and_files_are_attached_and_words_are_not` | later: step 8: files that go with a message. For a pasted picture: `chat/chat_tests.blood` "a pasted picture shows over the box, and its file goes when it is taken off" |
@@ -119,8 +119,8 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/panels.rs` `in_the_shipping_yard_the_chat_leaves_its_bar_to_the_yard` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/tests/panels.rs` `whatever_unfolds_does_from_the_keyboard` | `chat/chat_tests.blood` "what folds does so from the keyboard" |
 | `mac/src/screens/captain/tests/panels.rs` `a_chat_offers_the_skills_and_the_threads_that_t3_has` | later: step 8: skills and threads |
-| `mac/src/screens/captain/header.rs` `the_status_line_shows_only_when_there_is_more_than_a_healthy_captain` | later: step 8: the panel round the chat isn't in this screen |
-| `mac/src/screens/captain/header.rs` `the_inbox_tab_counts_what_waits` | later: step 8: the panel round the chat isn't in this screen |
+| `mac/src/screens/captain/header.rs` `the_status_line_shows_only_when_there_is_more_than_a_healthy_captain` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" for the minion. How full the chat is comes with the rest of step 8 |
+| `mac/src/screens/captain/header.rs` `the_inbox_tab_counts_what_waits` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" |
 | `mac/src/screens/captain/composer.rs` `a_long_form_and_an_open_inbox_fit_in_the_panel` | later: step 8: the panel round the chat isn't in this screen |
 
 ## What needs the engine

@@ -16,12 +16,12 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
     let found: Vec<(i64, u8, i64, data.CardRow)> = []
     for kept in boards.boards {
         let board: view data.Board = kept.value
+        let on_it: Vec<u64> = cards.lookup(board.id.text()) ?? []
         let named_so: Option<i64> = if by_words { score(wanted, base.bare(board.name)) } else { .None }
-        if named_so is .Some(points) { names.push((points, board_row(boards, board, turns_on(boards, board, cards.lookup(board.id.text()) ?? [])))) }
+        if named_so is .Some(points) { names.push((points, board_row(boards, board, turns_on(boards, board, on_it)))) }
         let family: Family = family_of(boards, board)
-        for i in 0..boards.cards.len() {
+        for i in on_it {
             let card: view data.Card = boards.cards[i].value
-            if card.board_id != board.id || card.pending_archive { continue }
             let .Some(agent) = card.agent.clone() else { continue }
             let best: i64 = 0
             if !query.is_empty() {
@@ -55,13 +55,11 @@ priv fn is_address(query: str) -> bool {
 priv fn is_named(card: data.Card, agent: data.Agent, query: str) -> bool {
     let lower: str = std.text.lower(query)
     let identifier: str = if issue_of(card) is .Some(link) { std.text.lower(link.value.identifier) } else { "" }
+    if data.issue_named(query) is .Some(name) && std.text.lower(name) == identifier { return true }
     if is_address(query) {
-        let parts: Vec<str> = lower.split("/issue/")
-        if !identifier.is_empty() && lower.contains("linear.app/") && parts.len() == 2 { return parts[1].split("/")[0] == identifier }
         let link: str = data.pull_key(lower)
         return agent.pull_requests.any({ pull => data.pull_key(pull.value.url) == link })
     }
-    if identifier == lower { return true }
     let digits: str = if lower.starts_with("#") { lower[1..].clone() } else { lower }
     if digits.len() > 9 { return false }
     let number: Option<u64> = try std.text.parse_u64(digits)

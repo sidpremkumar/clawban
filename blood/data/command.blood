@@ -228,8 +228,8 @@ pub struct CardDraft {
 }
 
 /// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
-/// user has the chat open and can be asked now.
-@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented }
+/// user has the chat open and can be asked now. `UserSpoke`: the user wrote to the mate of the mission that it is about.
+@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented, UserSpoke }
 
 /// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
 /// earlier one, or none, is sent the whole once.
@@ -253,8 +253,16 @@ pub const INSTRUCTIONS: u32 = 28
     SendInbox { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
-    NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str> }
+    /// Without a board, a card or a mission a click on it opens nothing. The rules make the title when it is blank.
+    NotifyUser {
+        board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str>
+        kind: Telling = .Notice
+    }
 }
+
+/// `Question` and `ReplyToAgent`, the user's word before an agent is answered, open the chat, else the card. `Update` and `Notice`,
+/// which is Clawban's own, open the card, else the chat. Only `Update` is silent.
+@derive(std.Json, Copy, Eq) pub enum Telling { Notice, Question, ReplyToAgent, Update }
 
 /// What whoever adds an item says of it. The rest of `InboxItem` is what happened to it since, and only the rules write that.
 @derive(std.Json, Eq) pub struct InboxDraft {
@@ -515,4 +523,6 @@ pub const INSTRUCTIONS: u32 = 28
     Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
     /// Time went by, for the reminders and for these boards' Inboxes.
     Clock { looks: Vec<InboxLook> }
+    /// The user's projects in Linear, all of them, for the sidebar. The engine keeps them in memory, and no rule hears of it.
+    Suggested { projects: Vec<Named> }
 }

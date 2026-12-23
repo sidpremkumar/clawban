@@ -15,7 +15,7 @@ const START: str = r#"{"boards":[{"id":"00000000-0000-0002-0000-000000000001","n
 /// place, "round" never ends, "refers" moves an issue in Linear. "tell …" is a message to the captain, "to …" a move
 /// there, "complete" completes the board, "take" makes the card hands-off and ends all watches, "give" gives it back, and "clear" takes canvases and icon away. "leave" and "spoil" say that they left something out. What is for an agent goes on outside. What a thread heard is in the board's name, except an "untold" pull request.
 layer TitleRules: data.BoardRules {
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
         if command is .Agent(.Answer { .. } | .Send { .. }) { return data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
         if command is .Board(.Edit { board, edits }) {
@@ -110,7 +110,7 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
         try { files.Folder.open(home)?.save(FILE, std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(boards)))? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } {
-        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Renders => std.path.join(home, "renders") }) catch { e => fail data.Refused { why: e.text() } }
+        files.Folder.open(match which { .Data => home.clone(), .Canvases => std.path.join(home, "canvases"), .Icons => std.path.join(home, "icons"), .Logs => std.path.join(home, "logs"), .Digests => std.path.join(home, "digests"), .Renders => std.path.join(home, "renders") }) catch { e => fail data.Refused { why: e.text() } }
     }
 }
 
@@ -352,7 +352,7 @@ layer Rewrites: data.BoardRules {
         let next: Vec<data.Command> = [.Agent(.Start { card: SECOND, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Agent(.Start { card: FIRST, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Minion, how: how.clone() }), .App(.Open { at: .Card(SECOND) })]
         data.Outcome { answer: data.Answer { made: if command is .Agent(_) { [.Card(SECOND)] } else { [] }, notes: [] }, next }
     }
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> str { "" }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
@@ -360,14 +360,27 @@ layer Rewrites: data.BoardRules {
 test "a start that the rules put in another form is still the user's, and nothing else that follows from it" {
     let quick: data.Command = .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: digs(.Some("Dig")) })
     let crew: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: digs(.Some("Dig")) })
-    for (command, theirs) in [(quick, 0u64), (crew, 1)] {
+    for (command, theirs) in [(quick, 1u64), (crew, 2)] {
         for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Clawban] {
             provide { files.Fake, Rewrites, NoMissions, Syncs, Plain, OnThisMac } {
                 let o: Owner = opened("one")?
                 let done: Done = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
+                // The minion's comes first.
                 assert done.after.len() == 5
                 for i in 0..5u64 { assert done.after[i].by_user == (by == .User && i == theirs) }
             }
+        }
+    }
+}
+
+test "only the user answers approvals, whoever else asks" {
+    let answer: data.Command = .Agent(.Answer { thread: base.TextId<base.of.Thread> { text: "t" }, request: "r", picked: ["Approve"], text: .None })
+    let callers: Vec<data.Caller> = agents()
+    callers.push(.User)
+    for by in callers {
+        provide { files.Fake, Titles } {
+            let o: Owner = opened("one")?
+            assert o.act_all([data.Ask { change: "a", by, command: answer.clone() }], AT).after == [Errand { command: answer.clone(), by_user: by == .User }]
         }
     }
 }
@@ -384,5 +397,22 @@ test "an answer says that it was a dry run, and the same change again says what 
         // And the other way round.
         o.is_dry_run = true
         assert o.act(asking("b", "Sow"), AT)?.dry_run.is_none()
+    }
+}
+
+test "nothing goes out to an agent that waits for the user's answer, unless the user or Clawban itself sends it" {
+    let thread: base.TextId<base.of.Thread> = text_id("t")
+    for deliver in [data.Deliver.AfterTurn, .Steer, .Interrupt] {
+        for command in [data.Command.Agent(.Send { thread: thread.clone(), text: "Go on", deliver }), .Agent(.Push { thread: thread.clone(), message: "m", deliver })] {
+            for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .Minion { board: HOME }, .CardAgent { board: HOME, card: SECOND }, .Clawban] {
+                provide { Real } {
+                    let o: Owner = opened("one")?
+                    o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { pending_request_count: 1, started_at: AT, status: .Waiting, thread_id: thread.clone() }))
+                    let done: Done = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
+                    let may: bool = by is .User | .Clawban
+                    assert done.answers[0].is_ok() == may && done.after.len() == (if may { 1 } else { 0 }) && o.waiting.is_empty()
+                }
+            }
+        }
     }
 }

@@ -6,7 +6,7 @@ pub enum Win { Main }
 pub enum Msg {
     Do { it: Command }
     Canvas { it: CanvasMsg }
-    Page { slot: u32, it: shell.PageEvent }
+    Page { slot: u32, it: kit.WebEvent }
     System { is: shell.System }
     Choose { row: u64 }
     /// A right click on a row, in points of the window's content.
@@ -228,6 +228,7 @@ impl shell.App<Win, Msg> for Mac {
             .Front { is } => .Some(.Front { is })
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
+            .Folder { .. } => .None
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
             .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
             .NoPicture { id, .. } => a.window.chats.pictured(id, .None, 0, 0)
@@ -257,7 +258,7 @@ impl shell.App<Win, Msg> for Mac {
     /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
     fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { .None } else { .Some(a.window.asked) } }
 
-    fn pages(a: Self, _win: Win) -> Vec<shell.Page> { a.canvas_pages() }
+    fn pages(a: Self, _win: Win) -> Vec<kit.WebPage> { a.canvas_pages() }
 
     fn page_html(a: Self, _win: Win, slot: u32) -> str { a.canvas_html(slot) }
 }
@@ -324,6 +325,7 @@ fn run_beside(
         // From here on nobody opens the app again.
         s.kept.end()
         link.close()
+        ForApp.quit()
         // One that doesn't end hangs, and is alone once this program is gone.
         let _ = (try data.EngineHost.end()).is_ok()
         std.tasks.Task.join_ok(move threads)
@@ -333,7 +335,7 @@ fn run_beside(
 /// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
 /// started. A second copy shows the first and is over, before it writes anything down about how it ran.
 priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Waker } {
-    let place = store.Place.for_development(std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
+    let place = store.Place.for_program(std.sys.Process.self_path() ?? "", std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
     let held = store.Held.take(place, .App) catch { e => {

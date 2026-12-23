@@ -40,6 +40,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         }
     }
     fn answer(number: u64, granted: bool, why: str) { Shared.with_mutex(state) { mut f => f.answered.push((number, granted)) } }
+    fn quit() {}
     fn hello(mine: str) -> Option<str> { Shared.with_mutex(state) { mut f => if f.held > 2 { .Some("older") } else if f.is_up { .Some(mine.clone()) } else { .None } } }
     fn start() fails { data.Refused } {
         Shared.with_mutex(state) { mut f =>
@@ -146,9 +147,14 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
             let draw: data.Command = .Canvas(.Draw { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None })
             let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), .App(.SetSecret { name: "linear", value: .Some("k-123") }), .App(.Set { key: "lost", value: "1" })]
             l.act(1, draw)
-            for i in 0..rest.len() { l.act(i + 2, rest[i], rest[i] is .App(.SetSecret { .. })) }
+            let w = Window.new()
+            w.count = 1
+            w.orders = []
+            for one in rest { w.act(one.clone()) }
+            w.hand_over(l)
             ok.push(next(l) is .Some(.Ended { n: 2, how: .Did(_) }))
-            ok.push(next(l) is .Some(.Ended { n: 3, how: .Refused(why) }) && why.why == "Linear doesn't take that key." && why.quoted == "")
+            // The engine's refusal has the key in it, and the window didn't say that it is one.
+            ok.push(next(l) is .Some(.Ended { n: 3, how: .Refused(why) }) && refusal(why).title == "Linear doesn't take that key." && refusal(why).detail == "")
             // Nobody knows whether it was done, so nobody asks for it again.
             ok.push(next(l) is .Some(.Ended { n: 4, how: .Gone(gone) }) && gone.may_have_acted)
             set(state) { mut f =>
