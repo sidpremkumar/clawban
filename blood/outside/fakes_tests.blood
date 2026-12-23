@@ -51,6 +51,7 @@ pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Progr
     fn get(name: str) -> Option<Secret> fails { Failed } {
         Shared.with_mutex(state) { mut s => if s.secrets.lookup(name) is .Some(text) { .Some(Secret.new(text)) } else { .None } }
     }
+    fn may_set() fails { Failed } {}
     fn set(name: str, value: Option<Secret>) fails { Failed } {
         Shared.with_mutex(state) { mut s =>
             s.asked.push("keep $name")

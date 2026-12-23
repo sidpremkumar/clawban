@@ -455,10 +455,11 @@ shows both keeps them apart, and `mcp` marks the second as data.
   lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
   (`Desktop`).
-- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
+- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others`, `Secrets` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
-  from a real refusal by that, never by the text, and doesn't try again. Our own folder and `Secrets` aren't behind this gate.
+  from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate: `Secrets.may_set` is asked
+  before one is tried on its service.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 

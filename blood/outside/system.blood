@@ -144,6 +144,9 @@ pub const T3_TOKEN: str = "t3-token"
 
 pub shareable service Secrets {
     fn get(name: str) -> Option<Secret> fails { Failed };
+    /// Fails when `set` would, as far as that can be told before. Whoever tries a new key on its service asks this first: a try of one that
+    /// can't be kept, or not in a dry run, sends it out for nothing.
+    fn may_set() fails { Failed };
     fn set(name: str, value: Option<Secret>) fails { Failed };
 }
 
