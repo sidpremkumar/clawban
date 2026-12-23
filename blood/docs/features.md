@@ -19,6 +19,7 @@ line here is open**, that is until every line says "merged".
 | Labels on pull requests that are open already | 6 | 6d | merged |  |
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
+| A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | in review | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
@@ -42,14 +43,15 @@ line here is open**, that is until every line says "merged".
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
-| Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
+| Settings: what Rex still needs, line by line | 8 | 6e | in PR #653 | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
 | The Shipping Yard | 8 | 6d, after the pull requests | not begun | 700 / 200 |
 | The Bridge | 8 | 6f | merged | – |
-| The Inbox | 8 | 6a | being built | – |
+| The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
+| The Inbox: the message board | 8 | 6a | being built | 150 / 80 |
 | Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |

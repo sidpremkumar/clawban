@@ -1,27 +1,38 @@
 /// Rex's panes that this engine hasn't heard of: those from before it started, and one that came with a card.
 namespace engine.main
 
-/// Tells `rex` of those among `threads` that it doesn't know, as the boards have them. A thread that no board has stays unknown, and so do
-/// all of them while the boards can't be read: then a look says so, and the next one tries again.
-fn recognize(state: Shared<std.sync.Mutex<rex.Known>>, threads: Vec<base.TextId<base.of.Thread>>) needs { data.Engine } {
-    let unknown: Vec<base.TextId<base.of.Thread>> = [one.clone() for one in threads if is_pane(one) && rex.pane_of(state, one).is_none()]
-    if unknown.is_empty() { return }
+/// When nobody told `rex` of one of `threads`, or without `threads`, tells it of all that the boards have and it doesn't know. A thread that no
+/// board has stays unknown, and so do all of them while the boards can't be read: then a look says so, and the next one tries again.
+fn recognize(state: Shared<std.sync.Mutex<rex.Known>>, threads: Option<Vec<base.TextId<base.of.Thread>>>) needs { data.Engine } {
+    if threads is .Some(some) { if !some.any({ one => is_pane(one) && !rex.is_told(state, one) }) { return } }
     let page: Option<data.Page> = try data.Engine.read(.Everything)
     if page is .Some(.Everything(boards)) {
-        for (pane, folder) in panes_on(boards) { if unknown.any({ one => one == rex.thread_of(pane.block_id) }) { rex.know(state, pane, folder) } }
+        for (pane, folder) in panes_on(boards) { if !rex.is_told(state, rex.thread_of(pane.block_id)) { rex.know(state, pane, folder) } }
     }
 }
 
-/// The panes of cards and of coordinators, each with the folder it works in: the card's worktree, or else the board's repository.
+/// The panes of cards and of coordinators, each with the folder it works in: the card's worktree, or else the repository that the card names,
+/// or its board. The mate of a mission that is over has its pane until it is settled.
 fn panes_on(boards: data.Workspace) -> Vec<(data.RexPane, str)> {
     let out: Vec<(data.RexPane, str)> = []
     for board in boards.boards {
-        let folder: str = if board.value.rex is .Some(place) { place.value.repo_path.clone() } else if board.value.t3 is .Some(place) { place.value.workspace_root.clone() } else { "" }
+        let folder: str = repository(board.value.rex, board.value.t3)
         for card in boards.cards {
             if card.value.board_id != board.value.id { continue }
-            if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) { out.push((pane.value.clone(), agent.value.worktree_path.clone() ?? folder.clone())) }
+            if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) {
+                out.push((pane.value.clone(), agent.value.worktree_path.clone() ?? repository(crew.rex_of(card.value, board.value), crew.t3_of(card.value, board.value))))
+            }
         }
-        for (_, who) in boards.seats_on(board.value.id) { if who.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) } }
+        for seat in [board.value.captain.clone(), board.value.minion.clone()] {
+            if seat is .Some(who) && who.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) }
+        }
+        for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
+            if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) && mate.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) }
+        }
     }
     out
+}
+
+priv fn repository(rex: Option<json.Kept<data.RexWorkspace>>, t3: Option<json.Kept<data.T3Workspace>>) -> str {
+    if rex is .Some(place) { place.value.repo_path.clone() } else if t3 is .Some(place) { place.value.workspace_root.clone() } else { "" }
 }
