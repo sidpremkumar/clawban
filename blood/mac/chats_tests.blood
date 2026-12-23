@@ -81,8 +81,13 @@ test "older entries are asked for once, above the first there is, and only they 
     r.chat(1, [entry("m5", .Agent, "Five")])
     let older: data.Read = .Chat { thread: chat_of("captain-1"), most: 100, before: .Some("m5") }
     assert r.a.window.reads.contains(older)
+    // The loop takes each moment only once.
+    let first = shell.App.due(r.a)
+    r.a.window.orders.clear()
+    assert first is .Some(_) && shell.App.due(r.a) is .None
     r.chat(1, [entry("m4", .Minion, "Four")], [], .Some("m5"))
     r.chat(1, [entry("m4", .Minion, "Four")], [], .Some("m5"))
+    assert shell.App.due(r.a) is .Some(_) && shell.App.due(r.a) != first
     assert !r.a.window.reads.contains(older) && r.a.window.chats.screen.talks[r.a.window.chats.screen.now].len() == 2 && r.says("Minion")
 }
 

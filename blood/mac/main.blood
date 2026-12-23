@@ -239,13 +239,15 @@ impl shell.App<Win, Msg> for Mac {
         let moved = a.window.side.measured(scene)
         if a.window.chats.screen.laid_out(scene) { moved = true }
         // The view came to where older entries are to be read.
+        let had = a.window.orders.len()
         let _ = a.window.heed_chat()
         a.window.read()
+        if a.window.orders.len() > had { a.window.asked += 1 }
         moved
     }
 
-    /// The engine gets what a frame asked for only after the loop's wait, so there is none then.
-    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { .None } else { .Some(a.window.reads.len()) } }
+    /// The engine gets what a frame asked for only after the loop's wait, so there is none then. The loop takes each moment only once.
+    fn due(a: Self) -> Option<u64> { if a.window.orders.is_empty() { .None } else { .Some(a.window.asked) } }
 
     fn pages(a: Self, _win: Win) -> Vec<shell.Page> { a.canvas_pages() }
 
