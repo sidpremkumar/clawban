@@ -177,7 +177,7 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                 match what {
                     .Crew { now: mate, was, .. } => step.seat(mut kept.value, mate, was)?
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
-                    .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, linear, step.board.name.clone()) { out.log.push(line.clone()) } }
+                    .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, step.board, linear) { out.log.push(line.clone()) } }
                     .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)
                     _ => step.poll(mut kept.value)
                 }

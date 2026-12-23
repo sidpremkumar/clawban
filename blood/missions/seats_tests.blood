@@ -22,6 +22,15 @@ priv fn World.links(mut w: World, project: str) {
         .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: project.clone() }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "T", team_name: "Team" }))
     }
 }
+/// A mission that syncs with the milestones of "p-1".
+priv fn synced() -> World fails { std.json.Bad } {
+    let w: World = World.new()?
+    w.links("p-1")
+    let m: data.Mission = w.m()
+    m.sync_to_linear = true
+    w.set(m)
+    w
+}
 /// A mission the user just started planning.
 priv fn fresh() -> World fails { std.json.Bad } {
     let w: World = World.new()?
@@ -86,7 +95,7 @@ test "a mate that couldn't start is asked for again when the same tab is opened,
 }
 
 test "a change in Linear is taken over, unless the mission changed too" {
-    let w: World = World.new()?
+    let w: World = synced()?
     assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == "" && w.m().title == "Offline mode"
     assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Goal("Trails open offline")] }) == ""
     let read: data.MissionLinear = data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Offline trails", ..as_written() }
@@ -109,7 +118,7 @@ test "a change in Linear is taken over, unless the mission changed too" {
 }
 
 test "a change in Linear waits while the user reads the plan" {
-    let w: World = World.new()?
+    let w: World = synced()?
     assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == "" && w.does(mate(), submitting(numbered(2), [])) == ""
     let there: data.Noticed = .MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Theirs", ..as_written() } }
     let before: data.Mission = w.m()
@@ -118,6 +127,32 @@ test "a change in Linear waits while the user reads the plan" {
     for what in [data.MissionCommand.Approve { mission: mission_id(), plan_revision: .Some(1), skip_review: true }, .SendBack { mission: mission_id(), plan_revision: .Some(1), note: .None }] {
         let own: World = w.clone()
         assert own.does(.User, what) == "" && own.notices(there) == "" && own.m().goal == "Their goal" && own.m().title == "Theirs"
+    }
+}
+
+test "what a sync says too late changes nothing, and a new milestone is noted while the user reads" {
+    let w: World = synced()?
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == ""
+    let (known, new): (data.MissionLinear, data.MissionLinear) = (data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Theirs", ..as_written() }, data.MissionLinear { milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms-2" }, pushed_goal: "Cut off", ..as_written() })
+    // The board's project by now, whether the mission syncs, whether an amendment waits, what comes, and what is left of it.
+    let cases: Vec<(str, bool, bool, data.MissionLinear, str)> = [
+        ("p-2", true, false, known.clone(), "ms-1 Offline mode"), ("", true, false, known.clone(), "ms-1 Offline mode"), ("p-1", false, false, known.clone(), "ms-1 Offline mode")
+        ("p-1", true, true, known.clone(), "ms-1 Offline mode"), ("p-1", true, true, new.clone(), "ms-2 Offline mode"), ("p-1", true, false, new, "ms-2 Offline mode"), ("p-1", true, false, known, "ms-1 Theirs")
+    ]
+    for (project, syncs, amended, linear, want) in cases {
+        let own: World = w.clone()
+        own.links(project)
+        let m: data.Mission = own.m()
+        m.sync_to_linear = syncs
+        if amended { m.amendments = [json.keep(data.Amendment { reason: "rain", seq: 1, summary: "" })] }
+        own.set(m)
+        assert own.notices(.MilestoneSaved { mission: mission_id(), linear: linear.clone() }) == "" && own.last.log == []
+        let after: data.Mission = own.m()
+        let .Some(to) = after.linear.clone() else { assert false; return }
+        std.test.assert_eq("$project $syncs $amended", "${to.value.milestone_id.text} ${after.title}", want)
+        // All else is as it was. A goal that Linear cut short isn't taken for a change made there.
+        if want == "ms-1 Offline mode" { assert after == m }
+        if want == "ms-2 Offline mode" { assert data.Mission { linear: m.linear.clone(), ..after } == m }
     }
 }
 
