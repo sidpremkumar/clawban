@@ -72,6 +72,29 @@ test "what somebody else wrote meanwhile is never written over or removed" {
     }
 }
 
+test "what is missing of a folder is made for the user alone, below one that is there" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let at = h.path.clone()
+        for way in ["elsewhere", "open"] { std.sys.Fs.create_dir_mode("$at/$way", 493)? } // 0755
+        std.sys.Fs.symlink("$at/elsewhere", "$at/link")?
+        std.sys.write_text("$at/file", "x")?
+        provide { OtherFiles } {
+            // Twice, and also below a link.
+            for folder in ["a/b", "a/b", "open", "open/c", "link/config"] { outside.Others.make_folder("$at/$folder", at)? }
+            for (folder, mode) in [("a", 448u16), ("a/b", 448), ("open", 493), ("open/c", 448), ("elsewhere/config", 448)] {
+                assert std.sys.Fs.lstat("$at/$folder")?.mode & 511 == mode
+            }
+            let before = names(at)?
+            for (folder, under) in [("$at/link", at.clone()), ("$at/file", at.clone()), ("$at/file/d", at.clone()), (at.clone(), at.clone()), ("$at/a/../d", at.clone()), ("$at/gone/d", "$at/gone")] {
+                assert failure(try outside.Others.make_folder(folder, under)).fault is .Refused
+            }
+            assert names(at)? == before
+        }
+    }
+}
+
 test "a file that can't be saved stays as it was with nothing beside it, and a folder that can't be synced is no failure" {
     provide { Tests } {
         let h = Home.new()?
@@ -186,7 +209,7 @@ test "a dry run starts nothing that doesn't say it reads, and changes no file" {
             let run = rex([])
             run.reads = false
             assert failure(try outside.Programs.run(run)).fault is .DryRun && failure(try outside.Programs.follow(run)).fault is .DryRun
-            assert failure(try outside.Others.save("${h.path}/new", .None, bytes("x"))).fault is .DryRun
+            assert failure(try outside.Others.save("${h.path}/new", .None, bytes("x"))).fault is .DryRun && failure(try outside.Others.make_folder("${h.path}/new", h.path)).fault is .DryRun
             assert !std.sys.Fs.exists(ran)? && !std.sys.Fs.exists("${h.path}/new")?
             assert outside.Programs.run(rex([]))?.output == "hi\n" && std.sys.Fs.exists(ran)?
         } } }

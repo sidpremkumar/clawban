@@ -32,6 +32,7 @@ pub layer DryRun: Web, Sockets, Programs, Others, Desktop needs { Web, Sockets, 
     fn part(path: str, under: str, from: u64, most: u64) -> Option<Part> fails { Failed } { Others.part(path, under, from, most)? }
     fn list(folder: str, under: str, most: u32) -> Option<Vec<Found>> fails { Failed } { Others.list(folder, under, most)? }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed } { fail stopped("change another program's file") }
+    fn make_folder(folder: str, under: str) fails { Failed } { fail stopped("make a folder for another program") }
     fn grant(wish: data.Wish) -> bool fails { Failed } {
         if !(wish is .HasApp(_)) { fail stopped("ask the Mac for that") }
         Desktop.grant(wish)?

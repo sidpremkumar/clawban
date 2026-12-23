@@ -153,12 +153,12 @@ test "a missing file is made, and a broken or a changed one is left alone" {
         let new = read(system, agy)
         assert new.starts_with("{\n  \"clawban-rune:rex\": {\n    \"PreInvocation\": [\n") && read(system, "$agy$BACKUP").is_empty()
         write(system, agy, "\n")
-        set(system, ours(), .Agy, true)?
-        assert read(system, agy) == new
+        for _ in 0..2 { set(system, ours(), .Agy, true)? }
+        // First the folder, then the copy, then the file; and nothing where the hook is in already.
+        assert read(system, agy) == new && outside.asked(system) == ["make /Users/sam/.gemini/config", "write $agy", "make /Users/sam/.gemini/config", "write $agy$BACKUP", "write $agy"]
         for (text, fault) in [("{\"a\": 1,}", outside.Fault.Unreadable), ("[]", .Unreadable), ("{\"hooks\": []}", .Refused), ("{\"hooks\": {\"Stop\": 5}}", .Refused)] {
             write(system, claude, text)
-            assert if (try set(system, ours(), .Claude, true)) is .Err(e) { e.fault == fault } else { false }
-            assert read(system, claude) == text
+            assert if (try set(system, ours(), .Claude, true)) is .Err(e) { e.fault == fault && read(system, claude) == text } else { false }
         }
         // A dry run writes nothing.
         write(system, claude, "{}")
@@ -196,6 +196,7 @@ layer OnDisk(home: str): outside.Others needs { std.sys.Fs, std.sys.Random } {
     }
     fn part(_path: str, _under: str, _from: u64, _most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
     fn list(_folder: str, _under: str, _most: u32) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn make_folder(folder: str, _under: str) fails { outside.Failed } { let _ = place(home, "$folder/x")? }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
         let (folder, name) = place(home, path)?
         try {

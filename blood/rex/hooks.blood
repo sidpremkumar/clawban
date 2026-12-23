@@ -167,7 +167,10 @@ priv fn Setup.install(s: Setup, cli: data.RexCli) needs { outside.Others } fails
     let path = s.file(cli)
     let was = load_text(path)?
     let text: str = was.clone() ?? ""
-    write_back(path, was, s.with_hook(cli, path, filled(text))?)?
+    let now = s.with_hook(cli, path, filled(text))?
+    if was == .Some(now.clone()) { return }
+    outside.Others.make_folder(std.path.parent(path) ?? "/", bare(s.home))?
+    write_back(path, was, now)?
 }
 
 /// A file with nothing in it counts as an empty object.

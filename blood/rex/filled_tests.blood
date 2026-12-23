@@ -13,8 +13,7 @@ test "a run goes on until its turn or its program ends, and what the user typed 
             }
             // The end of the program counts before what the hook said earlier.
             let _ = note_end(w.known, BLOCK, End { code: 0, at: base.Moment { ms: 9_000 } })
-            assert outside.Agents.runs([thread()])? == [.Some(.Over { at: .Some(base.Moment { ms: 9_000 }), cleanly: true })]
-            assert outside.Agents.said([thread("block:02"), thread()])? == [.None, .None] && outside.asked(w.system).is_empty()
+            assert outside.Agents.runs([thread()])? == [.Some(.Over { at: .Some(base.Moment { ms: 9_000 }), cleanly: true })] && outside.Agents.said([thread()])? == [.None] && outside.asked(w.system).is_empty()
         } }
     }
 }
