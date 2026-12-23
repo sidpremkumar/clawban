@@ -168,7 +168,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
     let id = m.id
     v.row("header", ui.Box { align: .Center, gap: 7.0, pad: ui.Insets.xy(SIDE - 6.0, 6.0) }) { mut v =>
         v.describe(0, "Mission: ${m.title}")
-        let (open, phase) = (!s.folded, phase_name(m))
+        let (open, phase) = (!s.folded, m.phase_label())
         pressed(mut v, "fold", "$phase: ${m.title}", if open { "Fold the mission away" } else { "Show the mission" }, if open { ui.EXPANDED } else { 0u8 }, .Fill, ui.Style {}, t, .Fold) { mut v =>
             kit.symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextFaint))
             kit.badge(mut v, "phase", phase, kit.BadgeLook { as_: .Pill }, t)
