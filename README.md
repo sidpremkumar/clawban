@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="Sources/Clawban/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png" width="128" alt="Clawban app icon">
+  <img src="design/AppIcon-512.png" width="128" alt="Clawban app icon">
 </p>
 
 <h1 align="center">Clawban</h1>
 
-A native macOS kanban app (SwiftUI) for running a fleet of coding agents. Claw + kanban. Inspired by [Yardmaster](https://github.com/ApostPap/yardmaster).
+A native macOS kanban app for running a fleet of coding agents. Claw + kanban. Inspired by [Yardmaster](https://github.com/ApostPap/yardmaster).
 
 ![A Clawban board linked to Linear and T3 Code, with agents running, waiting for input and opening PRs](docs/screenshots/board.jpg)
 
@@ -15,7 +15,7 @@ A native macOS kanban app (SwiftUI) for running a fleet of coding agents. Claw +
   <br><sub>Click for the full video with controls</sub>
 </p>
 
-It plays right here, and it's the app's own first-run tour (Help → Getting Started), drawn frame by frame from the real view: the claw, a board, the captain, the minion, a mission, then the setup steps (Linear, agents, notifications, updates). `scripts/render-tour-video.sh` re-renders it, so it stays in step with the app.
+It plays right here, and it's the app's own first-run tour (Help → Getting Started), drawn frame by frame from the real view: the claw, a board, the captain, the minion, a mission, then the setup steps (Linear, agents, notifications, updates). `rust/scripts/render-tour-video.sh` re-renders it, so it stays in step with the app.
 
 ## How it works
 
@@ -88,7 +88,7 @@ A board is a Linear project, or a personal board that never leaves this Mac. A c
 
 ### The captain
 
-<img src="docs/tour/mate.png" width="640" alt="The captain panel open on the right of the board, with a chat: 'Add dark mode', and the reply 'On it. Making 3 cards.'">
+<img src="docs/tour/captain.png" width="640" alt="The captain panel open on the right of the board, with a chat: 'Add dark mode', and the reply 'On it. Making 3 cards.'">
 
 The captain is the one thread you talk to, behind the **Captain** button (⌥⌘M). The board has one captain, and each mission gets its own mate. The captain understands what you want, turns it into direction, and helps you decide what's in the Inbox.
 
@@ -159,15 +159,17 @@ What happens to an item:
 
 ### Where it lives in the code
 
+Under `rust/`:
+
 | Idea | Look in |
 |---|---|
-| What the captain, minion and mission mates are told | `Services/MateSession.swift`, `MateUpdates.swift` (how running threads get new instructions) |
-| What the minion hears, and when | `Services/MateNotifications.swift` |
-| Retrying failed sends, dead letters, the obligations pill | `Services/CoordinatorOutbox.swift`, `Services/CoordinatorObligations.swift`, `Views/ObligationsPill.swift` |
-| Missions: phases, decisions, stages | `Models/Missions.swift`, `Services/MissionMates.swift`, `Views/MissionViews.swift` |
-| The message board | `MateMessage` in `Models/Models.swift`, `Views/MateBoardViews.swift` |
-| The Inbox: items, digests, notifications, holds | `Models/Inbox.swift`, `Services/InboxActions.swift`, `Views/InboxTray.swift` |
-| The first-run tour and its video | `Models/GettingStarted.swift`, `Views/GettingStartedView.swift`, `scripts/render-tour-video.sh` |
+| What the captain, minion and mission mates are told | `crates/clawban-engine/src/crew/` (`texts/` has the words), `crates/clawban-domain/src/coordinator/updates.rs` (how running threads get new instructions) |
+| What the minion hears, and when | `crates/clawban-engine/src/notify/` |
+| Retrying failed sends, dead letters, the obligations pill | `crates/clawban-engine/src/outbox/`, `crates/clawban-domain/src/coordinator/obligations.rs` |
+| Missions: phases, decisions, stages | `crates/clawban-domain/src/mission/`, `apps/mac/src/screens/missions/` |
+| The message board | `apps/mac/src/screens/missions/crew.rs`, `crates/clawban-mcp/src/tools/messages.rs` |
+| The Inbox: items, digests, notifications, holds | `crates/clawban-domain/src/inbox/`, `crates/clawban-engine/src/notify/inbox.rs`, `apps/mac/src/screens/inbox/` |
+| The first-run tour and its video | `apps/mac/src/screens/tour/`, `scripts/render-tour-video.sh` |
 
 ## What's in the app
 
@@ -198,16 +200,18 @@ What happens to an item:
 
 <img src="docs/screenshots/pull-requests.jpg" width="523" alt="The board's pull request panel">
 
-Screenshots use the demo board: `open Clawban.app --args -demo`.
+Screenshots use the demo board: `open -n Clawban.app --args --demo`.
 
 ## Setup
 
-1. **Install**: Download the latest prebuilt `Clawban.app` from [GitHub Releases](https://github.com/sidpremkumar/clawban/releases) (recommended), or build from source with `./scripts/install.sh` (needs Xcode and `brew install xcodegen`; falls back to ad-hoc signing if the release signing identity isn't installed).
+1. **Install**: Download the latest prebuilt `Clawban.app` from [GitHub Releases](https://github.com/sidpremkumar/clawban/releases) (recommended), or build from source with `./scripts/install.sh` (needs [rustup](https://rustup.rs) and Xcode's command line tools; falls back to ad-hoc signing if the release signing identity isn't installed).
 2. **Linear**: Settings (⌘,) → **Sign in with Linear**. It signs in through Linear's MCP server (mcp.linear.app) in your browser, so there's no API key to create. Its tokens only work on the MCP server, so a signed-in Clawban talks to Linear through the server's tools. They have no archive tool, so deleting a card moves its issue to Canceled. States come without Linear's colors or exact order, so columns follow the state types (Triage → Backlog → Todo → started → Done → Canceled). A personal API key still works ("Use a personal API key instead") and uses the GraphQL API with none of those limits. Both are saved in `~/Library/Application Support/Clawban/secrets.json` (mode 0600), so they survive updates whatever they are signed with; a key saved in the Keychain by an older version is moved there on first use.
 3. **T3 Code**: keep it running. Clawban uses its CLI (`~/.t3/bin/t3`) and reads its state database read-only. To settle threads, connect in Settings → T3 Code (a limited loopback session; the token lives in `~/Library/Application Support/Clawban/t3-token`).
 4. **Rex Runtime (optional)**: run Claude Code, Codex, or Antigravity (`agy`) directly in [Rex](https://rex.app) terminal panes with optional [Clove](https://clove.fast) copy-on-write worktrees. Off by default with zero impact on T3 boards. Enable in **Settings → Rex Runtime** — see [docs/rex-runtime.md](docs/rex-runtime.md) for Remote Control, signed hooks, Codex `/hooks` trust, and troubleshooting.
 
-Data lives in `~/Library/Application Support/Clawban/store.json`. Updates come through Sparkle.
+Data lives in `~/Library/Application Support/Clawban/workspace.json`. The app updates itself: Settings → Updates.
+
+**Coming from the earlier SwiftUI app**? It updates into this one. On its first start this app copies your boards, canvases and settings into a backup folder and imports them; the old `store.json` stays as it was. Help → Show Backup from Before This Version opens the folder, which says what was imported and how to go back.
 
 ## MCP
 
@@ -217,27 +221,29 @@ Tool results carry links that open the app: `clawban://board/<id>`, `clawban://b
 
 ## Development
 
+The Mac app is written in Rust with [Rune](https://github.com/anomalyco/rune). You need [rustup](https://rustup.rs) and Xcode's command line tools.
+
 ```sh
-xcodegen generate
-xcodebuild -project Clawban.xcodeproj -scheme Clawban test \
-  -derivedDataPath build/DerivedData \
-  CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
-open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo      # staged T3 demo board
-open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo -demo-chat  # … with a staged captain chat
-open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo-rex  # staged Rex demo board
+cd rust
+cargo run -p clawban-mac -- --demo                                    # the demo boards; its Screens menu opens every state
+cargo run -p clawban-mac                                              # an empty app with a data folder of its own
+cargo run -p clawban-mac -- --demo --scene inbox --snap /tmp/inbox.png   # a picture, without a window
+scripts/check.sh                                                      # what CI runs
 ```
+
+A development build keeps its boards in `~/Library/Application Support/Clawban-RuneDev`, serves MCP on another port, and only acts on agents with `--live`, so it can run beside the Clawban you use.
 
 Where things live:
 
-- `Models/`: data model and `AppStore`.
-- `Services/LinearSync.swift`: sync. `AgentMonitor.swift`: starts threads, polls status, moves cards. `MateNotifications.swift`: which events the minion hears about.
-- `Services/MateSession.swift`, `MateUpdates.swift`: the captain and minion instructions, and how existing threads get updates.
-- `Services/InboxActions.swift`: Inbox digests, notifications, holds.
-- `Services/MCPTools.swift`, `LocalAPIServer.swift`, `Sources/ClawbanMCP/`: MCP tools and the stdio bridge.
-- `Services/PullRequests.swift`: PR polling. `Views/`: SwiftUI.
+- `crates/clawban-domain/`: the types and the rules, without files or network. `clawban-store/`: the files on disk.
+- `crates/clawban-integrations/`: Linear, GitHub, T3 Code, Rex, Clove and Grafana. `clawban-engine/`: sync, starting and watching agents, the Inbox, notifications.
+- `crates/clawban-mcp/`, `bins/clawban-mcp-bridge/`: the MCP tools and the stdio bridge.
+- `crates/clawban-kit/`: shared components. `apps/mac/src/screens/`: one folder per screen. `apps/ios/`: Clawban for iPhone ([docs/ios.md](docs/ios.md)).
 
-Merging to `main` publishes a release once CI passes (self-hosted runner on the build Mac); see [docs/releasing.md](docs/releasing.md).
+[rust/AGENTS.md](rust/AGENTS.md) has the rules the code follows. The earlier SwiftUI app is in the release tagged `v0.1.509`.
+
+Merging to `main` publishes a beta once the checks pass (self-hosted runner on the build Mac); see [docs/releasing.md](docs/releasing.md).
 
 The diagrams are in `docs/*.excalidraw`; open them on [excalidraw.com](https://excalidraw.com).
 
-The video and the pictures in "The ideas, in depth" (`docs/getting-started.mp4`, `docs/tour/`) come from the app's own Getting Started tour. After changing the tour, run `scripts/render-tour-video.sh` (needs `brew install xcodegen ffmpeg`) and commit what it writes.
+The video and the pictures in "The ideas, in depth" (`docs/getting-started.mp4`, `docs/tour/`) come from the app's own Getting Started tour. After changing the tour, run `rust/scripts/render-tour-video.sh` (needs `brew install ffmpeg`) and commit what it writes.

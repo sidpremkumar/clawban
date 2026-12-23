@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/ci-promote-plan.sh — should the push-to-main release (.github/workflows/ci.yml, job "release") also promote
+# scripts/ci-promote-plan.sh — should the push-to-main release (.github/workflows/rune-release.yml) also promote
 # the newest beta to a release that every copy gets? Prints one word:
 #
 #   promote   a PR labelled "release" was merged, or a commit has a "Release: stable" line, since the last promotion
@@ -7,11 +7,13 @@
 #
 # "Since the last promotion" is the commits after the one the latest release names as "Promoted at `sha`" (or, for a
 # release made before promotions existed, "Built from `sha`"). So a label is acted on once, and a promotion that
-# fails is retried by the next push. Label a PR before merging it; for one already merged, run the workflow by hand
-# with "promote" (docs/releasing.md).
+# fails is retried by the next push. Label a PR before merging it; for one already merged, push a commit with a
+# "Release: stable" line (docs/releasing.md).
 #
 # Usage: scripts/ci-promote-plan.sh [-v]   (-v explains the decision on stderr)
 #   CLAWBAN_RELEASES_REPO  where releases live (default sidpremkumar/clawban). Needs gh (GH_TOKEN works).
+#   CLAWBAN_RUNE_RELEASE=1 scripts/rune/promote-release.sh does the promoting. What asks for it is the same: a label or a
+#                          commit line, whatever paths the PR changed
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
@@ -20,8 +22,9 @@ LABEL=release
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 
-body=$(gh api "repos/$REPO/releases?per_page=30" \
-  --jq '[.[] | select(.draft | not) | select(.prerelease | not) | select(.tag_name | startswith("v"))][0].body // ""')
+if [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ]; then say "CLAWBAN_RUNE_RELEASE is 1: promoting builds of the Rune app (rust/)"; fi
+# Asked for by name: with a beta per merge, a list of the newest builds soon doesn't reach back to it.
+body=$(gh api "repos/$REPO/releases/latest" --jq '.body // ""')
 mark=$(sed -n 's/.*Promoted at `\([0-9a-f]*\)`.*/\1/p' <<< "$body" | head -1)
 [ -n "$mark" ] || mark=$(sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' <<< "$body" | head -1)
 base=""

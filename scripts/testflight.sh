@@ -37,6 +37,7 @@ base="$(awk '/^  ClawbanIOS:/{t=1} t && /MARKETING_VERSION:/{gsub(/["[:space:]]/
 [[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "error: ClawbanIOS MARKETING_VERSION should be major.minor, got '$base'" >&2; exit 1; }
 version="$(python3 -I scripts/testflight-status.py --next-version "$base")"
 echo "Clawban iOS $version ($build)"
+rust/scripts/build-ios-xcframework.sh
 xcodegen generate
 archive=build/ios/ClawbanIOS.xcarchive
 rm -rf "$archive" build/ios/export

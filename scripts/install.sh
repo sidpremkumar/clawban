@@ -2,20 +2,21 @@
 # Build a Release copy of Clawban and install it in ~/Applications.
 set -eu
 cd "$(dirname "$0")/.."
-command -v xcodegen >/dev/null && xcodegen generate --quiet
-if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "Apple Development: Sidhartha Premkumar (FE376MLGWE)"; then
-  xcodebuild -project Clawban.xcodeproj -scheme Clawban -configuration Release \
-    -derivedDataPath build/DerivedData build -quiet
+command -v cargo >/dev/null || { echo "Install Rust first: https://rustup.rs" >&2; exit 1; }
+IDENTITY="Apple Development: Sidhartha Premkumar (FE376MLGWE)"
+if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "$IDENTITY"; then
+  export APPLE_SIGN_IDENTITY="$IDENTITY"
 else
   echo "Note: Apple Development signing identity not found in Keychain; building with ad-hoc signing (-)." >&2
-  xcodebuild -project Clawban.xcodeproj -scheme Clawban -configuration Release \
-    -derivedDataPath build/DerivedData build -quiet \
-    CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
 fi
+# Without the updater's settings: a build made here is never replaced by an older published one.
+CLAWBAN_SHIPPED=1 rust/scripts/bundle-mac.sh
 mkdir -p "$HOME/Applications"
+# Clawban is the Swift app, clawban the Rune one. The new one waits for the earlier to quit.
 pkill -x Clawban 2>/dev/null || true
+pkill -x clawban 2>/dev/null || true
 rm -rf "$HOME/Applications/Clawban.app"
-cp -R build/DerivedData/Build/Products/Release/Clawban.app "$HOME/Applications/"
+mv rust/target/bundle/Clawban.app "$HOME/Applications/"
 open "$HOME/Applications/Clawban.app"
 echo "Installed ~/Applications/Clawban.app"
 

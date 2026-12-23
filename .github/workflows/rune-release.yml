@@ -1,0 +1,143 @@
+# Ships the Mac app (rust/) on every push to main: rust/docs/releasing-rune.md. It is the only workflow that does. It runs
+# on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
+#
+# Three things have to hold, each on its own enough to stop a release:
+#   - the event is a push to main ("on" below, and the job's own "if")
+#   - the repository variable CLAWBAN_RUNE_RELEASE is 1. It is the switch: without it every push is checked, not published
+#   - scripts/rune/*.sh agree: they check the variable again, that HEAD is on origin/main, and which key signs
+#
+# "Run workflow" does a dry run only: it builds and signs everything and uploads nothing.
+name: Rune release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a run mid-release. Of several waiting pushes only the newest runs; the plan compares with the last
+# published build, so nothing from the skipped ones is lost.
+concurrency:
+  group: rune-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # The guard ci.yml has too: this repo is public, and a fork's code would run on Sid's Mac.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # ci-promote-plan.sh looks for merged PRs labelled "release".
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      promote: ${{ steps.plan.outputs.promote }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: the plan compares with the commit of the last release.
+          fetch-depth: 0
+          # Keep rust/target between runs (incremental builds).
+          clean: false
+
+      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
+      - name: Find rustup
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          PATH="$HOME/.cargo/bin:$PATH"
+          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
+
+      - name: Install the pinned toolchain
+        working-directory: rust
+        run: rustup toolchain install
+
+      - name: Check
+        run: rust/scripts/check.sh
+
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAWBAN_RUNE_RELEASE: ${{ vars.CLAWBAN_RUNE_RELEASE }}
+        run: |
+          plan=$(scripts/ci-release-plan.sh -v)
+          promote=$(scripts/ci-promote-plan.sh -v)
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          echo "promote=$promote" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Rune beta: \`$plan\`, release: \`$promote\` ($(git rev-parse --short HEAD))"
+            if [ "$CLAWBAN_RUNE_RELEASE" != 1 ]; then echo "Nothing is published: CLAWBAN_RUNE_RELEASE isn't 1."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The only job that can write to the repo.
+  release:
+    needs: check
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CLAWBAN_RUNE_RELEASE == '1'
+      && (needs.check.outputs.plan == 'release' || needs.check.outputs.promote == 'promote')
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 60
+    # One run at a time writes to the releases.
+    concurrency:
+      group: clawban-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLAWBAN_RUNE_RELEASE: ${{ vars.CLAWBAN_RUNE_RELEASE }}
+    steps:
+      # The commit that was checked, not whatever main is by now: a newer push has a run of its own.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: false
+
+      - name: Find rustup
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Publish beta
+        if: vars.CLAWBAN_RUNE_RELEASE == '1' && needs.check.outputs.plan == 'release'
+        run: |
+          scripts/rune/publish-update.sh
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
+            --jq '[.[] | select(.tag_name | startswith("v"))][0] | "Published beta [\(.tag_name)](\(.html_url))"' >> "$GITHUB_STEP_SUMMARY"
+
+      # After the beta, so a labelled PR that changed the app releases its own build.
+      - name: Release to everyone
+        if: vars.CLAWBAN_RUNE_RELEASE == '1' && needs.check.outputs.promote == 'promote'
+        run: |
+          scripts/rune/promote-release.sh
+          gh release view --json tagName,url --jq '"Released [\(.tagName)](\(.url)) to everyone"' >> "$GITHUB_STEP_SUMMARY"
+
+  # By hand, from any branch: has no token to write with, and uploads nothing, not even as a workflow artifact.
+  dry-run:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: false
+
+      - name: Find rustup
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install the pinned toolchain
+        working-directory: rust
+        run: rustup toolchain install
+
+      - name: Dry run
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/clawban-rune.XXXXXX")
+          trap 'rm -rf "$out"' EXIT
+          scripts/rune/publish-update.sh --dry-run --out "$out"

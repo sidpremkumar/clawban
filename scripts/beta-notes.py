@@ -113,20 +113,26 @@ def commits_in_range(repo_dir: str, lower: str | None, upper: str, limit: int = 
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-def fetch_releases(repo: str) -> list[dict]:
-    result = subprocess.run(
-        ["gh", "api", f"repos/{repo}/releases?per_page=100"],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+def gh_json(path: str):
+    result = subprocess.run(["gh", "api", path], text=True, capture_output=True, check=False)
     if result.returncode != 0 or not result.stdout.strip():
-        return []
+        return None
     try:
-        data = json.loads(result.stdout)
+        return json.loads(result.stdout)
     except json.JSONDecodeError:
+        return None
+
+
+def fetch_releases(repo: str) -> list[dict]:
+    """The newest 100 releases, and the last full release after them when more betas than that came since."""
+    page = gh_json(f"repos/{repo}/releases?per_page=100")
+    if not isinstance(page, list):
         return []
-    return data if isinstance(data, list) else []
+    if not any(isinstance(r, dict) and not r.get("prerelease") and not r.get("draft") for r in page):
+        latest = gh_json(f"repos/{repo}/releases/latest")
+        if isinstance(latest, dict) and latest.get("tag_name"):
+            page.append(latest)
+    return page
 
 
 def fetch_appcast_version(release: dict) -> str | None:
