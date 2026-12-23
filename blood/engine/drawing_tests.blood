@@ -21,7 +21,7 @@ priv struct Came { drawn: Option<data.Drawn>, why: str, wishes: Vec<data.Wish>, 
 /// `bytes` are what the app draws. `in_home` takes the place of `to`, beside the data folder `Home`.
 priv struct Play {
     to: Option<str> = .None, bytes: Vec<u8>, late: bool = false, was: Option<Vec<u8>> = .None, links: Vec<str> = []
-    pull: Option<str> = .None, fails: Vec<(str, outside.Failed)> = [], in_home: str = ""
+    pull: Option<str> = .None, fails: Vec<(str, outside.Failed)> = [], in_home: str = "", at: str = TO
 }
 
 priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
@@ -31,7 +31,7 @@ priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails {
     std.sys.Fs.make_dir_all(home)?
     let path: Option<str> = if play.in_home.is_empty() { play.to.clone() } else { .Some(dir.join(play.in_home)?) }
     let files: Map<str, Vec<u8>> = Map.new()
-    if play.was is .Some(old) { files.insert(TO.clone(), old.clone()) }
+    if play.was is .Some(old) { files.insert(play.at.clone(), old.clone()) }
     let system = Shared.new_mutex<outside.System>(outside.System { files, links: play.links.clone() })
     defer Shared.release_mutex<outside.System>(move system)
     let known = Shared.new_mutex<outside.Known>(outside.Known { fails: play.fails.clone() })
@@ -45,7 +45,7 @@ priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails {
     }
     let (drawn, why): (Option<data.Drawn>, str) = match came { .Ok(made) => (.Some(made.clone()), ""), .Err(e) => (.None, in_words(e)) }
     Came {
-        drawn, why, wishes: Shared.with_mutex(wishes) { mut all => all.clone() }, file: Shared.with_mutex(system) { mut s => s.files.lookup(TO) }
+        drawn, why, wishes: Shared.with_mutex(wishes) { mut all => all.clone() }, file: Shared.with_mutex(system) { mut s => s.files.lookup(play.at) }
         github: Shared.with_mutex(known) { mut k => k.asked.clone() }, left: (std.sys.Fs.list("$home/renders") ?? []).len()
     }
 }
@@ -62,6 +62,11 @@ test "a picture goes to its file and onto the pull request, and nothing stays am
             assert came.file == .Some(png.clone()) && came.left == 0 && came.github == ["github.picture u/7 Plan false"]
             // The selector goes on as it came, as a value of its own.
             assert came.wishes.len() == 1 && came.wishes[0] is .Draw { html, part, theme, width: 800, scale: 2, .. } && html == "<p>" && part == .Some(PART) && theme == .Light
+        }
+        // The Mac's own two links count as what they lead to, and no other name does.
+        for (to, at) in [("/tmp/x.png", "/private/tmp/x.png"), ("/var/tmp/x.png", "/private/var/tmp/x.png"), ("/tmpx/x.png", "/tmpx/x.png"), ("/etc/x.png", "/etc/x.png")] {
+            let came: Came = drawing(Play { to: .Some(to.clone()), at: at.clone(), bytes: png.clone() })?
+            assert came.why == "" && came.file == .Some(png.clone()) && came.drawn is .Some(made) && made.path == to
         }
         // Without a path it stays among ours, and a pull request that can't have it takes nothing away.
         let no: outside.Failed = outside.Failed { fault: .TimedOut, why: "No answer.", quoted: "q" }

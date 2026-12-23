@@ -25,7 +25,7 @@ pub fn draw(home: str, canvas: data.Canvas, html: str, what: data.CanvasCommand)
         let png: Vec<u8> = folder.load(name, MOST_PNG) catch { files.Failed { .. } => fail undrawn("The picture can't be read.") } ?? fail undrawn("The canvas couldn't be drawn.")
         if !is_png(png) || png.len() < 24 { fail undrawn("What was drawn is no picture.") }
         // What was there before may be something else by now.
-        if path is .Some(to) { outside.Others.save_unlinked(to, room_for(home, to)?, png)? }
+        if path is .Some(to) { outside.Others.save_unlinked(real(to), room_for(home, to)?, png)? }
         let (across, down): (u32, u32) = (number(png, 16), number(png, 20))
         let height: u32 = (down + scale - 1) / scale
         (data.Drawn { across, bytes: png.len(), down, height, is_cut: height >= MOST_DOWN, path: path.clone() ?? file.clone(), width }, png)
@@ -59,9 +59,13 @@ priv fn number(bytes: Vec<u8>, at: u64) -> u32 {
     out
 }
 
+/// These two are links on every Mac, and agents like to ask for `/tmp`. No other link is taken for what it leads to.
+priv fn real(path: str) -> str { if path.starts_with("/tmp/") || path.starts_with("/var/") { "/private$path" } else { path.clone() } }
+
 /// What the file has that the picture takes the place of, `.None` when there is none. Refused unless the picture may go there: to a whole
 /// path that ends in `.png`, outside of our own folder, through no link, and never in the place of anything but a PNG.
-priv fn room_for(home: str, path: str) -> Option<Vec<u8>> needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
+priv fn room_for(home: str, asked: str) -> Option<Vec<u8>> needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
+    let path: str = real(asked)
     let parts: Vec<str> = path.split("/")
     if parts.len() < 3 || !outside.is_below(path, "/${parts[1]}") { fail undrawn("A picture's path has to be a whole one, from / on, and lead into a folder.") }
     if !std.text.lower(path).ends_with(".png") { fail undrawn("A picture's path has to end in .png.") }
