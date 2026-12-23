@@ -340,7 +340,7 @@ when the user came back. They are no baseline, and the five rounds with the coun
 | Idle, hidden, 20 s | 51.9, 52.0, 55.8 | 52.1, 52.3, 56.1 | 0, 0, 0 | 253, 308, 342 |
 | A long chat, 15 s | 90.4, 90.3, 71.0 | 90.6, 90.6, 71.2 | 0, 0, 0 | 277, 242, 347 |
 
-The Mac was busy: one other program used 49 to 167% of a core. So CPU and start weren't taken, and swap or memory pressure would have
+The Mac was busy: another heavy app used 49 to 167% of a core. So CPU and start weren't taken, and swap or memory pressure would have
 spoiled a run; none was. The window was 1400 x 900 in every run. Mac15,7 (Apple M3 Pro), macOS 26.5 (25F71).
 
 **For steps 6 and 11: the whole app, Rust 0.1.514 as published**, without F23's spinner change, so with no native spinner layer.

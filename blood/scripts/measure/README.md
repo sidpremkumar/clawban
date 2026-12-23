@@ -33,7 +33,8 @@ from the first second to the last:
 - the window is covered, or the focus changes, as above.
 
 A spoiled run is repeated once, as above. CPU, the window server's CPU and start time stay empty, so that nobody uses them later. The table
-gives the rest of the Mac's load, and every other process of the user's over 20% of a core by name with its share, for every round.
+gives the rest of the Mac's load, and the share of each other app that used over 20% of a core, for every round. Their names are only in `results.tsv`, which
+stays on this Mac: the repo is public.
 
 **Pictures held** are those of the window's own size in pixels, as a Metal layer keeps up to three of: at 1400 x 900 one is 19.6 MB. After
 the last second macOS's `footprint` counts them and their MB. That and the frames drawn before the first second are there to explain a
@@ -60,7 +61,7 @@ figures are taken. It wants five runs a side, taken in turn; one side may be two
 ## Nobody at the Mac
 The window lies over the user's, so a run starts only when nobody has touched the Mac for 5 minutes, the screen is neither locked nor
 asleep, no app is in full screen (a window as large as the screen is fine), no microphone is in use, and nothing keeps the display
-awake, as a film does (`caffeinate`, `powerd` and Caffeine don't count). The first touch ends the app at once, any other of these reasons
+awake, as a film does (tools that do only that don't count). The first touch ends the app at once, any other of these reasons
 within a second, and that run is thrown away. It is made again once the Mac has been left alone for another 5 minutes, and the finished
 ones stay. The table says how many were thrown away. `--try` keeps to this too, and nothing turns it off: to try the script while
 someone is at the Mac, there is `usage_tests.py`, which opens no window.

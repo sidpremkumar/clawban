@@ -87,15 +87,16 @@ def main(path):
 
 
 def memory_table(scenes, named):
+    # Without the names of the other apps, which are the user's own: this table goes into PRs.
     print("Memory and frames at rest, on a busy Mac. Not measured here: CPU and start.\n")
-    table("Scene", "Memory, every round", "Middle", "Noise", "Peak memory", "Pictures held", "Their MB", "Frames before", "Frames drawn", "Rest of the Mac", "Other processes over 20%", "Window")
+    table("Scene", "Memory, every round", "Middle", "Noise", "Peak memory", "Pictures held", "Their MB", "Frames before", "Frames drawn", "Rest of the Mac", "Other apps over 20%", "Window")
     table(*["---"] * 12)
     for s, rs in scenes.items():
         middle, noise, *_ = rule(rounds(rs, "memory"), 0)
         each = lambda key: ", ".join(r[key] for r in rs)
         table(named[s], each("memory"), f"{middle:.1f}", f"{noise:.1f}", each("memory_peak"), each("pictures"), each("pictures_mb"),
               each("frames_before"), each("frames"), each("others"),
-              each("busy"), ", ".join(sorted({r["size"] for r in rs})))
+              ", ".join(" + ".join(w for w in r["busy"].split() if w.endswith("%")) or "none" for r in rs), ", ".join(sorted({r["size"] for r in rs})))
 
 
 def steady(path, n):
