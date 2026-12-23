@@ -1,0 +1,55 @@
+/// The app's item in macOS's menu bar: how many cards wait on the user, and a menu with the agents and the way back to the window.
+namespace mac
+
+@derive(Eq) pub enum TrayIn {
+    Agent { card: base.Id<base.of.Card>, what: sidebar.AgentDo }
+    NewCard
+    Open
+}
+
+/// How many characters of a title the menu shows: it is as wide as its longest line.
+priv const TITLE: u64 = 60
+
+priv fn titled(title: str) -> str {
+    let short = base.first_chars(title, TITLE)
+    if short == title { title.clone() } else { "$short…" }
+}
+
+/// The agents stand under what they are up to, the most urgent first, as in the sidebar.
+fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
+    let m = shell.Menu.new<Msg>()
+    for group in data.AGENT_GROUPS {
+        let is_first = true
+        for c in page.agents {
+            if c.group(now) != .Some(group) { continue }
+            if is_first { m.item_if(false, sidebar.group_words(group), .Tray { what: .Open }) }
+            is_first = false
+            m.item(titled(c.title), .Tray { what: .Agent { card: c.id, what: if sidebar.has_app(c) { .OpenApp } else { .Card } } })
+        }
+        if !is_first { m.line() }
+    }
+    m.item("New Card…", .Tray { what: .NewCard })
+    m.item("Open Clawban", .Tray { what: .Open })
+    m.line()
+    m.item("Quit Clawban", .Quit)
+    let count: u64 = 0
+    for b in page.boards { count += b.waiting(now).to_u64() }
+    let label = if count == 0 { "Clawban" } else { "Clawban, ${kit.counted(count, "card")} ${if count == 1 { "needs" } else { "need" }} you" }
+    shell.Tray { menu: move m, count, label }
+}
+
+/// The window may be closed, or behind others.
+priv fn Mac.come(mut a: Mac) {
+    a.open = true
+    a.asks.push(.ToFront)
+}
+
+fn Mac.on_tray(mut a: Mac, what: TrayIn, mut cmds: ui.Cmds<Msg>) {
+    // An agent's own app opens without the window, once that is there. Until then the window says that it isn't.
+    a.come()
+    match what {
+        .Agent { card, what: does } => a.on_side(.Agent { card, what: does.clone() }, mut cmds)
+        .NewCard => a.run(.NewCard, mut cmds)
+        .Open => {}
+    }
+}

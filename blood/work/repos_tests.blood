@@ -125,7 +125,12 @@ test "a repository's branches, files and default branch are git's" {
             let _ = by_hand(y.app, ["remote", "set-head", "origin", "main"])?
             assert outside.Repos.repo(y.app)?.default_branch == .Some("main")
             assert outside.Repos.names(.Repos)? == [data.Named { id: y.app.clone(), name: "app" }]
+            // Only a folder that is there and has no git is `NotFound`. One that isn't there, or whose repository is gone, is not.
             assert failure(try outside.Repos.repo(y.home.path)).fault is .NotFound && y.changes().is_empty()
+            assert failure(try outside.Repos.repo("${y.home.path}/gone")).fault is .Refused
+            std.sys.Fs.make_dir_all("${y.home.path}/broken")?
+            std.sys.write_text("${y.home.path}/broken/.git", "gitdir: ${y.home.path}/gone/.git/worktrees/broken\n")?
+            assert failure(try outside.Repos.repo("${y.home.path}/broken")).fault is .Refused
         }
     }
 }

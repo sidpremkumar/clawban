@@ -8,6 +8,8 @@ pub enum Msg {
     System { is: shell.System }
     Toasts { what: kit.ToastIn }
     Side { what: sidebar.In }
+    /// A line of the item in the menu bar.
+    Tray { what: TrayIn }
     Chat { it: chat.In }
     /// The engine's threads brought something.
     Came { it: Came }
@@ -31,6 +33,8 @@ pub struct Mac {
     system: shell.System = shell.System {}
     theme: kit.Theme
     open: bool = true
+    /// Whether it puts its item in the menu bar. Off in tests and trials, as that is the user's own.
+    has_tray: bool = false
     asks: Vec<shell.Ask<Win, Msg>> = []
     window: Window = Window.new()
     toasts: kit.Toasts = kit.Toasts.new()
@@ -78,7 +82,7 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     if later != "" { a.not_yet(later, mut cmds) }
 }
 
-priv fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
+fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
     match it {
         .TextBigger => a.menu.zoom = a.menu.zoom.larger()
         .TextSmaller => a.menu.zoom = a.menu.zoom.smaller()
@@ -116,6 +120,8 @@ impl shell.App<Win, Msg> for Mac {
 
     fn menus(a: Self) -> shell.Menu<Msg> { menu_bar(a.menu) }
 
+    fn tray(a: Self) -> Option<shell.Tray<Msg>> { if a.has_tray { .Some(tray_of(a.window.boards, a.window.side.now)) } else { .None } }
+
     fn prepare(mut a: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(size.w - a.window.side.wide(), a.theme, measure, stops) }
     }
@@ -151,6 +157,7 @@ impl shell.App<Win, Msg> for Mac {
                 if later != "" { a.not_yet(later, mut cmds) }
             }
             .Side { what } => a.on_side(what.clone(), mut cmds)
+            .Tray { what } => a.on_tray(what, mut cmds)
             .Came { it } => if a.window.came(it) is .Some(toast) { a.show(toast, mut cmds) }
             .Again => {
                 a.window.stand = .Starting
@@ -268,11 +275,11 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     }
 }
 
-/// The window, and the engine's threads beside it. Quitting ends the engine, and with that whatever a thread still waits for.
+/// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
     wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
-) needs { Screen, std.sys.Clock, Threads, std.tasks.Tasks } {
+) needs { Screen, std.sys.Clock, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
         let threads = fork { run_link(build, wants, orders, said, keys, long, came, tries) }
         run_window(mut l, mut s, link, held, prefs, trouble)
@@ -282,6 +289,8 @@ fn run_beside(
         ForApp.quit()
         // One that doesn't end hangs, and is alone once this program is gone.
         let _ = (try data.EngineHost.end()).is_ok()
+        // All is saved. What a thread still asks would wait ten seconds for an engine to come back, and the app with it.
+        std.sys.Process.exit(0)
         std.tasks.Task.join_ok(move threads)
     }
 }
@@ -306,6 +315,8 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let link = Link.new()
     defer link.release()
     let (a, s) = began(word)
+    // Only `scripts/drive/play.sh` sets it.
+    a.has_tray = std.sys.Env.var("CLAWBAN_REOPEN") is .None
     if prefs is .Some(p) { a.restore_left(p.file) }
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}) } {
