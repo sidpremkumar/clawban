@@ -91,7 +91,7 @@ over, if every package there fills its share. The captain accepted up to 5,282 a
 | `monitor` | What happens by itself: watching agents and pull requests, moving cards, waking coordinators, reminders, due today, sweeps | `json`, `data`, `outside` | 6 | 5,000 | 2,400 |
 | `t3` | `outside.Agents` for T3 Code | `json`, `data`, `outside` | 6 | 3,000 | 1,200 |
 | `rex` | `outside.Agents` for Rex, its events, and `outside.RexHooks` | `json`, `data`, `outside`, `files`, `keys` (only its `Redactor`) | 6 | 2,700 | 1,100 |
-| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,300 |
+| `linear` | `outside.Linear`, the sign-in, and the plan of a sync | `json`, `data`, `outside` | 6 | 2,700 | 1,650 |
 | `github` | `outside.GitHub` over `gh`, and `outside.Grafana` | `json`, `data`, `outside` | 6 | 2,200 | 700 |
 | `work` | `outside.Repos`: git, Clove; `outside.Programs` for real | `json`, `data`, `outside`, `files` | 6 | 1,400 | 600 |
 | `themes` | The theme that is picked in T3 Code, as `data.T3Theme`; `kit` makes the palette from it | `json`, `data`, `outside` | 6 | 500 | 200 |
@@ -140,6 +140,7 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   - A page says the same for any `seen.at`. Each rules package has a test for that.
 - **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues` and
   `Noticed.IssuePushed`; `Noticed.Synced` is `BoardRules`'. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
+  - `Issues` names the team and project it was read for. With another link on the board by now, or none, the rules drop it.
   - A pass reads Linear first, then says `Issues` once. What has to be sent comes back in `Outcome.next` as a `PushIssue` for each
     card, and is sent after the save, one after the other. How each went comes back as `IssuePushed`.
   - After `Went.Refused` the next one still goes. After `NotSent` or `Unknown` the rest isn't sent: each comes back as `NotSent`.
@@ -170,7 +171,19 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
 - `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
-  question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once.
+  question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once. When
+  `news` itself fails, only the agents whose turn it is are looked at.
+- `outside.Agents.look` never says that an agent is running when its program has ended: it is `Completed` or `Failed` then, with
+  the time it ended. What it knows of the branch's pull requests may come in the same `Agent`.
+- The loop guard's failures are forgotten by `rules`' `forgive(...)`. Checks that pass do so. So must the rule of whoever sends the
+  user's own message to an agent, and of whoever lets the user reset the loop, in the same change.
+- **`monitor` and `crew`** are two callers beside each other, each with loops of its own, and neither calls the other. The border:
+  - `crew` starts, replaces and restarts captains, minions and mates, tells them of new instructions, lets a finished mission's mate
+    go, closes the Rex pane of a seat that was emptied, and makes the `outside.Launch` of a card's agent: words, branch, title.
+  - `monitor` does the rest: looks, settling, labels, telling coordinators and the user, reminders, Linear's pace, due today and
+    suggestions. It starts nobody: for the day's board it asks with `CrewCommand.Start`, and it tells with `CrewCommand.Tell`.
+  - `crew` says what came of a start as `Noticed.Crew`, and `Noticed.StartFailed` or `MateFailed`. What that means is a rule's to say.
+  - Messages wait and are repeated in the engine's outbox only, and whatever either wants done outside, the engine does.
 - `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
   `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
@@ -334,6 +347,7 @@ ones without a certificate our own builds have. A path or a pid could be another
   `Approve` and `SendBack` name the plan's revision that was on screen, so a plan handed in just before the click isn't meant.
 - **`Together` is one tool call that changes several things of a mission**, its `Cards` included, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
+- **An agent can't delete a board with a hands-off card on it**, as that card would go with it. The Rust app lets it. The user can.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
   `T3` or `Rex` edit by an agent that changes the board's `project_folder`.
 - **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
@@ -383,6 +397,11 @@ shows both keeps them apart, and `mcp` marks the second as data.
   as `Request.redirects` says, which is never unless somebody asks for it.
 - `Programs.find` gives the path of a program for a pane of Rex to start, and only a copy that nobody else can have changed.
 - A file that grows, such as an agent's transcript, is read with `Others.part`. Its `file` says when the path leads to another one.
+- A worktree is removed only by `Repos.remove`, which checks everything right before. Ask `Repos.can_remove` before the pane of the
+  agent in it is closed. Both take a `Going`: `Merged` with the pull requests of its branch for a sweep and whatever Clawban does by
+  itself, `GivenUp` for the user's own hand. The one exception: Clawban may say `GivenUp` by itself within the same start, for the
+  path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may be running in there, so the
+  worktree stays. `steps` is true only when the user has approved them.
 - A pane's agent gets a `PaneOwner`, with its card or its mission in the role: the engine makes its id and its token first, passes only the token's file, and lets the token
   work once `start` has given the pane.
 - No function here reads the time. Pass a `base.Moment` in.
@@ -525,8 +544,8 @@ Sparkle's two settings (look for updates, install them by itself) stay in the pr
 | `store`: `secrets`; `integrations`: `rex/redact` | Keys in a file only the user can read; keys kept out of logs | `keys` |
 | `store`: `seed`; `engine`: `demo` | The first board; the demo's boards | `rules`; the demo in `scenes` |
 | `engine`: `engine`, `command`, `events`, `query`, `ports`, `outbox`, `files` | One owner, commands, events, pages | `engine`; the rules of each command in `rules` and `missions` |
-| `engine`: `monitor`, `automation`, `notify`, `sync`, `services` | Watching agents and pull requests, moving and settling cards, labels, notifications, Linear every few minutes, due today, suggested captains, loop guards | `monitor`; the plan of a sync in `linear` |
-| `engine`: `crew`, `recycle` | Starting coordinators with their words, handing over when a chat is full, restarts for new tools | `monitor`; the words in `missions` and `rules` |
+| `engine`: `monitor`, `automation`, `notify`, `sync`, `services` | Watching agents and pull requests, moving and settling cards, labels, notifications, Linear every few minutes, due today, suggested captains, loop guards | `monitor`; starting an agent's words and branch in `crew`; the plan of a sync in `linear` |
+| `engine`: `crew`, `recycle` | Starting coordinators with their words, handing over when a chat is full, restarts for new tools | `crew`; the words in `missions` and `rules` |
 | `engine`: `outbound`, `tokens` | Doing things outside, or saying so in a dry run; a token for each Rex pane | `engine` |
 | `integrations`: `t3` | T3 Code's database, server, models, skills, requests, transcripts | `t3` |
 | `integrations`: `rex`; `rex-protocol` | Rex's sessions, panes, events, hooks, transcripts, audit log | `rex`; `rex.hook` for the program |

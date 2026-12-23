@@ -1,0 +1,74 @@
+/// A made-up server for Linear's answers, and what was sent to it.
+namespace linear
+
+struct Server {
+    /// Status and body, one for each request; the last one stays.
+    answers: Vec<(u32, str)> = []
+    headers: Map<str, str> = Map.new()
+    /// The request never gets an answer, but this.
+    fault: Option<outside.Failed> = .None
+    /// Sends back all it hears, one of the ways a server can.
+    echo: Option<u64> = .None
+    secrets: Map<str, str> = Map.new()
+    /// The variables, the whole body and the authorization of each request, and what else is worth a look.
+    said: Vec<str> = [], bodies: Vec<str> = [], keys: Vec<str> = [], reads: Vec<bool> = [], urls: Vec<str> = []
+}
+
+fn Server.answers_with(mut s: Server, status: u32, body: str) {
+    s.answers = [(status, body.clone())]
+    s.said = []
+    s.bodies = []
+}
+
+priv fn echoed(shape: u64, heard: str) -> str {
+    let said: str = quote(heard)
+    match shape {
+        0 => "{\"errors\":[{\"message\":$said}]}"
+        1 => "{\"error\":{\"code\":-32602,\"message\":$said}}"
+        2 => "{\"result\":{\"isError\":true,\"content\":[{\"text\":$said}]}}"
+        3 => "{\"error\":$said,\"error_description\":$said}"
+        _ => said
+    }
+}
+
+layer Made(state: Shared<std.sync.Mutex<Server>>): outside.Web, outside.Secrets {
+    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } {
+        Shared.with_mutex(state) { mut s =>
+            let body: str = std.text.from_utf8_lossy(request.body)
+            let key: str = ""
+            for header in request.headers { if header.name == "Authorization" { key = header.value.expose() } }
+            let at: u64 = body.find(",\"variables\":") ?? body.len()
+            s.said.push(if at < body.len() { body[at + 13..body.len() - 1].clone() } else { "" })
+            s.bodies.push(body.clone())
+            s.keys.push(key.clone())
+            s.reads.push(request.reads)
+            s.urls.push("${request.method} ${request.url}")
+            if s.fault is .Some(why) { fail why.clone() }
+            let (status, text): (u32, str) = if s.answers.len() > 1 { s.answers.remove(0) ?? (500, "") } else { s.answers[0].clone() }
+            if s.echo is .Some(shape) { text = echoed(shape, "$key $body") }
+            outside.Response { status, headers: s.headers.clone(), body: std.bytes.of_str(text) }
+        }
+    }
+    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } {
+        Shared.with_mutex(state) { mut s => if s.secrets.lookup(name) is .Some(text) { .Some(outside.Secret.new(text)) } else { .None } }
+    }
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
+        Shared.with_mutex(state) { mut s => if value is .Some(secret) { s.secrets.insert(name.clone(), secret.expose()) } else { let _ = s.secrets.remove(name) } }
+    }
+}
+
+/// With the user's key.
+priv fn a_server() -> Server {
+    let s: Server = Server { answers: [(200, "{}")] }
+    s.secrets.insert("linear-api-key", " lin_api_ok ")
+    s
+}
+
+/// An issue as Linear writes it, with more fields if need be.
+priv fn issue_json(id: str, more: str) -> str {
+    "{\"id\":\"$id\",\"identifier\":\"ENG-$id\",\"title\":\"First\",\"description\":null,\"priority\":2,\"url\":\"https://example.com/$id\",\"updatedAt\":\"2026-12-01T10:00:00.000Z\",\"state\":{\"id\":\"s\"},\"team\":{\"id\":\"t\"}$more}"
+}
+priv fn page_json(issues: str, next: str) -> str {
+    let more: bool = !next.is_empty()
+    "{\"data\":{\"issues\":{\"nodes\":[$issues],\"pageInfo\":{\"hasNextPage\":$more,\"endCursor\":${quote(next)}}}}}"
+}

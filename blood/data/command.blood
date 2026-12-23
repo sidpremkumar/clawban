@@ -114,10 +114,15 @@ pub struct CardDraft {
     T3(Option<T3Workspace>), Rex(Option<RexWorkspace>), Mission(Option<base.Id<base.of.Mission>>), TitleFollowsThread(bool)
 }
 
+/// Something set on a model, such as `effort` to `high`, in the words of the agent's app. A switch is `true` or `false`.
+@derive(std.Json, Eq) pub struct ModelOption { pub id: str, pub value: str }
+
 /// Where a new agent works. What is `.None` comes from the card, else its board, else the settings.
 @derive(std.Json, Eq) pub struct Start {
     pub prompt: Option<str>, pub runtime: Option<Runtime>, pub model: Option<T3Model>, pub rex: Option<RexChoice>
     pub base_branch: Option<str>, pub branch: Option<str>, pub worktree: Option<bool>
+    /// What isn't here stays at the model's own default. Only T3 Code takes any.
+    pub options: Vec<ModelOption> = []
 }
 
 /// How a message reaches an agent at work: after its turn, into it, or instead of it.
@@ -134,7 +139,7 @@ pub struct CardDraft {
     Push { thread: base.TextId<base.of.Thread>, message: str, deliver: Deliver }
     Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str> }
     Stop { thread: base.TextId<base.of.Thread> }
-    SetModel { thread: base.TextId<base.of.Thread>, model: T3Model }
+    SetModel { thread: base.TextId<base.of.Thread>, model: T3Model, options: Vec<ModelOption> = [] }
     Settle { card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool }
     Detach { card: base.Id<base.of.Card> }
     /// Puts a thread or a Rex pane on a card: on this one, else on a new one. With `hands_off` Clawban and its coordinators
@@ -172,6 +177,8 @@ pub struct CardDraft {
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
     /// With a `note` the engine reports `Noticed.NoteTold` once the message got through, and only then.
     Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, note: Option<Owed> }
+    /// Settles the thread of whoever sits there, or takes it back out. Only `Outcome.next` has it, when a board is completed or reopened.
+    Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
     SendAgain { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.
@@ -212,7 +219,8 @@ pub struct CardDraft {
     /// A canvas with an id that is there gets a new version.
     Publish { board: base.Id<base.of.Board>, canvas: CanvasDraft, html: str }
     Favorite { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, on: bool }
-    Delete { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
+    /// An agent takes away a favorite only `with_favorite`, which is for when the user asked for it.
+    Delete { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, with_favorite: bool = false }
     ForMission { mission: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>> }
     Link { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, title: Option<str> }
     Unlink { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
@@ -334,11 +342,17 @@ pub struct CardDraft {
     /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was.
     Agent { card: base.Id<base.of.Card>, agent: Option<Agent> }
     StartFailed { card: base.Id<base.of.Card>, why: str }
-    Crew { board: base.Id<base.of.Board>, seat: Seat, now: Coordinator, handoff: Option<HandoffDigest> }
+    /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
+    /// it is refused.
+    Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
     Pulls(Vec<Pull>)
     /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
-    /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for.
-    Issues { board: base.Id<base.of.Board>, issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment }
+    /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for, and
+    /// `team` and `project` are what the board was linked to then: with another link now, or none, it changes nothing.
+    Issues {
+        board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>
+        issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment
+    }
     IssuePushed { push: IssuePush, went: Went }
     MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
     /// It was deleted in Linear.

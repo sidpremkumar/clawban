@@ -25,3 +25,10 @@ test "new ids come from the random bytes passed in" {
     assert names_a_canvas(canvas_id(random).text) && names_a_canvas("plän-2")
     for bad in ["", "a b", "a/b", "12345678901234567890123456789012345678901"] { assert !names_a_canvas(bad) }
 }
+
+test "names that git could read as something else are no branches" {
+    for good in ["main", "feat/a-1", "v1.2.3", "clawban/x_y"] { assert is_branch_name(good) }
+    let long = "a"
+    while long.len() < 121 { long.push("a") }
+    for bad in ["", "-rf", "../up", "a..b", "a//b", "a/", "a.", "a.lock", "a.lock/b", "a/.b", "a b", "a@{1}", "hé", "a\n", "é", long] { assert !is_branch_name(bad) }
+}
