@@ -63,8 +63,8 @@ The last two columns are filled in as each step closes.
 | [3 Board and chat](#3-board-and-chat) | 8,450 | 4,330 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,400 | 3,960 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 26,260 | 25,210 | | |
-| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,600 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 26,260 | 25,310 | | |
+| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 15,722 | 5,180 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
@@ -201,7 +201,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 26,260 lines, 25,210 of tests.*
+*Budget: 26,260 lines, 25,310 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -212,7 +212,7 @@ measured again, against the whole Rust app.
 
 ### 7 MCP, bridge and hook
 
-*Budget: 6,150 lines, 4,600 of tests.*
+*Budget: 6,150 lines, 4,500 of tests.*
 
 The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust call by call.
 

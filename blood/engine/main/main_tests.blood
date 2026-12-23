@@ -60,13 +60,23 @@ layer Saves(is_full: bool): engine.Keeper {
     fn folder(home: str, which: engine.Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "None here." } }
 }
 
-test "Grafana is asked at the address in the settings once that is saved, and at the one before while it isn't" {
+test "Grafana's token goes to the saved address and only if it was entered for that server, also while another isn't saved" {
+    let (old, new): (str, str) = ("https://old.example", "https://new.example")
     let settings: data.Settings = data.Settings {}
-    settings.grafana.value.url = "https://new.example"
-    for (is_full, asked) in [(false, "https://new.example"), (true, "https://old.example")] {
-        let grafana: Shared<std.sync.Mutex<str>> = Shared.new_mutex<str>("https://old.example")
+    settings.grafana.value.url = new.clone()
+    // Whether the new address is saved, for which one the token was entered, and which one is asked, if any.
+    for (is_saved, noted, asks) in [(false, old.clone(), old.clone()), (false, new.clone(), ""), (true, old.clone(), ""), (true, new.clone(), new.clone())] {
+        let grafana: Shared<std.sync.Mutex<str>> = Shared.new_mutex<str>(old.clone())
         defer Shared.release_mutex<str>(move grafana)
-        provide { Saves(is_full) } { provide { Follows(grafana) } { assert (try engine.Keeper.save_settings("/data", json.keep(settings.clone()), base.Moment { ms: 0 })).is_err() == is_full } }
-        assert Shared.with_mutex(grafana) { mut address => address.clone() } == asked
+        let secrets: Map<str, str> = Map.new()
+        for (name, text) in [(outside.GRAFANA_TOKEN, "made-up-token"), (outside.GRAFANA_ADDRESS, noted.clone())] { secrets.insert(name.clone(), text.clone()) }
+        let page: outside.Response = outside.Response { status: 200, headers: Map.new(), body: std.bytes.of_str("[]") }
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [page], secrets })
+        defer Shared.release_mutex<outside.System>(move system)
+        provide { std.sys.Clock.Test, outside.FakeSystem(system), Saves(!is_saved) } { provide { Follows(grafana), github.OwnGrafana(grafana) } {
+            assert (try engine.Keeper.save_settings("/data", json.keep(settings.clone()), base.Moment { ms: 0 })).is_ok() == is_saved
+            assert (try outside.Grafana.names(.GrafanaSources)).is_ok() == !asks.is_empty()
+        } }
+        assert outside.asked(system) == ["GET $asks/api/datasources"].filter({ _ => !asks.is_empty() })
     }
 }
