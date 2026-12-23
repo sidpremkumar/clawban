@@ -16,7 +16,8 @@ priv fn watching(like: str, last: Option<data.PrChecks>) -> data.Workspace {
     }
     let told: Option<json.Kept<data.PrSeen>> = if last is .Some(checks) { .Some(json.keep(seen_as(how(checks)))) } else { .None }
     w.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: at(0), thread_id: base.TextId<base.of.Thread> { text: "c" }, url: "U/7", last_reported: told })]
-    if like.contains("hands-off") { w.cards[0].value.hands_off = .Some(true) }
+    if like.contains("second card") { w.cards.push(json.keep(data.Card { id: n<base.of.Card>(2), ..w.cards[0].value.clone() })) }
+    if like.contains("hands-off") { w.cards[w.cards.len() - 1].value.hands_off = .Some(true) }
     if like.contains("on its way") {
         let line: data.LetterLine = data.LetterLine { text: "PR #7", notes: [.Pull { url: "u/7", seen: seen_as(how(.Failing)) }] }
         w.outbox = [json.keep(data.Letter { at: at(0), board: n<base.of.Board>(1), id: "l", lines: [json.keep(line)], seat, since: at(0) })]
@@ -42,6 +43,8 @@ test "a watcher is told of a merge at once, of anything else once it lasted, and
         // Refused, and offered once more after two minutes.
         ("a minion, refused", .Some(.Pending), [(1000, over())], 0, [1000, 1120])
         ("a minion, hands-off", .Some(.Pending), [(1000, over())], 0, []), ("a minion, on its way", .Some(.Pending), [(1000, over())], 0, [])
+        // One hands-off card that has it is enough, and it isn't lost: the user gives the card back at 2000.
+        ("a minion, a second card hands-off", .Some(.Pending), [(1000, over()), (2000, over())], 0, [2000])
     ]
     for (like, last, steps, quiet, want) in cases {
         let there: data.Workspace = watching(like, last)
@@ -54,6 +57,7 @@ test "a watcher is told of a merge at once, of anything else once it lasted, and
             let _ = w.reads.put(data.pull_key("u/7"), Read { pull: .Some(how(last ?? .Passing)) })
             let (now, offered, rounds): (i64, Vec<i64>, u64) = (900, [], 0)
             loop {
+                if now == 2000 { there.cards[there.cards.len() - 1].value.hands_off = .None }
                 for (from, pull) in steps { if from == now { let _ = w.reads.put(data.pull_key("u/7"), Read { pull: .Some(pull.clone()), changed_at: .Some(at(now)) }) } }
                 Shared.with_mutex(known) { mut k => let _ = k.runs.put("c", if now < quiet { data.Run.Active } else { .Over { at: .Some(at(quiet)), cleanly: true } }) }
                 let next: Option<base.Moment> = w.tell_watched(there, at(now))?
