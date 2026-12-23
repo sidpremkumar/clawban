@@ -22,13 +22,28 @@ layer Trees(state: Shared<std.sync.Mutex<outside.Known>>): outside.Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
     fn repo(folder: str) -> outside.Repo fails { outside.Failed } { fail outside.Failed { fault: .NotFound, why: "None." } }
     fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> fails { outside.Failed } { [] }
-    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "None." } }
-    fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { trees_heard(state, "repos.can_remove $worktree ${going_text(why)}")? }
-    fn remove(worktree: str, why: outside.Going, steps: bool) fails { outside.Failed } { trees_heard(state, "repos.remove $worktree ${going_text(why)}${if steps { " with steps" } else { "" }}")? }
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made fails { outside.Failed } {
+        note_down(state, "repos.make $folder $branch $base_branch${if steps { " with steps" } else { "" }}")?
+        outside.Made { path: "$folder-$branch", branch: "$branch-2", kind: .Git }
+    }
+    fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { note_down(state, "repos.can_remove $worktree ${going_text(why)}")? }
+    fn remove(worktree: str, why: outside.Going, steps: bool) fails { outside.Failed } { note_down(state, "repos.remove $worktree ${going_text(why)}${if steps { " with steps" } else { "" }}")? }
     fn set_clove(folder: str, on: bool) fails { outside.Failed } { }
 }
 
-fn trees_heard(state: Shared<std.sync.Mutex<outside.Known>>, line: str) fails { outside.Failed } {
+/// Gives the token of `cb_new`.
+layer Passed(state: Shared<std.sync.Mutex<outside.Known>>): Passes {
+    fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } {
+        note_down(state, "passes.issue") catch { e => fail data.Refused { why: e.why.clone() } }
+        (base.TextId<base.of.Agent> { text: "cb_new" }, "/boards/tokens/cb_new.token")
+    }
+    fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } {
+        note_down(state, "passes.activate ${agent.text} ${block.text}") catch { e => fail data.Refused { why: e.why.clone() } }
+    }
+    fn revoke(agent: base.TextId<base.of.Agent>) { let _ = (try note_down(state, "passes.revoke ${agent.text}")).is_ok() }
+}
+
+fn note_down(state: Shared<std.sync.Mutex<outside.Known>>, line: str) fails { outside.Failed } {
     let known: outside.Known = Shared.with_mutex(state) { mut k => {
         k.asked.push(line.clone())
         k.clone()
@@ -50,7 +65,7 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known) -> 
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, page.clone())] })
     defer Shared.release_mutex<data.Pretend>(move engine)
-    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), Trees(state), outside.FakeLinear(state), outside.FakeGitHub(state) } {
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), outside.FakeRexHooks(state), Trees(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state) } {
         let failed: Vec<(u64, outside.Failed)> = carry_out(errands)?
         let told: Vec<data.Noticed> = []
         let asks: Vec<data.Ask> = Shared.with_mutex(engine) { mut s => s.asks.clone() }
@@ -64,9 +79,9 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known) -> 
 fn settling(by_user: bool) -> Errand { Errand { command: .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true }), by_user } }
 
 test "a worktree goes after its agent, nothing is closed when it can't go, and it stays when its agent does" {
-    let steps: Vec<str> = ["repos.can_remove $TREE given up", "agents.act t {\"Settle\":{\"0\":true}} by the user", "repos.remove $TREE given up"]
+    let steps: Vec<str> = ["repos.can_remove $TREE given up", "agents.act t {\"Settle\":{\"0\":true}} by the user", "passes.revoke cb_1", "repos.remove $TREE given up"]
     // What fails, how far it came, and whether the card says that its agent is settled.
-    let cases: Vec<(str, u64, bool)> = [("", 3, true), ("repos.can_remove", 1, false), ("agents.act", 2, false), ("repos.remove", 3, true)]
+    let cases: Vec<(str, u64, bool)> = [("", 4, true), ("repos.can_remove", 1, false), ("agents.act", 2, false), ("repos.remove", 4, true)]
     for (fails, asked, is_settled) in cases {
         let came: Seen = does([settling(true)], true, if fails.is_empty() { outside.Known {} } else { failing(fails, .TimedOut) })?
         assert std.text.join(came.asked, "|") == std.text.join(steps.slice(0, asked), "|")
@@ -81,12 +96,12 @@ test "only the user's own hand gives the work in a worktree up, and lets the rep
     // Approved, not approved, and never asked.
     for steps in [Option<bool>.Some(true), .Some(false), .None] {
         let by_hand: Seen = does_on(with_agent(true, .Git, steps)?, [settling(true)], outside.Known {})?
-        assert by_hand.asked == ["repos.can_remove $TREE given up", "$act by the user", "repos.remove $TREE given up${if steps == .Some(true) { " with steps" } else { "" }}"]
+        assert by_hand.asked == ["repos.can_remove $TREE given up", "$act by the user", "passes.revoke cb_1", "repos.remove $TREE given up${if steps == .Some(true) { " with steps" } else { "" }}"]
         // Through MCP, by a mate or by a rule: its pull request has to be merged, and Git looks whether it is.
         let pull: data.PullPage = data.PullPage { pull: data.Pull { branch: .Some("water"), checks: .Passing, number: 7, review: .None, state: .Merged, title: "Water", url: "u/7" } }
         let by_itself: Seen = does_on(with_agent(true, .Git, steps)?, [settling(false)], outside.Known { pulls: [pull] })?
-        assert by_itself.asked.len() == 4 && by_itself.asked[0].starts_with("github.find $TREE")
-        assert by_itself.asked.slice(1, 4) == ["repos.can_remove $TREE merged u/7", act.clone(), "repos.remove $TREE merged u/7"]
+        assert by_itself.asked.len() == 5 && by_itself.asked[0].starts_with("github.find $TREE")
+        assert by_itself.asked.slice(1, 5) == ["repos.can_remove $TREE merged u/7", act.clone(), "passes.revoke cb_1", "repos.remove $TREE merged u/7"]
     }
     // Without GitHub nobody can say so, and nothing is closed.
     let unknown: Seen = does([settling(false)], true, failing("github.find", .Unreachable))?
@@ -94,13 +109,15 @@ test "only the user's own hand gives the work in a worktree up, and lets the rep
 }
 
 test "the project's own folder and T3 Code's worktrees stay" {
-    assert does_on(with_agent(true, .None)?, [settling(true)], outside.Known {})?.asked.len() == 1
+    assert does_on(with_agent(true, .None)?, [settling(true)], outside.Known {})?.asked.len() == 2
     assert does([settling(true)], false, outside.Known {})?.asked.len() == 1
 }
 
 test "taking the agent off a card lets go of a pane and leaves a thread be" {
     let off: Errand = Errand { command: .Agent(.Detach { card: FIRST }), by_user: false }
-    assert does([off.clone()], true, outside.Known {})?.asked == ["agents.act t \"LetGo\""] && does([off], false, outside.Known {})?.asked.is_empty()
+    assert does([off.clone()], true, outside.Known {})?.asked == ["agents.act t \"LetGo\"", "passes.revoke cb_1"] && does([off.clone()], false, outside.Known {})?.asked.is_empty()
+    // What still belongs to Clawban goes on with its token.
+    assert does([off.clone()], true, failing("agents.act", .TimedOut))?.asked.len() == 1
     let nobody: Seen = does([Errand { command: .Agent(.Detach { card: SECOND }), by_user: true }], true, outside.Known {})?
     assert nobody.asked.is_empty() && nobody.failed[0].1.fault == .NotFound
 }

@@ -9,7 +9,7 @@ namespace engine
 /// made of it. The engine sets it from the connection.
 @derive(Eq) pub struct Errand { pub command: data.Command, pub by_user: bool }
 
-pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub }
+pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, Passes }
 
 /// Does them in their order, and gives what failed, by its place.
 ///
@@ -103,6 +103,7 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
         if (try outside.Repos.can_remove(path, going)) is .Err(why) { return .Err(why.clone()) }
     }
     if (try outside.Agents.act(agent.thread_id, .Settle(settled), by_user)) is .Err(why) { return .Err(why.clone()) }
+    if settled { end_token(agent) }
     // A finished thread is looked at rarely, so it is noted here.
     agent.settled = .Some(settled)
     tell(.Agent { card, agent: .Some(agent.clone()) })?
@@ -110,13 +111,16 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
     if worktree is .Some(path) { try outside.Repos.remove(path, going, steps) } else { .Ok(()) }
 }
 
-/// A pane is let go of, and a thread in T3 Code goes on as it is. Neither is ended.
+/// A pane is let go of, and a thread in T3 Code goes on as it is. Neither is ended, but the pane's token is.
 priv fn detach(card: base.Id<base.of.Card>, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
-    match agent_of(card)? {
-        .Ok((agent, _)) => if agent.runs_in() == .Rex { try outside.Agents.act(agent.thread_id, .LetGo, by_user) } else { .Ok(()) }
-        .Err(why) => .Err(why.clone())
-    }
+    let agent: data.Agent = match agent_of(card)? { .Ok((agent, _)) => agent.clone(), .Err(why) => return .Err(why.clone()) }
+    if agent.runs_in() != .Rex { return .Ok(()) }
+    if (try outside.Agents.act(agent.thread_id, .LetGo, by_user)) is .Err(why) { return .Err(why.clone()) }
+    end_token(agent)
+    .Ok(())
 }
+
+priv fn end_token(agent: data.Agent) needs { Passes } { if agent.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) } }
 
 priv fn pushed(push: data.IssuePush) -> data.Went needs { outside.Linear } {
     try {
