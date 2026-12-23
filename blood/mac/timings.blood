@@ -63,6 +63,12 @@ fn Timings.look(mut t: Timings, is: OnShow, now: u64) {
     t.was = .Some(is)
 }
 
+/// The look after a wait, and what is done goes to the thread that writes the log, each with how long ago it ended.
+fn Timings.hand_on(mut t: Timings, is: OnShow, now: u64, times: std.sync.Channel<(Timing, u64)>) {
+    t.look(is, now)
+    for one in std.mem.replace(mut t.done, []) { let _ = times.send((one, now - one.ended)) }
+}
+
 /// A frame went to the display.
 fn Timings.shown(mut t: Timings, is: OnShow, cards: u64, now: u64) {
     t.look(is, now)
