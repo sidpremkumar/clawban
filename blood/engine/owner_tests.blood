@@ -162,7 +162,7 @@ test "what follows is in the same save, and what is outside comes after it" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
         let done: Done = o.act_all([asking("a", "follow")], AT)
-        assert done.after == [.App(.Open { at: .Card(FIRST) })] && titles(opened("two")?) == ["follow", "followed"]
+        assert done.after == [Errand { command: .App(.Open { at: .Card(FIRST) }), by_user: false }] && titles(opened("two")?) == ["follow", "followed"]
         // The same change again does nothing outside either.
         assert o.act_all([asking("a", "follow")], AT).after.is_empty()
         assert why(try o.act(asking("b", "round"), AT)).ends_with("without an end.") && titles(o) == ["follow", "followed"]
@@ -328,7 +328,7 @@ test "a card that refers to an issue moves, and its issue follows outside" {
         let done: Done = o.act_all([asking("a", "refers")], AT)
         // The rules here refuse the command, so it never came to them.
         assert done.answers[0].is_ok() && titles(opened("two")?)[0] == "refers"
-        assert done.after.len() == 1 && done.after[0] is .Card(.MoveIssue { column, .. }) && column == "Done"
+        assert done.after.len() == 1 && done.after[0].command is .Card(.MoveIssue { column, .. }) && column == "Done"
         assert !is_outside(.Card(.CreateTicket { card: FIRST }))
     }
 }

@@ -169,7 +169,7 @@ pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, S
 
 /// How a message went that `due` gave out. A mission's note that arrived counts as told in the same save. What follows from that
 /// happens outside.
-pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<data.Command> needs { Rules, Saves } {
+pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
     let was_out: bool = o.on_way.remove(id) ?? return []
     if how is .DryRun {
         if o.dry_run is .None { o.dry_run = .Some(at) }
@@ -195,7 +195,7 @@ pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<data
         }
     }
     if how is .NotNow || how is .Failed { .. } { next.value.outbox[i].value = l }
-    let after: Vec<data.Command> = []
+    let after: Vec<Errand> = []
     let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
     if how is .Arrived && owed is .Some(owed) {
         o.seen.at = at

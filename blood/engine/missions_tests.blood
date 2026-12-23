@@ -57,8 +57,8 @@ test "what a mission is owed goes once, also over a restart, and counts as told 
         let next: Owner = opened("two")?
         let _ = next.act(look(), AT)?
         assert letters(next).len() == 2 && next.due(AT).map({ m => (m.id.clone(), m.may_be_there) }) == [(out[0].id.clone(), true)]
-        let after: Vec<data.Command> = next.sent(out[0].id, .Arrived, AT)
-        assert after.len() == 1 && after[0] is .Crew(.NotifyUser { .. })
+        let after: Vec<Errand> = next.sent(out[0].id, .Arrived, AT)
+        assert after.len() == 1 && after[0].command is .Crew(.NotifyUser { .. })
         // That it was told is in the same save as that it is gone.
         let disk: Owner = opened("three")?
         assert disk.boards.value.boards[0].value.name == "told" && texts(disk) == ["tell another"]
@@ -149,7 +149,7 @@ test "what waits for the user goes along with the user's words to a coordinator,
         for (change, by, thread, text) in [("a", data.Caller.User, "captain", "Go. [Q1]"), ("d", .User, "mac:CAPTAIN", "Go. [Q1]"), ("b", .User, "other", "Go."), ("c", .Agent, "captain", "Go.")] {
             let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go.", deliver: .AfterTurn })
             let done: Done = o.act_all([data.Ask { change: change.clone(), by, command: send }], AT)
-            assert done.after.len() == 1 && done.after[0] is .Agent(.Send { text: said, .. }) && said == text
+            assert done.after.len() == 1 && done.after[0].command is .Agent(.Send { text: said, .. }) && said == text && done.after[0].by_user == (by == .User)
         }
     }
 }
@@ -160,7 +160,7 @@ test "what a sync says of issues goes to its own rules, and what it has to send 
         let done: Done = o.act_all([noticing(.Issues { board: HOME, issues: [], states: [], milestones: .None, read_at: AT })], AT)
         assert done.answers.len() == 1 && done.answers[0] is .Ok(said) && said.notes == ["from the sync"]
         assert done.after.len() == 1 && titles(opened("two")?)[0] == "synced"
-        let .Card(.PushIssue(push)) = done.after[0] else { assert false; return }
+        let .Card(.PushIssue(push)) = done.after[0].command else { assert false; return }
         let _ = o.act(noticing(.IssuePushed { push: push.clone(), went: .Unknown }), AT)?
         assert titles(opened("three")?)[0] == "\"Unknown\""
         // Nobody asks for one, not even Clawban: it only follows.

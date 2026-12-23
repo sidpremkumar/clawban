@@ -54,7 +54,7 @@ fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move 
 }
 
 /// What a batch came to. `answers` are in the order of the asks. `after` is for outside, and may happen now that all is saved.
-pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after: Vec<data.Command> }
+pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after: Vec<Errand> }
 
 /// Several commands that waited at the same time, in their order. They share one save and its fate: when it fails, each that
 /// changed something is refused, and the boards are as the file has them.
@@ -68,7 +68,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     o.seen.at = at
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
-        let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<data.Command>) = ([], [])
+        let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
         let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
         let is_spoilt: bool = for i in 0..asks.len() {
             if refused.lookup(i) is .Some(why) {
@@ -131,7 +131,7 @@ pub fn Owner.act(mut o: Owner, ask: data.Ask, at: base.Moment) -> data.Answer ne
 }
 
 /// Makes one ask on `boards`, with all that follows from it. `made` tells whether something may have been changed, also when it fails.
-fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, mut made: bool, mut after: Vec<data.Command>, mut moves: Moves) -> data.Answer
+fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, mut made: bool, mut after: Vec<Errand>, mut moves: Moves) -> data.Answer
     needs { Rules, std.sys.Random, Pictures } fails { data.Refused } {
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
@@ -184,7 +184,11 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
             // Nobody is there to hear it. It stays owed, and is asked for again.
             if note.is_some() && seated(kept.value, board, seat).0.is_none() { continue }
             put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, note, at)
-        } else if ask.by == .User { after.push(reminding(kept.value, settings, seen, command)) } else { after.push(command) }
+            continue
+        }
+        // What a rule made of the user's word isn't the user's word.
+        let by_user: bool = ask.by == .User && command == ask.command
+        after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command) } else { move command }, by_user })
     }
     if is_kept {
         kept.value.changes.push(json.keep(data.Done { answer: std.json.encode<data.Answer>(answer), hash, id: ask.change.clone() }))
