@@ -90,6 +90,9 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     /// it, in `Outcome.next`, when a card moved that refers to an issue but doesn't sync with it. Nothing is sent when the
     /// issue is in that state already.
     MoveIssue { issue: base.TextId<base.of.LinearIssue>, role: ColumnRole, column: str }
+    /// Sends to Linear what a sync planned. Only `SyncRules` asks for it, in `Outcome.next`, and it is told how that went with
+    /// `Noticed.IssuePushed`.
+    PushIssue(IssuePush)
     SetParent { card: base.Id<base.of.Card>, parent: Option<str> }
     SetAutoMove { card: base.Id<base.of.Card>, on: bool }
     /// Clawban and its coordinators leave the card alone.
@@ -191,9 +194,21 @@ pub struct CardDraft {
     Discuss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on: bool }
 }
 
+/// What whoever publishes a canvas says of it. Its version and its date are the rules' to write.
+@derive(std.Json, Eq) pub struct CanvasDraft {
+    /// The one that gets a new version, or what a new one is called. `.None` makes up an id.
+    pub id: Option<base.TextId<base.of.Canvas>> = .None
+    /// `.None` or blank keeps the old one, and so does `.None` of the next two. A blank summary takes the old one away.
+    pub title: Option<str> = .None, pub summary: Option<str> = .None, pub favorite: Option<bool> = .None
+    /// One that has a mission keeps it.
+    pub mission: Option<base.Id<base.of.Mission>> = .None
+    /// These take the place of the old ones.
+    pub queries: Map<str, CanvasQuery> = Map.new()
+}
+
 @derive(std.Json, Eq) pub enum CanvasCommand {
     /// A canvas with an id that is there gets a new version.
-    Publish { board: base.Id<base.of.Board>, canvas: Canvas, html: str }
+    Publish { board: base.Id<base.of.Board>, canvas: CanvasDraft, html: str }
     Favorite { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, on: bool }
     Delete { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
     ForMission { mission: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>> }
@@ -316,10 +331,10 @@ pub struct CardDraft {
     StartFailed { card: base.Id<base.of.Card>, why: str }
     Crew { board: base.Id<base.of.Board>, seat: Seat, now: Coordinator, handoff: Option<HandoffDigest> }
     Pulls(Vec<Pull>)
-    /// All of a board's issues, and its team's states.
-    Issues { board: base.Id<base.of.Board>, issues: Vec<Issue>, states: Vec<Named> }
-    IssueSaved { card: base.Id<base.of.Card>, link: IssueLink }
-    IssueArchived { card: base.Id<base.of.Card> }
+    /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
+    /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for.
+    Issues { board: base.Id<base.of.Board>, issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment }
+    IssuePushed { push: IssuePush, went: Went }
     MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
     /// It was deleted in Linear.
     MilestoneGone { mission: base.Id<base.of.Mission> }

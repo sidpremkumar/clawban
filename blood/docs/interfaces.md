@@ -138,6 +138,12 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   - `files` is the repo's when a plan is submitted (`Submit`). For a board without a repo the engine passes `.Some([])`: with
     `.None` every plan is refused, as nobody can tell whether two stages would write the same file.
   - A page says the same for any `seen.at`. Each rules package has a test for that.
+- **What a sync with Linear says of issues is `data.SyncRules`**, in `linear`: `Noticed.Issues`, `Noticed.IssuePushed` and
+  `CardCommand.PushIssue`. The engine lends it the boards like the other two, so an edit made while Linear was asked is there.
+  - A pass reads Linear first, then says `Issues` once. What has to be sent comes back in `Outcome.next` as a `PushIssue` for each
+    card, and is sent after the save, one after the other. How each went comes back as `IssuePushed`.
+  - After `Went.Refused` the next one still goes. After `NotSent` or `Unknown` the rest isn't sent: each comes back as `NotSent`.
+  - `PushIssue` comes only from `Outcome.next`, like `MoveIssue`.
 - **A mission's cards ask `MissionRules.allows` first.** The engine calls it before every command, whoever asks: an agent on a
   stage starts only when the plan lets it, and a card leaves an approved plan only at the user's hand or by an amendment.
   What follows from a command isn't asked about: the rules made that themselves.
@@ -145,7 +151,8 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   again at every `Noticed.LookAtMissions`, until the engine reports `Noticed.NoteTold`. The engine reports that once the message got
   through, keeps what is on its way over a restart, and never sends the same note of a mission beside itself. An agent can't
   send a note, so it can't make one count as told. A note goes in a message of its own, and a card that goes hands-off doesn't
-  take it back. While nobody has the seat none is sent. After five tries it is given up and shown like any other, and goes again when it is still owed an hour later.
+  take it back. While nobody has the seat none is sent. After five tries it is given up and shown like any other, and goes again
+  when it is still owed an hour later.
 - **`MissionRules.reminders` go behind the user's own words** when they send to a coordinator's thread, never behind an agent's.
 - **The engine finds two things itself, by comparing the boards before and after a command**; no rule reports them:
   - A line for `moves.log`, for each card whose `last_move` is another one now. Not for one whose column changed without it: a
@@ -288,8 +295,10 @@ ones without a certificate our own builds have. A path or a pid could be another
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
   too, and so is the user's word inside a record. What an agent hands in comes as a draft, such as `StageDraft`,
-  `AcceptanceDraft`, `ReviewDraft` or `InboxDraft`, which has no room for it, for who sent it, or for what became of it. A tool
-  that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
+  `AcceptanceDraft`, `ReviewDraft`, `InboxDraft` or `CanvasDraft`, which has no room for it, for who sent it, or for what became
+  of it. A tool that takes a `status` for a criterion refuses any but `failing`. On the Bridge, screens show the rows of which
+  `BridgeRow.waits(at)` is true. The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
+  without a card reads by the same.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
   `Decision.answered_by` and `Stage.continued_by` say whose word it was, by who asked and never by what they claim. Missing is
@@ -299,7 +308,10 @@ ones without a certificate our own builds have. A path or a pid could be another
 - **`Together` is one tool call that changes several things of a mission**, its `Cards` included, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
-  `T3` edit by an agent that changes the board's `project_folder`.
+  `T3` or `Rex` edit by an agent that changes the board's `project_folder`.
+- **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
+  `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
+  user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - macOS names whoever used the connection last, so a program could speak and then become the app's. That is why the engine

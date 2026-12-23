@@ -112,7 +112,7 @@ test "nobody but the app speaks for the user, whatever it says it is" {
 }
 
 test "the rules hear who asks just as the MCP server says it, and nobody else gets that far" {
-    provide { std.sys.Host, TitleRules, Hears, Plain, OnThisMac, Stranger, Quiet } {
+    provide { std.sys.Host, TitleRules, Syncs, Hears, Plain, OnThisMac, Stranger, Quiet } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

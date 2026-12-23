@@ -77,7 +77,7 @@ test "a picture that can't be used refuses the whole command, and nothing is wri
 test "the file an agent of a board names is never opened" {
     let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move asked)
-    provide { std.sys.Host, TitleRules, NoMissions, Plain, Watched(asked) } {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, Plain, Watched(asked) } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let file: str = dir.join("a.png")?
