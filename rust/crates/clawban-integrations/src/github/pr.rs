@@ -47,7 +47,8 @@ pub fn by_number(client: &Client, pr: &PrId) -> Result<PrDetails, GhError> {
         .ok_or(missing)
 }
 
-/// The latest five pull requests from `branch`, whatever their state, the last to change first.
+/// The latest five pull requests from `branch`, whatever their state, the last to change first. Those from a fork's
+/// branch with the same name are left out.
 pub fn by_branch(client: &Client, repo: &RepoId, branch: &str) -> Result<Vec<PrDetails>, GhError> {
     let [owner, name] = repo_vars(repo);
     let vars = [owner, name, Var::Text("branch", branch)];
@@ -55,7 +56,9 @@ pub fn by_branch(client: &Client, repo: &RepoId, branch: &str) -> Result<Vec<PrD
     client.note_budget(answer.data.rate_limit);
     let missing = answer.missing();
     let page = answer.data.repository.ok_or(missing)?.pull_requests;
-    Ok(details(page.nodes))
+    let prs = page.nodes.into_vec().into_iter();
+    let own = prs.filter(|pr| pr.is_cross_repository == Some(false));
+    Ok(own.map(PrNode::details).collect())
 }
 
 /// A repo's open pull requests, drafts included, newest first.
@@ -220,7 +223,7 @@ fn details(nodes: Nodes<PrNode>) -> Vec<PrDetails> {
     nodes.into_vec().into_iter().map(PrNode::details).collect()
 }
 
-/// The fields of `queries/pr_fields.graphql`.
+/// The fields of `queries/pr_fields.graphql`, and one only `queries/prs_by_branch.graphql` asks for.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PrNode {
@@ -242,6 +245,8 @@ struct PrNode {
     auto_merge_request: Option<IgnoredAny>,
     commits: Option<Nodes<CommitNode<IgnoredAny>>>,
     labels: Option<Nodes<LabelNode>>,
+    /// Its branch is in a fork, or was in one that is gone.
+    is_cross_repository: Option<bool>,
 }
 
 #[derive(Deserialize)]

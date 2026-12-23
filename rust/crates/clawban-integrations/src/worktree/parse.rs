@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
+use clawban_domain::pr::ids::PrId;
 use clawban_domain::time::Timestamp;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -214,11 +215,7 @@ impl GhPr {
 
     /// The `owner/name` it was opened in, from its address. `gh` lists only those of the project's.
     fn base_repo(&self) -> Option<String> {
-        let mut parts = self.url.as_deref()?.trim().rsplit('/');
-        parts.next()?.parse::<u64>().ok()?;
-        let (pull, name, owner) = (parts.next()?, parts.next()?, parts.next()?);
-        let is_whole = pull == "pull" && !name.is_empty() && !owner.is_empty();
-        is_whole.then(|| format!("{owner}/{name}"))
+        PrId::parse(self.url.as_deref()?).map(|pr| pr.repo.to_string())
     }
 
     /// Whether its branch is in the project's repository, not in a fork. `false` when GitHub doesn't say.
