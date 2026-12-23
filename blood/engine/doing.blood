@@ -23,8 +23,6 @@ namespace engine
     pub change: str = ""
     /// What is to be read for the command, which nobody did yet. Then nothing else is done.
     pub looks: Vec<Lookup> = []
-    /// What `change` asked for is saved, and stays also when this fails.
-    pub is_extra: bool = false
 }
 
 pub bundle Reach = { data.Engine, outside.Agents, outside.RexHooks, outside.Repos, outside.Linear, outside.GitHub, outside.Web, Pocket, Passes, Chairs, Lates, Drawer }
@@ -57,9 +55,7 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
             // That it is a dry run is in the answer already.
-            let reply: data.Reply = if came is .Err(why) && why.fault != .DryRun {
-                if errands[i].is_extra { .Did(data.Answer { made: [], notes: ["The board is there, but not its icon. ${safely(why)}"] }) } else { .Refused(refusal(why)) }
-            } else { .Did(more) }
+            let reply: data.Reply = if came is .Err(why) && why.fault != .DryRun { .Refused(refusal(why)) } else { .Did(more) }
             Lates.over(errands[i].change, reply)
         }
         if came is .Err(why) { if !(no_t3 && is_said) { failed.push((i, why.clone())) } }
@@ -154,7 +150,8 @@ priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, 
 }
 
 /// The message itself. Whoever waits for its answer hears what became of the turn that ran, and is refused while the agent asks the user
-/// something. When nobody can say how the agent is, T3 decides. Rex says less, and refuses by itself.
+/// something. When nobody can say how the agent is, T3 decides, as it does for what a rule sends: that has no `change`. Rex says less,
+/// and refuses by itself.
 priv fn delivered(errand: Errand, thread: base.TextId<base.of.Thread>, deliver: data.Deliver, mut more: data.Answer) needs { Reach } fails { outside.Failed } {
     if errand.change.is_empty() || thread.text.starts_with("rex:") { return simply(errand)? }
     let runs: bool = false
