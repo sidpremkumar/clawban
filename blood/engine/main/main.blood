@@ -94,7 +94,8 @@ layer Follows(grafana: Shared<std.sync.Mutex<str>>): engine.Keeper needs { engin
     ..
 }
 
-/// The services' accounts and the agents' tools, until their live parts are here. Whoever asks hears that, and nothing is kept.
+/// The agents' tools, until their live part is here. Whoever asks hears that, and nothing is kept. `OwnAccounts` lies further in, over the
+/// one `linear.Live`; these accounts are only there because `outside.DryRun` is over all that reaches outside.
 layer NotYet: outside.Accounts, outside.AgentTools {
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } { fail not_yet() }
     fn sign_in() -> outside.SignedIn fails { outside.Failed } { fail not_yet() }
@@ -124,7 +125,7 @@ priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engi
     Shared.with_mutex(o.grafana) { mut address => address = grafana.clone() }
     provide { engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), KeptRestarts(o.folder, o.restarts), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket), rex.Hooks(o.hook), rex.Stirring(o.panes, o.ear) } {
     provide { github.Gh(o.github), github.OwnGrafana(o.grafana), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live } {
-    provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), engine.InStore(b.place, b.held), engine.InKeeps(b.desk.door, b.desk.bell) } {
+    provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places), OwnAccounts("${o.home}/.t3", o.redactor, o.signing_in), engine.InStore(b.place, b.held), engine.InKeeps(b.desk.door, b.desk.bell) } {
     provide { Follows(o.grafana), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, o.signing_in) } {
     provide { InCarries, engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
         run(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() })
