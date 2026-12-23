@@ -266,3 +266,58 @@ test "an agent that keeps failing is left alone until somebody resets its loop, 
         assert run(mut w, .Agent(.ResetLoop { card: c(2) }), by) == ONLY_THE_USER
     } }
 }
+
+test "only the user answers an agent's approval, sign-in or secret, and nobody but a coordinator who speaks with them passes on a plain answer" {
+    let answer: data.Command = .Agent(.Answer { thread: base.TextId<base.of.Thread> { text: "mcp:t-2" }, request: "r", picked: ["Approve once"], text: .None })
+    for kind in [Option<data.RequestKind>.Some(.Approval), .Some(.Link), .Some(.Secret), .Some(.Question), .None] {
+        for by in agents() {
+            let w: data.Workspace = shared_garden()
+            if w.cards[1].value.agent is .Some(kept) {
+                let agent: json.Kept<data.Agent> = kept.clone()
+                agent.value.waiting_kind = kind
+                w.cards[1].value.agent = .Some(agent)
+            }
+            let said: str = run(mut w, answer, by)
+            if by is .Minion { .. } | .CardAgent { .. } { assert said.starts_with("Only the captain") } else if kind is .None | .Some(.Question) { assert said == "" } else { assert said.starts_with("Only the user answers that, in Clawban or T3.") }
+            assert run(mut w, answer, .User) == ""
+        }
+    }
+}
+
+/// Card 2's agent, waiting for the user in T3 Code or in Rex, or only for its checks.
+priv fn that_waits(runtime: data.Runtime, asks: bool) -> data.Workspace {
+    let w: data.Workspace = shared_garden()
+    if w.cards[1].value.agent is .Some(kept) {
+        let agent: json.Kept<data.Agent> = kept.clone()
+        agent.value.runtime = .Some(runtime)
+        agent.value.status = if asks || runtime == .T3 { .Waiting } else { .Running }
+        if asks && runtime == .T3 { agent.value.pending_request_count = 1 }
+        w.cards[1].value.agent = .Some(agent)
+    }
+    w
+}
+
+test "an agent that waits for the user's answer gets no message from any other agent, however it is to be delivered" {
+    let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "mcp:t-2" }
+    let ways: Vec<data.Command> = []
+    for deliver in [data.Deliver.AfterTurn, .Steer, .Interrupt] {
+        for reset_loop in [false, true] { ways.push(.Agent(.Send { thread: thread.clone(), text: "Go on", deliver, reset_loop })) }
+        ways.push(.Agent(.Push { thread: thread.clone(), message: "m-1", deliver }))
+    }
+    for (runtime, said) in [(data.Runtime.T3, "The agent on that card is waiting for the user's answer to its question, so it can't take messages now."), (.Rex, "The Rex agent on that card is waiting for the user's answer in Rex.")] {
+        for way in ways {
+            for by in agents() {
+                // A card's agent resets no loop, whoever waits.
+                if by is .CardAgent { .. } && way is .Agent(.Send { reset_loop: true, .. }) { continue }
+                let (waits, watches): (data.Workspace, data.Workspace) = (that_waits(runtime, true), that_waits(runtime, false))
+                let why: str = run(mut waits, way, by)
+                assert why.starts_with(said) && why.ends_with("[Theirs]")
+                assert run(mut watches, way, by) == ""
+            }
+            for by in [data.Caller.User, .Clawban] {
+                let w: data.Workspace = that_waits(runtime, true)
+                assert run(mut w, way, by) == ""
+            }
+        }
+    }
+}

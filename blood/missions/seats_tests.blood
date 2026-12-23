@@ -48,13 +48,13 @@ test "a new mission's mate is told, and so is the captain" {
     assert w.told().ends_with("captain: [Clawban] Mission \"Offline mode\" started planning with its own mate.\n")
     // One that was started beside it, or after somebody else, doesn't get the mission. One that takes over from it does.
     for was in ["", "t-0"] { assert w.seats(seated("t-2"), was).contains("Somebody else took that mission over") && w.mate() == "t-1" }
-    // What the one before left stays on the mission, the next goes on watching its pull requests, and one that is refused changes nothing.
+    // What the one before left, if anything, stays on the mission, the next goes on watching its pull requests, and one that is refused changes nothing.
     let left: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "/tmp/m.md", session_id: seated("t-1").thread_id, written_at: LATER }
     w.boards.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: LATER, thread_id: seated(who).thread_id, url: "https://github.com/o/r/pull/7" }) for who in ["mcp:T-1", "captain"]]
-    for (was, taken) in [("t-0", false), ("t-1", true)] {
-        let took: str = w.notices(.Crew { board: board_id(), seat: .MissionMate(mission_id()), was: .Some(seated(was).thread_id), now: seated("t-3"), handoff: .Some(left.clone()) })
-        assert took.is_empty() == taken && w.m().handoff_digest == (if taken { .Some(json.keep(left.clone())) } else { .None })
-        assert [watch.value.thread_id.text.clone() for watch in w.boards.boards[0].value.watched_prs] == [if taken { "t-3" } else { "mcp:T-1" }, "captain"]
+    for (was, next, leaves, taken) in [("t-0", "t-2", true, false), ("t-1", "t-2", false, true), ("t-2", "t-3", true, true)] {
+        let took: str = w.notices(.Crew { board: board_id(), seat: .MissionMate(mission_id()), was: .Some(seated(was).thread_id), now: seated(next), handoff: if leaves { .Some(left.clone()) } else { .None } })
+        assert took.is_empty() == taken && w.m().handoff_digest == (if taken && leaves { .Some(json.keep(left.clone())) } else { .None })
+        assert [watch.value.thread_id.text.clone() for watch in w.boards.boards[0].value.watched_prs] == [if taken { next.clone() } else { "mcp:T-1" }, "captain"]
     }
     assert w.mate() == "t-3" && w.told() == ""
     // It goes only when the mission is over.
@@ -203,4 +203,26 @@ test "the notes a coordinator writes count as its handoff, and short ones don't 
         let (of_board, of_mission): (Option<json.Kept<data.HandoffDigest>>, Option<json.Kept<data.HandoffDigest>>) = if by is .Captain { .. } { (new, before.clone()) } else { (before.clone(), new) }
         assert w.boards.boards[0].value.handoff_digest.clone() == of_board && w.m().handoff_digest == of_mission
     }
+}
+
+test "a cancelled mission, one that doesn't sync and one whose plan is read keep their milestone" {
+    let w: World = synced()?
+    assert w.notices(.MilestoneSaved { mission: mission_id(), linear: as_written() }) == ""
+    let gone: data.Noticed = .MilestoneGone { mission: mission_id(), milestone: as_written().milestone_id, project: as_written().project_id }
+    let there: data.Noticed = .MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { pushed_goal: "Their goal", pushed_name: "Theirs", ..as_written() } }
+    let another: data.Noticed = .MilestoneSaved { mission: mission_id(), linear: data.MissionLinear { milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms-2" }, ..as_written() } }
+    let amendment: data.Amendment = data.Amendment { reason: "rain", seq: 1, summary: "" }
+    let same: Vec<(str, data.Mission, Vec<data.Noticed>)> = [
+        ("cancelled", data.Mission { phase: .Cancelled, ..w.m() }, [gone.clone(), there.clone(), another.clone()]), ("off", data.Mission { sync_to_linear: false, ..w.m() }, [gone.clone(), there.clone(), another])
+        ("its plan", data.Mission { phase: .Approve, ..w.m() }, [gone.clone(), there.clone()]), ("an amendment", data.Mission { amendments: [json.keep(amendment)], ..w.m() }, [gone.clone(), there])
+    ]
+    for (name, m, all) in same {
+        for what in all {
+            let own: World = w.clone()
+            own.set(m)
+            std.test.assert_eq("$name says", own.notices(what), "")
+            std.test.assert_eq("$name keeps", own.m() == m && own.last.log == [], true)
+        }
+    }
+    assert w.notices(gone) == "" && w.m().linear.is_none()
 }

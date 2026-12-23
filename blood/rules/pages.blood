@@ -80,8 +80,7 @@ priv fn agents_on(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Tu
         let .Some(column) = column_at(board, card.column_id) else { continue }
         let row: data.CardRow = row_of(boards, board, i, turn, nobody(), known)
         // Whatever the time is: the screen drops those that are over.
-        let is_at_work: bool = row.background || (if row.agent is .Some(status) { status.is_active() } else { false })
-        if is_at_work || row.needs.is_some() || row.to_review || row.finished_at.is_some() { out.push((column, row)) }
+        if row.has_group() { out.push((column, row)) }
     }
     out.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.order.value.cmp(b.1.order.value) } }
     [one.1.clone() for one in out]
@@ -156,7 +155,7 @@ priv fn family_of(boards: data.Workspace, board: data.Board) -> Family {
     for i in 0..boards.cards.len() {
         let card: view data.Card = boards.cards[i].value
         if card.board_id != board.id || card.pending_archive { continue }
-        let Some(parent) = parent_of(boards, card) else { continue }
+        let Some(parent) = data.parent_of(boards, card) else { continue }
         family.parents.insert(i, parent)
         let role: Option<data.ColumnRole> = if column_at(board, card.column_id) is .Some(c) { .Some(board.columns[c].value.role) } else { .None }
         // What was given up is no part any more.
@@ -178,7 +177,7 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         labels: card.labels.clone(), mission: card.mission_id, needs: turn.needs, order: card.sort_order, priority: card.priority
         title: card.title.clone(), waiting_since: turn.since
     }
-    if issue_of(card) is .Some(link) {
+    if data.issue_of(card) is .Some(link) {
         row.issue = .Some(link.value.identifier.clone())
         if link.value.assignee.clone() is .Some(who) { row.assignee = .Some(who.value.clone()) }
     }
