@@ -164,6 +164,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         } else { false }
         if is_spoilt { continue }
         o.leave_out(mut next.value)
+        o.note_starts(mut next, after, asks, answers, at)
         if next == o.boards {
             // What a rule left out it says also when that was all.
             let _ = moves.write(o.home)
@@ -268,6 +269,8 @@ priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: 
             return answer
         }
         if i == 0 { data.MissionRules.allows(kept.value, settings, seen, command, ask.by)? }
+        // An agent has to hear it: another start may be running there, and only the user looks and asks again.
+        if i == 0 && ask.by != .User && seat_for(command) is .Some((board, seat)) && is_left(kept, board, seat) { fail data.Refused { why: LEFT } }
         if command is .Crew(.SendAgain { board }) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user sends given-up messages again." } }
             answer = send_again(mut kept.value, board, at)

@@ -34,6 +34,8 @@ ABOUT = {
 }
 # The steps that run scripts/STEP/check.sh, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge")}
+# The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
+MOST = 88_000
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
@@ -92,6 +94,8 @@ def alone(*command, lock=LOCK, minutes=30):
     # Now, as closing it later would give the lock away.
     if opened != file:
         os.close(opened)
+    # When it was opened as 9 already, `dup2` leaves it as it is, and it would be closed for COMMAND.
+    os.set_inheritable(file, True)
     end, said = time.monotonic() + minutes * 60, None
     while True:
         try:
@@ -281,6 +285,8 @@ def lines():
         if any(count[step]):
             print("step {}: product {:,} of {:,}, tests {:,} of {:,}".format(step, count[step][0], most[0], count[step][1], most[1]))
     bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
+    if lasting[0] > MOST:
+        bad.append(f"{lasting[0]:,} lines of product without proofs/, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
     print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, tests {lasting[1]:,}")
     print(f"generated: {generated:,}")
     return bad

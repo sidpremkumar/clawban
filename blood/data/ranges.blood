@@ -1,0 +1,27 @@
+/// What a canvas's page and the tools for Grafana both make of a question and its answer.
+namespace data
+
+priv const HOUR: u32 = 60
+
+/// How many minutes `15m`, `6h`, `7d` or `2w` are: an hour when it can't be read, 90 days at most.
+pub fn minutes_of(range: str) -> u32 {
+    let text: str = std.text.lower(range.trim())
+    if text.len() < 2 { return HOUR }
+    let one: u64 = match text.byte(text.len() - 1) { 'm' => 1, 'h' => 60, 'd' => 24 * 60, 'w' => 7 * 24 * 60, _ => return HOUR }
+    let digits: str = text[0..text.len() - 1].clone()
+    if !std.bytes.of_str(digits).all({ b => std.text.is_ascii_digit(b) }) { return HOUR }
+    let most: u64 = 90 * 24 * 60
+    // Only digits, so one that isn't read is too long.
+    let read: Option<u64> = try std.text.parse_u64(digits)
+    let count: u64 = read ?? most
+    if count == 0 { return HOUR }
+    std.num.min(std.num.min(count, most) * one, most).to_u32()
+}
+
+/// A number in a time series, else text.
+pub fn cell_of(cell: str, timed: bool) -> std.json.Value {
+    if !timed { return .Str { value: cell.clone() } }
+    // Neither an empty cell nor an infinite number can be written as one.
+    let number: Option<std.json.Value> = try std.json.Value.parse(cell)
+    number ?? .Null
+}
