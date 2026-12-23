@@ -35,7 +35,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit` | `base`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme` |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
 | `mac` | `base`, `kit`, `recover`, `shell`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry |
-| `recover` | `files` | yes | The Mac app after a fault: the guard, the report, what was typed |
+| `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out |
 | `chat` | `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box |
 | `scenes` | `board`, `chat`, `kit`, `shell`, `ui` | no | One screen at a time on made-up data: `scenes [SCENE]`, and what `scripts/measure` measures of Blood |
@@ -103,6 +103,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on |
 | `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
 | `kit.Layers`, with `sheet`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to |
+| `kit.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |
 | `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
 | `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
 

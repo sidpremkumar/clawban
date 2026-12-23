@@ -119,8 +119,8 @@ pub fn Watch.open(id: u64) -> Watch needs { Native, std.sys.Poll } fails { Troub
 
 /// The next event, or `.None` when none came in `wait_ms`. A request needs no such limit: its own always brings an event. A
 /// cancelled task fails here at once.
-pub fn Watch.next(mut w: Watch, wait_ms: Option<u64>) -> Option<Taken> needs { Native, std.sys.Poll } fails { Trouble } {
-    let start = std.perf.now_ns()
+pub fn Watch.next(mut w: Watch, wait_ms: Option<u64>) -> Option<Taken> needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let start = std.sys.Clock.now()
     let bytes: Vec<u8> = []
     let events: Vec<std.sys.PollEvent> = []
     let buffer: [u8; 65536] = [0u8; 65536]
@@ -132,7 +132,7 @@ pub fn Watch.next(mut w: Watch, wait_ms: Option<u64>) -> Option<Taken> needs { N
         if kind == PENDING {
             let left: Option<u64> = .None
             if wait_ms is .Some(ms) {
-                let gone = std.perf.now_ns() - start
+                let gone = std.sys.Clock.now() - start
                 if gone >= ms * 1_000_000 { return .None }
                 left = .Some(ms * 1_000_000 - gone)
             }
