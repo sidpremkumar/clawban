@@ -68,7 +68,7 @@ test "each tool for missions, canvases, inbox and Grafana holds a call to its sc
         let is_mine: bool = tool.family is .Missions | .Canvases | .Grafana || tool.name is "tell_mate" | "inbox" | "inbox_resolve"
         if !is_mine || does(world(), tool.name, "{}").why.starts_with("Unknown tool") { continue }
         let mission: data.MissionRow = beds(match tool.name { "review_plan" => .Approve, "check_result" => .Checks, "stage_proof" => .Build, _ => .Planning })
-        mission.mission.questions = [a_question(1, "x")]
+        mission.mission.questions = [a_waiting_question(1, "x")]
         let e: Easel = easel([a_canvas("plan", "Plan")])
         e.w.inbox = [an_inbox_row("x", "Login")]
         e.pages = on_garden([mission])

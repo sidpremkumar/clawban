@@ -6,7 +6,7 @@ const MATE: data.Caller = .MissionMate { board: base.Id<base.of.Board> { uuid: s
 
 fn who(thread: str) -> json.Kept<data.Coordinator> { json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }) }
 fn planned(number: u64, title: str) -> data.Mission { data.Mission { goal: "$title for good", id: n<base.of.Mission>(number), phase: .Planning, title: title.clone() } }
-fn a_question(number: u64, text: str) -> json.Kept<data.Question> { json.keep(data.Question { id: n<base.of.Question>(number), question: text.clone() }) }
+fn a_waiting_question(number: u64, text: str) -> json.Kept<data.Question> { json.keep(data.Question { id: n<base.of.Question>(number), question: text.clone() }) }
 fn a_decision(number: u32, question: str, answer: str) -> json.Kept<data.Decision> { json.keep(data.Decision { answer: answer.clone(), number, question: question.clone() }) }
 fn row(mission: data.Mission) -> data.MissionRow { data.MissionRow { done: 0, mission: mission.clone() } }
 
@@ -129,7 +129,7 @@ test "without a change an update only shows the mission" {
 
 test "everything an update brings goes to the engine as one change, the Continue first" {
     let m: data.Mission = planned(1, "Beds")
-    m.questions = [a_question(5, "How deep?"), a_question(6, "Which wood?")]
+    m.questions = [a_waiting_question(5, "How deep?"), a_waiting_question(6, "Which wood?")]
     let p: Plot = plot([row(m)])
     p.w.cards[1].mission_id = .Some(m.id)
     let did: Did = p.captain("update_mission", r#"{
@@ -178,7 +178,7 @@ test "what only the user decides, and what Clawban writes itself, no agent sets"
 
 test "a question the user answered in the chat is named by its place, its id or its text" {
     let m: data.Mission = planned(1, "Beds")
-    m.questions = [a_question(5, "How deep?"), a_question(6, "Which wood?")]
+    m.questions = [a_waiting_question(5, "How deep?"), a_waiting_question(6, "Which wood?")]
     let p: Plot = plot([row(m)])
     for (name, id) in [("\"q2\"", 6u64), ("2", 6), ("2.0", 6), ("\"which WOOD\"", 6), ("\"${n<base.of.Question>(5).text()}\"", 5), ("\" Q1 \"", 5)] {
         assert p.captain("update_mission", "{\"decided\":[{\"question\":$name,\"answer\":\"Yes\"},{\"question\":$name,\"answer\":\"No\"}]}").asked() == [.Answer { mission: m.id, question: n<base.of.Question>(id), answer: "Yes" }]
@@ -196,7 +196,7 @@ test "a question the user answered in the chat is named by its place, its id or 
 
 test "an update says what was recorded and who hears of it" {
     let m: data.Mission = planned(1, "Beds")
-    m.questions = [a_question(5, "How deep?")]
+    m.questions = [a_waiting_question(5, "How deep?")]
     let p: Plot = plot([data.MissionRow { next: [.Continue { wave: 2, stages: ["S2"], shared: true }, .Cancel(data.CancelPreview {})], ..row(m) }])
     p.after[0].mission.decisions = [a_decision(1, "How deep?", "30 cm")]
     let args: str = r#"{"continue":"s2","decided":[{"question":"Q1","answer":"30 cm"}],"pending_amendment":{"reason":"r","summary":"s"},"escapes":[{"stage":"S1","kind":"plan","description":"d"}]}"#
