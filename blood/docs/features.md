@@ -21,7 +21,7 @@ line here is open**, that is until every line says "merged".
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
-| What an agent waits with reaches the Bridge and its card | 6 | 6f | being built | – |
+| What an agent waits with reaches the Bridge and its card | 6 | 6f | in PR #620 | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | in PR #621 | – |
@@ -66,12 +66,13 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | being built | 790 / 390 |
 | Pull requests: files, threads, what the user does, a review board's queue and the chat beside it | 8 | 6d | not begun | 3,140 / 2,050 |
 | In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the Bridge and the pull requests | 8 | 6f, in the shared `Rows` | being built | – |
+| Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | being built | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
-| The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | being built | 265 / 85 |
+| The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | in PR #610 | 234 / 152 |

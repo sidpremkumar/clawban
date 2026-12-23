@@ -219,6 +219,9 @@ test "of hundreds only those near the view are drawn, and what is read again kee
     many[299].pull.title = "Another name"
     r.take(page([many], []))
     assert r.a.s.list.first() == place
+    r.a.s.list.to(0.0)
+    r.settle()
+    assert r.says("Pull request #399, Another name")
 }
 
 test "it says that it reads, why it can't, and that there are none, and keeps what it knew" {
