@@ -1,0 +1,14 @@
+/// The iPhone app: made-up boards behind the engine's interface, and the C functions its own view in UIKit calls.
+Package {
+    name: "ios"
+    caps: [.Clock]
+    entry: "ios.host"
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi { symbols: ["phone_*"] }
+}
