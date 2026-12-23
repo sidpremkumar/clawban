@@ -16,9 +16,14 @@
 //   clip TEXT (puts it on the app's own pasteboard) · shot NAME · ax NAME · press LABEL (through accessibility)
 //   expect WORDS (waits for them in the accessibility tree) · see WORDS (waits for them in the window's picture, which can be
 //   a few tenths of a second behind that tree: use it before a shot)
+//   gone WORDS (waits until they aren't in that tree)
 //   drop N (the display takes none of the next N frames) · turns MS LEAST MOST (fails unless the app looks for events that many
 //   times meanwhile)
 //   pixel X Y RRGGBB (waits until the window's picture has about that colour there)
+//   trap (the box to write in says that its caret is past its text, "!" is typed and Mention pressed: that traps in Blood) ·
+//   guard kill|stop (the process that watches the app) · flood BYTES (to standard error, on the main thread) · procs N (fails
+//   unless that many processes of the app run, guards too) · lacks WORDS (not in the accessibility tree now) · quit (as from the
+//   Dock or an updater; the app has to end by itself)
 //   cover on|off (as if other windows lay over it or not; it counts as seen until then) · hide · show · menu PATH (picks
 //   an item of the menu bar, such as View/Theme/Light) · pick PATH (the same in the right-click menu that opens next)
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
@@ -26,6 +31,8 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
+#include <libproc.h>
 #include <pthread.h>
 #include <spawn.h>
 #include <stdatomic.h>
@@ -45,6 +52,7 @@ static atomic_int g_drop, g_turns;
 enum { LIMIT_SECONDS = 120, FOCUS_SECONDS = 10, PER_SECOND = 120 };
 
 static bool give_back(void);
+static void mark(const char *name) { close(open([NSString stringWithFormat:@"%s/%s", getenv("DRIVE_OUT") ?: ".", name].fileSystemRepresentation, O_CREAT | O_WRONLY, 0644)); }
 
 // Whoever ends the run holds this for good, so that no other thread ends it halfway through giving the keyboard back.
 static pthread_mutex_t g_ending = PTHREAD_MUTEX_INITIALIZER;
@@ -52,6 +60,8 @@ static pthread_mutex_t g_ending = PTHREAD_MUTEX_INITIALIZER;
 _Noreturn static void stop(int code, const char *why, const char *what) {
     pthread_mutex_lock(&g_ending);
     fprintf(stderr, "drive: %s%s\n", why, what);
+    // For play.sh, which can't ask a copy that it didn't start itself.
+    mark("failed");
     give_back();
     _exit(code);
 }
@@ -142,6 +152,8 @@ static void stay_behind(void) {
     replace(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL f) { (void)app, (void)f; });
     replace(NSApplication.class, @selector(activate), ^(id app) { (void)app; });
     replace(NSWindow.class, @selector(makeKeyWindow), ^(id w) { (void)w; });
+    // An alert would lie over the user's windows.
+    replace(NSWindow.class, @selector(setLevel:), ^(NSWindow *w, NSWindowLevel level) { (void)w, (void)level; });
     // They lie under the user's windows, which must not count, or the app would draw nothing.
     replace(NSWindow.class, @selector(occlusionState), ^NSWindowOcclusionState(NSWindow *w) {
         return w.isVisible && !g_covered ? NSWindowOcclusionStateVisible : 0;
@@ -286,6 +298,41 @@ static void turns(int ms, int least, int most) {
     if (many < least || many > most) stop(1, "that is too few or too many", "");
 }
 
+// MARK: Faults
+
+// Our own process and others of the same program; the one that isn't us is the guard.
+static int same_program(pid_t *other) {
+    char own[PROC_PIDPATHINFO_MAXSIZE] = "", path[PROC_PIDPATHINFO_MAXSIZE];
+    pid_t all[8192];
+    proc_pidpath(getpid(), own, sizeof own);
+    int n = proc_listallpids(all, sizeof all), found = 0;
+    for (int i = 0; i < n; i++) {
+        if (proc_pidpath(all[i], path, sizeof path) <= 0 || strcmp(path, own)) continue;
+        found++;
+        if (all[i] != getpid()) *other = all[i];
+    }
+    return found;
+}
+
+static bool asked_by_app(void *from) { Dl_info info; return dladdr(from, &info) && strstr(info.dli_fname, "/Contents/MacOS/"); }
+
+// Only what the app itself asks for is wrong, so AppKit goes on working.
+static void plant_trap(void) {
+    Class box = NSClassFromString(@"Composer");
+    NSString *(*string)(id, SEL) = (void *)class_getMethodImplementation(box, @selector(string));
+    NSRange (*selected)(id, SEL) = (void *)class_getMethodImplementation(box, @selector(selectedRange));
+    __block int longer = 0;
+    class_replaceMethod(box, @selector(selectedRange), imp_implementationWithBlock(^NSRange(id t) {
+        if (!asked_by_app(__builtin_return_address(0))) return selected(t, @selector(selectedRange));
+        longer = 2;
+        return NSMakeRange(string(t, @selector(string)).length + 1, 0);
+    }), "{_NSRange=QQ}@:");
+    class_replaceMethod(box, @selector(string), imp_implementationWithBlock(^NSString *(id t) {
+        NSString *real = string(t, @selector(string));
+        return longer > 0 && asked_by_app(__builtin_return_address(0)) ? longer--, [real stringByAppendingString:@"x"] : real;
+    }), "@@:");
+}
+
 // MARK: The script
 
 static void find_window(NSString *title) {
@@ -308,7 +355,7 @@ static void eyes(NSString *what, NSString *name) {
     if ([what isEqual:@"shot"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", [NSString stringWithFormat:@"%@/%@.png", out, name]]];
     if ([what isEqual:@"pixel"]) args = [[args arrayByAddingObject:g_win.title ?: @""] arrayByAddingObjectsFromArray:[name componentsSeparatedByString:@" "]];
     if ([what isEqual:@"see"]) args = [args arrayByAddingObjectsFromArray:@[g_win.title ?: @"", name]];
-    if ([what isEqual:@"press"] || [what isEqual:@"expect"]) args = [args arrayByAddingObject:name];
+    if ([what isEqual:@"press"] || [what isEqual:@"expect"] || [what isEqual:@"gone"]) args = [args arrayByAddingObject:name];
     char *argv[8] = { 0 };
     for (NSUInteger i = 0; i < args.count; i++) argv[i] = strdup(args[i].UTF8String);
     posix_spawn_file_actions_t files;
@@ -357,14 +404,33 @@ static void run_line(NSString *line) {
     double a = 0, b = 0, c = 0, d = 0;
     sscanf(words.UTF8String, "%lf %lf %lf %lf", &a, &b, &c, &d);
     bool (^is)(NSString *) = ^bool(NSString *what) { return [name isEqual:what]; };
-    if (!name.length || [name hasPrefix:@"#"] || is(@"launch")) return;
+    if (!name.length || [name hasPrefix:@"#"] || is(@"launch") || is(@"again") || is(@"updated") || is(@"installed")) return;
     if (is(@"win")) find_window(words);
     else if (is(@"wait")) usleep((useconds_t)(a * 1000));
     else if (is(@"say")) fprintf(stderr, "drive: %s\n", words.UTF8String);
     else if (!g_win) stop(1, "name a window with win before ", name.UTF8String);
-    else if (is(@"shot") || is(@"ax") || is(@"press") || is(@"pixel") || is(@"expect") || is(@"see")) eyes(name, words);
+    else if (is(@"shot") || is(@"ax") || is(@"press") || is(@"pixel") || is(@"expect") || is(@"gone") || is(@"see")) eyes(name, words);
     else if (is(@"size")) on_main(^{ [g_win setContentSize:NSMakeSize(a, b)]; });
-    else if (is(@"cover")) on_main(^{ g_covered = [words isEqual:@"on"], tell_seen(); });
+    else if (is(@"trap")) {
+        on_main(^{ plant_trap(), key(0, 0, @"!"); });
+        eyes(@"press", @"Mention");
+        usleep(5000000), stop(1, "it didn't trap", "");
+    }
+    else if (is(@"flood")) on_main(^{ for (int i = 0; i < a; i += 1000) dprintf(2, "%999d\n", i); });
+    else if (is(@"procs") || is(@"guard")) {
+        pid_t guard = 0;
+        int many = same_program(&guard);
+        if (is(@"procs") && many != (int)a) stop(1, "processes of the app: ", @(many).stringValue.UTF8String);
+        if (is(@"guard") && (!guard || kill(guard, [words isEqual:@"stop"] ? SIGSTOP : SIGKILL))) stop(1, "there is no guard", "");
+        usleep(200000);
+    } else if (is(@"lacks")) {
+        eyes(@"ax", @"lacks");
+        NSString *tree = [NSString stringWithContentsOfFile:[@(getenv("DRIVE_OUT") ?: ".") stringByAppendingPathComponent:@"lacks.ax"] encoding:NSUTF8StringEncoding error:NULL];
+        if (!tree.length || [tree containsString:words]) stop(1, "it shouldn't say: ", words.UTF8String);
+    } else if (is(@"quit")) {
+        mark("done"), on_main(^{ [NSApp terminate:nil]; });
+        usleep(10000000), stop(1, "it didn't quit", "");
+    } else if (is(@"cover")) on_main(^{ g_covered = [words isEqual:@"on"], tell_seen(); });
     else if (is(@"hide")) on_main(^{ [g_win orderOut:nil], tell_seen(); });
     else if (is(@"show")) on_main(^{ [g_win orderFront:nil], tell_seen(); });
     else if (is(@"menu")) on_main(^{ choose(NSApp.mainMenu, words); });
@@ -420,6 +486,7 @@ __attribute__((constructor)) static void start(void) {
         if (atomic_load(&g_drop) > 0) stop(1, "frames were to be dropped, but the app never asked for that many", "");
         pthread_mutex_lock(&g_ending);
         if (!give_back()) _exit(1);
+        mark("done");
         on_main(^{ [g_clip releaseGlobally]; });
         exit(0);
     });

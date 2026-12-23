@@ -108,3 +108,9 @@ test "a command, its answer and an event read back as they were sent" {
     let news: Reply = .News(News { engine: "e", last: 4, events: [.Changed(.Card(card)), .Changed(.Boards), .Wished { number: 5, wish: .ComeForward(.Card(card)) }] })
     assert std.json.decode<Reply>(std.json.encode<Reply>(news))? == news
 }
+
+test "rows from before review boards, sync troubles and addresses still read" {
+    let row = std.json.decode<BoardRow>("{\"id\":\"00000000-0000-4000-8000-0000000000B1\",\"name\":\"Garden\",\"symbol\":\"leaf\"}")?
+    assert row.name == "Garden" && row.review is .None && row.trouble is .None
+    assert std.json.decode<Named>("{\"id\":\"p\",\"name\":\"Rain\"}")?.url is .None
+}

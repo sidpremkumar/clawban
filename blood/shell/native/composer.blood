@@ -16,24 +16,32 @@ pub extern service Composers {
     fn text(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_text";
     fn links(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_links";
     fn pasted(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_pasted";
+    fn picture(host: u64, slot: u32, mut out: [u8]) -> u64 = "shell_composer_picture";
+    fn folder(mut out: [u8]) -> u64 = "shell_composer_folder";
     fn selected(host: u64, slot: u32) -> u64 = "shell_composer_selected";
     fn edited(host: u64, slot: u32) -> u64 = "shell_composer_edited";
     fn height(host: u64, slot: u32) -> f32 = "shell_composer_height";
 }
 
-/// Reads text of any length: `read` copies it when it fits, and answers how long it is.
-priv fn read_text(read: |mut [u8]| -> u64) -> str {
+priv fn read_text(read: |mut [u8]| -> u64) -> str { std.text.from_utf8_lossy(read_bytes(read)) }
+
+/// Reads something of any length: `read` copies it when it fits, and answers how long it is.
+priv fn read_bytes(read: |mut [u8]| -> u64) -> Vec<u8> {
     let room: u64 = 1024
     loop {
         let bytes: Vec<u8> = Vec.filled(room, 0)
         let n = read(mut bytes)
-        if n <= room { return std.text.from_utf8_lossy(bytes[..n]) }
+        if n <= room {
+            bytes.truncate(n)
+            return bytes
+        }
         room = n
     }
 }
 
 /// Does one order to the box in `slot`, which it makes when there is none.
-pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composers } {
+pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composers, std.sys.Fs } {
+    if order is .Forget { path } { return forget(path) }
     Composers.open(host, slot)
     match order {
         .Dress { label, hint, points, colors } => {
@@ -51,11 +59,18 @@ pub fn compose(host: u64, slot: u32, order: kit.composer.Order) needs { Composer
         .List { open } => Composers.list(host, slot, if open { 1 } else { 0 })
         .Focus => Composers.focus(host, slot)
         .Close => Composers.close(host, slot)
+        .Forget { .. } => {}
     }
 }
 
+/// Removes a draft's pasted picture. It needs no box, nor a window.
+fn forget(path: str) needs { Composers, std.sys.Fs } {
+    // One that can't be removed stays private, and macOS clears its temporary folder by itself.
+    let _ = forget_picture(read_text({ mut b => Composers.folder(mut b) }), path)
+}
+
 /// What someone did in the window's boxes since the last time this was asked, each with its slot.
-pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers } {
+pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers, std.sys.Fs, std.sys.Random } {
     let out: Vec<(u32, kit.composer.Heard)> = []
     let slots = read_text({ mut b => Composers.slots(host, mut b) })
     for name in std.text.split_views(slots, "\u{1e}") {
@@ -75,12 +90,35 @@ pub fn composed(host: u64) -> Vec<(u32, kit.composer.Heard)> needs { Composers }
                 8 => .Tab
                 9 => .Escape
                 10 => .Focus
-                _ => .Blur
+                11 => .Blur
+                12 => .PictureComing
+                _ => .PastePicture {
+                    path: keep_picture(read_text({ mut b => Composers.folder(mut b) }), read_bytes({ mut b => Composers.picture(host, slot, mut b) })) ?? ""
+                }
             }
             out.push((slot, move heard))
         }
     }
     out
+}
+
+/// Saves a pasted picture for whoever sends it, and answers where, if it could. Nothing else saves in this folder, so what a killed save left
+/// goes first.
+fn keep_picture(dir: str, png: [u8]) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
+    if png.len() == 0 { return .None }
+    try {
+        let folder = files.Folder.open(dir)?
+        folder.clear_leftovers()?
+        let name = "${std.text.to_hex(std.sys.Random.bytes(16)?)}.png"
+        folder.save(name, png, .Ordered)?
+        .Some(std.path.join(dir, name))
+    } catch { files.Failed { .. } | std.os.Errno { .. } => .None }
+}
+
+/// Removes a pasted picture. A path that leads out of `dir` is no name for `files`, so any other file stays.
+fn forget_picture(dir: str, path: str) -> bool needs { std.sys.Fs } {
+    let name = path.strip_prefix("$dir/") catch { std.NotFound { .. } => return false }
+    try { files.Folder.open(dir)?.remove(name)?; true } catch { files.Failed { .. } => false }
 }
 
 priv fn text_of(host: u64, slot: u32) -> kit.composer.Heard needs { Composers } {

@@ -14,8 +14,8 @@ clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit
 #import <objc/runtime.h>
 #include <pthread.h>
 void shell_start(void), shell_watch(uint64_t), shell_bar(const uint8_t *, size_t), shell_drain(void);
-typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius; uint32_t over; } SlotAt;
-void shell_slots_place(uint64_t, const SlotAt *, size_t, uint64_t), shell_moving_run(uint64_t, uint64_t);
+typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut[4], light; } SlotAt;
+void shell_slots_place(uint64_t, const SlotAt *, size_t), shell_moving_run(uint64_t, uint64_t);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
 uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t);
@@ -61,14 +61,22 @@ static void draw_twice(uint64_t host) {
         shell_slot_put(host, 2, view);
     }
     SlotAt at[] = { { .slot = 2, .shown = 1, .w = 50, .h = 50 }, { .slot = MOVING_SLOTS, .shown = 1, .x = 60, .w = 9, .h = 9 } };
-    shell_slots_place(host, at, 2, 0);
+    shell_slots_place(host, at, 2);
     shell_moving_run(host, 1);
     @autoreleasepool { for (NSView *slot in g_open.contentView.subviews) if ([slot.subviews.firstObject isKindOfClass:ShellMoving.class]) [g_made addObject:slot], [g_made addObject:slot.subviews.firstObject]; }
     shell_slot_put(host, 2, nil);
-    shell_slots_place(host, at, 0, 0);
+    shell_slots_place(host, at, 0);
 }
 
 static NSUInteger left(void) { @autoreleasepool { return g_made.allObjects.count; } }
+// The same after a turn's drain, and up to 2 s of the loop's own waiting: AppKit keeps a box that was in a window until the work is
+// done that it put off for then.
+static NSUInteger left_after_a_rest(void) {
+    shell_drain();
+    for (double end = CACurrentMediaTime() + 2; left() > 1 && CACurrentMediaTime() < end;)
+        @autoreleasepool { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]]; }
+    return left();
+}
 
 // Another thread wakes the loop and lives on: shell_drain is for the main one only.
 static dispatch_semaphore_t g_woke, g_done;
@@ -105,12 +113,11 @@ int main(void) {
     }
     turn(1);
     NSUInteger before = left();
-    shell_drain();
     // The menu bar keeps the menu it has.
-    NSUInteger after = left();
+    NSUInteger after = left_after_a_rest();
     // More than app.m has places for at a time.
     for (uint64_t host = 2; host <= 40; host++) turn(host), shell_drain();
-    NSUInteger closed = left();
+    NSUInteger closed = left_after_a_rest();
     @autoreleasepool {
         g_open = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
         g_open.releasedWhenClosed = NO;
