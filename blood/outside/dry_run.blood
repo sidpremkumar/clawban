@@ -17,6 +17,7 @@ pub layer DryRun: Web, Sockets, Programs, Others, Desktop needs { Web, Sockets, 
     }
     fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed } { Sockets.next(socket, wait_ms)? }
     fn close(socket: u64) { Sockets.close(socket) }
+    fn find(tool: str) -> Option<str> { Programs.find(tool) }
     fn run(what: Run) -> Ran fails { Failed } {
         if !what.reads { fail stopped("run ${what.tool}") }
         Programs.run(what)?
@@ -28,6 +29,7 @@ pub layer DryRun: Web, Sockets, Programs, Others, Desktop needs { Web, Sockets, 
     fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed } { Programs.next_line(program, wait_ms)? }
     fn stop(program: u64) { Programs.stop(program) }
     fn load(path: str) -> Option<Vec<u8>> fails { Failed } { Others.load(path)? }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<Part> fails { Failed } { Others.part(path, under, from, most)? }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed } { fail stopped("change another program's file") }
     fn grant(wish: data.Wish) -> bool fails { Failed } {
         if !(wish is .HasApp(_)) { fail stopped("ask the Mac for that") }

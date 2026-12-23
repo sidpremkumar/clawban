@@ -78,8 +78,8 @@ pub fn read_fault(printed: str) -> Option<Fault> {
 }
 
 /// The whole report. `ran_s` is how long the app had been open.
-pub fn Fault.text(f: Fault, at: std.time.Timestamp, ran_s: u64) -> str {
+pub fn Fault.text(f: Fault, at: base.Moment, ran_s: i64) -> str {
     let calls = if f.calls.is_empty() { "unknown" } else { std.text.join(f.calls, "\n  ") }
     let place = if f.place.is_empty() { "unknown" } else { f.place.clone() }
-    "When: ${std.time.format_rfc3339(at)}\nWhat: ${f.what}\nWhere: $place\nOpen for: $ran_s s\nCalls:\n  $calls\n"
+    "When: ${at.text()}\nWhat: ${f.what}\nWhere: $place\nOpen for: $ran_s s\nCalls:\n  $calls\n"
 }

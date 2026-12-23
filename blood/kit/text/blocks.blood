@@ -141,13 +141,13 @@ pub fn parse_blocks(text: str) -> Vec<Block> {
 priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
 
 /// How wide the white space a line starts with is; a tab counts as 4.
-priv fn indent_of(line: str) -> u64 {
+priv fn indent_of(line: view str) -> u64 {
     let wide: u64 = 0
     for i in 0..line.skip_bytes(0, is_blank) { wide += if line.byte(i) == '\t' { 4 } else { 1 } }
     wide
 }
 
-priv fn without_return(line: str) -> view str { if line.ends_with("\r") { line[..line.len() - 1] } else { line } }
+priv fn without_return(line: view str) -> view str { if line.ends_with("\r") { line[..line.len() - 1] } else { line } }
 
 priv fn without_indent(line: str, width: u64) -> view str {
     let i: u64 = 0
@@ -159,9 +159,10 @@ priv fn without_indent(line: str, width: u64) -> view str {
     line[i..]
 }
 
-priv struct Fence { mark: u8, count: u64, language: str, indent: u64 }
+/// How a block of code was opened.
+pub struct Fence { mark: u8, count: u64, language: str, indent: u64 }
 
-priv fn Fence.open(line: str) -> Option<Fence> {
+pub fn Fence.open(line: view str) -> Option<Fence> {
     let text: view str = line.trim_view()
     if text.is_empty() || (text.byte(0) != '`' && text.byte(0) != '~') { return .None }
     let count = after_run(text, 0)
@@ -172,7 +173,7 @@ priv fn Fence.open(line: str) -> Option<Fence> {
     .Some(Fence { mark: text.byte(0), count, language: words.get_cloned(0) ?? "", indent: indent_of(line) })
 }
 
-priv fn Fence.closes(f: Fence, line: str) -> bool {
+pub fn Fence.closes(f: Fence, line: view str) -> bool {
     let text: view str = line.trim_view()
     text.len() >= f.count && text.byte(0) == f.mark && after_run(text, 0) == text.len()
 }
@@ -204,8 +205,11 @@ priv fn quoted(line: str) -> Option<str> {
     if text.starts_with(">") { .Some("${text[1..]}") } else { .None }
 }
 
+/// Whether a line starts an item of a list.
+pub fn starts_item(line: view str) -> bool { list_item(line) is .Some(_) }
+
 /// The number of a list's item, if it has one, and its text.
-priv fn list_item(line: str) -> Option<(Option<u64>, str)> {
+priv fn list_item(line: view str) -> Option<(Option<u64>, str)> {
     let text: view str = line.trim_view()
     let first = text.byte(0)
     let at: u64 = 1
