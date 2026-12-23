@@ -272,7 +272,7 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
                 // A program may go elsewhere later, so the folder an agent was started in stays.
                 let folder = if known.is_none() { program.folder.clone() } else { "" }
                 let pane = known ?? data.RexPane {
-                    agent_id: base.TextId<base.of.Agent> { text: new_agent()? }, block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
+                    agent_id: base.agent_id(std.Uuid.v4() catch { _ => fail refused("This Mac gave no random numbers.") }), block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
                     session_id: base.TextId<base.of.RexSession> { text: session.clone() }, window_id: base.TextId<base.of.RexWindow> { text: window.id.clone() }
                 }
                 pane.pane_count = .Some(window.blocks.len().to_u32())
@@ -289,10 +289,6 @@ fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     if trouble is .Some(e) { if all.is_empty() { fail e } }
     all.sort_by_key({ one => (one.0.clone(), one.1.clone(), one.2.clone()) })
     [thread.clone() for (_, _, _, thread) in all]
-}
-
-priv fn new_agent() -> str needs { std.sys.Random } fails { outside.Failed } {
-    "cb_${std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail refused("This Mac gave no random bytes.") })}"
 }
 
 /// The command line that the names around a pane tell of, else Claude Code.
