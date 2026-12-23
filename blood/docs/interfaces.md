@@ -111,6 +111,7 @@ where its packages' rows add up to more.
 | `screens.canvases` | Canvases, and drawing one as a picture | the same | 8 | 900 | 281 |
 | `screens.bridge` | The Bridge | the same | 8 | 900 | 281 |
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
+| `screens.pick` | The menu of models, and the list of rows of which one is picked, for the other screens | `data`, `kit` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | the same | 8 | 500 | 167 |
 | `ios` | The iPhone app | `data`, `kit`, `shell` | 9 | 3,000 | 1,000 |
@@ -236,6 +237,8 @@ where its packages' rows add up to more.
   `monitor.Carries`: the engine does the command as Clawban, and what is outside is done on the caller's thread. When the rules made
   something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds
   up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
+- **`Read.Sessions(words)` is what a new session's words are about**: cards with an agent, with why (`LikeWhy`), and in `ticket` an issue
+  they name that no card has. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
