@@ -36,7 +36,8 @@ pub layer Sync: data.SyncRules {
         match command {
             .Noticed(.Issues { board, issues, states, milestones, read_at }) => {
                 let remote: Remote = Remote { board, issues: issues.clone(), states: states.clone(), milestones: milestones.clone(), read_at }
-                for push in pull(mut boards, remote, now, mut notes) { next.push(.Card(.PushIssue(push))) }
+                let todo: Vec<data.IssuePush> = pull(mut boards, remote, now, mut notes)
+                for push in move todo { next.push(.Card(.PushIssue(push))) }
             }
             .Noticed(.IssuePushed { push, went }) => { if settle(mut boards, push, went, now) is .Some(told) { notes.push(told) } }
             .Card(.PushIssue(_)) => { next.push(command.clone()) }
@@ -48,7 +49,6 @@ pub layer Sync: data.SyncRules {
 
 /// What `pull` looks things up in.
 priv struct Look {
-    board: str
     seen: data.Seen
     agreed: Map<str, json.Kept<data.AgreedIssue>>
     /// The missions that sync with a milestone of the board's project, and those milestones that Linear still has.
@@ -120,7 +120,8 @@ priv fn pull(mut boards: data.Workspace, remote: Remote, now: data.Now, mut told
         let known: base.Moment = own.value.remote_updated_at ?? base.Moment { ms: 0 }
         let is_fresh: bool = known.ms > remote.read_at.minus(LAG).ms
         let .Some(at) = there else {
-            if is_fresh { continue }
+            // Linked, imported or edited here since the list was asked for: the next one tells.
+            if is_fresh || card.updated_at.ms >= remote.read_at.ms { continue }
             // The user's change still goes to the issue, wherever it is now.
             if card.dirty { push.change = differing(push.sent, agreed_on(look, own.value.issue_id.text)) }
             if !is_empty(push.change) { send.push(push) } else if !is_working(card) { gone.push(i) }
@@ -177,14 +178,14 @@ priv fn a_look(boards: data.Workspace, link: data.LinearLink, remote: Remote, se
     let board: str = remote.board.text()
     let synced: Vec<(base.Id<base.of.Mission>, str)> = []
     if boards.missions.get_view(board) is .Some(missions) {
-        for mission in missions {
+        for mission in missions[..] {
             let .Some(to) = mission.value.linear.clone() else { continue }
             if !mission.value.sync_to_linear || mission.value.phase == .Cancelled || link.project_id != .Some(to.value.project_id.clone()) { continue }
             synced.push((mission.value.id, to.value.milestone_id.text.clone()))
         }
     }
     let confirmed: Vec<str> = if remote.milestones is .Some(all) { [m.id.clone() for m in all] } else { [] }
-    Look { agreed: boards.linear_sync.get_cloned_str(board) ?? Map.new(), board, confirmed, seen: seen.clone(), synced }
+    Look { agreed: boards.linear_sync.get_cloned_str(board) ?? Map.new(), confirmed, seen: seen.clone(), synced }
 }
 
 priv fn agreed_on(look: Look, issue: str) -> Option<data.AgreedIssue> {
@@ -229,10 +230,10 @@ priv fn differing(fields: data.AgreedIssue, last: Option<data.AgreedIssue>) -> d
 
 // Merging
 
-priv enum Side { Nobody, Card, Issue }
+@derive(Copy) priv enum Whose { Nobody, Card, Issue }
 
 /// Whose value counts. `is_newer` decides when nothing was agreed on: then only the time tells whether Linear changed.
-priv fn side<T: Eq>(ours: T, theirs: T, last: Option<T>, is_dirty: bool, is_newer: bool) -> Side {
+priv fn side<T: Eq + std.Clone>(ours: T, theirs: T, last: Option<T>, is_dirty: bool, is_newer: bool) -> Whose {
     if ours == theirs { return .Nobody }
     if is_dirty && last != .Some(ours.clone()) { return .Card }
     if if last is .Some(old) { old != theirs } else { is_newer } { .Issue } else { .Nobody }
@@ -278,7 +279,7 @@ priv fn merge(mut boards: data.Workspace, i: u64, b: u64, issue: data.Issue, mut
     link.value.pinned_state_id = .None
     if ours.state.is_some() && theirs.state.is_some() && ours.state != theirs.state {
         let old: Option<Option<base.TextId<base.of.LinearState>>> = if last is .Some(l) { if l.state.is_some() { .Some(l.state.clone()) } else { .None } } else { .None }
-        let whose: Side = side<Option<base.TextId<base.of.LinearState>>>(ours.state, theirs.state, old, card.dirty && !(is_pinned && had_pin), is_newer)
+        let whose: Whose = side<Option<base.TextId<base.of.LinearState>>>(ours.state, theirs.state, old, card.dirty && !(is_pinned && had_pin), is_newer)
         if whose is .Card {
             push.change.state = ours.state.clone()
             if last is .Some(l) { next.state = l.state.clone() }
@@ -308,6 +309,8 @@ priv fn merge(mut boards: data.Workspace, i: u64, b: u64, issue: data.Issue, mut
     card.linear = .Some(link)
     boards.cards[i].value = card
     take_over(mut boards, i, b, take, issue.link.remote_updated_at, look.seen)
+    // With what has just come in, which is no edit made since.
+    push.sent = card_fields(boards.cards[i].value, boards.boards[b].value, look.seen)
     // Without an earlier agreement there is none until the card's side has arrived.
     if is_settled || last.is_some() { agree(mut look.agreed, id, next) }
 }
@@ -329,7 +332,7 @@ priv fn take_over(mut boards: data.Workspace, i: u64, b: u64, take: data.IssueCh
         if column_of(columns, state.text) is .Some(to) {
             if columns[to].value.id != card.column_id {
                 let from: str = "?"
-                for column in columns { if column.value.id == card.column_id { from = column.value.name.clone() } }
+                for column in columns[..] { if column.value.id == card.column_id { from = column.value.name.clone() } }
                 card.last_move = .Some(json.keep(data.CardMove { at: seen.at, by: MOVED, from, to: columns[to].value.name.clone() }))
                 card.sort_order = top(boards, columns[to].value.id)
                 card.column_id = columns[to].value.id
@@ -558,7 +561,7 @@ priv fn keep_agreed(mut boards: data.Workspace, board: base.Id<base.of.Board>, a
     let left: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
     for key in agreed.keys() {
         if !wanted.contains(key) && !starts.any({ s => key.starts_with(s) }) { continue }
-        if agreed.get_cloned_str(key) is .Some(kept) { left.insert(key, kept) }
+        if agreed.get_cloned_str(key) is .Some(kept) { left.insert(key.clone(), kept.clone()) }
     }
     boards.linear_sync.insert(board.text(), left)
 }

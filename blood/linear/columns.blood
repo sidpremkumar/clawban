@@ -56,9 +56,10 @@ priv fn match_columns(mut boards: data.Workspace, b: u64, states: Vec<data.Named
         if column_of(columns, state.id) is .Some(at) { after = at + 1; continue }
         let .Some(id) = fresh<base.of.Column>(now, mut used) else { return }
         let role: data.ColumnRole = role_of(state)
-        columns.insert(after, json.keep(data.Column {
+        let new: json.Kept<data.Column> = json.keep(data.Column {
             color_hex: state.color.clone(), hidden: role == .Canceled, id, linear_state_id: state_id(state.id), name: state.name.clone(), role
-        }))
+        })
+        columns.insert(after, new) catch { std.NotFound => return }
         after += 1
     }
     let board: base.Id<base.of.Board> = boards.boards[b].value.id

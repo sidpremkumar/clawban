@@ -7,38 +7,38 @@ what the clock starts belongs to `monitor`.
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `columns_mirror_states` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `reordered_columns_survive_reconcile` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `column_order_maps_the_shown_index_to_the_full_list` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_column_moves_to_an_index_among_the_shown` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_new_state_goes_after_its_linear_predecessor` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_removed_state_is_dropped` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `colors_follow_linear_and_the_users_pick_stays` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `pull_inserts_updates_and_removes` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_list_that_isnt_complete_removes_nothing` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `edited_cards_are_not_overwritten` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `both_sides_edits_to_different_fields_are_kept` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `without_a_snapshot_the_card_wins` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_moved_and_a_deleted_card_are_pushed` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_kept_title_is_neither_pushed_nor_overwritten` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `parent_labels_and_assignee_follow_linear_even_with_edits` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_pinned_card_ignores_linears_status` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `turning_auto_move_back_on_follows_linear` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `the_users_own_move_of_a_pinned_card_goes_to_linear` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `local_only_cards_are_left_alone_until_they_are_not` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_refused_change_is_undone_and_reported` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_change_that_couldnt_be_sent_is_kept_for_the_next_pass` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_edit_made_during_the_pass_is_kept_for_the_next` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_edit_to_an_issue_that_left_the_board_is_not_lost` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_moved_here_brings_its_issue` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_linear_wont_move_goes_back` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_and_its_issue_go_into_a_missions_milestone_together` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_unreported_milestone_does_not_clear_the_mission` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_milestone_linear_refuses_is_reported_without_undoing_the_card` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/sync_tests.rs` `roles_map_to_the_matching_linear_state` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/property_tests.rs` `a_second_plan_is_empty` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/property_tests.rs` `no_edit_is_dropped_without_a_word` | later: step 6: `linear`: the plan of a sync |
-| `clawban-integrations/src/linear/sync/property_tests.rs` `a_refused_edit_is_undone_and_reported` | later: step 6: `linear`: the plan of a sync |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `columns_mirror_states` | `linear/columns_tests.blood` "columns mirror the states: names and colours follow, and the user's order and own colour stay" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `reordered_columns_survive_reconcile` | `linear/columns_tests.blood` "columns mirror the states: names and colours follow, and the user's order and own colour stay" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `column_order_maps_the_shown_index_to_the_full_list` | `rules/boards_tests.blood` "a moved column goes before another one, or behind the last on show" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_column_moves_to_an_index_among_the_shown` | `rules/boards_tests.blood` "a moved column goes before another one, or behind the last on show" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_new_state_goes_after_its_linear_predecessor` | `linear/columns_tests.blood` "a new state goes after the one before it in Linear, and cards of a removed one to the first column" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_removed_state_is_dropped` | `linear/columns_tests.blood` "a new state goes after the one before it in Linear, and cards of a removed one to the first column" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `colors_follow_linear_and_the_users_pick_stays` | `linear/columns_tests.blood` "columns mirror the states: names and colours follow, and the user's order and own colour stay" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `pull_inserts_updates_and_removes` | `linear/sync_tests.blood` "a pull adds, changes and removes cards, and sends nothing back" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_list_that_isnt_complete_removes_nothing` | `linear/sync_tests.blood` "an edit to an issue that left the board isn't lost, and a card at work stays", `linear/sync_tests.blood` "a card linked, imported or made while Linear was read stays, though the list lacks its issue" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `edited_cards_are_not_overwritten` | `linear/sync_tests.blood` "what the user edited wins, what only Linear changed comes in, and both agree after one sync" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `both_sides_edits_to_different_fields_are_kept` | `linear/sync_tests.blood` "what the user edited wins, what only Linear changed comes in, and both agree after one sync" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `without_a_snapshot_the_card_wins` | `linear/sync_tests.blood` "without an earlier agreement the card wins, and a title that was kept apart stays" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_moved_and_a_deleted_card_are_pushed` | `linear/sync_tests.blood` "a moved and a deleted card are sent, and a closed one is gone on both sides" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_kept_title_is_neither_pushed_nor_overwritten` | `linear/sync_tests.blood` "without an earlier agreement the card wins, and a title that was kept apart stays" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `parent_labels_and_assignee_follow_linear_even_with_edits` | `linear/sync_tests.blood` "labels, parent, assignee and address follow Linear, also for a card with edits" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_pinned_card_ignores_linears_status` | `linear/sync_tests.blood` "a pinned card stays, notes where Linear has it, and only the user's own move is sent" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `turning_auto_move_back_on_follows_linear` | `linear/sync_tests.blood` "a pinned card stays, notes where Linear has it, and only the user's own move is sent" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `the_users_own_move_of_a_pinned_card_goes_to_linear` | `linear/sync_tests.blood` "a pinned card stays, notes where Linear has it, and only the user's own move is sent" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `local_only_cards_are_left_alone_until_they_are_not` | `linear/sync_tests.blood` "a local card is left alone until it isn't local, and then becomes one issue" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_refused_change_is_undone_and_reported` | `linear/sync_tests.blood` "what Linear refuses is undone, and the user is told" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_change_that_couldnt_be_sent_is_kept_for_the_next_pass` | `linear/sync_tests.blood` "a change that didn't get there, or nobody knows, is kept for the next sync" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_edit_made_during_the_pass_is_kept_for_the_next` | `linear/sync_tests.blood` "an edit made while a sync is under way is kept, and goes with the next one" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_edit_to_an_issue_that_left_the_board_is_not_lost` | `linear/sync_tests.blood` "an edit to an issue that left the board isn't lost, and a card at work stays" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_moved_here_brings_its_issue` | `linear/sync_tests.blood` "a card moved here brings its issue along with all it says, or goes back" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_linear_wont_move_goes_back` | `linear/sync_tests.blood` "a card moved here brings its issue along with all it says, or goes back" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_card_and_its_issue_go_into_a_missions_milestone_together` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `an_unreported_milestone_does_not_clear_the_mission` | `linear/sync_tests.blood` "a card and its issue go into a mission's milestone together, from either side" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `a_milestone_linear_refuses_is_reported_without_undoing_the_card` | `linear/sync_tests.blood` "a refused milestone is told without undoing the card, and a cancelled mission takes no card back" |
+| `clawban-integrations/src/linear/sync/sync_tests.rs` `roles_map_to_the_matching_linear_state` | `linear/columns_tests.blood` "a move on a board of the user's own finds the issue's state by the column's name, else by its role" |
+| `clawban-integrations/src/linear/sync/property_tests.rs` `a_second_plan_is_empty` | `linear/any_tests.blood` "any mix of edits on both sides settles in one sync, and none of the user's is lost without a word" |
+| `clawban-integrations/src/linear/sync/property_tests.rs` `no_edit_is_dropped_without_a_word` | `linear/any_tests.blood` "any mix of edits on both sides settles in one sync, and none of the user's is lost without a word" |
+| `clawban-integrations/src/linear/sync/property_tests.rs` `a_refused_edit_is_undone_and_reported` | `linear/any_tests.blood` "whatever Linear refuses is told by the card's name" |
 
 ## Asking Linear
 
