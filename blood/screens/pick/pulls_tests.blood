@@ -1,0 +1,43 @@
+namespace screens.pick
+
+priv fn pull(number: u64, state: data.PrState, repo: str = "acme/web") -> data.Pull {
+    data.Pull { checks: .Passing, number, review: .ReviewRequired, state, title: "Change $number", url: "https://github.com/$repo/pull/$number" }
+}
+priv fn numbers(pulls: Vec<data.Pull>) -> str { std.text.join(["${p.number}" for p in pulls], " ") }
+
+test "the most urgent pull request comes first, each once, and every filter keeps its own" {
+    let all = listed([
+        pull(10, .Merged), data.Pull { review: .Approved, ..pull(11, .Open) }, data.Pull { draft: true, ..pull(12, .Open) }, data.Pull { checks: .Failing, ..pull(20, .Open) }, pull(21, .Open)
+        data.Pull { review: .ChangesRequested, ..pull(22, .Open) }, pull(23, .Closed), data.Pull { review: .None, checks: .None, ..pull(13, .Open) }, data.Pull { url: "https://GitHub.com/Acme/web/pull/21/files", ..pull(21, .Open) }
+        // Checks that failed before it merged press nobody any more.
+        data.Pull { checks: .Failing, ..pull(9, .Merged) }
+    ])
+    assert numbers(all) == "20 21 13 22 11 12 10 9 23"
+    for (filter, kept) in [(Filter.All, numbers(all)), (.Open, "20 21 13 22 11 12"), (.NeedsReview, "21 13"), (.Failing, "20"), (.Merged, "10 9"), (.Closed, "23")] {
+        std.test.assert_eq(filter.title(), numbers(found(all, filter, "")), kept.clone())
+        assert filter.count(all) == found(all, filter, "").len()
+    }
+}
+
+test "a list offers only the filters that narrow it, and says what it has" {
+    let failing = data.Pull { checks: .Failing, ..pull(3, .Open) }
+    let cases: Vec<(Vec<data.Pull>, str, str)> = [
+        ([], "", ""), ([pull(1, .Open)], "", "1 open"), ([pull(1, .Merged), pull(2, .Merged)], "", "2 merged"), ([pull(1, .Open), pull(2, .Open), failing.clone()], "All Failing", "3 open · 1 failing")
+        ([pull(1, .Open), failing, pull(4, .Merged), pull(5, .Closed)], "All Open Failing Merged Closed", "2 open · 1 failing · 1 merged · 1 closed")
+    ]
+    for (all, offers, says) in cases { assert std.text.join([f.title() for f in filters(all)], " ") == offers && summary(all) == says }
+}
+
+test "a search finds what has all its words, in five hundred too" {
+    let all = listed([
+        data.Pull { branch: .Some("feat/oauth-login"), title: "Add OAuth login flow", ..pull(101, .Open) }
+        data.Pull { branch: .Some("fix/webhook"), title: "Fix billing webhook retry", ..pull(204, .Merged, "acme/api") }
+        data.Pull { branch: .Some("exp/login"), title: "Old login prototype", ..pull(309, .Closed) }
+    ])
+    for (filter, query, kept) in [
+        (Filter.All, "#204", "204"), (.All, "101", "101"), (.All, " WebHook ", "204"), (.All, "acme/api", "204"), (.All, "feat/oauth", "101"), (.All, "web login", "101 309"), (.All, "", "101 204 309")
+        (.Open, "login", "101"), (.Closed, "login", "309"), (.Merged, "login", "")
+    ] { std.test.assert_eq("$filter $query", numbers(found(all, filter, query)), kept.clone()) }
+    let many = listed([if n <= 3 { data.Pull { checks: .Failing, ..pull(n, .Open) } } else { pull(n, if n <= 15 { .Open } else if n <= 490 { .Merged } else { .Closed }) } for n in 1..501u64])
+    assert summary(many) == "15 open · 3 failing · 475 merged · 10 closed" && numbers(many).starts_with("3 2 1 15 14") && numbers(found(many, .Merged, "acme/web 42")).starts_with("442 429")
+}

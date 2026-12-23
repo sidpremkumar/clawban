@@ -117,15 +117,16 @@ test "an engine that dies is started again, and what is on screen is read anew" 
             set(state) { mut f =>
                 f.name = "Grove"
                 f.events.push(.Wished { number: 4, wish: .Badge(2) })
+                f.events.push(.Wished { number: 5, wish: .HasApp("a") })
                 f.events.push(.Changed(.Boards))
             }
-            ok.push(boards_of(next(l)) == "Grove")
+            ok.push(next(l) is .Some(.Wished { wish: .Badge(2) }) && boards_of(next(l)) == "Grove")
             for _ in 0..10_000 {
-                let is_answered = Shared.with_mutex(state) { mut f => f.answered.len() > 0 }
+                let is_answered = Shared.with_mutex(state) { mut f => f.answered.len() > 1 }
                 if is_answered { break }
                 moment()
             }
-            set(state) { mut f => ok.push(f.starts == 1 && f.answered == [(4, false)]) }
+            set(state) { mut f => ok.push(f.starts == 1 && f.answered == [(4, true), (5, false)]) }
             ok
         }
         assert !held.contains(false)
