@@ -239,6 +239,7 @@ budget in `scripts/budget.txt`.
 | `ui-state.json` | in `mac` | the Mac app | the Mac app |
 | `secrets.json`, 0600 | by name, through `outside.Secrets` | the engine | the engine |
 | `canvases/<id>.html` | the page | the engine | the engine |
+| `renders/<name>.png` | a canvas's picture nobody named a file for | the app, where `engine.draw` says | who asked for it |
 | `session-restarts.json` | `data.SessionRestarts` | the engine, for `outside.Restarts` | the engine |
 | `mcp.json`, 0600 | port and token | the MCP server | the bridge |
 
@@ -483,8 +484,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
 - **Nobody writes a file outside Clawban's own folder but through `outside.Others`**: Clove's `t3.json`, the Rex hooks, the command
   lines' tools. `save` makes no folder, or a repository that is gone would come back; `make_folder` does, below one that is there.
-  `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a drawn canvas is the app's
-  (`Desktop`).
+  `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
+  the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
+  refuses one in our own folder, behind a link, or in the place of what is no PNG.
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
@@ -573,7 +575,8 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `read_agent` | `Read.Chat` |
 | `detach_agent`, `settle_thread` | `AgentCommand.Detach`, `Settle`, which keeps the worktree |
 | `start_mate`, `set_mate` | `CrewCommand.Start`, `Seat` |
-| `tell_mate`, `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
+| `tell_mate` | `InboxCommand.Add`: an item for the user |
+| `tell_minion`, `tell_mission_mate` | `CrewCommand.Tell` |
 | `ask_board_mate` | `CrewCommand.Tell`, then `Read.Chat` until there is a reply |
 | `post_to_board`, `notify_user` | `CrewCommand.Post`, `NotifyUser` |
 | `inbox`, `inbox_resolve` | `InboxCommand.Add`, `Read.Inbox`; `Answer`, `Dismiss` (`by: mate` is `on_own`), `Withdraw`, `Discuss` |
@@ -583,8 +586,8 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `submit_plan`, `stage_proof` | `MissionCommand.Submit`, `Prove` |
 | `review_plan`, `check_result` | `MissionCommand.Review`, `Check` |
 | `canvas_publish`, `sketch`, `canvas_delete` | `CanvasCommand.Publish`, `ForMission`, `Delete` |
-| `canvas_get`, `canvas_list`, `get_canvases` | `Read.Canvas`, `Read.Board` |
-| `canvas_png` | `CanvasCommand.Draw` |
+| `canvas_get`, `canvas_list`, `get_canvases` | `Read.Canvas` with 0 minutes, which runs no query, `Read.Canvases`, `Read.Board` |
+| `canvas_png` | `CanvasCommand.Draw`; what came of it is `Answer.drawn` |
 | `link_canvas`, `unlink_canvas` | `CanvasCommand.Link`, `Unlink` |
 | `grafana_datasources`, `grafana_query` | `Read.Sources`, `Read.Query` |
 

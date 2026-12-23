@@ -16,8 +16,10 @@ namespace data
     /// The pull requests of a board's cards, or those of a review board.
     Pulls(base.Id<base.of.Board>)
     Pull(str)
-    /// A canvas's page, with what its queries found over the last `minutes`.
+    /// A canvas's page, with what its queries found over the last `minutes`. With 0 none is run.
     Canvas { canvas: base.TextId<base.of.Canvas>, minutes: u32 }
+    /// A board's canvases without their pages.
+    Canvases { board: base.Id<base.of.Board> }
     /// The newest `most` entries, or those before an entry.
     Chat { thread: base.TextId<base.of.Thread>, most: u32, before: Option<str> }
     /// Boards and cards that fit the words, then the threads and Linear's issues.
@@ -62,7 +64,7 @@ namespace data
 
 @derive(std.Json, Eq) pub enum Page {
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
-    Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
+    Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Canvases(CanvasesPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
     Pushes(Vec<base.Id<base.of.Card>>), Cards(Vec<Card>), Connections(Vec<ServiceRow>), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
@@ -232,18 +234,31 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
     Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
 }
 
+/// Where a stage is, read off its card.
+@derive(std.Json, Copy, Eq) pub enum Stand { NotStarted, Working, PrOpen, Merged }
+
 @derive(std.Json, Eq) pub struct StageRow {
-    pub card: Option<CardRow> = .None, pub stage: Stage
+    pub card: Option<CardRow> = .None
+    /// The last commit of its pull request, while that is open.
+    pub head: Option<str> = .None, pub stage: Stage
     /// Proof or criteria that no longer fit the head of the pull request, in words.
-    pub stale: Option<str> = .None, pub tag: str
+    pub stale: Option<str> = .None
+    /// Whether that is so of the proof itself.
+    pub stale_proof: bool = false, pub stands: Stand = .NotStarted, pub tag: str
     /// Whether everything it depends on is done.
     pub unblocked: bool
+    /// From 1. The stages of a wave run side by side.
+    pub wave: u32 = 1
 }
 
 @derive(std.Json, Eq) pub struct MissionRow {
     pub done: u32, pub mission: Mission
     /// What the user can do now, as the buttons say it.
     pub next: Vec<str> = [], pub stages: Vec<StageRow> = []
+    /// By the id of a passing criterion, how far its pull request has moved on since: `abc1234 → def5678`.
+    pub stale: Map<str, str> = Map.new()
+    /// What counts of the review: the worst of its own verdict and its lenses'.
+    pub verdict: Option<Verdict> = .None
 }
 
 @derive(std.Json, Eq) pub struct MissionsPage { pub crew: Vec<CrewMessage> = [], pub missions: Vec<MissionRow> = [] }
@@ -271,6 +286,35 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
     pub canvas: Canvas, pub html: str, pub results: Map<str, Series> = Map.new()
     /// By the query's name, why it found nothing.
     pub troubles: Map<str, str> = Map.new()
+}
+
+/// The mission a canvas was drawn for, or whose plan it is.
+@derive(std.Json, Eq) pub struct DrawnFor { pub id: base.Id<base.of.Mission>, pub is_open: bool, pub title: str }
+
+@derive(std.Json, Eq) pub struct CanvasRow { pub canvas: Canvas, pub mission: Option<DrawnFor> = .None }
+
+/// Favorites first, then the latest.
+@derive(std.Json, Eq) pub struct CanvasesPage { pub canvases: Vec<CanvasRow> = [], pub tidy: Vec<Tidy> = [] }
+
+/// Too many canvases for one who looks after them: the mate of `mission`, or everybody else on the board.
+@derive(std.Json, Eq) pub struct Tidy {
+    /// How many there are, and those that may go, the longest untouched first.
+    pub count: u64, pub mission: Option<base.Id<base.of.Mission>> = .None, pub old: Vec<Canvas>
+}
+
+/// The most canvases an agent is asked to tidy up by name.
+const NAMED_CANVASES: u64 = 8
+
+/// Asks an agent to tidy up.
+pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
+    let place: str = if t.mission.is_some() { "Your mission" } else { "This board" }
+    let lines: Vec<str> = ["Tidy up: $place has ${t.count} canvases now, which buries the ones that matter. Fold whatever is still useful from these into the main canvas (or one that replaces several), then delete the rest in one call with clawban_canvas_delete {ids: [...]}. ${fence.instruction()} Oldest first:"]
+    for i in 0..t.old.len() {
+        if i == NAMED_CANVASES { lines.push("- …and ${t.old.len() - NAMED_CANVASES} more (clawban_canvas_list)"); break }
+        let about: str = if t.old[i].summary is .Some(text) { ": $text" } else { "" }
+        lines.push("- ${fence.inline("${t.old[i].title}$about")} (id ${t.old[i].id.text}, updated ${at.since(t.old[i].updated_at).ago()})")
+    }
+    std.text.join(lines, "\n")
 }
 
 @derive(std.Json, Eq) pub struct ChatPage {

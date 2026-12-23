@@ -280,9 +280,16 @@ pub const INSTRUCTIONS: u32 = 28
     ForMission { mission: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>> }
     Link { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, title: Option<str> }
     Unlink { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
-    /// Draws it into a file, and onto a pull request when one is named.
-    Draw { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: Option<str>, width: u32, scale: u32, pull: Option<str> }
+    /// Draws it into a file, and onto a pull request when one is named. `path` is whole and ends in `.png`; without one Clawban picks a
+    /// place among its own files. `caption`, `alt` and `in_text`, which puts it into the description and not in a comment, are for `pull`.
+    Draw {
+        board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: Option<str>, width: u32, scale: u32, pull: Option<str>
+        part: Option<str> = .None, theme: DrawTheme = .App, caption: Option<str> = .None, alt: Option<str> = .None, in_text: bool = false
+    }
 }
+
+/// `App` is the theme the user has now.
+@derive(std.Json, Copy, Eq) pub enum DrawTheme { App, Light, Dark }
 
 /// What the user does comes first, then what a mission mate or the minion reports.
 @derive(std.Json, Eq) pub enum MissionCommand {
