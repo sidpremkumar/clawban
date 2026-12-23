@@ -1,0 +1,94 @@
+/// Stand-ins, so code that needs [[https.Https]] or [[https.Names]] is tested without any network.
+namespace httpskit
+
+/// One request's answer.
+pub enum Canned {
+    /// A status and a body, given out in these pieces.
+    Answer { status: u32, pieces: Vec<str> }
+    Failure(https.Error)
+}
+
+pub struct FakeState {
+    /// Every request so far, as it shows itself: without its secrets.
+    seen: Vec<str>
+    /// How far each request has been read.
+    steps: Map<u64, u64>
+    open: u64
+}
+
+priv fn fake_state() -> FakeState { FakeState { seen: [], steps: Map.new(), open: 0 } }
+
+/// What the fake was asked.
+pub shareable service FakeLog {
+    fn requests() -> Vec<str>;
+    /// Requests opened and not closed.
+    fn open_count() -> u64;
+}
+
+/// Answers the first request with the first of `answers`, and so on. One too many finds no host.
+pub layer https.Https.Canned(move answers: Vec<Canned>): https.Https, FakeLog {
+    let state: Shared<std.sync.Mutex<FakeState>> = Shared.new_mutex<FakeState>(fake_state())
+
+    fn open(request: https.Request) -> https.Handle fails { https.Error } {
+        let id = Shared.with_mutex(state) { mut s =>
+            s.seen.push("$request")
+            s.open += 1
+            s.steps.insert(s.seen.len(), 0)
+            s.seen.len()
+        }
+        https.Handle.stand_in(id)
+    }
+    fn next(mut h: https.Handle) -> https.Event fails { https.Error } {
+        let id = h.id()
+        let step = Shared.with_mutex(state) { mut s =>
+            let step = s.steps.lookup(id) ?? 0
+            s.steps.insert(id, step + 1)
+            step
+        }
+        match answers.get_cloned(id - 1) {
+            .Some(.Answer { status, pieces }) => {
+                if step == 0 { return .Head(https.Head { status, headers: Map.new() }) }
+                if step <= pieces.len() { return .Piece(std.bytes.of_str(pieces[step - 1])) }
+                .End
+            }
+            .Some(.Failure(error)) => fail error,
+            .None => fail .HostNotFound,
+        }
+    }
+    fn close(move h: https.Handle) {
+        let id = https.Handle.into_id(move h)
+        Shared.with_mutex(state) { mut s =>
+            let _ = s.steps.remove(id)
+            s.open -= 1
+        }
+    }
+    fn requests() -> Vec<str> { Shared.with_mutex(state) { mut s => s.seen.clone() } }
+    fn open_count() -> u64 { Shared.with_mutex(state) { mut s => s.open } }
+}
+
+/// Every name stands for `first` the first time it is asked, and for `then` afterwards: a server that rebinds.
+pub layer https.Names.Rebinding(move first: Vec<str>, move then: Vec<str>): https.Names, NamesLog {
+    let count: Shared<std.sync.Atomic<u64>> = Shared.new_atomic<u64>(0)
+
+    fn addresses(host: str, timeout_ms: u64) -> Vec<str> fails { https.Error } {
+        let before = Shared.with(count) { c => c.fetch_add(1, .SeqCst) }
+        if before == 0 { first.clone() } else { then.clone() }
+    }
+    fn lookups() -> u64 { Shared.with(count) { c => c.load(.SeqCst) } }
+}
+
+pub shareable service NamesLog { fn lookups() -> u64; }
+
+/// A made-up public address. Nothing ever connects to it.
+pub const PUBLIC: str = "1.2.3.4"
+
+/// Leads connections meant for [[PUBLIC]] to the test server on this machine, and all others to nobody. The guarded
+/// client has no such switch: it can only be done by standing between it and the native side.
+pub layer https.Native.Detour(port: u64, nobody: u64): https.Native needs { https.Native } {
+    fn pipe_start(address: [u8], port_asked: u32, name: [u8], timeout_ms: u64, max_bytes: u64, mut fd: i32) -> u64 {
+        let ours = address.eq(std.bytes.of_str(PUBLIC)) && port_asked == 443
+        let to = if ours { port } else { nobody }
+        https.Native.pipe_start(b"127.0.0.1", to.to_u32(), name, timeout_ms, max_bytes, mut fd)
+    }
+    ..
+}

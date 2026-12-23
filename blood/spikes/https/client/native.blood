@@ -1,0 +1,169 @@
+/// The only file that talks to C. Everything crosses as numbers and byte slices; Blood holds no foreign pointer, so
+/// nothing here needs `std.Unsafe`.
+namespace https
+
+/// `native/https.h`, the normal build.
+pub shareable extern service Sys {
+    fn http_start(url: [u8], headers: [u8], body: [u8], has_body: u32, timeout_ms: u64, max_bytes: u64, follow: u32, mut fd: i32) -> u64 = "cwn_http_start";
+    fn ws_start(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64, mut fd: i32) -> u64 = "cwn_ws_start";
+    fn pipe_start(address: [u8], port: u32, name: [u8], timeout_ms: u64, max_bytes: u64, mut fd: i32) -> u64 = "cwn_pipe_start";
+    fn lookup_start(host: [u8], timeout_ms: u64, mut fd: i32) -> u64 = "cwn_lookup_start";
+    fn send(id: u64, kind: u32, bytes: [u8]) -> i32 = "cwn_send";
+    fn take(id: u64, mut buf: [u8], mut len: u64, mut code: u32) -> i32 = "cwn_take";
+    fn cancel(id: u64) = "cwn_cancel";
+    fn close(id: u64) = "cwn_close";
+    fn stats(mut live: u64, mut late: u64, mut peak: u64) = "cwn_stats";
+}
+
+/// The same, for a layer to stand in for: the test kit has one that also trusts the run's own CA.
+pub shareable service Native {
+    fn http_start(url: [u8], headers: [u8], body: [u8], has_body: u32, timeout_ms: u64, max_bytes: u64, follow: u32, mut fd: i32) -> u64;
+    fn ws_start(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64, mut fd: i32) -> u64;
+    fn pipe_start(address: [u8], port: u32, name: [u8], timeout_ms: u64, max_bytes: u64, mut fd: i32) -> u64;
+    fn lookup_start(host: [u8], timeout_ms: u64, mut fd: i32) -> u64;
+    fn send(id: u64, kind: u32, bytes: [u8]) -> i32;
+    fn take(id: u64, mut buf: [u8], mut len: u64, mut code: u32) -> i32;
+    fn cancel(id: u64);
+    fn close(id: u64);
+    fn stats(mut live: u64, mut late: u64, mut peak: u64);
+}
+
+/// Apple's networking as every program gets it.
+pub layer Native.Live: Native needs { Sys } {
+    fn http_start(url: [u8], headers: [u8], body: [u8], has_body: u32, timeout_ms: u64, max_bytes: u64, follow: u32, mut fd: i32) -> u64 {
+        Sys.http_start(url, headers, body, has_body, timeout_ms, max_bytes, follow, mut fd)
+    }
+    fn ws_start(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64, mut fd: i32) -> u64 {
+        Sys.ws_start(url, headers, timeout_ms, max_bytes, mut fd)
+    }
+    fn pipe_start(address: [u8], port: u32, name: [u8], timeout_ms: u64, max_bytes: u64, mut fd: i32) -> u64 {
+        Sys.pipe_start(address, port, name, timeout_ms, max_bytes, mut fd)
+    }
+    fn lookup_start(host: [u8], timeout_ms: u64, mut fd: i32) -> u64 { Sys.lookup_start(host, timeout_ms, mut fd) }
+    fn send(id: u64, kind: u32, bytes: [u8]) -> i32 { Sys.send(id, kind, bytes) }
+    fn take(id: u64, mut buf: [u8], mut len: u64, mut code: u32) -> i32 { Sys.take(id, mut buf, mut len, mut code) }
+    fn cancel(id: u64) { Sys.cancel(id) }
+    fn close(id: u64) { Sys.close(id) }
+    fn stats(mut live: u64, mut late: u64, mut peak: u64) { Sys.stats(mut live, mut late, mut peak) }
+}
+
+// `CW_*` in `native/https.h`.
+priv const PENDING: i32 = 0
+pub const HEAD: i32 = 1
+pub const CHUNK: i32 = 2
+pub const DONE: i32 = 3
+priv const FAILED: i32 = 4
+pub const TEXT: i32 = 5
+pub const BINARY: i32 = 6
+pub const OPENED: i32 = 7
+pub const PONG: i32 = 8
+pub const ADDRESSES: i32 = 9
+priv const MORE: i32 = 0x100
+pub const SEND_TEXT: u32 = 1
+pub const SEND_BINARY: u32 = 2
+pub const SEND_PING: u32 = 3
+pub const SEND_RAW: u32 = 4
+
+/// Something going on at Apple's side, and the poller this task waits for it in. Spend it with [[Handle.close]].
+pub linear struct Handle {
+    priv id: u64
+    priv poller: std.sys.Poller
+}
+
+/// What happened next. `code` is a status or a close code.
+pub struct Taken {
+    pub kind: i32
+    pub code: u32
+    pub bytes: Vec<u8>
+}
+
+/// A number to cancel by, for a task that doesn't hold the handle. Harmless once the handle is closed.
+@derive(Copy)
+pub struct Canceller { priv id: u64 }
+
+/// Makes [[Canceller.cancel]] from any thread. Once it returns, the holder gets nothing but `Cancelled`.
+pub fn Canceller.cancel(c: Canceller) needs { Native } { Native.cancel(c.id) }
+
+/// Takes over what a `Native.*_start` answered.
+pub fn Handle.adopt(id: u64, fd: i32) -> Handle needs { Native, std.sys.Poll } fails { Error } {
+    if id == 0 { fail .Lost }
+    try {
+        let poller = std.sys.Poll.open()?
+        std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        Handle { id, poller }
+    } catch {
+        std.sys.IoError { .. } => {
+            Native.close(id)
+            fail .Lost
+        }
+    }
+}
+
+/// A handle with nothing at Apple's side, for a stand-in of a service that hands handles out. The stand-in gets its
+/// number back with [[Handle.into_id]].
+pub fn Handle.stand_in(id: u64) -> Handle { Handle { id, poller: std.sys.test_poller() } }
+pub fn Handle.id(h: Handle) -> u64 { h.id }
+pub fn Handle.into_id(move h: Handle) -> u64 {
+    let Handle { id, .. } = move h
+    id
+}
+
+/// See [[Canceller]].
+pub fn Handle.canceller(h: Handle) -> Canceller { Canceller { id: h.id } }
+
+/// Sends on a socket or a TLS connection.
+pub fn Handle.send(h: Handle, kind: u32, bytes: [u8]) needs { Native } fails { Error } {
+    if Native.send(h.id, kind, bytes) == 0 { fail .Lost }
+}
+
+/// Waits for the next event. When this task's scope is cancelled the work at Apple's side is too.
+pub fn Handle.next(mut h: Handle) -> Taken needs { Native, std.sys.Poll } fails { Error } {
+    let bytes: Vec<u8> = []
+    let events: Vec<std.sys.PollEvent> = []
+    let buf: [u8; 65536] = [0u8; 65536]
+    loop {
+        if std.tasks.scope_cancelled() {
+            Native.cancel(h.id)
+            fail .Cancelled
+        }
+        let len: u64 = 0
+        let code: u32 = 0
+        let kind = Native.take(h.id, mut buf, mut len, mut code)
+        if kind == PENDING {
+            // No deadline: the native timer always ends an exchange, and that is readable too.
+            let _ = std.sys.Poll.wait(mut h.poller, mut events, .None) catch {
+                std.sys.IoError { .. } => fail .Lost,
+            }
+            continue
+        }
+        if kind == FAILED { fail Error.of_code(code, len) }
+        if kind != DONE { bytes.push_bytes(buf[0..len]) }
+        if kind >= MORE { continue }
+        return Taken { kind, code, bytes }
+    }
+}
+
+/// Stops whatever is left and lets go of it.
+pub fn Handle.close(move h: Handle) needs { Native, std.sys.Poll } {
+    let Handle { id, poller } = move h
+    // The poller first: the descriptor it watches goes with the exchange.
+    let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+    Native.close(id)
+}
+
+/// Exchanges Apple's side still holds, its calls that came after a cancel (all dropped), and the most bytes one
+/// exchange has held.
+@derive(Copy)
+pub struct Stats {
+    pub live: u64
+    pub late: u64
+    pub peak: u64
+}
+
+pub fn stats() -> Stats needs { Native } {
+    let live: u64 = 0
+    let late: u64 = 0
+    let peak: u64 = 0
+    Native.stats(mut live, mut late, mut peak)
+    Stats { live, late, peak }
+}

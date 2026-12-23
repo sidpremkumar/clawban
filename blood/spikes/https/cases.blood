@@ -1,0 +1,524 @@
+/// Every case of the trial, once. The program in `main.blood` prints them; `cases_tests.blood` asserts them.
+namespace https_trial
+
+/// A made-up token. It must turn up at the server and nowhere else.
+pub const TOKEN: str = "made-up-token-5f1c"
+
+pub struct Case {
+    pub name: str
+    pub expected: str
+    pub actual: str
+    /// Measurements, which differ from run to run.
+    pub detail: str = ""
+}
+
+pub fn Case.passed(c: Case) -> bool { c.expected == c.actual }
+
+priv fn at(port: u64, path: str) -> str { "https://localhost:$port$path" }
+
+/// What came of `request`, in a line.
+priv fn outcome(request: https.Request) -> str needs { https.Https } {
+    try { "${https.send(request)?}" } catch { e => "failed: $e" }
+}
+
+/// The body of `request`'s answer, or why there is none.
+priv fn body(request: https.Request) -> str needs { https.Https } {
+    try { https.send(request)?.text()? } catch {
+        std.Malformed { .. } => "not text",
+        e => "failed: $e",
+    }
+}
+
+/// What the test server noted under `key`.
+priv fn noted(ports: httpskit.Ports, key: str) -> Vec<Note> needs { https.Https } {
+    std.json.decode<Vec<Note>>(body(https.Request.get(at(ports.good, "/log?about=$key")))) ?? []
+}
+
+@derive(std.Json)
+pub struct Note {
+    pub path: str = ""
+    pub authorization: Option<str> = .None
+    pub other: Option<str> = .None
+    pub code: u64 = 0
+}
+
+/// Waits a while for the server to have noted something under `key`.
+priv fn noted_soon(ports: httpskit.Ports, key: str) -> bool needs { https.Https, std.tasks.Tasks } {
+    for _ in 0..100 {
+        if noted(ports, key).len() > 0 { return true }
+        nap(20)
+    }
+    false
+}
+
+priv fn nap(ms: i64) needs { std.tasks.Tasks } {
+    let _ = try std.tasks.sleep(std.time.millis(ms))
+}
+
+priv fn ms_since(start: u64) -> u64 { (std.perf.now_ns() - start) / 1_000_000 }
+
+@derive(std.Json)
+priv struct Card { title: str, count: u64 }
+
+pub fn get_json(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let actual = try {
+        let answer = https.send(https.Request.get(at(ports.good, "/json")))?
+        let card = std.json.decode<Card>(answer.text()?)?
+        "${answer.status} ${answer.headers.lookup("x-reply") ?? "-"} ${card.title} ${card.count}"
+    } catch {
+        std.Malformed { .. } | std.json.Bad { .. } => "not a card",
+        e => "failed: $e",
+    }
+    Case { name: "GET JSON", expected: "200 Yes A made-up card 3", actual }
+}
+
+@derive(std.Json)
+priv struct Echo { method: str, headers: Map<str, str>, body: str }
+
+pub fn post_json(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let request = https.Request.post_json(at(ports.good, "/echo"), "{\"query\":\"cards\"}")
+    let actual = try {
+        let echo = std.json.decode<Echo>(body(request))?
+        "${echo.method} ${echo.headers.lookup("content-type") ?? "-"} ${echo.body}"
+    } catch { std.json.Bad { .. } => "failed" }
+    Case { name: "POST JSON", expected: "POST application/json {\"query\":\"cards\"}", actual }
+}
+
+pub fn headers(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let request = https.Request.get(at(ports.good, "/echo"))
+    request.header("Authorization", "Bearer $TOKEN")
+    request.header("X-Other", "é and more")
+    let actual = try {
+        let echo = std.json.decode<Echo>(body(request))?
+        let token = echo.headers.lookup("authorization") ?? "-"
+        let told: str = "token ${token == "Bearer $TOKEN"}"
+        for name in ["user-agent", "accept-language", "accept-encoding", "cookie"] {
+            told.push(", $name ${echo.headers.lookup(name) ?? "-"}")
+        }
+        told
+    } catch { std.json.Bad { .. } => "failed" }
+    Case {
+        name: "headers: ours arrive, and nothing about the user",
+        expected: "token true, user-agent http-client, accept-language en, accept-encoding identity, cookie -",
+        actual,
+    }
+}
+
+/// How the app reaches T3 Code and its own MCP server.
+pub fn plain_here(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let request = https.Request.post_json("http://127.0.0.1:${ports.plain}/echo", "{}")
+    request.header("Authorization", "Bearer $TOKEN")
+    let actual = try {
+        let echo = std.json.decode<Echo>(body(request))?
+        "${echo.method} ${echo.body}, token ${echo.headers.lookup("authorization") == .Some("Bearer $TOKEN")}"
+    } catch { std.json.Bad { .. } => "failed" }
+    Case { name: "plain http to 127.0.0.1", expected: "POST {}, token true", actual }
+}
+
+/// The server behind the port would answer, so only the client's refusal can stop these.
+priv fn plain_refused(ports: httpskit.Ports, name: str, addresses: Vec<str>) -> Case needs { https.Https } {
+    let told: Vec<str> = []
+    for address in addresses {
+        let request = https.Request.get("$address/json?key=plain-refused")
+        request.header("Authorization", "Bearer $TOKEN")
+        let said = outcome(request)
+        if said != "failed: the address can't be requested" { told.push("$address $said") }
+    }
+    Case {
+        name: name.clone(),
+        expected: "all ${addresses.len()} refused, 0 arrived",
+        actual: "${if told.is_empty() { "all ${addresses.len()} refused" } else { std.text.join(told, "; ") }}, ${noted(ports, "plain-refused").len()} arrived",
+    }
+}
+
+pub fn plain_name(ports: httpskit.Ports) -> Case needs { https.Https } {
+    plain_refused(ports, "plain http to a name", ["http://cards.example", "http://cards.example:${ports.plain}"])
+}
+
+/// The Rust app does send this when it is the Grafana address the user typed; see the README.
+pub fn plain_localhost(ports: httpskit.Ports) -> Case needs { https.Https } {
+    plain_refused(ports, "plain http to localhost", ["http://localhost:${ports.plain}"])
+}
+
+pub fn plain_lookalikes(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let port = ports.plain
+    plain_refused(ports, "plain http to what only looks like 127.0.0.1", [
+        "http://127.0.0.1.example:$port", "http://127.0.0.1.:$port", "http://127.0.0.1%2Eexample:$port",
+        "http://127.0.0.1%00.example:$port", "http://127.0.0.1@cards.example:$port", "http://user@127.0.0.1:$port",
+        "http://user:word@127.0.0.1:$port", "http://@127.0.0.1:$port", "http://127.0.0.1:80@cards.example:$port",
+        "http://127.0.0.10:$port", "http://127.1:$port", "http://2130706433:$port", "http://0x7f.0.0.1:$port",
+        "http://0.0.0.0:$port", "http://[::1]:$port", "http://[::ffff:127.0.0.1]:$port",
+    ])
+}
+
+pub fn bad_header() -> Case needs { https.Https } {
+    let request = https.Request.get("https://localhost/")
+    request.header("X-Other", "a\r\nX-Smuggled: b")
+    let nul = https.Request.get("https://localhost/")
+    nul.header("X-Other\0a\0X-Smuggled", "b")
+    Case {
+        name: "a header with a line break or a NUL",
+        expected: "failed: the address can't be requested twice",
+        actual: if outcome(request) == outcome(nul) { "${outcome(nul)} twice" } else { outcome(request) },
+    }
+}
+
+/// Five short pieces, 120 ms apart. URLSession hands them on as they come, except for `text/plain`: that it holds back
+/// until it has 512 bytes or the end, to guess what the text really is.
+pub fn stream(ports: httpskit.Ports, kind: str, held_back: bool) -> Case needs { https.Https } {
+    let start = std.perf.now_ns()
+    let times: Vec<u64> = []
+    let text: str = ""
+    let ended = try {
+        let h = https.Https.open(https.Request.get(at(ports.good, "/stream?n=5&ms=120&type=$kind")))?
+        let result = try read_all(mut h, start, mut times, mut text)
+        https.Https.close(move h)
+        if result is .Err(error) { "$error" } else { "well" }
+    } catch { e => "$e" }
+    let gaps = times.len() == 5 && times[4] - times[0] >= 300
+    Case {
+        name: if held_back { "a short $kind stream, which Apple holds back" } else { "a $kind stream, read piece by piece" },
+        expected: "ended well, 5 pieces, apart ${!held_back}",
+        actual: "ended $ended, ${text.lines().len()} pieces, apart $gaps",
+        detail: "pieces at ${std.text.join([std.text.show(t) for t in times], ", ")} ms",
+    }
+}
+
+priv fn read_all(mut h: https.Handle, start: u64, mut times: Vec<u64>, mut text: str) needs { https.Https } fails { https.Error } {
+    loop {
+        match https.Https.next(mut h)? {
+            .Head(_) => {}
+            .Piece(bytes) => {
+                times.push(ms_since(start))
+                text.push(std.text.from_utf8_lossy(bytes))
+            }
+            .End => return,
+        }
+    }
+}
+
+pub fn too_large(ports: httpskit.Ports, announced: bool) -> Case needs { https.Https } {
+    let request = https.Request.get(at(ports.good, "/big?bytes=5000000&length=${if announced { "1" } else { "0" }}"))
+    request.max_bytes = 100_000
+    Case {
+        name: "over the size limit, length ${if announced { "announced" } else { "not announced" }}",
+        expected: "failed: the answer is over the limit",
+        actual: outcome(request),
+    }
+}
+
+pub fn at_the_limit(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let request = https.Request.get(at(ports.good, "/big?bytes=100000&length=0"))
+    request.max_bytes = 100_000
+    Case { name: "exactly at the size limit", expected: "HTTP 200, 100000 bytes", actual: outcome(request) }
+}
+
+/// A server that never answers, or one that keeps sending: the limit is on the whole exchange.
+pub fn timeout(ports: httpskit.Ports, trickle: bool) -> Case needs { https.Https } {
+    let request = https.Request.get(at(ports.good, if trickle { "/stream?n=0&ms=20" } else { "/silent" }))
+    request.timeout_ms = 400
+    let start = std.perf.now_ns()
+    let actual = outcome(request)
+    let ms = ms_since(start)
+    Case {
+        name: "a timeout, server ${if trickle { "still sending" } else { "silent" }}",
+        expected: "failed: the server took too long to answer, on time true",
+        actual: "$actual, on time ${ms >= 390 && ms < 1500}",
+        detail: "after $ms ms",
+    }
+}
+
+/// Blood's own way to cancel: the scope ends, and the request with it. After a second, because on a busy Mac a request
+/// needs a while to reach the server, and one cancelled before that leaves the server nothing to see.
+pub fn cancel_before_first_byte(ports: httpskit.Ports) -> Case needs { https.Https, std.tasks.Tasks } {
+    let request = https.Request.get(at(ports.good, "/silent?key=cancel-early"))
+    let start = std.perf.now_ns()
+    let told = try {
+        with_timeout(std.time.millis(1_000)) { outcome(request) }
+    } catch { std.tasks.Timeout {} => "stopped" }
+    let ms = ms_since(start)
+    Case {
+        name: "cancelled before the first byte, by its task's scope",
+        expected: "stopped, at once true, server got it 1 times and saw it go true",
+        actual: "$told, at once ${ms < 1_800}, server got it ${noted(ports, "cancel-early").len()} times and saw it go ${noted_soon(ports, "cancel-early:gone")}",
+        detail: "after $ms ms",
+    }
+}
+
+/// From outside, as a Stop button would. After `cancel` has returned, nothing but `Cancelled` may come.
+pub fn cancel_mid_stream(ports: httpskit.Ports) -> Case needs { https.Https, https.Native, std.tasks.Tasks } {
+    let pieces: u64 = 0
+    let after: u64 = 0
+    let late: u64 = 0
+    let opened = try https.Https.open(https.Request.get(at(ports.good, "/stream?n=0&ms=30&key=cancel-late")))
+    if move opened is .Ok(h) {
+        while pieces < 4 {
+            let next = try https.Https.next(mut h)
+            match next {
+                .Ok(.Piece(_)) => pieces += 1,
+                .Ok(.Head(_)) => {}
+                .Ok(.End) | .Err(_) => break,
+            }
+        }
+        h.canceller().cancel()
+        for _ in 0..20 {
+            let next = try https.Https.next(mut h)
+            if next is .Err(.Cancelled) { after += 1 } else { late += 1 }
+            nap(10)
+        }
+        https.Https.close(move h)
+    }
+    Case {
+        name: "cancelled half way through a stream, from outside",
+        expected: "4 pieces, then cancelled 20 times and nothing else 0 times, server saw it go true",
+        actual: "$pieces pieces, then cancelled $after times and nothing else $late times, server saw it go ${noted_soon(ports, "cancel-late:gone")}",
+    }
+}
+
+pub fn hang_up(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let told = outcome(https.Request.get(at(ports.good, "/hangup?key=hangup")))
+    Case {
+        name: "the server hangs up without an answer",
+        expected: "failed: the connection was lost",
+        actual: told,
+        detail: "the server got the GET ${noted(ports, "hangup").len()} times",
+    }
+}
+
+pub fn hang_up_post(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let told = outcome(https.Request.post_json(at(ports.good, "/hangup?key=hangup-post"), "{}"))
+    Case {
+        name: "the server hangs up on a POST, which isn't sent twice",
+        expected: "failed: the connection was lost, sent 1 times",
+        actual: "$told, sent ${noted(ports, "hangup-post").len()} times",
+    }
+}
+
+pub fn cut_short(ports: httpskit.Ports) -> Case needs { https.Https } {
+    Case {
+        name: "the server hangs up half way through the body",
+        expected: "failed: the connection was lost",
+        actual: outcome(https.Request.get(at(ports.good, "/cut"))),
+    }
+}
+
+pub fn no_such_name() -> Case needs { https.Https } {
+    Case {
+        name: "no such name",
+        expected: "failed: the server couldn't be found",
+        actual: outcome(https.Request.get("https://nobody.invalid/")),
+    }
+}
+
+pub fn nobody_listens(ports: httpskit.Ports) -> Case needs { https.Https } {
+    Case {
+        name: "nobody listens on the port",
+        expected: "failed: the server couldn't be reached",
+        actual: outcome(https.Request.get(at(ports.closed, "/"))),
+    }
+}
+
+pub fn redirect_refused(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let actual = try {
+        let answer = https.send(https.Request.get(at(ports.good, "/redirect?to=/json")))?
+        "${answer.status} to ${answer.headers.lookup("location") ?? "-"} with ${answer.text()?}"
+    } catch {
+        std.Malformed { .. } => "not text",
+        e => "failed: $e",
+    }
+    Case { name: "a redirect, handed back by default", expected: "302 to /json with {\"moved\": true}", actual }
+}
+
+pub fn redirect_followed(ports: httpskit.Ports, code: u64, elsewhere: bool) -> Case needs { https.Https } {
+    let key = "redirect-$code-$elsewhere"
+    let to = if elsewhere { "https%3A%2F%2F127.0.0.1%3A${ports.good}%2Fjson%3Fkey%3D$key" } else { "%2Fjson%3Fkey%3D$key" }
+    let request = https.Request.get(at(ports.good, "/redirect?code=$code&key=$key&to=$to"))
+    request.redirects = .Follow(3)
+    request.header("Authorization", "Bearer $TOKEN")
+    request.header("X-Other", "kept")
+    let told = outcome(request)
+    let hops: str = ""
+    for note in noted(ports, key) {
+        hops.push(", ${note.path} with token ${note.authorization is .Some(_)}")
+    }
+    Case {
+        name: "a $code redirect to ${if elsewhere { "another host" } else { "the same host" }}, followed without the token",
+        expected: "HTTP 200, 39 bytes, /redirect with token true, /json with token false",
+        actual: "$told$hops",
+    }
+}
+
+/// The https server and the plain one each send the client on to plain http.
+pub fn redirect_bad(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let plain = "http://127.0.0.1:${ports.plain}"
+    let told: Vec<str> = []
+    for (from, host) in [(at(ports.good, ""), "127.0.0.1"), (at(ports.good, ""), "localhost"), (plain, "127.0.0.1")] {
+        let request = https.Request.get("$from/redirect?to=http%3A%2F%2F$host%3A${ports.plain}%2Fjson%3Fkey%3Dto-plain")
+        request.redirects = .Follow(3)
+        told.push(outcome(request))
+    }
+    let refused = "failed: the redirect leads somewhere that isn't allowed"
+    Case {
+        name: "a redirect from https to http, on 127.0.0.1 and localhost, and from http to http",
+        expected: "$refused; $refused; $refused; 0 arrived",
+        actual: "${std.text.join(told, "; ")}; ${noted(ports, "to-plain").len()} arrived",
+    }
+}
+
+pub fn redirect_loop(ports: httpskit.Ports) -> Case needs { https.Https } {
+    let request = https.Request.get(at(ports.good, "/loop?key=loop"))
+    request.redirects = .Follow(4)
+    let told = outcome(request)
+    Case {
+        name: "more redirects than allowed (4)",
+        expected: "failed: too many redirects, after 5 requests",
+        actual: "$told, after ${noted(ports, "loop").len()} requests",
+    }
+}
+
+pub fn http_error(ports: httpskit.Ports, status: u64) -> Case needs { https.Https } {
+    let actual = try {
+        let answer = https.send(https.Request.get(at(ports.good, "/error?status=$status")))?
+        "${answer.status} with ${answer.text()?}"
+    } catch {
+        std.Malformed { .. } => "not text",
+        e => "failed: $e",
+    }
+    Case { name: "HTTP $status with a body", expected: "$status with {\"error\": \"made-up failure\"}", actual }
+}
+
+/// The server answers none of them before all twenty are there.
+pub fn twenty_at_once(ports: httpskit.Ports) -> Case needs { https.Https, std.tasks.Tasks } {
+    let start = std.perf.now_ns()
+    let told = std.tasks.for_n_bounded(20, 20) { _ => meet(ports) }
+    Case {
+        name: "20 requests at once",
+        expected: "20 answered together",
+        actual: "${told.filter({ ok => ok }).len()} answered together",
+        detail: "in ${ms_since(start)} ms",
+    }
+}
+
+priv fn meet(ports: httpskit.Ports) -> bool needs { https.Https } {
+    outcome(https.Request.get(at(ports.good, "/meet?n=20&key=meet"))).starts_with("HTTP 200")
+}
+
+/// Reads nothing for a second from a server that has 100 MB to send. It must be held up, and the rest must still come.
+/// What waits here is at most 1 MB and the last piece Apple handed over, which can be several MB by itself.
+pub fn slow_reader(ports: httpskit.Ports) -> Case needs { https.Https, https.Native, std.tasks.Tasks } {
+    let request = https.Request.get(at(ports.good, "/big?bytes=100000000&length=0&key=slow-reader"))
+    request.max_bytes = 100_000_000
+    let got: u64 = 0
+    let sent = ""
+    let opened = try https.Https.open(request)
+    if move opened is .Ok(h) {
+        nap(1_000)
+        sent = body(https.Request.get(at(ports.good, "/sent?about=slow-reader")))
+        loop {
+            let next = try https.Https.next(mut h)
+            match next {
+                .Ok(.Piece(bytes)) => got += bytes.len(),
+                .Ok(.Head(_)) => {}
+                .Ok(.End) | .Err(_) => break,
+            }
+        }
+        https.Https.close(move h)
+    }
+    let early = std.num.parse_u64(sent) ?? 100_000_000
+    Case {
+        name: "a slow reader holds the server up, then gets everything",
+        expected: "100000000 bytes, held up true",
+        actual: "$got bytes, held up ${early < 50_000_000}",
+        detail: "the server had sent ${early / 1_000_000} MB after a second without reading; at most ${https.stats().peak / 1024} KB waited here",
+    }
+}
+
+/// `why` is what the client says of it: a client that knows the run's CA can name the fault, one that doesn't can't trust
+/// the signer to begin with.
+pub fn certificate(client: str, which: str, port: u64, why: str) -> Case needs { https.Https } {
+    Case {
+        name: "$client client, $which certificate",
+        expected: why.clone(),
+        actual: outcome(https.Request.get(at(port, "/json"))),
+    }
+}
+
+/// `blocked.example` can't exist, so even a failing guard would reach nobody.
+pub fn stays_home(client: str) -> Case needs { https.Https } {
+    Case {
+        name: "$client client in a test program, any other host",
+        expected: "failed: this program may only talk to this machine",
+        actual: outcome(https.Request.get("https://blocked.example/")),
+    }
+}
+
+pub fn example_com() -> Case needs { https.Https } {
+    let told = outcome(https.Request.get("https://example.com/"))
+    Case {
+        name: "normal client, GET https://example.com/",
+        expected: "HTTP 200",
+        actual: told[0..std.num.min(told.len(), 8)].clone(),
+        detail: told,
+    }
+}
+
+/// What an integration looks like: it needs the service and knows nothing of URLSession.
+priv fn card_title(token: str) -> str needs { https.Https } {
+    let request = https.Request.get("https://cards.example/card?key=$token")
+    request.header("Authorization", "Bearer $token")
+    try {
+        let answer = https.send(request)?
+        if !answer.is_success() { return "no card (HTTP ${answer.status})" }
+        std.json.decode<Titled>(answer.text()?)?.title
+    } catch {
+        std.Malformed { .. } | std.json.Bad { .. } => "not a card",
+        e => "no card: $e",
+    }
+}
+
+@derive(std.Json)
+priv struct Titled { title: str }
+
+/// The service replaced by canned answers, as a test of an integration would.
+pub fn canned() -> Case {
+    let answers: Vec<httpskit.Canned> = [
+        .Answer { status: 200, pieces: ["{\"title\":", "\"A made-up card\"}"] },
+        .Answer { status: 404, pieces: [] },
+        .Answer { status: 200, pieces: ["<html>"] },
+        .Failure(.TimedOut),
+    ]
+    let told: Vec<str> = []
+    provide { https.Https.Canned(move answers) } {
+        for _ in 0..5 { told.push(card_title(TOKEN)) }
+        told.push(httpskit.FakeLog.requests()[0].clone())
+        told.push("${httpskit.FakeLog.open_count()} left open")
+    }
+    Case {
+        name: "the service replaced by a fake: no network at all",
+        expected: "A made-up card; no card (HTTP 404); not a card; no card: the server took too long to answer; no card: the server couldn't be found; GET cards.example/card Authorization: [redacted]; 0 left open",
+        actual: std.text.join(told, "; "),
+    }
+}
+
+/// The ways a careless line could show a token.
+pub fn secrets_hidden() -> Case {
+    let request = https.Request.post_json("https://localhost/cards?token=$TOKEN", "{\"token\":\"$TOKEN\"}")
+    request.header("Authorization", "Bearer $TOKEN")
+    let answer = https.Response { status: 200, headers: Map.new(), body: std.bytes.of_str(TOKEN) }
+    let shown = "$request | $answer | ${request.url} | ${request.headers[1].value}"
+    let clean = !shown.contains(TOKEN)
+    Case { name: "a request, an answer and a secret, shown", expected: "no token true", actual: "no token $clean", detail: shown }
+}
+
+// The normal client has never heard of the run's CA, so each of these also has an issuer it can't trust. The test
+// client's three cases above show that each fault is enough by itself.
+
+pub fn normal_expired(ports: httpskit.Ports) -> Case needs { https.Https } {
+    certificate("normal", "expired", ports.expired, "failed: the server's certificate isn't trusted")
+}
+pub fn normal_wrong_name(ports: httpskit.Ports) -> Case needs { https.Https } {
+    certificate("normal", "wrong host name", ports.wrong_name, "failed: the server's certificate isn't trusted")
+}
+pub fn normal_untrusted(ports: httpskit.Ports) -> Case needs { https.Https } {
+    certificate("normal", "untrusted issuer", ports.stranger, "failed: the server's certificate isn't trusted")
+}
