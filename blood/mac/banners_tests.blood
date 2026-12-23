@@ -1,0 +1,51 @@
+/// What stands over the board about its services.
+namespace mac
+
+priv fn stand(service: data.Service, state: data.ServiceState, says: str = "") -> data.ServiceRow { data.ServiceRow { service, state, says: says.clone() } }
+priv fn said(row: data.BoardRow, uses: Uses, rows: Vec<data.ServiceRow>, is_away: bool = false) -> Vec<str> {
+    [if b.button == "" { b.says.clone() } else { "${b.says} [${b.button}]" } for b in banners_for(row, uses, data.Connections { rows: rows.clone(), offers_rex: true }, is_away)]
+}
+
+test "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" {
+    let plain = data.BoardRow { id: number(1), name: "Pier", symbol: "tray" }
+    let linear = data.BoardRow { linear: true, ..plain.clone() }
+    let failed = data.BoardRow { trouble: .Some("no answer"), ..linear.clone() }
+    let (t3, both) = (Uses { t3: true }, Uses { t3: true, rex: true })
+    let connect = "Connect Linear in Settings (⌘,) to sync this board."
+    let bad: Vec<data.ServiceRow> = [stand(.T3, .Unreadable, "T3 isn't running"), stand(.Rex, .NeedsSetup, "Rex server not running.")]
+    let cases: Vec<(data.BoardRow, Uses, Vec<data.ServiceRow>, Vec<str>)> = [
+        (plain.clone(), Uses {}, [stand(.Linear, .Off), bad[0].clone(), bad[1].clone()], [])
+        (linear.clone(), Uses {}, [stand(.Linear, .Off)], [connect.clone()]), (failed.clone(), Uses {}, [stand(.Linear, .NeedsSetup)], [connect.clone()])
+        (linear.clone(), Uses {}, [stand(.Linear, .Unchecked)], []), (linear.clone(), Uses {}, [], [])
+        (failed.clone(), Uses {}, [stand(.Linear, .Works)], ["Linear sync failed: no answer"])
+        (data.BoardRow { trouble: .Some("Linear refused the key."), ..linear.clone() }, Uses {}, [], ["Linear refused the key."])
+        (plain.clone(), t3, bad.clone(), ["T3 Code: T3 isn't running"]), (plain.clone(), both, bad.clone(), ["Rex: Rex server not running. [Start Rex]"])
+        (plain.clone(), both, [bad[0].clone(), stand(.Rex, .Works)], ["T3 Code: T3 isn't running"]), (plain.clone(), t3, [stand(.T3, .Unchecked)], [])
+        (plain.clone(), both, [stand(.Rex, .NeedsSetup, "Rex.app isn't connected. Enable Remote Control.")], ["Rex: Rex.app isn't connected. Enable Remote Control. [Enable Remote Control]"])
+        (plain.clone(), both, [stand(.Rex, .NeedsSetup, "Install Rex.")], ["Rex: Install Rex."])
+    ]
+    for (row, uses, rows, want) in cases { assert said(row, uses, rows) == want }
+}
+
+test "Rex is offered on the first board alone, until the user waves it away for good" {
+    let r = rig()
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Chores", symbol: "house" }, data.BoardRow { id: number(2), name: "Pier", symbol: "tray" }] }))
+    r.came(.Page { it: data.Held { read: .Connections, revision: 1, page: .Connections(data.Connections { rows: [stand(.Rex, .Off)], offers_rex: true }) } })
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(1), name: "Chores", sort_order: json.Order {} }
+    let page: Came = .Page { it: data.Held { read: .Board(number(1)), revision: 1, page: .Board(data.BoardPage { board }) } }
+    // Not before the board's own page says that nothing runs its agents.
+    assert r.a.window.reads.contains(.Connections) && !r.says("Rex detected on this Mac")
+    r.came(page.clone())
+    assert r.says("Rex detected on this Mac")
+    r.hear(.Banner { does: .EnableRex })
+    assert r.says("Clawban's settings isn't in this version yet.")
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert !r.says("Rex detected on this Mac")
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.came(page.clone())
+    assert r.says("Rex detected on this Mac")
+    r.hear(.Banner { does: .Dismiss })
+    let next = Window.new()
+    next.restore(r.a.window.left)
+    assert !r.says("Rex detected on this Mac") && next.left.value.dismissed.value.rex_banner
+}
