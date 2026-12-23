@@ -48,7 +48,7 @@ pub struct Followed {
 ///
 /// What a program prints isn't cleaned of keys here: whoever logs or shows it does that, with `keys`. No failure names an
 /// argument, a folder or a variable.
-pub layer ThisMac(mac: Mac, state: Shared<std.sync.Mutex<Map<u64, Followed>>>): outside.Programs needs { Sys, std.sys.Poll } {
+pub layer ThisMac(mac: Mac, state: Shared<std.sync.Mutex<Map<u64, Followed>>>): outside.Programs needs { Sys, std.sys.Poll, std.sys.Clock } {
     fn find(tool: str) -> Option<str> { if folders(tool) is .Some(among) { mac.find(tool, among) } else { .None } }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         let id = start(mac, what, false)?
@@ -99,9 +99,9 @@ fn start(mac: Mac, what: outside.Run, is_followed: bool) -> u64 needs { Sys } fa
 fn has_nul(texts: Vec<str>) -> bool { std.text.join(texts, "").contains("\0") }
 
 /// Waits until there is something to take from the program, or `until` has come. False when the task was cancelled.
-fn wait(id: u64, until: u64) -> bool needs { Sys, std.sys.Poll } fails { outside.Failed } {
+fn wait(id: u64, until: u64) -> bool needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
     if std.tasks.scope_cancelled() { return false }
-    let now = std.perf.now_ns()
+    let now = std.sys.Clock.now()
     if until <= now { return true }
     let error: i32 = 0
     let fd = Sys.watch(id, mut error)
@@ -130,9 +130,9 @@ priv fn unwatched(why: std.sys.IoKind) -> outside.Failed { outside.Failed { faul
 
 /// Reads both streams as they fill, until the program is over, too loud or at its limit. Once it has exited, what it started
 /// may hold its streams for `drain_ms` more.
-fn read(id: u64, mut output: std.bytes.Bytes, mut errors: std.bytes.Bytes, limit_ms: u64, drain_ms: u64, most: u64) -> End needs { Sys, std.sys.Poll } fails { outside.Failed } {
+fn read(id: u64, mut output: std.bytes.Bytes, mut errors: std.bytes.Bytes, limit_ms: u64, drain_ms: u64, most: u64) -> End needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
     let buffer: [u8; 65536] = [0u8; 65536]
-    let until = std.perf.now_ns() + limit_ms * MS
+    let until = std.sys.Clock.now() + limit_ms * MS
     let exited: Option<i32> = .None
     loop {
         let length: u64 = 0
@@ -141,18 +141,18 @@ fn read(id: u64, mut output: std.bytes.Bytes, mut errors: std.bytes.Bytes, limit
         if kind == GONE { return .Stopped }
         if kind == EXITED {
             exited = .Some(number)
-            until = std.perf.now_ns() + drain_ms * MS
+            until = std.sys.Clock.now() + drain_ms * MS
         }
         if kind == OUTPUT { output.push_bytes(buffer[0..length]) }
         if kind == ERRORS { errors.push_bytes(buffer[0..length]) }
         if output.len() > most || errors.len() > most { return .TooMuch }
-        let is_late = std.perf.now_ns() >= until
+        let is_late = std.sys.Clock.now() >= until
         if exited is .Some(status) { if is_late || kind == CLOSED { return .Exited { status } } } else if is_late { return .TimedOut }
         if (kind == NOTHING || kind == CLOSED) && !wait(id, until)? { return .Stopped }
     }
 }
 
-fn see_to_end(id: u64, what: outside.Run, mac: Mac) -> outside.Ran needs { Sys, std.sys.Poll } fails { outside.Failed } {
+fn see_to_end(id: u64, what: outside.Run, mac: Mac) -> outside.Ran needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
     let output = std.bytes.Bytes.new()
     let errors = std.bytes.Bytes.new()
     let end = try read(id, mut output, mut errors, what.timeout_ms, DRAIN_MS, mac.most_bytes)
@@ -180,8 +180,8 @@ fn last_line(said: std.bytes.Bytes) -> Option<str> {
     if line.is_empty() { .None } else { .Some(line[..line.floor_char_boundary(std.num.min(line.len(), LAST_LINE))].clone()) }
 }
 
-fn next(state: Shared<std.sync.Mutex<Map<u64, Followed>>>, id: u64, wait_ms: u64, grace_ms: u64) -> Option<str> needs { Sys, std.sys.Poll } fails { outside.Failed } {
-    let until = std.perf.now_ns() + wait_ms * MS
+fn next(state: Shared<std.sync.Mutex<Map<u64, Followed>>>, id: u64, wait_ms: u64, grace_ms: u64) -> Option<str> needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
+    let until = std.sys.Clock.now() + wait_ms * MS
     let buffer: [u8; 16384] = [0u8; 16384]
     loop {
         let look = Shared.with_mutex(state) { mut all =>
@@ -200,7 +200,7 @@ fn next(state: Shared<std.sync.Mutex<Map<u64, Followed>>>, id: u64, wait_ms: u64
                 fail outside.Failed { fault: .Unreachable, why }
             }
             .Wait { until: look_at } => {
-                if std.perf.now_ns() >= until { return .None }
+                if std.sys.Clock.now() >= until { return .None }
                 if !wait(id, std.num.min(until, look_at))? { fail outside.Failed { fault: .Unreachable, why: "Nobody waits for the program any more." } }
             }
         }
@@ -210,9 +210,9 @@ fn next(state: Shared<std.sync.Mutex<Map<u64, Followed>>>, id: u64, wait_ms: u64
 /// What a look at a followed program came to. `Wait` says when to look again though nothing was heard.
 enum Look { Line(str), More, Wait { until: u64 }, Ended { why: str } }
 
-fn Followed.look(mut p: Followed, id: u64, mut buffer: [u8]) -> Look needs { Sys } {
+fn Followed.look(mut p: Followed, id: u64, mut buffer: [u8]) -> Look needs { Sys, std.sys.Clock } {
     if !p.lines.is_empty() { return .Line(p.lines.remove(0) ?? "") }
-    let now = std.perf.now_ns()
+    let now = std.sys.Clock.now()
     let length: u64 = 0
     let number: i32 = 0
     let kind = Sys.take(id, mut buffer, mut length, mut number)
