@@ -113,8 +113,8 @@ priv fn why_it_goes(agent: data.Agent, worktree: str, by_user: bool) -> outside.
 }
 
 /// A worktree goes only once its agent is out of it, and nothing is closed when it can't go. While Rex doesn't run, nobody knows
-/// whether the agent is out: then the worktree stays, and settling again takes it. Without one to remove the card is settled all the same. The repository's own commands run
-/// only at the user's hand, and when they have approved them.
+/// whether the agent is out: then the worktree stays, and settling again takes it. Without one to remove the card is settled all
+/// the same. The repository's own commands run only at the user's hand, and when they have approved them.
 priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let (agent, place): (data.Agent, Option<data.RexWorkspace>) = match agent_of(card)? { .Ok(found) => found.clone(), .Err(why) => return .Err(why.clone()) }
     let worktree: Option<str> = if settled && remove_worktree { own_worktree(agent) } else { .None }
