@@ -275,10 +275,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.vanish()
             elif data == b"bye":
                 self.send_frame(8, struct.pack("!H", 1001))
-            elif data == b"last words":
-                self.send_frame(1, b"one")
-                self.send_frame(1, b"two")
-                self.send_frame(8, struct.pack("!H", 1001))
+            elif data in (b"last words", b"last words, then the end"):
+                words, end = b"\x81\x03one\x81\x03two", b"\x88\x02" + struct.pack("!H", 1001)
+                # Together, the client answers the end unasked. When the end comes later, only once its reader wants more.
+                if data == b"last words":
+                    self.wfile.write(words + end)
+                else:
+                    self.wfile.write(words)
+                    time.sleep(0.05)
+                    self.wfile.write(end)
+                NOTES.add(self.key + ":said", path="said")
             elif data.startswith(b"send "):
                 self.send_frame(1, b"y" * int(data[5:]))
             elif data == b"binary":

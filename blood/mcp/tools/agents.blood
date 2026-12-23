@@ -59,7 +59,7 @@ priv fn start_agent(call: Call) -> Said needs { data.Engine } fails { data.Refus
         fail refused("An agent is already working on \"${card.title}\" (${call.state_of(agent.value)}, thread $before). Don't start another: message it with clawban_send_to_agent, or open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.")
     }
     call.check_parent(card, board)?
-    let how: data.Start = data.Start { prompt: call.words("instructions")?, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: call.flag("worktree")? }
+    let how: data.Start = data.Start { prompt: call.words("instructions")?, worktree: call.flag("worktree")? }
     let (named, provider): (Option<str>, Option<str>) = (call.words("model")?, call.words("provider")?)
     let place: Option<data.T3Workspace> = .None
     let model: str = ""

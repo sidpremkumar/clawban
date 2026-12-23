@@ -177,9 +177,9 @@ priv fn Call.tries(call: Call, word: str, command: data.Command) -> str needs { 
     ""
 }
 
-/// Asks for whoever is missing, and says what came of it. Asking for one that is there could put another in its place.
+/// Asks for whoever is missing, and says what came of it.
 fn Call.start_crew(call: Call, board: data.Board) -> str needs { data.Engine } fails { data.Gone } {
-    let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    let how: data.Start = data.Start {}
     let needs_captain: bool = board.captain.is_none()
     if needs_captain {
         let captain: str = call.tries("start captain", .Crew(.Start { board: board.id, seat: .Captain, how: how.clone() }))?
