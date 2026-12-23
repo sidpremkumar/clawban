@@ -440,7 +440,7 @@ under way, and who asks meanwhile gets the next one, so that nobody hears of a t
 review board's for 45 seconds, both in memory: a screen may ask as often as it likes. What GitHub can't say now stays as it was, and `trouble`
 says why.
 
-`Importable` is read that way too: what one board can take in from T3's threads, Rex's panes, or the issues of its day. Only the app gets it. One
+`Importable` is read that way too: what one board can take in from T3's threads, Rex's panes, or the issues of its day. The first two need no board. Only the app gets it. One
 app is asked, and what it fails with is the answer, never an empty list. Then `rules/importable.blood` says what is on a card already and what the
 user deleted from the day's board, and the commands that import go by the same.
 

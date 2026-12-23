@@ -3,7 +3,7 @@ namespace engine
 priv fn from_app(id: str, runtime: data.Runtime) -> data.Thread {
     data.Thread { id: text_id(id), project: if runtime == .T3 { .Some(base.TextId<base.of.Project> { text: "p" }) } else { .None }, runtime, status: .Idle, title: id.clone() }
 }
-priv fn taking_in(from: data.Source) -> data.Read { .Importable { from: from.clone(), board: HOME } }
+priv fn taking_in(from: data.Source) -> data.Read { .Importable { from: from.clone(), board: .Some(HOME) } }
 /// What an owner with these boards answers once it was read, and what was asked for it.
 priv fn taken_in(o: Owner, from: data.Source, known: outside.Known) -> (Result<data.Page, data.Refused>, Vec<str>) needs { Rules } {
     let what: data.Read = taking_in(from)
@@ -50,6 +50,11 @@ test "nothing is read for Rex while it is turned off, for a board that has no da
         }
         o.boards.value.boards.clear()
         assert taken_in(o, due, outside.Known {}).0 is .Err(why) && why.why == "That board isn't there any more."
+        // Somebody without any board can still import from an app, but has no day.
+        o.settings.value.rex.value.enabled = true
+        let any: data.Read = .Importable { from: .Panes, board: .None }
+        assert o.wants(any, AT).is_some() && (try o.importable(any, .Importable([data.Importable { what: .Thread(from_app("rex:block:1", .Rex)) }]))) is .Ok(.Importable(rows)) && rows.len() == 1
+        assert (try o.read(.Importable { from: due, board: .None })) is .Err(why) && why.why == "This board isn't a Due Today board."
     }
 }
 
