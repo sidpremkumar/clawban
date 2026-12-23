@@ -4,7 +4,7 @@ namespace monitor
 priv fn judged(w: data.Workspace, role: data.ColumnRole) -> Verdict {
     let there: data.Workspace = w.clone()
     there.boards[0].value.columns = [json.keep(data.Column { id: n<base.of.Column>(1), name: "Here", role })]
-    verdict(there.cards[0].value, there.boards[0].value, coordinators(there))
+    verdict(there.cards[0].value, there.boards[0].value, there.live_coordinators())
 }
 
 priv fn a_seat(thread: str) -> Option<json.Kept<data.Coordinator>> {
@@ -55,6 +55,17 @@ test "a coordinator's thread is never settled for a card, whichever board it is 
         if is_captain { other.captain = a_seat(thread) } else { other.minion = a_seat(thread) }
         w.boards.push(json.keep(other))
         assert judged(w, .Done) == .Leave
+    }
+}
+
+test "a mission mate's thread is settled for a card only once its mission is over" {
+    for (phase, thread, want) in [
+        (data.Phase.Planning, "t-1", Verdict.Leave), (.Build, "mcp:T-1", .Leave), (.Build, "t-2", .Settle), (.Done, "t-1", .Settle), (.Cancelled, "t-1", .Settle)
+    ] {
+        let w: data.Workspace = boards([an_agent("t-1", .Completed)])
+        let mission: data.Mission = data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: a_seat(thread), phase, title: "Grow" }
+        let _ = w.missions.put(w.boards[0].value.id.text(), [json.keep(mission)])
+        assert judged(w, .Done) == want
     }
 }
 

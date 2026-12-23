@@ -27,6 +27,8 @@ priv fn noticed(mut boards: data.Workspace, what: data.Noticed, now: data.Now) -
             // A card can be gone by the time that its reminder was shown.
             if card is .Some(id) { reminded(mut boards, card_at(boards, id) ?? { return out }, now.seen.at) }
         }
+        .UserWrote { card, via, .. } => user_wrote(mut boards, card_at(boards, card)?, via, now.seen.at)?
+        .LoopReset { card } => reset_loop(mut boards, card_at(boards, card)?, "Reset via clawban_send_to_agent (reset_loop: true)", now.seen.at)?
         _ => fail no("The boards don't know that command.")
     }
     out
@@ -45,6 +47,29 @@ priv fn seated(
     } else { was.is_none() }
     if !is_free { fail no_for("Somebody else is that board's ${seat_name(seat)} by now.", boards.boards[b].value.name) }
     take_seat(mut boards.boards[b].value, seat, new, handoff)
+}
+
+/// The agent is at work again, and what failed before counts no more.
+priv fn user_wrote(mut boards: data.Workspace, i: u64, via: data.Via, at: base.Moment) fails { data.Refused } {
+    let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    // T3 says so itself in a moment.
+    if agent.value.runs_in() == .Rex {
+        agent.value.status = .Running
+        stop_waiting(mut agent.value)
+        agent.value.failure = .None
+        agent.value.failed_at = .None
+        agent.value.turn_dismissed = .None
+        agent.value.updated_at = .Some(at)
+        boards.cards[i].value.agent = .Some(agent)
+    }
+    reset_loop(mut boards, i, if via == .T3 { "Human replied in T3" } else { "Human replied in Clawban" }, at)?
+}
+
+priv fn reset_loop(mut boards: data.Workspace, i: u64, why: str, at: base.Moment) fails { data.Refused } {
+    let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    forgive(mut agent.value, mut boards.boards[b].value, why, at)
+    boards.cards[i].value.agent = .Some(agent)
 }
 
 const NOT_STARTED: str = "Couldn't start: "
@@ -92,8 +117,7 @@ priv fn labelled(mut boards: data.Workspace, i: u64, pull: str, missing: Vec<str
     }
     let of_board: Vec<str> = [std.text.lower(name) for name in tidy_labels(boards.boards[b].value.pr_labels)]
     let own: Vec<str> = [name.clone() for name in missing if !of_board.contains(std.text.lower(name))]
-    let parts: Vec<str> = [part.clone() for part in (pull_name(pull) ?? "").split("/")]
-    let place: str = if parts.len() == 5 { " in ${parts[1]}/${parts[2]}" } else { "" }
+    let place: str = if data.pull_parts(pull) is .Some((repo, _)) { " in $repo" } else { "" }
     let why: str = "GitHub has no label ${in_quotes(missing)}$place. Create it on GitHub (Clawban doesn't create labels), then use Label existing PRs."
     if !own.is_empty() { why = "$why ${in_quotes(own)} comes from a card's own PR labels, not the board's." }
     boards.boards[b].value.pr_label_error = .Some(why)
@@ -135,13 +159,13 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
 priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now, mut out: data.Outcome) fails { data.Refused } {
     // What was read just now comes first.
     let known: Vec<data.Pull> = [pull.clone() for pull in pulls]
-    for pull in now.seen.pulls { if !(pulls.any { p => p.url == pull.url }) { known.push(pull.clone()) } }
+    for pull in now.seen.pulls { if !(pulls.any { p => data.pull_key(p.url) == data.pull_key(pull.url) }) { known.push(pull.clone()) } }
     let by_url: std.Map<str, u64> = std.Map.new()
-    for p in 0..pulls.len() { let _ = by_url.put(pulls[p].url.clone(), p) }
+    for p in 0..pulls.len() { let _ = by_url.put(data.pull_key(pulls[p].url), p) }
     for i in 0..boards.cards.len() {
         let mine: Vec<u64> = []
         if boards.cards[i].value.agent is .Some(agent) {
-            for pull in agent.value.pull_requests { if by_url.get_view(pull.value.url) is .Some(p) { mine.push(p.to_owned()) } }
+            for pull in agent.value.pull_requests { if by_url.get_view(data.pull_key(pull.value.url)) is .Some(p) { mine.push(p.to_owned()) } }
         }
         // One card without its board must not hold back what the others hear.
         if mine.is_empty() { continue }
@@ -151,7 +175,7 @@ priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now
             let old: data.Agent = kept.value.clone()
             // T3 looks after the pull requests of its own threads.
             if old.runs_in() == .Rex {
-                for n in 0..old.pull_requests.len() { if old.pull_requests[n].value.url == pulls[p].url { kept.value.pull_requests[n].value.state = .Some(pulls[p].state) } }
+                for n in 0..old.pull_requests.len() { if data.pull_key(old.pull_requests[n].value.url) == data.pull_key(pulls[p].url) { kept.value.pull_requests[n].value.state = .Some(pulls[p].state) } }
             }
             after_checks(mut kept.value, boards.cards[i].value, mut boards.boards[b].value, pulls[p], known, now.seen.at)
             if kept.value == old { continue }
@@ -177,12 +201,6 @@ priv fn follow_title(mut card: data.Card, board: data.Board, last: Option<str>, 
 
 /// Where a card goes, and why. `stops`: from then on only the user puts it in Done.
 priv struct Way { role: data.ColumnRole, why: str, stops: bool = false }
-
-priv fn has_open(agent: data.Agent) -> bool { agent.pull_requests.any { pull => pull.value.state == .Some(.Open) } }
-/// At least one is merged, and none is open or unknown.
-priv fn is_all_done(agent: data.Agent) -> bool {
-    agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
-}
 
 priv fn step_of(role: data.ColumnRole) -> u64 {
     match role { .Triage => 0, .Backlog => 1, .Todo => 2, .InProgress => 3, .Review => 4, .Done => 5, .Canceled => 6 }
@@ -220,18 +238,18 @@ priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agen
         }
     }
     if !follows { return out }
-    if is_all_done(old) && has_open(new) && at == .Done {
+    if old.is_all_merged() && new.has_open_pull() && at == .Done {
         let role: data.ColumnRole = if column_for(board, .Review).is_some() { .Review } else { .InProgress }
         go(mut out, mut at, board, role, "its agent opened another PR after its work merged")
     }
     // It stays where it is until the work ends.
     if new.is_working() { return out }
     let stopped: bool = old.is_working()
-    if is_all_done(new) && (stopped || !is_all_done(old)) {
+    if new.is_all_merged() && (stopped || !old.is_all_merged()) {
         if step_of(at) < step_of(.Done) { go(mut out, mut at, board, .Done, "all its PRs merged or closed") }
     } else if step_of(at) < step_of(.Review) {
         let ended: bool = stopped && new.status is .Completed | .Idle && new.pull_requests.is_empty() && !new.needs_input()
-        if has_open(new) && (stopped || !has_open(old)) { go(mut out, mut at, board, .Review, "its agent opened a PR") }
+        if new.has_open_pull() && (stopped || !old.has_open_pull()) { go(mut out, mut at, board, .Review, "its agent opened a PR") }
         else if ended && reviews { go(mut out, mut at, board, .Review, "its agent finished") }
     }
     out

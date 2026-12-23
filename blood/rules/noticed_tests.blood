@@ -363,6 +363,24 @@ test "a pull request that merged on GitHub moves a card of Rex, and T3 speaks fo
     }
 }
 
+test "a pull request is the same one in other letter case, without https and with something after its number" {
+    let merged: data.Pull = checked(.Passing, "aaa1111")
+    merged.state = .Merged
+    merged.url = "https://github.com/acme/garden/pull/7"
+    let same: Vec<str> = ["https://GitHub.com/Acme/Garden/pull/7", "github.com/acme/garden/pull/7", "https://github.com/acme/garden/pull/7/files?w=1", "https://github.com/acme/garden/pull/7#issue-1"]
+    for (urls, is_same) in [(same, true), (["https://github.com/acme/garden/pull/70", "https://github.com/acme/shed/pull/7"], false)] {
+        for url in urls {
+            let agent: data.Agent = pane_agent(.Completed)
+            agent.pull_requests = [json.keep(data.PullRequest { number: 7, state: .Some(.Open), url: url.clone() })]
+            let w: data.Workspace = followed(agent, 2)
+            let _ = says_at(mut w, 1, .Pulls([merged.clone()]))?
+            assert agent_in(w).pull_requests[0].value.state == .Some(if is_same { .Merged } else { .Open }) && agent_in(w).pull_requests[0].value.url == url
+            let seen: data.Seen = data.Seen { at: at_minute(1), pulls: [merged.clone()], zone_minutes: 0 }
+            assert (try seen.pull(url)).is_ok() == is_same
+        }
+    }
+}
+
 test "three failures pause a card and tell the user once" {
     let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 1)
     w.boards[0].value.captain = a_seat("captain")
@@ -383,6 +401,34 @@ test "three failures pause a card and tell the user once" {
     settle(mut w.boards[0].value, 0, "Dismissed", at_minute(2))
     let _ = says_at(mut w, 3, .Pulls([checked(.Failing, "555eeee")]))?
     assert asks_open(w) == 1 && w.boards[0].value.inbox.len() == 2 && w.boards[0].value.inbox[1].value.id != item.id
+}
+
+test "a message of the user's frees a paused card, and one sent to reset the loop does only that" {
+    let cases: Vec<(data.Noticed, bool, str)> = [
+        (.UserWrote { card: c(1), text: "Use the old key.", via: .T3 }, true, "Human replied in T3"), (.UserWrote { card: c(1), text: "Go on.", via: .Clawban }, true, "Human replied in Clawban")
+        (.LoopReset { card: c(1) }, false, "Reset via clawban_send_to_agent (reset_loop: true)")
+    ]
+    for (what, by_user, why) in cases {
+        for in_rex in [true, false] {
+            let agent: data.Agent = if in_rex { pane_agent(.Failed) } else { in_t3(.Failed, []) }
+            agent.pull_requests = [a_pull(7, .Some(.Open))]
+            agent.failure = .Some("No key")
+            agent.failed_at = .Some(at_minute(0))
+            let w: data.Workspace = followed(agent, 1)
+            fails_with(mut w, ["111aaaa", "222bbbb", "333cccc"])?
+            assert is_paused(agent_in(w)) && asks_open(w) == 1
+            let before: data.Agent = agent_in(w)
+            assert says_at(mut w, 5, what)?.next.is_empty()
+            assert agent_in(w).loop_guard.is_none() && asks_open(w) == 0 && w.boards[0].value.inbox[0].value.resolution == .Some(why.clone())
+            // T3 says by itself that its agent goes on.
+            let want: data.Agent = data.Agent { loop_guard: .None, ..before }
+            if by_user && in_rex { want = data.Agent { status: .Running, failure: .None, failed_at: .None, updated_at: .Some(at_minute(5)), ..want.clone() } }
+            assert agent_in(w) == want
+            // Nothing is paused now, so nothing happens but that.
+            let _ = says_at(mut w, 5, what)?
+            assert agent_in(w) == want
+        }
+    }
 }
 
 test "passing checks free a card, unless another pull request of it fails" {
@@ -624,6 +670,28 @@ test "what Clawban does by itself leaves a hands-off card alone, but for its lab
     // It left Done before it could be settled.
     let w: data.Workspace = followed(in_t3(.Completed, []), 2)
     assert run(mut w, settle, .Clawban) == "That card isn't in Done." && run(mut w, settle, .User).is_empty()
+}
+
+test "a thread that became a coordinator's isn't settled for its card, and a finished mission's mate may be" {
+    let settle: data.Command = .Agent(.Settle { card: c(1), settled: true, remove_worktree: false })
+    // Who has the card's thread by now, how far their mission is, and whether it may be settled.
+    let cases: Vec<(data.Seat, data.Phase, bool)> = [
+        (.Captain, .Build, false), (.Minion, .Build, false), (.MissionMate(n<base.of.Mission>(1)), .Build, false)
+        (.MissionMate(n<base.of.Mission>(1)), .Done, true), (.MissionMate(n<base.of.Mission>(1)), .Cancelled, true)
+    ]
+    for (seat, phase, is_let) in cases {
+        let w: data.Workspace = followed(in_t3(.Completed, []), 3)
+        assert run(mut w, settle, .Clawban).is_empty()
+        // T3 has two names for one thread.
+        let one: Option<json.Kept<data.Coordinator>> = a_seat("mcp:T-1")
+        match seat {
+            .Captain => { w.boards[0].value.captain = one }
+            .Minion => { w.boards[0].value.minion = one }
+            .MissionMate(id) => { let _ = w.missions.put(n<base.of.Board>(GARDEN).text(), [json.keep(data.Mission { goal: "Grow", id, mate: one, phase, title: "Grow" })]) }
+        }
+        assert run(mut w, settle, .Clawban) == if is_let { "" } else { "That thread is a coordinator's, so it isn't settled for a card. [Water]" }
+        assert run(mut w, settle, .User).is_empty()
+    }
 }
 
 test "the log says once told that a hands-off card in Done was left alone, and nothing is noted on it" {

@@ -171,10 +171,13 @@ budget in `scripts/budget.txt`.
   `by: .Clawban` like any command, and comes back once what it does outside has ended, with `Refused` or `outside.Failed` when it
   failed. The rules refuse it for a hands-off card, but for the labels of its pull requests. `monitor` counts the tries, and says how
   it ended as `Noticed.SettledInDone` or `Labelled`; the engine says neither.
+- A T3 that knows none of the threads it is asked for may only have a new database. Whoever acts on `Gone` keeps an `outside.Doubt` and
+  asks it first: `monitor` from two threads on, `crew` from one.
 - `outside.Agents.look` never says that an agent is running when its program has ended: it is `Completed` or `Failed` then, with
   the time it ended. What it knows of the branch's pull requests may come in the same `Agent`.
-- The loop guard's failures are forgotten by `rules`' `forgive(...)`. Checks that pass do so. So must the rule of whoever sends the
-  user's own message to an agent, and of whoever lets the user reset the loop, in the same change.
+- The loop guard's failures are forgotten by `rules`' `forgive(...)`. Checks that pass do so. So does a message to an agent,
+  once it got through: whoever sent it reports `Noticed.UserWrote` when it was the user's own, `LoopReset` when somebody else sent it with
+  `reset_loop`, and never both. After a dry run or a failure they report neither.
 - **`monitor` and `crew`** are two callers beside each other, each with loops of its own, and neither calls the other. The border:
   - `crew` starts, replaces and restarts captains, minions and mates, tells them of new instructions, lets a finished mission's mate
     go, closes the Rex pane of a seat that was emptied, and makes the `outside.Launch` of a card's agent: words, branch, title.

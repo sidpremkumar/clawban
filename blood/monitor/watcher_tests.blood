@@ -285,7 +285,7 @@ test "while T3 can't say what is new, only the agents whose turn it is are looke
 }
 
 test "when T3 suddenly knows no thread at all, that is believed after five minutes, and one that is gone by itself at once" {
-    // The threads on the boards; then the rounds: when, which of them T3 knows, and how many cards were told by then that theirs is gone.
+    // The threads on the boards; then the rounds: when, which of them T3 knows (`?` it can't read), and how many cards were told by then that theirs is gone.
     let two: Vec<str> = ["t-1", "t-2"]
     let cases: Vec<(Vec<str>, Vec<(i64, Vec<str>, u64)>)> = [
         // New, and it stays empty.
@@ -295,6 +295,8 @@ test "when T3 suddenly knows no thread at all, that is believed after five minut
         (["t-1"], [(100, [], 1)])
         (["t-1", "mcp:t-1"], [(100, [], 2)])
         (["t-1", "t-2", "t-3"], [(100, ["t-2"], 2)])
+        // One that couldn't be read hasn't been gone yet, and has five minutes of its own from when it is.
+        (two.clone(), [(100, ["?t-2"], 0), (400, ["?t-1"], 0), (500, [], 1), (700, [], 2)])
     ]
     for (threads, rounds) in cases {
         let all: data.Workspace = boards([an_agent(t, .Running) for t in threads])
@@ -305,7 +307,11 @@ test "when T3 suddenly knows no thread at all, that is believed after five minut
         provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
             let w: Watcher = Watcher.new(true, [.T3])
             for (when, there, gone) in rounds {
-                Shared.with_mutex(known) { mut k => k.agents = [an_agent(t, .Running) for t in there] }
+                let unread: outside.Failed = outside.Failed { fault: .Unreadable, why: "T3's row is cut short." }
+                Shared.with_mutex(known) { mut k =>
+                    k.agents = [an_agent(t, .Running) for t in there if !t.starts_with("?")]
+                    k.fails = [("agents.sees ${t.replace("?", "")}", unread.clone()) for t in there if t.starts_with("?")]
+                }
                 let _ = w.round(all, at(when))?
                 let told: u64 = Shared.with_mutex(night) { mut n => n.asks.count { ask => ask.command is .Noticed(.Agent { agent: .None, .. }) } }
                 std.test.assert_eq("gone at $when of $threads", told, gone)

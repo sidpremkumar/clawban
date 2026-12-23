@@ -6,6 +6,9 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 Stricter than Rust: when T3 knows none of several threads, as with a new database, their agents are gone only when it still says so
 five minutes later. `monitor/watcher_tests.blood` has the cases.
 
+The thread of a captain, a minion or an open mission's mate isn't settled for a card in Done, neither when that is decided nor right
+before it happens. The cases are in `monitor/settling_tests.blood` and `rules/noticed_tests.blood`.
+
 Other than Rust: the first message the user types to an agent themselves is news when T3 said before that there was none yet. Rust
 only notes it, as it can't tell that from a message it couldn't read before.
 
@@ -114,8 +117,8 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/monitor/tests/pulls.rs` `passing_checks_reset_the_guard_on_drafts_and_approved_ones_too` | `rules/noticed_tests.blood` "passing checks free a card, unless another pull request of it fails" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `nothing_is_counted_on_a_hands_off_card` | `rules/noticed_tests.blood` "a hands-off card stays put, nothing is counted on it, and the log says what did not happen" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_paused_card_taken_over_by_hand_is_freed_when_its_pull_request_recovers` | `rules/noticed_tests.blood` "a hands-off card stays put, nothing is counted on it, and the log says what did not happen" |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_failed_run_without_a_time_counts_once_and_later_ones_go_on_from_there` | later: step 6: the user's reset; the counting is in `rules/noticed_tests.blood` |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_message_from_clawban_resets_the_guard` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_failed_run_without_a_time_counts_once_and_later_ones_go_on_from_there` | `rules/noticed_tests.blood` "a failed run without a time counts once, and later ones go on from there", `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_message_from_clawban_resets_the_guard` | `rules/noticed_tests.blood` "a message of the user's frees a paused card, and one sent to reset the loop does only that" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_merge_on_github_moves_a_card_in_rex_to_done` | `rules/noticed_tests.blood` "a pull request that merged on GitHub moves a card of Rex, and T3 speaks for its own" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_pull_request_on_the_branch_of_a_pane_is_found_read_and_labelled` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/pulls.rs` `open_pull_requests_are_read_first_and_each_once` | `monitor/watcher_tests.blood` "open pull requests are read first and each once" |
@@ -326,7 +329,7 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/crew/errands/tests.rs` `a_request_for_a_review_is_repeated_while_the_plan_waits_for_one` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `a_message_that_panics_is_due_again_and_the_next_one_goes_out` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `an_agent_whose_start_panics_is_said_to_have_failed` | later: step 6: starting and keeping coordinators |
-| `clawban-engine/src/crew/errands/tests.rs` `the_user_hears_of_a_question_with_a_way_to_the_mission` | later: step 6: starting and keeping coordinators |
+| `clawban-engine/src/crew/errands/tests.rs` `the_user_hears_of_a_question_with_a_way_to_the_mission` | later: step 6: telling coordinators and the user |
 | `clawban-engine/src/crew/errands/tests.rs` `taking_a_card_from_its_coordinators_takes_back_what_waits_about_it` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `an_agent_that_cant_start_is_reported` | later: step 6: starting and keeping coordinators |
 | `clawban-engine/src/crew/errands/tests.rs` `quitting_leaves_what_nobody_was_told_in_the_outbox` | later: step 6: starting and keeping coordinators |

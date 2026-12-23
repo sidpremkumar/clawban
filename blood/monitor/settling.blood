@@ -20,16 +20,6 @@ const SETTLE_TRIES: u32 = 3
     Settle
 }
 
-/// The threads of captains and minions, which outlive any card.
-fn coordinators(boards: data.Workspace) -> Vec<base.TextId<base.of.Thread>> {
-    let out: Vec<base.TextId<base.of.Thread>> = []
-    for board in boards.boards {
-        if board.value.captain is .Some(one) { out.push(one.value.thread_id.clone()) }
-        if board.value.minion is .Some(one) { out.push(one.value.thread_id.clone()) }
-    }
-    out
-}
-
 pub fn verdict(card: data.Card, board: data.Board, coordinators: Vec<base.TextId<base.of.Thread>>) -> Verdict {
     let .Some(kept) = card.agent else { return .Leave }
     let agent: view data.Agent = kept.value
@@ -70,7 +60,7 @@ priv fn placed(boards: data.Workspace, id: base.Id<base.of.Card>) -> Option<(dat
 
 priv fn judge(boards: data.Workspace, id: base.Id<base.of.Card>) -> Verdict {
     let .Some((card, board)) = placed(boards, id) else { return .Leave }
-    verdict(card, board, coordinators(boards))
+    verdict(card, board, boards.live_coordinators())
 }
 
 /// Settles what is due among the threads of one app, and says when the next try is.
@@ -151,5 +141,5 @@ priv fn loses_worktree(boards: data.Workspace, id: base.Id<base.of.Card>) -> boo
     let .Some((card, board)) = placed(boards, id) else { return false }
     let .Some(agent) = card.agent else { return false }
     let .Some(place) = (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }) else { return false }
-    is_rex(agent.value) && (place.value.auto_remove_clean_worktree ?? false) && is_all_merged(agent.value)
+    is_rex(agent.value) && (place.value.auto_remove_clean_worktree ?? false) && agent.value.is_all_merged()
 }

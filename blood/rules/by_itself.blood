@@ -1,7 +1,8 @@
 /// What Clawban may do outside by itself, when no user asked for it. The guard for agents lets Clawban do all.
 namespace rules
 
-/// Asked right before it happens, as a card may have gone hands-off, or left Done, since somebody decided on it. The labels an agent's
+/// Asked right before it happens, as a card may have gone hands-off, or left Done, or its thread may have become a
+/// coordinator's, since somebody decided on it. The labels an agent's
 /// pull requests get are the board's, so those go on a hands-off card's too.
 priv fn check_itself(boards: data.Workspace, command: data.Command) fails { data.Refused } {
     let is_label: bool = if command is .Pull(.Act { act: .Labels { remove, .. }, .. }) { remove.is_empty() } else { false }
@@ -14,5 +15,8 @@ priv fn check_itself(boards: data.Workspace, command: data.Command) fails { data
         let board: view data.Board = boards.boards[board_at(boards, card.board_id)?].value
         let is_done: bool = if column_at(board, card.column_id) is .Some(c) { board.columns[c].value.role == .Done } else { false }
         if !is_done { fail no("That card isn't in Done.") }
+        if card.agent is .Some(agent) && boards.live_coordinators().any({ one => data.same_thread(one, agent.value.thread_id) }) {
+            fail no_for("That thread is a coordinator's, so it isn't settled for a card.", card.title)
+        }
     }
 }
