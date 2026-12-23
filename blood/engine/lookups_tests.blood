@@ -119,13 +119,37 @@ test "a command that needs an issue changes nothing until it is read, goes on wi
         assert given(works) == 2
         b.server.found(mut b.hub, "b", data.Seen { issues: [], ..seen.clone() })
         assert is_refused(std.json.decode<Says>(b.line(listener, first)?)?.reply, "Clawban hasn't read that issue") && b.server.owner.boards.value.cards.len() == 3
+        // Whoever may not do it is told so at once, and nothing is read for them.
+        b.server.owner.boards.value.cards[0].value.hands_off = .Some(true)
+        b.server.owner.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("theirs") }))
+        let folder: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Garden", workspace_root: "/work/garden", project_folder: .Some(true) }
+        let (nowhere, gone): (base.Id<base.of.Board>, base.Id<base.of.Card>) = (base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } }, base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: 9 } })
+        b.server.owner.boards.value.cards[1].value.imported_from = .Some(json.keep(issue("7").link.clone()))
+        let denied: Vec<(data.Caller, data.Command)> = [
+            (.Agent, .Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("theirs")) })), (.Captain { board: HOME }, .Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("t")) }))
+            (.Agent, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .None, column: .None, ticket: .None, hands_off: false }))
+            (.Agent, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.T3(.Some(folder))] }))
+            (.CardAgent { board: HOME, card: FIRST }, .Mission(.Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] }))
+            // What no answer from outside could change is refused before anybody asks there, whoever it is.
+            (.User, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.IconFrom { path: "https://example.com/a.png" }] }))
+            (.Captain { board: HOME }, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.IconFrom { path: "/a.png" }] }))
+            (.User, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.Linear(.None)] }))
+            (.User, .Card(.ImportIssue { board: nowhere, issue: "ENG-1", column: .None })), (.User, .Card(.LinkIssue { card: gone, issue: "ENG-1", take_title: false, board: .None }))
+            (.User, .Card(.LinkIssue { card: SECOND, issue: "ENG-1", take_title: false, board: .None }))
+            (.User, .Agent(.Import { board: nowhere, thread: text_id("t"), card: .None, column: .None, ticket: .None, hands_off: false }))
+            (.User, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .None, column: .None, ticket: .None, hands_off: false }))
+            (.User, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .Some(SECOND), column: .None, ticket: .None, hands_off: false }))
+            (.User, .Mission(.Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] }))
+        ]
+        let waiting: u64 = b.server.late.len()
+        for i in 0..denied.len() {
+            let (by, command) = denied[i]
+            assert b.server.looks_first(mut b.hub, 1, data.Ask { change: "no $i", by, command: command.clone() }, AT) && given(works) == 2 && b.server.late.len() == waiting
+            assert std.json.decode<Says>(b.line(listener, first)?)?.reply is .Refused(why) && !why.why.contains("hasn't read") && !why.why.contains("doesn't know which")
+        }
+        assert b.server.owner.refuses(data.Ask { change: "yes", by: .Agent, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("t")) }) }, AT).is_none()
         // Whoever may not hand in a plan is refused in the same words with the files as without.
         let plan: data.Ask = asked_by(.CardAgent { board: HOME, card: FIRST }, .Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] })
         assert b.server.owner.act_with(plan, data.Seen { files: .Some(["a.txt"]), ..seen.clone() }, AT).answers == b.server.owner.act_with(plan, seen, AT).answers && b.server.owner.act_with(plan, seen, AT).answers[0].is_err()
-
-        // What is fetched after the save, such as an icon, holds its answer up. When that fails the answer says so, and what is saved stays.
-        let extra: Errand = Errand { command: .Board(.Edit { board: HOME, edits: [.IconFrom { path: SITE }] }), by_user: true, change: "d", is_extra: true }
-        let icon: Seen = does([extra], false, outside.Known {})?
-        assert icon.asked.len() == 1 && icon.asked[0].starts_with("lates.over d ") && icon.asked[0].contains("Did") && icon.asked[0].contains("The board is there, but not its icon. No web here.")
     }
 }

@@ -34,7 +34,7 @@ priv fn set_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused,
         if !set.enabled { fail refused(REX_IS_OFF) }
         let usual: data.RexChoice = data.RexChoice { cli: set.default_cli.value.captain }
         if rex.value.models is .Some(models) && models.value.captain is .Some(own) { usual = own.value.clone() }
-        let how: data.Start = data.Start { prompt: .None, runtime: .Some(.Rex), model: .None, rex: .Some(call.rex_choice(usual)?), base_branch: .None, branch: .None, worktree: .None }
+        let how: data.Start = data.Start { runtime: .Some(.Rex), rex: .Some(call.rex_choice(usual)?), replace: true }
         words = "A Rex captain is starting for \"${board.name}\"."
         call.act("captain", .Crew(.Start { board: board.id, seat: .Captain, how }))?
     } else {

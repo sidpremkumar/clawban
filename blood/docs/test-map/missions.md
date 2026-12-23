@@ -365,7 +365,7 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-engine/src/crew/tests.rs` `a_board_without_a_project_gets_no_captain` | `crew/seats_tests.blood` "no coordinator starts without a place, in the other app, or for a mission that is over" |
 | `clawban-engine/src/crew/tests.rs` `a_dry_run_seats_nobody` | `engine/seats_tests.blood` "a start that fails leaves whoever sits there, and the mission hears of it when nobody does" |
 | `clawban-engine/src/crew/tests.rs` `the_minion_starts_first_so_the_captain_knows_of_it` | `engine/seats_tests.blood` "whoever asks for a start itself gets it at once after a failure, but no second one beside the first" |
-| `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | later: step 6: that a minion's start that fails holds up no captain's in the same line of work |
+| `clawban-engine/src/crew/tests.rs` `a_minion_that_cant_start_doesnt_keep_the_captain_from_it` | `engine/seats_tests.blood` "a minion that can't start doesn't keep the captain from it" |
 | `clawban-engine/src/crew/tests.rs` `a_captain_that_runs_is_told_of_its_new_minion` | `rules/crew_tests.blood` "a captain that runs is told of the board's first minion, and of no other" |
 | `clawban-engine/src/crew/tests.rs` `a_rex_captain_is_let_go_of_only_once_its_successor_runs` | `engine/seats_tests.blood` "the one before goes only once the new one has the seat, and a thread that left no handoff stays to be read" |
 | `clawban-engine/src/crew/tests.rs` `a_captain_can_start_in_another_cli_than_the_boards` | `crew/seats_tests.blood` "in Rex a coordinator gets a pane for its seat, in the command line for it" |

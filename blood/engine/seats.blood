@@ -14,7 +14,7 @@ const MOST_HANDOFF: u64 = 262_144
 /// A seat somebody is being started for. With `ended` nobody is any more, and that is why.
 struct Begun {
     board: base.Id<base.of.Board>, seat: data.Seat
-    /// Whoever wants the start asked for it, and may have the place of somebody who sits there.
+    /// Somebody asked for it: it is no rule's own start.
     is_asked: bool
     ended: Option<data.Trouble> = .None
 }
@@ -74,7 +74,7 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
     minions
 }
 
-/// Whoever carries out a `Crew.Start` or a `Crew.Replace` calls this once it is over, also after a time limit or a trap: until then
+/// Whoever carries out a `Crew.Start` or a `Crew.Replace` calls this once it is over, also after a time limit: until then
 /// nobody else is started for that seat. First the engine has to hear of it as `Noticed.Crew` or `Noticed.MateFailed`, or a
 /// rule would see the seat empty and ask again. `trouble` is why nobody new sits there.
 pub fn Owner.start_ended(mut o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>, at: base.Moment) {
@@ -127,7 +127,7 @@ pub shareable service Chairs {
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>);
     /// For an `Agent.Start` that is under way.
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed };
-    /// It is over, also after a time limit or a trap: until then no other agent starts on the card.
+    /// It is over, also after a time limit: until then no other agent starts on the card.
     fn card_ended(card: base.Id<base.of.Card>);
     /// Clawban did something there, so whoever watches it looks now: `Topic.LookAtPull` or `.LookAtThread`.
     fn acted(on: data.Topic);
@@ -157,17 +157,20 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     let was: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
     let has_minion: bool = seated(o.boards.value, board, .Minion).0.is_some()
     let prompt: str = if seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, board, seat).clone() }
-    let how: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
+    let how: data.Start = data.Start {}
     let handoff: Option<data.HandoffDigest> = .None
     if command is .Crew(.Start { how: wanted, .. }) {
+        // Somebody may have come since the rules looked.
+        if was.is_some() && !wanted.replace { return .NotNeeded }
         if !o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked }) {
-            if was.is_some() { return .NotNeeded }
             if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && !(m.phase is .Done | .Cancelled)) { return .NotNeeded }
         }
         how = wanted.clone()
         // What a mission's first mate is told the rules say with the start.
         if seat is .MissionMate(_) && wanted.prompt is .Some(told) { prompt = told.clone() }
     }
+    // Before the one who sits there is asked for a handoff.
+    if o.boards.value.boards.any({ b => b.value.id == board && b.value.rex.is_some() }) { o.needs_rex()? }
     if command is .Crew(.Replace { without_handoff: false, .. }) {
         match crew.handover(o.boards.value, board, seat, o.left_file(board)?, o.left_page(board, seat)?, at)? {
             .Ask { text, why } => {
@@ -185,6 +188,9 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     } else if command is .Crew(.Replace { .. }) && was.is_none() { fail data.Refused { why: "Nobody sits there any more whose work a new one could take over." } }
     .Free { launch: crew.seat_launch(o.boards.value, o.settings.value, board, seat, how, prompt)?, was, handoff, has_minion }
 }
+
+/// Asked before every start in Rex: on a card in `ready`, for a seat in `chair`. Whoever runs there already stays.
+fn Owner.needs_rex(o: Owner) fails { data.Refused } { if !o.settings.value.rex.value.enabled { fail data.Refused { why: "Rex is turned off in Settings, so nobody can be started there. Nothing was started." } } }
 
 /// The handoff in `digests/`, whoever wrote it there.
 priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFile needs { std.sys.Fs, Keeper } fails { data.Refused } {
