@@ -268,3 +268,33 @@ int64_t work_trusted(const uint8_t *path, size_t length, uint32_t user, uint8_t 
     memcpy(out, real, n);
     return (int64_t)n;
 }
+
+// Reads up to `size` bytes, from byte `from`, of a plain file that belongs to `user`. The first `above` bytes of `path` are a
+// folder whose links are followed; a link anywhere after them is refused by the system itself, so none can be slipped in.
+// Both texts end with a NUL. `facts`: bytes read, size, device, number of the file, and when it was changed, in nanoseconds.
+// Gives `errno`.
+int32_t work_part(const uint8_t *above, size_t above_length, const uint8_t *below, size_t below_length, uint32_t user, uint64_t from,
+                  uint8_t *buffer, size_t size, uint64_t *facts, size_t facts_length) {
+    char path[PATH_MAX];
+    if (!above_length || !below_length || facts_length < 5) return EINVAL;
+    if (!realpath((const char *)above, path)) return errno;
+    if (strlcat(path, "/", sizeof path) >= sizeof path || strlcat(path, (const char *)below, sizeof path) >= sizeof path) return ENAMETOOLONG;
+    // One that nobody writes to would hold an ordinary `open` for ever, if it is a pipe.
+    int fd = open(path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return errno;
+    struct stat file;
+    int error = fstat(fd, &file) ? errno : S_ISREG(file.st_mode) && file.st_uid == user ? 0 : EPERM;
+    uint64_t length = error ? 0 : (uint64_t)file.st_size, at = 0;
+    // What is added from here on belongs to the next look, whose size and time say so.
+    uint64_t want = from >= length ? 0 : length - from < size ? length - from : size;
+    while (!error && at < want) {
+        ssize_t n = pread(fd, buffer + at, want - at, (off_t)(from + at));
+        if (n == 0) break;
+        if (n > 0) at += (uint64_t)n;
+        else if (errno != EINTR) error = errno;
+    }
+    close(fd);
+    facts[0] = at, facts[1] = length, facts[2] = (uint64_t)file.st_dev, facts[3] = file.st_ino;
+    facts[4] = (uint64_t)file.st_mtimespec.tv_sec * 1000000000 + (uint64_t)file.st_mtimespec.tv_nsec;
+    return error;
+}

@@ -6,8 +6,9 @@ const MOST_FILE: u64 = 16_777_216
 /// Readable by all, as an editor makes a file. One that is there keeps its own.
 const NEW_FILE_MODE: u32 = 420 // 0644
 
-pub layer OtherFiles: outside.Others needs { std.os.Libc, std.sys.Fs, std.sys.Random } {
+pub layer OtherFiles: outside.Others needs { Sys, std.os.Libc, std.sys.Fs, std.sys.Random } {
     fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { whole(path)? }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { some(path, under, from, most)? }
     fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
         try { change(path, was, now)? } catch {
             std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "The file can't be changed.", quoted: kind.message() },
@@ -34,6 +35,23 @@ priv fn whole(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { outside
     }
     if out.len() > MOST_FILE { fail refused("The file is too big.") }
     .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Never more than [[MOST_FILE]] at once, whatever `most` says.
+priv fn some(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> needs { Sys } fails { outside.Failed } {
+    if !outside.is_below(path, under) { fail refused("That isn't a file below $under.") }
+    // The folder that `under` is in.
+    let above = std.path.parent(under) ?? "/"
+    let bytes = Vec.zeroed_u8(std.num.min<u64>(most, MOST_FILE))
+    let facts: [u64; 5] = [0; 5]
+    let error = Sys.part(ended([above.clone()]), ended(["${path[above.len()..]}"]), Sys.user(), from, mut bytes, mut facts)
+    if error == std.os.ENOENT { return .None }
+    if error == std.os.ELOOP || error == std.os.EPERM { fail refused("That isn't a plain file of yours below $under.") }
+    if error != 0 {
+        fail outside.Failed { fault: .Unreadable, why: "The file can't be read.", quoted: std.sys.io_of(error, "").kind.message() }
+    }
+    bytes.truncate(facts[0])
+    .Some(outside.Part { bytes, file: "${facts[2]}:${facts[3]}", size: facts[1], modified_ns: facts[4].to_i64() })
 }
 
 fn change(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) needs { std.os.Libc, std.sys.Fs, std.sys.Random } fails { outside.Failed, std.sys.IoError } {

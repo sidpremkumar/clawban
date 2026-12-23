@@ -123,6 +123,14 @@ test "a tool is found in its own folders, and one that is nowhere isn't installe
         let app = REX_IN_APP.replace("~", home)
         script(app, "rex", 493, "exit 0")?
         assert mac.find("rex", folders("rex") ?? "") == .Some("$home/.local/bin/rex")
+        provide { ThisMac(mac, h.state) } {
+            let rex = "$home/.local/bin/rex"
+            assert outside.Programs.find("rex") == .Some(rex.clone()) && outside.Programs.find("t3").is_none() && outside.Programs.find("sh").is_none()
+            // One that somebody else could write is passed over.
+            allow(rex, 511)?
+            assert outside.Programs.find("rex") != .Some(rex.clone())
+            allow(rex, 493)?
+        }
         // In its app, when it isn't linked.
         assert mac.find("rex", "~/nowhere:$app") == .Some("$app/rex") && mac.find("rex", "~/nowhere").is_none()
         provide { ThisMac(mac, h.state) } {

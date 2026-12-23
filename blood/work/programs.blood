@@ -11,6 +11,7 @@ pub shareable extern service Sys {
     fn forget(id: u64) = "work_forget";
     fn user() -> u32 = "work_user";
     fn trusted(path: [u8], user: u32, mut out: [u8]) -> i64 = "work_trusted";
+    fn part(above: [u8], below: [u8], user: u32, from: u64, mut buffer: [u8], mut facts: [u64]) -> i32 = "work_part";
 }
 
 // What `Sys.take` found.
@@ -47,6 +48,7 @@ pub struct Followed {
 /// What a program prints isn't cleaned of keys here: whoever logs or shows it does that, with `keys`. No failure names an
 /// argument, a folder or a variable.
 pub layer ThisMac(mac: Mac, state: Shared<std.sync.Mutex<Map<u64, Followed>>>): outside.Programs needs { Sys, std.sys.Poll } {
+    fn find(tool: str) -> Option<str> { if folders(tool) is .Some(among) { mac.find(tool, among) } else { .None } }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         let id = start(mac, what, false)?
         let ran = try see_to_end(id, what, mac)

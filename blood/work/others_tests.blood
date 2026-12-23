@@ -14,6 +14,12 @@ priv fn names(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoEr
 
 priv fn bytes(text: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(text)) }
 
+priv fn append(file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+}
+
 test "a file is made, replaced with its mode, and removed, and a link stays a link" {
     provide { Tests } {
         let h = Home.new()?
@@ -79,6 +85,62 @@ test "a file that can't be saved stays as it was with nothing beside it, and a f
         assert std.sys.Fs.read_text(file)? == "old" && names(h.path)? == ["t3.json"]
         provide { NoSync(true) } { provide { OtherFiles } { outside.Others.save(file, bytes("old"), bytes("new"))? } }
         assert std.sys.Fs.read_text(file)? == "new" && names(h.path)? == ["t3.json"]
+    }
+}
+
+test "a file that grows is read in parts, and one that takes its place is told apart" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        // The way to `under` may lead over a link.
+        std.sys.Fs.make_dir_all("${h.path}/real/logs/a")?
+        std.sys.Fs.symlink("${h.path}/real", "${h.path}/way")?
+        let (under, file) = ("${h.path}/way/logs", "${h.path}/way/logs/a/1.jsonl")
+        std.sys.write_text(file, "one")?
+        provide { OtherFiles } {
+            let first = outside.Others.part(file, under, 1, 9)? ?? fail refused("no file")
+            assert first.bytes == std.bytes.of_str("ne") && first.size == 3 && outside.Others.part(file, under, 1, 9)? == .Some(first.clone())
+            for (from, most, size) in [(0u64, 2u64, 2u64), (0, 0, 0), (3, 9, 0), (99, 9, 0), (0, 18_446_744_073_709_551_615, 3), (18_446_744_073_709_551_615, 9, 0)] {
+                assert outside.Others.part(file, under, from, most)?.map({ move p => p.bytes.len() }) == .Some(size)
+            }
+            // Its program writes on, in the same file.
+            append(file, " two")?
+            let grown = outside.Others.part(file, under, 3, 9)? ?? fail refused("no file")
+            assert grown.bytes == std.bytes.of_str(" two") && grown.file == first.file && grown.modified_ns > first.modified_ns
+            // Replaced between two reads, by one of the same size.
+            std.sys.write_text("$file.new", "ONE TWO")?
+            std.sys.Fs.rename("$file.new", file)?
+            let other = outside.Others.part(file, under, 3, 9)? ?? fail refused("no file")
+            assert other.bytes == std.bytes.of_str(" TWO") && other.file != first.file && other.size == grown.size
+            for path in ["$under/a/2.jsonl", "$under/b/1.jsonl"] { assert outside.Others.part(path, under, 0, 9)?.is_none() }
+        }
+    }
+}
+
+test "no part is read over a link, of another user's file, or of what is no file" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        std.sys.Fs.make_dir_all("$home/logs/a")?
+        std.sys.write_text("$home/logs/a/1", "one")?
+        std.sys.write_text("$home/secret", "a-secret")?
+        std.sys.Fs.symlink("$home/logs", "$home/linked")?
+        std.sys.Fs.symlink("$home/logs/a", "$home/logs/b")?
+        std.sys.Fs.symlink("$home/secret", "$home/logs/a/2")?
+        std.sys.Fs.symlink("$home/nothing", "$home/logs/a/3")?
+        let refusals = [
+            // `under` is a link, a folder below it is one, the file is one, and one that leads nowhere.
+            ("$home/linked/a/1", "$home/linked"), ("$home/logs/b/1", "$home/logs"), ("$home/logs/a/2", "$home/logs"), ("$home/logs/a/3", "$home/logs")
+            // Not below it.
+            ("$home/logs/../secret", "$home/logs"), ("$home/secret", "$home/logs"), ("$home/logs", "$home/logs"), ("logs/a/1", "logs")
+            // A folder, and a file of the system's.
+            ("$home/logs/a", "$home/logs"), ("/private/etc/hosts", "/private/etc")
+        ]
+        provide { OtherFiles } {
+            assert outside.Others.part("$home/logs/a/1", "$home/logs", 0, 9)?.is_some()
+            for (path, under) in refusals { assert failure(try outside.Others.part(path, under, 0, 9)).fault is .Refused }
+        }
     }
 }
 
