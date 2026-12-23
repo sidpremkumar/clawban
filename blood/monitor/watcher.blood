@@ -1,5 +1,6 @@
 /// Looks at agents and pull requests when their time has come, and says to the engine what it saw. What that means for a card is a
-/// rule's to say. It has one thread and one wait: until the next moment something is due, or until the boards change.
+/// rule's to say. Each source has a loop of its own with one wait: until the next moment something is due, or until the boards
+/// change. So one that hangs holds up only itself.
 namespace monitor
 
 /// The wait when nothing is due by itself.
@@ -17,9 +18,13 @@ struct Look {
     said: Option<(Option<data.Agent>, data.Agent)> = .None
 }
 
+/// Who is asked.
+@derive(Copy, Eq, Show) pub enum Asks { T3, Rex, GitHub }
+
 /// What it remembers. Nothing of it is saved: after a start it looks at everything once.
 pub struct Watcher {
     pub in_front: bool = false
+    pub asks: Vec<Asks> = [.T3, .Rex, .GitHub]
     priv looks: Map<str, Look> = Map.new()
     priv reads: Map<str, Read> = Map.new()
     /// T3's mark for its next news.
@@ -85,9 +90,10 @@ fn not_after(at: Option<base.Moment>, now: base.Moment) -> Option<base.Moment> {
 pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { Watches } fails { data.Gone } {
     let agents: Vec<OnCard> = agents_on(boards)
     w.tidy(agents, now)
-    w.look(agents, true, now)?
-    w.look(agents, false, now)?
-    let next: Option<base.Moment> = w.read(boards, now)?
+    for (who, rex) in [(Asks.Rex, true), (Asks.T3, false)] {
+        if w.asks.contains(who) { w.look(agents, rex, now)? } else { agents.retain { on => is_rex(on.agent) != rex } }
+    }
+    let next: Option<base.Moment> = if w.asks.contains(.GitHub) { w.read(boards, now)? } else { .None }
     for on in agents { next = sooner(next, next_look(on.agent, w.last_look(on), w.in_front)) }
     let .Some(at) = next else { return .None }
     // Not sooner than Rust's timer, whatever is due.
@@ -259,7 +265,7 @@ fn Watcher.read_due(mut w: Watcher, wanted: Vec<str>, at_work: std.Set<str>, now
 /// Whether the engine took it. What it refuses it would refuse again, so nobody says that twice.
 fn Watcher.say(mut w: Watcher, move what: data.Noticed) -> bool needs { data.Engine } fails { data.Gone } {
     w.said += 1
-    let ask: data.Ask = data.Ask { change: "seen-${w.said}", by: .Clawban, command: .Noticed(move what) }
+    let ask: data.Ask = data.Ask { change: "seen-${w.asks[0]}-${w.said}", by: .Clawban, command: .Noticed(move what) }
     try {
         let _ = data.Engine.act(ask)?
         true
@@ -274,6 +280,24 @@ fn everything() -> Option<data.Workspace> needs { data.Engine } fails { data.Gon
 
 /// Whether an event is a reason to read the boards again.
 fn is_of_boards(event: data.Event) -> bool { event is .Changed(.Boards | .Board(_) | .Card(_)) }
+
+/// Runs a loop for each source, until the engine is gone and what still waits for an answer has it or gives up. How long a call may
+/// take is for the live services to say: nobody can call one off from here.
+pub fn watch(in_front: bool) needs { Watches, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let t3 = fork { watch_one(.T3, in_front) }
+        let rex = fork { watch_one(.Rex, in_front) }
+        watch_one(.GitHub, in_front)
+        std.tasks.Task.join_ok(move t3)
+        std.tasks.Task.join_ok(move rex)
+    }
+}
+
+priv fn watch_one(who: Asks, in_front: bool) needs { Watches, std.sys.Clock } {
+    let w: Watcher = Watcher { in_front, asks: [who] }
+    // It ends in one way only: the engine is gone.
+    let _ = (try w.run()).is_err()
+}
 
 /// Goes on until the engine is gone.
 pub fn Watcher.run(mut w: Watcher) needs { Watches, std.sys.Clock } fails { data.Gone } {
