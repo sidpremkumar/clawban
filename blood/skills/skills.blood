@@ -13,8 +13,8 @@ const MOST_BYTES: u64 = 65_536
 /// Where skills are looked for: Claude's folder ([[claude_folder]]), the user's home and the project, if there is one.
 pub struct SkillPlaces { pub claude: str, pub home: str, pub project: Option<str> }
 
-/// What Claude's settings say of skills: those that are off, and the plugins that are on.
-priv struct Chosen { off: Vec<str>, plugins: Vec<str> }
+/// What Claude's settings say of skills by their names: whether one is off, and whether a plugin is on.
+priv struct Chosen { off: Map<str, bool>, plugins: Map<str, bool> }
 
 /// The folder T3 Code runs Claude with. `folder` is T3's own. It is the one set there, else `set` (`$CLAUDE_CONFIG_DIR`), else the usual one.
 pub fn claude_folder(folder: str, set: Option<str>, home: str) -> str needs { outside.Others } {
@@ -44,7 +44,8 @@ pub fn skills(places: SkillPlaces, runtime: data.Runtime) -> Vec<data.Named> nee
         ],
     }
     let out: Vec<data.Named> = []
-    for group in groups { for one in group { if !chosen.off.contains(one.name) && !out.any({ other => other.name == one.name }) { out.push(one.clone()) } } }
+    let seen: std.Set<str> = std.Set.new()
+    for group in groups { for one in group { if chosen.off.lookup(one.name) != .Some(true) && seen.insert(one.name.clone()) { out.push(one.clone()) } } }
     out
 }
 
@@ -52,55 +53,51 @@ pub fn skills(places: SkillPlaces, runtime: data.Runtime) -> Vec<data.Named> nee
 priv fn chosen_in(places: SkillPlaces) -> Chosen needs { outside.Others } {
     let files: Vec<str> = ["${places.claude}/settings.json"]
     if places.project is .Some(root) { for name in ["settings.json", "settings.local.json"] { files.push("$root/.claude/$name") } }
-    let off: Vec<str> = []
-    let plugins: Vec<str> = []
+    let off: Map<str, bool> = Map.new()
+    let plugins: Map<str, bool> = Map.new()
     for path in files {
         let file = parsed(text_of(path))
         if file.get_view("skillOverrides") is .Some(words) {
-            for name in keys_in(words) { if text_in(words, name) is .Some(word) { off = with_or_without(off, name, word == "off") } }
+            for part in members_in(words) { if parsed(part.raw).as_str() is .Some(word) { off.insert(part.key.clone(), word == "off") } }
         }
         if file.get_view("enabledPlugins") is .Some(flags) {
-            for name in keys_in(flags) { plugins = with_or_without(plugins, name, if flags.get_view(name) is .Some(on) { on.as_bool() == .Some(true) } else { false }) }
+            for part in members_in(flags) { plugins.insert(part.key.clone(), parsed(part.raw).as_bool() == .Some(true)) }
         }
     }
     Chosen { off, plugins }
 }
 
-priv fn with_or_without(all: Vec<str>, name: str, there: bool) -> Vec<str> {
-    let out = [each.clone() for each in all if each != name]
-    if there { out.push(name.clone()) }
-    out
-}
-
 /// The text of a settings file, empty when it can't be read.
 priv fn text_of(path: str) -> str needs { outside.Others } { std.text.from_utf8_lossy((outside.Others.load(path) catch { outside.Failed { .. } => .None }) ?? []) }
 
-/// What is in `folder` and isn't hidden, in the order of the names. `.None` when there is no such folder.
-priv fn entries(folder: str) -> Option<Vec<str>> needs { outside.Others } {
-    let found = (outside.Others.list(folder, folder, MOST_SKILLS) catch { outside.Failed { .. } => .None })?
-    .Some([f.name.clone() for f in found if !f.name.starts_with(".")])
+/// What is in `folder` and isn't hidden, in the order of the names, and where each is: a link counts as the place it leads to, as for
+/// the command lines. `.None` when there is no such folder.
+priv fn entries(folder: str) -> Option<Vec<(str, str)>> needs { outside.Others } {
+    let found = outside.Others.list(folder, folder, MOST_SKILLS, true) catch { outside.Failed { .. } => .None }
+    .Some([(f.name.clone(), f.leads_to ?? "$folder/${f.name}") for f in found? if !f.name.starts_with(".")])
 }
 
 /// The skills in `folder`, one in each folder there. A plugin's are called `plugin:folder`, and `folder` may be one itself.
 priv fn skills_in(folder: str, plugin: str, from: data.SkillFrom) -> Vec<data.Named> needs { outside.Others } {
     let out: Vec<data.Named> = []
     if plugin != "" { if skill_at(folder, "SKILL.md", "$plugin:${last_part(folder)}", true, data.SkillOf { from, is_command: false }) is .Some(itself) { out.push(itself) } }
-    for name in entries(folder) ?? [] {
-        if skill_at("$folder/$name", "SKILL.md", if plugin == "" { name.clone() } else { "$plugin:$name" }, plugin != "", data.SkillOf { from, is_command: false }) is .Some(skill) { out.push(skill) }
+    for (name, at) in entries(folder) ?? [] {
+        if skill_at(at, "SKILL.md", if plugin == "" { name.clone() } else { "$plugin:$name" }, plugin != "", data.SkillOf { from, is_command: false }) is .Some(skill) { out.push(skill) }
     }
     out
 }
 
-/// The commands in `folder`, one in each Markdown file.
+/// The commands in `folder`, one in each Markdown file. What a link leads to has to be one too.
 priv fn commands_in(folder: str, from: data.SkillFrom) -> Vec<data.Named> needs { outside.Others } {
     let out: Vec<data.Named> = []
-    for name in entries(folder) ?? [] {
-        if name.ends_with(".md") { if skill_at(folder, name, name[..name.len() - 3].clone(), true, data.SkillOf { from, is_command: true }) is .Some(command) { out.push(command) } }
+    for (name, at) in entries(folder) ?? [] {
+        if !name.ends_with(".md") || !at.ends_with(".md") { continue }
+        if skill_at(std.path.parent(at) ?? "/", last_part(at), name[..name.len() - 3].clone(), true, data.SkillOf { from, is_command: true }) is .Some(command) { out.push(command) }
     }
     out
 }
 
-/// The skill that `file` in `folder` describes, unless it isn't for the user to call. With `fixed` it is always called `name`.
+/// The skill that `file` right in `folder` describes, where a link isn't followed again, unless it isn't for the user to call. With `fixed` it is always called `name`.
 priv fn skill_at(folder: str, file: str, name: str, fixed: bool, of: data.SkillOf) -> Option<data.Named> needs { outside.Others } {
     let part = (outside.Others.part("$folder/$file", folder, 0, MOST_BYTES) catch { outside.Failed { .. } => .None })?
     let (fields, body) = front_of(std.text.from_utf8_lossy(part.bytes))
@@ -155,18 +152,20 @@ priv fn heading(text: str) -> str {
     for line in text.lines() {
         let words = line.trim().clone()
         if words == "" { continue }
-        while words.starts_with("#") { words = words[1..].clone() }
-        return words.trim().clone()
+        let marks: u64 = 0
+        for c in words.chars() { if c == '#' { marks += 1 } else { break } }
+        return words[marks..].trim().clone()
     }
     ""
 }
 
 /// The skills of the plugins that are `on` and meant for this project.
-priv fn plugin_skills(places: SkillPlaces, on: Vec<str>) -> Vec<data.Named> needs { outside.Others } {
+priv fn plugin_skills(places: SkillPlaces, on: Map<str, bool>) -> Vec<data.Named> needs { outside.Others } {
     let out: Vec<data.Named> = []
     let .Some(all) = parsed(text_of("${places.claude}/plugins/installed_plugins.json")).get_view("plugins") else { return out }
-    for key in keys_in(all) {
-        if !on.contains(key) { continue }
+    for part in members_in(all) {
+        let key = part.key.clone()
+        if on.lookup(key) != .Some(true) { continue }
         let paths = [text_in(p, "installPath") ?? "" for p in items_in(all, key) if text_in(p, "installPath").is_some() && is_meant(p, places.project)]
         if paths.is_empty() { continue }
         let at = plain_path(paths.find({ p => entries(p).is_some() }) ?? paths[0].clone())
@@ -183,9 +182,11 @@ priv fn folders_of(at: str, manifest: std.json.Value) -> Vec<str> needs { outsid
     let out: Vec<str> = if entries("$at/skills").is_some() { ["$at/skills"] } else { [] }
     let said: Vec<str> = if text_in(manifest, "skills") is .Some(one) { [one] } else { [one.as_str() ?? "" for one in items_in(manifest, "skills") if one.as_str().is_some()] }
     if said.is_empty() && out.is_empty() { return [at.clone()] }
+    let seen: std.Set<str> = std.Set.new()
+    for folder in out { let _ = seen.insert(folder.clone()) }
     for folder in said {
         let path = plain_path(if folder.starts_with("/") { folder.clone() } else { "$at/$folder" })
-        if (path == at || path.starts_with("$at/")) && !out.contains(path) { out.push(path) }
+        if (path == at || path.starts_with("$at/")) && seen.insert(path.clone()) { out.push(path) }
     }
     out
 }
@@ -206,7 +207,7 @@ priv fn is_meant(place: std.json.Value, project: Option<str>) -> bool {
 fn plain_path(path: str) -> str {
     let parts: Vec<str> = []
     for part in path.split("/") {
-        if part == ".." { if !parts.is_empty() { parts = parts[..parts.len() - 1].to_vec() } } else if part != "" && part != "." { parts.push(part.clone()) }
+        if part == ".." { if !parts.is_empty() { let _ = parts.try_remove(parts.len() - 1) } } else if part != "" && part != "." { parts.push(part.clone()) }
     }
     "/${std.text.join(parts, "/")}"
 }
@@ -225,4 +226,4 @@ priv fn items_in(from: std.json.Value, key: str) -> Vec<std.json.Value> {
     if list.is_array() { for i in 0..list.len() { if list.at_view(i) is .Some(item) { out.push(item.to_owned()) } } }
     out
 }
-priv fn keys_in(from: std.json.Value) -> Vec<str> { [part.key.clone() for part in (try json.members(from.encode())).ok() ?? []] }
+priv fn members_in(from: std.json.Value) -> Vec<json.Extra> { (try json.members(from.encode())).ok() ?? [] }

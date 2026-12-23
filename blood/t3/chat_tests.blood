@@ -16,7 +16,6 @@ priv fn page_of(id: str, sql: str, most: u32 = 100, before: Option<str> = .None,
     needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed, outside.Failed } {
     let home = std.r#test.TempDir.with_prefix("t3-")?
     defer std.r#test.TempDir.close(move home)?
-    write_once(home.join("s.db")?, "${sample(true)?}$sql")?
     let files: Map<str, Vec<u8>> = Map.new()
     let found: Vec<outside.Found> = []
     for name in there {
@@ -27,7 +26,7 @@ priv fn page_of(id: str, sql: str, most: u32 = 100, before: Option<str> = .None,
     folders.insert("/t3/userdata/attachments", found)
     let system = Shared.new_mutex<outside.System>(outside.System { files, folders })
     defer Shared.release_mutex<outside.System>(move system)
-    let db = Db.at(home.join("s.db")?)
+    let db = Db.at(made(home.path(), "${sample(true)?}$sql")?)
     let page = provide { outside.FakeSystem(system) } { try db.chat("/t3", id, most, before) { text => text.replace("hunter2hunter2", "[REDACTED]") } }
     db.close()
     page?
@@ -189,6 +188,50 @@ test "pictures come out of a message's text, each once, and only from T3's folde
             let item = page_of("t", rows_of([("user_message", "completed", payload)]), 100, .None, ["a-1.png", "moved.webp"])?.items[0].clone()
             std.test.assert_eq(text, item.text, said.clone())
             std.test.assert_eq("its pictures: $text", std.text.join(["${p.name}=${p.path}" for p in item.pictures], " "), pictures.clone())
+        }
+    }
+}
+
+/// Attachments of which only the folder knows the ending. It counts how often that is listed.
+priv layer Listing(listed: Shared<std.sync.Mutex<u64>>): outside.Others {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } {
+        Shared.with_mutex(listed) { mut n => n += 1 }
+        .Some([outside.Found { name: "p-$i.webp", is_folder: false, bytes: 1, changed_at: base.Moment { ms: 0 } } for i in 0..3])
+    }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {}
+}
+
+test "the folder of pictures is listed once for a page, however many are missing" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let some = std.text.join(["{\"type\":\"image\",\"id\":\"p-$i\",\"name\":\"x.png\"}" for i in 0..5], ",")
+        let message = ("user_message", "completed", "{\"createdBy\":\"user\",\"text\":\"Look\",\"attachments\":[$some]}")
+        let listed = Shared.new_mutex<u64>(0)
+        defer Shared.release_mutex<u64>(move listed)
+        let db = Db.at(made(home.path(), "${sample(true)?}${rows_of([message.clone(), message.clone()])}")?)
+        let page = provide { Listing(listed) } { try db.chat("/t3", "t", 100, .None) { t => t.clone() } }
+        db.close()
+        let last = page?.items[1].clone()
+        assert [p.path.split("/")[4].clone() for p in last.pictures] == ["p-0.webp", "p-1.webp", "p-2.webp", "p-3.png", "p-4.png"]
+        assert Shared.with_mutex(listed) { mut n => n } == 1
+    }
+}
+
+test "a long message full of links is read in time that grows with its length (timed)" {
+    provide { std.sys.Host } {
+        let listed = Shared.new_mutex<u64>(0)
+        defer Shared.release_mutex<u64>(move listed)
+        for part in ["![x](t3-context://v1/image/c)", "![x](t3-context://v1/image/", "](t3-context://v1/image/c)", "![", "![x](t3-context://v1/image/c d)"] {
+            let text = part.repeat(40_000)
+            let shelf = Shelf { folder: "/t3" }
+            let begun = std.sys.Clock.now()
+            let (words, pictures) = provide { Listing(listed) } { pictures_of(mut shelf, text, std.json.Value.Null) }
+            assert words == text && pictures.is_empty()
+            // Reading it again for each link would take minutes.
+            std.test.assert_eq("in time: $part", (std.sys.Clock.now() - begun) / 1_000_000 < 10_000, true)
         }
     }
 }

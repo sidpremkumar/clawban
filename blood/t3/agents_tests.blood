@@ -40,6 +40,8 @@ test "the service reads and lists what T3 has with one database, and no secret i
             let page = outside.Agents.chat(thread("thread-cleanup"), 100, .None)?
             assert !std.json.encode<data.ChatPage>(page).contains("old-photos") && page.requests.len() == 1
             assert outside.Agents.threads(.None)?.len() > 3 && outside.Agents.names(.Projects)?.len() > 1 && outside.Agents.names(.Models(.T3))?.len() == 4
+            assert outside.Agents.runs([thread("thread-maps")])? == [.Some(data.Run.Active)] && outside.Agents.filled([thread("thread-maps")])?[0].is_some()
+            assert !std.json.encode(outside.Agents.said([thread("thread-cleanup")])?).contains("old-photos")
             assert failure(try outside.Agents.names(.Repos)).fault == .Refused && failure(try outside.Agents.chat(thread("gone"), 1, .None)).fault == .NotFound
             let hi: outside.AgentAct = .Send { text: "Hi", deliver: .AfterTurn }
             std.test.assert_eq("a failure", failure(try outside.Agents.act(thread("thread-maps"), hi, true)).quoted, "no: [REDACTED]")

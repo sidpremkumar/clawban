@@ -88,7 +88,7 @@ const APP: str = "com.t3tools.t3code"
 
 /// In T3's own app, or in the browser when that isn't installed. Only the command knows a thread's address.
 priv fn Errand.show(e: Errand) needs { outside.Programs, outside.Desktop, std.sys.Clock } fails { outside.Failed } {
-    let said = parsed(t3(["thread", "show", "--messages", "1", "--json", e.thread.clone()], "", e.due, .Look)?)
+    let said = parsed(t3(["thread", "show", "--messages", "1", "--json", as_id(e.thread)?], "", e.due, .Look)?)
     let link: str = (if said.get_view("thread") is .Some(thread) { text_in(thread, "link") } else { Option<str>.None }) ?? ""
     // Any other kind of address could start something the user doesn't expect.
     if !base.is_web(link) { fail failed(.Refused, "T3 gave no web address for this thread, so Clawban didn't open it.") }
@@ -132,7 +132,7 @@ priv fn Errand.is_running(mut e: Errand) -> bool needs { Sqlite, std.sys.Clock }
 
 /// The message waits for its turn when the thread is busy.
 priv fn Errand.say(e: Errand, text: str) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    let _ = t3(["thread", "send", e.thread.clone(), "-"], text, e.due, .Change)?
+    let _ = t3(["thread", "send", as_id(e.thread)?, "-"], text, e.due, .Change)?
 }
 
 /// Into the running turn: the agent reads it between two steps. An idle thread starts a turn with it.

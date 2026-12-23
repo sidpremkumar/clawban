@@ -25,6 +25,8 @@ fn t3(args: Vec<str>, input: str, due: Due, aim: Aim) -> str needs { outside.Pro
     let said = ran.errors.trim().clone()
     if said == "" && aim != .Secret { said = ran.output.trim().clone() }
     let low = std.text.ascii_lower_str(said)
+    // A branch called "fix-timeout" says nothing about the connection.
+    for arg in args { low = low.replace("\"${std.text.ascii_lower_str(arg)}\"", "") }
     // A message may have arrived before the connection went. Only words that say it was never there rule that out.
     let lost = has(low, ["timed out", "timeout", "etimedout", "econnreset", "epipe", "hang up", "disconnect", "connection closed", "connection lost"])
     let never = has(low, ["econnrefused", "could not connect", "cannot connect", "unable to connect"])
@@ -34,6 +36,12 @@ fn t3(args: Vec<str>, input: str, due: Due, aim: Aim) -> str needs { outside.Pro
         fail outside.Failed { fault: .Unreachable, why: "T3 Code's command can't reach it. Is T3 Code running?", quoted: said }
     }
     fail outside.Failed { fault: .Refused, why: "T3 Code's command failed with the status ${ran.status}.", quoted: said }
+}
+
+/// An id as the command is given it. One that begins with a dash could be read as a switch, and no id does.
+fn as_id(id: str) -> str fails { outside.Failed } {
+    if id.starts_with("-") { fail failed(.Refused, "\"$id\" begins with a dash, so Clawban doesn't give it to T3 Code's command. Nothing was sent.") }
+    id.clone()
 }
 
 /// Has T3 make a token that may read and change threads for a year, and keeps it.

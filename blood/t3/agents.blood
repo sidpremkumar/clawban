@@ -46,6 +46,15 @@ pub layer T3(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mute
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } {
         with_db(state, folder) { mut db => try db.threads(project) } catch { why => fail quietly(secrets, why) }
     }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } {
+        with_db(state, folder) { mut db => try db.said(threads) { text => masked(secrets, text) } } catch { why => fail quietly(secrets, why) }
+    }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } {
+        with_db(state, folder) { mut db => try db.ran(threads) } catch { why => fail quietly(secrets, why) }
+    }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } {
+        with_db(state, folder) { mut db => try db.filled(threads) } catch { why => fail quietly(secrets, why) }
+    }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
         match what {
             .Projects => with_db(state, folder) { mut db => try db.projects() } catch { why => fail quietly(secrets, why) },
@@ -83,7 +92,7 @@ priv fn asked_too(state: Shared<std.sync.Mutex<Known>>, seen: Vec<outside.Sight>
             let id = agent.thread_id.text.clone()
             let told = Shared.with_mutex(state) { mut known => known.told.lookup(id) }
             let is_known = if told is .Some((at, _)) { at == agent.updated_at } else { false }
-            if !is_known {
+            if !is_known && !id.starts_with("-") {
                 let said = parsed((try t3(["thread", "show", "--messages", "1", "--json", id.clone()], "", due, .Look)).ok() ?? "")
                 let status = if said.get_view("thread") is .Some(thread) { status_of(text_in(thread, "status") ?? "") } else { data.AgentStatus.Unknown }
                 told = .Some((agent.updated_at, status))

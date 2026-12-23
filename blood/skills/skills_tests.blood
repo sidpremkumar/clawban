@@ -2,7 +2,11 @@ namespace skills
 
 /// The skills found in made-up `files`, as `name: description`.
 priv fn offered(files: Vec<(str, str)>, project: Option<str> = .Some("/w"), runtime: data.Runtime = .T3, claude: str = "/h/.claude") -> Vec<str> {
-    let system = Shared.new_mutex<outside.System>(folder_of(files))
+    offered_in(folder_of(files), project, runtime, claude)
+}
+
+priv fn offered_in(move files: outside.System, project: Option<str>, runtime: data.Runtime, claude: str) -> Vec<str> {
+    let system = Shared.new_mutex<outside.System>(files)
     defer Shared.release_mutex<outside.System>(move system)
     let found = provide { outside.FakeSystem(system) } { skills(SkillPlaces { claude: claude.clone(), home: "/h", project: project.clone() }, runtime) }
     // A command begins with a slash, and what isn't the user's own says whose it is.
@@ -82,6 +86,21 @@ test "Claude's folder is the one set in T3, then the environment's, then the usu
         defer Shared.release_mutex<outside.System>(move system)
         std.test.assert_eq("$in_t3|${set ?? ""}", provide { outside.FakeSystem(system) } { claude_folder("/t3", set, "/h") }, want.clone())
     }
+}
+
+test "a linked skill is found where the link leads, and no second link is followed" {
+    let system = folder_of([
+        ("/dots/tidy/SKILL.md", skill("", "Tidy up")), ("/dots/twice/SKILL.md", skill("twice", "Not read")), ("/dots/ship.md", "Ship it"), ("/dots/key.pem", "Not a command"), ("/dots/all/one/SKILL.md", skill("one", "In a linked folder")),
+        ("/h/.claude/skills/own/SKILL.md", skill("own", "A plain one")), ("/h/.claude/commands/own.md", "Own"), ("/h/.agents/x", ""),
+    ])
+    for (folder, name, to) in [("/h/.claude/skills", "linked", "/dots/tidy"), ("/h/.claude/skills", "nowhere", ""), ("/h/.claude/skills", "twice", "/dots/twice"), ("/h/.claude/commands", "go.md", "/dots/ship.md"), ("/h/.claude/commands", "key.md", "/dots/key.pem"), ("/h/.codex/skills", "one", "/dots/all/one")] {
+        system.links.push("$folder/$name")
+        let all = system.folders.lookup(folder) ?? []
+        if to != "" { all.push(outside.Found { name: name.clone(), is_folder: true, bytes: 0, changed_at: base.Moment { ms: 0 }, leads_to: .Some(to.clone()) }) }
+        system.folders.insert(folder.clone(), all)
+    }
+    for link in ["/dots/twice/SKILL.md", "/h/.codex/skills"] { system.links.push(link.clone()) }
+    assert offered_in(move system, .None, .Rex, "/h/.claude") == ["own: A plain one", "linked: Tidy up", "one: In a linked folder", "/own: Own", "/go: Ship it"]
 }
 
 test "a skill's text gives its fields and its first words" {

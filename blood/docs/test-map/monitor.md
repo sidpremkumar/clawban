@@ -36,9 +36,9 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/monitor/start/tests/starting.rs` `an_agent_gets_the_given_model_or_the_boards` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_worktree_starts_from_the_missions_branch_or_the_boards` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_folder_without_git_gets_no_worktree` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/starting.rs` `a_taken_branch_is_left_alone_and_the_next_name_is_used` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/starting.rs` `another_error_is_not_tried_again` | later: step 6: starting an agent |
-| `clawban-engine/src/monitor/start/tests/starting.rs` `a_start_gives_up_when_every_name_is_taken` | later: step 6: starting an agent |
+| `clawban-engine/src/monitor/start/tests/starting.rs` `a_taken_branch_is_left_alone_and_the_next_name_is_used` | `t3/start_tests.blood` "a taken branch is left alone and the next name is used, and nothing else is tried again" for T3 Code |
+| `clawban-engine/src/monitor/start/tests/starting.rs` `another_error_is_not_tried_again` | `t3/start_tests.blood` "a taken branch is left alone and the next name is used, and nothing else is tried again" for T3 Code |
+| `clawban-engine/src/monitor/start/tests/starting.rs` `a_start_gives_up_when_every_name_is_taken` | `t3/start_tests.blood` "a taken branch is left alone and the next name is used, and nothing else is tried again" for T3 Code |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_new_agent_in_rex_keeps_the_pull_requests_and_lets_go_of_the_old_pane` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `a_start_in_rex_without_a_cli_takes_the_boards_then_the_users_default_for_cards` | later: step 6: starting an agent |
 | `clawban-engine/src/monitor/start/tests/starting.rs` `two_stages_that_share_a_folder_dont_start_side_by_side` | later: step 6: starting an agent |
@@ -399,8 +399,8 @@ only notes it, as it can't tell that from a message it couldn't read before.
 | `clawban-engine/src/recycle/gauge.rs` `coordinators_at_work_are_measured_and_news_is_told_once` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/gauge.rs` `nothing_is_measured_while_nobody_can_see_it_and_once_when_somebody_can` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/gauge.rs` `a_claude_pane_is_counted_from_the_transcript_its_hook_names` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `a_t3_thread_counts_from_its_last_compaction_that_worked` | later: step 6: handing a full chat over |
-| `clawban-engine/src/recycle/tests.rs` `a_t3_message_that_grows_in_place_is_counted_again` | later: step 6: handing a full chat over |
+| `clawban-engine/src/recycle/tests.rs` `a_t3_thread_counts_from_its_last_compaction_that_worked` | `t3/watched_tests.blood` "a chat counts from its last compaction that worked, and an item that grows is counted again" |
+| `clawban-engine/src/recycle/tests.rs` `a_t3_message_that_grows_in_place_is_counted_again` | `t3/watched_tests.blood` "a chat counts from its last compaction that worked, and an item that grows is counted again" |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_is_read_again_after_20_kb_or_a_turn` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_of_another_project_is_not_read` | later: step 6: handing a full chat over |
 | `clawban-engine/src/recycle/tests.rs` `a_rex_transcript_behind_a_link_is_not_read` | later: step 6: handing a full chat over |

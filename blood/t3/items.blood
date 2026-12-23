@@ -2,7 +2,7 @@
 namespace t3
 
 /// `.None` for one with nothing to show.
-fn item_of(folder: str, row: Row, mask: |str| -> str) -> Option<data.ChatItem> needs { outside.Others } {
+fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatItem> needs { outside.Others } {
     let kind = row.text(1) ?? ""
     let payload = parsed(row.text(4) ?? "")
     if !payload.is_object() { return .None }
@@ -21,7 +21,7 @@ fn item_of(folder: str, row: Row, mask: |str| -> str) -> Option<data.ChatItem> n
         "user_message" => {
             // T3 marks as its user's only what was typed in T3.
             let by_agent = text_in(payload, "createdBy") is .Some(by) && by != "user"
-            let (text, pictures) = pictures_of(folder, if by_agent { message_today(said) } else { said.clone() }, payload)
+            let (text, pictures) = pictures_of(mut shelf, if by_agent { message_today(said) } else { said.clone() }, payload)
             let (by, words) = spoken(text, by_agent)
             item.by = by
             item.text = words
@@ -47,7 +47,7 @@ fn item_of(folder: str, row: Row, mask: |str| -> str) -> Option<data.ChatItem> n
             item.text = mask(words?)
         }
         _ => {
-            let call = call_of(folder, kind, payload, title, mask)
+            let call = call_of(shelf.folder, kind, payload, title, mask)
             item.text = call.line
             item.body = .Call { tool: call.tool, input: capped(call.input), output: capped(call.output), drawn: call.drawn }
         }

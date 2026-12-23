@@ -58,8 +58,7 @@ test "T3 writes while it is read, and neither waits for the other" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        let path = home.join("s.db")?
-        write_once(path, sample(true)?)?
+        let path = made(home.path(), sample(true)?)?
         let t3 = writer(path)?
         // As T3 Code has it. It waits for nobody here: with a lock in its way a write would fail at once.
         write(t3, "PRAGMA journal_mode = wal; PRAGMA busy_timeout = 0; BEGIN IMMEDIATE; UPDATE projection_projects SET title = 'new'")?
@@ -110,9 +109,7 @@ test "a stamp stays while nothing is written, whether T3 runs or not" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        let path = home.join("s.db")?
-        write_once(path, sample(true)?)?
-        write_once(path, "PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'new'")?
+        let path = made(home.path(), "${sample(true)?}PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'new'")?
         for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
         let db = Db.at(path)
         let closed = db.stamp()?
@@ -142,8 +139,7 @@ test "a call comes back in time from a database T3 won't let go of, and from a q
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        let path = home.join("s.db")?
-        write_once(path, sample(true)?)?
+        let path = made(home.path(), sample(true)?)?
         let db = Db.at(path)
         let late = outside.Failed { fault: .TimedOut, why: "T3 Code's database took too long to answer." }
         db.until = Sqlite.until(200)
@@ -185,8 +181,7 @@ test "a table or a column that is gone is named" {
     provide { std.sys.Host, Sqlite, Writer } {
         let home = std.r#test.TempDir.with_prefix("t3-")?
         defer std.r#test.TempDir.close(move home)?
-        let path = home.join("s.db")?
-        write_once(path, sample(true)?)?
+        let path = made(home.path(), sample(true)?)?
         let t3 = writer(path)?
         let db = Db.at(path)
         for line in LAYOUT.lines() {

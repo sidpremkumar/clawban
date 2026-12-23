@@ -60,35 +60,75 @@ pub fn Db.projects(mut db: Db) -> Vec<data.Named> needs { Sqlite } fails { outsi
 /// In the words of the board's settings, where the user chooses it.
 const NO_BASE_BRANCH: str = "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started."
 
-/// Starts a thread with its first message, within 75 seconds. As with [[act]], **`TimedOut` means that it may be there**, and so
+/// How many names are tried for a branch.
+const MOST_NAMES: u64 = 20
+
+/// Starts a thread with its first message, within 75 seconds. A branch that is there already, from an earlier agent whose thread
+/// is gone, stays as it is, and the new thread gets the next free name. As with [[act]], **`TimedOut` means that it may be there**, and so
 /// does an answer without a thread in it. T3 makes the worktree once the thread runs, so the branch comes with the next look.
 pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agent
     needs { Sqlite, outside.Programs, outside.Others, std.sys.Clock } fails { outside.Failed } {
     let .T3 { project, provider } = launch.works_in else { fail failed(.Refused, "T3 Code starts threads only in its own projects.") }
     // Without a branch to begin from it would run in the project's own folder, which only the user may choose.
     if launch.worktree != .None && launch.base_branch.trim() == "" { fail failed(.Refused, NO_BASE_BRANCH) }
+    // One that begins with a dash would be an option of the command.
+    if launch.worktree != .None {
+        for name in [launch.base_branch.clone(), (launch.branch ?? launch.base_branch).clone()] {
+            if !base.is_branch_name(name) { fail failed(.Refused, "\"$name\" can't be the name of a branch. Nothing was started.") }
+        }
+    }
     let due = Due.within(ACT_MS)
     let model = chosen(folder, project.text, provider, launch)?
     let args: Vec<str> = ["thread", "start", "--json"]
-    if launch.title.trim() != "" { add(mut args, "--title", launch.title) }
+    let named: Option<u64> = .None
+    // A dash in front would make the title a switch of the command.
+    let title = launch.title.trim().clone()
+    let marks: u64 = 0
+    for c in title.chars() { if c == '-' || c == ' ' || c == '\t' || c == '\n' || c == '\r' { marks += 1 } else { break } }
+    title = title[marks..].clone()
+    if title != "" { add(mut args, "--title", title) }
     if launch.worktree != .None {
         add(mut args, "--worktree", launch.base_branch)
-        if (launch.branch ?? "") != "" { add(mut args, "--branch", launch.branch ?? "") }
+        if launch.branch is .Some(branch) {
+            add(mut args, "--branch", branch)
+            named = .Some(args.len() - 1)
+        }
     }
-    add(mut args, "--provider", model.provider)
-    add(mut args, "--model", model.model)
-    for (id, value) in model.options { add(mut args, "--option", "$id=$value") }
-    args.push(project.text.clone())
+    add(mut args, "--provider", as_id(model.provider)?)
+    add(mut args, "--model", as_id(model.model)?)
+    for (id, value) in model.options { add(mut args, "--option", as_id("$id=$value")?) }
+    args.push(as_id(project.text)?)
     args.push("-")
     // The message goes in by itself: a command line is there for every program to read.
-    let said = t3(args, launch.prompt, due, .Change)?
+    let said = on_free_branch(args, named, launch.prompt, due)?
     let .Some((id, link)) = started_in(said) else {
         fail outside.Failed { quoted: start_of(said, 300), ..unsure("T3 Code's command didn't say which thread it started") }
     }
     data.Agent {
         link, runtime: .Some(.T3), started_at: now, status: .Starting, thread_id: base.TextId<base.of.Thread> { text: id },
-        thread_title: if launch.title.trim() == "" { .None } else { .Some(launch.title.clone()) },
+        thread_title: if title == "" { .None } else { .Some(title) },
     }
+}
+
+/// Runs the command, with the next name for the branch at `named` as long as T3 says that the one it was given is taken: then it
+/// started nothing. After any other failure the thread may be there, so that is the end.
+priv fn on_free_branch(args: Vec<str>, named: Option<u64>, prompt: str, due: Due) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let .Some(at) = named else { return t3(args, prompt, due, .Change)? }
+    let stem = args[at].clone()
+    // A title that was cut short can leave a dash at the end.
+    while stem.ends_with("-") { stem = "${stem[..stem.len() - 1]}" }
+    let asks: Vec<str> = args.clone()
+    for next in 2u64..MOST_NAMES + 1 {
+        let went = try t3(asks, prompt, due, .Change)
+        if went is .Err(why) { if !is_taken(why, asks[at]) { fail why.clone() } } else { return went? }
+        asks[at] = "$stem-$next"
+    }
+    t3(asks, prompt, due, .Change)?
+}
+
+/// T3 says it in words only, so this one place compares them.
+priv fn is_taken(why: outside.Failed, branch: str) -> bool {
+    why.fault == .Refused && std.text.ascii_lower_str(why.quoted).contains("branch \"${std.text.ascii_lower_str(branch)}\" already exists")
 }
 
 /// The model asked for with what is to be set on it, else the one [[Db.model_for]] finds.
