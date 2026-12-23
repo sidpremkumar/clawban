@@ -71,7 +71,8 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5: 5,202 lines of product, 202 over, if every package there fills its share.
+budget in `scripts/budget.txt`, but for step 5: 5,202 lines of product, 202 over, if every package there
+fills its share. The captain accepted 152 of them, and the PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
@@ -174,7 +175,7 @@ taken for a new user. `store` looks at the folder first and answers with one cas
 | `Unreadable` | anything else, also a file that may not be read | nothing is written, and Clawban says so |
 
 The sign lies next to the folder and not in it, since the folder can go: an empty file `<folder's name>.had-boards`, made after
-the first save. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal(folder)` has the
+the first save, and again whenever boards are read and it isn't there. The settings, a backup or a canvas in the folder count as a sign too. `Opened.refusal(folder)` has the
 words. Whoever wants to begin anew moves the sign away as well.
 `store`'s card tests each case on a real disk.
 
@@ -355,7 +356,8 @@ the arguments and the docs come from it: `tables/generated/`. The function in `m
 | `link_canvas`, `unlink_canvas` | `CanvasCommand.Link`, `Unlink` |
 | `grafana_datasources`, `grafana_query` | `Read.Sources`, `Read.Query` |
 
-What only the user may do has no tool, and the engine takes it only [from the app](#asking-the-engine). The server finds out who calls; the engine decides what they may do. Neither trusts the other's half.
+What only the user may do has no tool, and the engine takes it only [from the app](#asking-the-engine). The server finds out who calls, only from its token check and never from arguments or the environment, since an
+agent can start that program too; the engine decides what they may do. Neither trusts the other's half.
 
 ## The settings
 
@@ -437,5 +439,5 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
 | The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
 | The dry run without `--live`; Diagnostics with its timings | Both stay |
-| Boards missing, and the user wants to begin anew | No button. The words name the folder, say that nothing was written, and which file to move away |
+| Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |
