@@ -308,7 +308,7 @@ fn Upkeep.report(mut u: Upkeep, all: Vec<Worker>) needs { Keeps } {
     for one in all {
         let desk: Desk = u.desk(one.key())
         if desk.filled.is_none() && desk.status.is_none() { continue }
-        found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, status: desk.status, needs_user: desk.needs_user, gone: desk.missed > 1 })
+        found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, status: desk.status, needs_user: desk.needs_user })
     }
     if found == u.found { return }
     Keeps.saw(found)
