@@ -317,6 +317,8 @@ either program works with the other app.
   after a week.
 - A notification of Claude Code's whose kind nobody here knows counts as `waiting`, like an approval.
 - Only the user answers approvals: for a message the user didn't type, `rex` looks at the file, and once more right before it types.
+- In T3 Code, while an agent waits for the user, whatever anybody else sends it waits in T3's queue for the end of that turn. Without a
+  turn it fails as `NotReady`, as stopping and restarting do then.
 
 ### Opening the folder
 
