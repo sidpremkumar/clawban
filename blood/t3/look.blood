@@ -176,3 +176,11 @@ pub fn Db.threads(mut db: Db, project: Option<base.TextId<base.of.Project>>) -> 
     }
     out
 }
+
+/// Whether T3 has written since `since`, a stamp of an earlier answer, for one small query. SQLite doesn't say which threads it
+/// wrote to, so after any write, a new start or an opening the answer is that any may be new. The list is empty only when
+/// nothing was written, and never names a thread.
+pub fn Db.news(mut db: Db, since: str) -> outside.AgentNews needs { Sqlite } fails { outside.Failed } {
+    let stamp = db.stamp()?
+    outside.AgentNews { threads: if stamp == since { .Some([]) } else { .None }, stamp }
+}

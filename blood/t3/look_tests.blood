@@ -125,3 +125,52 @@ test "threads are listed as T3 lists them" {
         db.close()
     }
 }
+
+/// What `news` answers to `since`, and the mark for the next time.
+priv fn hear(mut db: Db, mut since: str) -> str needs { Sqlite } fails { outside.Failed } {
+    let news = db.news(since)?
+    since = news.stamp.clone()
+    if news.threads is .Some(threads) { if threads.is_empty() { "nothing new" } else { "some" } } else { "who knows" }
+}
+
+test "news is nothing only while nothing was written: with a mark too old or after T3 started again, nobody knows" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = home.join("s.db")?
+        write_once(path, sample(true)?)?
+        let t3 = writer(path)?
+        write(t3, "PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'a'")?
+        let db = Db.at(path)
+        let mark = ""
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new" && hear(mut db, mut mark)? == "nothing new"
+        // Too old: T3 has written twice since, and the second mark is newer.
+        let old = mark.clone()
+        for title in ["b", "c"] {
+            write(t3, "UPDATE projection_projects SET title = '$title'")?
+            assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        }
+        for strange in [old, "", "open", "a mark of nobody's"] { assert db.news(strange)?.threads.is_none() }
+        // T3 starts again: with the same file, after it was closed, and with a new file in its place.
+        let _ = Writer.close(t3)
+        write_once(path, "UPDATE projection_projects SET title = 'd'")?
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        db.close()
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        let again = writer(path)?
+        write(again, "UPDATE projection_projects SET title = 'e'")?
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        write_once(home.join("new")?, sample(true)?)?
+        std.sys.Fs.rename(home.join("new")?, path)?
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        // Clawban starts again.
+        let other = Db.at(path)
+        assert other.news(mark)?.threads.is_none()
+        other.close()
+        db.close()
+        let _ = Writer.close(again)
+        std.sys.Fs.remove(path)?
+        assert failure(try db.news(mark)).fault == .NotReady
+    }
+}
