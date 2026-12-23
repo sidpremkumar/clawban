@@ -66,7 +66,7 @@ test "a start is refused while the agent works or is starting, and where there i
     let w: data.Workspace = world(true)
     let seen: data.Seen = data.Seen { at: NOW, zone_minutes: 0, starting: [id_of<base.of.Card>(1)] }
     let twice = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), usual(), fence(), true)
-    assert twice is .Err(why) && why.why == "This card's agent is already starting; open it in Rex once it's up."
+    assert twice is .Err(why) && why.why == "This card's agent is already starting; open it once it's up."
     let anyway: data.Start = data.Start { replace: true, ..usual() }
     let again = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), anyway, fence(), true)
     assert again.is_err()

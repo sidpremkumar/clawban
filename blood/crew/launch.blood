@@ -26,9 +26,11 @@ pub fn card_launch(
     let .Some(b) = boards.boards.find_index { one => one.value.id == card.board_id } else { fail no("That board no longer exists.") }
     let board: data.Board = boards.boards[b].value.clone()
     let runtime: data.Runtime = how.runtime ?? runs_in(card, board)
-    let app: str = if runs_in(card, board) == .Rex { "Rex" } else { "T3" }
-    if seen.starting.contains(id) { fail no("This card's agent is already starting; open it in $app once it's up.") }
-    if card.agent is .Some(agent) { if !how.replace && is_live(agent.value) { fail no("This card's agent is already running; open it in $app.") } }
+    // Nobody knows here in which app that one starts.
+    if seen.starting.contains(id) { fail no("This card's agent is already starting; open it once it's up.") }
+    if card.agent is .Some(agent) {
+        if !how.replace && is_live(agent.value) { fail no("This card's agent is already running; open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.") }
+    }
 
     let place: Place = place_of(card, board, settings, how, runtime)?
     let in_worktree: bool = how.worktree ?? !place.in_folder
@@ -42,7 +44,7 @@ pub fn card_launch(
         fail no("This $whose$what has no base branch, so the agent can't get its own worktree. $choose Nothing was started.")
     }
     outside.Launch {
-        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", in_worktree, fence)
+        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", place.works_in, in_worktree, fence)
         works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
         branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
     }

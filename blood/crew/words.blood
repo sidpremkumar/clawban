@@ -2,11 +2,11 @@
 namespace crew
 
 /// The card's own words, then `extra`, then what every agent hears. A quick task that is a slash command goes as the user typed
-/// it. For an agent in Rex, or on a board that is, what others may have written is marked as such.
-fn card_prompt(card: data.Card, board: data.Board, extra: str, in_worktree: bool, fence: base.Fence) -> str {
+/// it. For one that starts in Rex, or on a board that is there, what others may have written is marked as such.
+fn card_prompt(card: data.Card, board: data.Board, extra: str, works_in: outside.Works, in_worktree: bool, fence: base.Fence) -> str {
     let notes: str = card.notes.trim()
     if (card.allow_slash_passthrough ?? false) && notes.starts_with("/") { return if extra.trim().is_empty() { notes } else { "$notes\n\n${extra.trim()}" } }
-    let is_marked: bool = board.rex.is_some() || runs_in(card, board) == .Rex
+    let is_marked: bool = works_in is .Rex { .. } || board.rex.is_some()
     let parts: Vec<str> = []
     if is_marked { parts.push(fence.instruction()) }
     parts.push("# ${if is_marked { fence.block(card.title) } else { card.title.clone() }}")
