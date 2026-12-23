@@ -7,6 +7,8 @@ namespace work
 const CHANGE_MS: u64 = 30_000
 const CLOVE_MS: u64 = 60_000
 const SIZE_MS: u64 = 3_000
+/// More than these on branches of a clone alone aren't looked up one by one.
+const MOST_COMMITS: u64 = 1_000
 const CLONE_PATHS: [str; 3] = ["path", "worktree_path", "dir"]
 
 /// A worktree and the repository it belongs to, both with all links followed.
@@ -157,10 +159,12 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
         .Ok(all) => out.used_by = user_of(all, at.path)
         .Err(e) => out.why_not.push("Whether a program uses it isn't known: $e")
     }
-    let status = try said(git(at.path, ["status", "--porcelain", "--untracked-files=all"]))
+    let status = try outside.Programs.run(git(at.path, ["status", "--porcelain", "--untracked-files=all"]))
     match status {
-        .Ok(text) => {
-            let n = text.lines().len()
+        .Ok(ran) => if ran.status != 0 { out.why_not.push("Uncommitted changes can't be looked for: ${words(unhappy("git", ran))}") } else {
+            // Of a folder it can't read git only says so, and ends well.
+            if !ran.errors.trim().is_empty() { out.why_not.push("Git can't read all of it: ${ran.errors.trim().lines()[0]}") }
+            let n = ran.output.lines().len()
             if n > 0 { out.why_not.push(counted(n, "uncommitted change")) }
         }
         .Err(e) => out.why_not.push("Uncommitted changes can't be looked for: ${words(e)}")
@@ -184,7 +188,40 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
             .Err(e) => out.why_not.push("Unpushed commits can't be looked for: ${words(e)}")
         }
     }
+    if at.kind is .Clove {
+        let more = try only_in_clone(at, out.head)
+        match more {
+            .Ok(whys) => for one in whys { out.why_not.push(one.clone()) }
+            .Err(e) => out.why_not.push("Whether its clone holds more isn't known: ${words(e)}")
+        }
+    }
     out
+}
+
+/// What a clone with a repository of its own holds beside `head`, the commit it is at, and neither a remote nor the repository
+/// it was made from has. What came along when it was made is in that one too.
+priv fn only_in_clone(at: Place, head: Option<str>) -> Vec<str> needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    let common = without_newline(said(git(at.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))?)
+    let own = real(common) ?? common
+    if own == at.repo || is_inside(own, at.repo) { return [] }
+    let out: Vec<str> = []
+    if !has_all(at.repo, said(git(at.path, ["stash", "list", "--format=%H"]))?)? { out.push("A stash is nowhere else") }
+    let rest = git(at.path, ["rev-list", "--max-count=$MOST_COMMITS", "--exclude=refs/stash", "--all", "--not", "--remotes"])
+    if head is .Some(commit) { rest.args.push(commit.clone()) }
+    let commits = said(rest)?
+    if commits.lines().len() >= MOST_COMMITS || !has_all(at.repo, commits)? { out.push("Another branch has commits that are nowhere else") }
+    out
+}
+
+/// Whether branches, tags or stashes of `repo` lead to each of these commits, one on a line.
+priv fn has_all(repo: str, commits: str) -> bool needs { outside.Programs } fails { outside.Failed } {
+    if commits.trim().is_empty() { return true }
+    let run = git(repo, ["rev-list", "--count", "--stdin", "--not", "--all"])
+    // Only the last stash has a name that `--all` finds.
+    run.input = "${commits.trim()}\n${said(git(repo, ["stash", "list", "--format=^%H"]))?}"
+    // It fails over a commit it doesn't have.
+    let ran = outside.Programs.run(run)?
+    ran.status == 0 && ran.output.trim() == "0"
 }
 
 priv fn unpushed(path: str) -> Result<u64, outside.Failed> needs { outside.Programs } {
