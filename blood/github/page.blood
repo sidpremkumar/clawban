@@ -129,8 +129,13 @@ priv fn took(check: std.json.Value) -> Option<u64> {
 fn read_names(held: Shared<std.sync.Mutex<Held>>, what: data.Source) -> Vec<data.Named> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     let out: Vec<data.Named> = []
     match what {
-        .Labels { folder } => {
-            let list = printed(held, gh(["label", "list", "--json", "name,color,description", "--limit", "500"], true, LABELS_MS, "", .Some(folder.clone())))?
+        .Labels { .. } | .PullLabels { .. } => {
+            let (args, folder): (Vec<str>, Option<str>) = (["label", "list", "--json", "name,color,description", "--limit", "500"], .None)
+            if what is .PullLabels { pull } {
+                let id = named_pull(pull)?
+                for word in ["--repo", id.repo.text()] { args.push(word.clone()) }
+            } else if what is .Labels { folder: at } { folder = .Some(at.clone()) }
+            let list = printed(held, gh(args, true, LABELS_MS, "", folder))?
             for label in listed(list)? {
                 let name = json.text_in(label, "name") ?? ""
                 if !name.is_empty() { out.push(data.Named { id: name.clone(), name, color: color_of(label), more: json.text_in(label, "description") ?? "" }) }
@@ -138,7 +143,7 @@ fn read_names(held: Shared<std.sync.Mutex<Held>>, what: data.Source) -> Vec<data
             out.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
         }
         .Reviewers { pull } => {
-            let id = PullId.parse(pull) ?? fail refused("That isn't the address of a pull request.")
+            let id = named_pull(pull)?
             let answer = ask(held, REVIEWERS, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name))], true, REVIEWING_MS)?
             let .Some(repo) = answer.data.get_view("repository") else { fail answer.missing() }
             if repo.is_null() { fail answer.missing() }

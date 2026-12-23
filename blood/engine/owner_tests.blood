@@ -87,6 +87,75 @@ layer NoMissions: data.MissionRules {
     fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
 }
 
+/// What stands in for `missions`. `Hears` says yes to everybody, and by whom it was asked. `Follows` lets anybody do anything, and has that
+/// follow from a review that is asked for. `OneStart` lets nobody start while another one is starting, as for stages that share a folder.
+/// With `Pauses` a mission waits for the user's Continue. `Approves` puts the board, which stands for its mission, into Build, and the
+/// cards of the plan's stages follow; with `skip_review` the second one is refused. With `SeatsAMate` opening the mission's tab, or
+/// planning it, starts its mate when it has none.
+enum MissionsDo { Hears, Follows(data.MissionCommand), OneStart, Pauses, Approves, SeatsAMate }
+layer Missions(does: MissionsDo): data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let (next, notes): (Vec<data.Command>, Vec<str>) = ([], [])
+        match does {
+            .OneStart | .Pauses => fail data.Refused { why: "No missions here." }
+            .Hears => notes.push(std.json.encode<data.Caller>(by))
+            .Follows(what) => {
+                boards.boards[0].value.name = "changed"
+                if command is .Mission(.RequestReview { .. }) { next = [titled(FIRST, "Mow"), .Mission(what.clone())] }
+            }
+            .Approves => {
+                let .Mission(.Approve { skip_review, .. }) = command else { fail data.Refused { why: "Only an approval." } }
+                boards.boards[0].value.name = "Build"
+                for title in ["Dig", if skip_review { "" } else { "Plant" }] {
+                    next.push(.Card(.Add { board: HOME, cards: [data.CardDraft { title: title.clone(), column: .None, local_only: true, edits: [] }] }))
+                }
+            }
+            .SeatsAMate => {
+                next.push(seating(.MissionMate(MISSION)))
+                if command is .Mission(.Cancel { .. }) { boards.boards[0].value.name = "spoilt" }
+            }
+        }
+        data.Outcome { answer: data.Answer { made: [], notes }, next }
+    }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
+        if does is .OneStart && command is .Agent(.Start { card, .. }) && seen.starting.any({ one => one != card }) { fail data.Refused { why: "Another one is starting." } }
+    }
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { if does is .Pauses && what is .Bridge { .Some(.Bridge([paused()])) } else { .None } }
+}
+
+/// What stands in for `rules`, beside `TitleRules`. `Rewrites` puts a start in another form, and has more follow from it: another card's
+/// agent and another seat. `PassesOn` passes on what it is asked for. `Adds` adds a card, and refuses one without a title. The boards'
+/// `Bridge` has these rows.
+enum BoardsDo { Rewrites, PassesOn, Adds, Bridge(Vec<data.BridgeRow>) }
+layer Boards(does: BoardsDo): data.BoardRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let (made, next): (Vec<data.Place>, Vec<data.Command>) = ([], [])
+        match does {
+            .Rewrites => {
+                let how: data.Start = digs(.None)
+                next = [.Agent(.Start { card: SECOND, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Agent(.Start { card: FIRST, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Minion, how: how.clone() }), .App(.Open { at: .Card(SECOND) })]
+                if command is .Agent(_) { made.push(.Card(SECOND)) }
+            }
+            .PassesOn => next.push(command.clone())
+            .Adds => {
+                let .Card(.Add { cards, .. }) = command else { fail data.Refused { why: "Only new cards." } }
+                if cards[0].title.is_empty() { fail data.Refused { why: "A card needs a title." } }
+                let card: json.Kept<data.Card> = boards.cards[0].clone()
+                card.value.id = base.Id<base.of.Card> { uuid: now.ids[0] }
+                card.value.title = cards[0].title.clone()
+                boards.cards.push(card)
+            }
+            .Bridge(_) => fail data.Refused { why: "Only pages." }
+        }
+        data.Outcome { answer: data.Answer { made, notes: [] }, next }
+    }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { if does is .Bridge(rows) && what is .Bridge { .Some(.Bridge(rows.clone())) } else { .None } }
+}
+
 /// Stands in for `linear`. A list renames the first card and sends it. Of what was sent it says how it went, in the title.
 layer Syncs: data.SyncRules {
     fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
@@ -237,17 +306,6 @@ test "a watcher's words are saved but not remembered as a change" {
     }
 }
 
-/// Stands in for `missions`: it says yes to everybody, and by whom it was asked.
-layer Hears: data.MissionRules {
-    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        data.Outcome { answer: data.Answer { made: [], notes: [std.json.encode<data.Caller>(by)] }, next: [] }
-    }
-    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
-    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
-    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
-}
-
 const MISSION: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }
 fn agents() -> Vec<data.Caller> { [.Agent, .Minion { board: HOME }, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] }
 fn asked_by(by: data.Caller, what: data.MissionCommand) -> data.Ask { data.Ask { change: "${std.json.encode<data.Caller>(by)}${std.json.encode<data.MissionCommand>(what)}", by, command: .Mission(what.clone()) } }
@@ -269,7 +327,7 @@ fn speaking() -> Vec<data.MissionCommand> {
 }
 
 test "the rules of missions hear who asked just as it came" {
-    provide { files.Fake, TitleRules, Syncs, Hears, Plain, OnThisMac } {
+    provide { files.Fake, TitleRules, Syncs, Missions(.Hears), Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let callers: Vec<data.Caller> = agents()
         callers.push(.User)
@@ -278,7 +336,7 @@ test "the rules of missions hear who asked just as it came" {
 }
 
 test "what only the user says about a mission is refused to all others, also deep in a Together, whatever the rules say" {
-    provide { files.Fake, TitleRules, Syncs, Hears, Plain, OnThisMac } {
+    provide { files.Fake, TitleRules, Syncs, Missions(.Hears), Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let _ = o.act(asking("a", "Prune"), AT)?
         let (file, boards): (str, json.Kept<data.Workspace>) = (std.sys.Fs.read_text("$FOLDER/$FILE")?, o.boards.clone())
@@ -304,23 +362,11 @@ test "what only the user says about a mission is refused to all others, also dee
     }
 }
 
-/// Its rules let anybody do anything, and have `what` follow from a review that is asked for.
-layer Follows(what: data.MissionCommand): data.MissionRules {
-    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        boards.boards[0].value.name = "changed"
-        data.Outcome { answer: data.Answer { made: [], notes: [] }, next: if command is .Mission(.RequestReview { .. }) { [titled(FIRST, "Mow"), .Mission(what.clone())] } else { [] } }
-    }
-    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
-    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
-    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
-}
-
 test "nothing that only the user says follows from another change, also deep in a Together, and then none of it is done" {
     let all: Vec<data.MissionCommand> = speaking()
     for what in passed_on() { all.push(what.clone()) }
     for what in all {
-        provide { files.Fake, TitleRules, Syncs, Follows(what), Plain, OnThisMac } {
+        provide { files.Fake, TitleRules, Syncs, Missions(.Follows(what.clone())), Plain, OnThisMac } {
             let o: Owner = opened("one")?
             let boards: json.Kept<data.Workspace> = o.boards.clone()
             // Not even from the user's own.
@@ -331,7 +377,7 @@ test "nothing that only the user says follows from another change, also deep in 
             assert o.boards == boards && !std.sys.Fs.exists("$FOLDER/$FILE")?
         }
     }
-    provide { files.Fake, TitleRules, Syncs, Follows(.Together([.Edit { mission: MISSION, edits: [] }])), Plain, OnThisMac } {
+    provide { files.Fake, TitleRules, Syncs, Missions(.Follows(.Together([.Edit { mission: MISSION, edits: [] }]))), Plain, OnThisMac } {
         let o: Owner = opened("one")?
         let _ = o.act(asked_by(.Agent, .RequestReview { mission: MISSION }), AT)?
         assert titles(o)[0] == "Mow"
@@ -351,24 +397,12 @@ test "a card that refers to an issue moves, and its issue follows outside" {
 
 fn digs(prompt: Option<str>) -> data.Start { data.Start { prompt: prompt.clone() } }
 
-/// Puts a start in another form, as `rules` does it, and has more follow from it: another card's agent and another seat.
-layer Rewrites: data.BoardRules {
-    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
-        let how: data.Start = digs(.None)
-        let next: Vec<data.Command> = [.Agent(.Start { card: SECOND, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Agent(.Start { card: FIRST, how: how.clone() }), .Crew(.Start { board: HOME, seat: .Minion, how: how.clone() }), .App(.Open { at: .Card(SECOND) })]
-        data.Outcome { answer: data.Answer { made: if command is .Agent(_) { [.Card(SECOND)] } else { [] }, notes: [] }, next }
-    }
-    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
-    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
-}
-
 test "a start that the rules put in another form is still the user's, and nothing else that follows from it" {
     let quick: data.Command = .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: digs(.Some("Dig")) })
     let crew: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: digs(.Some("Dig")) })
     for (command, theirs) in [(quick, 1u64), (crew, 2)] {
-        for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Clawban] {
-            provide { files.Fake, Rewrites, NoMissions, Syncs, Plain, OnThisMac } {
+        for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .Minion { board: HOME }, .CardAgent { board: HOME, card: FIRST }, .Clawban] {
+            provide { files.Fake, Boards(.Rewrites), NoMissions, Syncs, Plain, OnThisMac } {
                 let o: Owner = opened("one")?
                 let done: Done = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
                 // The minion's comes first.
