@@ -355,6 +355,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     let wait = if l.seat.changed { 0 } else { wait_ms(misses, moving, due, ui.WindowHost.now_ns()) }
     // Every order of the last turn is done, so a key finds the box as it is to be, and the one that has the keyboard now.
     Native.listen()
+    Native.drain()
     for i in 0..l.panes.len() {
         // The first one's wait ends for an event of any window.
         let n = l.poll(i, if i == 0 { wait } else { 0 }, mut events)
