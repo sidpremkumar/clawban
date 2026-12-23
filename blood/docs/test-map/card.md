@@ -6,11 +6,11 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/card/tests.rs` `an_answer_given_in_the_panel_reaches_the_agent_once_and_shows_in_the_bridge` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/tests.rs` `a_dry_run_says_what_it_would_have_sent` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/tests.rs` `a_dry_run_says_which_pane_it_would_have_let_go_of` | later: step 8: the card's agent, with its main button and its pull requests |
+| `mac/src/screens/card/tests.rs` `an_answer_given_in_the_panel_reaches_the_agent_once_and_shows_in_the_bridge` | `screens/card/agent_tests.blood` "a request is answered on the page, once" |
+| `mac/src/screens/card/tests.rs` `a_dry_run_says_what_it_would_have_sent` | later: step 8: the app's window says what a dry run would have done |
+| `mac/src/screens/card/tests.rs` `a_dry_run_says_which_pane_it_would_have_let_go_of` | later: step 8: the app's window says what a dry run would have done |
 | `mac/src/screens/card/tests.rs` `what_is_typed_and_picked_under_start_options_starts_the_agent` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/tests.rs` `a_pane_whose_worktree_has_forks_is_settled_when_the_forks_may_stay` | later: step 8: the card's agent, with its main button and its pull requests |
+| `mac/src/screens/card/tests.rs` `a_pane_whose_worktree_has_forks_is_settled_when_the_forks_may_stay` | later: step 8: settling a pane whose worktree has forks, once the engine can keep them |
 | `mac/src/screens/card/tests.rs` `an_agent_is_settled_or_detached_once` | `screens/card/card_tests.blood` "an agent is let go of once" |
 | `mac/src/screens/card/tests.rs` `the_menu_has_swifts_entries_in_its_order` | `screens/card/card_tests.blood` "the menu offers what fits the card" |
 | `mac/src/screens/card/tests.rs` `a_panes_menu_speaks_of_panes` | `screens/card/card_tests.blood` "the menu offers what fits the card" |
@@ -22,14 +22,14 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/tests.rs` `what_was_typed_for_a_card_that_is_deleted_is_dropped` | `screens/card/card_tests.blood` "what was just typed is saved before anything could take it away" |
 | `mac/src/screens/card/tests.rs` `a_due_date_is_set_picked_and_removed` | `screens/card/card_tests.blood` "a due date is set, picked and removed", `kit/parts/calendar_tests.blood` "the keys go from day to day, and the month goes along" |
 | `mac/src/screens/card/tests.rs` `the_column_and_priority_change_from_their_menus` | `screens/card/card_tests.blood` "the column and the priority change from their menus" |
-| `mac/src/screens/card/tests.rs` `many_pull_requests_are_filtered_and_built_a_piece_at_a_time` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/tests.rs` `the_cards_pull_requests_are_these_in_this_order` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/tests.rs` `a_redraw_lists_no_pull_requests_again` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/tests.rs` `five_hundred_pull_requests_are_no_taller_than_ten` | later: step 8: the card's agent, with its main button and its pull requests |
+| `mac/src/screens/card/tests.rs` `many_pull_requests_are_filtered_and_built_a_piece_at_a_time` | `screens/card/agent_tests.blood` "five hundred pull requests are searched and filtered, and only those in sight are built" |
+| `mac/src/screens/card/tests.rs` `the_cards_pull_requests_are_these_in_this_order` | `screens/card/agent_tests.blood` "the pull requests are listed by urgency, opened and copied" |
+| `mac/src/screens/card/tests.rs` `a_redraw_lists_no_pull_requests_again` | `screens/card/agent_tests.blood` "five hundred pull requests are searched and filtered, and only those in sight are built" |
+| `mac/src/screens/card/tests.rs` `five_hundred_pull_requests_are_no_taller_than_ten` | `screens/card/agent_tests.blood` "five hundred pull requests are searched and filtered, and only those in sight are built" |
 | `mac/src/screens/card/tests.rs` `auto_move_is_offered_when_the_cards_own_project_has_it` | `screens/card/card_tests.blood` "the menu offers what fits the card" |
-| `mac/src/screens/card/tests.rs` `a_pane_waits_without_saying_for_what_and_a_thread_does_not` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/tests.rs` `a_stuck_loop_is_reset_by_its_button_and_from_the_keyboard` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/tests.rs` `the_filled_button_has_the_keyboard_and_escape_closes_the_card` | later: step 8: the main button, which gets the keyboard. Escape is in `screens/card/card_tests.blood` "a due date is set, picked and removed" |
+| `mac/src/screens/card/tests.rs` `a_pane_waits_without_saying_for_what_and_a_thread_does_not` | `screens/card/agent_tests.blood` "one button is the main one", "the main button has the keyboard, and Return presses it" |
+| `mac/src/screens/card/tests.rs` `a_stuck_loop_is_reset_by_its_button_and_from_the_keyboard` | `screens/card/agent_tests.blood` "a stuck loop is reset by its button and from the keyboard, before the request under it" |
+| `mac/src/screens/card/tests.rs` `the_filled_button_has_the_keyboard_and_escape_closes_the_card` | `screens/card/agent_tests.blood` "the main button has the keyboard, and Return presses it", `screens/card/card_tests.blood` "a due date is set, picked and removed" |
 | `mac/src/screens/card/tests.rs` `a_card_for_rex_gets_a_repo_before_it_starts` | later: step 8: an agent started from the card's page |
 | `mac/src/screens/card/tests.rs` `everything_in_the_panel_is_reached_with_tab_and_has_a_name` | `screens/card/card_tests.blood` "everything on the page is reached with Tab and has a name". What later parts of the page add comes with them |
 
@@ -37,9 +37,9 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 
 | Rust test | Blood |
 | --- | --- |
-| `mac/src/screens/card/cta.rs` `one_button_is_the_main_one` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/cta.rs` `a_pane_that_is_gone_has_nothing_to_open` | later: step 8: the card's agent, with its main button and its pull requests |
-| `mac/src/screens/card/cta.rs` `a_refusal_over_forks_is_told_from_others` | later: step 8: the card's agent, with its main button and its pull requests |
+| `mac/src/screens/card/cta.rs` `one_button_is_the_main_one` | `screens/card/agent_tests.blood` "one button is the main one" |
+| `mac/src/screens/card/cta.rs` `a_pane_that_is_gone_has_nothing_to_open` | `screens/card/agent_tests.blood` "one button is the main one", "a pane that failed is started again, and one that is gone is let go of" |
+| `mac/src/screens/card/cta.rs` `a_refusal_over_forks_is_told_from_others` | later: step 8: settling a pane whose worktree has forks, once the engine can keep them |
 | `mac/src/screens/card/start_tests.rs` `the_agent_starts_with_the_model_and_reasoning_that_are_picked` | later: step 8: an agent started from the card's page |
 | `mac/src/screens/card/start_tests.rs` `the_ticket_is_the_prompt_unless_the_user_says_otherwise` | later: step 8: an agent started from the card's page |
 | `mac/src/screens/card/start_tests.rs` `a_ticket_that_cannot_be_fetched_starts_nothing` | later: step 8: an agent started from the card's page |
@@ -104,4 +104,5 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 
 New here, in `screens/card/card_tests.blood`, because the engine answers later and may refuse: "words that couldn't be saved stay, and go
 out again". And because no Rust test has them: "the page says where the card is, whose it is and how its agent does" and "an agent's state
-is one of a few words and colours". The calendar is `kit`'s, with its tests in `kit/parts/calendar_tests.blood`.
+is one of a few words and colours". "words for a card that is gone hold up nothing" is about cards that somebody else deletes. In
+`screens/card/agent_tests.blood` it is what an answer that comes late or was meant for another request does. The calendar is `kit`'s, with its tests in `kit/parts/calendar_tests.blood`.

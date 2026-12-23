@@ -59,12 +59,6 @@ pub enum In {
 /// A line of the list. `at` is the item's place in `rows`.
 @derive(Eq) enum Line { Heading { title: str, count: u64 }, Item { at: u64 } }
 
-/// What was sent about an item. It isn't sent again before the engine has answered and the next page is here.
-struct Sent { n: u64, key: str, is_over: bool = false, secret: bool = false }
-
-/// Why something about an item couldn't be done, where its button is.
-struct Trouble { key: str, why: str, quoted: str = "" }
-
 pub struct Bridge {
     /// The id of its view, which `draw` gets the last part of as its key.
     pub at: ui.Id
@@ -88,10 +82,8 @@ pub struct Bridge {
     listed: base.Moment = base.Moment { ms: 0 }
     list: kit.Scroll
     pane: kit.Scroll
-    sent: Vec<Sent> = []
-    trouble: Option<Trouble> = .None
-    typed: Vec<Typed> = []
-    count: u64 = 0
+    /// By the items' keys.
+    sent: screens.sent.Sent = screens.sent.Sent.new()
     /// The keyboard is on this screen.
     has_keys: bool = false
 }
@@ -135,7 +127,7 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
     match page {
         .Bridge(rows) => {
             s.rows = rows.clone()
-            s.sent.retain({ one => !one.is_over })
+            s.sent.news()
             let was = s.picked.clone()
             s.relist()
             if s.has_keys && was != s.picked && s.picked != "" { s.to_list(mut cmds) }
@@ -205,7 +197,7 @@ priv fn Bridge.relist(mut s: Bridge) {
     let now = resolved(s.picked, was, s.keys)
     if now != s.picked { s.pick(now) } else { s.list.kept = s.line_of(now) }
     let keys = s.keys.clone()
-    if s.trouble is .Some(t) && !keys.contains(t.key) { s.trouble = .None }
+    s.sent.troubles.retain({ t => keys.contains(t.key) })
     s.cards.retain({ page => keys.any({ key => key.ends_with(page.card.id.text()) }) })
 }
 
@@ -255,35 +247,19 @@ fn place_of(row: data.BridgeRow) -> Place {
     }
 }
 
-/// Whether something about it is on its way.
-fn Bridge.is_sent(s: Bridge, key: str) -> bool { s.sent.view_of().any({ one => one.key == key }) }
-
-/// Sends something about an item, once.
-fn Bridge.asks(mut s: Bridge, key: str, command: data.Command, secret: bool = false) {
-    if s.is_sent(key) { return }
-    s.trouble = .None
-    s.count += 1
-    s.sent.push(Sent { n: s.count, key: key.clone(), secret })
-    s.outs.push(.Do { n: s.count, command: command.clone(), secret })
+/// Sends something about an item, once. `ask` names the draft that goes with it.
+fn Bridge.asks(mut s: Bridge, key: str, command: data.Command, ask: str = "", secret: bool = false) {
+    if s.sent.asks(key, ask, secret) is .Some(n) { s.outs.push(.Do { n, command: command.clone(), secret }) }
 }
 
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
 pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
-    let .Some(i) = s.sent.view_of().find_index({ one => one.n == n }) else { return false }
-    let (why, quoted) = match how {
-        .Done => {
-            s.sent[i].is_over = true
-            return false
-        }
-        // What is quoted may be the secret itself.
-        .Refused(it) => (it.why.clone(), if s.sent[i].secret { "" } else { it.quoted.clone() })
-        .Gone(it) => (if it.may_have_acted { "Clawban's engine didn't answer. It may have been done all the same." } else { "Clawban's engine didn't answer." }, "")
+    let .Some(it) = s.sent.went(n, how) else { return false }
+    if !s.keys.contains(it.key) {
+        s.sent.troubles.retain({ t => t.key != it.key })
+        return false
     }
-    let key = s.sent[i].key.clone()
-    let _ = s.sent.try_remove(i)
-    if !s.keys.contains(key) { return false }
-    s.trouble = .Some(Trouble { key, why: why.clone(), quoted })
-    s.outs.push(.Say { text: why })
+    s.outs.push(.Say { text: it.why })
     true
 }
 
@@ -308,8 +284,8 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
         .Submit => s.submit(mut cmds)
         .Form { key, ask, what } => s.heard(key, ask, move what, mut cmds)
         .More { key, ask } => if s.item(key) is .Some(row) && s.asked(row) is .Some(it) && it.id == ask {
-            let i = s.typing(key, it)
-            s.typed[i].more = !s.typed[i].more
+            let i = s.sent.typing(key, ask, it.kind == .Secret)
+            s.sent.typed[i].more = !s.sent.typed[i].more
         }
         .Go { key } => s.go_on(key)
         .Show(place) => if !(place is .Page { url }) || base.is_web(url) { s.outs.push(.Show(place.clone())) }
