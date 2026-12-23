@@ -82,7 +82,7 @@ pub fn clear_old(places: Places, now: base.Moment) needs { std.sys.Fs } fails { 
 /// The most ends that are remembered: Rex tells of every pane on the Mac, not only of Clawban's.
 const MOST_ENDS: u64 = 1_000
 
-/// What is known of the panes while the engine runs, made with `Shared.new_mutex<rex.Known>(rex.Known {})`.
+/// What is known of the panes while the engine runs, made with `Shared.new_mutex<rex.Known>(rex.Known.new())`.
 pub struct Known {
     /// By the pane. Rex closes a pane whose program ended, so nothing else tells of it then.
     priv ends: Map<str, End> = Map.new()
@@ -93,6 +93,8 @@ pub struct Known {
     /// Threads in the order in which they were last looked at.
     priv looked: Vec<str> = []
 }
+
+pub fn Known.new() -> Known { Known {} }
 
 /// Tells of a pane that is on a card or in a coordinator's seat. The engine does so at its start for all in the boards.
 pub fn know(state: Shared<std.sync.Mutex<Known>>, pane: data.RexPane) {
