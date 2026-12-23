@@ -21,22 +21,13 @@ fn rig(high: f32 = 620.0) -> Rig {
     r
 }
 
-fn Rig.settle(mut r: Rig) {
-    let shell = ui.FakeShell {}
-    r.w.invalidate()
-    for _ in 0..6 {
-        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w, 0) { return }
-        r.w.invalidate()
-    }
-    assert false
-}
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, 0) }) }
 
 priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     a.s.on(move m, mut cmds)
-    let rest = ui.Cmds.new<In>()
-    while cmds.pop() is .Some(effect) { match move effect { .After { msg, .. } => a.timers.push(move msg), other => rest.push(move other) } }
-    rest
+    let (due, rest) = hands.timers(mut cmds)
+    for one in due { a.timers.push(one.clone()) }
+    move rest
 }
 
 fn Rig.input(mut r: Rig, ev: ui.Input) {
@@ -48,7 +39,7 @@ fn Rig.input(mut r: Rig, ev: ui.Input) {
 fn Rig.tell(mut r: Rig, move what: In) {
     let cmds = hear(mut r.a, move what, ui.Cmds.new<In>())
     r.settle()
-    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
+    for id in hands.focuses(mut cmds) { r.input(.Focus { id }) }
 }
 
 /// The pause after the last key is over; those after the keys before it say nothing.
@@ -63,23 +54,10 @@ fn Rig.news(mut r: Rig, move settings: data.Settings) {
 
 fn Rig.go(mut r: Rig, page: str) { r.tell(.Page { id: page.clone() }) }
 
-/// All a screen reader finds, a line each.
-fn Rig.says(r: Rig) -> str {
-    let out = ""
-    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
-    out
-}
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 
 /// Presses what a screen reader calls `name`.
-fn Rig.press(mut r: Rig, name: str) {
-    let at = ui.Id.none()
-    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
-    let .Some(q) = r.w.rect_of(at) else { assert false; return }
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    r.input(.Move { x, y })
-    r.input(.Down { x, y })
-    r.input(.Up { x, y })
-}
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 
 fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
 
