@@ -4,8 +4,8 @@
 // It keeps the app out of the user's way: no Dock icon, never active, its windows behind all others and deaf to the real
 // pointer, and a pasteboard of its own. All events go into the app's own queue: no other app can get one, whatever is in front.
 //
-// With DRIVE_FOCUS=1 (play.sh --takes-focus) the app may come forward and take the keyboard. See "The keyboard" for when it
-// may, and for what ends it. DRIVE_FOCUS=check only says whether it might now, and opens nothing.
+// With DRIVE_FOCUS=1 (play.sh --takes-focus) the app comes forward and takes the keyboard. play.sh asks first whether it may,
+// and ends the app when someone touches the Mac; this file knows nothing of that.
 //
 // One command a line; points from the content's top left:
 //   win TITLE (waits for it; the rest goes to this window) · size W H · wait MS · say WORDS
@@ -25,7 +25,6 @@
 // The app ends after the last line. Exit codes: 0 all done, 1 a command failed, 3 the focus isn't to be had, 4 the app
 // became active though it shouldn't, 5 macOS doesn't let us take pictures, 6 eyes.swift hung, 142 the script took over two minutes, or 8 seconds with the focus.
 #import <AppKit/AppKit.h>
-#import <CoreAudio/CoreAudio.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/runtime.h>
 #include <pthread.h>
@@ -44,7 +43,7 @@ static NSString *g_pick;
 static bool g_right;
 static atomic_int g_drop, g_turns;
 
-enum { IDLE_SECONDS = 300, LIMIT_SECONDS = 120, FOCUS_SECONDS = 10, PER_SECOND = 120 };
+enum { LIMIT_SECONDS = 120, FOCUS_SECONDS = 10, PER_SECOND = 120 };
 
 static bool give_back(void);
 
@@ -58,13 +57,6 @@ _Noreturn static void stop(int code, const char *why, const char *what) {
     _exit(code);
 }
 
-// Seconds since the keyboard, mouse or trackpad was last touched. Asked for any event at once, macOS also counts posted ones.
-static double untouched(void) {
-    double least = INFINITY;
-    for (CGEventType kind = 1; kind < 32; kind++) least = MIN(least, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kind));
-    return least;
-}
-
 // MARK: The keyboard
 
 // The user's own pasteboard, only ever asked how often it changed; the app that was in front, and whose window was.
@@ -73,82 +65,24 @@ static NSInteger g_changes;
 static NSRunningApplication *g_front;
 static pid_t g_top;
 
-// The ordinary windows on the screen, the front one first.
-static NSArray<NSDictionary *> *user_windows(void) {
+// Whose the front one of the ordinary windows on the screen is.
+static pid_t top(void) {
     NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    return [all filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"%K == 0", (id)kCGWindowLayer]];
+    all = [all filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"%K == 0", (id)kCGWindowLayer]];
+    return [all.firstObject[(id)kCGWindowOwnerPID] intValue];
 }
 
-static pid_t top(void) { return [user_windows().firstObject[(id)kCGWindowOwnerPID] intValue]; }
-
-// A full-screen window leaves out the strip beside a notch, if the screen has one.
-static bool covers_a_screen(void) {
-    for (NSScreen *screen in NSScreen.screens) {
-        CGRect all = CGDisplayBounds([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]);
-        double notch = screen.safeAreaInsets.top;
-        all.origin.y += notch, all.size.height -= notch;
-        for (NSDictionary *w in user_windows()) {
-            CGRect at = CGRectZero;
-            CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &at);
-            if (CGRectContainsRect(at, all)) return true;
-        }
-    }
-    return false;
-}
-
-// Any microphone that some app listens to: a call, a recording, dictation.
-static bool microphone_on(void) {
-    AudioObjectPropertyAddress list = { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
-    AudioObjectID all[64];
-    UInt32 size = sizeof all;
-    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &list, 0, NULL, &size, all) != noErr) return true;
-    for (UInt32 i = 0; i < size / sizeof *all; i++) {
-        AudioObjectPropertyAddress in = { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput, kAudioObjectPropertyElementMain };
-        AudioObjectPropertyAddress runs = { kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
-        UInt32 streams = 0, on = 0, length = sizeof on;
-        if (AudioObjectGetPropertyDataSize(all[i], &in, 0, NULL, &streams) != noErr || !streams) continue;
-        if (AudioObjectGetPropertyData(all[i], &runs, 0, NULL, &length, &on) == noErr && on) return true;
-    }
-    return false;
-}
-
-// Why the keyboard isn't to be had now; NULL when it is.
-static const char *not_now(void) {
-    NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
-    if (!session || ![session[(id)kCGSessionOnConsoleKey] boolValue]) return "nobody is logged in at the screen";
-    if ([session[@"CGSSessionScreenIsLocked"] boolValue]) return "the screen is locked";
-    if (untouched() < IDLE_SECONDS) return "someone used this Mac less than 5 minutes ago";
-    if (covers_a_screen()) return "an app fills a screen";
-    if (microphone_on()) return "a microphone is in use, as in a call";
-    return NULL;
-}
-
-static void still_away(void) {
-    if (untouched() < IDLE_SECONDS) stop(3, "stopped: someone is using this Mac", "");
-}
-
-// Before every event: nobody is there, and the app and its window have the keyboard. Otherwise nothing is sent.
+// Before every event: the app and its window have the keyboard. Otherwise nothing is sent.
 static void must_have_it(void) {
-    if (!g_focus) return;
-    still_away();
-    if (!NSApp.isActive || !g_win.isKeyWindow) stop(3, "stopped: the window doesn't have the keyboard", "");
-}
-
-// Ends the run at the user's first touch, and before FOCUS_SECONDS in any case. alarm() is there should this hang.
-static void watch_the_user(void) {
-    uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        for (;; usleep(10000)) {
-            still_away();
-            if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began > (FOCUS_SECONDS - 2) * NSEC_PER_SEC) stop(142, "stopped: it took too long", "");
-        }
-    });
+    if (g_focus && (!NSApp.isActive || !g_win.isKeyWindow)) stop(3, "stopped: the window doesn't have the keyboard", "");
 }
 
 static void take_keyboard(void) {
     g_users = NSPasteboard.generalPasteboard, g_changes = g_users.changeCount;
     g_front = NSWorkspace.sharedWorkspace.frontmostApplication, g_top = top();
-    watch_the_user();
+    // alarm() is there should this hang.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (FOCUS_SECONDS - 2) * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0),
+                   ^{ stop(142, "stopped: it took too long", ""); });
 }
 
 // Puts the app that was in front there again, unless the user has gone to another since. False if it isn't there after a
@@ -474,13 +408,7 @@ __attribute__((constructor)) static void start(void) {
     const char *path = getenv("DRIVE_SCRIPT");
     NSString *script = path ? [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:NULL] : nil;
     if (!script) stop(1, "can't read the script ", path ?: "(DRIVE_SCRIPT isn't set)");
-    const char *focus = getenv("DRIVE_FOCUS") ?: "0", *why = !strcmp(focus, "0") ? NULL : not_now();
-    if (!strcmp(focus, "check")) {
-        fprintf(stderr, "drive: the keyboard %s%s\n", why ? "isn't to be had: " : "may be taken now", why ?: "");
-        _exit(why ? 3 : 0);
-    }
-    if (why) stop(3, "refused --takes-focus: ", why);
-    g_focus = !strcmp(focus, "1");
+    g_focus = !strcmp(getenv("DRIVE_FOCUS") ?: "0", "1");
     alarm(g_focus ? FOCUS_SECONDS : LIMIT_SECONDS);
     if (g_focus) take_keyboard();
     else stay_behind(), answer_menus();

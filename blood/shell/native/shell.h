@@ -7,6 +7,8 @@
 // Exported by Blood 0.0.19 (pkg/ui/mac/ui_abi.h).
 void *blood_mac_nswindow(uint64_t host);
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
+// 0 once the GPU is done with a window's last frame (token 0).
+uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token);
 
 // The window behind Blood's handle, and the handle behind a window; nil and 0 for none (app.m).
 NSWindow *shell_window(uint64_t host);

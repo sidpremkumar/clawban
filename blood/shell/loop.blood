@@ -269,6 +269,10 @@ priv fn wait_ms(misses: u64, moving: bool, due: Option<u64>, now: u64) -> u64 {
     if at <= now { 0 } else { std.num.min((at - now) / 1_000_000 + 1, most) }
 }
 
+/// `took` is the time Blood says showing a frame took, 0 when it dropped it. It forgets the frame then, but still has it to show
+/// again. One that the frame before may lie over, as that wasn't out yet, is shown again too: a later frame ends up on top.
+priv fn misses_after(misses: u64, took: u64, out: bool) -> u64 { if took == 0 || !out { misses + 1 } else { 0 } }
+
 /// Has the app lay out its text, unless it did for this size and nothing changed since. A key may come before `refresh` could
 /// say that something did.
 fn Pane.lay_text<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost } {
@@ -300,9 +304,9 @@ priv fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, 
     let moving = p.scene.wants_frame_now()
     if !(kind is .Idle) || p.misses > 0 || p.ticking != moving {
         let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]
+        let out = Native.frame_out(p.shell.host_handle()) == 1
         Native.slots_place(p.shell.host_handle(), slots)
-        // The time it took, and 0 when Blood dropped the frame. It forgets it then, but still has it to show again.
-        p.misses = if p.shell.present(mut p.scene, kind, moving) == 0 { p.misses + 1 } else { 0 }
+        p.misses = misses_after(p.misses, p.shell.present(mut p.scene, kind, moving), out)
         p.ticking = moving
     }
     if p.wanted && !p.shown {
