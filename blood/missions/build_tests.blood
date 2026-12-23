@@ -146,8 +146,8 @@ test "an agent that started is let on its stage's card only when it still may, a
     let w: World = World.building(diamond(), .RunToEnd, [])?
     w.pr(0, .Merged)
     w.agent(1, .Running)
-    // Later another one was quicker: which stage, its thread, the worktree asked for, and why not.
-    for (later, at, thread, worktree, why) in [(false, 2u64, "new", Option<bool>.None, ""), (false, 2, "new", .Some(false), "isolated worktrees"), (true, 2, "new", .None, "cap (2) reached"), (true, 3, "t-3", .Some(false), "")] {
+    // Later another one was quicker: which stage, its thread, whether it has a worktree, and why not.
+    for (later, at, thread, worktree, why) in [(false, 2u64, "new", true, ""), (false, 2, "new", false, "isolated worktrees"), (true, 2, "new", true, "cap (2) reached"), (true, 3, "t-3", false, "")] {
         if later { w.agent(3, .Running) }
         let agent: data.Agent = data.Agent { started_at: LATER, status: .Starting, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }
         let said: str = w.leaves(.Clawban, .Noticed(.Started { card: w.card_id(at), was: .None, agent, waits_for_title: false, by_user: false, worktree }))

@@ -63,6 +63,9 @@ test "a start is refused while the agent works or is starting, and where there i
         w.cards[0].value.agent = .Some(json.keep(agent))
         assert why_not(w, usual()) == (if may { "" } else { "This card's agent is already running; open it in T3." })
     }
+    let leaving: data.Workspace = world(false)
+    leaving.cards[0].value.pending_archive = true
+    assert why_not(leaving, usual()) == "That card is being deleted."
     let w: data.Workspace = world(true)
     let seen: data.Seen = data.Seen { at: NOW, zone_minutes: 0, starting: [id_of<base.of.Card>(1)] }
     let twice = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), usual(), .None, fence(), true)

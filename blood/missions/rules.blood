@@ -11,7 +11,7 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
     }
     fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
         if command is .Agent(.Start { card, how }) { may_start(boards, settings, seen, card, .None, how.worktree)? }
-        if command is .Noticed(.Started { card, agent, worktree, .. }) { may_start(boards, settings, seen, card, .Some(agent.thread_id.clone()), worktree)? }
+        if command is .Noticed(.Started { card, agent, worktree, .. }) { may_start(boards, settings, seen, card, .Some(agent.thread_id.clone()), .Some(worktree))? }
         // What follows from a command comes from Clawban, and the command itself was judged.
         if by is .User | .Clawban { return }
         if command is .Card(.MoveToBoard { card, .. }) { may_leave(boards, card, .None)? }
