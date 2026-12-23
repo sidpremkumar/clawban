@@ -6,10 +6,8 @@ priv const READY: data.PrSeen = data.PrSeen { checks: .Passing, conflicting: fal
 priv fn a_watch(why: Option<str>) -> data.PrWatch { data.PrWatch { number: 7, since: NOW, thread_id: text_of("captain-1"), url: "https://github.com/o/r/pull/7", why: why.clone() } }
 
 test "what a watcher hears is what changed since it was last told, and at first what needs somebody" {
-    let approved: data.PrSeen = data.PrSeen { review: .Approved, ..WAITS }
-    let green: data.PrSeen = data.PrSeen { checks: .Passing, ..WAITS }
-    let red: data.PrSeen = data.PrSeen { checks: .Failing, ..WAITS }
-    let merged: data.PrSeen = data.PrSeen { state: .Merged, ..WAITS }
+    let (approved, green): (data.PrSeen, data.PrSeen) = (data.PrSeen { review: .Approved, ..WAITS }, data.PrSeen { checks: .Passing, ..WAITS })
+    let (red, merged): (data.PrSeen, data.PrSeen) = (data.PrSeen { checks: .Failing, ..WAITS }, data.PrSeen { state: .Merged, ..WAITS })
     let closed: data.PrSeen = data.PrSeen { state: .Closed, ..WAITS }
     let cases: Vec<(data.PrSeen, data.PrSeen, Vec<str>)> = [
         (WAITS, approved, ["approved"]), (approved, READY, ["checks passing", "ready to merge"]), (green, READY, ["approved", "ready to merge"])
@@ -55,13 +53,11 @@ test "a watcher's message says what is new, how it stands, what it promised and 
 
 /// What those watchers hear of these pull requests, `days` after they began.
 priv fn watchers_hear(mut w: data.Workspace, pulls: Vec<data.Pull>, days: i64) -> (Vec<str>, Vec<data.Owed>) {
-    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    let out: data.Outcome = nothing()
     for seat in [data.Seat.Captain, .Minion, .MissionMate(n<base.of.Mission>(1))] {
         if (try says_at(mut w, days * 1440, .Watched { board: n<base.of.Board>(GARDEN), seat, pulls: pulls.clone() })) is .Ok(came) { for next in came.next { out.next.push(next.clone()) } } else { return (["REFUSED"], []) }
     }
-    let all: Vec<data.Owed> = []
-    for next in out.next { if next is .Crew(.Tell { notes, .. }) { for note in notes { all.push(note.clone()) } } }
-    (lines_of(out), all)
+    (lines_of(out), notes_of(out))
 }
 priv fn watching(thread: str, number: u64, last: data.PrSeen) -> json.Kept<data.PrWatch> {
     json.keep(data.PrWatch { last_reported: .Some(json.keep(last)), number, since: NOW, thread_id: text_of(thread), url: "https://github.com/o/r/pull/$number" })
