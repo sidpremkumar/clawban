@@ -10,6 +10,8 @@ test "in a dry run a request passes when it is a GET or says that it reads" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
     provide { FakeSystem(state) } { provide { DryRun } {
+        let held: Option<Fault> = try { let _ = Web.ask(Request { method: "POST", url: "c" })?; .None } catch { e => .Some(e.fault) }
+        assert held == .Some(.DryRun)
         assert Web.ask(Request { url: "a" })?.status == 200 && Web.ask(Request { method: "POST", url: "b", reads: true })?.status == 200
         for method in ["POST", "PUT", "PATCH", "DELETE", "get"] { assert (try Web.ask(Request { method: method.clone(), url: "c" })).is_err() }
     } }
@@ -48,4 +50,19 @@ test "in a dry run the Mac is only asked whether an app is there" {
         for wish in [data.Wish.Badge(1), data.Wish.Show { what: "https://example.com", app: .None }] { assert (try Desktop.grant(wish)).is_err() }
     } }
     assert asked(state).len() == 1
+}
+
+test "in a dry run another program's file is read and not written" {
+    let state: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move state)
+    provide { FakeSystem(state) } {
+        Others.save("/work/garden/t3.json", .None, [1])?
+        assert (try Others.save("/work/garden/t3.json", .None, [2])).is_err()
+        provide { DryRun } {
+            assert Others.load("/work/garden/t3.json")? == .Some([1])
+            assert (try Others.save("/work/garden/t3.json", .Some([1]), [2])).is_err()
+        }
+        assert Others.load("/work/garden/t3.json")? == .Some([1])
+    }
+    assert asked(state) == ["write /work/garden/t3.json"]
 }

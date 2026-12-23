@@ -1,11 +1,11 @@
 /// A dry run: Clawban looks at everything and changes nothing outside. This is the one gate for it, so no caller asks.
 namespace outside
 
-priv fn stopped(what: str) -> Failed { Failed { fault: .Refused, why: "This is a dry run, so Clawban didn't $what." } }
+priv fn stopped(what: str) -> Failed { Failed { fault: .DryRun, why: "This is a dry run, so Clawban didn't $what." } }
 
-/// Lies over the real services. It lets through a `GET`, `HasApp`, and what says that it only `reads`; all else is refused.
+/// Lies over the real services. It lets through a `GET`, `HasApp`, reading a file, and what says that it only `reads`; all else is refused.
 /// So whoever forgets to say it is refused as well, and nothing slips out.
-pub layer DryRun: Web, Sockets, Programs, Desktop needs { Web, Sockets, Programs, Desktop } {
+pub layer DryRun: Web, Sockets, Programs, Others, Desktop needs { Web, Sockets, Programs, Others, Desktop } {
     fn ask(request: Request) -> Response fails { Failed } {
         if request.method != "GET" && !request.reads { fail stopped("send a request") }
         Web.ask(request)?
@@ -27,6 +27,8 @@ pub layer DryRun: Web, Sockets, Programs, Desktop needs { Web, Sockets, Programs
     }
     fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed } { Programs.next_line(program, wait_ms)? }
     fn stop(program: u64) { Programs.stop(program) }
+    fn load(path: str) -> Option<Vec<u8>> fails { Failed } { Others.load(path)? }
+    fn save(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed } { fail stopped("change another program's file") }
     fn grant(wish: data.Wish) -> bool fails { Failed } {
         if !(wish is .HasApp(_)) { fail stopped("ask the Mac for that") }
         Desktop.grant(wish)?

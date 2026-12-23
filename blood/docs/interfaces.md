@@ -266,6 +266,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | HTTP | `outside.Web` | `web` | `outside.FakeSystem` |
 | WebSockets | `outside.Sockets` | `web` | `FakeSystem` |
 | Programs | `outside.Programs` | `work` | `FakeSystem` |
+| Other programs' files: `t3.json`, the command lines' hooks and tools | `outside.Others` | `work` | `FakeSystem` |
 | Keys and tokens | `outside.Secrets` | `keys` | `FakeSystem` |
 | Notifications, badge, sounds, opening, drawing | `outside.Desktop`, one function with a `data.Wish` | an event `Wished` to the app, which answers `Call.Granted` | `FakeSystem` |
 | T3 Code, Rex | `outside.Agents` | `t3`, `rex` | `outside.FakeAgents` |
@@ -281,9 +282,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   as `Request.redirects` says, which is never unless somebody asks for it.
 - No function here reads the time. Pass a `base.Moment` in.
 - One error type for all, `outside.Failed`: its `fault` says whether asking again makes sense, and `Busy` until when.
-- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs` and `Desktop`, and not a question in every caller. A `GET`
+- A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, and not a question in every caller. A `GET`
   passes, and so does what says that it `reads`: a `Request`, a `Run`, a message to a socket. Everything else is refused, so
-  what forgets to say it is too. Files and `Secrets` aren't behind this gate.
+  what forgets to say it is too. It fails with `Fault.DryRun`, so a caller
+  can tell it from a real refusal, says so, and doesn't try again. Clawban's own files and `Secrets` aren't behind this gate.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 
