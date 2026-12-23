@@ -1,0 +1,27 @@
+#!/bin/bash
+# Plays play.sh --takes-focus with made-up facts and a script in the app's place, after usage_tests.py. No window, no focus.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+if ! why="$(scripts/facts.py busy)"; then echo "OK: not played, $why"; exit 0; fi
+place="$(mktemp -d)" long="63.$$"
+trap 'rm -rf "${place:?}"' EXIT
+export MEASURE_FAKE="$place/facts"
+# play CODE WORDS FACTS PROGRAM  plays it, and wants that exit code and those words
+play() {
+    local code=0
+    echo "$3" > "$MEASURE_FAKE"
+    DRIVE_BIN="$4" scripts/drive/play.sh mac accent "$place/out" --takes-focus > "$place/said" 2>&1 || code=$?
+    if [ "$code" != "$1" ] || ! grep -q "$2" "$place/said"; then echo "FAIL  $3: $code"; cat "$place/said"; exit 1; fi
+}
+printf '#!/bin/bash\necho started\n' > "$place/short"
+printf '#!/bin/bash\n/bin/sleep %s &\nwait\n' "$long" > "$place/long"
+chmod +x "$place/short" "$place/long"
+play 3 "refused --takes-focus: someone used this Mac" "idle 299" "$place/short"
+if grep -q started "$place/said"; then echo "FAIL  it started the app all the same"; exit 1; fi
+play 2 "not for an app" "idle 400" /usr/bin/true
+play 0 "passed" "idle 400" "$place/short"
+# The touch comes once the app has started something itself.
+(for _ in {1..400}; do ! pgrep -qf "^/bin/sleep $long$" || break; sleep 0.05; done; echo "idle 0" > "$MEASURE_FAKE") &
+play 3 "stopped: someone used this Mac" "idle 400" "$place/long"
+if pgrep -fl "^/bin/sleep $long$"; then echo "FAIL  left behind"; exit 1; fi
+echo "OK: --takes-focus refused, ended at a touch with nothing left, and passed; no real app on made-up facts"
