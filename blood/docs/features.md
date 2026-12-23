@@ -24,10 +24,10 @@ line here is open**, that is until every line says "merged".
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | in PR #620 | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
-| Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | in PR #621 | – |
+| Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | merged | – |
 | The tools for agents that draw a sketch and take a canvas as a picture | 7 | 6h | merged | – |
 | The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
-| The program keeps the MCP server running | 6 | 6a, right after the program | not begun | 10 / – |
+| The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
@@ -38,7 +38,10 @@ line here is open**, that is until every line says "merged".
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
 | Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
-| Settings: the models, and the last part | 8 | 6e | being built | – |
+| Settings: the models | 8 | 6e | merged | – |
+| Settings: where agents run | 8 | 6e | in PR #631 | – |
+| Settings: what Rex still needs, line by line | 8 | 6e | not begun | 150 / 50 |
+| Settings: asking Claude, the last part | 8 | 6e | being built | – |
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
@@ -56,7 +59,7 @@ line here is open**, that is until every line says "merged".
 | The card's page: its agent with the main button, its pull requests, and starting an agent | 8 | 3c | not begun | |
 | The card's page: its sheets for labels, ticket and thread | 8 | 3c | not begun | |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
-| The rows to pick a repository or labels from | 8 | 6g | not begun | – |
+| The rows to pick a project, a repository, a folder or labels from | 8 | 6g | being built | 59 / 32 for places, 45 / 20 for labels |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 6a | being built | – |
 | The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built | – |
@@ -73,7 +76,7 @@ line here is open**, that is until every line says "merged".
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped, and linking a canvas to a board | 8 | 6g | not begun | 105 / 40 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
-| Quick add from the menu bar, with the board picked in it | 8 | 6e | in PR #610 | 234 / 152 |
+| Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
 | New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |

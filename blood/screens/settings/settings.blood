@@ -20,12 +20,16 @@ const COLOUR_OF: str = "color of "
     Tour, CheckFiles
     /// The page where Linear makes keys.
     LinearKeys
+    /// Lets the user pick a folder; what they picked goes to `Screen.picked`.
+    PickRepo
 }
 
 @derive(Eq) pub enum Out {
     /// For the engine. Its answer to a setting goes to `answered`.
     Do(data.Command)
     Wish(Wish)
+    /// To the clipboard.
+    Copy { text: str }
     Box { slot: u32, order: kit.composer.Order }
     Close
 }
@@ -76,6 +80,7 @@ pub enum In {
     Act(ActionIn)
     Colour { what: kit.ColourIn }
     Wish(Wish)
+    Copy { text: str }
     Scroll { what: kit.ScrollIn }
     Close
 }
@@ -116,6 +121,7 @@ pub struct Screen {
     /// What is folded out.
     folds: Vec<str> = []
     services: Services = Services {}
+    agents: Agents = Agents {}
     models: Models = Models {}
     known: screens.theme.Known = screens.theme.Known {}
     system_dark: bool = false
@@ -175,6 +181,7 @@ fn Screen.menu_of(s: Screen) -> Menu {
         if icon_name(now) == now { choices.push((now.clone(), now.clone())) }
         return Menu { title: "Icon", choices, now }
     }
+    if s.menu == ARGS { return Menu { title: "CLI", choices: arg_choices(), now: cli_id(s.agents.cli) } }
     if s.menu.starts_with(MODEL_OF) { return s.models_menu(s.menu[MODEL_OF.len()..]) }
     let one = setting(s.menu)
     if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = one.choices.clone() }
@@ -206,6 +213,7 @@ pub fn Screen.show(mut s: Screen, page: data.SettingsPage, revision: u64) {
     }
     s.board_actions = page.board_actions.clone()
     s.show_services(page)
+    s.show_agents(page)
     s.fill()
 }
 
@@ -344,7 +352,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let choices = s.menu_of().choices
             if ix < choices.len() {
                 let value = choices[ix].0.clone()
-                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else { s.set(s.menu.clone(), value) }
+                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else if s.menu == ARGS { s.pick_args(value) } else { s.set(s.menu.clone(), value) }
             }
         }
         .Search { what: .Change { change } } => { let _ = s.query.apply_change(change) }
@@ -394,6 +402,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Act(what) => s.act(move what, mut cmds)
         .Colour { what } => s.colour(move what)
         .Wish(wish) => s.outs.push(.Wish(wish))
+        .Copy { text } => s.outs.push(.Copy { text })
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
         .Close => s.close()
     }

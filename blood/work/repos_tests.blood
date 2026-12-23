@@ -449,11 +449,12 @@ test "what git ignores keeps a worktree, unless a tool or a build makes it again
         provide { ThisMac(y.mac(), y.home.state), OtherFiles, Stage(y.cast), Checkouts(y.home.path) } {
             y.settle()?
             let path = made(y, "feat/x")?
-            std.sys.write_text("${y.app}/.git/info/exclude", ".env*\n*.key\n*.sqlite\nnotes\nnode_modules\ntarget\n*.log\n.DS_Store\nbuild\n")?
+            std.sys.write_text("${y.app}/.git/info/exclude", ".env*\n*.key\n*.sqlite\nnotes\nnode_modules\ntarget\n*.log\n.DS_Store\nbuild\n.venv\n")?
             let _ = y.changes()
             for (at, file, whys) in [
                 ("", ".DS_Store", ""), ("web/node_modules/left/test", "ours.key", ""), ("web/node_modules/left", ".git", ""), ("build/deep/down", "out.o", "")
                 ("web/node_modules", "ours.key", "An ignored file is nowhere else: web/node_modules/ours.key."), ("web/node_modules", ".git", "Another repository is inside it: web/node_modules.")
+                (".venv/src", "README.md", ""), (".venv/src/left", "setup.py", ""), (".venv/lib/left", ".git", ""), (".venv/src/left", ".git", "Another repository is inside it: .venv/src/left.")
                 ("build/deep/down", "server.key", "An ignored file is nowhere else: build/deep/down/server.key."), ("build", ".git", "Another repository is inside it: build.")
                 ("build/deep/lib", ".git", "Another repository is inside it: build/deep/lib.")
                 ("", ".env.local", "An ignored file is nowhere else: .env.local."), ("web", "SERVER.KEY", "An ignored file is nowhere else: web/SERVER.KEY.")
