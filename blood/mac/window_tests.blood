@@ -99,7 +99,13 @@ test "each engine hears what the user looks at, and that it is nothing once the 
     assert !r.says("didn't answer")
     r.came(.Joined)
     r.hear(.Front { is: true })
+    r.board(2)
+    // The chat goes with its board: the next one never has it.
+    r.hear(.Side { what: .Go(.Board(number(1))) })
     let _ = r.commands()
-    let want: Vec<Option<data.Place>> = [.Some(.Board(number(1))), .Some(.Board(number(2))), .None, .None, .Some(.Board(number(2)))]
-    assert r.looks == [data.Command.App(.Look { at: at.clone() }) for at in want]
+    let want: Vec<(Option<data.Place>, Option<base.TextId<base.of.Thread>>)> = [
+        (.Some(.Board(number(1))), .None), (.Some(.Board(number(2))), .None), (.None, .None), (.None, .None)
+        (.Some(.Board(number(2))), .None), (.Some(.Board(number(2))), .Some(chat_of("captain-2"))), (.Some(.Board(number(1))), .None)
+    ]
+    assert r.looks == [data.Command.App(.Look { at: w.0.clone(), chat: w.1.clone() }) for w in want]
 }

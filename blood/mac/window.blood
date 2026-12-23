@@ -35,7 +35,7 @@ pub struct Window {
     /// Whether what is typed goes to the app.
     is_front: bool = false
     /// What this engine was last told that the user looks at, and which orders told it so.
-    looked: Option<Option<data.Place>> = .None
+    looked: Option<data.AppCommand> = .None
     looks: Vec<u64> = []
     boards: data.BoardsPage = data.BoardsPage {}
     revision: u64 = 0
@@ -59,9 +59,10 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
     let at: Option<data.Place> = if !w.is_front || !is_open { .None } else if w.side.on is .Board(id) { .Some(.Board(id)) } else { .None }
-    if !(w.stand is .There) || w.looked == .Some(at.clone()) { return }
-    w.looked = .Some(at.clone())
-    w.act(.App(.Look { at }))
+    let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at }
+    if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
+    w.looked = .Some(look.clone())
+    w.act(.App(move look))
     w.looks.push(w.count)
 }
 

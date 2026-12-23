@@ -1,8 +1,8 @@
 /// The captain's chat in the app's window, on pages and answers that the test brings.
 namespace mac
 
-priv fn chat_of(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: name.clone() } }
-priv fn Rig.board(mut r: Rig, n: u64) {
+fn chat_of(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: name.clone() } }
+fn Rig.board(mut r: Rig, n: u64) {
     let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(n), name: "Board $n", sort_order: json.Order {}, captain: .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("captain-$n") })) }
     r.came(.Page { it: data.Held { read: .Board(number(n)), revision: 1, page: .Board(data.BoardPage { board }) } })
 }
@@ -84,4 +84,34 @@ test "older entries are asked for once, above the first there is, and only they 
     r.chat(1, [entry("m4", .Minion, "Four")], [], .Some("m5"))
     r.chat(1, [entry("m4", .Minion, "Four")], [], .Some("m5"))
     assert !r.a.window.reads.contains(older) && r.a.window.chats.screen.talks[r.a.window.chats.screen.now].len() == 2 && r.says("Minion")
+}
+
+test "after a crash the draft is there with its picture, a message on its way asks, and a picture that is gone is said" {
+    provide { std.sys.MemFs } {
+        let (kept, gone) = ("/tmp/kept.png", "/tmp/gone.png")
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.write_text(kept, "png")?
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+        let _ = r.types("Light the lamp")
+        for path in [kept.clone(), gone] {
+            r.hear(.Chat { it: .Typed { slot: 2, heard: .PictureComing } })
+            r.hear(.Chat { it: .Typed { slot: 2, heard: .PastePicture { path: path.clone() } } })
+        }
+        r.hear(.Chat { it: .Typed { slot: 2, heard: .Text { edit: 100_000, text: "Like this", links: [], from: 9, to: 9, height: 20.0 } } })
+        // The app is gone here, and what `recover` has is all there is.
+        let back = without_gone(recover.Start { work: r.a.work() })
+        assert back.notice == "1 pasted picture of a message that wasn't sent can't be found any more."
+        let again = rig()
+        again.a.restore(move back)
+        again.page(boards(1))
+        again.board(1)
+        again.chat(1, [entry("a", .Agent, "The pier is ready."), entry("b", .User, "Another one")])
+        assert again.draft() == "Like this" && again.a.window.chats.screen.unsent()[0].pictures == [kept]
+        assert again.says("may not have arrived") && again.commands().is_empty()
+        again.hear(.Chat { it: .TakeBack })
+        assert again.draft() == "Light the lamp\n\nLike this" && !again.says("may not have arrived") && again.commands().is_empty()
+    }
 }

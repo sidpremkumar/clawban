@@ -33,6 +33,36 @@ fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str
     c.screen.open(if thread is .Some(id) { id.text } else { "" }, name, who)
 }
 
+/// For `recover`. Empty when there is nothing.
+fn Chats.unsent(c: Chats) -> str {
+    let all = c.screen.unsent()
+    if all.is_empty() { "" } else { std.json.encode(all) }
+}
+
+/// The same, when the app opens.
+fn Chats.bring_back(mut c: Chats, unsent: str) { c.screen.bring_back(read_unsent(unsent)) }
+
+priv fn read_unsent(text: str) -> Vec<chat.Unsent> { std.json.decode<Vec<chat.Unsent>>(text) ?? [] }
+
+/// macOS clears pasted pictures away after some days. What is gone is said, and isn't sent.
+fn without_gone(move back: recover.Start) -> recover.Start needs { std.sys.Fs } {
+    let (all, gone) = (read_unsent(back.work.chats), 0u64)
+    for one in mut all {
+        gone += drop_gone(mut one.pictures)
+        for m in mut one.sent { gone += drop_gone(mut m.pictures) }
+    }
+    if gone == 0 { return back }
+    back.work.chats = std.json.encode(all)
+    back.notice = "${back.notice} ${kit.counted(gone, "pasted picture")} of a message that wasn't sent can't be found any more.".trim()
+    back
+}
+
+priv fn drop_gone(mut pictures: Vec<str>) -> u64 needs { std.sys.Fs } {
+    let before = pictures.len()
+    pictures = [p.clone() for p in pictures if (try std.sys.Fs.exists(p)) == .Ok(true)]
+    before - pictures.len()
+}
+
 /// The pages it needs.
 fn Chats.reads(c: Chats) -> Vec<data.Read> {
     let .Some(thread) = c.thread else { return [] }

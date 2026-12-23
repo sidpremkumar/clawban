@@ -3,7 +3,12 @@
 namespace chat
 
 /// A message that no page has yet. It stands at the end. `after` is the last one that a page had when it was sent.
-struct Sent { id: str, after: str, was_taken: bool = false }
+struct Sent { id: str, after: str, was_taken: bool = false, is_unsure: bool = false }
+
+/// What the user wrote in the chat `key` and the engine doesn't surely have, so that it comes back when the app opens again.
+@derive(std.Json, Eq) pub struct Unsent { pub key: str, pub draft: str = "", pub pictures: Vec<str> = [], pub sent: Vec<Message> = [] }
+/// `after` is the entry it was sent below.
+@derive(std.Json, Eq) pub struct Message { pub text: str, pub pictures: Vec<str> = [], pub after: str = "" }
 
 /// An answer the engine hasn't taken yet, and the question as its page had it.
 struct Answered { item: str, text: str, was: Item }
@@ -78,7 +83,43 @@ pub fn Screen.talk_of(s: Screen, key: str) -> Option<u64> { s.talks.view_of().fi
 /// Shows the conversation `key`, which begins empty if it isn't there.
 pub fn Screen.open(mut s: Screen, key: str, name: str, who: str) {
     if s.talk_of(key) is .None { s.talks.push(Talk.new(key, name, who, [])) }
-    if s.talk_of(key) is .Some(ix) { s.show(ix) }
+    let .Some(ix) = s.talk_of(key) else { return }
+    s.talks[ix].name = name.clone()
+    s.talks[ix].who = who.clone()
+    s.show(ix)
+}
+
+/// Never the answer to a question: it may be a secret.
+pub fn Screen.unsent(s: Screen) -> Vec<Unsent> {
+    let out: Vec<Unsent> = []
+    for c in s.talks {
+        let one = Unsent { key: c.key.clone(), draft: c.draft.markdown(), pictures: c.draft.pictures.clone() }
+        for m in c.sent {
+            if m.was_taken { continue }
+            if c.find(m.id) is .Some(at) && c.items[at].body is .Words { text, pictures, .. } { one.sent.push(Message { text: text.clone(), pictures: pictures.clone(), after: m.after.clone() }) }
+        }
+        if !one.draft.trim_view().is_empty() || !one.pictures.is_empty() || !one.sent.is_empty() { out.push(move one) }
+    }
+    out
+}
+
+/// Before anything is opened. What was on its way when the app stopped may have arrived.
+pub fn Screen.bring_back(mut s: Screen, all: [Unsent]) {
+    for one in all {
+        let c = Talk.new(one.key, "", "", [])
+        c.draft.set(one.draft)
+        c.draft.pictures = one.pictures.clone()
+        // There is no box yet. It gets the words once it is there.
+        let _ = c.draft.take_orders()
+        for m in one.sent {
+            c.count += 1
+            let id = "sent-${c.count}"
+            c.sent.push(Sent { id: id.clone(), after: m.after.clone() })
+            c.put(Item { id: id.clone(), body: .Words { who: .You, text: m.text.clone(), pictures: m.pictures.clone() } })
+            c.doubt(id)
+        }
+        s.talks.push(move c)
+    }
 }
 
 /// The first entry that a page had.
@@ -93,7 +134,7 @@ pub fn Screen.taken(mut s: Screen, key: str, id: str) {
 /// Message `id` wasn't sent. Its words and pictures are in the box again, before what was typed since.
 pub fn Screen.not_sent(mut s: Screen, key: str, id: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].take_back(id) } }
 
-priv fn Talk.take_back(mut c: Talk, id: str) {
+fn Talk.take_back(mut c: Talk, id: str) {
     let .Some(at) = c.find(id) else { return }
     let .Words { text, pictures, .. } = c.items[at].body.clone() else { return }
     c.sent.retain { m => m.id != id }
@@ -105,12 +146,20 @@ priv fn Talk.take_back(mut c: Talk, id: str) {
 }
 
 /// Nobody knows whether message `id` got through. It stays and says so until a page has it: only the user sends it again.
-pub fn Screen.unsure(mut s: Screen, key: str, id: str) {
-    let .Some(ix) = s.talk_of(key) else { return }
-    let .Some(at) = s.talks[ix].find(id) else { return }
-    let item = s.talks[ix].items[at].clone()
+pub fn Screen.unsure(mut s: Screen, key: str, id: str) { if s.talk_of(key) is .Some(ix) { s.talks[ix].doubt(id) } }
+
+priv fn Talk.doubt(mut c: Talk, id: str) {
+    let .Some(at) = c.find(id) else { return }
+    for m in mut c.sent { if m.id == id { m.is_unsure = true } }
+    let item = c.items[at].clone()
     item.by = "You · may not have arrived"
-    s.talks[ix].put(move item)
+    c.put(move item)
+}
+
+/// The first message that may not have arrived.
+fn Talk.doubted(c: Talk) -> Option<str> {
+    for m in c.sent { if m.is_unsure { return .Some(m.id.clone()) } }
+    .None
 }
 
 /// How the answer to question `item` went. When it didn't get through, or nobody knows, the question is as its page has it, with what

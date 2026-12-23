@@ -56,11 +56,12 @@ pub struct Mac {
     notice: str = ""
 }
 
-priv fn Mac.work(a: Mac) -> recover.Work { recover.Work { screen: if a.shows_text { "text" } else { "" }, draft: a.page.draft.markdown() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { screen: if a.shows_text { "text" } else { "" }, draft: a.page.draft.markdown(), chats: a.window.chats.unsent() } }
 
-priv fn Mac.restore(mut a: Mac, move back: recover.Start) {
+fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.shows_text = back.work.screen == "text"
     a.page.draft.set(back.work.draft)
+    a.window.chats.bring_back(back.work.chats)
     if a.shows_text { a.page.draft.focus() }
     a.notice = back.notice.clone()
 }
@@ -208,8 +209,8 @@ impl shell.App<Win, Msg> for Mac {
                 cmds.quit()
             }
         }
-        a.window.look(a.open)
         a.window.read()
+        a.window.look(a.open)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }
 
@@ -364,7 +365,8 @@ priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, recover.Nati
 priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host } {
     let kept = recover.watched()
     let a = Mac { theme: kit.Theme.new(.Dark), page: TextPage.new() }
-    a.restore(kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped"))
+    let back = kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped")
+    a.restore(without_gone(move back))
     a.set_theme()
     (a, Saving { kept })
 }

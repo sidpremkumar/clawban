@@ -545,8 +545,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
   update is ready. The app then ends the engine, which answers what it has saved and refuses the rest, and starts both anew.
 - Zoom, widths, scrolling, open tabs and dismissed hints are `ui-state.json` and stay in the app.
-- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own. **Pictures pasted into
-  that text don't come back yet**: the chat screen saves them too in step 8.
+- After a fault `recover` brings back the open screen and the text that wasn't sent, from a file of its own: each chat's
+  draft with its pasted pictures, and each message the engine hasn't answered for. That one says that it may have arrived, and a
+  button puts it back into the box. A picture whose file is gone is said. An answer to a question is never kept: it may be a secret.
 
 ## The iPhone
 

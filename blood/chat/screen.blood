@@ -71,6 +71,8 @@ pub enum In {
     Own { what: kit.FieldIn }
     Reply
     Aside { on: bool }
+    /// The message that may not have arrived goes back into the box.
+    TakeBack
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Seen { seen: bool }
 }
@@ -333,6 +335,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         }
         .Reply => s.reply()
         .Aside { on } => s.talks[now].aside = on
+        .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Picture { path, image, w, h } => {
             let known = s.talks[now].size_of(path)
             if s.pixels.view_of().find_index({ p => p.path == path }) is .Some(at) { s.pixels[at].image = image; s.pixels[at].w = w; s.pixels[at].h = h }
