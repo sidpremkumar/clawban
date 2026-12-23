@@ -14,10 +14,10 @@
 | `clawban-domain/src/bridge/tests.rs` `order_puts_mission_cards_first_then_longest_wait` | later: step 8: the list in the yard |
 | `clawban-domain/src/bridge/tests.rs` `detail_shows_stage_the_mates_ask_and_the_wait` | later: step 8: the list in the yard |
 | `clawban-domain/src/bridge/tests.rs` `waiting_count_for_mission` | later: step 8: the list in the yard |
-| `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | later: step 6: `monitor`: reminders to the user |
-| `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | later: step 6: `monitor`: reminders to the user |
-| `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | later: step 6: `monitor`: reminders to the user |
-| `clawban-domain/src/bridge/tests.rs` `reminder_waits_while_the_mate_has_it` | later: step 6: `monitor`: reminders to the user |
+| `clawban-domain/src/bridge/tests.rs` `reminder_waits_then_repeats_daily_three_times` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs", `rules/noticed_tests.blood` "what the user was told of is noted once, and a reminder is counted from when the wait began" |
+| `clawban-domain/src/bridge/tests.rs` `reminder_stops_when_the_person_has_it_or_it_is_not_theirs` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" for one being talked through and an old one, `rules/nudge_tests.blood` "a reminder is for work that waits and that nobody brought to the user" for a running and a hands-off one |
+| `clawban-domain/src/bridge/tests.rs` `reminder_text_names_the_ask` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs" |
+| `clawban-domain/src/bridge/tests.rs` `reminder_waits_while_the_mate_has_it` | `rules/nudge_tests.blood` "the user is reminded once a day, three times, of a card that is theirs", `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
 | `clawban-domain/src/bridge/tests.rs` `the_mate_lets_go_when_its_nudges_are_spent_or_the_wait_is_old` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
 | `clawban-domain/src/bridge/tests.rs` `nobody_has_it_without_a_mate_or_when_hands_off_or_busy` | `rules/turn_tests.blood` "a coordinator has a finished card for three days, and only one that hears of it" |
 | `clawban-domain/src/bridge/tests.rs` `only_an_agent_with_a_request_on_a_card_still_open_waits` | `rules/turn_tests.blood` "what an agent wants of the user follows from its state" |
@@ -64,8 +64,8 @@
 | `clawban-engine/src/query/tests.rs` `the_bridge_covers_every_open_board` | `rules/pages_tests.blood` "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" |
 | `clawban-engine/src/query/tests.rs` `boards_are_listed_where_they_belong` | `rules/pages_tests.blood` "the sidebar has the completed boards last, the latest first". Which part of the sidebar a board is in, the screen reads from `BoardRow.section` and `.linear` |
 | `clawban-engine/src/query/tests.rs` `a_board_shows_its_cards_in_columns_and_who_belongs_to_whom` | `rules/pages_tests.blood` "a board's page has its cards by column, with their family and pull requests" |
-| `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 6: `missions`: what a mission's page says |
-| `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | later: step 6: `missions`: what a mission's page says |
+| `clawban-engine/src/query/tests.rs` `a_mission_narrows_its_board_and_says_how_far_it_is` | later: step 8: a board narrowed to one mission isn't built. How far it is, is in `missions/page_tests.blood` "a mission's page says where each stage stands" |
+| `clawban-engine/src/query/tests.rs` `a_card_that_joins_a_mission_counts_at_once` | `missions/page_tests.blood` "a card counts as soon as it joins a mission, and no longer once it leaves" |
 | `clawban-engine/src/query/tests.rs` `cards_are_found_by_thread_issue_and_pull_request` | `rules/search_tests.blood` "a card with an agent is found by its title, issue, pull request and board", `rules/threads_tests.blood` "a thread that somebody has, or that nobody read, is not taken", `rules/issues_tests.blood` "an issue that can't be a card says why and changes nothing" |
 | `clawban-engine/src/query/tests.rs` `canvases_are_listed_with_the_boards_own_first` | `rules/tidy_tests.blood` "a board's page has the favorites first, then the latest" |
 | `clawban-engine/src/query/tests.rs` `a_ticket_in_a_prompt_finds_its_session_on_any_board` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
@@ -76,8 +76,8 @@
 | `clawban-engine/src/query/tests.rs` `agents_are_searched_in_flight_first` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
 | `clawban-domain/src/no_io_tests.rs` `the_crate_does_no_io` | not covered: `rules` may use only the packages that its row in AGENTS.md names, none of which reads a file, a clock or the network, and `scripts/facts.py deps` checks that |
 | `clawban-domain/src/no_io_tests.rs` `grouped_imports_are_fine_unless_they_do_io` | not covered: `rules` may use only the packages that its row in AGENTS.md names, none of which reads a file, a clock or the network, and `scripts/facts.py deps` checks that |
-| `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | later: step 6: `t3` and `rex` |
-| `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | later: step 6: `t3` and `rex` |
+| `clawban-domain/src/agent_runtime.rs` `rex_is_reachable_only_once_turned_on` | later: step 6: nothing keeps an agent from starting in Rex while that is turned off |
+| `clawban-domain/src/agent_runtime.rs` `a_new_session_runs_where_its_board_works_and_else_where_the_setting_says` | later: step 6: nothing keeps an agent from starting in Rex while that is turned off |
 | `clawban-domain/src/pr/tests.rs` `formats_number_repo_and_title` | later: step 8: the board names a card after the link that was pasted |
 | `clawban-domain/src/pr/tests.rs` `recognizes_pr_links_only` | `github/reading_tests.blood` "links and remotes are read, and none that could break a question" |
 | `clawban-domain/src/pr/tests.rs` `pr_line_names_what_matters` | not covered: nothing in the app calls the function |
@@ -99,7 +99,7 @@
 | `clawban-domain/src/pr/tests/board_list.rs` `sort_puts_failing_then_needs_review_first` | later: step 8: the lists of pull requests, with their filters, order and search |
 | `clawban-domain/src/pr/tests/board_list.rs` `groups_follow_the_most_urgent_pr` | later: step 8: the lists of pull requests, with their filters, order and search |
 | `clawban-domain/src/pr/tests/board_list.rs` `badges_of_open_prs` | not covered: nothing in the app calls the function |
-| `clawban-domain/src/pr/tests/card_list.rs` `mixed_open_and_merged_is_not_fully_merged` | later: step 6: `rules`: what a card says of open and merged ones together. That it isn't done is in `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
+| `clawban-domain/src/pr/tests/card_list.rs` `mixed_open_and_merged_is_not_fully_merged` | `rules/pages_tests.blood` "a board's page has its cards by column, with their family and pull requests", `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it", `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
 | `clawban-domain/src/pr/tests/card_list.rs` `all_merged_is_fully_merged` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark", `rules/pages_tests.blood` "a card says what its agent does, or what is asked about it" |
 | `clawban-domain/src/pr/tests/card_list.rs` `merged_plus_closed_is_fully_merged` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
 | `clawban-domain/src/pr/tests/card_list.rs` `no_prs_or_no_merge_or_unknown_state_is_not_done` | `rules/threads_tests.blood` "a thread's card goes where its state says, without Clawban's mark" |
@@ -121,18 +121,18 @@
 | `clawban-domain/src/pr/tests/labels.rs` `other_repos_and_text_color` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `parse_trims_dedupes_and_drops_empty` | later: step 8: the pickers of labels, where nothing but commas is typed. The rest is in `rules/cards_tests.blood` "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" |
 | `clawban-domain/src/pr/tests/labels.rs` `labels_section_shows_when_agents_can_open_prs` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | later: step 6: `monitor`: labelling pull requests |
-| `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `only_new_open_unlabelled_prs_when_the_board_has_labels` | `monitor/carried_tests.blood` "a pull request that appears on a thread is labelled once, and one that came with its thread isn't", `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" |
+| `clawban-domain/src/pr/tests/labels.rs` `github_state_wins_and_drafts_count` | later: step 6: that a draft gets its labels too. The rest is in `monitor/carried_tests.blood` "a pull request is labelled once GitHub was read, and never when it is over" |
 | `clawban-domain/src/pr/tests/labels.rs` `applying_ignores_case` | later: step 8: the pickers of labels |
 | `clawban-domain/src/pr/tests/labels.rs` `filter_missing_and_toggle` | later: step 8: the pickers of labels |
-| `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | later: step 6: `monitor`: labelling pull requests |
+| `clawban-domain/src/pr/tests/labels.rs` `a_missing_label_is_named_with_its_repo` | `rules/noticed_tests.blood` "a labelled pull request is noted once, and the board says which labels GitHub doesn't have" |
 | `clawban-domain/src/pr/tests/watches.rs` `changes` | `rules/watched_tests.blood` "what a watcher hears is what changed since it was last told, and at first what needs somebody" |
 | `clawban-domain/src/pr/tests/watches.rs` `message` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
 | `clawban-domain/src/pr/tests/watches.rs` `first_sighting_tells_only_what_needs_acting` | `rules/watched_tests.blood` "what a watcher hears is what changed since it was last told, and at first what needs somebody" |
 | `clawban-domain/src/pr/tests/watches.rs` `ready_to_merge` | `rules/watched_tests.blood` "a pull request can be merged once nothing stands in its way" |
-| `clawban-domain/src/pr/tests/watches.rs` `card_pr_ready_to_merge_goes_to_the_events_thread` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
-| `clawban-domain/src/pr/tests/watches.rs` `is_due` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `card_pr_ready_to_merge_goes_to_the_events_thread` | `monitor/happened_tests.blood` "what a read of a pull request says is new, and what its agent sees by itself", `rules/watched_tests.blood` "a pull request can be merged once nothing stands in its way" |
+| `clawban-domain/src/pr/tests/watches.rs` `is_due` | `monitor/watched_tests.blood` "a watcher is told of a merge at once, of anything else once it lasted, and at a lull if it talks with the user" |
 | `clawban-domain/src/pr/tests/watches.rs` `a_fenced_reason_brings_its_instruction` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
 | `clawban-domain/src/pr/tests/watches.rs` `messages_match_swift` | `rules/watched_tests.blood` "a watcher's message says what is new, how it stands, what it promised and what to do" |
-| `clawban-domain/src/pr/tests/watches.rs` `canonical_url` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
-| `clawban-domain/src/pr/tests/watches.rs` `the_log_reports_each_role_newest_first` | later: step 6: `rules`, 6b: what a coordinator is told about a watched pull request |
+| `clawban-domain/src/pr/tests/watches.rs` `canonical_url` | `mcp/tools/watch_tests.blood` "a pull request is known by its link, its name, or its number when that is clear" |
+| `clawban-domain/src/pr/tests/watches.rs` `the_log_reports_each_role_newest_first` | later: step 8: the log of what coordinators were told isn't built |

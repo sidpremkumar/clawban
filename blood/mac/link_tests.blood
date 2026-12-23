@@ -5,7 +5,7 @@ priv struct Far {
     /// How often the folder is still held: first by an older engine that answers, then by one that doesn't. How many engines there were. Nobody is there while `is_up` is false, and `can_start` says whether one comes up.
     engine: u64 = 1, is_up: bool = true, held: u64 = 0, can_start: bool = true, starts: u64 = 0
     events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
-    /// A picture to draw waits for this.
+    /// A picture to draw and a sign-in wait for this.
     may_go_on: bool = false
 }
 
@@ -13,9 +13,12 @@ priv fn moment() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration
 
 layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHost, ForApp needs { std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
-        while ask.command is .Canvas(.Draw { .. }) && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
+        let is_held = ask.command is .Canvas(.Draw { .. }) || ask.command is .App(.SignIn)
+        while is_held && !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
+        // The first message takes its time to get to T3 Code.
+        if ask.command is .Agent(.Send { text: "one", .. }) { for _ in 0..50 { moment() } }
         Shared.with_mutex(state) { mut f => f.asks.push(ask.command.clone()) }
-        if ask.command is .App(.SetSecret { .. }) { fail data.Refused { why: "Linear doesn't take that key.", quoted: "bad key: k-123" } }
+        if ask.command is .App(.SetSecret { .. }) || ask.command is .Agent(.Answer { .. }) { fail data.Refused { why: "Linear doesn't take that key.", quoted: "bad key: k-123" } }
         if ask.command is .App(.Set { key: "lost", .. }) { fail data.Gone { may_have_acted: true } }
         data.Answer { made: [], notes: [] }
     }
@@ -72,15 +75,15 @@ priv fn with_link(move far: Far, window: |Link, Shared<std.sync.Mutex<Far>>| -> 
     defer Shared.release_mutex<Far>(move state)
     let l = Link.new()
     defer l.release()
-    provide { FarEngine(state) } { beside(l, state, window, l.wants, l.orders, l.long, l.came, l.tries) }
+    provide { FarEngine(state) } { beside(l, state, window, l.wants, l.orders, l.said, l.long, l.came, l.tries) }
 }
 
 priv fn beside(
     l: Link, state: Shared<std.sync.Mutex<Far>>, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
 ) -> Vec<bool> needs { Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link("7", wants, orders, long, came, tries) }
+        let threads = fork { run_link("7", wants, orders, said, long, came, tries) }
         let held = window(l, state)
         l.close()
         set(state) { mut f =>
@@ -139,30 +142,53 @@ test "without an engine nothing is tried until the user asks" {
     }
 }
 
+/// The command `n` was refused, and the secret that the refusal has in it isn't shown.
+priv fn hides_it(what: Option<Came>, want: u64) -> bool { what is .Some(.Ended { n, how: .Refused(why) }) && n == want && refusal(why).title == "Linear doesn't take that key." && refusal(why).detail == "" }
+
 test "commands go in order and once each, a long one holds up nobody, and a secret isn't shown again" {
     provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let ok: Vec<bool> = []
             ok.push(next(l) is .Some(.Joined))
             let draw: data.Command = .Canvas(.Draw { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None })
-            let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), .App(.Set { key: "lost", value: "1" })]
+            let answer: data.Command = .Agent(.Answer { thread: base.TextId<base.of.Thread> { text: "t" }, request: "r", picked: [], text: .Some("k-123") })
+            let rest: Vec<data.Command> = [.App(.Set { key: "zoom", value: "1" }), answer.clone(), .App(.Set { key: "lost", value: "1" })]
             l.act(1, draw)
             let w = Window.new()
             w.count = 1
             w.orders = []
-            for one in rest { w.act(one.clone()) }
+            for one in rest { w.act(one.clone(), one == answer) }
             w.hand_over(l)
             ok.push(next(l) is .Some(.Ended { n: 2, how: .Did(_) }))
+            // The engine's refusals have the secret in them. That an answer is one the window says; a key is known by itself.
+            ok.push(hides_it(next(l), 3))
             // Nobody knows whether it was done, so nobody asks for it again.
-            ok.push(next(l) is .Some(.Ended { n: 3, how: .Gone(gone) }) && gone.may_have_acted)
+            ok.push(next(l) is .Some(.Ended { n: 4, how: .Gone(gone) }) && gone.may_have_acted)
             set(state) { mut f => ok.push(f.asks == rest) }
-            // It takes long too, and isn't held up either. The refusal has the key in it, and the window didn't say that it is one.
+            // It takes long too, and isn't held up either.
             w.act(.App(.SetSecret { name: "linear", value: .Some("k-123") }))
             w.hand_over(l)
-            ok.push(next(l) is .Some(.Ended { n: 4, how: .Refused(why) }) && refusal(why).title == "Linear doesn't take that key." && refusal(why).detail == "")
+            ok.push(hides_it(next(l), 5))
             set(state) { mut f => f.may_go_on = true }
             ok.push(next(l) is .Some(.Ended { n: 1, how: .Did(_) }))
-            set(state) { mut f => ok.push(f.asks.len() == 4) }
+            set(state) { mut f => ok.push(f.asks.len() == 5) }
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+test "messages to agents arrive in order while a sign-in waits, and hold up nothing else" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let ok: Vec<bool> = [next(l) is .Some(.Joined)]
+            let all: Vec<data.Command> = [.App(.SignIn)]
+            for text in ["one", "two"] { all.push(.Agent(.Send { thread: base.TextId<base.of.Thread> { text: "t" }, text: text.clone(), deliver: .AfterTurn })) }
+            all.push(.App(.Set { key: "zoom", value: "1" }))
+            for n in 0..all.len() { l.act(n, all[n]) }
+            for want in [3u64, 1, 2] { ok.push(next(l) is .Some(.Ended { n, how: .Did(_) }) && n == want) }
+            set(state) { mut f => f.may_go_on = true }
+            ok.push(next(l) is .Some(.Ended { n: 0, how: .Did(_) }))
             ok
         }
         assert !held.contains(false)

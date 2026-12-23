@@ -5,6 +5,8 @@
 #import <ImageIO/ImageIO.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -13,7 +15,7 @@ uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, size
 uint64_t blood_ui_image_release(uint64_t host, uint64_t image);
 
 // A file or a picture over these isn't opened: one of 50 million pixels takes 200 MB while it is decoded. A phone's have 49.
-static off_t const MOST_BYTES = 64 << 20;
+static off_t const MOST_BYTES = 20 << 20;
 static double const MOST_PIXELS = 50e6;
 static uint64_t const MOST_SIDE = 4096;
 // How many may lie decoded until the loop takes them.
@@ -30,20 +32,83 @@ enum { WAITING = 2 };
 @implementation ShellPicture
 @end
 
-// Copied, not mapped: a mapped file that gets shorter meanwhile ends the app. A pipe or a device never gets to `read`.
-static NSData *contents(const char *path) {
-    int file = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+// `path` as the list of disks has it: what lies on the data disk also goes by its place there.
+static NSString *plain(NSString *path) {
+    NSString *data = @"/System/Volumes/Data";
+    return [path hasPrefix:[data stringByAppendingString:@"/"]] ? [path substringFromIndex:data.length] : path;
+}
+
+// Whether `path` lies on a disk of this Mac, by the list of what is mounted. The path itself isn't touched: that alone could mount a
+// server's disk.
+static bool is_here(NSString *path) {
+    struct statfs *all;
+    int n = getmntinfo_r_np(&all, MNT_NOWAIT);
+    if (n <= 0) return false;
+    NSUInteger longest = 0;
+    bool local = false;
+    path = plain(path);
+    for (int i = 0; i < n; i++) {
+        NSString *disk = plain(@(all[i].f_mntonname) ?: @"/");
+        // Names count as the disk takes them: large or small, and an accent in one piece or two.
+        NSRange in = [path rangeOfString:disk options:NSAnchoredSearch | NSCaseInsensitiveSearch];
+        bool holds = in.length && (in.length == path.length || [disk isEqual:@"/"] || [path characterAtIndex:in.length] == '/');
+        if (holds && in.length >= longest) longest = in.length, local = all[i].f_flags & MNT_LOCAL && strcmp(all[i].f_fstypename, "autofs");
+    }
+    free(all);
+    return local;
+}
+
+// Where `path` leads to, with no link left in it. Each step is looked at only once it is known to be on this Mac. Nil when one isn't, or
+// when nothing is there.
+static NSString *place(NSString *path) {
+    // For the system a path ends at a NUL, so it would be another one than what is looked at here.
+    if (!path.isAbsolutePath || [path rangeOfString:@"\0"].length) return nil;
+    NSMutableArray<NSString *> *left = [path componentsSeparatedByString:@"/"].mutableCopy;
+    NSString *at = @"";
+    for (int links = 0; left.count;) {
+        NSString *name = left[0];
+        [left removeObjectAtIndex:0];
+        if (!name.length || [name isEqual:@"."]) continue;
+        if ([name isEqual:@".."]) { at = [at substringToIndex:at.length ? [at rangeOfString:@"/" options:NSBackwardsSearch].location : 0]; continue; }
+        NSString *next = [NSString stringWithFormat:@"%@/%@", at, name];
+        char to[PATH_MAX];
+        if (!is_here(next)) return nil;
+        ssize_t n = readlink(next.UTF8String, to, sizeof to);
+        if (n < 0) { if (errno != EINVAL) return nil; at = next; continue; }
+        NSString *target = [[NSString alloc] initWithBytes:to length:(NSUInteger)n encoding:NSUTF8StringEncoding];
+        if (!target.length || ++links > 32) return nil;
+        if (target.isAbsolutePath) at = @"";
+        [left replaceObjectsInRange:NSMakeRange(0, 0) withObjectsFromArray:[target componentsSeparatedByString:@"/"]];
+    }
+    return at;
+}
+
+// Copied, not mapped: a mapped file that gets shorter meanwhile ends the app. A pipe or a device never gets to `read`. What is looked at
+// is the open file, so nobody can put another in its place.
+static NSData *contents(NSString *path) {
+    // A file that is only in the cloud stays there.
+    int was = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD);
+    if (setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)) return nil;
+    NSString *real = place(path);
+    int file = real ? open(real.UTF8String, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY) : -1;
     struct stat is;
-    if (file < 0) return nil;
+    struct statfs disk;
     NSMutableData *all = nil;
-    if (!fstat(file, &is) && S_ISREG(is.st_mode) && is.st_size > 0 && is.st_size <= MOST_BYTES) {
+    if (file >= 0 && !fstatfs(file, &disk) && disk.f_flags & MNT_LOCAL && !fstat(file, &is) && S_ISREG(is.st_mode) && is.st_size > 0 && is.st_size <= MOST_BYTES) {
         all = [NSMutableData dataWithLength:(NSUInteger)is.st_size];
         size_t got = 0;
         for (ssize_t n; got < all.length && (n = read(file, (char *)all.mutableBytes + got, all.length - got)) > 0;) got += (size_t)n;
         all.length = got;
     }
-    close(file);
+    if (file >= 0) close(file);
+    setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, was);
     return all;
+}
+
+// Whether it is one of the kinds that are shown. macOS goes by the first bytes: it isn't told the file's name.
+static bool is_shown(CGImageSourceRef source) {
+    NSString *kind = (__bridge NSString *)CGImageSourceGetType(source);
+    return kind && [@[@"public.png", @"public.jpeg", @"com.compuserve.gif", @"org.webmproject.webp", @"com.microsoft.bmp", @"com.microsoft.ico", @"com.apple.icns"] containsObject:kind];
 }
 
 // What a picture's sides are multiplied with, so that it fits.
@@ -60,7 +125,7 @@ static NSImage *drawing(NSData *file) {
 static void decode(ShellPicture *p, NSData *file, bool svg, double most_w, double most_h) {
     CGImageSourceRef source = file.length ? CGImageSourceCreateWithData((__bridge CFDataRef)file, NULL) : NULL;
     if (!source) return;
-    NSDictionary *is = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    NSDictionary *is = is_shown(source) ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
     double w = [is[(id)kCGImagePropertyPixelWidth] doubleValue], h = [is[(id)kCGImagePropertyPixelHeight] doubleValue];
     CGImageRef image = NULL;
     if (w >= 1 && h >= 1 && w * h <= MOST_PIXELS) {
@@ -116,7 +181,7 @@ void shell_pictures_drop(uint64_t host) {
     for (ShellPicture *p in g_all.copy) if (p.host == host) drop(p);
 }
 
-// Which paths a message may name is checked before this, by the screen: see `Ask.Picture`.
+// A message may name any path: `contents` and `is_shown` say what is read and shown of it.
 // Asked again under the same number, the new one takes the place of the old, which stays until then.
 void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint64_t most_w, uint64_t most_h) {
     static dispatch_queue_t queue;
@@ -133,7 +198,7 @@ void shell_picture_ask(uint64_t host, uint64_t number, const uint8_t *path, size
     dispatch_async(queue, ^{
         dispatch_semaphore_wait(g_room, DISPATCH_TIME_FOREVER);
         // What was scrolled away before its turn came isn't read at all.
-        @autoreleasepool { if (!p.dropped) decode(p, contents(at.UTF8String), [at.pathExtension.lowercaseString isEqual:@"svg"], fmin(most_w, MOST_SIDE), fmin(most_h, MOST_SIDE)); }
+        @autoreleasepool { if (!p.dropped) decode(p, contents(at), [at.pathExtension.lowercaseString isEqual:@"svg"], fmin(most_w, MOST_SIDE), fmin(most_h, MOST_SIDE)); }
         @synchronized(g_room) { [g_done addObject:p]; }
         shell_wake();
     });
