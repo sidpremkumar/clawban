@@ -59,13 +59,13 @@ pub const ALL: &[Scene] = &[
         );
     }),
     ("import/rex", |app| {
-        rex(app, false, RexFound::Panes(fixtures::panes()))
+        rex(app, false, RexFound::Panes(fixtures::panes().into()))
     }),
     ("import/rex-onboarding", |app| {
-        rex(app, true, RexFound::Panes(fixtures::panes()));
+        rex(app, true, RexFound::Panes(fixtures::panes().into()));
     }),
     ("import/rex-empty", |app| {
-        rex(app, false, RexFound::Panes(Vec::new()))
+        rex(app, false, RexFound::Panes(Vec::new().into()))
     }),
     ("import/rex-failed", |app| {
         let why = Refused::because("Rex isn't running. Open Rex.app, then try again.");

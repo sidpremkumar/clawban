@@ -1,14 +1,11 @@
 //! The yard's left column: the one thing to do next, the board's chat, its missions and its agents.
 
+use clawban_domain::board::Board;
 use clawban_domain::board::link::DeepLink;
-use clawban_domain::board::mission_facts::MissionStanding;
-use clawban_domain::board::{Board, BoardContext};
-use clawban_domain::bridge::focus;
 use clawban_domain::ids::BoardId;
-use clawban_domain::mission::MissionPhase;
-use clawban_domain::mission::model::{Mission, progress};
-use clawban_domain::yard::{self, AgentGroup, Section, Step, next_steps, ordered_missions};
-use clawban_engine::query::AgentCards;
+use clawban_domain::mission::model::Mission;
+use clawban_domain::yard::{self, AgentGroup, Section, Step};
+use clawban_engine::query::View;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{BOLD, REGULAR, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::glyph;
@@ -16,24 +13,21 @@ use clawban_kit::ui::{Button, counted, icons, rule, status_dot, workspace_header
 use clawban_store::settings::ui_state::CaptainPanel;
 use rune::{El, Icon, Mods, ScrollSpec, Tx, col, el, row};
 
+use super::listing::{Group, Open};
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
-/// How many missions "Recently done" lists.
-const DONE_SHOWN: usize = 5;
-
 pub fn view(app: &AppState, theme: &Theme, board: &Board, panel: &CaptainPanel) -> El {
     let Some(view) = app.view() else {
         return el();
     };
-    let (seen, now) = (app.seen(), app.now());
-    let facts = view.facts(board, seen);
-    let on = board.with(&facts);
-    let cards = view.workspace().cards.on(board.id);
-    let steps = next_steps(on, cards, now);
-    let open = ordered_missions(on, cards, now);
+    let steps = app.yard_steps(&view, board);
+    let Some((steps, listing)) = steps.zip(app.yard_listing(&view, board)) else {
+        return el();
+    };
+    let open = &listing.missions;
 
     let agent = view.agent_chat_card(board.id, panel).map(|card| card.id);
     let selection = Selection {
@@ -57,25 +51,17 @@ pub fn view(app: &AppState, theme: &Theme, board: &Board, panel: &CaptainPanel) 
         );
     }
     let missions = view.missions_on(board.id);
-    for facts in &open {
-        let Some(mission) = missions.iter().find(|m| m.id == facts.id) else {
-            continue;
-        };
-        let waiting = focus::waiting_count(facts, cards, on, now);
-        let is_ready = facts.standing == MissionStanding::AwaitingApproval;
-        let done = progress(mission.id, cards, board);
-        rows = rows.child(mission_row(
-            theme,
-            board.id,
-            (mission, done.done, done.total),
-            (is_ready, waiting),
-            &selection,
-        ));
+    for each in open {
+        if let Some(mission) = missions.iter().find(|m| m.id == each.id) {
+            rows = rows.child(mission_row(theme, board.id, mission, each, &selection));
+        }
     }
-    for group in view.agent_groups_on(board.id, seen) {
-        rows = rows.children(agents(app, theme, on, &group, &selection));
+    for group in &listing.agents {
+        rows = rows.children(agents(app, theme, &view, group, &selection));
     }
-    rows = rows.children(recently_done(app, theme, missions));
+    let done = listing.done.iter();
+    let done = done.filter_map(|id| missions.iter().find(|m| m.id == *id));
+    rows = rows.children(recently_done(app, theme, &done.collect::<Vec<_>>()));
 
     let up_next =
         el().w_full()
@@ -122,9 +108,7 @@ pub fn toolbar_button(app: &AppState, theme: &Theme) -> Option<El> {
     let id = app.yard_board()?;
     let view = app.view()?;
     let board = view.board(id)?;
-    let facts = view.facts(board, app.seen());
-    let cards = view.workspace().cards.on(id);
-    let waiting = next_steps(board.with(&facts), cards, app.now()).len();
+    let waiting = app.yard_steps(&view, board)?.len();
     let is_open = app.main_route() == Some(Route::Yard);
     let (label, name) = match waiting {
         0 => (yard::TITLE.to_owned(), yard::TITLE.to_owned()),
@@ -467,24 +451,25 @@ fn crew_row(theme: &Theme, board: &Board, selection: &Selection) -> El {
 fn mission_row(
     theme: &Theme,
     board: BoardId,
-    (mission, done, total): (&Mission, usize, usize),
-    (is_ready, waiting): (bool, usize),
+    mission: &Mission,
+    of: &Open,
     selection: &Selection,
 ) -> El {
     let p = &theme.p;
     let badge = if !mission.questions.is_empty() {
         Some("asks".to_owned())
-    } else if is_ready {
+    } else if of.is_ready {
         Some("approve".to_owned())
     } else {
-        (waiting > 0).then(|| format!("{waiting} waiting"))
+        (of.waiting > 0).then(|| format!("{} waiting", of.waiting))
     };
     let color = if badge.is_some() { p.amber } else { p.green };
     let id = mission.id;
     let mut row = Row::new(format!("yard-mission-{id}"), &mission.title, color);
     let phase = mission.shown_phase().label();
-    row.detail = Some(if total > 0 {
-        format!("{phase} · {done}/{total}")
+    let progress = &of.progress;
+    row.detail = Some(if progress.total > 0 {
+        format!("{phase} · {}/{}", progress.done, progress.total)
     } else {
         phase.to_owned()
     });
@@ -510,26 +495,19 @@ const fn color(theme: &Theme, group: AgentGroup) -> ThemeColor {
 fn agents(
     app: &AppState,
     theme: &Theme,
-    on: BoardContext<'_>,
-    group: &AgentCards<'_>,
+    view: &View,
+    group: &Group,
     selection: &Selection,
 ) -> Vec<El> {
     let section = Section::Agents(group.group);
-    let chats = group.cards.iter().copied();
-    let chats = chats.filter(|card| card.agent.as_ref().is_some_and(|a| a.can_chat()));
-    let is_turn = group.group == AgentGroup::YourTurn;
-    let chats: Vec<_> = if is_turn {
-        focus::order(chats, on)
-    } else {
-        chats.collect()
-    };
-    if chats.is_empty() {
-        return Vec::new();
-    }
-    let holds_selection = chats.iter().any(|card| selection.agent == Some(card.id));
+    let chats = &group.agents;
+    let holds_selection = chats.iter().any(|each| selection.agent == Some(each.card));
     let is_open = section.is_open(app.is_toggled(section), holds_selection);
     let mut rows = vec![fold(theme, section, chats.len(), is_open)];
-    for card in chats.iter().filter(|_| is_open) {
+    for each in chats.iter().filter(|_| is_open) {
+        let Some(card) = view.card(each.card) else {
+            continue;
+        };
         let id = card.id;
         let paused = card.agent.as_ref().and_then(|a| a.loop_state.as_ref());
         let paused = paused.filter(|l| l.shows_badge());
@@ -538,11 +516,7 @@ fn agents(
             &card.title,
             color(theme, group.group),
         );
-        row.detail = if is_turn {
-            Some(focus::detail(card, on, app.now()))
-        } else {
-            card.linear_issue().map(|issue| issue.identifier.clone())
-        };
+        row.detail.clone_from(&each.detail);
         row.badge = paused.map(|state| {
             let tone = if state.is_paused() {
                 Tone::Broken
@@ -558,14 +532,8 @@ fn agents(
     rows
 }
 
-fn recently_done(app: &AppState, theme: &Theme, missions: &[Mission]) -> Vec<El> {
+fn recently_done(app: &AppState, theme: &Theme, done: &[&Mission]) -> Vec<El> {
     let p = &theme.p;
-    let mut done: Vec<_> = missions
-        .iter()
-        .filter(|m| m.phase == MissionPhase::Done)
-        .collect();
-    done.sort_by_key(|mission| std::cmp::Reverse(mission.updated_at));
-    done.truncate(DONE_SHOWN);
     if done.is_empty() {
         return Vec::new();
     }

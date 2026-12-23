@@ -1,9 +1,9 @@
 //! A board's row. Only what asks something of the user has a colour.
 
-use clawban_domain::board::Board;
+use clawban_domain::board::{Board, BoardIcon};
 use clawban_domain::ids::{BoardId, SectionId};
 use clawban_engine::command::BoardCommand;
-use clawban_engine::query::{BoardSummary, View};
+use clawban_engine::query::BoardSummary;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{REGULAR, SEMIBOLD, TypeRole};
 use clawban_kit::ui::Button;
@@ -13,7 +13,7 @@ use clawban_kit::ui::inline_name;
 use clawban_kit::ui::status_dot;
 use rune::{El, Key, KeyEvent, Tx, el, icon, row};
 
-use super::{Moving, Target, chip, drop_target, menus, pressable};
+use super::{Boards, Moving, Target, chip, drop_target, menus, pressable};
 use crate::shell::command::Command;
 use crate::shell::route::Over;
 use crate::shell::state::AppState;
@@ -25,15 +25,14 @@ pub fn key(board: BoardId) -> String {
 
 pub fn row_of(
     app: &AppState,
-    view: &View,
+    (view, listing): Boards<'_>,
     theme: &Theme,
     id: BoardId,
     section: Option<SectionId>,
 ) -> El {
-    let Some(summary) = view.board_summary(id, app.seen()) else {
+    let Some((board, says)) = view.board(id).zip(listing.says.get(&id)) else {
         return el();
     };
-    let board = summary.board;
     let is_selected = app.over == Over::Nothing && app.selected == Some(id);
     let is_renaming = app.sidebar.renaming == Some(id) && app.sidebar.name.is_editing();
     let p = &theme.p;
@@ -44,7 +43,7 @@ pub fn row_of(
     };
     let picture = el().w(16.0).center().child(board_icon(
         theme,
-        plain_icon(summary.icon.as_ref(), &board.symbol),
+        plain_icon(says.icon.as_ref(), &board.symbol),
         theme.t.scaled(15.0),
         color,
     ));
@@ -85,7 +84,6 @@ pub fn row_of(
         } else {
             1.0
         });
-    let badges = Badges::of(&summary);
     let rename = Button::icon(&icons::PENCIL, "Rename board")
         .key(format!("rename-{id}"))
         .on_press(move |app: &mut AppState, tx| app.rename_board(id, tx));
@@ -101,11 +99,11 @@ pub fn row_of(
                 .justify_end()
                 .gap(5.0)
                 .group_opacity(1.0, 0.0)
-                .children(badges.draw(theme)),
+                .children(says.draw(theme)),
         );
     let open = pressable(theme, is_selected)
         .key(key(id))
-        .label(badges.said(board))
+        .label(says.said(board))
         .py(5.5)
         .on_press(move |app: &mut AppState, tx: &mut Tx| {
             if !app.is_board_mention(id, tx) {
@@ -161,18 +159,21 @@ pub fn row_of(
         )
 }
 
-/// What a row says at its end.
-struct Badges {
+/// What a row says beside the board's name.
+pub struct Says {
+    /// A green check while the board is completed.
+    icon: Option<BoardIcon>,
     /// Why the last sync failed.
     problem: Option<String>,
     waiting: usize,
     open: usize,
 }
 
-impl Badges {
-    fn of(summary: &BoardSummary<'_>) -> Self {
+impl Says {
+    pub fn of(summary: BoardSummary<'_>) -> Self {
         let linear = summary.board.linear.as_ref();
         Self {
+            icon: summary.icon,
             problem: linear.and_then(|l| l.last_sync_error.clone()),
             waiting: summary.inbox_needing_user + summary.needing_user.len(),
             open: summary.open,
