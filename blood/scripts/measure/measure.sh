@@ -88,7 +88,7 @@ trap 'rm -f "$lock/pid"; rmdir "$lock"; rm -rf "${place:?}"' EXIT
 trap 'exit 1' INT TERM
 
 # The build's own check for the Rust check and other measurements. A try would spoil them too.
-running="$(python3 "$here/../facts.py" busy)" || die "${running:-facts.py busy failed}"
+running="$(python3 "$here/../facts.py" busy "$([ -n "$trying" ] && echo window || echo measurement)")" || die "${running:-facts.py busy failed}"
 # Asked before each start of the whole app: 47822 is every development build's first choice, and the update lab is one.
 in_its_way() {
     [ "$kind" = whole ] || return 1
