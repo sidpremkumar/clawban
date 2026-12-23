@@ -24,6 +24,10 @@ void shell_hold(void);
 // the same frame as everything around it, and hides it while no frame has the slot. nil empties the slot (slots.m).
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
 
+// Where a slot is in the frame about to be shown, as `SlotAt` in shell/native.blood says it. An empty clip is no clip.
+typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
+void shell_slots_place(uint64_t host, const SlotAt *at, size_t count);
+
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);
 

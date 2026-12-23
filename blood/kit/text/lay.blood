@@ -178,7 +178,8 @@ priv fn each_word(text: view str, each: |view str|) {
 /// Hebrew, Arabic and the other scripts that run from right to left.
 priv fn is_rtl(c: u32) -> bool { (c >= 0x590 && c < 0x900) || (c >= 0xfb1d && c < 0xfe00) || (c >= 0xfe70 && c < 0xff00) || (c >= 0x10800 && c < 0x11000) || (c >= 0x1e800 && c < 0x1f000) }
 
-priv fn runs_backwards(word: view str) -> bool {
+/// Whether something in it runs from right to left.
+pub fn runs_backwards(word: view str) -> bool {
     let at = word.skip_bytes(0, { b => b < 0x80 })
     while at < word.len() {
         let c = std.text.decode_char(word, at)

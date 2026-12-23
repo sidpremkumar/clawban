@@ -34,7 +34,7 @@ priv fn picture(url: str) -> outside.Request {
 }
 
 /// What comes of a request, and how many lookups it took.
-priv fn detoured(ports: Ports, port: u64, first: Vec<str>, then: Vec<str>, request: outside.Request) -> str needs { web.Native, std.sys.Poll } {
+priv fn detoured(ports: Ports, port: u64, first: Vec<str>, then: Vec<str>, request: outside.Request) -> str needs { web.Native, std.sys.Poll, std.sys.Clock } {
     provide { Detour(port, ports.closed), Rebinding(move first.clone(), move then.clone()), web.Apple } {
         "${outcome(request)}, ${Asked.lookups()}"
     }
@@ -126,6 +126,14 @@ test "a guarded download can't reach this Mac in any spelling" {
         let _ = web.Native.take(id, mut buffer, mut len, mut number)
         web.Native.close(id)
         assert number == web.E_ADDRESS
+    }
+}
+
+/// With the system's own lookup, but the tests' native side: a test that forgets to make up its names asks no server for them.
+test "in a test build a guarded request looks up nothing but this Mac" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
+        assert outcome(picture("https://pictures.example/a.png")) == CANT_ASK
+        assert outcome(picture("https://localhost/a.png")) == PRIVATE
     }
 }
 

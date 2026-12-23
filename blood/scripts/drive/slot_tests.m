@@ -3,8 +3,7 @@
 // scripts/drive/box_tests.sh builds and runs it.
 #import "../../shell/native/shell.h"
 
-typedef struct { uint32_t slot, shown : 1, over : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut[4], light; } SlotAt;
-void shell_start(void), shell_watch(uint64_t), shell_slots_place(uint64_t, const SlotAt *, size_t);
+void shell_start(void), shell_watch(uint64_t);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_name(uint64_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t);
 
 static NSWindow *g_win;

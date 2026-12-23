@@ -71,8 +71,8 @@ these conditions; `data.connect`, `data.is_left_behind` and their tests hold wha
 ## The packages
 
 Every package may use `base`. Lines are the most a package may have. They add up to each step's
-budget in `scripts/budget.txt`, but for step 5's product: 5,187 lines, 187
-over, if every package there fills its share. The captain accepted up to 5,282. The PR that goes over says so.
+budget in `scripts/budget.txt`, but for step 5: 5,233 lines of product and 3,581 of tests, 233 and 61
+over, if every package there fills its share. The captain accepted up to 5,282 and 3,650. The PR that goes over says so.
 
 | Package | Owns | May use | Step | Product | Tests |
 | --- | --- | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ over, if every package there fills its share. The captain accepted up to 5,282. 
 | `data` | Records of the files, commands, events, pages, `Engine`, `Pages`, whose word counts | `json` | 5 | 1,610 | 490 |
 | `outside` | Interfaces to the system and the services, with fakes | `json`, `data` | 5 | 240 | 440 |
 | `tables` | The settings and the tools, a row each | | 5 | 240 | 50 |
-| `files` | Saving a file whole or not at all (card 2f) | | 5 | 222 | 150 |
+| `files` | Saving a file whole or not at all (card 2f), and `append` for logs: one caller at a time for each file, and a power cut can cost the last entries. An entry stays as it is, so whoever writes a log with one line for each takes the line breaks out first: `engine` for `moves.log`, `rex` for its audit log | | 5 | 268 | 211 |
 | `store` | Reading, checking and saving the three files, the backup, the lock, the rule for [old Swift data](#a-folder-with-only-the-old-swift-data) | `json`, `data`, `files` | 5 | 800 | 634 |
 | `web` | `outside.Web` and `outside.Sockets` for real: URLSession | `outside` | 5 | 1,700 | 1,500 |
 | `keys` | `outside.Secrets` for real, and taking secrets out of logs | `outside`, `files` | 5 | 265 | 216 |
@@ -158,6 +158,8 @@ Whether step 5's two big shares are realistic, from the lines of the trials:
   names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
 - `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
+- `outside.Agents.news(since)` tells `monitor` which threads T3 wrote to since the last time, so that a quiet T3 costs one
+  question. `threads: .None` is "I don't know since when", never "nothing": `monitor` then looks at everything once.
 - `t3`, `rex`, `linear`, `github`, `work` and `themes` don't know each other or the engine. `engine` and `monitor` see only
   `data` and `outside`, and only `engine.main` puts the live ones in. That file is written last.
 - Nothing in step 7 or 8 may use `rules`, `missions` or `engine`. A screen that needs a rule needs a field in its page.
@@ -383,6 +385,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   Two rules end by the clock: a coordinator has a card for three days at most, and a finished agent is news for twelve
   hours. So a card's row has `held_until` and `finished_at`, and a board's row has `held`. `CardRow.asks`, `.has_news` and
   `BoardRow.waiting` work out the rest for a moment. Whoever notifies the user reads there when to look again.
+- **Whoever takes a chat's `Out.Send` removes its pasted pictures** (step 8, which sends for real): their files are the app's own
+  temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
+  `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
+  has to be sent again still needs them.
 - What the user is looking at goes to the engine as `AppCommand.Look`, so that nobody is notified of what they see.
 - **Updates are the app's own**, and no page or command has them. `update` tells the app one of: none, there is one,
   downloading, ready, failed. "Restart to Update" may be asked for at any of them: `update` remembers it and does it once the
