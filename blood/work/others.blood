@@ -17,6 +17,7 @@ pub layer OtherFiles: outside.Others needs { Sys, std.os.Libc, std.sys.Fs, std.s
             _ => ?
         }
     }
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } { put(path, was, now)? }
     fn make_folder(folder: str, under: str) fails { outside.Failed } {
         try { make(folder, under)? } catch {
             std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "The folder can't be made.", quoted: kind.message() },
@@ -123,6 +124,19 @@ fn change(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) needs { std.os.
     }
     // The content is whole either way, so a disk that can't sync a folder is no reason to report a failure.
     let _ = (try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(file) ?? "/"))).is_ok()
+}
+
+/// The folder stays open from the first look to the last step, so a link that takes its place, or the file's, leads nowhere.
+priv fn put(path: str, was: Option<Vec<u8>>, now: Vec<u8>) needs { Sys, std.sys.Random } fails { outside.Failed } {
+    let parts = path.split("/")
+    if parts.len() < 3 || !outside.is_below(path, "/${parts[1]}") { fail refused("That isn't the whole path of a file.") }
+    let name = parts[parts.len() - 1].clone()
+    let random = std.sys.Random.bytes(8) catch { std.os.Errno { code } => fail refused("macOS gave no random numbers for a new file.") }
+    let folder = "${path[0..path.len() - name.len() - 1]}"
+    let error = Sys.save(ended([folder]), ended([name]), ended([".${std.text.to_hex(random)}.clawban-tmp"]), Sys.user(), if was.is_some() { 1 } else { 0 }, was.clone() ?? [], now)
+    if error == std.os.EEXIST { fail refused(CHANGED) }
+    if error == std.os.ELOOP || error == std.os.EPERM || error == std.os.ENOTDIR { fail refused("Something on the way is a link, or that isn't a plain file of yours.") }
+    if error != 0 { fail outside.Failed { fault: .Refused, why: "The file can't be changed.", quoted: std.sys.io_of(error, "").kind.message() } }
 }
 
 priv fn took_away(temp: str) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remove(temp)).is_ok() }

@@ -27,6 +27,8 @@ pub struct Owner {
     pub redactor: keys.Redactor = keys.Redactor.new()
     /// Messages somebody is sending for this engine, by their ids.
     on_way: Map<str, OnWay> = Map.new()
+    /// Whether this engine only shows what it would do. Whoever starts it says so.
+    pub is_dry_run: bool = false
     /// Since when messages weren't sent because this is a dry run.
     dry_run: Option<base.Moment> = .None
     /// Those of them that somebody has to hear.
@@ -90,7 +92,7 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
                 continue
             }
             let made: bool = false
-            let came = try { make(mut next, o.settings, asks[i], seen, mut made, mut after, mut moves)? }
+            let came = try { make(mut next, o.settings, asks[i], seen, o.is_dry_run, mut made, mut after, mut moves)? }
             if came is .Err(why) {
                 refused.insert(i, why.clone())
                 if made { break true }
@@ -149,7 +151,7 @@ pub fn Owner.act(mut o: Owner, ask: data.Ask, at: base.Moment) -> data.Answer ne
 }
 
 /// Makes one ask on `boards`, with all that follows from it. `made` tells whether something may have been changed, also when it fails.
-fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, mut made: bool, mut after: Vec<Errand>, mut moves: Moves) -> data.Answer
+priv fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, is_dry_run: bool, mut made: bool, mut after: Vec<Errand>, mut moves: Moves) -> data.Answer
     needs { Rules, std.sys.Random, Pictures } fails { data.Refused } {
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
@@ -212,6 +214,8 @@ fn make(mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.
         after.push(Errand { command: if ask.by == .User { reminding(kept.value, settings, seen, command) } else { move command }, by_user })
     }
     drop_completed(mut kept.value, at)
+    // Before it is kept: the same change again hears what was so the first time.
+    if is_dry_run { answer.dry_run = .Some(true) }
     if is_kept {
         kept.value.changes.push(json.keep(data.Done { answer: std.json.encode<data.Answer>(answer), hash, id: ask.change.clone() }))
         let count: u64 = kept.value.changes.len()
