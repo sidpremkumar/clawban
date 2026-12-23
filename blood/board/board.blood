@@ -204,7 +204,7 @@ priv fn Board.show_across(mut b: Board, old: [Column]) {
     if old.len() > 0 { had[0] -= SIDE }
     let widths: Vec<f32> = []
     for c in b.cols { widths.push(if column_at(old, c.id) is .Some(i) && old[i].collapsed == c.collapsed { had[i] } else { width(c) }) }
-    b.across.refill(rows_across(move widths), row_at(b.across, b.across.offset()))
+    b.across.refill(rows_across(move widths), b.across.first())
 }
 
 /// Has the cards of `new` instead of those of `old`. The card at the top stays there, wherever it is in the column now.
@@ -225,7 +225,7 @@ priv fn Lane.show(mut l: Lane, old: Column, new: Column) {
     for i in first..now - last { sizes.push(if between.contains(new.cards[i].id) { had[between.get(new.cards[i].id) ?? i] } else { guess(new.cards[i]) }) }
     // The foot, too.
     for i in was - last..was + 1 { sizes.push(had[i]) }
-    let top = row_at(l.list, l.list.offset())
+    let top = l.list.first()
     l.list.refill(sizes, if top < was { card_in(new, old.cards[top].id) ?? top } else { now })
 }
 
@@ -273,24 +273,11 @@ fn Board.column_out(b: Board) -> Option<u64> {
 /// The row a slot's gap is over, in a list where `out` floats.
 fn gap_row(out: Option<u64>, slot: u64) -> u64 { if out is .Some(o) && slot >= o { slot + 1 } else { slot } }
 
-priv fn sizes_of(s: kit.Scroll) -> Vec<f32> { [s.top(i + 1) - s.top(i) for i in 0..s.len()] }
-
-/// The row at a distance from the list's start.
-fn row_at(s: kit.Scroll, y: f32) -> u64 {
-    let (lo, hi) = (0u64, s.len())
-    while lo + 1 < hi {
-        let mid = lo + (hi - lo) / 2
-        if s.top(mid) <= y { lo = mid } else { hi = mid }
-    }
-    lo
-}
-
-/// Gives a list's rows other sizes. What is on screen stays.
-priv fn fit(mut s: kit.Scroll, sizes: [f32]) { s.refill(sizes, row_at(s, s.offset())) }
+priv fn sizes_of(s: kit.Scroll) -> Vec<f32> { [s.size(i) for i in 0..s.len()] }
 
 /// Takes a row out of a list, and puts one without a size in. The first row has `lead` besides, whichever that is.
 priv fn without(mut s: kit.Scroll, ix: u64, lead: f32) {
-    let (sizes, top) = (sizes_of(s), row_at(s, s.offset()))
+    let (sizes, top) = (sizes_of(s), s.first())
     sizes[0] -= lead
     let _ = sizes.try_remove(ix)
     if sizes.len() > 0 { sizes[0] += lead }
@@ -298,7 +285,7 @@ priv fn without(mut s: kit.Scroll, ix: u64, lead: f32) {
 }
 
 priv fn with(mut s: kit.Scroll, ix: u64, lead: f32) {
-    let (sizes, top) = (sizes_of(s), row_at(s, s.offset()))
+    let (sizes, top) = (sizes_of(s), s.first())
     if sizes.len() > 0 { sizes[0] -= lead }
     put(mut sizes, ix, 0.0)
     sizes[0] += lead
@@ -313,12 +300,13 @@ priv fn Board.keep(mut b: Board, held: Option<Held>) {
 
 /// Takes the size of what was lifted from its row and gives it to the gap. What is on screen stays.
 priv fn Board.make_room(mut b: Board, h: Held) {
-    let ix = if h.column { h.from.col } else { h.from.ix }
-    let sizes = sizes_of(if h.column { b.across } else { b.lanes[h.from.col].list })
-    sizes[ix] = if h.column && ix == 0 { SIDE } else { 0.0 }
-    sizes[ix + 1] += b.hole
-    if h.column { fit(mut b.across, sizes) } else { fit(mut b.lanes[h.from.col].list, sizes) }
+    if h.column { open_gap(mut b.across, h.from.col, b.hole, SIDE) } else { open_gap(mut b.lanes[h.from.col].list, h.from.ix, b.hole, 0.0) }
     b.keep(.Some(h))
+}
+
+priv fn open_gap(mut s: kit.Scroll, ix: u64, hole: f32, lead: f32) {
+    s.resize(ix + 1, s.size(ix + 1) + hole)
+    s.resize(ix, if ix == 0 { lead } else { 0.0 })
 }
 
 /// The other way round: gives it its size back where the data has it, and takes every gap away.
@@ -333,10 +321,8 @@ priv fn Board.level(mut b: Board, h: Held) {
 priv fn level_list(mut s: kit.Scroll, mut seen: Seen, held: Option<u64>, hole: f32) {
     let was = std.mem.replace(mut seen, Seen {})
     if held is .None && was.gaps.len() == 0 { return }
-    let sizes = sizes_of(s)
-    for (row, gap) in was.gaps { if row < sizes.len() { sizes[row] = std.num.max(sizes[row] - gap, 0.0) } }
-    if held is .Some(ix) { sizes[ix] += hole }
-    fit(mut s, sizes)
+    if held is .Some(ix) { s.resize(ix, s.size(ix) + hole) }
+    for (row, gap) in was.gaps { if row < s.len() { s.resize(row, std.num.max(s.size(row) - gap, 0.0)) } }
 }
 
 // The drag.
@@ -386,7 +372,7 @@ priv fn Board.drags(mut b: Board, event: DragEvent, mut cmds: ui.Cmds<In>) {
     let held = b.drag.floats()
     let fx = b.drag.step(event)
     if fx.lift is .Some(h) {
-        b.hole = if h.column { b.held.w + COLUMN_GAP } else { b.lanes[h.from.col].list.top(h.from.ix + 1) - b.lanes[h.from.col].list.top(h.from.ix) }
+        b.hole = if h.column { b.held.w + COLUMN_GAP } else { b.lanes[h.from.col].list.size(h.from.ix) }
         b.make_room(h)
     }
     // In words before the data moves, as `held` says where it was.

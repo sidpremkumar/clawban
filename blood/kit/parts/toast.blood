@@ -70,6 +70,8 @@ pub struct Toasts {
     priv spoken: Vec<Spoken> = []
 }
 
+pub fn Toasts.new() -> Toasts { Toasts {} }
+
 /// A toast as a screen reader says it.
 priv fn Toast.words(t: Toast) -> str { if t.detail == "" { t.title.clone() } else { "${t.title}. ${t.detail}" } }
 
@@ -192,8 +194,8 @@ priv fn card<Msg>(mut v: ui.View<Msg>, s: Shown, t: Theme, send: |ToastIn| -> Ms
     let (icon, ink, edge) = match toast.mood {
         .Info => ("info.circle.fill", t.color(.Blue), t.color(.HairlineStrong))
         .Success => ("checkmark.circle.fill", t.color(.Green), t.color(.HairlineStrong))
-        .Warning => ("exclamationmark.triangle.fill", t.color(.AmberText), t.color(.Amber).scale_alpha(0.35))
-        .Error => ("xmark.octagon.fill", t.color(.RedText), t.color(.Red).scale_alpha(0.35))
+        .Warning => ("exclamationmark.triangle.fill", t.color(.AmberText), t.laid(t.shade(.Amber), 0.35))
+        .Error => ("xmark.octagon.fill", t.color(.RedText), t.laid(t.shade(.Red), 0.35))
     }
     let busy = s.running is .Some(_)
     let look = ui.Style { overlay: false, border: .Some(edge), ..floating(t, .Card, RADIUS_LG, ui.Insets.xy(SPACE_LG, 10.0)) }
