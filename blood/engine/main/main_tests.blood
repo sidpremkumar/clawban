@@ -22,7 +22,7 @@ test "only a program of the installed app acts for real, and one that can't tell
 
 priv fn is_held<T>(came: Result<T, outside.Failed>) -> bool { if came is .Err(why) { why.fault == .DryRun } else { false } }
 
-test "a dry run holds back a message, a start, a push and a key, and a GET passes" {
+test "a dry run holds back a message, a start, a push and a key, a GET passes, and the engine's start goes on" {
     let page: outside.Response = outside.Response { status: 200, headers: Map.new(), body: [] }
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [page] })
     defer Shared.release_mutex<outside.System>(move system)
@@ -32,6 +32,9 @@ test "a dry run holds back a message, a start, a push and a key, and a GET passe
         assert is_held(try outside.Programs.run(outside.Run { tool: "git", args: ["push"] })) && is_held(try outside.RexHooks.set_hook(.Claude, true))
         for key in [Option<outside.Secret>.Some(outside.Secret.new("made-up-key")), .None] { assert is_held(try outside.Secrets.set(outside.LINEAR_KEY, key)) }
         assert outside.Secrets.get(outside.LINEAR_KEY)?.is_none()
+        // The engine's start wants to note one, and goes on without.
+        note_grafana("https://grafana.example")
+        assert outside.Secrets.get(data.GRAFANA_ADDRESS)?.is_none()
     } } }
     assert outside.asked(system) == ["GET a"]
 }

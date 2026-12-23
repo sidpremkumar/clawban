@@ -105,10 +105,12 @@ priv fn serve(mut b: Begun, o: Own) needs { Mac, engine.Rules, engine.Pictures, 
 
 bundle System = { outside.Web, outside.Sockets, outside.Programs, outside.Others, outside.Secrets, outside.Desktop, outside.Accounts, outside.AgentTools }
 
+/// A dry run keeps nothing, and the engine starts all the same. Then the token goes nowhere until it is entered again.
+fn note_grafana(saved: str) needs { outside.Secrets } { let _ = (try engine.note_grafana(saved)).is_ok() }
+
 /// All that reaches anything outside does it through `System`, so nothing gets past a dry run.
 priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engine.Pictures, engine.Zone, outside.Hashes } {
-    // A dry run keeps nothing. If it fails, the token goes nowhere until it is entered again.
-    let _ = (try engine.note_grafana(b.server.owner.settings.value.grafana.value.url)).is_ok()
+    note_grafana(b.server.owner.settings.value.grafana.value.url)
     provide { engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), KeptRestarts(o.folder, o.restarts), engine.InTokens(o.tokens, o.redactor), engine.InChairs(b.desk.door, b.desk.bell), engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket), rex.Hooks(o.hook) } {
     provide { github.Gh(o.github), work.Checkouts(o.home), t3.T3(o.threads, o.redactor, "${o.home}/.t3"), linear.Live } {
     provide { engine.Downloaded, WithRex(o.panes, o.redactor, o.places) } {
