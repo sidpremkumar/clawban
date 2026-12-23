@@ -132,3 +132,66 @@ test "what the engine gives out is done, a message counts as sent once it is, an
         assert asked.any({ a => a.starts_with("agents.act captain ") && a.contains("(retried)") && a.contains("AfterTurn") })
     }
 }
+
+/// Asks for each on a line of its own, and gives what came of it once that is over.
+fn waits_for(path: str, asks: Vec<data.Ask>) -> Vec<data.Reply> needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, std.json.Bad } {
+    let out: Vec<data.Reply> = []
+    for ask in asks {
+        let app: std.os.Fd = std.sys.Unix.connect(path)?
+        defer std.sys.Net.close_quiet(move app)
+        for call in [data.Call.Hello { build: "7" }, .Act(ask.clone())] {
+            // Before the first there is the engine's own hello, and before the second its answer to ours.
+            let _ = heard_line(app)?
+            send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+        }
+        let said: Says = std.json.decode<Says>(heard_line(app)?)?
+        out.push(said.reply.clone())
+    }
+    quit(path)?
+    out
+}
+fn heard_line(app: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    while input.is_empty() || input.view_of()[input.len() - 1] != '\n' { if std.sys.Net.recv_upto(app, mut input, 65_536)? == 0 { break } }
+    std.text.from_utf8_lossy(input)
+}
+
+test "when the time for it runs out, whoever waits hears so, and nothing else is held up by it" {
+    let known: outside.Known = failing("agents.act late", .TimedOut)
+    for line in ["linear.issues", "agents.start"] { known.fails.push((line.clone(), outside.Failed { fault: .TimedOut, why: "It didn't work." })) }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let works: Works = Works.open()
+    defer works.release()
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac, Ahead, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Offline, NoFiles, NoPocket } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        in_t3(mut b.server.owner)
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let link: data.Command = .Card(.LinkIssue { card: FIRST, issue: "ENG-1", take_title: false, board: .None })
+        let start: data.Command = .Agent(.Start { card: FIRST, how: how() })
+        let asks: Vec<data.Ask> = [wrote("late", "one"), data.Ask { change: "link", by: .User, command: link }, data.Ask { change: "start", by: .User, command: start }, press("seat", .Captain)]
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+            scope {
+                let path: str = b.path.clone()
+                let workers = fork { work_off(Homes { home: "/h" }) }
+                let app = fork { (try waits_for(path, asks)).ok() ?? [] }
+                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                works.close()
+                std.tasks.Task.join_ok(move workers)
+                std.tasks.Task.join_ok(move app)
+            }
+        }
+        // Reading an issue changes nothing, however it ends. All else may have happened.
+        assert [if r is .Refused(why) { if why.may_have_happened { "may be" } else { "no" } } else { "done" } for r in replies] == ["may be", "no", "may be", "may be"]
+        let o: Owner = b.server.owner
+        assert o.holds.is_empty() && o.seen.starting.is_empty() && !o.is_starting(HOME, .Captain) && b.server.late.all({ l => l.reply.is_some() })
+        // The card has no agent, and says why.
+        assert o.boards.value.cards[0].value.agent.is_none() && o.boards.value.boards[0].value.inbox.any({ i => i.value.card_id == .Some(FIRST) && i.value.summary.starts_with("Couldn't start: ") && i.value.detail.contains("may have happened") && i.value.resolved_at.is_none() })
+    }
+}

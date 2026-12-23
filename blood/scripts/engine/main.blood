@@ -1,18 +1,19 @@
-/// `serve` is the engine as the app starts it, with something beside it that asks outside and never hears back. `kill` is an
-/// app that asks for one card after the other and kills the engine meanwhile. `quit` is one that quits.
-/// `begins` says whether 99 is still open. In one folder it is there as `Clawban`, the app, and as `clawban-engine`, or `ENGINE` says
-/// where that is. `hold` is an app that stays until its input ends, and kills the engine and starts another at each line of it; the
-/// engine keeps the MCP server running beside it then. All of them work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
+/// The app's side of trials with the engine beside it. `kill` is an app that asks for one card after the other and kills the engine
+/// meanwhile. `say` asks an engine that runs already one thing, a `data.Call` as JSON, and prints what it replies.
+/// `hold` is an app that stays until its input ends, and kills the engine and starts another at each line of it.
+/// `begins` says whether 99 is still open. It is there as `Clawban`, the app, or as the MCP server, and `clawban-engine` is the program of
+/// `trial` in the same folder, or where `ENGINE` says. All work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
 namespace engine.rounds
 
-const USAGE: str = "serve | kill ROUNDS | quit | hold | begins"
+const USAGE: str = "kill ROUNDS | say CALL | hold | begins"
+const BUILD: str = data.BUILD
 const MS: u64 = 1_000_000
 
 struct Stop { why: str }
-bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes, engine.Limits, std.tasks.Tasks }
+bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, engine.Codes, engine.Limits, std.tasks.PoolTasks } { run() }
+    provide { std.sys.Host, std.os.Libc, engine.Codes } { run() }
 }
 
 priv fn run() -> u8 needs { Needs } {
@@ -22,9 +23,9 @@ priv fn run() -> u8 needs { Needs } {
         if !engine.begins_clean() { fail Stop { why: "it was started with a connection to the engine" } }
         let place = store.Place.new(std.sys.Env.var("CLAWBAN_HOME") ?? "") catch { e => fail Stop { why: e.text() } }
         let what = if args.is_empty() { "" } else { args[0].clone() }
-        if what == "serve" { serve(place)? } else if what == "kill" && args.len() == 2 {
+        if what == "kill" && args.len() == 2 {
             kill(place, std.num.parse_u64(args[1]) ?? 100)?
-        } else if what == "quit" { quit(place)? } else if what == "hold" { hold(place)? } else if what == "begins" {
+        } else if what == "say" && args.len() == 2 { say(place, args[1])? } else if what == "hold" { hold(place)? } else if what == "begins" {
             let read: Option<str> = try std.sys.Fs.read_text("/dev/fd/99")
             if read.is_some() { fail Stop { why: "99 is still open" } }
             std.sys.Stdio.write_out("99 was closed\n") catch { _ => fail Stop { why: "nobody listens" } }
@@ -33,68 +34,12 @@ priv fn run() -> u8 needs { Needs } {
     } catch { Stop { why } => { std.sys.Stdio.eprintln(why); 1 } }
 }
 
-// The engine.
-
-layer Nobody: data.MissionRules {
-    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "No missions here." } }
-    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
-    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
-    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
-    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
-}
-layer NoSync: data.SyncRules {
-    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "No Linear here." } }
-}
-layer NothingOutside: engine.Outside {
-    fn after(errands: Vec<engine.Errand>) {}
-    fn send(messages: Vec<engine.Message>) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
-    fn read(what: data.Read, wants: engine.Needed) {}
-}
-
-priv fn serve(place: store.Place) needs { Needs } fails { Stop } {
-    let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine) catch { e => fail Stop { why: e.refusal(place).why } })
-    defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
-    provide { rules.Rules, Nobody, NoSync, NothingOutside, engine.OnThisMac, engine.NoBearers, engine.InStore(place, held), engine.Callers(engine.Own.read()), engine.MacZone } {
-        try {
-            let owner = engine.Owner.start("${std.os.current_pid()}", place, held, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
-            let listener = engine.listen(place, owner.folder)?
-            defer std.sys.Net.close_quiet(move listener)
-            let hub = engine.Hub.open(listener)?
-            let desk = engine.Desk.open(mut hub)?
-            let server = engine.Server.new(owner, data.BUILD)
-            provide { engine.Inside(desk.door, desk.bell) } {
-                let with_server = std.sys.Env.var("WITH_SERVER").is_some()
-                scope {
-                    let watch = fork { if with_server { engine.keep_server(place, "/Users/nobody") } else { hangs() } }
-                    server.run(mut hub, listener, desk)
-                    std.tasks.Task.join_ok(move watch)
-                }
-            }
-            desk.release()
-        } catch {
-            data.Refused { why, quoted } => fail Stop { why: "$why $quoted" }
-            std.sys.IoError { kind, .. } => fail Stop { why: kind.message() }
-        }
-    }
-}
-
-/// Hears of the engine once, then asks somebody who never answers.
-priv fn hangs() needs { data.Engine, std.sys.Clock, std.sys.Stdio } {
-    let is_there = (try data.Engine.news("", 0, 0)).is_ok()
-    std.sys.Stdio.eprintln(if is_there { "watching" } else { "nobody there" })
-    std.sys.Clock.sleep(std.time.Duration { ns: 3_600_000_000_000 })
-}
-
-// The app.
-
 priv linear struct Line { fd: std.os.Fd }
 
 priv fn wait(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * MS).to_i64() }) }
 
 priv fn started(place: store.Place) -> std.sys.IoChild needs { Needs } fails { Stop } {
     let command = std.sys.command(std.sys.Env.var("ENGINE") ?? "${std.path.parent(std.sys.Process.self_path() ?? "") ?? ""}/clawban-engine")
-    std.sys.arg(mut command, "serve")
     std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }) catch { _ => fail Stop { why: "the engine doesn't start" } }
 }
 
@@ -203,19 +148,11 @@ priv fn hold(place: store.Place) needs { Needs } fails { Stop } {
     }
 }
 
-/// Changes something and quits at once, while what runs beside the engine hangs.
-priv fn quit(place: store.Place) needs { Needs } fails { Stop } {
-    let (child, line) = joined(place)?
-    let made = line.ask(act("last", .Board(.Create { name: "Last", columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }], edits: [] })))
-    let begin = std.sys.Clock.now()
-    let bye = line.ask(.Quit)
-    let exit = child.wait_within(30_000 * MS) ?? .None
-    let took = (std.sys.Clock.now() - begin) / MS
+priv fn say(place: store.Place, text: str) needs { Needs } fails { Stop } {
+    let call = std.json.decode<data.Call>(text) catch { _ => fail Stop { why: "that is no call" } }
+    let line = connected(place)?
+    let reply = line.ask(call)
     line.close()
-    std.sys.IoChild.abort(move child)
-    if exit is .None { fail Stop { why: "the engine was still there after half a minute" } }
-    if !(made is .Some(.Did(_))) || !(bye is .Some(.Did(_))) { fail Stop { why: "the engine didn't answer" } }
-    if std.sys.Fs.exists("${place.path()}/${engine.SOCKET}") ?? true { fail Stop { why: "the socket is still there" } }
-    if !(std.sys.Fs.read_text("${place.path()}/workspace.json") ?? "").contains("\"Last\"") { fail Stop { why: "what was confirmed is lost" } }
-    std.sys.Stdio.write_out("the engine was gone $took ms after the app quit\n") catch { _ => fail Stop { why: "nobody listens" } }
+    let .Some(came) = reply else { fail Stop { why: "the engine didn't answer" } }
+    std.sys.Stdio.write_out("${std.json.encode<data.Reply>(came)}\n") catch { _ => fail Stop { why: "nobody listens" } }
 }
