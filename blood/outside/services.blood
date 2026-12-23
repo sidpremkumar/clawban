@@ -56,10 +56,18 @@ pub enum Works { T3 { project: base.TextId<base.of.Project>, provider: Option<st
     pub seat: PaneRole
 }
 
+@derive(Eq) pub enum Sight {
+    /// Only what the agent's app knows is filled in.
+    Seen(data.Agent)
+    Gone
+    /// It couldn't be read now. That says nothing about the others, it isn't gone, and nothing changes on its card.
+    Unread(Failed)
+}
+
 /// T3 Code and Rex, one implementation each. What one of them can't do fails as `Refused`.
 pub shareable service Agents {
-    /// What can be seen of each now; `.None` for one that is gone. Only what the agent's app knows is filled in.
-    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Agent>> fails { Failed };
+    /// What can be seen of each now, in the same order. Fails as a whole only when the agents' app isn't there at all.
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Sight> fails { Failed };
     fn start(launch: Launch) -> data.Agent fails { Failed };
     /// `by_user` only for what the user did in the app: false for an agent's tool, a mate, a rule and the monitor, and for whatever is
     /// sent again later, when the agent may ask something else. The engine knows it from who called, never from what a caller
@@ -116,11 +124,9 @@ pub shareable service Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// The path of a new worktree for the branch.
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind) -> str fails { Failed };
-    /// Fails with what is in it that would be lost. The agent itself, still in there, doesn't count. `merged` is the head of the
-    /// pull request that was merged: then it refuses unless the worktree is at exactly that commit. `.None` is for a removal by the
-    /// user's hand, and then nothing may be in it that is nowhere else.
-    fn can_remove(worktree: str, merged: Option<str>) fails { Failed };
-    /// Refuses as `can_remove` does, and checks again.
-    fn remove(worktree: str, merged: Option<str>) fails { Failed };
+    /// Fails with what is in it that would be lost. The agent itself, still in there, doesn't count.
+    fn can_remove(worktree: str) fails { Failed };
+    /// Refuses one with work in it that is nowhere else.
+    fn remove(worktree: str) fails { Failed };
     fn set_clove(folder: str, on: bool) fails { Failed };
 }
