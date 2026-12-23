@@ -74,9 +74,7 @@ fn mission_ask(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
     let draft: data.QuestionDraft = data.QuestionDraft { question: question.clone(), context: call.words("context")?, blocks: call.words("blocks")?, options: call.texts("options")? ?? [] }
     let answer: data.Answer = call.act("ask", .Mission(.Ask { mission: row.mission.id, question: draft }))?
     if !answer.notes.is_empty() { return with_mission("The user already has that question to answer.", page.board.id, row)? }
-    let last: u32 = 0
-    for d in row.mission.decisions { last = std.num.max(last, d.value.number) }
-    said("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D${last + 1}\" message. Don't continue past it on a guess.", QuestionCard { mission: row.mission.title.clone(), question })?
+    said("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D${row.mission.next_decision_number()}\" message. Don't continue past it on a guess.", QuestionCard { mission: row.mission.title.clone(), question })?
 }
 
 /// What the planning looked at, as an agent sends it.

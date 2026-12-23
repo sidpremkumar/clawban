@@ -399,10 +399,10 @@ test "a page's right-click menu keeps only what it knows, and nothing that opens
 }
 
 /// A left click as AppKit sends it, somewhere in the page.
-priv fn click(page: u64) needs { Objects } {
+priv fn click(page: u64, keys: u64 = 0) needs { Objects } {
     for (kind, selector) in [(1u64, c"mouseDown:"), (2, c"mouseUp:")] {
         let make = Objects.selector(c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
-        let event = Objects.mouse(Objects.class(c"NSEvent"), make, kind, 200.0, 200.0, 0, 0.0, 0, 0, 1, 1, 1.0)
+        let event = Objects.mouse(Objects.class(c"NSEvent"), make, kind, 200.0, 200.0, keys, 0.0, 0, 0, 1, 1, 1.0)
         Objects.give(page, Objects.selector(selector), event)
     }
 }
@@ -433,6 +433,41 @@ test "a real click opens one link, whatever the page does with the event, and no
             let _ = until(kit.WebEvent.Loaded { height: 600.0 })
             click(page)
             for event in wanted { assert until(event.clone()).len() == 0 }
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+/// NSEventModifierFlagCommand.
+priv const COMMAND: u64 = 1 << 20
+
+test "a real click with ⌘ held picks the part it is on, and a script's never does" {
+    provide { Native, RunLoop, Objects } {
+        let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
+        let content = Objects.ask(window, Objects.selector(c"contentView"))
+        let big = "<style>.cap, a, #plan { position: fixed; inset: 0; display: block }</style>"
+        let cap = "<p class='cap'><b style='position:absolute;inset:0'>WAL  cap\nat &lt;4 GB&gt;</b></p>"
+        let forged = "for (const on of ['mousemove', 'click']) document.querySelector('b').dispatchEvent(new MouseEvent(on, { bubbles: true, metaKey: true, detail: 1 }))"
+        let picked = kit.WebEvent.Picked(kit.WebPart { tag: "p", at: "p.cap", words: "WAL cap at <4 GB>" })
+        let link = "https://example.com/first"
+        // What it does as it loads, and then after the click.
+        let cases: [(str, u64, Vec<kit.WebEvent>, kit.WebEvent); 5] = [
+            ("$cap<script>addEventListener('click', () => say('the page heard it'), true)</script>", COMMAND, [], picked.clone())
+            // Without ⌘ it is the page's own click.
+            ("$cap<script>addEventListener('click', () => say('the page heard it'), true)</script>", 0, [], said("the page heard it"))
+            // Neither the script's click nor its pointer leaves a trace, and the real one after it is the first to pick.
+            ("$cap<script>$forged; say(document.documentElement.children.length + ' as before')</script>", COMMAND, [said("2 as before")], picked)
+            ("<a href='$link'>x</a>", COMMAND, [], .Link { url: link.clone() })
+            ("<div id='plan' data-ask='The plan'></div><script>window.command = 1</script>", COMMAND, [], .Picked(kit.WebPart { tag: "div", at: "div#plan", words: "The plan" }))
+        ]
+        for (html, keys, before, wanted) in cases {
+            let page = open("$big$html")
+            Objects.give(content, Objects.selector(c"addSubview:"), page)
+            assert until(kit.WebEvent.Loaded { height: 600.0 }) == before
+            Native.pages_command(1)
+            Native.pages_command(0)
+            click(page, keys)
+            assert until(wanted.clone()).len() == 0
         }
         Native.page_keep(HOST, [])
     }
