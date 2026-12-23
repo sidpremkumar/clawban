@@ -83,7 +83,7 @@ test "contrast is WCAG's, and a colour moves until it reads" {
     assert amber.foreground().luminance() < 0.05 && amber.foreground().contrast(amber) >= 4.5
 }
 
-/// How far a drawn colour is from what Rust shows over `ground`, in steps of the screen, of which there are 255.
+/// How far a drawn colour is from `c` mixed in sRGB over `ground`, in steps of the screen, of which there are 255.
 priv fn off(drawn: ui.Color, c: Srgb, ground: Srgb) -> i64 {
     let (want, under) = (c.seen_over(ground).color(), ground.color())
     let worst: i64 = 0
@@ -95,8 +95,8 @@ priv fn off(drawn: ui.Color, c: Srgb, ground: Srgb) -> i64 {
     worst
 }
 
-/// The app's own and every built-in theme, in both looks, each with its grounds, and how far a wash may be from Rust's in steps
-/// of the screen. T3's dark themes have grounds much further apart, and one drawn colour can't be exact over all of them.
+/// The app's own and every built-in theme, in both looks, each with its grounds, and how far a wash may be from its
+/// colour mixed in sRGB, in steps of the screen. T3's dark themes have grounds much further apart, and one drawn colour can't be exact over all of them.
 priv fn themes() -> Vec<(Theme, Vec<Srgb>, i64)> {
     let out: Vec<(Theme, Vec<Srgb>, i64)> = []
     for look in [Look.Dark, .Light] {
@@ -115,7 +115,7 @@ priv fn light_of(drawn: ui.Color, ground: Srgb) -> f64 {
 
 priv fn contrast_of(a: f64, b: f64) -> f64 { (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05) }
 
-test "text keeps the contrast it has in Rust over every ground, to about a hundredth, and is close to it" {
+test "text keeps the contrast the theme's own colour has over every ground, to about a hundredth, and is close to it" {
     for (t, grounds, _) in themes() {
         for tone in [Tone.Text, .TextDim, .TextFaint] { for by in [1.0f64, 0.85, 0.78] { for g in grounds {
             let (c, drawn) = (t.shade(tone).faded(by), t.written(t.shade(tone), by))
@@ -133,7 +133,7 @@ test "text keeps the contrast it has in Rust over every ground, to about a hundr
     }
 }
 
-test "a see-through colour looks as in Rust over every ground of a theme, dark, light and coloured" {
+test "a see-through colour looks as if mixed in sRGB over every ground of a theme, dark, light and coloured" {
     for (t, grounds, most) in themes() {
         // The tones that are see-through themselves, and black or white and every tint at any opacity. Nothing lays a surface
         // over a surface.

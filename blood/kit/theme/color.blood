@@ -29,12 +29,12 @@ fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
 
 fn Srgb.faded(c: Srgb, by: f64) -> Srgb { Srgb { a: clamp01(c.a * by), ..c } }
 
-/// How `c` with its opacity looks over `ground`, mixed in sRGB as Rust does.
+/// How `c` with its opacity looks over `ground`, mixed in sRGB.
 fn Srgb.seen_over(c: Srgb, ground: Srgb) -> Srgb { ground.blended(Srgb { a: 1.0, ..c }, c.a) }
 
 /// What to draw so that `c` looks over `ground` as if it were mixed in sRGB, though Blood mixes in linear light.
-/// Many colours do that, each with its own opacity. This one also changes from there to `other` as much as `c` does in Rust, or
-/// has the least opacity there is, which keeps it close over the grounds between.
+/// Many colours do that, each with its own opacity. This one also changes from there to `other` as much as `c` mixed in
+/// sRGB does, or has the least opacity there is, which keeps it close over the grounds between.
 fn Srgb.over(c: Srgb, ground: Srgb, other: Srgb) -> ui.Color {
     let (own, under) = (c.color(), ground.color())
     if c.a <= 0.0 || c.a >= 1.0 { return own }
