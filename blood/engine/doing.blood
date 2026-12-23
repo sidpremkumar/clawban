@@ -11,6 +11,8 @@ namespace engine
     pub command: data.Command, pub by_user: bool
     /// Whose own ask it is, when that is a captain, a minion or a mission's mate.
     pub asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = .None
+    /// What counts as heard once this message got through.
+    pub heard: Option<data.Noticed> = .None
     /// Who lost their seat in a pane of Rex by a `Crew.Seat`. The boards don't know them any more.
     pub leaver: Option<data.Coordinator> = .None
     /// Whose token ends, as their card is gone.
@@ -122,7 +124,9 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
 priv fn send_on(errand: Errand, thread: base.TextId<base.of.Thread>, text: str, deliver: data.Deliver, reset_loop: bool, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let came: Result<(), outside.Failed> = try delivered(errand, thread, deliver, mut more)
     Chairs.sent(errand.turn)
+    // After `TimedOut` nothing counts as heard: an Inbox item that a coordinator hears twice is better than one it never hears.
     if came is .Err(why) { return .Err(why.clone()) }
+    if errand.heard is .Some(what) { tell(what)? }
     if (errand.by_user || reset_loop || errand.asked_by.is_some()) && boards_now()? is .Some(boards) {
         for c in boards.cards {
             if c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) {

@@ -127,14 +127,18 @@ pub struct Morning { pub wakes: u64, pub reads: u64, pub asks: Vec<data.Ask>, pu
 /// How often something was asked, by how its line begins.
 pub fn Morning.count(m: Morning, start: str) -> u64 { m.asked.count { line => line.starts_with(start) } }
 
+/// Without a place the app isn't in front.
+fn looking_at(at: Option<data.Place>) -> data.Page { .Looking { at: at.clone(), board: .None, chat: .None, since: .None } }
+
 /// Runs the watcher through the night on a clock that jumps.
 pub fn sleep_through(move night: Night, move known: outside.Known, in_front: bool) -> Morning needs { std.sys.Clock } {
+    if in_front { night.shown.push((0, looking_at(.Some(.Board(n<base.of.Board>(1)))))) }
     let there: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(move night)
     defer Shared.release_mutex<Night>(move there)
     let outer: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move outer)
     provide { Sleeps(there), FakeCarries(there), outside.FakeAgents(outer), outside.FakeGitHub(outer) } {
-        let w: Watcher = Watcher { in_front }
+        let w: Watcher = Watcher {}
         // It ends with the night, when the engine is gone.
         let _ = (try w.run()).is_err()
     }
