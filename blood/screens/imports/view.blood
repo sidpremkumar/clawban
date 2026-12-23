@@ -111,12 +111,15 @@ priv fn draw_found(mut v: ui.View<In>, s: Import, t: kit.Theme) {
         .Failed { why } => .Failed { title: failed, why: why.clone() }
         .Here => if shown.is_empty() { .Nothing { icon, title: none } } else { .Here }
     }
-    screens.pick.found(mut v, "Results", s.find, what, t, finds) { mut v, i =>
-        if s.from == .Linear { return draw_issue(mut v, s, s.issues[shown[i]], t) }
-        match s.all[shown[i]].what {
-            .Issue(issue) => draw_ticket(mut v, s, s.all[shown[i]], issue, t)
-            .Thread(thread) => draw_thread(mut v, s, s.all[shown[i]], thread, t)
-        }
+    screens.pick.found(mut v, "Results", s.find, what, t, finds) { mut v, i => draw_line(mut v, s, shown[i], t) }
+}
+
+/// The one at that place in `issues` or `all`.
+priv fn draw_line(mut v: ui.View<In>, s: Import, at: u64, t: kit.Theme) {
+    if s.from == .Linear { return draw_issue(mut v, s, s.issues[at], t) }
+    match s.all[at].what {
+        .Issue(issue) => draw_ticket(mut v, s, s.all[at], issue, t)
+        .Thread(thread) => draw_thread(mut v, s, s.all[at], thread, t)
     }
 }
 
