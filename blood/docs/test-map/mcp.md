@@ -72,18 +72,22 @@
 | `clawban-mcp/src/tools/tests/cards.rs` `a_parent_is_set_by_title_or_kept_by_name_and_cleared` | `mcp/tools/cards_tests.blood` "a parent is set by title or kept by name, and cleared" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_board_is_deleted_only_by_its_exact_name_and_when_it_is_nobody_elses` | `mcp/tools/cards_tests.blood` "a board is deleted only by its exact name, and when no agent is at work on it" |
 | `clawban-mcp/src/tools/tests/config.rs` `labels_for_pull_requests_are_set_and_turned_off` | `mcp/tools/cards_tests.blood` "labels for pull requests are set and turned off" |
-| `clawban-mcp/src/tools/tests/config.rs` `a_board_is_changed_and_what_was_set_is_cleared` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_board_is_changed_and_what_was_set_is_cleared` | `mcp/tools/setup_tests.blood` "a board is changed, and what was set is cleared" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_board_with_its_crew_starts_no_second_one` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_boards_labels_and_that_it_is_finished_are_shown` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_boards_labels_and_that_it_is_finished_are_shown` | `mcp/tools/setup_tests.blood` "a new board is set up as asked, in one change, and its crew starts after it"; how they are shown in `mcp/tools/boards_tests.blood` "a board says how it is set up, and nothing of what isn't set" |
 | `clawban-mcp/src/tools/tests/config.rs` `a_dry_run_makes_neither_the_linear_project_nor_a_board_of_the_whole_team` | later: step 7: `mcp.tools`: setting up a board and its crew |
 | `clawban-mcp/src/tools/tests/config.rs` `a_dry_run_says_that_nobody_was_started` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_linear_board_has_its_teams_columns` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_linear_project_is_made_once_and_the_board_is_linked_to_it` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_linear_project_that_cant_be_made_leaves_no_board` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_mistake_leaves_no_board_behind` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_new_board_has_the_calling_thread_as_its_captain` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_new_board_is_set_up_as_asked` | later: step 7: `mcp.tools`: setting up a board and its crew |
-| `clawban-mcp/src/tools/tests/config.rs` `a_rex_board_works_in_a_registered_repo` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/config.rs` `a_linear_board_has_its_teams_columns` | `mcp/tools/setup_tests.blood` "a board for a team of Linear's has its columns, and is limited to one project or gets a new one" |
+| `clawban-mcp/src/tools/tests/config.rs` `a_linear_project_is_made_once_and_the_board_is_linked_to_it` | `mcp/tools/setup_tests.blood` "a board for a team of Linear's has its columns, and is limited to one project or gets a new one"; that it is made once and linked in `engine/first_tests.blood` |
+| `clawban-mcp/src/tools/tests/config.rs` `a_linear_project_that_cant_be_made_leaves_no_board` | `engine/first_tests.blood` "without its project there is no board, and when nobody knows whether it was made, that is said" |
+| `clawban-mcp/src/tools/tests/config.rs` `a_mistake_leaves_no_board_behind` | `mcp/tools/setup_tests.blood` "a mistake leaves no board behind"; a picture that can't be fetched in `engine/first_tests.blood` |
+| `clawban-mcp/src/tools/tests/config.rs` `a_new_board_has_the_calling_thread_as_its_captain` | `mcp/tools/setup_tests.blood` "a new board has the calling thread as its captain" |
+| `clawban-mcp/src/tools/tests/config.rs` `a_new_board_is_set_up_as_asked` | `mcp/tools/setup_tests.blood` "a new board is set up as asked, in one change, and its crew starts after it", "what goes wrong with the crew of a new board is told, and is no failure" |
+| `clawban-mcp/src/tools/tests/config.rs` `a_rex_board_works_in_a_registered_repo` | `mcp/tools/setup_tests.blood` "a board for Rex works in a registered repo" |
 | `clawban-mcp/src/tools/tests/config.rs` `teams_and_projects_are_listed` | `mcp/tools/page_tests.blood` "repos come from the settings, and what can be linked from where it is" |
-| `clawban-mcp/src/tools/tests/config.rs` `the_tickets_due_today_get_a_board` | later: step 7: `mcp.tools`: create_due_today_board |
+| `clawban-mcp/src/tools/tests/config.rs` `the_tickets_due_today_get_a_board` | `mcp/tools/setup_tests.blood` "the board for today is asked for with what it is to be, and says what came of it" |
 | `clawban-mcp/src/tools/tests/config.rs` `what_is_not_connected_says_so` | later: step 7: `mcp.tools`: setting up a board and its crew |
+| `clawban-mcp/src/tools/tests/icon.rs` `an_emoji_is_set_and_cleared` | `mcp/tools/setup_tests.blood` "an icon is one emoji, a picture from the web or a file, or cleared" |
+| `clawban-mcp/src/tools/tests/icon.rs` `an_image_on_the_web_goes_through_the_guard` | `mcp/tools/setup_tests.blood` "an icon is one emoji, a picture from the web or a file, or cleared"; the guard in `engine/first_tests.blood` |
+| `clawban-mcp/src/tools/tests/icon.rs` `only_a_whole_path_to_an_image_is_taken` | `mcp/tools/setup_tests.blood` "an icon is one emoji, a picture from the web or a file, or cleared"; what is no picture in `engine/pictures_tests.blood` |
+| `clawban-mcp/src/tools/tests/icon.rs` `a_replaced_image_is_deleted` | `engine/pictures_tests.blood` "the user's board gets its picture in the same save, and the last one's file goes" |
