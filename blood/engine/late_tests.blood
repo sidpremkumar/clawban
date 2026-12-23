@@ -2,23 +2,21 @@ namespace engine
 
 test "a late answer goes to everybody who still waits for it, and what it is about is begun once" {
     provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
         let waits: Vec<Waiting> = []
         defer { for w in move waits { gone(move w) } }
         // Their numbers are 1 to 4, and 5 for the one that hangs up.
-        let first: std.os.Fd = b.joined(listener, .Some(.App))?
+        let first: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move first)
-        let again: std.os.Fd = b.joined(listener, .Some(.App))?
+        let again: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move again)
-        let speaks: std.os.Fd = b.joined(listener, .Some(.App))?
+        let speaks: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move speaks)
-        let other: std.os.Fd = b.joined(listener, .Some(.App))?
+        let other: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move other)
         let ask: data.Ask = data.Ask { change: "in", by: .User, command: .App(.SignIn) }
         let begun: Vec<bool> = []
@@ -26,29 +24,29 @@ test "a late answer goes to everybody who still waits for it, and what it is abo
         assert begun == [true, false, false]
         // Another command by that name, and whoever speaks while they wait.
         assert !b.server.waits(mut b.hub, 4, data.Ask { change: "in", by: .User, command: .App(.Clove { folder: "/w", on: true }) })
-        assert is_refused(std.json.decode<Says>(b.line(listener, other)?)?.reply, "Another command")
-        assert is_refused(b.ask(listener, speaks, .Read(.Boards))?, "One call at a time.") && b.line(listener, speaks)? == ""
+        assert is_refused(std.json.decode<Says>(b.line(at.listener, other)?)?.reply, "Another command")
+        assert is_refused(b.ask(at.listener, speaks, .Read(.Boards))?, "One call at a time.") && b.line(at.listener, speaks)? == ""
         // One that hung up is forgotten, and the engine goes on.
         if true {
-            let leaves: std.os.Fd = b.joined(listener, .Some(.App))?
+            let leaves: std.os.Fd = b.joined(at.listener, .Some(.App))?
             defer std.sys.Net.close_quiet(move leaves)
             assert !b.server.waits(mut b.hub, 5, ask) && b.server.late[0].guests == [1, 2, 3, 5]
         }
-        while b.server.guests.len() > 2 { b.server.turn(mut b.hub, listener)? }
+        while b.server.guests.len() > 2 { b.server.turn(mut b.hub, at.listener)? }
         let done: data.Reply = .Did(data.Answer { made: [], notes: ["in"] })
         provide { InLates(desk.door, desk.bell) } {
             scope {
                 let worker = fork { Lates.over("in", done) }
                 while b.server.late[0].reply.is_none() {
-                    if (try b.server.turn(mut b.hub, listener)).is_err() { break }
+                    if (try b.server.turn(mut b.hub, at.listener)).is_err() { break }
                     b.server.hear(mut b.hub, desk, mut waits)
                 }
                 std.tasks.Task.join_ok(move worker)
             }
         }
-        assert std.json.decode<Says>(b.line(listener, first)?)?.reply == done && std.json.decode<Says>(b.line(listener, again)?)?.reply == done
+        assert std.json.decode<Says>(b.line(at.listener, first)?)?.reply == done && std.json.decode<Says>(b.line(at.listener, again)?)?.reply == done
         // Who asks once more hears the same, and nothing is begun again.
-        assert !b.server.waits(mut b.hub, 1, ask) && std.json.decode<Says>(b.line(listener, first)?)?.reply == done
+        assert !b.server.waits(mut b.hub, 1, ask) && std.json.decode<Says>(b.line(at.listener, first)?)?.reply == done
     }
 }
 
@@ -56,38 +54,36 @@ test "what is done outside is answered once it is over, asked twice it is done o
     let works: Works = Works.open()
     defer works.release()
     provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
-        defer std.sys.Net.close_quiet(move listener)
-        let b: Bench = bench(dir.path(), listener)?
-        let first: std.os.Fd = b.joined(listener, .Some(.App))?
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let first: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move first)
-        let again: std.os.Fd = b.joined(listener, .Some(.App))?
+        let again: std.os.Fd = b.joined(at.listener, .Some(.App))?
         defer std.sys.Net.close_quiet(move again)
-        let _ = b.ask(listener, first, .Hello { build: "7" })?
-        let _ = b.ask(listener, again, .Hello { build: "7" })?
+        let _ = b.ask(at.listener, first, .Hello { build: "7" })?
+        let _ = b.ask(at.listener, again, .Hello { build: "7" })?
         let icon: data.Command = .Board(.Edit { board: HOME, edits: [.IconFrom { path: SITE }] })
         // The second message to the thread waits for the first, and its answer with it.
         let asks: Vec<data.Ask> = [wrote("t", "one"), wrote("t", "two"), data.Ask { change: "icon", by: .User, command: icon }]
         for ask in asks {
             let line: str = "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Act(ask.clone()) })}\n"
             send(first, line)?
-            b.server.turn(mut b.hub, listener)?
+            b.server.turn(mut b.hub, at.listener)?
             send(again, line)?
-            b.server.turn(mut b.hub, listener)?
+            b.server.turn(mut b.hub, at.listener)?
             assert b.server.late.len() == 1 && b.server.late[0].guests == [1, 2]
             b.server.over(mut b.hub, ask.change, .Did(data.Answer { made: [.Card(FIRST)], notes: ["Over."] }))
             let said: data.Reply = .Did(data.Answer { made: [.Card(FIRST)], notes: ["Over."] })
-            assert std.json.decode<Says>(b.line(listener, first)?)?.reply == said && std.json.decode<Says>(b.line(listener, again)?)?.reply == said
+            assert std.json.decode<Says>(b.line(at.listener, first)?)?.reply == said && std.json.decode<Says>(b.line(at.listener, again)?)?.reply == said
             b.server.late = []
         }
         // An engine that began since doesn't know what came of it, and does it no second time.
-        assert b.ask(listener, first, .Act(asks[2].clone()))? == not_known(asks[2].command) && b.server.late.is_empty()
+        assert b.ask(at.listener, first, .Act(asks[2].clone()))? == not_known(asks[2].command) && b.server.late.is_empty()
         let given: u64 = Shared.with_mutex(works.todo) { mut t => t.jobs.len() }
         assert given == 2 && b.server.owner.waiting.len() == 1
         // Refused by the rules, and one that is done with its save.
-        assert is_refused(b.ask(listener, first, .Act(asking("none", "")))?, "A card needs") && b.ask(listener, first, .Act(asking("a", "Prune")))? is .Did(_) && b.server.late.is_empty()
+        assert is_refused(b.ask(at.listener, first, .Act(asking("none", "")))?, "A card needs") && b.ask(at.listener, first, .Act(asking("a", "Prune")))? is .Did(_) && b.server.late.is_empty()
     }
 }
 
