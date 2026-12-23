@@ -136,9 +136,9 @@ test "the captain's menu, the chats to switch to, and the app they are in" {
     r.click(r.own(["bar", "options", "press"]))
     r.click(r.own(["crew", "switch", "press"]))
     assert r.outs() == "menu; menu"
-    let all = r.a.s.menu(.Options, { what => what }).lines()
+    let all = r.a.s.menu(.Options, { move what => what }).lines()
     for words in ["Switch to Agent Chat", "Rotate the lamps — needs you", "Use Another Thread…", "Start New Captain Session", "Open Minion in T3", "Remove Minion", "Copy Board Link", "Remove Captain"] { assert all.contains(words) }
-    assert r.a.s.menu(.Chats, { what => what }).lines() == "0\tec\t\tCaptain\n0\te\t\tRotate the lamps — needs you\n"
+    assert r.a.s.menu(.Chats, { move what => what }).lines() == "0\tec\t\tCaptain\n0\te\t\tRotate the lamps — needs you\n"
     r.a.s.on(.OpenChat { seat: .Minion }, mut ui.Cmds.new<In>())
     r.a.s.on(.CopyLink, mut ui.Cmds.new<In>())
     r.a.s.on(.Switch { card: .Some(id(9)) }, mut ui.Cmds.new<In>())
@@ -151,7 +151,7 @@ test "the captain's menu, the chats to switch to, and the app they are in" {
     r.p.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/src/pier", repo_title: "pier" }))
     r.news()
     let _ = r.outs()
-    let rex = r.a.s.menu(.Options, { what => what }).lines()
+    let rex = r.a.s.menu(.Options, { move what => what }).lines()
     assert rex.contains("Start Minion") && !rex.contains("Another Thread")
     r.a.s.on(.Run { wish: .Start, seat: .Minion, turn: r.a.s.turn }, mut ui.Cmds.new<In>())
     assert r.a.s.went(1, no("Rex said no.")) && r.outs() == "do 1 minion; The minion didn't start. Rex said no."
@@ -165,12 +165,12 @@ test "a captain is picked from the project's threads, unless the board got anoth
     r.a.s.found(id(1), .Err("T3 Code can't list them."))
     r.settle()
     assert r.says().contains("T3 Code can't list them.")
-    r.a.s.on(.Pick { what: .Look }, mut ui.Cmds.new<In>())
+    r.a.s.on(.Pick { what: .Find { what: .Again } }, mut ui.Cmds.new<In>())
     let filed = row("filed", 9)
     filed.settled = true
     r.a.s.found(id(1), .Ok([row("old", 1), row("captain", 5), filed, row("new", 3), row("minion", 6)]))
     r.settle()
-    let list = r.a.s.sheet_id().child("body").child("threads")
+    let list = r.a.s.sheet_id().child("body").child("found").child("list")
     assert r.a.s.picker is .Some(p) && p.threads.len() == 2 && p.threads[0].id == thread("new") && r.rect(row_id(list, row("new", 3))).w > 0.0
     r.input(.Focus { id: row_id(list, row("new", 3)) })
     r.key(.Down)

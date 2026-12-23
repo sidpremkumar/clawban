@@ -130,6 +130,11 @@ test "each list to choose from comes from the service that has it" {
     let (found, asked) = far(.SearchIssues("pond"), Needed {}, outside.Known {})
     assert found is .Ok(.Issues(_)) && asked == ["linear.issues ${std.json.encode<outside.IssueQuery>(.Words("pond"))}"]
     assert far(.Pull(SEVEN.clone()), Needed {}, outside.Known { pulls: [data.PullPage { pull: pull_at(7) }] }).0 is .Ok(.Pull(page)) && page.pull.title == "P7"
+    // What a canvas asks Grafana, and no.
+    let query: data.Read = .Query { query: data.CanvasQuery { datasource: "prom", expr: .Some("up") }, minutes: 90 }
+    let (series, asked) = far(query, Needed {}, outside.Known { series: [data.Series { columns: ["n"] }] })
+    assert series is .Ok(.Query(found)) && found.columns == ["n"] && asked == ["grafana.query prom 90"]
+    assert far(query, Needed {}, outside.Known { fails: [("grafana.query", failed(.TimedOut, "Late."))] }).0 is .Err(why) && why.fault == .TimedOut && is_far(query)
     // What has no way yet asks nobody.
     let (came, asked) = far(.Settings, Needed {}, outside.Known {})
     assert came is .Err(why) && why.fault == .NotReady && asked.is_empty()
