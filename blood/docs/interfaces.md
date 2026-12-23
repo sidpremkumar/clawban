@@ -256,8 +256,8 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
   too, and so is the user's word inside a record, such as an inbox item that says it is answered. A plan and an amendment come
   as `StageDraft` and `AmendmentDraft`, which have no room for it.
-- **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. `MissionRules`
-  checks that `Ask.by` is one of the two and refuses all other agents. `Decision.answered_by` and `Stage.continued_by` say whose
+- **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate. `missions`
+  alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is. `Decision.answered_by` and `Stage.continued_by` say whose
   word it was, by who asked and never by what they claim. Missing is "not known". `Approve`, `SendBack`, `ResolveAmendment`,
   `Cancel`, `Rerun` and `FinishAnyway` stay the user's alone.
 - **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
