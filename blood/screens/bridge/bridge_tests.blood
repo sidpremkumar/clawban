@@ -140,13 +140,16 @@ test "the arrows stop at the ends, Return goes to what answers, and Escape back 
 
 test "the picked row that was scrolled out of sight still hears the arrows, Home and End, and is still said" {
     let many: Vec<data.BridgeRow> = [waits(1, true, 1, .Card { row: card(100 + n, "Lamp $n.", .Look), requests: [] }) for n in 0..40]
-    for (key, on) in [(ui.KeyIn.Down, "Lamp 6."), (.Up, "Lamp 4."), (.Home, "Lamp 0."), (.End, "Lamp 39.")] { for width in [1000.0f32, 600.0] {
-        let r = rig(many.clone(), width)
+    for (key, on) in [(ui.KeyIn.Down, "Lamp 6."), (.Up, "Lamp 4."), (.Home, "Lamp 0."), (.End, "Lamp 39.")] { for (from, width) in [(1000.0f32, 1000.0f32), (600.0, 600.0), (1000.0, 600.0)] {
+        let r = rig(many.clone(), from)
+        // Also after the window was made narrow.
+        r.a.s.width = width
+        r.settle()
         for _ in 0..5 { r.key(.Down) }
         for _ in 0..20 { r.input(.Wheel { x: 50.0, y: 300.0, dy: 200.0 }) }
         assert r.on() == "Lamp 5." && r.a.s.list.list.shown().first > 8 && r.focused().starts_with("Lamp 5.")
         r.key(key)
-        std.test.assert_eq("in $width", "${r.on()} ${r.focused().starts_with(on)}", "$on true")
+        std.test.assert_eq("from $from to $width", "${r.on()} ${r.focused().starts_with(on)}", "$on true")
         let (row, list) = (r.w.rect_of(r.a.s.row_id(r.a.s.picked)) ?? ui.Rect.zero(), r.w.rect_of(r.a.s.list_id()) ?? ui.Rect.zero())
         std.test.assert_eq("$on in sight in $width", row.h > 10.0 && row.y >= list.y - 1.0 && row.y < list.y + list.h, true)
     } }
@@ -158,7 +161,7 @@ test "when the picked item is gone the next is picked, or the one before the las
         let list = screens.pick.Rows.new(true)
         list.lay([.Some(key.clone()) for key in all], 48.0)
         list.on = picked.clone()
-        settle(mut list, [.Some(key.clone()) for key in now.split(" ") if key != ""])
+        settle(mut list, [.Some(key.clone()) for key in now.split(" ") if key != ""], 48.0)
         std.test.assert_eq("$picked of $now", list.on, then.clone())
     }
     let r = rig(one_of_each(), 1000.0)
