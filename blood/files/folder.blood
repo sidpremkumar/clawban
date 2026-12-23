@@ -22,7 +22,7 @@ priv fn make_private(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let at = path.clone()
     while !std.sys.Fs.exists(at)? {
         missing.push(at.clone())
-        at = std.path.parent(at) catch { _ => break }
+        at = std.path.parent(at) catch { NotFound { .. } => break }
     }
     missing.reverse()
     for dir in missing {
@@ -45,8 +45,8 @@ priv fn Folder.file(f: Folder, doing: Doing, name: str) -> str fails { Failed } 
 /// `.Stable` waits until the drive has the bytes for good. `.Ordered` is for what is saved at every key: just as whole after
 /// a power cut, but it may be the content from before.
 pub fn Folder.save(f: Folder, name: str, bytes: [u8], sync: std.os.SyncMode = .Stable) needs { std.sys.Fs, std.sys.Random } fails { Failed } {
-    let path = f.file(.Save, name)?
-    try { stage(path, bytes, sync)?.commit(sync)? } catch { e => fail failed(.Save, name, e.kind) }
+    let _ = f.file(.Save, name)?
+    try { stage(f.path, name, bytes, sync)?.commit(sync)? } catch { e => fail failed(.Save, name, e.kind) }
 }
 
 /// The file's bytes, or `.None` when there is no such file. One with more than `most` bytes isn't read, and a link isn't
@@ -90,10 +90,9 @@ pub fn Folder.clear_leftovers(f: Folder) needs { std.sys.Fs } fails { Failed } {
 /// New content on the disk beside its target, not yet in its place.
 linear struct Staged { priv temp: str, priv target: str }
 
-fn stage(target: str, bytes: [u8], sync: std.os.SyncMode) -> Staged needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
-    let random = std.sys.Random.bytes(4) catch { std.os.Errno { code } => fail std.sys.io_of(code, target) }
-    let at = target.rfind("/") catch { _ => fail std.sys.io(.Invalid, target) }
-    let temp = "${target[..at]}/.${target[at + 1..]}.${std.text.to_hex(random)}$TEMP_SUFFIX"
+fn stage(folder: str, name: str, bytes: [u8], sync: std.os.SyncMode) -> Staged needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let random = std.sys.Random.bytes(4) catch { std.os.Errno { code } => fail std.sys.io_of(code, name) }
+    let temp = "$folder/.$name.${std.text.to_hex(random)}$TEMP_SUFFIX"
     // `CreateNew` is O_EXCL: it neither follows a link planted there nor takes a file that is there. Private from here on.
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .CreateNew, FILE_MODE)?
     let bad: Option<std.sys.IoError> = try {
@@ -103,20 +102,28 @@ fn stage(target: str, bytes: [u8], sync: std.os.SyncMode) -> Staged needs { std.
     } catch { e => .Some(e) }
     std.sys.Fs.close_quiet(move fd)
     if bad is .Some(e) {
-        let _ = try std.sys.Fs.remove(temp)
+        let _ = took_away(temp)
         fail e
     }
-    Staged { temp, target: target.clone() }
+    Staged { temp, target: std.path.join(folder, name) }
 }
 
 fn Staged.commit(move s: Staged, sync: std.os.SyncMode) needs { std.sys.Fs } fails { std.sys.IoError } {
     let Staged { temp, target } = move s
-    std.sys.Fs.rename(temp, target) catch {
-        e => {
-            let _ = try std.sys.Fs.remove(temp)
-            fail e
-        }
+    if (try std.sys.Fs.rename(temp, target)) is .Err(e) {
+        let _ = took_away(temp)
+        fail e.clone()
     }
     // The rename has to reach the drive too. The content is whole either way, so this is no reason to report a failure.
-    if sync is .Stable { let _ = try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(target) ?? "/")) }
+    if !(sync is .Stable) { return }
+    let _ = synced(std.path.parent(target) ?? "/")
+}
+
+priv fn synced(folder: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// The save has failed already and says why. What this can't take away, `clear_leftovers` will.
+priv fn took_away(temp: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(temp)?; true } catch { std.sys.IoError { .. } => false }
 }

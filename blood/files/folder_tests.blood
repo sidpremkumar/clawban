@@ -57,7 +57,7 @@ test "on a real disk, files are private from their first moment, and a killed sa
         assert mode_of(path)? == 448 && mode_of(dir.join("new")?)? == 448
         f.save("a.json", "old")?
         // What a process that is killed before the rename leaves: nothing is cleaned up.
-        for how in [std.os.SyncMode.Stable, .Ordered] { let Staged { .. } = stage("$path/a.json", "new, and longer", how)? }
+        for how in [std.os.SyncMode.Stable, .Ordered] { let Staged { .. } = stage(path, "a.json", "new, and longer", how)? }
         let left = names(path)?
         assert left.len() == 3 && left[2] == "a.json"
         for name in left { assert mode_of("$path/$name")? == 384 }

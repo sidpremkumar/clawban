@@ -35,7 +35,6 @@ fn failed(doing: Doing, name: str, kind: std.sys.IoKind) -> Failed {
         .Exists | .NotDir | .IsDir | .NotEmpty => .NotAFile
         .Other { code } if code == std.os.ELOOP => .NotAFile
         .Other { code } if code == std.os.ENOSPC => .DiskFull
-        .Other { code } if code == std.os.EROFS => .NotAllowed
         .Other { code } => .Other { code }
         _ => .Other { code: 0 }
     }
