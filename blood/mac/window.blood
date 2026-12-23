@@ -34,6 +34,9 @@ pub struct Window {
     count: u64 = 0
     /// A board just made. It shows once the sidebar's page has it.
     made: Option<base.Id<base.of.Board>> = .None
+    /// Where a link leads, until the page is there that says so.
+    goal: Option<Goal> = .None
+    been: sidebar.History<sidebar.On> = sidebar.History.new<sidebar.On>()
     /// Whether what is typed goes to the app.
     is_front: bool = false
     /// What this engine was last told that the user looks at, and which orders told it so.
@@ -89,6 +92,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         }
         .Apart { why, gave_up } => w.stand = .Apart { why: why.clone(), gave_up }
         .Page { it } => match it.page {
+            .Card(page) => if w.goal == .Some(.Card(page.card.id)) { w.goal = .Some(.Board(page.card.board_id)) }
             .Boards(page) => {
                 w.boards = page.clone()
                 w.revision = it.revision
@@ -101,7 +105,10 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             .Bridge(rows) => w.side.waiting = rows.len()
             _ => ()
         }
-        .Unread { it } => return .Some(refusal(it.why))
+        .Unread { it } => {
+            if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
+            return .Some(refusal(it.why))
+        }
         .Ended { how: .Did(answer), .. } => {
             for at in answer.made { if at is .Board(id) { w.made = .Some(id) } }
             w.go_to_made()
@@ -129,6 +136,7 @@ fn Window.read(mut w: Window) {
         w.chats.go(.None, "", "")
     }
     if on is .Some(board) { reads.push(.Board(board)) }
+    if w.goal is .Some(.Card(id)) { reads.push(.Card(id)) }
     reads.append_move(w.chats.reads())
     if reads == w.reads { return }
     w.reads = reads.clone()
@@ -208,7 +216,8 @@ fn Window.heed(mut w: Window) -> str {
         match one {
             .Do(command) => w.act(.Board(command.clone()))
             .Menu { .. } => w.side.outs.push(one.clone())
-            .Show(_) => ()
+            // Whoever goes somewhere by hand isn't taken elsewhere by a link from before.
+            .Show(_) => w.goal = .None
             .Keep => w.keep()
             .Unsuggest { project } => {
                 w.left.value.dismissed.value.suggested_captains.push(project.clone())
@@ -217,7 +226,8 @@ fn Window.heed(mut w: Window) -> str {
             }
             .Read { card } => w.act(.Card(.MarkRead { card }))
             .Agent { .. } => later = "Opening an agent"
-            .Back | .Forward => later = "Going back"
+            .Back => w.step(true)
+            .Forward => w.step(false)
             .AppSettings | .Fix(_) | .OfferRex => later = "Clawban's settings"
             .Settings(_) => later = "Board settings"
             .NewBoard | .NewBoardFor { .. } => later = "Making a board"
