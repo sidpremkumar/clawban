@@ -174,7 +174,7 @@ test "a folder known by a file in it fails once it was moved, and one in its pla
     }
 }
 
-test "a log grows line by line, turns over before it is too big, and a torn line spoils no other" {
+test "a log grows entry by entry, which stay whole, turns over before it is too big, and a torn line spoils no other" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("files")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -182,15 +182,15 @@ test "a log grows line by line, turns over before it is too big, and a torn line
         let f = Folder.open(path)?
         f.append("a.log", "one", 12)?
         assert text_of(f, "a.log") == "one\n" && mode_of("$path/a.log")? == 384
-        f.append("a.log", "t\nw\ro", 12)?
+        f.append("a.log", "tw\n o\n", 12)?
         // Full to the last byte, and then one more.
         f.append("a.log", "3", 12)?
-        assert text_of(f, "a.log") == "one\nt w o\n3\n" && names(path)? == ["a.log"]
+        assert text_of(f, "a.log") == "one\ntw\n o\n3\n" && names(path)? == ["a.log"]
         f.append("a.log", "", 12)?
-        assert text_of(f, "a.log") == "\n" && text_of(f, "a.log.1") == "one\nt w o\n3\n"
-        // Only one old one is kept, and a line that is too long alone is still written.
-        for line in ["longer than twelve", "next"] { f.append("a.log", line, 12)? }
-        assert text_of(f, "a.log") == "next\n" && text_of(f, "a.log.1") == "longer than twelve\n" && mode_of("$path/a.log")? == 384
+        assert text_of(f, "a.log") == "\n" && text_of(f, "a.log.1") == "one\ntw\n o\n3\n"
+        // Only one old one is kept, and an entry of several lines goes whole into the new file, even one that is too long alone.
+        for entry in ["longer\n than\n twelve\n", "next"] { f.append("a.log", entry, 12)? }
+        assert text_of(f, "a.log") == "next\n" && text_of(f, "a.log.1") == "longer\n than\n twelve\n" && mode_of("$path/a.log")? == 384
         assert names(path)? == ["a.log", "a.log.1"]
 
         f.save("a.log", "whole\nto")?

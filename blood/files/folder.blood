@@ -64,11 +64,11 @@ pub fn Folder.save(f: Folder, name: str, bytes: [u8], sync: std.os.SyncMode = .S
     try { stage(f.path, name, bytes, sync)?.commit(f, sync)? } catch { e => fail failed(.Save, name, e.kind) }
 }
 
-/// Adds `line` to the end of the file `name`, for logs. Before that would make it bigger than `most`, the file becomes `<name>.1` in
-/// place of the last one. A line break in `line` becomes a space, and what a crash left of a line stays on one of its own.
-///
+/// Adds `entry` to the file `name`, a log, as it is, and a line break if it doesn't end with one: a log with a line for each needs
+/// the breaks taken out first. Before the file would be bigger than `most`, it becomes `<name>.1` in place of the last one, so no
+/// entry is split over two. What a crash left of a line stays on one of its own.
 /// One caller at a time for each file. It doesn't wait for the drive: a power cut may cost the last lines.
-pub fn Folder.append(f: Folder, name: str, line: str, most: u64) needs { std.sys.Fs } fails { Failed } {
+pub fn Folder.append(f: Folder, name: str, entry: str, most: u64) needs { std.sys.Fs } fails { Failed } {
     let path = f.file(.Save, name)?
     let is_full = try {
         let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, FILE_MODE)?
@@ -77,14 +77,14 @@ pub fn Folder.append(f: Folder, name: str, line: str, most: u64) needs { std.sys
         let size = std.sys.Fs.size(fd)?
         let last = std.bytes.Bytes.new()
         if size > 0 { let _ = std.sys.Fs.read_at(fd, size - 1, 1, mut last)? }
-        let text = "${if last == b"\n" || size == 0 { "" } else { "\n" }}${line.replace("\n", " ").replace("\r", " ")}\n"
+        let text = "${if last == b"\n" || size == 0 { "" } else { "\n" }}$entry${if entry.ends_with("\n") { "" } else { "\n" }}"
         // What was opened may lie in another folder by now.
         if !f.is_same() { fail std.sys.io(.NotFound, path) }
         let is_full = size > 0 && size + text.len() > most
         if is_full { std.sys.Fs.rename(path, "$path.1")? } else { let _ = std.sys.Fs.write_at(fd, size, text)? }
         is_full
     } catch { e => fail failed(.Save, name, e.kind) }
-    if is_full { f.append(name, line, most)? }
+    if is_full { f.append(name, entry, most)? }
 }
 
 /// The file's bytes, or `.None` when there is no such file. One with more than `most` bytes isn't read, and a link isn't
