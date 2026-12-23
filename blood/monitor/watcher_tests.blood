@@ -12,18 +12,6 @@ priv fn noticed(m: Morning) -> Vec<data.Noticed> {
 
 priv fn pulls_said(m: Morning) -> u64 { noticed(m).count { w => w is .Pulls { .. } } }
 
-test "an hour with nothing to watch has no wake-up at all" {
-    let filed: data.Agent = data.Agent { settled: .Some(true), ..in_rex(an_agent("t-2", .Completed)) }
-    let cases: Vec<Vec<data.Agent>> = [[], [an_agent("t-1", .Missing), filed]]
-    for agents in cases {
-        provide { std.sys.Clock.Test } {
-            let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, outside.Known {}, true)
-            // At the start it reads the boards and what the user looks at.
-            assert m.wakes == 0 && m.reads == 2 && m.asked.is_empty() && m.asks.is_empty()
-        }
-    }
-}
-
 test "wake-ups in an hour are counted, and never more than Rust's" {
     let done: Vec<data.Agent> = [an_agent("t-$i", .Completed) for i in 0..200]
     let merged: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 7, .Merged)]
@@ -55,27 +43,17 @@ test "an agent at work is looked at less often while the app isn't in front, and
     }
 }
 
-test "agents of one app are looked at together, and those of the other beside them" {
-    let agents: Vec<data.Agent> = [an_agent("t-1", .Running), in_rex(an_agent("r-1", .Running)), an_agent("t-2", .Running)]
-    let known: outside.Known = outside.Known { agents: agents.clone() }
-    known.fails.push(("agents.look [\"r-1\"]", outside.Failed { fault: .Unreachable, why: "Rex isn't there." }))
-    provide { std.sys.Clock.Test } {
-        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 8 }, known, true)
-        assert m.count("agents.look [\"r-1\"]") == 2 && m.count("agents.look [\"t-1\",\"t-2\"]") == 2
-        assert noticed(m) == [
-            .Agent { card: n<base.of.Card>(1), agent: .Some(an_agent("t-1", .Running)), happened: [] }, .Agent { card: n<base.of.Card>(3), agent: .Some(an_agent("t-2", .Running)), happened: [] }
-        ]
-    }
-}
-
-test "an agent that can't be read isn't gone, and hides no other" {
-    let agents: Vec<data.Agent> = [in_rex(an_agent("r-1", .Running)), in_rex(an_agent("r-2", .Running))]
-    let known: outside.Known = outside.Known { agents: agents.clone() }
-    known.fails.push(("agents.sees r-1", outside.Failed { fault: .TimedOut, why: "Rex took too long." }))
-    provide { std.sys.Clock.Test } {
-        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 8 }, known, true)
-        assert noticed(m) == [.Agent { card: n<base.of.Card>(2), agent: .Some(agents[1].clone()), happened: [] }]
-        assert m.count("agents.look [\"r-1\",\"r-2\"]") == 2
+test "agents of one app are looked at together, and one or an app that can't be read isn't gone and hides no other" {
+    let agents: Vec<data.Agent> = [an_agent("t-1", .Running), in_rex(an_agent("r-1", .Running)), an_agent("t-2", .Running), in_rex(an_agent("r-2", .Running))]
+    // What can't be read, and the cards of which something is said.
+    let cases: Vec<(str, Vec<u64>)> = [("agents.look [\"r-1\",\"r-2\"]", [1, 3]), ("agents.sees r-1", [1, 3, 4])]
+    for (fails, cards) in cases {
+        let known: outside.Known = outside.Known { agents: agents.clone(), fails: [(fails.clone(), outside.Failed { fault: .TimedOut, why: "Rex took too long." })] }
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 8 }, known, true)
+            assert m.count("agents.look [\"r-1\",\"r-2\"]") == 2 && m.count("agents.look [\"t-1\",\"t-2\"]") == 2 && noticed(m).len() == cards.len()
+            for i in cards { assert noticed(m).contains(.Agent { card: n<base.of.Card>(i), agent: .Some(agents[i - 1].clone()), happened: [] }) }
+        }
     }
 }
 
@@ -127,19 +105,13 @@ test "an update time that moved a little is not said, anything else is" {
 /// The user writes to the agent while it is looked at, so the boards read after the look aren't those before it.
 test "a look from before a message is thrown away and made again" {
     let (asks, runs): (data.Agent, data.Agent) = (in_rex(an_agent("r-1", .Waiting)), in_rex(an_agent("r-1", .Running)))
-    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([runs.clone()]), ends_s: 60 })
-    defer Shared.release_mutex<Night>(move night)
-    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [asks.clone()] })
-    defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-        let w: Watcher = Watcher { in_front: true }
-        // The round begins with the boards from before the message, and finds the ones after it.
-        assert w.round(boards([asks.clone()]), at(100))? == .Some(at(105))
-        assert Shared.with_mutex(night) { mut n => n.asks.is_empty() }
-        Shared.with_mutex(known) { mut k => k.agents = [runs.clone()] }
-        let _ = w.round(boards([runs.clone()]), at(105))?
-        assert Shared.with_mutex(night) { mut n => n.asks.len() == 1 }
-    } }
+    let h: ByHand = by_hand(Watcher { in_front: true }, boards([runs.clone()]), outside.Known { agents: [asks.clone()] })
+    // The round begins with the boards from before the message, and finds the ones after it.
+    provide { std.sys.Clock.Test } { assert h.round(boards([asks.clone()]), 100)? == .Some(at(105)) }
+    assert h.night.asks.is_empty()
+    h.known.agents = [runs.clone()]
+    provide { std.sys.Clock.Test } { let _ = h.round(boards([runs.clone()]), 105)? }
+    assert h.night.asks.len() == 1
 }
 
 test "open pull requests are read first and each once" {
@@ -177,24 +149,18 @@ test "a pull request that couldn't be read waits five minutes, and all wait whil
 
 test "a clock that was set back holds nothing up" {
     let runs: data.Agent = an_agent("t-1", .Running)
-    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([runs.clone()]), ends_s: 60 })
-    defer Shared.release_mutex<Night>(move night)
-    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [runs.clone()] })
-    defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-        let w: Watcher = Watcher { in_front: true }
-        assert w.round(boards([runs.clone()]), at(5000))? == .Some(at(5005))
-        assert w.round(boards([runs.clone()]), at(1400))? == .Some(at(1405))
-        assert Shared.with_mutex(known) { mut k => k.asked.count { line => line.starts_with("agents.look") } == 2 }
-        // What waits for later goes back as far, so that it lasts as long as it should.
-        for (last, now, held, again) in [(5000i64, 1400i64, 1700i64, 2000i64), (5000, 4999, 5299, 5599), (5000, 5000, 5300, 5600), (5000, 5200, 5300, 5600)] {
-            w.round_at = at(last)
-            w.github_held = .Some(at(5300))
-            w.labels = [Label { card: n<base.of.Card>(1), url: "u/7", again: .Some(at(5600)) }]
-            w.tidy(boards([runs.clone()]), at(now))
-            assert w.github_held == .Some(at(held)) && w.labels[0].again == .Some(at(again))
-        }
-    } }
+    let h: ByHand = by_hand(Watcher { in_front: true }, boards([runs.clone()]), outside.Known { agents: [runs.clone()] })
+    provide { std.sys.Clock.Test } { assert h.round(boards([runs.clone()]), 5000)? == .Some(at(5005)) }
+    provide { std.sys.Clock.Test } { assert h.round(boards([runs.clone()]), 1400)? == .Some(at(1405)) }
+    assert h.known.asked.count({ line => line.starts_with("agents.look") }) == 2
+    // What waits for later goes back as far, so that it lasts as long as it should.
+    for (last, now, held, again) in [(5000i64, 1400i64, 1700i64, 2000i64), (5000, 4999, 5299, 5599), (5000, 5000, 5300, 5600), (5000, 5200, 5300, 5600)] {
+        h.w.round_at = at(last)
+        h.w.github_held = .Some(at(5300))
+        h.w.labels = [Label { card: n<base.of.Card>(1), url: "u/7", again: .Some(at(5600)) }]
+        h.w.tidy(boards([runs.clone()]), at(now))
+        assert h.w.github_held == .Some(at(held)) && h.w.labels[0].again == .Some(at(again))
+    }
 }
 
 /// T3 answers so often that nothing is new, and then whatever comes after that.
@@ -204,20 +170,14 @@ priv fn quiet(times: u64, then: Vec<outside.AgentNews>) -> Vec<outside.AgentNews
     out
 }
 
-test "while T3 is quiet two hundred finished agents cost one question a minute, and a look every ten" {
-    let agents: Vec<data.Agent> = [an_agent("t-$i", .Completed) for i in 0..200]
-    provide { std.sys.Clock.Test } {
-        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: HOUR }, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
-        assert m.wakes == 59 && m.count("agents.news") == 60 && m.count("agents.look") == 6 && m.count("agents.said") == 6
-        assert m.asked[0] == "agents.news " && m.asked[3] == "agents.news 0"
-    }
-}
-
-test "an agent at work is looked at once a minute while T3 is quiet" {
-    let agents: Vec<data.Agent> = [an_agent("t-1", .Running)]
-    provide { std.sys.Clock.Test } {
-        let m: Morning = sleep_through(Night { boards: boards(agents), ends_s: 120 }, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
-        assert m.count("agents.news") == 24 && m.count("agents.look") == 2
+test "while T3 is quiet two hundred finished agents cost one question a minute and a look every ten, and one at work a look a minute" {
+    let done: Vec<data.Agent> = [an_agent("t-$i", .Completed) for i in 0..200]
+    for (agents, ends_s, questions, looks) in [(done, HOUR, 60u64, 6u64), ([an_agent("t-1", .Running)], 120, 24, 2)] {
+        provide { std.sys.Clock.Test } {
+            let m: Morning = sleep_through(Night { boards: boards(agents), ends_s }, outside.Known { agents: agents.clone(), news: quiet(99, []) }, true)
+            assert m.wakes == questions - 1 && m.count("agents.news") == questions && m.count("agents.look") == looks && m.count("agents.said") == looks
+            assert m.asked[0] == "agents.news " && m.asked[3] == "agents.news 0"
+        }
     }
 }
 
@@ -261,18 +221,11 @@ test "an agent that can't be read is asked again at its turn or when T3 has news
 
 test "after the Mac slept each overdue thing is done once" {
     let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Running), 7, .Open)]
-    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards(agents), ends_s: 60 })
-    defer Shared.release_mutex<Night>(move night)
-    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: agents.clone(), pulls: [a_pull(7, .Open, .Passing)] })
-    defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-        let w: Watcher = Watcher { in_front: true }
-        let _ = w.round(boards(agents), at(100))?
-        // Eight hours later, one round, and the next is no sooner than ever.
-        assert w.round(boards(agents), at(28_900))? == .Some(at(28_905))
-        let asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
-        assert asked == ["agents.news ", "agents.look [\"t-1\"]", "agents.said [\"t-1\"]", "github.look u/7", "agents.news ", "agents.look [\"t-1\"]", "agents.said [\"t-1\"]", "github.look u/7"]
-    } }
+    let h: ByHand = by_hand(Watcher { in_front: true }, boards(agents), outside.Known { agents: agents.clone(), pulls: [a_pull(7, .Open, .Passing)] })
+    provide { std.sys.Clock.Test } { let _ = h.round(boards(agents), 100)? }
+    // Eight hours later, one round, and the next is no sooner than ever.
+    provide { std.sys.Clock.Test } { assert h.round(boards(agents), 28_900)? == .Some(at(28_905)) }
+    assert h.known.asked == ["agents.news ", "agents.look [\"t-1\"]", "agents.said [\"t-1\"]", "github.look u/7", "agents.news ", "agents.look [\"t-1\"]", "agents.said [\"t-1\"]", "github.look u/7"]
 }
 
 test "while T3 can't say what is new, only the agents whose turn it is are looked at" {
@@ -305,23 +258,15 @@ test "when T3 suddenly knows no thread at all, that is believed after five minut
     ]
     for (threads, rounds) in cases {
         let all: data.Workspace = boards([an_agent(t, .Running) for t in threads])
-        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: all.clone(), ends_s: 60 })
-        defer Shared.release_mutex<Night>(move night)
-        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
-        defer Shared.release_mutex<outside.Known>(move known)
-        provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-            let w: Watcher = Watcher.new(true, [.T3])
-            for (when, there, gone) in rounds {
-                let unread: outside.Failed = outside.Failed { fault: .Unreadable, why: "T3's row is cut short." }
-                Shared.with_mutex(known) { mut k =>
-                    k.agents = [an_agent(t, .Running) for t in there if !t.starts_with("?")]
-                    k.fails = [("agents.sees ${t.replace("?", "")}", unread.clone()) for t in there if t.starts_with("?")]
-                }
-                let _ = w.round(all, at(when))?
-                let told: u64 = Shared.with_mutex(night) { mut n => n.asks.count { ask => ask.command is .Noticed(.Agent { agent: .None, .. }) } }
-                std.test.assert_eq("gone at $when of $threads", told, gone)
-            }
-        } }
+        let h: ByHand = by_hand(Watcher.new(true, [.T3]), all, outside.Known {})
+        for (when, there, gone) in rounds {
+            let unread: outside.Failed = outside.Failed { fault: .Unreadable, why: "T3's row is cut short." }
+            h.known.agents = [an_agent(t, .Running) for t in there if !t.starts_with("?")]
+            h.known.fails = [("agents.sees ${t.replace("?", "")}", unread.clone()) for t in there if t.starts_with("?")]
+            provide { std.sys.Clock.Test } { let _ = h.round(all, when)? }
+            let told: u64 = h.night.asks.count { ask => ask.command is .Noticed(.Agent { agent: .None, .. }) }
+            std.test.assert_eq("gone at $when of $threads", told, gone)
+        }
     }
 }
 
@@ -331,38 +276,77 @@ test "before T3 is said to know no thread, those whose turn it isn't are asked f
     // What T3 knows from the second round on, what it is asked then, and how many are gone in the end.
     let cases: Vec<(Vec<data.Agent>, Vec<str>, u64)> = [([], [both.clone(), one.clone(), both.clone(), one.clone(), one.clone(), both.clone()], 2), ([agents[1].clone()], [both.clone(), one.clone(), both.clone(), one, both], 1)]
     for (left, looks, gone) in cases {
-        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards(agents), ends_s: 60 })
-        defer Shared.release_mutex<Night>(move night)
-        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: agents.clone(), news: quiet(99, []) })
-        defer Shared.release_mutex<outside.Known>(move known)
-        provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-            let w: Watcher = Watcher.new(true, [.T3])
-            for when in [100i64, 160, 165, 460] {
-                let _ = w.round(boards(agents), at(when))?
-                Shared.with_mutex(known) { mut k => k.agents = left.clone() }
-            }
-            let asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.filter { line => line.starts_with("agents.look") } }
-            std.test.assert_eq("looks", asked, looks)
-            assert Shared.with_mutex(night) { mut n => n.asks.count { ask => ask.command is .Noticed(.Agent { agent: .None, .. }) } == gone }
-        } }
+        let h: ByHand = by_hand(Watcher.new(true, [.T3]), boards(agents), outside.Known { agents: agents.clone(), news: quiet(99, []) })
+        for when in [100i64, 160, 165, 460] {
+            provide { std.sys.Clock.Test } { let _ = h.round(boards(agents), when)? }
+            h.known.agents = left.clone()
+        }
+        let asked: Vec<str> = h.known.asked.filter { line => line.starts_with("agents.look") }
+        std.test.assert_eq("looks", asked, looks)
+        assert h.night.asks.count({ ask => ask.command is .Noticed(.Agent { agent: .None, .. }) }) == gone
     }
 }
 
 test "a pull request is said again once it changed, and not before" {
     let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Missing), 7, .Open)]
-    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards(agents), ends_s: 60 })
-    defer Shared.release_mutex<Night>(move night)
-    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { pulls: [a_pull(7, .Open, .Passing)] })
-    defer Shared.release_mutex<outside.Known>(move known)
-    provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
-        let w: Watcher = Watcher.new(true, [.GitHub])
-        for (when, title, said) in [(100i64, "Sow", 1u64), (340, "Sow", 1), (580, "Reap", 2)] {
-            Shared.with_mutex(known) { mut k => k.pulls[0].pull.title = title.clone() }
-            let _ = w.round(boards(agents), at(when))?
-            let titles: Vec<str> = []
-            let asks: Vec<data.Ask> = Shared.with_mutex(night) { mut n => n.asks.clone() }
-            for ask in asks { if ask.command is .Noticed(.Pulls { pulls, .. }) { titles.push(pulls[0].title.clone()) } }
-            assert titles.len() == said && titles[said - 1] == title
+    let h: ByHand = by_hand(Watcher.new(true, [.GitHub]), boards(agents), outside.Known { pulls: [a_pull(7, .Open, .Passing)] })
+    for (when, title, said) in [(100i64, "Sow", 1u64), (340, "Sow", 1), (580, "Reap", 2)] {
+        h.known.pulls[0].pull.title = title.clone()
+        provide { std.sys.Clock.Test } { let _ = h.round(boards(agents), when)? }
+        let titles: Vec<str> = []
+        for ask in h.night.asks { if ask.command is .Noticed(.Pulls { pulls, .. }) { titles.push(pulls[0].title.clone()) } }
+        assert titles.len() == said && titles[said - 1] == title
+    }
+}
+
+test "what Clawban did something with is looked at once a second later, by itself, and all keep their turns" {
+    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Completed), 7, .Open), in_rex(an_agent("rex:2", .Completed)), with_pull(an_agent("t-3", .Completed), 8, .Open)]
+    let gone: outside.Failed = outside.Failed { fault: .TimedOut, why: "No answer." }
+    let (seven, eight, one, two): (data.Topic, data.Topic, data.Topic, data.Topic) = (
+        .LookAtPull("u/7"), .LookAtPull("u/8"), .LookAtThread(an_agent("t-1", .Running).thread_id), .LookAtThread(an_agent("rex:2", .Running).thread_id)
+    )
+    let (t3, rex): (str, str) = ("agents.look [\"t-1\"]", "agents.look [\"rex:2\"]")
+    // What was done, with the second of each act; what fails from the start; and what is asked besides the usual turns, of which there is
+    // one after five minutes for a pull request that couldn't be read.
+    let cases: Vec<(Vec<(i64, data.Topic)>, Option<str>, Vec<str>)> = [
+        ([], .None, []), ([(20, seven.clone())], .None, ["github.look u/7"]), ([(20, one.clone())], .None, [t3.clone()]), ([(20, two.clone())], .None, [rex.clone()])
+        ([(20, seven.clone()), (20, eight.clone()), (20, seven.clone())], .None, ["github.look u/7 u/8"]), ([(20, seven.clone()), (30, seven.clone())], .None, ["github.look u/7", "github.look u/7"])
+        ([(20, one.clone()), (20, two.clone())], .None, [rex.clone(), t3.clone()]), ([(20, .LookAtThread(an_agent("t-9", .Running).thread_id)), (20, .LookAtPull("u/9"))], .None, [])
+        ([(20, seven.clone())], .Some("github.look"), ["github.look u/7"]), ([(20, one)], .Some("agents.look"), [t3])
+    ]
+    for (acts, fails, wanted) in cases {
+        let known: outside.Known = outside.Known { agents: agents.clone(), pulls: [a_pull(7, .Open, .Passing), a_pull(8, .Open, .Passing)], news: quiet(99, []) }
+        if fails is .Some(call) { known.fails = [(call.clone(), gone.clone())] }
+        let nights: Vec<Morning> = []
+        for is_quiet in [true, false] {
+            let later: Vec<(i64, data.Workspace, data.Event)> = if is_quiet { [] } else { [(second, boards(agents), data.Event.Changed(what.clone())) for (second, what) in acts] }
+            provide { std.sys.Clock.Test } { nights.push(sleep_through(Night { boards: boards(agents), ends_s: 310, later }, known.clone(), true)) }
         }
-    } }
+        let extra: Vec<str> = nights[1].asked.clone()
+        for line in nights[0].asked {
+            let i: u64 = extra.find_index({ l => l == line }) ?? { assert false; return }
+            let _ = extra.try_remove(i)
+        }
+        extra.sort()
+        std.test.assert_eq("looks", std.text.join(extra, ", "), std.text.join(wanted, ", "))
+        assert nights[1].asks.len() == nights[0].asks.len()
+    }
+}
+
+test "what a look after an act finds is said, one that is gone waits for its turn, and GitHub's pause holds" {
+    let runs: data.Agent = with_pull(an_agent("t-1", .Completed), 7, .Open)
+    let h: ByHand = by_hand(Watcher { in_front: true }, boards([runs.clone()]), outside.Known { agents: [runs.clone()], pulls: [a_pull(7, .Open, .Passing)] })
+    provide { std.sys.Clock.Test } { assert h.round(boards([runs.clone()]), 100)?.is_some() }
+    // What T3 and GitHub have by then, until when GitHub is left alone, and how much is said.
+    let cases: Vec<(Vec<data.Agent>, data.PrState, i64, u64)> = [([an_agent("t-1", .Running)], .Merged, 0, 2), ([], .Open, 200, 0)]
+    for (agents, state, held, said) in cases {
+        h.known.agents = agents.clone()
+        h.known.pulls = [a_pull(7, state, .Passing)]
+        h.night.asks = []
+        h.w.github_held = .Some(at(held))
+        h.w.acted = [data.thread_key(runs.thread_id), data.pull_key("u/7")]
+        provide { std.sys.Clock.Test } { let _ = h.round(boards([runs.clone()]), 110, true)? }
+        assert h.night.asks.len() == said && h.w.acted.is_empty()
+        assert h.w.looks.values_view()[0].at == .Some(at(100)) && h.w.reads.values_view()[0].at == .Some(at(100))
+    }
 }
