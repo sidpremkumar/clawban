@@ -112,7 +112,7 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, known)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting }
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting, stuck: stuck_on(boards, board) }
 }
 
 /// Who has a seat. How their thread is and who is on the way only the engine sees, and it adds that.

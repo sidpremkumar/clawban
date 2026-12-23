@@ -138,7 +138,7 @@ priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.W
             .Due(at) => { card.due_date = at }
             .Labels(labels) => { card.labels = labels.clone() }
             .PrLabels(labels) => {
-                card.pr_label_override = if labels is .Some(own) { .Some(tidy_labels(own)) } else { .None }
+                card.pr_label_override = if labels is .Some(own) { .Some(data.tidy_labels(own)) } else { .None }
                 card.pr_labels = []
             }
             .T3(place) => put(mut card.t3, place)
@@ -150,19 +150,6 @@ priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.W
             .TitleFollowsThread(on) => { card.title_follows_thread = flag(on) }
         }
     }
-}
-
-/// Labels for GitHub: split at commas, trimmed, and each once whatever its case, as it was first spelled.
-priv fn tidy_labels(labels: Vec<str>) -> Vec<str> {
-    let seen: std.Set<str> = std.Set.new()
-    let out: Vec<str> = []
-    for entry in labels {
-        for part in entry.split(",") {
-            let label: str = part.trim()
-            if !label.is_empty() && seen.insert(std.text.lower(label)) { out.push(label) }
-        }
-    }
-    out
 }
 
 /// One that syncs stays, out of sight, until its issue is in Linear's archive.
