@@ -98,6 +98,7 @@ priv fn source(own: Own, wanted: str) -> data.Named needs { outside.Web } fails 
 
 /// Asks for the last `minutes`: an hour when it is 0, and 90 days at most.
 priv fn run_query(own: Own, what: data.CanvasQuery, minutes: u64) -> data.Series needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    if what.sql is .Some(sql) { if !sql.is_empty() && !is_one_select(sql) { fail refused("Only one SELECT is allowed here.") } }
     let source = source(own, what.datasource)?
     let ms = std.num.min(if minutes == 0 { HOUR } else { minutes }, LONGEST) * 60_000
     let parts: Vec<(str, str)> = [
@@ -119,4 +120,53 @@ priv fn run_query(own: Own, what: data.CanvasQuery, minutes: u64) -> data.Series
     let answer = own.asks("ds/query", .Some(body))?
     if error_in(answer) is .Some(words) { fail outside.Failed { fault: .Refused, why: "Grafana couldn't run the query.", quoted: own.quotable(words) } }
     series_in(answer, what.legend.clone() ?? "") ?? fail outside.Failed { fault: .Unreadable, why: "Grafana returned no results." }
+}
+
+/// Whether this is a single SELECT, or a WITH that writes nothing. A guard against slips and careless agents, not the limit itself:
+/// that is what the user of Grafana's data source may do. What it can't be sure of it refuses.
+priv fn is_one_select(sql: str) -> bool {
+    let (at, first, is_over) = (0u64, "", false)
+    while at < sql.len() {
+        let c = sql.byte(at)
+        if is_blank(c) { at += 1; continue }
+        if sql[at..].starts_with("--") { at = behind(sql, at, "\n") ?? sql.len(); continue }
+        if sql[at..].starts_with("/*") { at = behind(sql, at + 2, "*/") ?? return false; continue }
+        // `#` begins a comment for some servers only.
+        if is_over || c == '#' { return false }
+        if c == ';' { is_over = true; at += 1; continue }
+        let end = sql.skip_bytes(at) { b => is_wordy(b) }
+        let word = std.text.ascii_lower_str(sql[at..end].clone())
+        if first.is_empty() {
+            first = word.clone()
+            if first != "select" && first != "with" { return false }
+        }
+        if c == '\'' || c == '"' || c == '`' { at = after_quoted(sql, at) ?? return false; continue }
+        // `$$ … $$` and `$name$ … $name$` are quotes too. Grafana's own `$__interval` has no second one.
+        if c == '$' {
+            let close = sql.skip_bytes(at + 1) { b => is_wordy(b) }
+            if close < sql.len() && sql.byte(close) == '$' { return false }
+        }
+        if first == "with" && word == "insert" { return false }
+        // To the start of the next letter, whichever alphabet it is from.
+        at = if end > at { end } else { sql.skip_bytes(at + 1) { b => b >= 128 && b < 192 } }
+    }
+    !first.is_empty()
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+priv fn is_wordy(b: u8) -> bool { b == '_' || std.text.is_ascii_hexdigit(b) || (b >= 'g' && b <= 'z') || (b >= 'G' && b <= 'Z') }
+
+/// Behind the next `what`.
+priv fn behind(sql: str, from: u64, what: str) -> Option<u64> { .Some(from + (sql[from..].find(what) ?? return .None) + what.len()) }
+
+/// Behind the quote that ends the one at `at`; one with a `\` before it doesn't. A doubled one ends a text and begins the next.
+priv fn after_quoted(sql: str, at: u64) -> Option<u64> {
+    let quote = sql.byte(at)
+    let i = at + 1
+    while i < sql.len() {
+        if sql.byte(i) == '\\' { i += 2; continue }
+        i += 1
+        if sql.byte(i - 1) == quote { return .Some(i) }
+    }
+    .None
 }
