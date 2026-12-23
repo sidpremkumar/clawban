@@ -76,12 +76,27 @@ fn Owner.sidebar_changed(mut o: Owner) -> bool needs { data.BoardRules } {
     is_new
 }
 
-/// In memory only, so a batch that can't be saved keeps them all the same.
-fn Owner.suggest(mut o: Owner, asks: Vec<data.Ask>) needs { data.BoardRules } {
+/// Keeps what the loops saw outside, the user's projects and pull requests. In memory only, so a batch that can't be saved keeps it all
+/// the same. Gives the pages that show other pull requests now, without the sidebar.
+fn Owner.see(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
+    let news: Set<str> = Set.new()
     for ask in asks {
-        if ask.command is .Noticed(.Suggested { projects }) && ask.by == .Clawban {
-            o.projects = projects.clone()
-            if o.sidebar_changed() { o.tell([.Boards]) }
+        if ask.by != .Clawban { continue }
+        if ask.command is .Noticed(.Suggested { projects }) { o.projects = projects.clone() }
+        let .Noticed(.Pulls { pulls, .. }) = ask.command else { continue }
+        for pull in pulls {
+            let key: str = data.pull_key(pull.url)
+            let i: Option<u64> = o.seen.pulls.find_index({ p => data.pull_key(p.url) == key })
+            if i is .Some(n) {
+                if o.seen.pulls[n] == pull { continue }
+                o.seen.pulls[n] = pull.clone()
+            } else { o.seen.pulls.push(pull.clone()) }
+            let _ = news.insert(key)
         }
     }
+    if news.is_empty() { return [] }
+    let (topics, keys): (Vec<data.Topic>, Set<str>) = shown_with(o.boards.value, news)
+    // What nobody has any more was only in the way.
+    o.seen.pulls = o.seen.pulls.filter({ p => keys.contains_str(data.pull_key(p.url)) || news.contains_str(data.pull_key(p.url)) })
+    topics
 }

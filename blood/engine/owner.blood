@@ -81,11 +81,21 @@ pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after
 /// The commands work on a copy, which takes the place of the boards once it is on the disk. So a rule that traps, or a disk
 /// that is full, leaves nothing half done.
 pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
+    let before: u64 = o.last()
+    let topics: Vec<data.Topic> = o.see(asks)
+    let done: Done = o.act_on(asks, at)
+    // What was seen counts whatever became of the asks, and is said once.
+    let told: Vec<data.Event> = o.news(o.name, before, true).events
+    o.tell(topics.filter({ topic => !told.contains(.Changed(topic.clone())) }))
+    if o.sidebar_changed() { o.tell([.Boards]) }
+    done
+}
+
+priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
     // A refusal by its place. One by a rule spoils the copy, for it may have changed a part before: then the rest is done anew
     // without it, so this goes round at most once for each ask.
     let refused: Map<u64, data.Refused> = Map.new()
     o.seen.at = at
-    o.suggest(asks)
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
