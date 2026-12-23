@@ -44,3 +44,10 @@ test "a start says what was picked, and Rex gets no model of T3's" {
     c.skips_ticket = true
     assert !c.start(.T3, true, "").from_ticket && !Choices {}.start(.T3, false, "").from_ticket
 }
+
+test "a project is a place in T3 and a repository one in Rex, which is told who makes its worktrees" {
+    let project = Place.Project { id: base.TextId { text: "p1" }, title: "Boats", folder: "/work/boats" }
+    assert project.in_t3("trunk") == .Some(data.T3Workspace { project_id: base.TextId { text: "p1" }, project_title: "Boats", workspace_root: "/work/boats", base_branch: "trunk" }) && project.in_rex("trunk", true) is .None
+    for uses_clove in [true, false] { assert repo("/work/docks/").in_rex("main", uses_clove) == .Some(data.RexWorkspace { repo_path: "/work/docks/", repo_title: "docks", use_clove: uses_clove }) }
+    assert repo("/work/docks").in_t3("main") is .None
+}

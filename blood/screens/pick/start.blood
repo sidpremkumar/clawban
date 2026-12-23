@@ -52,3 +52,13 @@ pub fn Choices.start(c: Choices, runtime: data.Runtime, has_ticket: bool, extra:
         model: if in_t3 { c.model.clone() } else { .None }, options: if in_t3 { c.options.clone() } else { [] }
     }
 }
+
+/// A project of T3's as the place where agents work, the rest as it is when nobody said anything. `.None` for a repository.
+pub fn Place.in_t3(p: Place, base_branch: str) -> Option<data.T3Workspace> {
+    if p is .Project { id, title, folder } { .Some(data.T3Workspace { project_id: id.clone(), project_title: title.clone(), workspace_root: folder.clone(), base_branch: base_branch.clone() }) } else { .None }
+}
+
+/// The same for a repository in Rex. `uses_clove` has to be said, as in `data.LocalRepo`: Clove makes the worktrees then, and git otherwise.
+pub fn Place.in_rex(p: Place, base_branch: str, uses_clove: bool) -> Option<data.RexWorkspace> {
+    if p is .Repo { path } { .Some(data.RexWorkspace { repo_path: path.clone(), repo_title: p.name(), base_branch: base_branch.clone(), use_clove: uses_clove }) } else { .None }
+}
