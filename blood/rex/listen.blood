@@ -5,8 +5,8 @@ namespace rex
 const AGAIN_MS: u64 = 1_000
 const AGAIN_AT_MOST_MS: u64 = 30_000
 
-/// The one stream of events, kept by whoever listens, who has to `close` it: a program runs for it.
-pub linear struct Ear {
+/// The one stream of events, kept by whoever listens, who has to `rest`: a program runs for it.
+@derive(Copy) pub struct Ear {
     priv program: Option<u64> = .None
     /// On the clock.
     priv again_at: u64 = 0
@@ -29,7 +29,7 @@ pub fn Ear.hear(mut ear: Ear, state: Shared<std.sync.Mutex<Known>>, wait_ms: u64
         }
         let run = outside.Run { tool: "rex", args: ["--autostart=false", "events", "--all", "--json"], reads: true }
         ear.program = .Some(outside.Programs.follow(run) catch { e => { ear.pause(); return Heard { trouble: .Some(e) } } })
-        heard.missed = true
+        return Heard { missed: true }
     }
     let .Some(program) = ear.program else { return heard }
     let line = outside.Programs.next_line(program, wait_ms) catch { e => {
@@ -52,8 +52,15 @@ priv fn Ear.pause(mut ear: Ear) needs { std.sys.Clock } {
     ear.pause_ms = std.num.min<u64>(ear.pause_ms * 2, AGAIN_AT_MOST_MS)
 }
 
-/// Ends the stream.
-pub fn Ear.close(move ear: Ear) needs { outside.Programs } {
-    let Ear { program: running, .. } = move ear
-    if running is .Some(program) { outside.Programs.stop(program) }
+/// `state` is the one that [[Rex]] has, so that it knows how a program ended. The lock isn't held while it waits: there is one listener.
+pub layer Stirring(state: Shared<std.sync.Mutex<Known>>, ear: Shared<std.sync.Mutex<Ear>>): outside.RexStirs needs { outside.Programs, std.sys.Clock } {
+    fn next(wait_ms: u64) -> outside.Stirs fails { outside.Failed } {
+        let own: Ear = Shared.with_mutex(ear) { mut e => e }
+        let heard = own.hear(state, wait_ms)
+        Shared.with_mutex(ear) { mut e => e = own }
+        if heard.trouble.clone() is .Some(why) { fail why }
+        outside.Stirs { missed: heard.missed, all: [match event { .Ended { block, .. } => outside.Stir { block: block.clone(), closed: false }, .Closed { block } => outside.Stir { block: block.clone(), closed: true } } for event in heard.events] }
+    }
+    /// Ends the stream.
+    fn rest() { if (Shared.with_mutex(ear) { mut e => std.mem.replace(mut e, Ear {}).program }) is .Some(program) { outside.Programs.stop(program) } }
 }

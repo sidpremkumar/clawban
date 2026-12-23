@@ -20,32 +20,41 @@ const LISTENS: str = "--autostart=false events --all --json"
 test "listening goes on after the stream ends, and an end is known at once" {
     let ended = "{\"type\":\"session_event\",\"payload\":{\"session_id\":\"session:01\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"$BLOCK\",\"name\":\"child_exited\",\"payload\":{\"exit_code\":7}}}}}"
     let closed = "{\"type\":\"block_closed\",\"block_id\":\"$BLOCK\"}"
-    let left = Shared.new_mutex<Vec<str>>(["not json", "none", ended, "end", closed, "end", "end", "end"])
+    let left = Shared.new_mutex<Vec<str>>(["not json", "none", ended.clone(), "end", closed.clone(), "end", "end", "end"])
+    defer Shared.release_mutex<Vec<str>>(move left)
     let asked = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
     let known = Shared.new_mutex<Known>(Known {})
+    defer Shared.release_mutex<Known>(move known)
     provide { Streams(left, asked), std.sys.Clock.Test } {
         let ear = Ear.new()
         let ended_it: Heard = Heard { trouble: .Some(outside.Failed { fault: .Unreachable, why: "It ended." }) }
-        assert ear.hear(known, 0) == Heard { missed: true } && ear.hear(known, 0) == Heard {}
+        assert ear.hear(known, 0) == Heard { missed: true } && ear.hear(known, 0) == Heard {} && ear.hear(known, 0) == Heard {}
         assert ear.hear(known, 0) == Heard { events: [.Ended { block: BLOCK.clone(), code: 7 }] } && end_of(known, BLOCK) == .Some(End { code: 7, at: base.Moment { ms: 0 } })
         assert ear.hear(known, 0) == ended_it
         // A second later it listens again, and says that something may have been missed.
         assert ear.hear(known, 60_000) == Heard {} && std.sys.Clock.now() == 1_000 * MS
-        assert ear.hear(known, 0) == Heard { events: [.Closed { block: BLOCK.clone() }], missed: true }
+        assert ear.hear(known, 0) == Heard { missed: true } && ear.hear(known, 0) == Heard { events: [.Closed { block: BLOCK.clone() }] }
         // Streams without a word make it wait longer each time, up to half a minute.
         let waits: Vec<u64> = []
         for _ in 0..7 {
-            let _ = ear.hear(known, 0)
+            for _ in 0..2 { let _ = ear.hear(known, 0) }
             let start = std.sys.Clock.now()
             let _ = ear.hear(known, 60_000)
             waits.push((std.sys.Clock.now() - start) / (1_000 * MS))
         }
         assert waits == [1, 2, 4, 8, 16, 30, 30]
-        let _ = ear.hear(known, 0)
-        Ear.close(move ear)
+        // The service says the same of a stream, fails once, and ends its program when it rests.
+        Shared.with_mutex(left) { mut l => for line in [ended, closed, "end"] { l.push(line.clone()) } }
+        let own = Shared.new_mutex<Ear>(Ear.new())
+        defer Shared.release_mutex<Ear>(move own)
+        provide { Stirring(known, own) } {
+            let stir: fn(bool) -> outside.Stirs = { closed => outside.Stirs { all: [outside.Stir { block: BLOCK.clone(), closed }] } }
+            assert outside.RexStirs.next(0)? == outside.Stirs { missed: true } && outside.RexStirs.next(0)? == stir(false) && outside.RexStirs.next(0)? == stir(true)
+            assert (try outside.RexStirs.next(0)).is_err() && outside.RexStirs.next(1_000)? == outside.Stirs {} && outside.RexStirs.next(0)?.missed
+            outside.RexStirs.rest()
+        }
+        assert Shared.with_mutex(asked) { mut all => all[all.len() - 2..] == [LISTENS, "stop ${all.len() - 1}"] }
     }
     assert Shared.with_mutex(asked) { mut all => all[..3] == [LISTENS, "stop 1", LISTENS] }
-    Shared.release_mutex<Vec<str>>(move left)
-    Shared.release_mutex<Vec<str>>(move asked)
-    Shared.release_mutex<Known>(move known)
 }
