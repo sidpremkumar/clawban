@@ -34,7 +34,7 @@ test "without a scene it lists them, and a wrong one is never measured as someth
     provide { std.sys.MemFs } {
         assert open(.None, .None, .None)?.scene is .None
         assert open(.None, .None, .Some("chat"))?.scene is .Some(.Chat)
-        let unknown = "there are board, chat and spinner"
+        let unknown = "there are board, chat, spinner, sidebar and both"
         assert why_not(.Some("bord"), .Some("/data"), .None) == "no scene bord; $unknown"
         assert why_not(.Some(""), .Some("/data"), .None) == "no scene ; $unknown"
         assert why_not(.None, .None, .Some("bord")) == "no scene bord; $unknown"
@@ -112,6 +112,37 @@ test "what the measuring script points at is where the Rust app has it" {
     assert settle(mut a, mut scene, mut sh) && !a.s.chat[0].place().1
     scene.input(mut a, .Wheel { x: 700.0, y: 400.0, dy: 9000.0 })
     assert a.s.chat[0].place().1
+}
+
+test "the sidebar's scene does what its commands say, and its menus come after a layout" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Sidebar), [], true) }
+    let scene = ui.Scene.open<Msg>(4096, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let new = place(scene, a.s.sidebar.s.new_id())
+    let (x, y) = (new.x + 5.0, new.y + 5.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { scene.input(mut a, ev) }
+    assert settle(mut a, mut scene, mut sh)
+    let cmds = ui.Cmds.new<Msg>()
+    let asks = shell.App.asks(mut a.s)
+    assert asks.len() == 1 && asks[0] is .Menu { y: at, menu, .. } && at > y && menu.lines().contains("New Section…")
+    // What lies over the window has room there: the name at the pointer, and a question, which has the keyboard.
+    let chores = place(scene, a.s.sidebar.s.board_id(id(2)))
+    for ev in [ui.Input.Move { x: 50.0, y: chores.y + 5.0 }, ui.Input.Down { x: 50.0, y: chores.y + 5.0 }, ui.Input.Move { x: 60.0, y: 378.0 }] { scene.input(mut a, ev); assert settle(mut a, mut scene, mut sh) }
+    let above = ui.key("window").child("scene").child("all").child("above")
+    let chip = place(scene, above.child("chip").child("card"))
+    assert chip.x > 60.0 && chip.y > 378.0 && chip.w > 40.0 && chip.h > 15.0
+    scene.input(mut a, .Cancel)
+    a.s.sidebar.on(.Ask(.Delete(id(2))), mut cmds)
+    assert settle(mut a, mut scene, mut sh)
+    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { scene.input(mut a, .Focus { id: key }) } }
+    assert settle(mut a, mut scene, mut sh)
+    let panel = above.child("question").child("place").child("panel")
+    assert place(scene, panel).x > 300.0 && scene.focused() == panel.child("foot").child("cancel").child("press")
+    a.s.sidebar.on(.Cancel, mut cmds)
+    for what in [sidebar.In.File { board: id(2), section: .Some(id(22)) }, sidebar.In.DeleteSection(id(21))] { a.s.sidebar.on(what.clone(), mut cmds) }
+    assert settle(mut a, mut scene, mut sh) && a.s.sidebar.page.sections.len() == 1
+    assert a.s.sidebar.page.boards[7].id == id(2) && a.s.sidebar.page.boards[7].section == .Some(id(22))
 }
 
 test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {

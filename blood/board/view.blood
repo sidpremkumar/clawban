@@ -25,9 +25,9 @@ priv const LEANS: ui.motion.Token = ui.motion.Token {
 /// the place is as large as the gap it lies on, so that a press there catches it.
 priv fn Board.place(b: Board) -> ui.Size { if b.drag is .Landing { .. } { b.held } else { ui.Size { w: 1.0, h: 1.0 } } }
 
-/// The whole board, in the box it is called in. `key` is the last part of `b.at`.
+/// The whole board, in the box it is called in, whose edges cut off also what is in hand. `key` is the last part of `b.at`.
 pub fn draw(mut v: ui.View<In>, key: str, b: Board, t: kit.Theme) {
-    v.stack(key, ui.Box.fill()) { mut v =>
+    v.stack(key, ui.Box { style: v.style(ui.Style { clip_children: true }), ..ui.Box.fill() }) { mut v =>
         let out = b.column_out()
         let open: Option<Slot> = if b.drag.floats() is .Some(h) && h.column { b.drag.gap() } else { .None }
         let look = kit.ScrollLook { bars: b.bars }
