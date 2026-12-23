@@ -78,7 +78,7 @@ pub fn Theme.paint(t: Theme, kind: Kind, tint: Option<Srgb>, on: bool) -> Paint 
             t.shades_of(t.wash(0.03), t.wash(0.08), t.wash(0.12), t.color(.HairlineStrong), picked_edge, text, text, RADIUS_MD)
         }
         .Bare => {
-            let quiet = if tinted { Srgb { a: written.a * 0.85, ..written } } else { t.shade(.TextDim) }
+            let quiet = if tinted { written.faded(0.85) } else { t.shade(.TextDim) }
             if on && tinted { t.shades_of(t.laid(written, 0.14), t.laid(written, 0.18), t.laid(written, 0.22), t.laid(written, 0.45), t.laid(written, 0.45), written, written, RADIUS_SM) }
             else if on { t.shades_of(picked, picked, t.wash(0.16), picked_edge, picked_edge, text, text, RADIUS_SM) }
             else if tinted { t.shades_of(clear, t.laid(written, 0.09), t.laid(written, 0.14), clear, clear, quiet, written, RADIUS_SM) }
