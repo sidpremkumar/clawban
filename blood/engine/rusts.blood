@@ -33,13 +33,9 @@ priv fn read(bytes: Vec<u8>) -> Vec<RustBatch> fails { data.Refused } {
     out.filter({ b => !b.lines.is_empty() })
 }
 
-priv fn has_thread(who: data.Coordinator, thread: base.TextId<base.of.Thread>) -> bool {
-    if who.runs_in() == .T3 { data.same_thread(who.thread_id, thread) } else { who.thread_id == thread }
-}
-
 /// The board and the seat of a thread, a mission's mate first.
 fn seat_of(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> Option<(base.Id<base.of.Board>, data.Seat)> {
-    let (board, seat, _) = seat_by(boards, { who => has_thread(who, thread) })?
+    let (board, seat, _) = seat_by(boards, { who => data.same_thread(who.thread_id, thread) })?
     .Some((board, seat))
 }
 
