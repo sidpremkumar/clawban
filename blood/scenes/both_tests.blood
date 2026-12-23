@@ -54,6 +54,26 @@ test "a click in the sidebar shows its board, and each board and the chat are ke
     assert titles(a.s) == home && a.s.chat.len() == 0 && a.s.board.at == board_of([]).at
 }
 
+test "a card in hand, its shadow and its claw end where the captain's panel begins" {
+    let sh = ui.Window.headless(.Dark)
+    let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
+    let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let (all, from) = (place(scene, a.s.board.at), place(scene, a.s.board.card_id(board.Slot { col: 0, ix: 0 })))
+    let (x, y) = (from.x + 20.0, from.y + 10.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Move { x: x + 20.0, y: y + 20.0 }, ui.Input.Move { x: all.x + all.w - 60.0, y: y + 200.0 }] {
+        scene.input(mut a, ev)
+        assert settle(mut a, mut scene, mut sh)
+    }
+    let held = place(scene, a.s.board.at.child("held"))
+    assert held.x + held.w > all.x + all.w + 100.0
+    for key in ["held", "claw"] {
+        let .Some(n) = scene.slab.v.decl.find(a.s.board.at.child(key)) else { assert false; return }
+        assert scene.slab.shown.clip[n.to_u64()] == all
+    }
+    assert !kit.CanvasUse.of(scene).lost
+}
+
 test "what the Mac is set to reaches all three, and stays with the next board and scene" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Both), few_columns(), true) }
