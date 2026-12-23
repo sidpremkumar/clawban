@@ -6,13 +6,7 @@ const FIRST_DAY: base.Span = base.Span { ms: 20_000 }
 const DAY_EVERY: base.Span = base.Span { ms: 600_000 }
 const SUGGEST_EVERY: base.Span = base.Span { ms: 900_000 }
 
-/// The time on the user's Mac.
-pub shareable service Zone {
-    /// How far it is ahead of UTC now. It changes with a journey, and in spring and autumn.
-    fn minutes() -> i64;
-}
-
-pub bundle Syncs = { data.Engine, outside.Linear, Zone, std.sys.Clock }
+pub bundle Syncs = { data.Engine, outside.Linear, std.sys.Clock }
 
 /// A pass whose changes are on their way to Linear: what the board was linked to, and what went wrong with its missions.
 struct Sending { board: base.Id<base.of.Board>, link: data.LinearLink, trouble: Option<str> }
@@ -130,7 +124,7 @@ fn Syncer.read_teams(mut s: Syncer) needs { data.Engine, outside.Linear } fails 
 fn Syncer.fill_day(mut s: Syncer, boards: data.Workspace) -> Option<base.Moment> needs { Syncs } fails { data.Gone } {
     let now: base.Moment = moment()
     s.day_next = .Some(not_after(s.day_next, now.plus(DAY_EVERY)) ?? now.plus(FIRST_DAY))
-    let day: str = now.plus(base.Span.minutes(Zone.minutes())).day()
+    let day: str = now.plus(base.Span.seconds(std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0)).day()
     let is_there: bool = boards.boards.any { b => if b.value.due_today is .Some(link) { link.value.day == day } else { false } }
     let is_wanted: bool = is_there || (if settings_page()? is .Some(page) { page.settings.due_today.value.auto } else { false })
     if s.is_off || !is_wanted { return .None }

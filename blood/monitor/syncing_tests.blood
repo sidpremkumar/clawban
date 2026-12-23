@@ -2,7 +2,13 @@
 namespace monitor
 
 const NO_LINEAR: outside.Failed = outside.Failed { fault: .NotReady, why: "Linear isn't connected." }
-layer Zoned(ahead: i64): Zone { fn minutes() -> i64 { ahead } }
+/// The clock below it, on a Mac that is `ahead` minutes ahead of UTC.
+layer Zoned(ahead: i64): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp { std.sys.Clock.wall() }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { ahead * 60 }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
 
 /// What the engine was told, a word each, and what Linear was asked.
 priv struct Synced { told: Vec<str>, wakes: u64, asked: Vec<str> }
@@ -23,7 +29,7 @@ priv fn sync_through(night: Night, known: outside.Known, ahead: i64 = 0) -> Sync
     defer Shared.release_mutex<Night>(move there)
     let linear: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(known.clone())
     defer Shared.release_mutex<outside.Known>(move linear)
-    provide { Sleeps(there), outside.FakeLinear(linear), Zoned(ahead) } { keep_synced() }
+    provide { Zoned(ahead) } { provide { Sleeps(there), outside.FakeLinear(linear) } { keep_synced() } }
     let asked: Vec<str> = Shared.with_mutex(linear) { mut k => k.asked.clone() }
     Shared.with_mutex(there) { mut n => Synced { told: [word(ask.command) for ask in n.asks], wakes: n.wakes, asked } }
 }
