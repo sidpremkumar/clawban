@@ -86,7 +86,7 @@ impl Lookups for ThisMac {
     }
 
     fn rex_session(&self, session: &RexSessionId) -> Result<Inspection, RexError> {
-        self.rex_client.inspect(session)
+        self.rex_client.inspect_readable(session)
     }
 
     fn linear(&self) -> Option<LinearReader> {
