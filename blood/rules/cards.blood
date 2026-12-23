@@ -182,7 +182,9 @@ priv fn delete_card(mut boards: data.Workspace, id: base.Id<base.of.Card>) fails
             boards.boards[b].value.due_today = .Some(day)
         }
     }
-    if boards.cards[i].value.linear.is_some() && !(boards.cards[i].value.local_only ?? false) {
+    // Also one whose issue is only being made: it would come back as a new card. On a board of the user's own a card has let go of its issue.
+    let has_issue: bool = boards.cards[i].value.linear.is_some() || (boards.boards[b].value.linear.is_some() && boards.makes_issue(id).is_some())
+    if has_issue && !(boards.cards[i].value.local_only ?? false) {
         boards.cards[i].value.pending_archive = true
     } else {
         let _ = boards.cards.try_remove(i)

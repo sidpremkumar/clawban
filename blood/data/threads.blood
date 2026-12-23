@@ -74,6 +74,13 @@ namespace data
     pub state: base.TextId<base.of.LinearState>, pub team: base.TextId<base.of.LinearTeam>, pub title: str
 }
 
+/// The link a card gets to it. Who has it is what the issue says, also when that is nobody.
+pub fn Issue.to_link(issue: Issue) -> json.Kept<IssueLink> {
+    let link: IssueLink = issue.link.clone()
+    link.assignee = if issue.assignee is .Some(person) { .Some(json.keep(person.clone())) } else { .None }
+    json.keep(link)
+}
+
 /// What to change of an issue, or what a new one says; `.None` leaves it. An empty `milestone` or `project` takes the issue out
 /// of the one it is in.
 @derive(std.Json, Eq) pub struct IssueChange {
@@ -121,6 +128,19 @@ namespace data
     pub more: str = "", pub name: str
     /// Its page in Linear.
     pub url: Option<str> = .None
+}
+
+/// Of a state of Linear's: the kind of column it is. In Progress and In Review are both "started" there, and only the name tells
+/// them apart.
+pub fn Named.column_role(state: Named) -> ColumnRole {
+    match state.more {
+        "triage" => .Triage
+        "backlog" => .Backlog
+        "started" => if std.text.lower(state.name).contains("review") { .Review } else { .InProgress }
+        "completed" => .Done
+        "canceled" => .Canceled
+        _ => .Todo
+    }
 }
 
 @derive(std.Json, Eq) pub struct Series {

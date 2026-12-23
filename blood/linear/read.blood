@@ -1,0 +1,14 @@
+/// What a sync reads of one board.
+namespace linear
+
+/// All of it or a failure: a part would take cards away. Only milestones may be missing, which then change nothing; they are asked
+/// for when a mission of the board syncs with one. `read_at` is from before the first request.
+pub fn read(board: base.Id<base.of.Board>, link: data.LinearLink, wants_milestones: bool) -> data.Noticed needs { outside.Linear, std.sys.Clock } fails { outside.Failed } {
+    let read_at: base.Moment = base.Moment.at(std.sys.Clock.wall())
+    let states: Vec<data.Named> = outside.Linear.names(.LinearStates { team: link.team_id.text.clone() })?
+    let milestones: Option<Vec<data.Named>> = .None
+    if wants_milestones && link.project_id is .Some(project) { milestones = (try outside.Linear.names(.LinearMilestones { project: project.text.clone() })).ok() }
+    let project: Option<str> = link.project_id.clone().map({ move p => p.text })
+    let issues: Vec<data.Issue> = outside.Linear.issues(.Of { team: link.team_id.text.clone(), project })?
+    .Issues { board, issues, states, milestones, read_at }
+}
