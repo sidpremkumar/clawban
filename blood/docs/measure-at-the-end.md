@@ -19,7 +19,7 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
 - **4a, engine and MCP server:** `quick`, `extra` and `idle`, three rounds, 75 seconds to 2.5 minutes, no window. At 200% of a core or more
   for the rest of the Mac a case is spoiled and repeated once. How: [the proof's README](../proofs/engine-mcp/README.md#still-to-measure).
 - **6c, the engine with 5,000 cards:** its memory, and the time and CPU of reads and changes, beside the same with 200 cards. No window, about half a minute.
-  The script is `scripts/engine/measure.py` on the branch of 6c.
+  The script is `scripts/engine/measure.py` on the branch of 6c. Every save copies, compares and writes all boards: see what that takes.
 
 **CPU only on a calm Mac:** the rest of the Mac under 150% of a core on average, and never over 200%. This comes on top of the limits
 in the scripts. Memory and frames at rest can be taken on a busy Mac, with `measure.sh --memory`.

@@ -80,7 +80,7 @@ priv fn Server.wake(s: Server) -> u64 { if s.has_app() { FOREVER } else { (s.alo
 
 priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } {
     loop {
-        let fd: std.os.Fd = std.sys.Unix.accept(listener) catch { std.sys.IoError { .. } => return }
+        let .Some(fd) = hub.accept(listener) else { return }
         let who: Option<Peer> = Who.is_there(fd.borrow())
         let id: Option<u64> = hub.add(move fd, if who.is_some() { MOST_CONNECTIONS } else { 0 })
         if id is .Some(id) && who is .Some(peer) { s.guests.insert(id, Guest { program: peer.program }) }
