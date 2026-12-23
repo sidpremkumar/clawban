@@ -142,19 +142,19 @@ fn sitting_in(in_rex: bool) -> data.Coordinator fails { std.json.Bad } {
 test "the one before goes only once the new one has the seat, and a thread that left no handoff stays to be read" {
     let coordinator: outside.Launch = launch(.None)
     let begun: Vec<str> = ["chairs.chair", "passes.issue", "agents.start /work/garden - $TOKEN", "passes.activate cb_new b", "chairs.ended well"]
-    let (close, end): (str, str) = ("agents.act old {\"Settle\":{\"0\":true}}", "passes.revoke cb_1")
+    let (close, go, end): (str, str, str) = ("agents.act old {\"Settle\":{\"0\":true}}", "agents.act old \"LetGo\"", "passes.revoke cb_1")
     let left: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "a.md", session_id: text_id("old"), written_at: AT }
     // Whether the one before is in Rex, whether it left a handoff, and what is done to it.
-    let cases: Vec<(bool, bool, Vec<str>)> = [(false, false, []), (false, true, [close.clone()]), (true, false, [close.clone(), end.clone()]), (true, true, [close.clone(), end.clone()])]
+    let cases: Vec<(bool, bool, Vec<str>)> = [(false, false, []), (false, true, [close.clone()]), (true, false, [go.clone(), end.clone()]), (true, true, [go.clone(), end.clone()])]
     for (in_rex, has_left, after) in cases {
         let offer: Chair = .Free { launch: coordinator.clone(), was: .Some(sitting_in(in_rex)?), handoff: if has_left { .Some(left.clone()) } else { .None }, has_minion: true }
         let came: Seen = seats_on(offer, .Captain, [])?
         assert came.asked.slice(0, 5) == begun && came.asked.slice(5, came.asked.len()) == after && came.failed.is_empty()
         assert came.told.len() == 1 && came.told[0] is .Crew { was: .Some(was), now, handoff, .. } && was.text == "old" && now.instructions_version == .Some(data.INSTRUCTIONS) && handoff.is_some() == has_left
-        // One that can't be closed has lost its token all the same, and the new one stays.
+        // One that Clawban can't let go of has lost its token all the same, and the new one stays.
         if in_rex {
             let open: Seen = seats_on(offer, .Captain, [("agents.act old", .TimedOut)])?
-            assert open.asked == came.asked && open.failed.len() == 1 && open.failed[0].1.why.contains("couldn't be closed")
+            assert open.asked == came.asked && open.failed.len() == 1 && open.failed[0].1.why.contains("couldn't let go")
             assert seats_on(offer, .Captain, [("agents.act old", .NotFound)])?.failed.is_empty()
         }
     }
@@ -179,7 +179,7 @@ test "a start that fails leaves whoever sits there, and the mission hears of it 
     assert asked.asked == ["chairs.chair", "chairs.ended Not yet."] && asked.failed.len() == 1
 }
 
-test "a pane whose captain is taken off the board is closed, and its token ends" {
+test "a pane whose captain is taken off the board goes on without Clawban, and its token ends" {
     provide { Real } {
         let o: Owner = with_missions()?
         for in_rex in [true, false] {
@@ -187,7 +187,7 @@ test "a pane whose captain is taken off the board is closed, and its token ends"
             o.boards.value.boards[0].value.captain = .Some(json.keep(old.clone()))
             let done: Done = o.act_all([data.Ask { change: "off $in_rex", by: .User, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: .None }) }], AT)
             assert done.answers[0].is_ok() && o.boards.value.boards[0].value.captain.is_none() && done.after.len() == (if in_rex { 1 } else { 0 })
-            if in_rex { assert does(done.after, true, outside.Known {})?.asked == ["agents.act old {\"Settle\":{\"0\":true}}", "passes.revoke cb_1"] }
+            if in_rex { assert does(done.after, true, outside.Known {})?.asked == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] }
         }
     }
 }

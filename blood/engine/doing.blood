@@ -48,6 +48,7 @@ fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
 priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     match errand.command {
         .Agent(.Settle { card, settled, remove_worktree }) => settle(card, settled, remove_worktree, errand.by_user)?
+        .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, reset_loop, .. }) => send_on(errand, thread, text, reset_loop)?
         .Crew(.Settle { board, seat, settled }) => {
@@ -57,7 +58,7 @@ priv fn done(errand: Errand) -> Result<(), outside.Failed> needs { Reach } fails
             try outside.Agents.act(who.thread_id, .Settle(settled), errand.by_user)
         }
         .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => seat_one(errand.command, board, seat)?
-        .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who) } else { .Ok(()) }
+        .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
         _ => try simply(errand)
     }
 }
@@ -114,7 +115,7 @@ priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data
 }
 
 /// The worktree Clawban made for an agent in Rex. T3 Code looks after its own, and an agent may work in the project's folder.
-priv fn own_worktree(agent: data.Agent) -> Option<str> {
+fn own_worktree(agent: data.Agent) -> Option<str> {
     if agent.runs_in() == .Rex && agent.rex is .Some(pane) && pane.value.worktree_kind != .None { agent.worktree_path.clone() } else { .None }
 }
 

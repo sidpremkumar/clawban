@@ -20,9 +20,11 @@ pub enum Wish {
     /// For `InChairs`.
     Chair(data.Command)
     Seated { board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str> }
+    Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
+    CardEnded(base.Id<base.of.Card>)
 }
 
-pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Done, Not(outside.Failed) }
+pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Done, Not(outside.Failed) }
 
 fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
 
@@ -141,6 +143,8 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .Free { who, has_left } => { o.take_back(who, has_left, at); .Done }
         .Saw(found) => { o.saw(found); .Done }
         .Chair(command) => match (try o.chair(command, at)) { .Ok(chair) => .Chair(chair.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
+        .Card { card, how, by_user, ticket } => match (try o.ready(card, how, by_user, ticket)) { .Ok(ready) => .Ready(ready.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
+        .CardEnded(card) => { o.end_card(card); .Done }
         .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
     }
 }

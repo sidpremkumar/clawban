@@ -103,7 +103,7 @@ fn seat_one(command: data.Command, board: base.Id<base.of.Board>, seat: data.Sea
     let trouble: Option<str> = if came is .Err(why) { .Some(in_words(why)) } else { .None }
     if trouble is .Some(why) && seat is .MissionMate(mission) && boards_now()? is .Some(boards) && seated(boards, board, seat).0.is_none() { tell(.MateFailed { mission, why: why.clone() })? }
     Chairs.ended(board, seat, trouble)
-    match came { .Ok(.Some(old)) => leave(old), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
+    match came { .Ok(.Some(old)) => leave(old.thread_id, old.rex), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
 }
 
 /// Who has to go now that somebody else has the seat, if any.
@@ -122,13 +122,14 @@ priv fn fill(command: data.Command, board: base.Id<base.of.Board>, seat: data.Se
     if sit_down(board, seat, thread, now, handoff)? is .Err(why) { return .Err(why) }
     // A minion that came or left while the captain started isn't in what the captain was told, so it is told all of it again.
     if seat == .Captain && boards_now()? is .Some(boards) && seated(boards, board, .Minion).0.is_some() != has_minion { tell(.Instructed { board, seat, thread: now.thread_id, version: 0 })? }
-    // A thread in T3 Code that broke or was put aside stays for the user to read. A pane is only in the way.
+    // A thread in T3 Code that broke or was put aside stays for the user to read.
     .Ok(if was is .Some(old) && (handoff.is_some() || old.rex.is_some()) { was } else { .None })
 }
 
-/// For one that has lost the seat. Its token ends in any case.
-fn leave(old: data.Coordinator) -> Result<(), outside.Failed> needs { outside.Agents, Passes } {
-    let came: Result<(), outside.Failed> = try outside.Agents.act(old.thread_id, .Settle(true), false)
-    if old.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
-    if came is .Err(why) && why.fault != .NotFound { .Err(outside.Failed { fault: why.fault, why: "Whoever had the seat before couldn't be closed: ${why.why}", quoted: why.quoted.clone() }) } else { .Ok(()) }
+/// For one that has lost its seat or its card to another. A pane goes on without Clawban, and a thread is put aside. The token ends in
+/// any case.
+fn leave(old: base.TextId<base.of.Thread>, rex: Option<json.Kept<data.RexPane>>) -> Result<(), outside.Failed> needs { outside.Agents, Passes } {
+    let came: Result<(), outside.Failed> = try outside.Agents.act(old, if rex.is_some() { .LetGo } else { .Settle(true) }, false)
+    if rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
+    if came is .Err(why) && why.fault != .NotFound { .Err(outside.Failed { fault: why.fault, why: "The new one is there, but Clawban couldn't let go of the one before: ${why.why}", quoted: why.quoted.clone() }) } else { .Ok(()) }
 }

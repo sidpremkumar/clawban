@@ -182,8 +182,11 @@ budget in `scripts/budget.txt`.
   nothing more until `crew` has reported it as settled.
 - **A coordinator starts** from the boards as they are when it is its turn: whoever carries out a `Crew.Start` or a `Crew.Replace` asks
   `Chairs` for the start, and says there when it is over. Nobody else is started for the seat meanwhile. Whoever sits there keeps the seat
-  until the new one runs; then its token ends, and its pane is closed, or its thread put aside when it left a handoff. A minion that
+  until the new one runs; then its token ends, and its pane goes on
+  without Clawban, or its thread is put aside when it left a handoff. A minion that
   starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
+- **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
+  ticket it starts only when the issue that was read is still the card's.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may

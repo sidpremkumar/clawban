@@ -83,17 +83,20 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
         let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
+        let seen: data.Seen = o.seen.clone()
         let is_spoilt: bool = for i in 0..asks.len() {
             if refused.lookup(i) is .Some(why) {
                 answers.push(.Err(why))
                 continue
             }
             let made: bool = false
-            let came = try { make(mut next, o.settings, asks[i], o.seen, mut made, mut after, mut moves)? }
+            let came = try { make(mut next, o.settings, asks[i], seen, mut made, mut after, mut moves)? }
             if came is .Err(why) {
                 refused.insert(i, why.clone())
                 if made { break true }
             }
+            // The rules see it at the next ask: no two agents start in one folder side by side.
+            for errand in after { if errand.command is .Agent(.Start { card, .. }) && !seen.starting.contains(card) { seen.starting.push(card) } }
             answers.push(move came)
         } else { false }
         if is_spoilt { continue }

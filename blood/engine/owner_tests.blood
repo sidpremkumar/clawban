@@ -358,11 +358,12 @@ layer Rewrites: data.BoardRules {
 test "a start that the rules put in another form is still the user's, and nothing else that follows from it" {
     let quick: data.Command = .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: digs(.Some("Dig")) })
     let crew: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: digs(.Some("Dig")) })
-    for (command, theirs) in [(quick, 0u64), (crew, 1)] {
+    for (command, theirs) in [(quick, 1u64), (crew, 2)] {
         for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Clawban] {
             provide { files.Fake, Rewrites, NoMissions, Syncs, Plain, OnThisMac } {
                 let o: Owner = opened("one")?
                 let done: Done = o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT)
+                // The minion's comes first.
                 assert done.after.len() == 5
                 for i in 0..5u64 { assert done.after[i].by_user == (by == .User && i == theirs) }
             }

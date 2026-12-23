@@ -32,12 +32,19 @@ fn Owner.is_starting(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -
 /// under way already reads so in the answer.
 fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut answers: Vec<Result<data.Answer, data.Refused>>, at: base.Moment) -> Vec<Errand> {
     let (minions, out, asked): (Vec<Errand>, Vec<Errand>, Vec<(base.Id<base.of.Board>, data.Seat)>) = ([], [], [])
+    let cards: Vec<base.Id<base.of.Card>> = []
     for i in 0..asks.len() {
-        let (.Some(one), .Ok(answer)) = (seat_for(asks[i].command), answers[i].clone()) else { continue }
-        if o.is_starting(one.0, one.1) || asked.contains(one) {
-            answer.notes.push("The ${seat_in_words(o.boards.value, one.0, one.1)} is being started already.")
-            answers[i] = .Ok(answer)
-        } else { asked.push(one) }
+        let .Ok(answer) = answers[i].clone() else { continue }
+        let late: Option<str> = .None
+        if asks[i].command is .Agent(.Start { card, .. }) {
+            if o.seen.starting.contains(card) || cards.contains(card) { late = .Some("That card's agent") } else { cards.push(card) }
+        }
+        if seat_for(asks[i].command) is .Some(one) {
+            if o.is_starting(one.0, one.1) || asked.contains(one) { late = .Some("The ${seat_in_words(o.boards.value, one.0, one.1)}") } else { asked.push(one) }
+        }
+        let .Some(who) = late else { continue }
+        answer.notes.push("$who is being started already.")
+        answers[i] = .Ok(answer)
     }
     for errand in errands {
         if seat_for(errand.command) is .Some((board, seat)) {
@@ -48,6 +55,7 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
             o.starts.push(Begun { board, seat, is_asked })
             o.tell([.Board(board), .Health])
         }
+        if errand.command is .Agent(.Start { card, .. }) && !o.begin_card(card) { continue }
         // The minion first, so that a captain who starts along with it hears of it.
         if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) { out.push(errand.clone()) }
     }
@@ -108,6 +116,10 @@ pub shareable service Chairs {
     fn chair(command: data.Command) -> Chair fails { outside.Failed };
     /// It is over: `Owner.start_ended`.
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>);
+    /// For an `Agent.Start` that is under way.
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed };
+    /// It is over, also after a time limit or a trap: until then no other agent starts on the card.
+    fn card_ended(card: base.Id<base.of.Card>);
 }
 
 pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
@@ -115,6 +127,10 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
         match wished(desk, bell, .Chair(command.clone()))? { .Chair(it) => it, .Not(why) => fail why, _ => fail gone_now() }
     }
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) { let _ = (try wished(desk, bell, .Seated { board, seat, trouble: trouble.clone() })).is_ok() }
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } {
+        match wished(desk, bell, .Card { card, how: how.clone(), by_user, ticket: ticket.clone() })? { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
+    }
+    fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
 }
 
 fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {
