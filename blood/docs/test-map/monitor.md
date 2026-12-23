@@ -67,7 +67,7 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `how_a_pane_ended_outlives_its_closing_and_what_an_old_hook_says` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `a_settled_pane_is_never_looked_at_again` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `looks_go_one_at_a_time_and_one_from_before_a_message_is_thrown_away` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/lifecycle.rs` `a_look_that_comes_home_after_a_message_changes_nothing` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/lifecycle.rs` `a_look_that_comes_home_after_a_message_changes_nothing` | `monitor/watcher_tests.blood` "a look from before a message is thrown away and made again" |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `a_pane_stays_settled_and_one_in_a_shared_window_is_not_settled_by_itself` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `a_round_and_a_refresh_take_turns_and_an_old_panes_event_disturbs_neither` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `what_a_round_saw_counts_although_an_old_pane_closed_meanwhile` | later: step 6: what follows from a look |
@@ -112,7 +112,7 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_message_from_clawban_resets_the_guard` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_merge_on_github_moves_a_card_in_rex_to_done` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_pull_request_on_the_branch_of_a_pane_is_found_read_and_labelled` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `open_pull_requests_are_read_first_and_each_once` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/pulls.rs` `open_pull_requests_are_read_first_and_each_once` | `monitor/watcher_tests.blood` "open pull requests are read first and each once" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_new_pull_request_is_labelled_once_and_a_board_again_on_request` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_deleted_thread_takes_nothing_else_with_it` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_label_that_panics_failed_and_can_be_tried_again` | later: step 6: what follows from a look |
@@ -125,18 +125,18 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/real.rs` `a_pane_goes_from_its_hooks_file_to_the_end_of_its_program` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/real.rs` `an_event_that_is_cut_off_is_dropped_and_the_ones_around_it_count` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/rounds.rs` `an_error_goes_away_once_the_runtime_answers_again` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `an_update_time_that_moved_a_little_is_not_stored` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `anything_else_and_a_large_move_are_stored` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `a_running_agent_is_looked_at_every_five_seconds_and_less_often_in_the_background` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `a_new_run_is_looked_at_at_once` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/rounds.rs` `an_update_time_that_moved_a_little_is_not_stored` | `monitor/watcher_tests.blood` "an update time that moved a little is not said, anything else is" |
+| `clawban-engine/src/monitor/tests/rounds.rs` `anything_else_and_a_large_move_are_stored` | `monitor/watcher_tests.blood` "an update time that moved a little is not said, anything else is" |
+| `clawban-engine/src/monitor/tests/rounds.rs` `a_running_agent_is_looked_at_every_five_seconds_and_less_often_in_the_background` | `monitor/pace_tests.blood` "how long an agent isn't looked at hangs on what it does" |
+| `clawban-engine/src/monitor/tests/rounds.rs` `a_new_run_is_looked_at_at_once` | later: step 6: needs `outside.Agents` to say whether T3 has news |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_board_that_comes_to_the_front_is_read_again_but_not_twice_in_a_row` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `a_board_whose_reading_panics_is_read_again_later` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `a_round_with_nothing_new_changes_nothing` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `an_agents_fields_stand_for_one_state` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `two_hundred_unchanged_threads_cost_one_question_a_round` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `news_from_t3_a_new_card_and_a_long_time_are_each_a_reason_to_look` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `an_agent_at_work_is_looked_at_once_a_minute_while_t3_is_quiet` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/rounds.rs` `a_look_that_failed_is_made_again_although_t3_is_quiet` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/rounds.rs` `a_board_whose_reading_panics_is_read_again_later` | not covered: Blood can't catch a trap and go on: the whole engine starts again |
+| `clawban-engine/src/monitor/tests/rounds.rs` `a_round_with_nothing_new_changes_nothing` | `monitor/watcher_tests.blood` "wake-ups in an hour are counted, and never more than Rust's" |
+| `clawban-engine/src/monitor/tests/rounds.rs` `an_agents_fields_stand_for_one_state` | `monitor/pace_tests.blood` "an agent's fields stand for one state" |
+| `clawban-engine/src/monitor/tests/rounds.rs` `two_hundred_unchanged_threads_cost_one_question_a_round` | later: step 6: needs `outside.Agents` to say whether T3 has news |
+| `clawban-engine/src/monitor/tests/rounds.rs` `news_from_t3_a_new_card_and_a_long_time_are_each_a_reason_to_look` | later: step 6: needs `outside.Agents` to say whether T3 has news |
+| `clawban-engine/src/monitor/tests/rounds.rs` `an_agent_at_work_is_looked_at_once_a_minute_while_t3_is_quiet` | later: step 6: needs `outside.Agents` to say whether T3 has news |
+| `clawban-engine/src/monitor/tests/rounds.rs` `a_look_that_failed_is_made_again_although_t3_is_quiet` | later: step 6: needs `outside.Agents` to say whether T3 has news |
 | `clawban-engine/src/monitor/tests/telling.rs` `new_details_of_a_pull_request_are_told_to_the_boards_that_have_it` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/telling.rs` `a_missing_and_a_signed_out_gh_are_told_apart_and_each_once` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/telling.rs` `a_runtime_that_stops_answering_is_told_once` | later: step 6: what follows from a look |
