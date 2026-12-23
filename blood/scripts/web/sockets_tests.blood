@@ -70,7 +70,7 @@ test "messages that come at once are all heard, in order, and a socket stays ope
 }
 
 test "what the server said before it closed is heard, also by a reader who comes late" {
-    provide { std.sys.Host, Sys, Trusting, web.Apple, web.AppleSockets } {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple, web.AppleSockets } {
         with_server<std.tasks.NoError> { ports =>
             for late in [false, true] {
                 let socket = outside.Sockets.open("ws://127.0.0.1:${ports.plain}/ws?key=late$late", []) catch { outside.Failed { .. } => { assert false; return } }
