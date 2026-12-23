@@ -12,6 +12,7 @@ use super::dialogs::Dialog;
 use super::integrations;
 use super::route::{About, Area, Over, Route, Sheet};
 use super::state::{AppState, Phase};
+use super::t3_gate::T3Gate;
 use crate::screens::Scene;
 use crate::screens::settings::fixtures;
 use crate::startup::StartupError;
@@ -27,6 +28,9 @@ macro_rules! scenes {
             }),
             ("store-error", store_error),
             ("took-over", took_over),
+            ("t3-closed", |app| {
+                app.t3_gate = T3Gate::Waiting;
+            }),
             ("sidebar/suggested", |app| {
                 app.sidebar.sample_projects = fixtures::my_projects();
             }),

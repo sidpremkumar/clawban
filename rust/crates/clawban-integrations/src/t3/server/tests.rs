@@ -455,3 +455,15 @@ fn a_run_moved_to_the_back_of_the_queue_has_nothing_after_it() {
         json!({"type": "queued-run.reorder", "threadId": "t", "runId": "q", "beforeRunId": null});
     assert_eq!(sent(&command), expected);
 }
+
+#[test]
+fn the_server_answers_only_where_it_says_it_listens() {
+    let home = TestHome::new();
+    let paths = home.paths();
+    let up = FakeHttp::always(200, "{}");
+    assert!(!answers(&paths, &*up), "T3 never ran");
+    home.write("userdata/server-runtime.json", r#"{"port": 3773}"#);
+    assert!(answers(&paths, &*up));
+    let gone = FakeHttp::new(|_| Err(crate::http::HttpError::TimedOut));
+    assert!(!answers(&paths, &*gone), "it has quit");
+}

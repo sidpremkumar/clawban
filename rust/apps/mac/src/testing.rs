@@ -98,6 +98,7 @@ pub fn app_at(place: Place, phase: Phase) -> AppState {
     let outside = Outside {
         has_handler: |_| true,
         donzo_task: |ticket| (ticket == "TRL-7").then(|| "tsk:7".to_owned()),
+        t3: || crate::shell::t3_gate::T3Presence::Running,
     };
     let mut app = AppState::new(place, phase, build, outside);
     // Only the scene about them shows them, so the other pictures have the sidebar to themselves.

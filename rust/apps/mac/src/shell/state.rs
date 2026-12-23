@@ -38,6 +38,7 @@ use super::popover::QuickAdd;
 use super::route::{Over, Route, Sheet};
 use super::sending::Sending;
 use super::sidebar::SidebarState;
+use super::t3_gate::{T3Gate, T3Presence};
 use crate::identity::{Identity, IdentityError};
 use crate::platform::menu;
 use crate::screens::canvases::render::note_palette;
@@ -75,6 +76,8 @@ pub struct Outside {
     pub has_handler: fn(&str) -> bool,
     /// The task in Donzo that a ticket is linked to.
     pub donzo_task: fn(&str) -> Option<String>,
+    /// Whether T3 Code is on this Mac and running. Waits on the network.
+    pub t3: fn() -> T3Presence,
 }
 
 /// Starts work on a thread of its own.
@@ -117,6 +120,8 @@ pub struct AppState {
     pub spotlight: Option<Spotlight>,
     pub screens: ScreenStates,
     pub integrations: Vec<ServiceStatus>,
+    /// Whether the user is asked to open T3 Code.
+    pub t3_gate: T3Gate,
     pub looked: Looked,
 
     /// A link that came before there were boards.
@@ -165,6 +170,7 @@ impl AppState {
             spotlight: None,
             screens: ScreenStates::new(),
             integrations: Vec::new(),
+            t3_gate: T3Gate::default(),
             looked: Looked::default(),
             pending: None,
             handle: None,
@@ -198,6 +204,7 @@ impl AppState {
         self.quietly(clawban_engine::command::UiCommand::CloseOtherYards { shown });
         self.refresh_integrations();
         self.watch_integrations();
+        self.watch_t3();
         self.history.visit(self.here());
         self.listen();
         self.let_agents_open();
