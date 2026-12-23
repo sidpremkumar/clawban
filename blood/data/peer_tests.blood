@@ -19,9 +19,9 @@ priv fn new_card(edit: CardEdit) -> Command {
 }
 priv fn card_edit(edit: CardEdit) -> Command { .Card(.Edit { card: card(), edits: [.Title("Water"), edit.clone()] }) }
 priv fn act(what: PullAct) -> Command { .Pull(.Act { pull: "p", act: what.clone() }) }
-priv fn note(spoke: Option<base.Moment>, resolution: Option<str>, by: Option<InboxVoice>) -> Command {
+priv fn note(spoke: Option<base.Moment>, resolution: Option<str>, by: Option<InboxVoice>, own: Option<bool>) -> Command {
     let made: InboxItem = InboxItem {
-        created_at: base.Moment { ms: 0 }, detail: "", id: item(), kind: .Decision, summary: "Ship?", user_spoke_at: spoke, resolution: resolution.clone(), resolved_by: by
+        created_at: base.Moment { ms: 0 }, detail: "", id: item(), kind: .Decision, summary: "Ship?", user_spoke_at: spoke, resolution: resolution.clone(), resolved_by: by, resolved_on_own: own
     }
     .Inbox(.Add { board: board(), item: made })
 }
@@ -71,7 +71,8 @@ test "an agent gets only what a tool does" {
         .Agent(.Import { board: board(), thread: thread(), card: .None, column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
         .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
-        submit(.None), amend(.Pending), note(.None, .None, .None), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        submit(.None), amend(.Pending), note(.None, .None, .None, .None), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
         .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
     ]
     for command in open { assert command.has_tool() }
@@ -134,9 +135,10 @@ test "an agent gets only what a tool does" {
         .Mission(.RequestChecks { mission: mission(), by: .Mate }),
         submit(now),
         amend(.Approved),
-        note(now, .None, .None),
-        note(.None, .Some("Yes"), .None),
-        note(.None, .None, .Some(.User)),
+        note(now, .None, .None, .None),
+        note(.None, .Some("Yes"), .None, .None),
+        note(.None, .None, .Some(.User), .None),
+        note(.None, .None, .None, .Some(true)),
         .Inbox(.Discuss { board: board(), item: item(), on: false }),
         .Canvas(.Favorite { board: board(), canvas: canvas(), on: true }),
         act(.Comment { text: "t" }),

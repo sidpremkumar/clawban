@@ -147,8 +147,10 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
 
 @derive(std.Json, Eq) pub enum InboxCommand {
     Add { board: base.Id<base.of.Board>, item: InboxItem }
-    Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str }
-    Dismiss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+    /// `on_own` is what an agent says of itself: that it decided, and doesn't pass on what the user told it. From the user it
+    /// means nothing. Who sent it is `Ask.by` alone.
+    Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str, on_own: bool }
+    Dismiss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on_own: bool }
     Withdraw { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, why: str }
     /// The user talks it over with the captain first.
     Discuss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on: bool }

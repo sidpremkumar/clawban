@@ -109,9 +109,11 @@ pub struct InboxOption { @std.Json(omit_empty: true) pub detail: Option<str> = .
     @std.Json(omit_empty: true) pub presented_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true) pub resolution: Option<str> = .None
     @std.Json(omit_empty: true) pub resolved_at: Option<base.Moment> = .None
-    /// Whose answer or dismissal it was, from `Ask.by`. The Rust app has it only in the words of `resolution`, and drops this
-    /// key when it saves; then, and for a withdrawal, it is `.None`.
+    /// Who sent the answer or the dismissal, from `Ask.by`. The Rust app has this only in the words of `resolution`, and drops
+    /// both keys when it saves; then, and for a withdrawal, it is `.None`.
     @std.Json(omit_empty: true) pub resolved_by: Option<InboxVoice> = .None
+    /// The captain says it decided this itself. Without it, it passed on the user's word.
+    @std.Json(omit_empty: true) pub resolved_on_own: Option<bool> = .None
     @std.Json(omit_empty: true) pub reviewed_at: Option<base.Moment> = .None
     pub summary: str
     @std.Json(omit_empty: true) pub user_spoke_at: Option<base.Moment> = .None
