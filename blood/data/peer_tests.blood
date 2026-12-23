@@ -18,10 +18,11 @@ priv fn new_card(edit: CardEdit) -> Command {
     .Card(.Add { board: board(), cards: [CardDraft { title: "Water", column: .None, local_only: false, edits: [edit.clone()] }] })
 }
 priv fn card_edit(edit: CardEdit) -> Command { .Card(.Edit { card: card(), edits: [.Title("Water"), edit.clone()] }) }
+priv fn due_today(edit: BoardEdit) -> Command { .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [edit.clone()] }) }
 priv fn act(what: PullAct) -> Command { .Pull(.Act { pull: "p", act: what.clone() }) }
-priv fn note(spoke: Option<base.Moment>, resolution: Option<str>) -> Command {
+priv fn note(spoke: Option<base.Moment>, resolution: Option<str>, by: Option<InboxVoice>, own: Option<bool>) -> Command {
     let made: InboxItem = InboxItem {
-        created_at: base.Moment { ms: 0 }, detail: "", id: item(), kind: .Decision, summary: "Ship?", user_spoke_at: spoke, resolution: resolution.clone()
+        created_at: base.Moment { ms: 0 }, detail: "", id: item(), kind: .Decision, summary: "Ship?", user_spoke_at: spoke, resolution: resolution.clone(), resolved_by: by, resolved_on_own: own
     }
     .Inbox(.Add { board: board(), item: made })
 }
@@ -39,6 +40,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let merge: Command = .Pull(.Act { pull: "p", act: .Merge { method: .Squash, as_admin: false } })
     let watch: Command = .Pull(.Unwatch { board: board(), pull: "p" })
     let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
+    let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
     // A call, and whether it may come from the app and from the MCP server.
     let cases: Vec<(Call, bool, bool)> = [
         (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false),
@@ -47,6 +49,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
         (asks(.User, merge), true, false), (asks(.Agent, merge), false, false),
         (asks(.Agent, watch), false, true), (asks(.User, watch), true, false), (asks(.Clawban, watch), false, false),
         (asks(.User, gone), false, false), (asks(.Agent, gone), false, false),
+        (asks(.User, follow), false, false), (asks(.Agent, follow), false, false), (asks(.Clawban, follow), false, false),
         (asks(.Agent, .App(.SetSecret { name: "n", value: .None })), false, false),
     ]
     for (call, app, server) in cases {
@@ -60,7 +63,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
 test "an agent gets only what a tool does" {
     let now: Option<base.Moment> = .Some(base.Moment { ms: 1 })
     let open: Vec<Command> = [
-        new_board(.Rex(.Some(rex(false, false)))), .Board(.DueToday { include_overdue: false, issues: [], start_captain: false }),
+        new_board(.Rex(.Some(rex(false, false)))), due_today(.Name("Garden")),
         board_edit(.PrLabels(["a"])), .Board(.Delete { board: board() }),
         new_card(.Notes("n")), card_edit(.Mission(.Some(mission()))), .Card(.Move { card: card(), column: column(), before: .None }),
         .Card(.SetParent { card: card(), parent: .None }), .Card(.SetAutoMove { card: card(), on: true }),
@@ -69,13 +72,14 @@ test "an agent gets only what a tool does" {
         .Agent(.Import { board: board(), thread: thread(), card: .None, column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
         .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
-        submit(.None), amend(.Pending), note(.None, .None), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        submit(.None), amend(.Pending), note(.None, .None, .None, .None), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
         .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
     ]
     for command in open { assert command.has_tool() }
 
     let refused: Vec<Command> = [
-        .Board(.CreateReview(.Mine)),
+        due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
         .Board(.Place { board: board(), before: .None, section: .None }),
         .Board(.SetColumns { board: board(), columns: [] }),
@@ -132,8 +136,10 @@ test "an agent gets only what a tool does" {
         .Mission(.RequestChecks { mission: mission(), by: .Mate }),
         submit(now),
         amend(.Approved),
-        note(now, .None),
-        note(.None, .Some("Yes")),
+        note(now, .None, .None, .None),
+        note(.None, .Some("Yes"), .None, .None),
+        note(.None, .None, .Some(.User), .None),
+        note(.None, .None, .None, .Some(true)),
         .Inbox(.Discuss { board: board(), item: item(), on: false }),
         .Canvas(.Favorite { board: board(), canvas: canvas(), on: true }),
         act(.Comment { text: "t" }),

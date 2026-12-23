@@ -36,6 +36,7 @@ hands() { scripts/measure/usage_tests.py && scripts/drive/play_tests.sh; }
 step hands hands
 step bar scripts/bar_test.sh
 step drain scripts/drain_test.sh
+step frame scripts/frame_test.sh
 step check blood --db build/db/check check
 step lint lint
 tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1"; fi; }
