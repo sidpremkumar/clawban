@@ -73,7 +73,11 @@ priv fn Rig.click(mut r: Rig, at: ui.Id) {
 }
 priv fn Rig.press_of(r: Rig, i: u64) -> ui.Id { r.a.s.body_id().child("list").child("rows").child("strip").child(key_of(r.a.s.hits[i])).child("press") }
 priv fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in r.w.a11y.curr.nodes], "\n") }
-priv fn Rig.places(mut r: Rig) -> Vec<Place> { [place for .Show(place) in std.mem.replace(mut r.a.s.outs, [])] }
+priv fn Rig.places(mut r: Rig) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Show(place) { out.push(place.clone()) } }
+    out
+}
 
 test "agents come first, then cards with those of the board on show before others, then boards" {
     let r = rig()
