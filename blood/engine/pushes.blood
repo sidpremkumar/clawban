@@ -64,7 +64,7 @@ fn with_suggested(page: data.Page, boards: data.Workspace, projects: Vec<data.Na
     let .Boards(it) = page else { return page.clone() }
     let linked: Vec<str> = []
     for b in boards.boards { if b.value.linear is .Some(link) && link.value.project_id is .Some(project) { linked.push(project.text.clone()) } }
-    .Boards(data.BoardsPage { suggested: [p.clone() for p in projects if !p.more.is_empty() && !linked.contains(p.id)], ..it.clone() })
+    .Boards(data.BoardsPage { suggested: [p.clone() for p in projects if !p.teams.is_empty() && !linked.contains(p.id)], ..it.clone() })
 }
 
 /// What the sidebar shows now, and whether it showed something else before.

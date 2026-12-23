@@ -58,17 +58,12 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
     }
 }
 
-/// `monitor` doesn't know `engine`.
-layer SameZone: monitor.Zone needs { engine.Zone } { fn minutes() -> i64 { engine.Zone.minutes() } }
-
 /// Watches and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
 pub fn run(mut b: Begun) needs { engine.Serves, monitor.Watches, outside.Linear, std.tasks.Tasks, std.os.Libc } {
-    provide { SameZone } {
-        scope {
-            let watchers = fork { monitor.watch(true) }
-            b.server.run(mut b.hub, b.listener, b.desk)
-            std.tasks.Task.join_ok(move watchers)
-        }
+    scope {
+        let watchers = fork { monitor.watch(true) }
+        b.server.run(mut b.hub, b.listener, b.desk)
+        std.tasks.Task.join_ok(move watchers)
     }
 }
 

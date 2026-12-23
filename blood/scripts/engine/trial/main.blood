@@ -53,7 +53,7 @@ bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys
 priv fn begin() -> u8 needs { Needs } {
     std.sys.Process.ignore_sigpipe()
     if engine.main.is_led_astray() { return 1 }
-    provide { rules.Rules, missions.Rules, linear.Sync, engine.OnThisMac, Utc } {
+    provide { rules.Rules, missions.Rules, linear.Sync, engine.OnThisMac, engine.NoBearers, Utc } {
         let b: engine.main.Begun = engine.main.begun(data.BUILD) catch { why => {
             let _ = (try std.sys.Stdio.write_out(engine.main.said(why))).is_ok()
             return 1

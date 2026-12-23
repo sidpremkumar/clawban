@@ -70,7 +70,7 @@ test "an engine whose app is gone ends half a minute later by itself, with its b
         defer Shared.release_mutex<Night>(move night)
         let nobody: Shared<std.sync.Mutex<Option<store.Held>>> = Shared.new_mutex<Option<store.Held>>(.None)
         defer Shared.release_mutex_with<Option<store.Held>>(move nobody) { move o => if move o is .Some(held) { held.release() } }
-        provide { Naps(night, nobody), Told(home), Skips(night), engine.OnThisMac, Nothing, Nobody } {
+        provide { Naps(night, nobody), Told(home), Skips(night), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
             let b: Begun = begun("7") catch { why => { std.test.fail_msg(why.why); return } }
             let begins: u64 = Shared.with_mutex(night) { mut n => n.now }
             let is_good: bool = provide { engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }

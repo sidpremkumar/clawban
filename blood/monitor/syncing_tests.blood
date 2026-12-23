@@ -2,7 +2,13 @@
 namespace monitor
 
 const NO_LINEAR: outside.Failed = outside.Failed { fault: .NotReady, why: "Linear isn't connected." }
-layer Zoned(ahead: i64): Zone { fn minutes() -> i64 { ahead } }
+/// The clock below it, on a Mac that is `ahead` minutes ahead of UTC.
+layer Zoned(ahead: i64): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp { std.sys.Clock.wall() }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { ahead * 60 }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
 
 /// What the engine was told, a word each, and what Linear was asked.
 priv struct Synced { told: Vec<str>, wakes: u64, asked: Vec<str> }
@@ -23,7 +29,7 @@ priv fn sync_through(night: Night, known: outside.Known, ahead: i64 = 0) -> Sync
     defer Shared.release_mutex<Night>(move there)
     let linear: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(known.clone())
     defer Shared.release_mutex<outside.Known>(move linear)
-    provide { Sleeps(there), outside.FakeLinear(linear), Zoned(ahead) } { keep_synced() }
+    provide { Zoned(ahead) } { provide { Sleeps(there), outside.FakeLinear(linear) } { keep_synced() } }
     let asked: Vec<str> = Shared.with_mutex(linear) { mut k => k.asked.clone() }
     Shared.with_mutex(there) { mut n => Synced { told: [word(ask.command) for ask in n.asks], wakes: n.wakes, asked } }
 }
@@ -112,8 +118,70 @@ test "projects to suggest are said when they are others, stay when Linear can't 
             }
             s.look_at_sign_in()?
             s.suggest_next = .None
-            assert s.suggest()?.is_none() == told.ends_with("0")
+            assert s.suggest(boards([]))?.is_none() == told.ends_with("0")
             assert Shared.with_mutex(night) { mut n => std.text.join([word(ask.command) for ask in n.asks], ", ").replace("suggested ", "") } == told
         }
     } }
+}
+
+test "whoever hears first that nobody is signed in, all of the loop stops, and nothing goes on until somebody is" {
+    let w: data.Workspace = two_boards(0)
+    // Whether a pass is due then, or only the projects are.
+    for by_pass in [true, false] {
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: w.clone(), ends_s: 9000 })
+        defer Shared.release_mutex<Night>(move night)
+        let linear: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { names: [(.LinearProjects { team: .None }, [data.Named { id: "1", name: "Rain" }])] })
+        defer Shared.release_mutex<outside.Known>(move linear)
+        let s: Syncer = Syncer {}
+        provide { std.sys.Clock.Test } { provide { Sleeps(night), outside.FakeLinear(linear) } {
+            assert s.round(w)?.is_some()
+            // A change of the first board is still on its way.
+            s.sending = [Sending { board: ONE, link: link(), trouble: .None }]
+            Shared.with_mutex(night) { mut n =>
+                n.asks = []
+                n.pushes = [(0, [card(1)])]
+            }
+            if by_pass { s.passes.at_once(moment()) } else { s.suggest_next = .None }
+            let fails: Vec<(str, outside.Failed)> = [("linear.", NO_LINEAR)]
+            Shared.with_mutex(linear) { mut k => k.fails = fails.clone() }
+            assert s.round(w)?.is_none()
+            let asked: u64 = Shared.with_mutex(linear) { mut k => k.asked.len() }
+            // Later the change has its answer and the projects' time has come: nobody is asked, and no board counts as synced.
+            Shared.with_mutex(night) { mut n => n.pushes = [] }
+            std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000_000_000 })
+            assert s.round(w)?.is_none() && Shared.with_mutex(linear) { mut k => k.asked.len() } == asked
+            assert Shared.with_mutex(night) { mut n => std.text.join([word(ask.command) for ask in n.asks], ", ") } == "one: ${NO_LINEAR.why}, two: ${NO_LINEAR.why}, suggested 0"
+            // After another sign-in both boards are read at once, also the one whose change was on its way.
+            Shared.with_mutex(linear) { mut k => k.fails = [] }
+            Shared.with_mutex(night) { mut n => n.asks = [] }
+            s.look_at_sign_in()?
+            assert s.round(w)?.is_some()
+            assert Shared.with_mutex(night) { mut n => std.text.join([word(ask.command) for ask in n.asks], ", ") } == "issues, one: fine, issues, two: fine, suggested 1"
+        } }
+    }
+}
+
+test "what Linear refused is said of the board first, and nothing when nobody knows how it went" {
+    // What Linear refused, whether something is unsure, whether a mission is wrong too, and how what is said of the board goes.
+    let cases: Vec<(Vec<str>, bool, bool, str)> = [
+        ([], false, false, "one: fine"), ([], true, false, ""), (["GAR-1: no.", "GAR-2: no.", "GAR-1: no."], false, false, "one: GAR-1: no. GAR-2: no.")
+        (["GAR-1: no."], true, false, "one: GAR-1: no."), (["GAR-1: no."], false, true, "one: GAR-1: no. Mission “"), ([], true, true, "one: Mission “")
+    ]
+    for (refused, unsure, syncs, begins) in cases {
+        let night: Night = Night { boards: linked("p", syncs), ends_s: 30, refused: refused.clone(), unsure }
+        let said: Vec<str> = provide { std.sys.Clock.Test } { sync_through(night, outside.Known {}) }.told.filter { t => t.starts_with("one: ") }
+        assert said.len() == (if begins.is_empty() { 0 } else { 1 }) && (begins.is_empty() || (if syncs { said[0].starts_with(begins) } else { said[0] == begins }))
+    }
+}
+
+test "the user has one board synced now, also during a pause and without a sign-in" {
+    let w: data.Workspace = two_boards(0)
+    // What Linear says, when the user wants it, and how often each board is read or found out of reach by then.
+    let cases: Vec<(Option<outside.Failed>, Vec<i64>, u64, u64)> = [(.None, [], 1, 1), (.None, [20], 2, 1), (.Some(busy(.Some(at(900)))), [20], 2, 0), (.Some(NO_LINEAR), [20], 2, 2)]
+    for (fails, wanted, one, two) in cases {
+        let later: Vec<(i64, data.Workspace, data.Event)> = [(second, w.clone(), .SyncNow { board: ONE }) for second in wanted]
+        let known: outside.Known = outside.Known { fails: if fails is .Some(why) { [("linear.", why.clone())] } else { [] } }
+        let told: Vec<str> = provide { std.sys.Clock.Test } { sync_through(Night { boards: w.clone(), ends_s: 50, later }, known) }.told
+        assert told.count({ t => t.starts_with("one: ") }) == one && told.count({ t => t.starts_with("two: ") }) == two
+    }
 }

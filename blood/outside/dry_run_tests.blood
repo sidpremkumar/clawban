@@ -64,6 +64,7 @@ test "in a dry run another program's file is read and not written" {
             assert Others.part("/work/garden/t3.json", "/work", 0, 9)? == .Some(Part { bytes: [1], file: "1", size: 1, modified_ns: 1 }) && Programs.find("rex").is_none() && Others.list("/work", "/work", 9, false)?.is_none()
             assert Others.load("/work/garden/t3.json")? == .Some([1]) && is_held(try Others.make_folder("/work/garden", "/work"))
             for now in [Option<Vec<u8>>.Some([2]), .None] { assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), now)) }
+            assert is_held(try Others.save_unlinked("/work/garden/t3.json", .Some([1]), [2]))
         }
         assert Others.load("/work/garden/t3.json")? == .Some([1])
         Others.save("/work/garden/t3.json", .Some([1]), .None)?
