@@ -9,7 +9,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
     let .Some(program) = from else { return false }
     match call {
         .Hello { .. } | .News { .. } => true
-        .Read(what) => !(what is .Everything || what is .Pushes { .. }) && (program == .Server || !(what is .Looking))
+        .Read(what) => !(what is .Everything || what is .Pushes { .. }) && (program == .Server || !(what is .Looking || what is .Cards { .. }))
         .Quit | .Granted { .. } => program == .App
         .Act(ask) => match program {
             .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. }))
@@ -24,18 +24,13 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
 pub fn Command.has_tool(command: Command) -> bool {
     match command {
         .Board(what) => match what {
-            .Create { edits, .. } => !edits.any({ e => !e.has_tool(true) })
+            .Create { edits, .. } | .CreateForProject { edits, .. } => !edits.any({ e => !e.has_tool(true) })
             .Edit { edits, .. } => !edits.any({ e => !e.has_tool(false) })
             .DueToday { edits, .. } => !edits.any({ e => !e.has_tool(true) })
             .Delete { .. } => true
             _ => false
         }
-        .Card(what) => match what {
-            .Add { cards, .. } => !cards.any({ c => c.id.is_some() || c.edits.any({ e => !e.has_tool() }) })
-            .Edit { edits, .. } => !edits.any({ e => !e.has_tool() })
-            .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } => true
-            _ => false
-        }
+        .Card(what) => what.has_tool()
         .Agent(what) => match what {
             .Start { .. } | .Send { .. } | .Answer { .. } | .Detach { .. } => true
             // A worktree goes only at the user's word, and a card's own agent isn't replaced.
@@ -77,6 +72,17 @@ priv fn BoardEdit.has_tool(edit: BoardEdit, is_new: bool) -> bool {
         .T3(to) => to.is_some()
         .Linear(to) => is_new && to.is_some()
         .Rex(.Some(to)) => is_new && to.approve_clove_steps != .Some(true) && to.auto_remove_clean_worktree != .Some(true)
+        _ => false
+    }
+}
+
+priv fn CardCommand.has_tool(what: CardCommand) -> bool {
+    match what {
+        .Add { cards, .. } => !cards.any({ c => c.id.is_some() || c.edits.any({ e => !e.has_tool() }) })
+        .Edit { edits, .. } => !edits.any({ e => !e.has_tool() })
+        .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } => true
+        // Nothing comes in this way that couldn't by itself.
+        .Together(all) => !all.any({ one => one is .Together(_) || !one.has_tool() })
         _ => false
     }
 }

@@ -9,7 +9,7 @@ const CARD_MARK: str = "[🦞"
 priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, now: data.Now) -> data.Outcome fails { data.Refused } {
     match command {
         .QuickTask { board, column, ticket, hands_off, how } => quick_task(mut boards, board, column, ticket, hands_off, how, now)?
-        .Import { board, thread, card: .None, column, ticket, hands_off } => import_thread(mut boards, board, now.seen.thread(thread)?, column, ticket, hands_off, now)?
+        .Import { board, thread, card: .None, column, ticket, hands_off, title, cli } => import_thread(mut boards, board, called(now.seen.thread(thread)?, title, cli), column, ticket, hands_off, title.is_some(), now)?
         .Import { board, thread, card: .Some(card), .. } => {
             switch_thread(mut boards, board, card, now.seen.thread(thread)?, now.seen.at)?
             data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
@@ -117,8 +117,19 @@ priv fn check_t3(thread: data.Thread) fails { data.Refused } {
     if thread.runtime != .T3 { fail no("A Rex pane gets a card of its own. Bring it in without naming a card.") }
 }
 
+/// The thread as whoever brings it in calls it, and with the command line they say runs in its pane.
+priv fn called(thread: data.Thread, title: Option<str>, cli: Option<data.RexCli>) -> data.Thread {
+    let out: data.Thread = thread.clone()
+    if title is .Some(name) && !name.trim().is_empty() { out.title = name.clone() }
+    if out.pane.clone() is .Some(pane) && cli is .Some(runs) {
+        pane.cli = runs
+        out.pane = .Some(pane)
+    }
+    out
+}
+
 priv fn import_thread(
-    mut boards: data.Workspace, id: base.Id<base.of.Board>, thread: data.Thread, asked: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, now: data.Now
+    mut boards: data.Workspace, id: base.Id<base.of.Board>, thread: data.Thread, asked: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, keeps_title: bool, now: data.Now
 ) -> data.Outcome fails { data.Refused } {
     if thread.runtime == .Rex { return import_pane(mut boards, id, thread, asked, ticket, now)? }
     let b: u64 = board_at(boards, id)?
@@ -130,7 +141,7 @@ priv fn import_thread(
     card.notes = if thread.link is .Some(link) { "Imported from T3: $link" } else { "Imported from T3: thread ${thread.id.text}" }
     card.t3 = place_of(thread, boards.boards[b].value, now.seen)?
     card.agent = .Some(json.keep(agent))
-    card.title_follows_thread = .Some(true)
+    card.title_follows_thread = flag(!keeps_title)
     card.hands_off = flag(hands_off)
     let made: data.Place = .Card(card.id)
     boards.cards.push(json.keep(card))

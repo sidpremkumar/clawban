@@ -66,6 +66,7 @@ priv fn is_about(card: data.Card, command: data.Command) -> bool {
             .LinkIssue { card: id, .. } | .SetParent { card: id, .. } | .SetAutoMove { card: id, .. } | .SetHandsOff { card: id, .. } => id == card.id
             .DismissTurn { card: id, .. } | .MarkRead { card: .Some(id) } => id == card.id
             .PushIssue(push) => push.card == card.id
+            .Together(all) => all.any({ one => is_about(card, .Card(one.clone())) })
             .MarkRead { card: .None } | .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } => false
         }
         .Agent(what) => match what {

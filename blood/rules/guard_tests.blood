@@ -33,7 +33,7 @@ priv fn about(card: u64) -> Vec<data.Command> {
         .Card(.MoveToBoard { card: id, board: n<base.of.Board>(HOUSE) }), .Card(.Delete { card: id }), .Card(.CreateTicket { card: id })
         .Card(.LinkIssue { card: id, issue: "ENG-1", take_title: false, board: .None }), .Card(.SetParent { card: id, parent: .None })
         .Card(.SetAutoMove { card: id, on: false }), .Card(.SetHandsOff { card: id, on: false }), .Card(.DismissTurn { card: id, dismissed: true })
-        .Card(.MarkRead { card: .Some(id) }), .Agent(.Start { card: id, how: nothing }), .Agent(.Settle { card: id, settled: true, remove_worktree: false })
+        .Card(.MarkRead { card: .Some(id) }), .Card(.Together([.Edit { card: id, edits: [.Notes("x")] }])), .Agent(.Start { card: id, how: nothing }), .Agent(.Settle { card: id, settled: true, remove_worktree: false })
         .Agent(.Detach { card: id }), .Agent(.ResetLoop { card: id }), .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn, reset_loop: true }), .Agent(.Import { board, thread: thread.clone(), card: .Some(id), column: .None, ticket: .None, hands_off: false })
         .Agent(.Send { thread: thread.clone(), text: "Go on", deliver: .AfterTurn }), .Agent(.Unsend { thread: thread.clone(), message: "m-1" }), .Agent(.Push { thread: thread.clone(), message: "m-1", deliver: .Interrupt })
         .Agent(.Answer { thread: thread.clone(), request: "r-1", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() })
@@ -68,6 +68,23 @@ test "agents leave a card alone that the user handles, whatever they would do to
     for i in [0u64, 1, 6, 7, 8, 9, 10] {
         let w: data.Workspace = shared_garden()
         assert "$i ${run(mut w, mine[i], .User)}" == "$i "
+    }
+}
+
+test "nothing gets past the guard as a part of several" {
+    let refused: str = "The user handles this card themselves, so no agent may touch it. Leave it alone, and tell the user if it needs attention. [Mine]"
+    let (mine, theirs): (data.CardCommand, data.CardCommand) = (.Edit { card: c(1), edits: [.Notes("x")] }, .Edit { card: c(2), edits: [.Notes("x")] })
+    for by in agents() {
+        let mixed: Vec<Vec<data.CardCommand>> = [[mine.clone()], [theirs.clone(), mine.clone()], [mine.clone(), theirs.clone()]]
+        for all in mixed {
+            let w: data.Workspace = shared_garden()
+            assert run(mut w, .Card(.Together(all.clone())), by) == refused && w == shared_garden()
+        }
+        let folder: data.CardCommand = .Edit { card: c(2), edits: [.T3(.Some(a_folder("p", true)))] }
+        let w: data.Workspace = shared_garden()
+        assert run(mut w, .Card(.Together([theirs.clone(), folder])), by) == ONLY_FOLDER && w == shared_garden()
+        let said: str = run(mut w, .Card(.Together([theirs.clone(), .SetAutoMove { card: c(2), on: false }])), by)
+        assert said == (if by is .CardAgent { .. } { "A card's agent can't say whether the card moves by itself." } else { "" })
     }
 }
 

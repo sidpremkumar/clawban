@@ -45,7 +45,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | --- | --- |
 | `clawban-engine/src/outbound/tests.rs` `a_dry_run_reaches_no_runtime_github_or_linear` | later: step 6: `engine`: the gate |
 | `clawban-engine/src/outbound/tests.rs` `with_leave_every_act_is_done` | later: step 6: `engine`: the gate |
-| `clawban-engine/src/outbound/tests.rs` `a_linear_project_is_made_once_with_leave_and_not_in_a_dry_run` | later: step 6: `engine`: the gate |
+| `clawban-engine/src/outbound/tests.rs` `a_linear_project_is_made_once_with_leave_and_not_in_a_dry_run` | `engine/first_tests.blood` "a new project is made in Linear, then its board in one change with the link", `engine/first_tests.blood` "without its project there is no board, and when nobody knows whether it was made, that is said"; the gate itself is `outside.DryRun` |
 | `clawban-engine/src/outbound/tests.rs` `an_answer_is_written_down_without_what_it_says` | later: step 6: `engine`: the gate |
 | `clawban-engine/src/outbound/tests.rs` `what_only_t3_can_do_is_refused_for_a_pane_in_rex` | `rex/agents_tests.blood` "what Rex can't do is refused" |
 | `clawban-engine/src/outbound/tests.rs` `live_is_refused_for_imported_boards_while_the_shipped_app_has_its_data_open` | later: step 6: `engine`: whether an `origin` in the file still counts |
