@@ -155,6 +155,7 @@ test "a call comes back in time from a database T3 won't let go of, and from a q
         let locked = outside.Failed { fault: .TimedOut, why: "T3 Code kept its database locked." }
         assert failure(try look(mut db, ["thread-sharing"])) == locked
         assert failure(try db.threads(.None)) == locked && failure(try db.check()) == locked
+        assert failure(try db.news("")) == locked
         db.close()
         assert failure(try db.threads(.None)) == locked
         write(t3, "COMMIT")?
