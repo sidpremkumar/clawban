@@ -273,8 +273,10 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 
 - What has no tool is the user's alone: deleting a card, approving a mission, merging, settings, keys. `has_tool` names every
   command an agent may send, and every `BoardEdit` and `CardEdit` it may make. What isn't named there is refused, a new one
-  too, and so is the user's word inside a record. What an agent hands in comes as `StageDraft`, `AmendmentDraft` or `InboxDraft`,
-  which have no room for it or for what became of it. On the Bridge, screens show the rows of which `BridgeRow.waits(at)` is true.
+  too, and so is the user's word inside a record. What an agent hands in comes as `StageDraft`, `AmendmentDraft`, `InboxDraft` or
+  `CanvasDraft`, which have no room for it or for what became of it. On the Bridge, screens show the rows of which
+  `BridgeRow.waits(at)` is true. The groups of agents in the sidebar and the Shipping Yard are `CardRow.group(at)`, and `MarkRead`
+  without a card reads by the same.
 - **A mission's `Answer` and `Continue` may be passed on** for the user, by the board's captain or that mission's own mate.
   `missions` alone checks that `Ask.by` is one of the two and refuses all other agents; the engine passes `Ask.by` on as it is.
   `Decision.answered_by` and `Stage.continued_by` say whose word it was, by who asked and never by what they claim. Missing is
@@ -282,7 +284,10 @@ its executable) and compares that with the two in its own bundle. `Call.may_come
 - **`Together` is one tool call that changes several things of a mission**, all or none. Each part is checked as if it came by
   itself, by `has_tool` and by `MissionRules`, so nothing the user alone may do gets in that way.
 - `has_tool` sees only the command. What needs the boards is `rules`' and `missions`' to refuse, such as a hands-off card, or a
-  `T3` edit by an agent that changes the board's `project_folder`.
+  `T3` or `Rex` edit by an agent that changes the board's `project_folder`.
+- **What somebody asks for goes to `BoardRules.apply` with their `Ask.by` before anything is done outside**, also `Start`,
+  `Send`, `Watch` and the like. There an agent is refused for a hands-off card, and for `Start.worktree: false` where the
+  user didn't choose the project's folder. The Rust app lets an agent say that anywhere.
 - An agent no board knows is `Caller.Agent`, never `User`. `Clawban` and `Noticed` come only from inside the engine.
 - Only the app gets the `Wished` events. The build in `Hello` is for telling versions apart, and proves nothing.
 - `engine`'s card builds the look at the other end, and tests it with a program of its own that claims to be the user. It also
