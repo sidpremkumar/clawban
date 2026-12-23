@@ -94,6 +94,7 @@ pub fn Link.release(move l: Link) {
 
 priv fn takes_long(command: data.Command) -> bool {
     command is .Agent(.Start { .. } | .QuickTask { .. }) || command is .Crew(.Start { .. } | .Replace { .. }) || command is .Canvas(.Draw { .. }) || command is .Card(.CreateTicket { .. })
+        || (command is .Board(what) && what.asks_first())
 }
 
 // The threads.
