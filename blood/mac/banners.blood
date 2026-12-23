@@ -53,7 +53,11 @@ priv fn rex_words(says: str) -> str {
     if ["not running", "isn't running", "not reachable", "connect", "daemon"].any({ w => why.contains(w) }) { "Start Rex" } else { "" }
 }
 
-fn Window.banners(w: Window) -> Vec<Banner> { if w.board() is .Some(row) { banners_for(row, w.uses, w.services, w.left.value.dismissed.value.rex_banner) } else { [] } }
+fn Window.banners(w: Window) -> Vec<Banner> {
+    let .Some(row) = w.board() else { return [] }
+    let uses = if w.page is .Some((page, _)) { uses_of(page.board) } else { Uses {} }
+    banners_for(row, uses, w.services, w.left.value.dismissed.value.rex_banner)
+}
 
 /// What isn't there yet is named.
 fn Window.heed_banner(mut w: Window, does: BannerDo) -> str {
