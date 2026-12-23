@@ -134,7 +134,7 @@ pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -
     }
     for on in agents { next = sooner(next, next_look(on.agent, w.last_look(on), w.in_front)) }
     let .Some(at) = next else { return .None }
-    // Not sooner than Rust's timer, whatever is due.
+    // Not sooner than `LIVE` from now, whatever is due.
     .Some(base.Moment { ms: std.num.max<i64>(at.ms, now.plus(LIVE).ms) })
 }
 
