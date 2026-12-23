@@ -141,6 +141,10 @@ test "Codex's hooks count once the user trusts them, and their notes go with the
         // Notes in the middle go, too, and the lines around them stay.
         let middle = "# first\n${trust(1)}\n# last\n[z]\na = 1 # one\n"
         assert trusted_in(middle).len() == 3 && without_trust(middle, trusted_in(middle)) == "# first\n\n# last\n[z]\na = 1 # one\n"
+        // One that goes over several lines stays whole, and with it the file.
+        for more in ["a = \"\"\"\n[b]\nc = 1\n\"\"\"\n", "a = [\n  [\"b\"],\n  [1]\n]\n", "a = [\n[1]]\n"] {
+            for text in ["${trust(1)}$more[z]\n", "${trust(1)}$more${trust(2)}"] { std.test.assert_eq(more, without_trust(text, trusted_in(middle)), text) }
+        }
     }
 }
 
@@ -207,8 +211,10 @@ layer OnDisk(home: str): outside.Others needs { std.sys.Fs, std.sys.Random } {
 
 fn place(home: str, path: str) -> (files.Folder, str) needs { std.sys.Fs } fails { outside.Failed } {
     if !outside.is_below(path, home) { fail outside.Failed { fault: .Refused, why: "$path isn't the test's" } }
-    let folder = files.Folder.open(std.path.parent(path) ?? "/") catch { e => fail outside.Failed { fault: .Unreadable, why: e.text() } }
-    (folder, last_part(path))
+    // A link is followed, as the real one does.
+    let file = std.sys.Fs.resolve(path) ?? path.clone()
+    let folder = files.Folder.open(std.path.parent(file) ?? "/") catch { e => fail outside.Failed { fault: .Unreadable, why: e.text() } }
+    (folder, last_part(file))
 }
 
 test "on a real disk, off gives the settings back byte for byte, and what can't be read is never written over" {
@@ -242,8 +248,11 @@ test "on a real disk, off gives the settings back byte for byte, and what can't 
                 std.sys.Fs.remove(path)?
                 std.sys.write_text("$home/good.json", text)?
                 std.sys.Fs.symlink("$home/good.json", path)?
-                for on in [true, false] { assert (try outside.RexHooks.set_hook(cli, on)).is_err() }
-                assert std.sys.Fs.read_text("$home/good.json")? == text && std.sys.Fs.lstat(path)?.kind is .Symlink
+                // The link stays, and the file it leads to changes.
+                for on in [true, false] {
+                    outside.RexHooks.set_hook(cli, on)?
+                    assert (std.sys.Fs.read_text("$home/good.json")? == text) != on && std.sys.Fs.lstat(path)?.kind is .Symlink
+                }
             }
         } }
     }

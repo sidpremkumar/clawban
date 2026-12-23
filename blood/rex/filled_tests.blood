@@ -32,10 +32,16 @@ test "a chat is as full as the last answer in its own transcript says" {
             let big = "$first${line("u", "user", "\"\\\"usage\\\"\"")}${answer("")}${answer("\"input_tokens\":7", "claude-opus-4-6[1m]")}"
             // Of a long one only the end is read, and the last count stays.
             let long = "$big${"{}\n".repeat(CHUNK / 3 + 9)}"
-            for (text, tokens, limit) in [("$first${answer("")}", 148_000u64, 200_000u64), (big, 7, 1_000_000), (long, 7, 1_000_000), (first.clone(), 148_000, 200_000)] {
+            // Its hook has said nothing yet.
+            assert outside.Agents.filled([thread()])? == [.None]
+            for (text, tokens, limit) in [("$first${answer("")}", 148_000u64, 200_000u64), (big, 7, 1_000_000), (long, 7, 1_000_000), (first.clone(), 148_000, 200_000), (answer("\"input_tokens\":200000"), 200_000, 200_000), (answer("\"input_tokens\": 200001"), 200_001, 1_000_000)] {
                 w.keeps(at.file, text)?
                 assert outside.Agents.filled([thread("block:02"), thread()])? == [.None, .Some(data.Filled { tokens, limit, exact: true })]
             }
+            // The transcript can leave out what the pane was started with.
+            know(w.known, data.RexPane { model: .Some("opus[1m]"), ..pane() }, at.folder)
+            w.keeps(at.file, first)?
+            assert outside.Agents.filled([thread()])? == [.Some(data.Filled { tokens: 148_000, limit: 1_000_000, exact: true })]
             // Of another project, and with a command line that writes no counts.
             w.keeps("/Users/alice/.claude/projects/-other/session.jsonl", first)?
             assert outside.Agents.filled([thread()])? == [.None]
