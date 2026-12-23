@@ -1,0 +1,26 @@
+/// A colour as themes write it: sRGB, each part from 0 to 1. `ui.Color` is linear and what drawing takes; mixing colours
+/// and working out their contrast belongs here, where the numbers are the Rust kit's.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct Srgb {
+    pub r: f64
+    pub g: f64
+    pub b: f64
+    pub a: f64 = 1.0
+}
+
+pub fn rgb(r: f64, g: f64, b: f64) -> Srgb { Srgb { r, g, b } }
+
+pub fn white(a: f64) -> Srgb { Srgb { r: 1.0, g: 1.0, b: 1.0, a } }
+
+pub fn black(a: f64) -> Srgb { Srgb { r: 0.0, g: 0.0, b: 0.0, a } }
+
+priv fn linear(part: f64) -> f64 {
+    if part <= 0.04045 { part / 12.92 } else { std.f64.pow((part + 0.055) / 1.055, 2.4) }
+}
+
+/// For drawing.
+pub fn Srgb.color(c: Srgb) -> ui.Color {
+    ui.Color { r: linear(c.r).to_f32(), g: linear(c.g).to_f32(), b: linear(c.b).to_f32(), a: c.a.to_f32() }
+}
