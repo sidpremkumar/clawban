@@ -37,7 +37,8 @@ priv const LONGEST: u64 = 8192
 
 fn without_query(url: str) -> view str { url[..url.skip_bytes(0, { b => b != '?' && b != '#' })] }
 
-fn file_name(path: str) -> view str { path[path.rskip_bytes(path.len(), { b => b != '/' })..] }
+/// The name of the file at a path or an address.
+pub fn file_name(path: str) -> view str { path[path.rskip_bytes(path.len(), { b => b != '/' })..] }
 
 /// Whether the file `path` names ends as one of `kinds`.
 priv fn is_one_of(path: str, kinds: str) -> bool {
@@ -46,8 +47,7 @@ priv fn is_one_of(path: str, kinds: str) -> bool {
     dot > 1 && dot < name.len() && !name[dot..].contains(" ") && kinds.contains(" ${std.text.ascii_lower_str(name[dot..].clone())} ")
 }
 
-/// A `file://`, absolute or `~/` path. One on another computer isn't read as one of this Mac's, and one with a zero byte would
-/// end there for the system, before the extension that was checked.
+/// A `file://`, absolute or `~/` path. One on another computer isn't read as one of this Mac's.
 priv fn local_path(dest: str) -> Option<str> {
     let path: view str = dest
     if dest.len() >= 7 && std.text.eq_ignore_ascii_case(dest[..7], "file://") {
@@ -56,8 +56,14 @@ priv fn local_path(dest: str) -> Option<str> {
         path = dest[start..]
     }
     if !path.starts_with("/") && !path.starts_with("~/") { return .None }
-    let plain = percent_decoded(path.to_owned())
-    if plain.contains("\0") { .None } else { .Some(move plain) }
+    .Some(percent_decoded(path.to_owned()))
+}
+
+/// The kind of picture or video a plain path names: a whole one or one that starts with `~/`, with nothing in it still to decode.
+/// One with a zero byte would end there for the system, before the extension that is looked at here.
+pub fn media_kind(path: str) -> Option<MediaKind> {
+    if path.len() > LONGEST || path.contains("\0") || (!path.starts_with("/") && !path.starts_with("~/")) { return .None }
+    if is_one_of(path, IMAGES) { .Some(.Image) } else if is_one_of(path, VIDEOS) || is_one_of(path, MORE_VIDEOS) { .Some(.Video) } else { .None }
 }
 
 /// The picture or video a link's destination names, if it names one. A video's file needn't exist: the player says when it
@@ -72,9 +78,8 @@ pub fn media_at(raw: str, alt: view str) -> Option<Media> {
         return .Some(Media { kind: if is_one_of(path, VIDEOS) { .Video } else { .Image }, alt: alt.to_owned(), at: dest, remote: true })
     }
     let .Some(path) = local_path(dest) else { return .None }
-    if is_one_of(path, IMAGES) { return .Some(Media { kind: .Image, alt: alt.to_owned(), at: path }) }
-    if is_one_of(path, VIDEOS) || is_one_of(path, MORE_VIDEOS) { return .Some(Media { kind: .Video, alt: alt.to_owned(), at: path }) }
-    .None
+    let .Some(kind) = media_kind(path) else { return .None }
+    .Some(Media { kind, alt: alt.to_owned(), at: path })
 }
 
 /// Splits `text` around its pictures and videos: `![alt](dest)`, `[![alt](dest)](link)`, `<img>` and `<video>`.

@@ -11,6 +11,16 @@ priv const LAND: ui.motion.Token = ui.motion.Token {
     exit: ui.motion.Spring { duration: 0.26, bounce: 0.0 }
 }
 
+/// The claw closing on a card, and swinging.
+priv const GRAB: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.28, bounce: 0.38 }
+    exit: ui.motion.Spring { duration: 0.28, bounce: 0.0 }
+}
+priv const LEANS: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.4, bounce: 0.3 }
+    exit: ui.motion.Spring { duration: 0.6, bounce: 0.6 }
+}
+
 /// How large the place of what is in hand is: next to nothing, as Blood gives no keys to a view without a size. While it lands
 /// the place is as large as the gap it lies on, so that a press there catches it.
 priv fn Board.place(b: Board) -> ui.Size { if b.drag is .Landing { .. } { b.held } else { ui.Size { w: 1.0, h: 1.0 } } }
@@ -39,6 +49,7 @@ pub fn draw(mut v: ui.View<In>, key: str, b: Board, t: kit.Theme) {
             }
         }
         draw_held(mut v, b, t)
+        draw_flights(mut v, b, t)
     }
 }
 
@@ -49,15 +60,18 @@ priv fn across_box(lead: f32, inside: f32) -> ui.Box {
     ui.Box { w: kit.pt(lead + inside), min_w: lead + inside, h: .Fill, pad: ui.Insets { left: lead, top: EDGES, bottom: EDGES } }
 }
 
-/// How far the gap over a row is open. Every row asks while something floats, as each opens and closes at its own time.
-priv fn gap_room(mut v: ui.View<In>, b: Board, row: str, open: bool) -> f32 {
-    if b.drag.floats() is .None { return 0.0 }
-    v.spring("room-$row", if open { b.hole } else { 0.0 }, OPEN)
+priv fn Board.has_gaps(b: Board) -> bool { b.drag.floats() is .Some(_) || b.flights.len() > 0 }
+
+/// How far the gap over a row is open, with the room `kept` there for a card the claw hasn't lifted. Every row asks while
+/// something floats or flies, as each opens and closes at its own time.
+priv fn gap_room(mut v: ui.View<In>, b: Board, row: str, open: bool, kept: f32 = 0.0) -> f32 {
+    if !b.has_gaps() { return 0.0 }
+    v.spring("room-$row", (if open { b.hole } else { 0.0 }) + kept, OPEN)
 }
 
 /// Room for what is in hand, over a card or, `across`, before a column.
 priv fn draw_gap(mut v: ui.View<In>, b: Board, room: f32, open: bool, across: bool, t: kit.Theme) {
-    if b.drag.floats() is .None { return }
+    if !b.has_gaps() { return }
     let size = if across { ui.Box { w: kit.pt(room), min_w: room, h: .Fill } } else { ui.Box { h: kit.pt(room) } }
     let accent = t.shade(.Accent)
     v.col(GAP, ui.Box { style: v.style(ui.Style { clip_children: true }), pad: if across { ui.Insets { right: std.num.min(room, COLUMN_GAP) } } else { ui.Insets.xy(0.0, HALF_GAP) }, ..size }) { mut v =>
@@ -77,7 +91,7 @@ fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
             if button is .Right || button is .Left && e.mods.ctrl { return .Send(.Context { on, x, y }) }
             if button is .Left { .Send(.Down { on, x, y, clicks }) } else { .Pass }
         }
-        .Move => .Send(.Move { x, y })
+        .Move => .Send(.Move { x, y, t_ns: e.time_ns })
         .Up { button } => if button is .Left { .Send(.Up) } else { .Take }
         .Cancel => .Send(.Lost)
         .Blur => .Send(.Blur)
@@ -97,7 +111,7 @@ priv fn draw_column(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit
     let fill = if b.tint { t.shade(.Column).blended(c.color, 0.06).color() } else { t.color(.Column) }
     let style = ui.Style {
         bg: .Some(fill), radius: kit.RADIUS_LG, border: .Some(t.color(if over { .FocusRing } else { .Hairline })), border_w: 1.0, clip_children: !floats
-        shadow_blur: if floats { 22.0 } else { 0.0 }, shadow_dy: if floats { 10.0 } else { 0.0 }, shadow_alpha: if floats { 0.5 } else { 0.0 }, focus_for: b.header_id(col)
+        focus_for: b.header_id(col)
     }
     v.col("body", ui.Box { w: .Fill, h: .Fill, style: v.style(style) }) { mut v =>
         v.describe(0, "${c.title}, ${kit.counted(c.cards.len(), "card")}")
@@ -156,7 +170,7 @@ priv fn draw_cards(mut v: ui.View<In>, b: Board, col: u64, t: kit.Theme) {
     kit.scroll(mut v, CARDS, c.title, b.lanes[col].list, look, t, { what => In.Cards { column: c.id.clone(), what } }) { mut v, ix =>
         let opens = gap == .Some(ix)
         if ix >= c.cards.len() {
-            let room = gap_room(mut v, b, FOOT, opens)
+            let room = gap_room(mut v, b, FOOT, opens, b.kept_room(col, FOOT))
             v.col(FOOT, ui.Box { pad: ui.Insets { left: INSET, right: INSET, bottom: 10.0 } }) { mut v =>
                 draw_gap(mut v, b, room, opens, false, t)
                 draw_foot(mut v, b, col, ix == (if out is .Some(_) { 1 } else { 0 }) && !opens, t)
@@ -167,7 +181,7 @@ priv fn draw_cards(mut v: ui.View<In>, b: Board, col: u64, t: kit.Theme) {
                 v.on_input { move e => heard(.Card { at: Slot { col, ix } }, col, e) }
             }
         } else {
-            let room = gap_room(mut v, b, c.cards[ix].id, opens)
+            let room = gap_room(mut v, b, c.cards[ix].id, opens, b.kept_room(col, c.cards[ix].id))
             v.col(c.cards[ix].id, ui.Box { pad: ui.Insets { left: INSET, right: INSET, bottom: HALF_GAP } }) { mut v =>
                 draw_gap(mut v, b, room, opens, false, t)
                 v.spacer("above", .Fill, kit.pt(HALF_GAP))
@@ -195,7 +209,9 @@ priv fn draw_card(mut v: ui.View<In>, b: Board, at: Slot, t: kit.Theme) {
     let c = b.cols[at.col]
     let card = c.cards[at.ix]
     let named = b.editing == .Some(.Name { of: .Card { at } })
-    v.col("card", ui.Box {}) { mut v =>
+    // The claw shows a card it has, and its row only keeps its place.
+    let look = if b.flies(card.id) { v.style(ui.Style { opacity: 0.0 }) } else { ui.StyleId.none() }
+    v.col("card", ui.Box { style: look }) { mut v =>
         let chosen = b.selected == card.id
         v.describe(if chosen { ui.SELECTED } else { 0u8 }, card_words(b.cols, at))
         draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint }, if named { .Some(b.name.text.clone()) } else { .None }, t)
@@ -219,22 +235,67 @@ priv fn draw_place(mut v: ui.View<In>, b: Board, col: u64, t: kit.Theme) {
     }
 }
 
+/// Over everything on the board. What moves on a card, such as its spinner, isn't drawn by Blood and is over all that is, save
+/// what is in this layer.
+priv fn above(mut v: ui.View<In>, opacity: f32 = 1.0) -> ui.StyleId { v.style(ui.Style { overlay: true, blocks_input: false, opacity }) }
+
+/// How often black is laid behind a column in hand. A pixel that its edge covers in part would come out brighter than the edge and
+/// what is under it, as macOS lays Blood's layer over the window: Blood has already lightened it, and macOS adds the window to it.
+/// Black behind it lets less of the window through, and nothing of it shows where the column covers all. Once is too little where
+/// it covers little of a pixel. A card's edge gives way under the claw, so it has no such black and keeps a thin bright rim.
+const COATS: u64 = 2
+
 /// The card or column in hand: under the pointer, over its gap, or on its way there.
 priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
-    let .Some(h) = b.drag.floats() else { return }
+    let .Some(h) = b.drag.floats() else {
+        // So that the claw closes once something is lifted.
+        if b.drag is .Pressed { .. } { let _ = v.spring("grip", 0.0, GRAB) }
+        return
+    }
     let lands = b.drag is .Landing { .. }
+    let grip = v.spring("grip", if lands { 0.0 } else { 1.0 }, GRAB)
     let p = v.spring("land", if lands { 1.0 } else { 0.0 }, LAND)
     let at = if b.drag is .Dragging { .. } { b.hand() } else if lands {
         Pt { x: b.release.x + (b.gap.x - b.release.x) * p, y: b.release.y + (b.gap.y - b.release.y) * p }
     } else { Pt { x: v.spring("x", b.gap.x, OPEN), y: v.spring("y", b.gap.y, OPEN) } }
     // A box can't start left of or over the board, so past those edges what is in hand stops.
     let (x, y) = (std.num.max(at.x - b.area.x, 0.0), std.num.max(at.y - b.area.y, 0.0))
-    let place = ui.Box { w: kit.pt(x + b.held.w), h: if h.column { kit.pt(y + b.held.h) } else { .Hug }, pad: ui.Insets { left: x, top: y } }
+    let place = ui.Box { w: kit.pt(x + b.held.w), h: if h.column { kit.pt(y + b.held.h) } else { .Hug }, pad: ui.Insets { left: x, top: y }, style: above(mut v) }
     v.col("held", place) { mut v =>
-        if h.column { draw_column(mut v, b, h.from.col, true, t) } else {
+        if h.column {
+            v.stack("column", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                draw_shadow(mut v, 22.0, 10.0, shadow_of(COLUMN_SHADOW, t))
+                let dark = v.style(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }), radius: kit.RADIUS_LG })
+                for i in 0..COATS { v.rect("dark-${i}", ui.Box { w: .Fill, h: .Fill, style: dark }) }
+                draw_column(mut v, b, h.from.col, true, t)
+            }
+        } else {
             let c = b.cols[h.from.col]
             let card = c.cards[h.from.ix]
-            draw_face(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, floats: true, tint: b.tint }, .None, t)
+            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint }, b.held, grip, t)
         }
+    }
+    if !h.column { draw_claw(mut v, "claw", b.area, Claw { at: Pt { x: x + b.held.w / 2.0, y }, grip, lean: v.spring("lean", b.swing.lean, LEANS) }, t) }
+}
+
+/// On a canvas over the whole board, whose edges cut the cable off.
+priv fn draw_claw(mut v: ui.View<In>, key: str, area: ui.Rect, claw: Claw, t: kit.Theme) {
+    v.canvas_static_styled(key, ui.Size { w: area.w, h: area.h }, above(mut v)) { mut c => claw.paint(mut c, t.color(.Accent)) }
+    v.decorative()
+}
+
+/// The cards the claw carries by itself.
+priv fn draw_flights(mut v: ui.View<In>, b: Board, t: kit.Theme) {
+    for f in b.flights {
+        let p = b.pose(f)
+        let .Some(at) = find_card(b.cols, f.card) else { continue }
+        if !p.landed && p.shown > 0.0 {
+            let (x, y) = (std.num.max(p.at.x, 0.0), std.num.max(p.at.y, 0.0))
+            let place = ui.Box { w: kit.pt(x + f.size.w), pad: ui.Insets { left: x, top: y }, style: above(mut v, p.shown) }
+            v.col("flies-${f.card}", place) { mut v =>
+                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint }, f.size, p.grip, t)
+            }
+        }
+        draw_claw(mut v, "claw-${f.card}", b.area, Claw { at: Pt { x: p.at.x + f.size.w / 2.0, y: p.at.y }, grip: p.grip, above: p.above, lean: p.lean, hoisted: true }, t)
     }
 }

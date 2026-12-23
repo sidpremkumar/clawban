@@ -9,7 +9,7 @@ priv const MOST_BYTES: u64 = 67_108_864
 
 /// The number of a socket is the native side's own, so there is nothing to keep here. One task at a time may wait for a socket's
 /// messages; any may send or close, and whoever waits then fails. What was sent just before a close may not arrive.
-pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll } {
+pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll, std.sys.Clock } {
     fn open(url: str, headers: Vec<outside.Header>) -> u64 fails { outside.Failed } {
         let id = Native.connect(std.bytes.of_str(url), packed(headers)?, OPEN_MS, MOST_BYTES)
         let opened = try heard(id, .None)
@@ -38,7 +38,7 @@ pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll } {
     fn close(socket: u64) { Native.close(socket) }
 }
 
-priv fn heard(id: u64, wait_ms: Option<u64>) -> Option<Taken> needs { Native, std.sys.Poll } fails { Trouble } {
+priv fn heard(id: u64, wait_ms: Option<u64>) -> Option<Taken> needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
     let watch = Watch.open(id)?
     let got = try watch.next(wait_ms)
     Watch.close(move watch)

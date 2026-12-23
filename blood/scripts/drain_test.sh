@@ -14,8 +14,7 @@ clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit
 #import <objc/runtime.h>
 #include <pthread.h>
 void shell_start(void), shell_watch(uint64_t), shell_bar(const uint8_t *, size_t), shell_drain(void);
-typedef struct { uint32_t slot, shown; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut[4], light; } SlotAt;
-void shell_slots_place(uint64_t, const SlotAt *, size_t), shell_moving_run(uint64_t, uint64_t);
+void shell_moving_run(uint64_t, uint64_t);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
 uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t);

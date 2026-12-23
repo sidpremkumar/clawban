@@ -564,6 +564,9 @@ uint64_t WEB(lookup)(const uint8_t *host, size_t host_len, uint64_t timeout_ms) 
     @autoreleasepool {
         NSString *name = text(host, host_len);
         if (!name.length || [name containsString:@"\0"]) return refuse(WEB_E_ADDRESS);
+#ifdef WEB_TEST_BUILD
+        if (!testReaches(name)) return refuse(WEB_E_ADDRESS);
+#endif
         Exchange *exchange = [Exchange new];
         if (!exchange) return 0;
         [exchange startClock:timeout_ms];

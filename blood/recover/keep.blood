@@ -28,9 +28,9 @@ pub struct Keep {
     priv saved: Work = Work {}
 }
 
-/// So many faults within so many milliseconds and the app doesn't open itself again. The second is for a fault that comes only a
+/// So many faults within such a time and the app doesn't open itself again. The second is for a fault that comes only a
 /// while after each start, from a timer say.
-priv const TOO_MANY: [(u64, u64); 2] = [(3, 60_000), (5, 600_000)]
+priv const TOO_MANY: [(u64, base.Span); 2] = [(3, base.Span { ms: 60_000 }), (5, base.Span { ms: 600_000 })]
 priv const MOST_REPORTS: u64 = 10
 /// More than any draft. Nothing bigger is read, so nothing bigger is written either.
 priv const MOST_BYTES: u64 = 4_000_000
@@ -68,16 +68,16 @@ pub fn Keep.save(mut k: Keep, move work: Work) -> bool needs { std.sys.Fs, std.s
     true
 }
 
-/// When the app stopped by a fault, in milliseconds, the oldest first.
-fn Keep.faults(k: Keep) -> Vec<u64> needs { std.sys.Fs } { std.json.decode<Vec<u64>>(k.get("faults.json")) ?? [] }
+/// When the app stopped by a fault, the oldest first.
+fn Keep.faults(k: Keep) -> Vec<base.Moment> needs { std.sys.Fs } { std.json.decode<Vec<base.Moment>>(k.get("faults.json")) ?? [] }
 
-priv fn too_many(faults: Vec<u64>, now_ms: u64) -> bool {
-    for (most, within) in TOO_MANY { if (faults.count { t => t <= now_ms && now_ms - t < within }) >= most { return true } }
+priv fn too_many(faults: Vec<base.Moment>, now: base.Moment) -> bool {
+    for (most, within) in TOO_MANY { if (faults.count { t => t <= now && now.since(t) < within }) >= most { return true } }
     false
 }
 
 /// The app opens. `board` is after `ask`, when the user wants the board and not the screen it stopped on.
-pub fn Keep.begin(mut k: Keep, now_ms: u64, board: bool) -> Start needs { std.sys.Fs, std.sys.Random } {
+pub fn Keep.begin(mut k: Keep, now: base.Moment, board: bool) -> Start needs { std.sys.Fs, std.sys.Random } {
     if k.folder is .Some(f) { let _ = (try f.clear_leftovers()).is_ok() }
     let raw = k.get("work.json")
     if (try std.json.decode<Work>(raw)) is .Ok(w) { k.saved = w.clone() } else {
@@ -87,16 +87,16 @@ pub fn Keep.begin(mut k: Keep, now_ms: u64, board: bool) -> Start needs { std.sy
     }
     let work = k.saved.clone()
     let before = k.get("running")
-    let _ = k.put("running", "$now_ms")
+    let _ = k.put("running", now.text())
     let faults = k.faults()
-    let many = !before.is_empty() && too_many(faults, now_ms)
+    let many = !before.is_empty() && too_many(faults, now)
     if board || many {
         // The screen itself may be what stops it.
         work.screen = ""
         return Start { work, notice: "Clawban hit a bug several times in a row, so it opened on the board. Your text is still here." }
     }
     if before.is_empty() { return Start { work } }
-    let began = std.num.parse_u64(before) ?? 0
+    let began = base.Moment.parse(before) ?? base.Moment { ms: 0 }
     let fault = faults.any { t => t >= began }
     Start { work, notice: if fault { "Clawban hit a bug and closed. Your text and screen are back." } else { "Clawban didn't close normally last time. Your text and screen are back." } }
 }
@@ -106,22 +106,19 @@ pub fn Keep.end(k: Keep) needs { std.sys.Fs } { let _ = k.drop("running") }
 
 /// The app is gone, and this is the last it printed. Writes the report and says what to do: nothing after a normal end or when
 /// somebody else ended it, and no more opening after too many faults in a row.
-pub fn Keep.stopped(k: Keep, printed: str, now: std.time.Timestamp) -> Next needs { std.sys.Fs, std.sys.Random } {
+pub fn Keep.stopped(k: Keep, printed: str, now: base.Moment) -> Next needs { std.sys.Fs, std.sys.Random } {
     let before = k.get("running")
     if before.is_empty() { return .Nothing }
     let .Some(fault) = read_fault(printed) else { return .Nothing }
-    let now_ms = ms(now)
-    let began = std.num.min(std.num.parse_u64(before) ?? now_ms, now_ms)
-    let _ = k.put("crash-$now_ms.txt", fault.text(now, (now_ms - began) / 1000))
+    let open_for = now.since(base.Moment.parse(before) ?? now)
+    let _ = k.put("crash-${now.ms}.txt", fault.text(now, std.num.max(open_for.ms, 0) / 1000))
     let faults = k.faults()
-    faults.push(now_ms)
+    faults.push(now)
     while faults.len() > MOST_REPORTS {
-        let _ = k.drop("crash-${faults[0]}.txt")
+        let _ = k.drop("crash-${faults[0].ms}.txt")
         let _ = faults.try_remove(0)
     }
     // A fault that can't be counted might go round for ever.
     if !k.put("faults.json", std.json.encode(faults)) { return .Nothing }
-    if too_many(faults, now_ms) { .Ask } else { .Reopen }
+    if too_many(faults, now) { .Ask } else { .Reopen }
 }
-
-pub fn ms(t: std.time.Timestamp) -> u64 { if t.ns < 0 { 0 } else { (t.ns / 1_000_000).to_u64() } }

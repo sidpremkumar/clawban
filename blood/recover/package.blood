@@ -2,7 +2,11 @@
 Package {
     name: "recover"
     caps: [.Clock, .Env, .Fs, .Process, .Random]
-    deps: [Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }]
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
+        Dep { name: "store", source: .Path { path: "../store" }, caps: [.Fs, .Random] }
+    ]
     ffi: Ffi {
         symbols: ["recover_*"]
         macos: Link {
