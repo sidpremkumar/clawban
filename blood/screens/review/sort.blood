@@ -1,0 +1,34 @@
+/// The tabs of the list, which of its pull requests they show, and what the window does for it.
+namespace screens.review
+
+/// The tabs in their order.
+const FILTERS: [screens.pick.Filter; 6] = [.Open, .NeedsReview, .Failing, .Merged, .Closed, .All]
+
+fn tab_of(filter: screens.pick.Filter) -> u64 {
+    for i in 0..FILTERS.len() { if FILTERS[i] == filter { return i } }
+    0
+}
+
+/// For the window. Nothing here changes anything on GitHub.
+@derive(Eq) pub enum Wish {
+    /// Opens a pull request where the user's settings say. Its address is as GitHub or an agent gave it, so the window opens it in a browser or
+    /// another app only when `base.is_web` says that it is one of the web.
+    Pull(str)
+    /// Opens an address in the browser. It is always one of the web.
+    Web(str)
+    /// Opens a pull request in Linear.
+    Linear(str)
+    Copy(str)
+    /// Shows the card on its board.
+    Card(base.Id<base.of.Card>)
+}
+
+/// Whoever writes on GitHub picks the address, so nothing but a page of the web is opened: no file, and no other app.
+fn web(url: str) -> Option<Wish> { if base.is_web(url) { .Some(.Web(url.clone())) } else { .None } }
+
+/// The places of those that the filter and the search keep, the most urgent first.
+fn visible(all: Vec<data.PullRow>, filter: screens.pick.Filter, query: str) -> Vec<u64> {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..all.len() { if places.lookup(all[i].pull.url).is_none() { places.insert(all[i].pull.url.clone(), i) } }
+    [places.lookup(p.url) ?? 0 for p in screens.pick.found(screens.pick.listed([row.pull.clone() for row in all]), filter, query)]
+}

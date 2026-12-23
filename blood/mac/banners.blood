@@ -27,8 +27,7 @@ fn banners_for(row: data.BoardRow, uses: Uses, known: data.Connections, is_away:
         out.push(Banner { id: "offer", says: "Rex detected on this Mac. Enable Rex Runtime to launch and import active Rex sessions.", icon: "terminal", tone: .Accent, button: "Enable Rex…", does: .EnableRex })
     }
     if row.linear {
-        // One that nobody asked yet counts as connected.
-        if stands(known, .Linear) is .Some(r) && r.state is .Off | .NeedsSetup {
+        if stands(known, .Linear) is .Some(r) && !r.is_connected() {
             out.push(Banner { id: "linear", says: "Connect Linear in Settings (⌘,) to sync this board.", icon: "key.fill" })
         } else if row.trouble is .Some(why) {
             out.push(Banner { id: "linear", says: if why.contains("Linear refused") { why.clone() } else { "Linear sync failed: $why" }, icon: "exclamationmark.triangle.fill" })
