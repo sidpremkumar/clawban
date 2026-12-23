@@ -23,10 +23,20 @@ priv fn face_style(card: Card, id: ui.Id, column: Column, look: FaceLook, t: kit
             else if look.tint { (t.laid(column.color, 0.4), t.laid(column.color, 0.65), 1.0) }
             else { (t.color(.CardBorder), t.color(.HairlineStrong), 1.0) }
     }
+    // The claw draws the surface of what it has.
+    if look.floats { return ui.Style { radius: kit.RADIUS_LG, focus_for: id } }
     ui.Style {
         bg: .Some(washed(.Card, wash, t)), hover_bg: .Some(washed(.CardHover, wash, t)), border: .Some(edge), hover_border: .Some(hover), border_w: wide, inherit_hover: true
         radius: kit.RADIUS_LG, focus_for: id
-        shadow_blur: if look.floats { 18.0 } else { 0.0 }, shadow_dy: if look.floats { 8.0 } else { 0.0 }, shadow_alpha: if look.floats { 0.45 } else { 0.0 }
+    }
+}
+
+/// A card in the claw: the same, on a surface that gives way under its fingers.
+fn draw_carried(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, size: ui.Size, grip: f32, t: kit.Theme) {
+    let s = face_style(card, id, column, look, t)
+    v.stack("carried", ui.Box { w: kit.pt(size.w) }) { mut v =>
+        draw_dented(mut v, size.w, size.h, grip, s.bg ?? t.color(.Card), s.border ?? t.color(.CardBorder), s.border_w, t.shadow(0.6))
+        draw_face(mut v, card, at, id, column, FaceLook { floats: true, ..look }, .None, t)
     }
 }
 

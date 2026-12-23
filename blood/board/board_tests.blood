@@ -1002,9 +1002,10 @@ priv fn Dice.columns(mut d: Dice) -> Vec<Column> {
     all
 }
 
-test "whatever comes in whatever order, what is in hand and what is typed into exists" {
+/// What is in hand and what is typed into exists, whatever comes in whatever order.
+priv fn any_order(seeds: [u64]) {
     let keys: [ui.KeyIn; 10] = [.Space, .Space, .Up, .Down, .Left, .Right, .End, .Escape, .Enter, .Tab]
-    for seed in 1..5 {
+    for seed in seeds {
         let d = Dice { at: seed * 7919 }
         let r = rig(d.columns())
         for _ in 0..60 {
@@ -1036,7 +1037,97 @@ test "whatever comes in whatever order, what is in hand and what is typed into e
         r.input(.Cancel)
         r.key(.Escape)
         r.land()
-        r.settle()
+        // Once nobody touches it, it comes to rest.
+        for _ in 0..60 {
+            r.now += 100_000_000
+            r.settle()
+        }
+        assert r.a.b.next_due() is .None
         r.stands_well()
     }
+}
+
+test "whatever comes in whatever order, what is in hand and what is typed into exists" { any_order([1, 2]) }
+test "and in two more orders" { any_order([3, 4]) }
+
+// Cards that move by themselves.
+
+/// `ids` of the first column are in the second now, as when agents took them up.
+priv fn Rig.others_move(mut r: Rig, ids: [str]) {
+    let next = r.a.b.cols.clone()
+    for id in ids {
+        let .Some(at) = find_card(next, id) else { continue }
+        if next[at.col].cards.try_remove(at.ix) is .Some(card) { next[(at.col + 1) % next.len()].cards.push(move card) }
+    }
+    r.a.b.show(move next)
+    r.settle()
+}
+
+test "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" {
+    let r = rig(cols([4, 2]))
+    let (second, was) = (r.card(0, 1), r.a.b.next_due())
+    r.others_move(["a0"])
+    // The data has it there at once; what is seen is still where it was, and its old column keeps its room.
+    assert r.ids(1) == "b0 b1 a0 " && r.outs().len() == 0 && r.a.b.flies("a0") && (r.card(0, 0).y - second.y).abs() < 0.6
+    let frames: u64 = 0
+    while r.a.b.next_due() is .Some(_) && frames < 1000 { r.frames(1); frames += 1 }
+    assert was is .None && frames > 150 && frames < 450
+    assert r.a.b.flights.len() == 0 && !r.a.b.flies("a0") && r.card(0, 0).y < second.y
+    // The last picture is one without the claw.
+    assert r.w.rect_of(r.a.b.at.child("claw-a0")) is .None
+    r.stands_well()
+}
+
+test "more than a few at once are simply there, one moved again goes on from the air, and less motion sends no claw" {
+    let r = rig(cols([9, 0, 0]))
+    r.others_move(["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"])
+    assert r.a.b.flights.len() == MOST_FLIGHTS && r.a.b.cols[1].cards.len() == 8
+    r.frames(20)
+    r.others_move(["a0"])
+    assert r.a.b.flights.len() == MOST_FLIGHTS && (r.a.b.landing("a0", ui.Size { w: 276.0, h: 33.0 }) ?? Landing { at: Pt {}, seen: false }).at.x > 600.0
+    let r = rig(cols([3, 3]))
+    r.a.b.less_motion = true
+    r.others_move(["a0"])
+    assert r.a.b.flights.len() == 0 && r.a.b.next_due() is .None
+}
+
+/// Whether all of `id` is in the layer over what Blood doesn't draw itself, such as a spinner.
+priv fn Rig.is_above(r: Rig, id: ui.Id) -> bool {
+    let d = r.w.slab.v.decl
+    let from: u64 = 0
+    while from < d.len() && d.id[from] != id { from += 1 }
+    if from == d.len() { return false }
+    for i in from..d.end[from].to_u64() { if !r.w.slab.shown.style[i].overlay { return false } }
+    true
+}
+
+test "a card in hand and one the claw carries are over the spinners of the cards below" {
+    let r = rig(cols([3, 3]))
+    r.others_move(["a0"])
+    r.frames(100)
+    assert r.is_above(r.a.b.at.child("flies-a0")) && r.is_above(r.a.b.at.child("claw-a0")) && !r.is_above(r.a.b.card_id(Slot { col: 0, ix: 0 }))
+    let r = rig(cols([3, 3]))
+    r.carry(0, 0, 326.0, 300.0)
+    assert r.is_above(r.a.b.at.child("held")) && r.is_above(r.a.b.at.child("claw"))
+}
+
+test "a new card just appears, and one in hand that somebody moves is let go of without a claw" {
+    let r = rig(cols([2, 2]))
+    let more = cols([3, 2])
+    r.a.b.show(move more)
+    r.settle()
+    assert r.a.b.flights.len() == 0
+    r.carry(0, 1, 326.0, 300.0)
+    r.others_move(["a1"])
+    assert r.a.b.drag is .Idle && r.a.b.flights.len() == 0
+}
+
+test "the claw over a card in hand hangs straight again when the pointer rests, and then nothing asks for a frame" {
+    let r = rig(cols([3, 3]))
+    r.carry(0, 0, 326.0, 300.0)
+    r.a.b.swing.lean = 0.1
+    r.settle()
+    assert r.a.b.next_due() is .Some(_)
+    r.frames(10)
+    assert r.a.b.swing.lean == 0.0 && r.a.b.next_due() is .None && r.a.b.drag is .Dragging { .. }
 }

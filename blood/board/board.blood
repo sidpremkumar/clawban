@@ -35,7 +35,7 @@ pub enum Part { Card { at: Slot }, Header { col: u64 } }
 pub enum In {
     Down { on: Part, x: f32, y: f32, clicks: u32 }
     Context { on: Part, x: f32, y: f32 }
-    Move { x: f32, y: f32 }
+    Move { x: f32, y: f32, t_ns: u64 }
     Up
     /// The system took the pointer away, or the focus went elsewhere.
     Lost
@@ -117,6 +117,14 @@ pub struct Board {
     /// What is typed in the field.
     name: kit.NameEdit
     attempts: u64 = 0
+    /// Cards the claw has, and the time as of the last layout.
+    flights: Vec<Flight> = []
+    clock: u64 = 0
+    /// Cards that were moved are where they belong at once.
+    pub less_motion: bool = false
+    swing: Swing = Swing {}
+    /// Since when the pointer rests, while the claw still leans.
+    rests: Option<u64> = .None
     /// While something scrolls under the pointer: when it last did, and when it goes on.
     crept_ns: u64 = 0
     due: Option<u64> = .None
@@ -169,6 +177,7 @@ pub fn Board.show(mut b: Board, move cols: Vec<Column>) {
     let open = b.drag.gap()
     let over = if open is .Some(at) { b.cols[at.col].id.clone() } else { "" }
     if b.drag.floats() is .Some(h) { b.level(h) }
+    let leaving = b.leaving(cols, if held is .Some(h) && !h.column { id } else { "" })
     let old = std.mem.replace(mut b.cols, move cols)
     let lanes = std.mem.replace(mut b.lanes, [])
     b.show_across(old)
@@ -183,6 +192,7 @@ pub fn Board.show(mut b: Board, move cols: Vec<Column>) {
     }
     b.editing = if b.editing is .Some(e) { b.moved_field(e, old) } else { .None }
     b.keep(.None)
+    b.send_off(move leaving)
     let .Some(h) = held else { return }
     let now: Option<Slot> = if h.column { if column_at(b.cols, id) is .Some(col) { .Some(Slot { col, ix: 0 }) } else { .None } } else { find_card(b.cols, id) }
     if now is .Some(now) && (h.column || b.cols[now.col].id == old[h.from.col].id) {
@@ -408,6 +418,8 @@ priv fn Board.let_go(mut b: Board, cancel: bool, mut cmds: ui.Cmds<In>) {
     b.release = if b.drag is .Lifted { .. } { b.gap } else { b.hand() }
     b.attempts += 1
     b.rest()
+    b.swing = Swing {}
+    b.rests = .None
     let attempt = b.attempts
     b.drags(if cancel { .Cancel { attempt } } else { .Drop { attempt } }, mut cmds)
 }
@@ -656,8 +668,12 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
             b.drags(.Press { held }, mut cmds)
         }
         .Context { on, x, y } => if b.is_free() && b.has(on) { b.menu(on, x, y) }
-        .Move { x, y } => {
+        .Move { x, y, t_ns } => {
             b.pointer = Pt { x, y }
+            if b.drag is .Dragging { held: Held { column: false, .. }, .. } {
+                b.swing.moved(x, t_ns)
+                b.rests = .None
+            }
             if b.drag is .Pressed { .. } {
                 let (dx, dy) = (x - b.pressed.x, y - b.pressed.y)
                 if dx * dx + dy * dy < SLOP * SLOP { return }

@@ -9,25 +9,25 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/card_tests.rs` `a_card_stays_compact_with_five_hundred_pull_requests` | `board/board_tests.blood` "five hundred pull requests are one line of a card" |
 | `clawban-kit/src/board/card_tests.rs` `its_buttons_are_pressed_by_pointer_and_keyboard` | later: step 8: the badge that opens the parent and the pencil that opens the title. The other buttons are in `board/board_tests.blood` "a card's buttons are pressed by pointer and by keyboard" |
 | `clawban-kit/src/board/card_tests.rs` `a_screen_reader_finds_every_control` | later: step 8: the buttons for the status, the title and the issue. The others are in `board/board_tests.blood` "what a screen reader hears of columns, cards and their buttons" |
-| `clawban-kit/src/board/claw.rs` `arms_open_outward_and_stay_in_the_box` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/claw.rs` `the_card_swings_from_the_top_of_the_cable` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/claw.rs` `it_carries_what_an_app_puts_in_it` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/claw.rs` `a_card_keeps_its_place_whatever_the_claw_over_it_does` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
+| `clawban-kit/src/board/claw.rs` `arms_open_outward_and_stay_in_the_box` | `board/claw_tests.blood` "the arms open outward and stay in their box, and the fingers are inside the claw" |
+| `clawban-kit/src/board/claw.rs` `the_card_swings_from_the_top_of_the_cable` | `board/claw_tests.blood` "it leans with the pointer up to a limit, and a pause forgets the speed". The claw leans and the card stays level, as Blood can't turn text |
+| `clawban-kit/src/board/claw.rs` `it_carries_what_an_app_puts_in_it` | later: step 8: the mission's screen, which has a claw of its own |
+| `clawban-kit/src/board/claw.rs` `a_card_keeps_its_place_whatever_the_claw_over_it_does` | `board/claw_tests.blood` "a card is taken, carried over the others and put down, in two or three seconds" |
 | `clawban-kit/src/board/column_tests.rs` `a_click_opens_a_card_and_return_opens_the_focused_one` | `board/board_tests.blood` "a click opens a card and moves nothing, and a pointer that barely moves is a click", `board/board_tests.blood` "a card moves with the keyboard alone, and says where it is" |
 | `clawban-kit/src/board/column_tests.rs` `a_title_is_edited_where_it_stands` | `board/board_tests.blood` "a title is edited where it stands: Return and leaving save it, Escape doesn't" |
 | `clawban-kit/src/board/column_tests.rs` `escape_leaves_a_columns_name_as_it_was` | `board/board_tests.blood` "a title is edited where it stands: Return and leaving save it, Escape doesn't", `board/board_tests.blood` "a double click on its header renames a column" |
 | `clawban-kit/src/board/column_tests.rs` `new_cards_are_typed_one_after_another` | `board/board_tests.blood` "new cards are typed one after another" |
 | `clawban-kit/src/board/column_tests.rs` `a_column_collapses_to_a_strip_and_opens_again` | `board/board_tests.blood` "a card lands at the top of a collapsed column, which opens again", `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
 | `clawban-kit/src/board/column_tests.rs` `columns_and_their_cards_grow_with_the_zoom` | `board/board_tests.blood` "long titles and larger text stay inside their card, and nothing runs over the column" |
-| `clawban-kit/src/board/column_tests.rs` `the_claw_carries_a_card_the_data_moved` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/column_tests.rs` `a_new_card_just_appears_and_a_traveller_is_carried` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/column_tests.rs` `a_drop_in_another_column_is_an_arrival` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
+| `clawban-kit/src/board/column_tests.rs` `the_claw_carries_a_card_the_data_moved` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
+| `clawban-kit/src/board/column_tests.rs` `a_new_card_just_appears_and_a_traveller_is_carried` | later: step 6: cards from other boards. That a new card just appears is in `board/board_tests.blood` "a new card just appears, and one in hand that somebody moves is let go of without a claw" |
+| `clawban-kit/src/board/column_tests.rs` `a_drop_in_another_column_is_an_arrival` | later: step 8: the spark of a Done column, which counts arrivals |
 | `clawban-kit/src/board/column_tests.rs` `only_the_column_that_changed_is_scanned_again` | `board/board_tests.blood` "new cards cost only what changed: every other height stays as it was laid out" |
 | `clawban-kit/src/board/column_tests.rs` `a_height_that_changes_out_of_sight_moves_the_cards_below_it` | not covered: heights out of sight aren't kept in step; a card is measured when it comes into sight, and `board/board_tests.blood` "new cards over those on screen don't move them" checks that what is on screen stays |
 | `clawban-kit/src/board/column_tests.rs` `a_first_card_moves_nothing_but_the_foot` | not covered: it counts Rune's warnings about keys, which Blood doesn't have |
 | `clawban-kit/src/board/column_tests.rs` `a_column_says_how_many_cards_it_has` | `board/board_tests.blood` "what a screen reader hears of columns, cards and their buttons" |
-| `clawban-kit/src/board/dent.rs` `dents_sit_under_the_fingers` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/dent.rs` `only_the_top_edge_gives_way` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
+| `clawban-kit/src/board/dent.rs` `dents_sit_under_the_fingers` | `board/claw_tests.blood` "only the upper edge gives way, under the fingers and nowhere else" |
+| `clawban-kit/src/board/dent.rs` `only_the_top_edge_gives_way` | `board/claw_tests.blood` "only the upper edge gives way, under the fingers and nowhere else" |
 | `clawban-kit/src/board/drag.rs` `a_press_lifts_the_card_only_once_it_travels` | `board/drag_tests.blood` "a press lifts only once it travels, and one that doesn't moves nothing" |
 | `clawban-kit/src/board/drag.rs` `moves_across_columns_and_only_a_new_slot_retargets` | `board/drag_tests.blood` "a drop commits, lands and says so; a cancel or a drop over nothing puts it back" |
 | `clawban-kit/src/board/drag.rs` `a_drop_commits_then_settles` | `board/drag_tests.blood` "a drop commits, lands and says so; a cancel or a drop over nothing puts it back" |
@@ -39,20 +39,20 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/face.rs` `a_stuck_loop_says_its_headline_once` | `board/board_tests.blood` "a stuck loop says its headline once" |
 | `clawban-kit/src/board/face.rs` `subtasks_in_words` | later: step 6: cancelled subtasks, which the board isn't given yet. The rest is in `board/words_tests.blood` "subtasks in words" |
 | `clawban-kit/src/board/face.rs` `initials_are_the_first_two_words` | later: step 6: a card has no person before the engine reads them from Linear |
-| `clawban-kit/src/board/flight.rs` `it_lands_on_the_cards_row_when_that_is_in_sight` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flight.rs` `a_row_out_of_sight_lands_at_the_near_end_of_its_column` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flight.rs` `a_column_off_the_board_has_no_landing` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flight.rs` `a_card_is_taken_carried_and_put_down` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flight.rs` `a_card_from_elsewhere_comes_down_from_above` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flight.rs` `a_card_whose_place_is_not_on_the_board_flies_away` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flight.rs` `a_landing_that_keeps_moving_is_followed_three_times_and_no_more` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flight.rs` `it_leans_back_from_the_way_it_goes` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flight.rs` `a_card_is_carried_clear_of_both_ends_and_never_off_the_top` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flights.rs` `arrivals_count_per_column_and_skip_cards_that_left_the_board` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flights.rs` `a_flight_ends_with_its_card_in_the_column` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flights.rs` `more_than_a_few_at_once_just_slide` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flights.rs` `a_card_moved_again_in_the_air_goes_on_to_its_new_column` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
-| `clawban-kit/src/board/flights.rs` `the_old_column_keeps_a_cards_room_until_the_claw_lifts_it` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
+| `clawban-kit/src/board/flight.rs` `it_lands_on_the_cards_row_when_that_is_in_sight` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
+| `clawban-kit/src/board/flight.rs` `a_row_out_of_sight_lands_at_the_near_end_of_its_column` | `board/claw_tests.blood` "one from out of sight comes from above, one whose row is out of sight fades, one without a column flies away" |
+| `clawban-kit/src/board/flight.rs` `a_column_off_the_board_has_no_landing` | `board/claw_tests.blood` "one from out of sight comes from above, one whose row is out of sight fades, one without a column flies away" |
+| `clawban-kit/src/board/flight.rs` `a_card_is_taken_carried_and_put_down` | `board/claw_tests.blood` "a card is taken, carried over the others and put down, in two or three seconds" |
+| `clawban-kit/src/board/flight.rs` `a_card_from_elsewhere_comes_down_from_above` | `board/claw_tests.blood` "one from out of sight comes from above, one whose row is out of sight fades, one without a column flies away" |
+| `clawban-kit/src/board/flight.rs` `a_card_whose_place_is_not_on_the_board_flies_away` | `board/claw_tests.blood` "one from out of sight comes from above, one whose row is out of sight fades, one without a column flies away" |
+| `clawban-kit/src/board/flight.rs` `a_landing_that_keeps_moving_is_followed_three_times_and_no_more` | `board/claw_tests.blood` "a landing that moves while the card is in the air is where it lands". It is followed all the way, so there is nothing to try again |
+| `clawban-kit/src/board/flight.rs` `it_leans_back_from_the_way_it_goes` | `board/claw_tests.blood` "a card is taken, carried over the others and put down, in two or three seconds" |
+| `clawban-kit/src/board/flight.rs` `a_card_is_carried_clear_of_both_ends_and_never_off_the_top` | `board/claw_tests.blood` "it is carried clear of both ends and never off the top, and long ways take no longer than short ones by much" |
+| `clawban-kit/src/board/flights.rs` `arrivals_count_per_column_and_skip_cards_that_left_the_board` | later: step 8: the spark of a Done column, which counts arrivals |
+| `clawban-kit/src/board/flights.rs` `a_flight_ends_with_its_card_in_the_column` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
+| `clawban-kit/src/board/flights.rs` `more_than_a_few_at_once_just_slide` | `board/board_tests.blood` "more than a few at once are simply there, one moved again goes on from the air, and less motion sends no claw" |
+| `clawban-kit/src/board/flights.rs` `a_card_moved_again_in_the_air_goes_on_to_its_new_column` | `board/board_tests.blood` "more than a few at once are simply there, one moved again goes on from the air, and less motion sends no claw" |
+| `clawban-kit/src/board/flights.rs` `the_old_column_keeps_a_cards_room_until_the_claw_lifts_it` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
 | `clawban-kit/src/board/frames.rs` `a_frame_follows_the_scroll_without_registering_again` | not covered: no frames are kept beside the layout: a drop goes by the rows it had last |
 | `clawban-kit/src/board/frames.rs` `unknown_and_undrawn_columns_have_no_frame` | not covered: no frames are kept beside the layout: a drop goes by the rows it had last |
 | `clawban-kit/src/board/frames.rs` `a_removed_column_is_never_a_target` | `board/board_tests.blood` "the column under a card in hand may go: the card is over nothing, or back over its place" |
@@ -78,8 +78,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/stack.rs` `the_held_card_takes_no_room_in_its_own_column` | `board/board_tests.blood` "the others make room, and the card lands exactly where the gap was" |
 | `clawban-kit/src/board/stack.rs` `the_slot_agrees_with_a_card_by_card_scan` | not covered: there is only the scan: of the rows in sight |
 | `clawban-kit/src/board/stack.rs` `cards_slide_to_where_the_drop_will_put_them` | `board/board_tests.blood` "the others make room, and the card lands exactly where the gap was" |
-| `clawban-kit/src/board/swing.rs` `leans_with_the_pointer_up_to_a_limit` | later: step 3: second PR: a card in hand leans the way it goes |
-| `clawban-kit/src/board/swing.rs` `a_pause_forgets_the_speed` | later: step 3: second PR: a card in hand leans the way it goes |
+| `clawban-kit/src/board/swing.rs` `leans_with_the_pointer_up_to_a_limit` | `board/claw_tests.blood` "it leans with the pointer up to a limit, and a pause forgets the speed" |
+| `clawban-kit/src/board/swing.rs` `a_pause_forgets_the_speed` | `board/claw_tests.blood` "it leans with the pointer up to a limit, and a pause forgets the speed" |
 | `clawban-kit/src/board/touch_tests.rs` `a_swipe_that_starts_on_a_card_scrolls_its_column` | later: step 9: the board on an iPhone |
 | `clawban-kit/src/board/touch_tests.rs` `a_held_card_comes_up_and_moves_with_the_finger` | later: step 9: the board on an iPhone |
 | `clawban-kit/src/board/touch_tests.rs` `a_tap_opens_a_card` | later: step 9: the board on an iPhone |
@@ -97,9 +97,9 @@ user did; what it needs from the engine or from other screens waits for their st
 | `clawban-kit/src/board/view_tests.rs` `a_still_pointer_at_an_edge_scrolls_and_the_drag_survives` | `board/board_tests.blood` "a still pointer at an edge scrolls, faster the nearer, and the card lands where the gap is" |
 | `clawban-kit/src/board/view_tests.rs` `a_moving_pointer_at_an_edge_scrolls_as_fast_as_a_still_one` | not covered: both go by the same clock, `board/board_tests.blood` "a still pointer at an edge scrolls, faster the nearer, and the card lands where the gap is"; moving isn't timed on its own |
 | `clawban-kit/src/board/view_tests.rs` `the_board_scrolls_sideways_to_columns_out_of_view` | `board/board_tests.blood` "the board scrolls sideways to columns out of sight, for a card and for a column" |
-| `clawban-kit/src/board/view_tests.rs` `new_data_mid_drag_keeps_or_ends_the_drag` | `board/board_tests.blood` "the column under a card in hand may lose cards: it lands at the end of what is left", `board/board_tests.blood` "the column under a card in hand may go: the card is over nothing, or back over its place", `board/board_tests.blood` "columns may change places under a card in hand: it lands in the one it was over", `board/board_tests.blood` "what is in hand stays there when others come over it, and Escape leaves it where it is now", `board/board_tests.blood` "a card that somebody else moves or deletes while it is in hand is let go of, and nothing is saved", `board/board_tests.blood` "whatever comes in whatever order, what is in hand and what is typed into exists" |
+| `clawban-kit/src/board/view_tests.rs` `new_data_mid_drag_keeps_or_ends_the_drag` | `board/board_tests.blood` "the column under a card in hand may lose cards: it lands at the end of what is left", `board/board_tests.blood` "the column under a card in hand may go: the card is over nothing, or back over its place", `board/board_tests.blood` "columns may change places under a card in hand: it lands in the one it was over", `board/board_tests.blood` "what is in hand stays there when others come over it, and Escape leaves it where it is now", `board/board_tests.blood` "a card that somebody else moves or deletes while it is in hand is let go of, and nothing is saved", `board/board_tests.blood` "whatever comes in whatever order, what is in hand and what is typed into exists", `board/board_tests.blood` "and in two more orders" |
 | `clawban-kit/src/board/view_tests.rs` `a_lifted_card_goes_home_when_focus_leaves_the_board` | `board/board_tests.blood` "a lifted card goes home when the focus leaves the board" |
-| `clawban-kit/src/board/view_tests.rs` `a_dragged_card_leans_the_way_it_goes_and_straightens_when_it_stops` | later: step 3: second PR: a card in hand leans the way it goes |
+| `clawban-kit/src/board/view_tests.rs` `a_dragged_card_leans_the_way_it_goes_and_straightens_when_it_stops` | `board/board_tests.blood` "the claw over a card in hand hangs straight again when the pointer rests, and then nothing asks for a frame". The claw leans and the card stays level, as Blood can't turn text |
 | `clawban-kit/src/board/view_tests.rs` `a_moved_card_can_be_dragged_again` | `board/board_tests.blood` "the others make room, and the card lands exactly where the gap was" |
 | `clawban-kit/src/board/view_tests.rs` `a_long_column_takes_a_card_anywhere_in_what_shows` | `board/board_tests.blood` "a still pointer at an edge scrolls, faster the nearer, and the card lands where the gap is", `board/board_tests.blood` "the wheel scrolls the column under the card in hand, and it still lands in the gap" |
 | `clawban-kit/src/board/view_tests.rs` `a_press_before_the_board_is_drawn_starts_nothing` | not covered: only a view that was laid out hears a press |
@@ -184,7 +184,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tests.rs` `the_counts_open_their_cards_and_return_shows_one` | later: step 8: the search, the new-card sheet, the counts and the demo |
 | `mac/src/screens/board/tests.rs` `the_pull_requests_open_from_their_button` | later: step 8: the search, the new-card sheet, the counts and the demo |
 | `mac/src/screens/board/tests.rs` `everything_on_the_board_is_reached_with_tab_and_has_a_name` | `board/board_tests.blood` "Tab reaches every card in sight, the headers and their buttons", `board/board_tests.blood` "what a screen reader hears of columns, cards and their buttons" |
-| `mac/src/screens/board/tests.rs` `a_card_that_moves_on_its_own_is_carried_and_the_flight_ends` | later: step 3: second PR: the claw, the dent under its fingers and cards flying by themselves |
+| `mac/src/screens/board/tests.rs` `a_card_that_moves_on_its_own_is_carried_and_the_flight_ends` | `board/board_tests.blood` "the claw carries a card that somebody else moved, and at rest nothing asks for a frame" |
 | `mac/src/screens/board/tests.rs` `nothing_is_on_show_once_another_app_is_in_front` | later: step 8: popovers and the bar's lists |
 | `mac/src/screens/board/tests.rs` `the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once` | later: step 6: times are words the engine makes. That a hidden window draws nothing is played in `scripts/drive/cases/board/many.txt` |
 | `mac/src/screens/board/tests.rs` `a_screen_that_times_nothing_costs_nothing` | later: step 8: the other screens. The board at rest is in `board/board_tests.blood` "an agent at work has a spinner, and a board without one draws no frame by itself" |
@@ -220,6 +220,7 @@ user did; what it needs from the engine or from other screens waits for their st
 | A title that is too long ends in "…" | It ends after its third line without one, as Blood's text has none | 12: for the QA list |
 | The gap for a card in hand has a dashed edge | A plain edge: a box in Blood has no dashed one, only a drawn line does | 12: for the QA list |
 | A card shows who it is assigned to, and "Add card" has an import button beside it | To come, with Linear | 6 and 8 |
+| A card that a coordinator holds isn't handed in as waiting for the user until the moment in its `held_until` has passed | A test with that moment passed in, and one at a later moment | 6 |
 | A card with an agent at work has a small claw that opens and closes | `kit.spinner` turns there; the small claw is to come | 8 |
 | The dot of a Done column sparks when a card arrives | To come, with the count of arrivals it needs | 8 |
 | A card's parent, issue and status are buttons, and a pencil opens its title | They are words; the title is opened from the menu | 8 |
