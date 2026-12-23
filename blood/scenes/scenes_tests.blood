@@ -1,0 +1,102 @@
+namespace scenes
+
+/// As scripts/measure/data.py writes them, with fields no scene shows.
+priv const BOARD: str = "{\"columns\": [{\"id\": \"A\", \"title\": \"Backlog\", \"role\": \"backlog\", \"color\": \"#5E5E63\", \"cards\": [{\"id\": \"B\", \"title\": \"Rename a berth 港\", \"issue\": \"HRB-1\", \"priority\": 1, \"label\": null}, {\"id\": \"C\", \"title\": \"Light the lamps\", \"issue\": \"HRB-2\", \"priority\": 0, \"label\": \"pier\"}]}]}"
+priv const CHAT: str = "{\"messages\": [{\"id\": \"m1\", \"who\": \"tool\", \"text\": \"ls pier\", \"output\": \"ladder\\nrope\"}, {\"id\": \"m2\", \"who\": \"captain\", \"text\": \"All green 🎉\", \"output\": null}]}"
+
+test "a measured scene reads its own file and no other" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data")?
+        std.sys.write_text("/data/board.json", BOARD)?
+        let board = open(.Some("board"), .Some("/data"), .None)?
+        assert board.scene is .Some(.Board) && !board.picks && board.rows.len() == 1 && board.chat.messages.len() == 0
+        let cards = board.board.columns[0].cards
+        assert cards.len() == 2 && cards[0].title == "Rename a berth 港" && cards[0].label is .None && cards[1].label == .Some("pier")
+        // The board's folder has no chat yet, and then one.
+        assert why_not(.Some("spinner"), .Some("/data"), .None) == "can't read /data/chat.json"
+        std.sys.write_text("/data/chat.json", CHAT)?
+        let chat = open(.Some("spinner"), .Some("/data"), .Some("board"))?
+        assert chat.scene is .Some(.Spinner) && chat.board.columns.len() == 0
+        assert chat.chat.messages[0].output == .Some("ladder\nrope") && chat.chat.messages[1].text == "All green 🎉"
+        std.sys.write_text("/data/chat.json", "{\"messages\": [{}]}")?
+        assert why_not(.Some("chat"), .Some("/data"), .None) == "chat.json isn't as data.py writes it"
+    }
+}
+
+/// What `open` says when it can't, and nothing when it can.
+priv fn why_not(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> str needs { std.sys.Fs } {
+    try {
+        let _ = open(measured, folder, picked)?
+        ""
+    } catch { NoData { why } => why }
+}
+
+test "without a scene it lists them, and a wrong one is never measured as something else" {
+    provide { std.sys.MemFs } {
+        assert open(.None, .None, .None)?.scene is .None
+        assert open(.None, .None, .Some("chat"))?.scene is .Some(.Chat)
+        let unknown = "there are board, chat and spinner"
+        assert why_not(.Some("bord"), .Some("/data"), .None) == "no scene bord; $unknown"
+        assert why_not(.Some(""), .Some("/data"), .None) == "no scene ; $unknown"
+        assert why_not(.None, .None, .Some("bord")) == "no scene bord; $unknown"
+        // Never the few made-up cards in place of the 2,000.
+        assert why_not(.Some("board"), .None, .None) == "MEASURE_DATA isn't set"
+    }
+}
+
+/// `Scenes` as Blood's own functions take an app.
+priv struct Seat { s: Scenes }
+
+impl ui.App<Msg> for Seat {
+    fn draw(a: Self, mut v: ui.View<Msg>) { shell.App.draw(a.s, Win.Main, mut v) }
+    fn on(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) { shell.App.update(mut a.s, msg, mut cmds) }
+}
+
+/// Lays out until every height is known, as the loop does. True when it settled in as many passes as the loop has.
+priv fn settle(mut a: Seat, mut scene: ui.Scene<Msg>, mut sh: ui.Window) -> bool {
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !shell.App.laid_out(mut a.s, Win.Main, scene, 0) { return true }
+    }
+    false
+}
+
+priv fn place(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let node = scene.slab.v.decl.find(id) ?? 0
+    scene.slab.laid.target[node.to_u64()]
+}
+
+priv fn column(count: u64) -> Column {
+    let titles: Vec<str> = ["Rename a berth in place" for _ in 0..count]
+    Column { title: "To do", color: "#919196", cards: few_cards(1, titles) }
+}
+
+test "what the measuring script points at is where the Rust app has it" {
+    let sh = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+    let a = Seat { s: Scenes.new(.Some(.Board), BoardData { columns: [column(12), column(1968), column(6)] }, ChatData {}, false) }
+    assert settle(mut a, mut scene, mut sh)
+    // It scrolls and drags in the second column at x = 400, and drops in the third at 640.
+    let (second, third) = (place(scene, cards_id(1)), place(scene, cards_id(2)))
+    assert second.x == 316.0 && second.w == 292.0 && second.y == 55.0 && third.x == 618.0
+    // Only what is in sight, or nearly, is drawn of the 2,000.
+    let shown = a.s.rows[1].list.shown()
+    assert shown.first == 0 && shown.end < 40
+    for _ in 0..10 { scene.input(mut a, .Wheel { x: 400.0, y: 400.0, dy: 300.0 }) }
+    assert settle(mut a, mut scene, mut sh)
+    assert a.s.rows[1].list.shown().first > 20 && a.s.rows[0].list.offset() == 0
+
+    let words: Vec<Message> = [Message { who: "captain", text: "Nothing else is waiting on you.", output: .None } for _ in 0..2000]
+    a = Seat { s: Scenes.new(.Some(.Spinner), BoardData {}, ChatData { messages: move words }, false) }
+    scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+    assert settle(mut a, mut scene, mut sh)
+    let spinner = place(scene, ui.key("window").child("chat").child("line").child("works"))
+    assert spinner.x == 16.0 && spinner.w == 10.5 && (spinner.y - 771.75).abs() <= 0.5
+    // The chat opens at its end, and stays where it was scrolled to.
+    assert a.s.rows[0].list.shown().end == 2000 && a.s.rows[0].sticks
+    scene.input(mut a, .Wheel { x: 700.0, y: 400.0, dy: -600.0 })
+    assert settle(mut a, mut scene, mut sh) && !a.s.rows[0].sticks
+    scene.input(mut a, .Wheel { x: 700.0, y: 400.0, dy: 9000.0 })
+    assert a.s.rows[0].sticks
+}

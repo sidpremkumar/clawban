@@ -1,0 +1,182 @@
+/// One scene in a window. `$MEASURE_SCENE` and `$MEASURE_DATA` pick it and its data for scripts/measure; `scenes [SCENE]`
+/// shows it with a few made-up cards; without either, the window lists the scenes. To add one: `SCENES`, `new` and `draw`.
+namespace scenes
+
+pub const WIDTH: f32 = 1400.0
+pub const HEIGHT: f32 = 900.0
+
+@derive(Copy, Eq, Show)
+pub enum Scene { Board, Chat, Spinner }
+
+/// The word that picks each scene, and what it shows.
+priv const SCENES: [(Scene, str, str); 3] = [
+    (.Board, "board", "Columns of cards, each scrolling by itself"),
+    (.Chat, "chat", "The captain's chat, at its end"),
+    (.Spinner, "spinner", "The same chat with a turn running"),
+]
+
+pub fn scene_named(name: str) -> Option<Scene> {
+    for (scene, word, _) in SCENES { if word == name { return .Some(scene) } }
+    .None
+}
+
+@derive(Copy)
+pub enum Win { Main }
+
+impl std.Eq for Win { fn eq(_a: Self, _b: Self) -> bool { true } }
+
+@derive(Copy)
+pub enum Msg {
+    Show { scene: Option<Scene> }
+    Look { is: kit.Look }
+    Zoom { to: kit.Zoom }
+    Wheel { rows: u64, dy: f32 }
+    Quit
+}
+
+/// The wheel over the list at this place in `Scenes.rows`.
+pub fn wheel(e: ui.InputEvent, rows: u64) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dy, .. } => .Send(Msg.Wheel { rows, dy })
+        _ => .Pass
+    }
+}
+
+pub struct Scenes {
+    theme: kit.Theme
+    scene: Option<Scene>
+    /// Whether it may show another scene. A measured one only read its own data.
+    picks: bool = true
+    board: BoardData
+    chat: ChatData
+    /// The lists of the scene that shows: one a column, or the chat's.
+    rows: Vec<Rows> = []
+}
+
+pub fn Scenes.new(scene: Option<Scene>, move board: BoardData, move chat: ChatData, picks: bool) -> Scenes {
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: move board, chat: move chat, picks }
+    s.show(scene)
+    s
+}
+
+priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
+    s.scene = scene
+    s.rows = match scene {
+        .None => []
+        .Some(.Board) => board_rows(s.board)
+        .Some(_) => chat_rows(s.chat)
+    }
+}
+
+priv fn draw_list(t: kit.Theme, mut v: ui.View<Msg>) {
+    v.col("list", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets { left: 40.0, right: 40.0, top: 60.0 } }) { mut v =>
+        for (scene, word, says) in SCENES {
+            let look = v.style(ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_LG) })
+            v.col(word, ui.Box { w: .Fill, gap: kit.SPACE_XS, style: look }) { mut v =>
+                v.on_click(.Show { scene: .Some(scene) })
+                v.text("name", word, v.style(ui.Style { font: t.font(.Title), color: .Some(t.color(.Text)) }))
+                v.text("says", says, v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextDim)) }))
+            }
+        }
+    }
+}
+
+impl shell.App<Win, Msg> for Scenes {
+    fn theme(s: Self) -> view kit.Theme { s.theme }
+
+    fn windows(_s: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win: Win.Main, title: "Clawban scenes", w: WIDTH, h: HEIGHT }] }
+
+    fn menus(s: Self) -> shell.Menu<Msg> {
+        let (m, zoom) = (shell.Menu.new<Msg>(), s.theme.zoom)
+        // Nothing of its own for the app's menu, which the first one goes into.
+        m.begin("Scenes")
+        m.end()
+        m.begin("Scene")
+        m.item_if(s.picks, "All Scenes", .Show { scene: .None }, "⌘0")
+        m.line()
+        for (scene, word, _) in SCENES { m.item_if(s.picks, word, .Show { scene: .Some(scene) }) }
+        m.end()
+        m.begin("View")
+        m.choice("Dark", .Look { is: .Dark }, s.theme.look is .Dark)
+        m.choice("Light", .Look { is: .Light }, s.theme.look is .Light)
+        m.line()
+        m.item("Make Text Bigger", .Zoom { to: zoom.larger() }, "⌘+")
+        m.item("Make Text Smaller", .Zoom { to: zoom.smaller() }, "⌘-")
+        m.end()
+        m
+    }
+
+    fn draw(s: Self, _win: Win, mut v: ui.View<Msg>) {
+        let back = v.style(ui.Style { bg: .Some(s.theme.color(.Canvas)) })
+        v.col("window", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+            match s.scene {
+                .None => draw_list(s.theme, mut v)
+                .Some(.Board) => draw_board(s.theme, s.board, s.rows, mut v)
+                .Some(scene) => draw_chat(s.theme, s.chat, s.rows[0], scene is .Spinner, mut v)
+            }
+        }
+    }
+
+    fn update(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Show { scene } => s.show(scene)
+            .Look { is } => s.theme = kit.Theme.new(is, .Mac, s.theme.zoom)
+            .Zoom { to } => s.theme = kit.Theme.new(s.theme.look, .Mac, to)
+            // Only the chat sticks to its end.
+            .Wheel { rows, dy } => if rows < s.rows.len() { s.rows[rows].scroll(!(s.scene is .Some(.Board)), dy) }
+            .Quit => cmds.quit()
+        }
+    }
+
+    fn hear(_s: Self, event: shell.Event<Win>) -> Option<Msg> {
+        if event is .QuitAsked | .CloseAsked { .. } { .Some(.Quit) } else { .None }
+    }
+
+    fn asks(mut _s: Self) -> Vec<shell.Ask<Win, Msg>> { [] }
+
+    fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool {
+        let again = false
+        for i in 0..s.rows.len() {
+            let id = if s.scene is .Some(.Board) { cards_id(i) } else { messages_id() }
+            if s.rows[i].laid_out(scene, id) { again = true }
+        }
+        again
+    }
+
+    fn due(_s: Self) -> Option<u64> { .None }
+}
+
+/// Only what a measured scene shows is read, as that screen would be on its own.
+pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> Scenes needs { std.sys.Fs } fails { NoData } {
+    let name = measured ?? picked ?? ""
+    let scene = scene_named(name)
+    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are board, chat and spinner" } }
+    if measured is .None { return Scenes.new(scene, few_columns(), few_messages(), true) }
+    let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
+    if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, ChatData {}, false) }
+    Scenes.new(scene, BoardData {}, read_chat(from)?, false)
+}
+
+extern service Live {
+    @c_symbol("scenes_live_frame")
+    fn frame() -> std.ffi.CFn<ui.LiveEventCAbi>
+}
+
+@c_fn("scenes_live_frame")
+fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.WindowHost, shell.Native } {
+    shell.live_frame<Scenes, Win, Msg>(host, ev, place)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, Live } {
+        let s = try { open(std.sys.Env.var("MEASURE_SCENE"), std.sys.Env.var("MEASURE_DATA"), std.sys.Env.arg(0))? } catch {
+            NoData { why } => {
+                std.sys.Stdio.eprintln("scenes: $why")
+                return 1
+            }
+        }
+        let l = shell.Loop.open<Scenes, Win, Msg>(move s, Live.frame())
+        while l.turn() {}
+        0
+    }
+}

@@ -1,0 +1,63 @@
+/// What the scenes show. A measurement reads the files scripts/measure/data.py writes; anyone else gets the few below.
+namespace scenes
+
+@derive(std.Json)
+pub struct Card { title: str, issue: str, priority: u64, label: Option<str> }
+
+@derive(std.Json)
+pub struct Column { title: str, color: str, cards: Vec<Card> }
+
+@derive(std.Json)
+pub struct BoardData { columns: Vec<Column> = [] }
+
+@derive(std.Json)
+pub struct Message { who: str, text: str, output: Option<str> }
+
+@derive(std.Json)
+pub struct ChatData { messages: Vec<Message> = [] }
+
+/// Why the scenes can't be shown.
+pub struct NoData { why: str }
+
+priv fn read(folder: str, name: str) -> str needs { std.sys.Fs } fails { NoData } {
+    let path = std.path.join(folder, name)
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail NoData { why: "can't read $path" } }
+}
+
+pub fn read_board(folder: str) -> BoardData needs { std.sys.Fs } fails { NoData } {
+    let text = read(folder, "board.json")?
+    try { std.json.decode<BoardData>(text)? } catch { _ => fail NoData { why: "board.json isn't as data.py writes it" } }
+}
+
+pub fn read_chat(folder: str) -> ChatData needs { std.sys.Fs } fails { NoData } {
+    let text = read(folder, "chat.json")?
+    try { std.json.decode<ChatData>(text)? } catch { _ => fail NoData { why: "chat.json isn't as data.py writes it" } }
+}
+
+/// "#5C85FF" as a number, and black for what isn't one.
+pub fn hex(color: str) -> u32 { (std.num.parse_u64_radix(color.replace("#", ""), 16) ?? 0).to_u32() }
+
+priv fn few_cards(from: u64, titles: [str]) -> Vec<Card> {
+    let cards: Vec<Card> = []
+    for title in titles {
+        let n = from + cards.len()
+        cards.push(Card { title: title.clone(), issue: "HRB-$n", priority: n % 5, label: if n % 2 == 0 { .Some("pier") } else { .None } })
+    }
+    cards
+}
+
+pub fn few_columns() -> BoardData {
+    BoardData { columns: [
+        Column { title: "To do", color: "#919196", cards: few_cards(1, ["Rename a berth in place", "Import a fleet and match its berths to columns, keeping the order people gave them"]) },
+        Column { title: "In progress", color: "#B27AFA", cards: few_cards(3, ["Say why a crossing is blocked"]) },
+        Column { title: "Done", color: "#4DCC85", cards: [] },
+    ] }
+}
+
+pub fn few_messages() -> ChatData {
+    ChatData { messages: [
+        Message { who: "you", text: "Is the harbour board ready?", output: .None },
+        Message { who: "tool", text: "harbour check", output: .Some("ok   pier\nok   lantern") },
+        Message { who: "captain", text: "It is ready for a look.\n\nNothing else is waiting on you.", output: .None },
+    ] }
+}

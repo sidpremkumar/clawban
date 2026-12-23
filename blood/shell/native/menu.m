@@ -103,10 +103,12 @@ void shell_bar(const uint8_t *text, size_t len) {
     for (NSMenuItem *item in ours) [item.menu removeItem:item];
     ours = [NSMutableArray new];
     NSMenu *main = NSApp.mainMenu;
+    bool first = true;
     for (NSMenuItem *made in make_menu(text, len, bar()).itemArray.copy) {
         NSMenuItem *into = nil;
         for (NSMenuItem *item in main.itemArray) if ([item.submenu.title isEqual:made.title]) into = item;
-        if (!ours.count) into = main.itemArray.firstObject;
+        if (first) into = main.itemArray.firstObject;
+        first = false;
         if (!into) {
             [made.menu removeItem:made];
             NSInteger window = [main indexOfItemWithSubmenu:NSApp.windowsMenu];
