@@ -16,10 +16,16 @@ priv fn pausing(thread: str, waiting: u32) -> json.Kept<data.Agent> {
     json.keep(data.Agent { pending_request_count: waiting, started_at: AT, status: if waiting > 0 { .Waiting } else { .Running }, thread_id: text_id(thread) })
 }
 
+/// Puts the first card into a column, for the Bridge shows no other, with that agent.
+priv fn Owner.in_column(mut o: Owner, thread: str) {
+    o.boards.value.boards[0].value.columns = [json.keep(data.Column { id: o.boards.value.cards[0].value.column_id, name: "Doing", role: .InProgress })]
+    o.boards.value.cards[0].value.agent = .Some(pausing(thread, 1))
+}
+
 test "what an agent asks is on the Bridge and its card for as long as it waits, and in no file" {
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         let o: Owner = opened("one")?
-        o.boards.value.cards[0].value.agent = .Some(pausing("t", 1))
+        o.in_column("t")
         // What the watcher says, what is shown then, and whether that is news.
         let steps: Vec<(data.Ask, str, bool)> = [
             (asked_with("t", ["a-1", "a-2"]), "a-1 a-2", true), (asked_with("t", ["a-1", "a-2"]), "a-1 a-2", false), (asked_with("t", ["a-2"]), "a-2", true), (asked_with("other", ["b-1"]), "a-2", false)
@@ -107,7 +113,7 @@ test "over the socket only the app gets what agents ask, and the MCP server does
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
         defer std.sys.Net.close_quiet(move listener)
         let b: Bench = bench(dir.path(), listener)?
-        b.server.owner.boards.value.cards[0].value.agent = .Some(pausing("t", 1))
+        b.server.owner.in_column("t")
         let _ = b.server.owner.act_all([asked_with("t", ["a-1"])], AT)
         for (program, count) in [(data.Program.App, 1u64), (.Server, 0)] {
             let fd: std.os.Fd = b.joined(listener, .Some(program))?
