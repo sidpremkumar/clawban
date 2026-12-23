@@ -25,13 +25,8 @@ priv fn rig(settings: data.Settings, ready: [str]) -> Rig {
 }
 
 fn Rig.settle(mut r: Rig) {
-    let shell = ui.FakeShell {}
-    for _ in 0..6 {
-        r.w.invalidate()
-        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
-        if !r.a.s.measured(r.w, r.now) { return }
-    }
-    assert false
+    let now = r.now
+    hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, now) })
 }
 
 fn Rig.input(mut r: Rig, ev: ui.Input) {
@@ -39,25 +34,9 @@ fn Rig.input(mut r: Rig, ev: ui.Input) {
     r.settle()
 }
 
-fn Rig.says(r: Rig) -> str {
-    let out = ""
-    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
-    out
-}
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
 
-priv fn Rig.named(r: Rig, name: str) -> ui.Id {
-    let at = ui.Id.none()
-    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
-    at
-}
-
-fn Rig.press(mut r: Rig, name: str) {
-    let .Some(q) = r.w.rect_of(r.named(name)) else { assert false; return }
-    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
-    r.input(.Move { x, y })
-    r.input(.Down { x, y })
-    r.input(.Up { x, y })
-}
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
 
 test "every step has short words, and goes on and back" {
     let r = rig(data.Settings {}, [])
@@ -97,7 +76,7 @@ test "what is set up in Settings is done here, and the rest is set up with its c
     r.press("Connect Linear")
     r.press("Use a personal API key")
     // It may lie below what the list shows.
-    r.input(.Focus { id: r.named("Linear API key") })
+    r.input(.Focus { id: hands.find(r.w, "Linear API key") })
     let empty = r.says()
     r.input(.Commit { text: "ab" })
     assert r.says() != empty
@@ -162,15 +141,8 @@ priv fn draw_page(d: Diagnostics, mut v: ui.View<LookIn>) { draw_diagnostics(mut
 priv fn read_out(mut d: Diagnostics) -> str {
     let w = ui.Scene.open<LookIn>(4096, 900.0, 900.0)
     w.prefer(.Instant)
-    let shell = ui.FakeShell {}
-    for _ in 0..4 {
-        w.invalidate()
-        let _ = w.step_with(d, mut shell, ui.OutlineText {}, draw_page)
-        if !d.measured(w) { break }
-    }
-    let out = ""
-    for n in w.a11y.curr.nodes { out.push(w.a11y.speak(n.id)); out.push("\n") }
-    out
+    hands.settle(mut d, mut w, draw_page, { mut d, w => d.measured(w) })
+    hands.says(w)
 }
 
 test "Diagnostics says how it stands, and opens one stack at a time" {
