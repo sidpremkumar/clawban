@@ -490,6 +490,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   `files.Folder` is for our own folder only. Worktrees are git's (`Programs`), and a canvas is drawn by
   the app (`Desktop`) into `renders/` of our own folder. `engine.draw` alone takes it from there to the file that was asked for, and
   refuses one in our own folder, behind a link, or in the place of what is no PNG.
+- **Such a file is read through `Others` too, but for a chat's pictures**, which `shell/native/picture.m` reads itself. Their paths come
+  from anyone and lie anywhere, so it tells a network's disk before it touches the path, and checks and reads through one open file.
+  `Others` knows no disks, and its `part` needs a folder that the file has to be in. Take this as no pattern. Beside it only
+  `shell/native/opening.m` looks at a file itself: at the start of a picture or a video that the user opens.
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
