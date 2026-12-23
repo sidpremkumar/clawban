@@ -325,9 +325,10 @@ priv fn seat_as(by: data.Caller) -> Option<(base.Id<base.of.Board>, data.Seat)> 
     }
 }
 
-/// The user's words to a coordinator, with what waits for the user, so that an answer in the chat settles that too.
+/// The user's words to a coordinator, with what waits for the user, so that an answer in the chat settles that too. A mate that is
+/// settled, or whose mission is over, has nothing to settle there any more.
 priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command) -> data.Command needs { data.BoardRules, data.MissionRules, std.sys.Random } fails { data.Refused } {
-    if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) {
+    if command is .Agent(.Send { thread, text, deliver, reset_loop, pictures }) && seat_of(boards, thread) is .Some((board, seat)) && boards.seats_on(board).any({ one => one.0 == seat }) {
         let inbox: str = data.BoardRules.reminders(boards, board, seat, base.Fence.new(new_ids(1)?[0]))
         return .Agent(.Send { thread: thread.clone(), text: "$text$inbox${data.MissionRules.reminders(boards, settings, seen, board, seat)}", deliver, reset_loop, pictures: pictures.clone() })
     }

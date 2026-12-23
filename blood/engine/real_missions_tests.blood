@@ -119,3 +119,20 @@ test "no secret gets into a notification, whole or cut off, whoever has it made"
         }
     }
 }
+
+test "a mission's mate is reminded of its questions with the user's words, and no more once it is settled or the mission is over" {
+    provide { Real } {
+        for (settled, phase, is_told) in [(false, data.Phase.Planning, true), (true, .Planning, false), (false, .Done, false)] {
+            let o: Owner = with_missions()?
+            o.boards.value.missions.with_value_mut(0) { mut all =>
+                all[0].value.phase = phase
+                if all[0].value.mate.clone() is .Some(mate) {
+                    mate.value.settled = .Some(settled)
+                    all[0].value.mate = .Some(mate)
+                }
+            }
+            let done: Done = o.act_all([data.Ask { change: "$settled $is_told", by: .User, command: .Agent(.Send { thread: text_id("mate"), text: "Go.", deliver: .AfterTurn, reset_loop: false }) }], AT)
+            assert done.after.len() == 1 && done.after[0].command is .Agent(.Send { text, .. }) && text.starts_with("Go.") && text.contains("How deep?") == is_told && (is_told || text == "Go.")
+        }
+    }
+}
