@@ -382,7 +382,7 @@ A `workspace.json` of an older schema than 3 is refused in the same way.
 
 What a command starts outside, such as an agent or an issue in Linear, comes after the save. How that ended is a command of
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
-What has to tell the caller how it went answers only when it is done or surely isn't: `engine.answers_late` names those commands, such as a
+What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands, such as a
 start, a message and a board that needs something from outside. A message says in `notes` what became of the turn that ran, and isn't taken
 from a tool while the agent asks the user something. `CreateTicket` is done with its save: the sync with Linear makes the ticket, and the
 card shows it.
@@ -406,10 +406,10 @@ with `getpeereid`. A path is at most 103 bytes. A line is `{"v":1,"call":…}` w
 `Hello`; the app keeps one open for `News`. The engine says its `Hello` first, and hangs up on whoever spoke before it. The
 other side waits for that, says its own, and then asks one thing at a time. A line is at most 32 MB. Another `v` is answered with `Refused`, and
 nothing else is read. `engine.Beside` is the layer that does this for `data.Engine`. Every call through it comes back: after 30 seconds,
-or five and a half minutes for what `Command.takes_long` or `engine.answers_late` names: a start, a message, a picture, a new ticket, signing in, a project in Linear and an icon from the web. A connection that breaks is tried once more, a command with the
+or five and a half minutes for what `Command.takes_long` names. A connection that breaks is tried once more, a command with the
 same `change`, and an engine that isn't there is waited for up to 10 seconds. After a time limit nothing is asked again: `Gone` says
-that it may have happened. What either of the two names isn't asked again: it is
-answered only once something outside is done, and the next engine wouldn't know it. Nor is a key or token. The same
+that it may have happened. What takes long isn't asked again: it is
+answered only once something outside is done, and the next engine wouldn't know it. The same
 `change` from another connection meanwhile waits for the same answer, which comes through `engine.Lates` (`engine/late.blood`). Tests of screens, tools and watchers take `data.FakeEngine`.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
