@@ -133,7 +133,8 @@ priv fn at_work(mut v: ui.View<In>, words: str, since: str, t: kit.Theme) {
 
 priv fn wants(mut v: ui.View<In>, card: Card, what: str, detail: str, tone: kit.Tone, t: kit.Theme) {
     // A stuck loop's own headline isn't said twice.
-    if what != card.stuck { v.text_box("wants", what, .Fill, .Hug, t.strong(mut v, .Meta, tone)) }
+    if what == card.stuck { return }
+    v.text_box("wants", what, .Fill, .Hug, t.strong(mut v, .Meta, tone))
     if detail != "" {
         v.col("detail", ui.Box { max_h: t.scaled(28.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             v.text_box("words", detail, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))

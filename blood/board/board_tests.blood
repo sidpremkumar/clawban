@@ -162,6 +162,10 @@ test "the others make room, and the card lands exactly where the gap was" {
     let now = r.card(1, 1)
     assert r.a.b.cols[1].cards[1].id == "a0" && (now.x - gap.x).abs() < 0.6 && (now.y - gap.y).abs() < 0.6 && (now.h - old.h).abs() < 0.6
     r.stands_well()
+    // And back again.
+    r.carry(1, 1, 22.0, 60.0)
+    r.drop()
+    assert r.ids(0) == "a0 a1 a2 a3 " && r.ids(1) == "b0 b1 b2 b3 " && r.outs().len() == 2
 }
 
 test "Escape, a drop outside the board and a lost pointer put the card back" {
@@ -239,8 +243,8 @@ priv fn views(r: Rig) -> u64 { r.w.slab.v.decl.len() }
 test "two thousand cards draw no more than two hundred, at the top and far down" {
     let (few, many) = (rig(cols([12, 188])), rig(cols([12, 1988])))
     assert views(few) == views(many)
-    many.tell(.Cards { col: 1, what: .PageDown })
-    many.tell(.Cards { col: 1, what: .PageDown })
+    many.tell(.Cards { column: "b", what: .PageDown })
+    many.tell(.Cards { column: "b", what: .PageDown })
     assert many.a.b.lanes[1].list.offset() > 900.0 && views(many) < views(few) * 2
 }
 
@@ -352,6 +356,7 @@ test "a column is dragged past those whose middle it passed, and the gap is wher
     assert r.a.b.drag.gap() == .Some(Slot { col: 1, ix: 0 })
     // The one it passed stands where it was, and it follows the hand.
     assert (r.rect(r.a.b.column_id(1)).x - SIDE).abs() < 0.6 && (r.a.b.gap.x - second.x).abs() < 0.6
+    assert (r.rect(r.a.b.at.child("held").child("body")).x - SIDE - 170.0).abs() < 0.6
     r.drop()
     assert r.a.b.cols[0].id == "b" && r.a.b.cols[1].id == "a" && r.outs() == [Out.ColumnMoved { column: "a", at: 1 }]
     assert (r.rect(r.a.b.column_id(1)).x - second.x).abs() < 0.6 && r.said() == "Dropped Column a in position 2 of 3.|"
@@ -447,7 +452,7 @@ test "a card that somebody else moves or deletes while it is in hand is let go o
 
 test "new cards over those on screen don't move them" {
     let r = rig(cols([100]))
-    for _ in 0..3 { r.tell(.Cards { col: 0, what: .PageDown }) }
+    for _ in 0..3 { r.tell(.Cards { column: "a", what: .PageDown }) }
     let top = row_at(r.a.b.lanes[0].list, r.a.b.lanes[0].list.offset())
     let (id, was) = (r.a.b.cols[0].cards[top].id.clone(), r.card(0, top))
     let more = cols([100])
@@ -498,6 +503,10 @@ test "a double click on its header renames a column" {
     r.types("Harbour")
     r.key(.Enter)
     assert r.a.b.cols[0].title == "Harbour" && r.outs() == [Out.ColumnRenamed { column: "a", name: "Harbour" }]
+    r.rename(.Header { col: 0 })
+    r.types("Nope")
+    r.key(.Escape)
+    assert r.a.b.cols[0].title == "Harbour" && r.outs().len() == 0 && r.a.b.editing is .None
 }
 
 test "new cards are typed one after another" {
@@ -509,7 +518,8 @@ test "new cards are typed one after another" {
     r.types("Two")
     r.key(.Enter)
     assert r.outs() == [Out.Added { column: "a", title: "One" }, Out.Added { column: "a", title: "Two" }] && r.a.b.editing is .Some(_)
-    r.key(.Escape)
+    // An empty title adds nothing.
+    r.key(.Enter)
     assert r.a.b.editing is .None && r.outs().len() == 0
 }
 
@@ -524,19 +534,18 @@ test "a card's menu and a column's do what they say, and only what they can" {
     r.a.b.cols[0].cards[1].pulls = [Pull { number: 3 }]
     let lines = r.a.b.card_menu<In>(Slot { col: 0, ix: 1 }, { what => what.clone() }).lines()
     for words in ["Answer", "Open Chat", "Open in T3", "Open Pull Request"] { assert lines.contains(words) }
-    r.tell(.MoveCard { at, to: Slot { col: 1, ix: 2 } })
+    r.tell(.Picked { id: "a0", what: .MoveTo { column: "b" } })
     assert r.ids(1) == "b0 b1 a0 " && r.outs() == [Out.Moved { card: "a0", column: "b", at: 2 }]
     r.tell(.Landed { attempt: 1 })
     r.stands_well()
-    r.tell(.Prioritise { at, to: .High })
-    r.tell(.Delete { at })
-    r.tell(.Colour { col: 0, to: kit.white(1.0) })
-    r.tell(.MoveColumn { col: 0, to: 1 })
+    for (id, what) in [("a1", Pick.Rank { to: .High }), ("a1", .Delete), ("a", .Paint { to: kit.white(1.0) }), ("a", .Right)] { r.tell(.Picked { id: id.clone(), what: what.clone() }) }
     assert r.outs() == [
         Out.Prioritised { card: "a1", to: .High }, .Deleted { card: "a1" }, .Coloured { column: "a", to: kit.white(1.0) }, .ColumnMoved { column: "a", at: 1 }
     ]
     let lines = r.a.b.column_menu<In>(0, { what => what.clone() }).lines()
     for words in ["Add Card", "Rename", "Color", "Teal", "Move Left", "Move Right", "Collapse Column"] { assert lines.contains(words) }
+    r.tell(.Picked { id: "a", what: .Collapse { is: true } })
+    assert r.outs() == [Out.Collapsed { column: "a", is: true }]
 }
 
 test "Shift-F10 asks for the menu of the card with the keyboard" {
@@ -602,7 +611,7 @@ test "what a screen reader hears of columns, cards and their buttons" {
     let heard = r.all_says()
     for words in [
         "6 cards, column 1 of 2", "Empty, 0 cards", "1 of 6, HRB-1, Urgent priority, Loop paused, Review #31", "Agent working", "Start", "No cards", "Add card"
-        "Open the agent's chat here", "Collapse Empty"
+        "Open the agent's chat here", "Open in T3", "Answer", "Collapse Empty"
     ] { if !heard.contains(words) { let _ = dbg(words.clone()); assert false } }
 }
 
@@ -633,10 +642,383 @@ test "Tab reaches every card in sight, the headers and their buttons" {
     while !(seen.find_index({ id => id == r.w.focused() }) is .Some(_)) {
         assert !r.w.focused().is_none() && seen.len() < 60
         seen.push(r.w.focused())
+        assert r.w.a11y.speak(r.w.focused()) != ""
         r.key(.Tab)
     }
     let b = r.a.b
     for id in [b.header_id(0), b.header_id(1), b.card_id(Slot { col: 0, ix: 0 }), b.card_id(Slot { col: 0, ix: 1 }), b.card_id(Slot { col: 1, ix: 0 }), b.header_id(0).child("add").child("press"), b.header_id(1).child("collapse").child("press")] {
         assert seen.find_index({ one => one == id }) is .Some(_)
+    }
+}
+
+// New cards while something is in hand, pressed or typed into: all of it is held by its name, never by its place.
+
+priv const BY_KEY: [bool; 2] = [false, true]
+
+/// Has a card of the first column over the end of the second, in the pointer's hand or the keyboard's.
+priv fn over_second(counts: [u64], by_key: bool) -> Rig {
+    let r = rig(cols(counts))
+    if by_key {
+        r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 0 }) })
+        r.keys([.Space, .Right, .End])
+    } else { r.carry(0, 0, 326.0, 600.0) }
+    let _ = r.said()
+    r
+}
+
+priv fn Rig.shows(mut r: Rig, move next: Vec<Column>) {
+    r.a.b.show(move next)
+    r.settle()
+}
+
+priv fn Rig.lets_go(mut r: Rig, by_key: bool) {
+    if by_key { r.key(.Space) } else { r.input(.Up { x: r.a.b.pointer.x, y: r.a.b.pointer.y }) }
+    r.land()
+}
+
+test "the column under a card in hand may lose cards: it lands at the end of what is left" {
+    for by_key in BY_KEY {
+        let r = over_second([2, 5], by_key)
+        assert r.a.b.drag.gap() == .Some(Slot { col: 1, ix: 5 })
+        r.shows(cols([2, 1]))
+        assert r.a.b.drag.gap() == .Some(Slot { col: 1, ix: 1 })
+        r.lets_go(by_key)
+        assert r.ids(1) == "b0 a0 " && r.ids(0) == "a1 " && r.outs() == [Out.Moved { card: "a0", column: "b", at: 1 }]
+        r.stands_well()
+    }
+    // The same in the column it came from.
+    let r = rig(cols([5]))
+    r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 0 }) })
+    r.keys([.Space, .End])
+    r.shows(cols([2]))
+    r.lets_go(true)
+    assert r.ids(0) == "a1 a0 " && r.outs() == [Out.Moved { card: "a0", column: "a", at: 1 }]
+}
+
+test "the column under a card in hand may go: the card is over nothing, or back over its place" {
+    for by_key in BY_KEY {
+        let r = over_second([2, 5], by_key)
+        r.shows(cols([2]))
+        r.lets_go(by_key)
+        assert r.a.b.drag is .Idle && r.a.b.cols.len() == 1 && find_card(r.a.b.cols, "a0") is .Some(_)
+        assert !by_key || r.outs().len() == 0
+        r.stands_well()
+    }
+}
+
+test "columns may change places under a card in hand: it lands in the one it was over" {
+    // The pointer is over whatever stands there now, so only the keyboard keeps to a column.
+    let r = over_second([2, 3, 1], true)
+    let next = cols([2, 3, 1])
+    next.swap(1, 2)
+    r.shows(move next)
+    assert r.a.b.drag.gap() == .Some(Slot { col: 2, ix: 3 })
+    r.lets_go(true)
+    assert r.outs() == [Out.Moved { card: "a0", column: "b", at: 3 }]
+    // Its own column goes elsewhere.
+    let r = over_second([2, 3, 1], true)
+    let next = cols([2, 3, 1])
+    next.swap(0, 2)
+    r.shows(move next)
+    r.lets_go(true)
+    assert r.outs() == [Out.Moved { card: "a0", column: "b", at: 3 }] && r.ids(2) == "a1 "
+}
+
+test "what is in hand stays there when others come over it, and Escape leaves it where it is now" {
+    for (by_key, home) in [(false, false), (true, false), (true, true)] {
+        let r = rig(cols([3, 3]))
+        if by_key {
+            r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 1 }) })
+            r.key(.Space)
+            if !home { r.key(.Right) }
+        } else { r.carry(0, 1, 326.0, 300.0) }
+        let next = cols([3, 3])
+        next[0].cards.insert(0, Card { id: "new", title: "New" })?
+        r.shows(move next)
+        assert r.a.b.drag.floats() == .Some(Held { column: false, from: Slot { col: 0, ix: 2 } })
+        if home { r.key(.Space) } else { r.key(.Escape) }
+        r.land()
+        assert r.a.b.drag is .Idle && r.ids(0) == "new a0 a1 a2 " && r.outs().len() == 0
+        r.stands_well()
+    }
+}
+
+/// Has the first column over the place of the last.
+priv fn Rig.holds_first(mut r: Rig, by_key: bool) {
+    if by_key {
+        r.input(.Focus { id: r.a.b.header_id(0) })
+        r.keys([.Space, .End])
+        let _ = r.said()
+        return
+    }
+    r.down(100.0, 30.0)
+    r.input(.Move { x: 110.0, y: 30.0 })
+    r.input(.Move { x: 800.0, y: 30.0 })
+}
+
+test "a column in hand: others may go or come before it, and it may go itself" {
+    for by_key in BY_KEY {
+        let r = rig(cols([1, 2, 1]))
+        r.holds_first(by_key)
+        r.shows(cols([1, 2]))
+        assert (r.a.b.drag.gap() ?? Slot { col: 9, ix: 0 }).col == 1
+        r.lets_go(by_key)
+        assert r.a.b.cols[1].id == "a" && r.outs() == [Out.ColumnMoved { column: "a", at: 1 }]
+        let r = rig(cols([1, 2, 1]))
+        r.holds_first(by_key)
+        let next = cols([1, 2, 1])
+        let _ = next.try_remove(0)
+        r.shows(move next)
+        assert r.a.b.drag is .Idle
+        r.lets_go(by_key)
+        assert r.outs().len() == 0 && r.a.b.cols[0].id == "b" && r.a.b.cols.len() == 2
+    }
+}
+
+test "a click counts though new cards come between its press and its release" {
+    let r = rig(cols([3]))
+    let at = r.card(0, 1)
+    r.down(at.x + 20.0, at.y + 10.0)
+    let next = cols([3])
+    next[0].cards.insert(0, Card { id: "new", title: "New" })?
+    r.shows(move next)
+    r.input(.Up { x: at.x + 20.0, y: at.y + 10.0 })
+    assert r.outs() == [Out.Opened { card: "a1" }]
+}
+
+test "what is typed stays when cards come over it or it goes to another column" {
+    for elsewhere in [false, true] {
+        let r = rig(cols([2, 1]))
+        r.input(.Focus { id: r.a.b.card_id(Slot { col: 0, ix: 1 }) })
+        r.rename(.Card { at: Slot { col: 0, ix: 1 } })
+        r.types("New ")
+        let next = cols([2, 1])
+        next[0].cards.insert(0, Card { id: "new", title: "New" })?
+        if elsewhere { let card = next[0].cards.remove(2)?; next[1].cards.push(move card) }
+        r.shows(move next)
+        assert r.a.b.name.text.value == "New " && r.a.b.editing is .Some(_)
+        if elsewhere { r.input(.Focus { id: r.a.b.field_id(.Name { of: .Card { at: Slot { col: 1, ix: 1 } } }) }) }
+        r.types("name")
+        r.key(.Enter)
+        assert r.outs() == [Out.Renamed { card: "a1", title: "New name" }]
+    }
+}
+
+test "the field for new cards stays in sight in a column longer than the window" {
+    let r = rig(cols([40]))
+    r.tell(.Add { col: 0 })
+    let field = r.a.b.field_id(.NewCard { col: 0 })
+    r.input(.Focus { id: field })
+    for i in 0..3 {
+        r.types("One more")
+        r.key(.Enter)
+        r.shows(cols([41 + i]))
+        let at = r.rect(field)
+        assert at.w > 0.0 && at.y + at.h < 690.0
+    }
+    // Whoever scrolled away meanwhile isn't taken back.
+    r.tell(.Cards { column: "a", what: .Home })
+    r.shows(cols([50]))
+    assert r.a.b.lanes[0].list.offset() == 0.0
+}
+
+test "a collapsed column opens for a new card and for a new name" {
+    for add in [false, true] {
+        let r = rig(cols([2, 2]))
+        r.tell(.Collapse { col: 1, is: true })
+        let _ = r.outs()
+        r.tell(if add { .Add { col: 1 } } else { .Rename { on: .Header { col: 1 } } })
+        let field = r.rect(r.a.b.field_id(if add { .NewCard { col: 1 } } else { .Name { of: .Header { col: 1 } } }))
+        assert field.w > 50.0 && !r.a.b.cols[1].collapsed && r.outs() == [Out.Collapsed { column: "b", is: false }]
+    }
+}
+
+test "a card let go of over a collapsed column goes there" {
+    let r = rig(cols([2, 2, 2]))
+    r.tell(.Collapse { col: 1, is: true })
+    r.carry(0, 0, 200.0, 300.0)
+    r.input(.Up { x: 205.0, y: 305.0 })
+    let strip = r.rect(r.a.b.column_id(1))
+    let middle = r.a.b.gap.x + r.a.b.held.w / 2.0
+    assert r.a.b.drag is .Landing { .. } && middle > strip.x && middle < strip.x + strip.w && r.a.b.gap.y > strip.y && r.a.b.gap.y < 100.0
+}
+
+priv fn some() -> Vec<Column> {
+    let all = cols([30, 30])
+    for c in mut all { for card in mut c.cards { card.title = "A title that goes on for a good while longer than one line of a card has room for" } }
+    all
+}
+
+test "new cards cost only what changed: every other height stays as it was laid out" {
+    let r = rig(some())
+    // Wrong on purpose, and out of sight: whoever guesses again gives it away.
+    for i in 0..2 {
+        let sizes = sizes_of(r.a.b.lanes[i].list)
+        sizes[25] = 333.0
+        r.a.b.lanes[i].list.refill(sizes, 0)
+    }
+    let next = some()
+    next[0].cards.insert(10, Card { id: "new", title: "New" })?
+    next[0].cards.swap(20, 21)
+    r.shows(move next)
+    let now = sizes_of(r.a.b.lanes[0].list)
+    assert now.len() == 32 && now[26] == 333.0 && sizes_of(r.a.b.lanes[1].list)[25] == 333.0
+}
+
+test "a menu's entry is about the card or column it was opened on, wherever that is by then" {
+    let r = rig(cols([3, 2]))
+    let next = cols([3, 2])
+    next[0].cards.insert(0, Card { id: "new", title: "New" })?
+    r.shows(move next)
+    r.tell(.Picked { id: "a0", what: .Delete })
+    r.tell(.Picked { id: "a1", what: .MoveTo { column: "b" } })
+    r.land()
+    assert r.outs() == [Out.Deleted { card: "a0" }, .Moved { card: "a1", column: "b", at: 2 }]
+    // One that is gone by then does nothing.
+    r.tell(.Picked { id: "gone", what: .Delete })
+    r.tell(.Picked { id: "a0", what: .MoveTo { column: "gone" } })
+    assert r.outs().len() == 0 && r.a.b.drag is .Idle
+}
+
+// What a card has on it.
+
+test "a card's buttons are pressed by pointer and by keyboard" {
+    let some: Vec<Column> = [Column { id: "a", title: "A", color: kit.white(0.5), cards: [
+        Card { id: "start", title: "Start", agent: .None { can_start: true } }
+        Card { id: "asks", title: "Asks", agent: .Waiting { asks: "Needs an answer", detail: "" } }
+        Card { id: "review", title: "Review", agent: .Quiet { says: "Agent finished" }, pulls: [Pull { number: 31 }] }
+    ] }]
+    let r = rig(move some)
+    let buttons: [(u64, str, str, Press); 5] = [
+        (0, "start", "body", .Start), (1, "answer", "band", .Answer), (2, "pulls", "band", .Pulls), (2, "chat", "band", .Chat), (2, "app", "band", .OpenApp)
+    ]
+    for (ix, name, part, what) in buttons {
+        let id = r.a.b.card_id(Slot { col: 0, ix }).child("face").child(part).child("actions").child(name).child("press")
+        let want: Out = .Pressed { card: r.a.b.cols[0].cards[ix].id.clone(), what }
+        r.click(id)
+        let outs = r.outs()
+        assert outs.len() == 1 && outs[0] == want
+        // Tab stops at it, and Return presses it.
+        r.input(.Focus { id: ui.Id.none() })
+        let tries: u64 = 0
+        while r.w.focused() != id && tries < 60 { r.key(.Tab); tries += 1 }
+        assert r.w.focused() == id
+        r.key(.Enter)
+        let outs = r.outs()
+        assert outs.len() == 1 && outs[0] == want
+    }
+}
+
+test "five hundred pull requests are one line of a card" {
+    let some = everything()
+    for card in mut some[0].cards { card.pulls = [Pull { number: 1000 + i } for i in 0..500] }
+    let r = rig(move some)
+    let few = rig(everything())
+    for ix in 0..2 { assert (r.card(0, ix).h - few.card(0, ix).h).abs() < 0.6 && r.card(0, ix).h < 260.0 }
+}
+
+test "a line over the title when there is something for it, and the due date by the Start button when there is one" {
+    let due: Option<Due> = .Some(Due { text: "Friday" })
+    for (card, line, by_start) in [
+        (Card { id: "x", title: "X" }, false, false), (Card { id: "x", title: "X", due: due.clone() }, true, false), (Card { id: "x", title: "X", labels: ["pier"] }, true, false)
+        (Card { id: "x", title: "X", due, agent: .None { can_start: true } }, false, true)
+    ] {
+        let r = rig([Column { id: "a", title: "A", color: kit.white(0.5), cards: [card.clone()] }])
+        let body = r.a.b.card_id(Slot { col: 0, ix: 0 }).child("face").child("body")
+        assert (r.rect(body.child("meta")).w > 0.0) == line && (r.rect(body.child("actions").child("due")).w > 0.0) == by_start
+    }
+}
+
+test "a stuck loop says its headline once" {
+    for (why, seen) in [("CI failed 3 times", 1u64), ("Agent failed", 2)] {
+        let r = rig([Column { id: "a", title: "A", color: kit.white(0.5), cards: [Card { id: "x", title: "X", stuck: "CI failed 3 times", agent: .Failed { why: why.clone(), detail: "" } }] }])
+        let body = r.a.b.card_id(Slot { col: 0, ix: 0 }).child("face").child("body")
+        let said: u64 = (if r.rect(body.child("stuck")).w > 0.0 { 1 } else { 0 }) + (if r.rect(body.child("wants")).w > 0.0 { 1 } else { 0 })
+        assert said == seen
+    }
+}
+
+test "a column that ends where it was, or hardly moved, moves nothing" {
+    for (path, end) in [([380.0f32, 100.0], ""), ([102.0, 102.0], ""), ([700.0, 700.0], "Escape")] {
+        let r = rig(cols([1, 2, 1]))
+        r.down(100.0, 30.0)
+        for x in path { r.input(.Move { x, y: 30.0 }) }
+        if end != "" { r.key(.Escape) }
+        r.drop()
+        assert r.a.b.drag is .Idle && r.a.b.cols[0].id == "a" && r.outs().len() == 0
+    }
+}
+
+test "a right click, or a click with Control, asks for the menu of what is under it" {
+    let r = rig(cols([3, 2]))
+    for on in [Part.Card { at: Slot { col: 1, ix: 1 } }, .Header { col: 1 }] {
+        for (button, ctrl) in [(ui.Button.Right, false), (.Left, true)] {
+            let e = ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 20.0, y: 10.0, rect: ui.Rect { x: 300.0, y: 50.0, w: 276.0, h: 60.0 }, mods: ui.Mods { ctrl }, time_ns: 0 }
+            let .Send(msg) = heard(on, 1, e) else { assert false }
+            r.tell(move msg)
+            let asks = std.mem.replace(mut r.a.b.asks, [])
+            assert asks.len() == 1 && match asks[0] {
+                .CardMenu { at, x, y } => on == .Card { at } && x == 320.0 && y == 60.0
+                .ColumnMenu { col, x, y } => on == .Header { col } && x == 320.0 && y == 60.0
+                _ => false
+            }
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Dice { at: u64 }
+/// Below `n`.
+priv fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.at = (d.at * 1103515245 + 12345) % 2147483648
+    (d.at / 65536) % n
+}
+
+/// Some of eight columns and twenty cards, in any order and any column.
+priv fn Dice.columns(mut d: Dice) -> Vec<Column> {
+    let all = cols([0, 0, 0, 0, 0, 0, 0, 0])
+    for i in 0..8 { all.swap(i, d.roll(8)) }
+    for _ in 0..d.roll(7) { let _ = all.try_remove(0) }
+    for i in 0..20 { if d.roll(5) > 0 { all[d.roll(all.len())].cards.insert(0, Card { id: "x$i", title: "Card x$i" }) ?? {} } }
+    for c in mut all { c.collapsed = d.roll(6) == 0 }
+    all
+}
+
+test "whatever comes in whatever order, what is in hand and what is typed into exists" {
+    let keys: [ui.KeyIn; 10] = [.Space, .Space, .Up, .Down, .Left, .Right, .End, .Escape, .Enter, .Tab]
+    for seed in 1..5 {
+        let d = Dice { at: seed * 7919 }
+        let r = rig(d.columns())
+        for _ in 0..60 {
+            let (x, y) = (d.roll(1000).to_f32(), 20.0 + d.roll(660).to_f32())
+            let col = d.roll(r.a.b.cols.len())
+            match d.roll(9) {
+                0 | 1 => r.shows(d.columns())
+                2 | 3 => {
+                    r.down(x, y)
+                    r.input(.Move { x: x + 10.0, y })
+                }
+                4 => r.input(.Move { x, y })
+                5 => r.input(.Up { x, y })
+                6 => r.land()
+                7 => r.tell(if d.roll(2) == 0 { .Add { col } } else { .Rename { on: .Header { col } } })
+                _ => r.key(keys[d.roll(10)])
+            }
+            r.frames(1)
+            let b = r.a.b
+            assert b.lanes.len() == b.cols.len() && b.across.len() == b.cols.len() + 1
+            for i in 0..b.cols.len() { assert b.lanes[i].list.len() == b.cols[i].cards.len() + 1 }
+            if b.drag.held() is .Some(h) {
+                assert h.column && h.from.col < b.cols.len() || b.has_card(h.from)
+                if b.drag.gap() is .Some(at) { assert at.col < b.cols.len() && (h.column || at.ix <= b.others(at.col, h.from)) }
+            }
+            if b.editing is .Some(.Name { of: .Card { at } }) { assert b.has_card(at) }
+            if b.editing is .Some(.NewCard { col }) { assert col < b.cols.len() }
+        }
+        r.input(.Cancel)
+        r.key(.Escape)
+        r.land()
+        r.settle()
+        r.stands_well()
     }
 }

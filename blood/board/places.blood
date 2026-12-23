@@ -124,8 +124,14 @@ pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool 
     b.seen = move seen
     if gap is .Some(at) { b.gap = Pt { x: at.x, y: b.area.y + EDGES } }
     for i in 0..b.cols.len() {
-        if held.column || b.cols[i].collapsed { continue }
+        if held.column { continue }
         let at: Option<u64> = if open is .Some(at) && at.col == i { .Some(at.ix) } else { .None }
+        if b.cols[i].collapsed {
+            // It has no gap: what goes there goes under the strip's button.
+            let strip = b.column_rect(i)
+            if at is .Some(_) { b.gap = Pt { x: strip.x + (strip.w - b.held.w) / 2.0, y: strip.y + HEADER } }
+            continue
+        }
         let (seen, gap) = look(w, b.list_id(i), b.lanes[i].list, b.card_out(i), at)
         b.lanes[i].seen = move seen
         if gap is .Some(at) { b.gap = Pt { x: at.x, y: at.y + HALF_GAP } }

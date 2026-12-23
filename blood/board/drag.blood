@@ -104,6 +104,23 @@ priv fn Drag.land(mut d: Drag, held: Held, to: Slot, attempt: u64) -> Effects {
     Effects { commit: .Some((held, to)), land: .Some(attempt), say: .Some(.Dropped) }
 }
 
+/// What was taken, from the press on, and where the data has it now.
+pub fn Drag.held(d: Drag) -> Option<Held> { if d is .Pressed { held } { .Some(held) } else { d.floats() } }
+
+/// The same drag with other data: what is in hand is at `now`, and what it was over at `to`. With the keyboard it is always
+/// over something, so it goes back over its place when that is gone.
+pub fn Drag.follow(mut d: Drag, now: Slot, to: Option<Slot>) {
+    let .Some(was) = d.held() else { return }
+    let held = Held { from: now, ..was }
+    d = match d {
+        .Pressed { .. } => .Pressed { held }
+        .Dragging { .. } => .Dragging { held, target: to }
+        .Lifted { .. } => .Lifted { held, target: to ?? now }
+        .Landing { attempt, .. } => .Landing { column: held.column, to: now, attempt }
+        .Idle => .Idle
+    }
+}
+
 /// What floats, and where the data has it now. Its row has no size as long as it floats.
 pub fn Drag.floats(d: Drag) -> Option<Held> {
     match d {

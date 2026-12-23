@@ -70,7 +70,7 @@ priv fn draw_gap(mut v: ui.View<In>, b: Board, room: f32, open: bool, across: bo
 
 // Input, which cards and headers send alike.
 
-priv fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
+fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
     match e.kind {
         .Down { button, clicks } => {
@@ -153,7 +153,7 @@ priv fn draw_cards(mut v: ui.View<In>, b: Board, col: u64, t: kit.Theme) {
     let out = b.card_out(col)
     let gap: Option<u64> = if b.drag.floats() is .Some(h) && !h.column && b.drag.gap() is .Some(at) && at.col == col { .Some(gap_row(out, at.ix)) } else { .None }
     let look = kit.ScrollLook { bars: b.bars, inside: true }
-    kit.scroll(mut v, CARDS, c.title, b.lanes[col].list, look, t, { what => In.Cards { col, what } }) { mut v, ix =>
+    kit.scroll(mut v, CARDS, c.title, b.lanes[col].list, look, t, { what => In.Cards { column: c.id.clone(), what } }) { mut v, ix =>
         let opens = gap == .Some(ix)
         if ix >= c.cards.len() {
             let room = gap_room(mut v, b, FOOT, opens)
