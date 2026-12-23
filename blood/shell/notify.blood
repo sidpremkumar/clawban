@@ -1,0 +1,51 @@
+/// The user's notifications, the number on the Dock icon and the Mac's alert sound (native/notify.m). What is shown, and when, isn't decided
+/// here. Only the app calls it, from the main thread. No test does: it would ask macOS for a permission, show something or make a sound.
+namespace shell
+
+pub extern service Notices {
+    /// Before the first turn of the loop, or the click that started the app is lost.
+    fn start() = "shell_notices_start";
+    /// Has macOS ask the user, if it never did.
+    fn ask() = "shell_notices_ask";
+    fn allowed() -> u64 = "shell_notices_allowed";
+    fn post(parts: [u8], sound: u64) -> u64 = "shell_notice_post";
+    fn take_back(ids: [u8]) = "shell_notices_clear";
+    fn next() -> u64 = "shell_notice_next";
+    fn take(mut text: [u8]) = "shell_notice_take";
+    /// 0 takes the number away.
+    fn badge(count: u64) = "shell_badge";
+    fn alert_sound() = "shell_alert_sound";
+    fn come_forward() = "shell_come_forward";
+}
+
+@derive(Eq)
+pub struct Notice {
+    /// Another one with the same id takes its place.
+    pub id: str
+    pub title: str
+    pub text: str
+    /// Notification Center keeps those of one group together.
+    pub group: str = ""
+    /// What a click on it brings back.
+    pub opens: str = ""
+    pub sound: bool = true
+}
+
+/// The parts one after the other, with a NUL between them, so a NUL in one is left out.
+priv fn joined(parts: Vec<str>) -> Vec<u8> { std.bytes.of_str(std.text.join([part.replace("\0", "") for part in parts], "\0")) }
+
+/// Asks for the permission first, if nobody did. False outside an app bundle, where macOS takes none.
+pub fn Notice.post(n: Notice) -> bool needs { Notices } {
+    Notices.post(joined([n.id.clone(), n.title.clone(), n.text.clone(), n.group.clone(), n.opens.clone()]), if n.sound { 1 } else { 0 }) == 1
+}
+
+pub fn take_back(ids: Vec<str>) needs { Notices } { if !ids.is_empty() { Notices.take_back(joined(ids)) } }
+
+/// What the oldest click that nobody heard of yet brings back.
+pub fn next_click() -> Option<str> needs { Notices } {
+    let n = Notices.next()
+    if n == 0 { return .None }
+    let text = Vec.zeroed_u8(n)
+    Notices.take(mut text)
+    .Some(std.text.from_utf8_lossy(text))
+}

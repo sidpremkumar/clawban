@@ -1,0 +1,79 @@
+/// What the user is told by a notification: the words, where a click on it leads, and when none is shown.
+namespace engine
+
+/// The most characters of a name in the line that says who asks.
+const NAME: u64 = 40
+
+/// What the app is to show for a `Crew.NotifyUser`. `.None` when the user has that very place before them: whatever else the app shows, they
+/// are told. `looking` is `Read.Looking`, and there nothing is on show while the app isn't in front.
+fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page, id: str) -> Option<data.Wish> {
+    let .NotifyUser { board, card, mission, title, text, kind, .. } = command else { return .None }
+    let at: Option<data.Place> = leads_to(boards, board, card, mission, kind)
+    if at is .Some(place) && is_before(boards, place, looking) { return .None }
+    let from: Option<str> = if at is .Some(place) { asks_from(boards, place) } else { .None }
+    let words: str = if from is .Some(line) { "$line\n$text" } else { text.clone() }
+    .Some(.Notify { id: id.clone(), title: title.clone(), text: words, at, sound: kind != .Update })
+}
+
+/// Where a click on it leads, as `data.Telling` says it.
+priv fn leads_to(boards: data.Workspace, board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, kind: data.Telling) -> Option<data.Place> {
+    let about: Option<data.Place> = if card is .Some(id) { .Some(.Card(id)) } else { .None }
+    let chat: Option<data.Place> = if mission is .Some(id) { .Some(.Mission(id)) } else if board is .Some(id) { .Some(chat_of(boards, id)) } else { .None }
+    if kind is .Question | .ReplyToAgent { if chat.is_some() { chat } else { about } } else if about.is_some() { about } else { chat }
+}
+
+/// The captain's chat, or the board while it has no captain.
+priv fn chat_of(boards: data.Workspace, board: base.Id<base.of.Board>) -> data.Place {
+    if seated(boards, board, .Captain).0 is .Some(who) { .Thread(who.thread_id.clone()) } else { .Board(board) }
+}
+
+/// Whether the user looks at it: at the place itself, or at the chat of whoever it is about.
+priv fn is_before(boards: data.Workspace, place: data.Place, looking: data.Page) -> bool {
+    let .Looking { at, chat, .. } = looking else { return false }
+    if at is .Some(there) && there == place { return true }
+    let .Some(open) = chat else { return false }
+    match place {
+        .Thread(thread) => data.same_thread(thread, open)
+        .Card(id) => boards.cards.any({ c => c.value.id == id && c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, open) })
+        .Mission(id) => if board_of(boards, place) is .Some(board) && seated(boards, board, .MissionMate(id)).0 is .Some(mate) { data.same_thread(mate.thread_id, open) } else { false }
+        .Board(_) | .Inbox(_) | .Canvas(_) => false
+    }
+}
+
+/// The board, then who on it is asking, such as "Garden › 🎯 Mission: Pond › 🤖 Agent · ABC-7": the user can tell the captain from a mission's
+/// mate or a card's agent before opening anything. `.None` when it is gone.
+priv fn asks_from(boards: data.Workspace, place: data.Place) -> Option<str> {
+    let on: base.Id<base.of.Board> = board_of(boards, place)?
+    let name: str = ""
+    for b in boards.boards { if b.value.id == on { name = b.value.name.clone() } }
+    let who: str = match place {
+        .Board(_) | .Thread(_) => "⛵ Captain"
+        .Inbox(_) => "📥 Inbox"
+        .Mission(id) => mission_in_words(boards, on, id)
+        .Card(id) => {
+            let card: data.Card = boards.cards[boards.cards.find_index({ c => c.value.id == id })?].value.clone()
+            let called: str = if data.issue_of(card) is .Some(link) { link.value.identifier.clone() } else { short(card.title) }
+            let own: str = if card.agent.is_some() { "🤖 Agent · $called" } else { called }
+            if card.mission_id is .Some(its) { "${mission_in_words(boards, on, its)} › $own" } else { own }
+        }
+        .Canvas(_) => return .Some(name)
+    }
+    .Some("$name › $who")
+}
+
+priv fn mission_in_words(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> str {
+    for m in boards.missions.lookup(board.text()) ?? [] { if m.value.id == id { return "🎯 Mission: ${short(m.value.title)}" } }
+    "🎯 Mission"
+}
+
+/// On one line, and cut to a length that fits.
+priv fn short(name: str) -> str {
+    let line: str = base.one_line(name)
+    if base.first_chars(line, NAME) == line { line } else { "${base.first_chars(line, NAME - 1)}…" }
+}
+
+/// The number on the Dock icon: what waits on the user on the Bridge now, or none while they don't want it there.
+fn dock_number(settings: data.Settings, bridge: Vec<data.BridgeRow>, at: base.Moment) -> u32 {
+    if !settings.app.value.dock_badge { return 0 }
+    bridge.filter({ row => row.waits(at) }).len().to_u32()
+}
