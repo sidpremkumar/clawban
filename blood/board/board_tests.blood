@@ -33,6 +33,8 @@ priv fn Rig.settle(mut r: Rig) {
     r.w.invalidate()
     for _ in 0..12 {
         let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+        // Whatever a test here lays out is drawn whole.
+        assert !kit.CanvasUse.of(r.w).lost
         if !r.a.b.measured(r.w, r.now) { return }
         r.w.invalidate()
     }
@@ -1229,4 +1231,36 @@ test "the claw over a card in hand hangs straight again when the pointer rests, 
     assert r.a.b.next_due() is .Some(_)
     r.frames(10)
     assert r.a.b.swing.lean == 0.0 && r.a.b.next_due() is .None && r.a.b.drag is .Dragging { .. }
+}
+
+test "a card with everything on it, a column and the claw all the way are drawn whole, in small and in large" {
+    for zoom in [0.7f64, 1.8] {
+        let most: u64 = 0
+        for ix in 0..6 {
+            let columns = everything()
+            columns[0].cards.swap(0, ix)
+            let id = columns[0].cards[0].id.clone()
+            let r = rig(move columns)
+            r.a.t = kit.Theme.new(.Light, .Mac, kit.Zoom.nearest(zoom))
+            r.settle()
+            // `settle` looks at every one of these.
+            r.carry(0, 0, 326.0, 300.0)
+            for _ in 0..30 { r.frames(1); most = std.num.max(most, kit.CanvasUse.of(r.w).tris) }
+            r.key(.Escape)
+            r.land()
+            r.others_move([id])
+            let frames: u64 = 0
+            while r.a.b.next_due() is .Some(_) && frames < 300 { r.frames(1, 32); frames += 1 }
+            assert frames > 30 && r.a.b.flights.len() == 0
+        }
+        // The held card's surface, so that this doesn't pass because nothing was counted.
+        assert most > 60 && most < ui.canvas.CTX_TRIS
+        let r = rig(everything())
+        r.a.t = kit.Theme.new(.Light, .Mac, kit.Zoom.nearest(zoom))
+        r.settle()
+        let head = r.rect(r.a.b.header_id(0))
+        r.down(head.x + 60.0, head.y + 12.0)
+        r.input(.Move { x: head.x + 120.0, y: head.y + 20.0 })
+        assert r.a.b.drag.floats() == .Some(Held { column: true, from: Slot { col: 0, ix: 0 } })
+    }
 }

@@ -239,6 +239,12 @@ priv fn draw_place(mut v: ui.View<In>, b: Board, col: u64, t: kit.Theme) {
 /// what is in this layer.
 priv fn above(mut v: ui.View<In>, opacity: f32 = 1.0) -> ui.StyleId { v.style(ui.Style { overlay: true, blocks_input: false, opacity }) }
 
+/// How often black is laid behind a column in hand. A pixel that its edge covers in part would come out brighter than the edge and
+/// what is under it, as macOS lays Blood's layer over the window: Blood has already lightened it, and macOS adds the window to it.
+/// Black behind it lets less of the window through, and nothing of it shows where the column covers all. Once is too little where
+/// it covers little of a pixel. A card's edge gives way under the claw, so it has no such black and keeps a thin bright rim.
+const COATS: u64 = 2
+
 /// The card or column in hand: under the pointer, over its gap, or on its way there.
 priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
     let .Some(h) = b.drag.floats() else {
@@ -266,7 +272,7 @@ priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
         } else {
             let c = b.cols[h.from.col]
             let card = c.cards[h.from.ix]
-            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint }, b.held, grip, true, t)
+            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint }, b.held, grip, t)
         }
     }
     if !h.column { draw_claw(mut v, "claw", b.area, Claw { at: Pt { x: x + b.held.w / 2.0, y }, grip, lean: v.spring("lean", b.swing.lean, LEANS) }, t) }
@@ -287,7 +293,7 @@ priv fn draw_flights(mut v: ui.View<In>, b: Board, t: kit.Theme) {
             let (x, y) = (std.num.max(p.at.x, 0.0), std.num.max(p.at.y, 0.0))
             let place = ui.Box { w: kit.pt(x + f.size.w), pad: ui.Insets { left: x, top: y }, style: above(mut v, p.shown) }
             v.col("flies-${f.card}", place) { mut v =>
-                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint }, f.size, p.grip, p.shown == 1.0, t)
+                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint }, f.size, p.grip, t)
             }
         }
         draw_claw(mut v, "claw-${f.card}", b.area, Claw { at: Pt { x: p.at.x + f.size.w / 2.0, y: p.at.y }, grip: p.grip, above: p.above, lean: p.lean, hoisted: true }, t)

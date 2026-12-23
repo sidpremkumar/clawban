@@ -96,21 +96,6 @@ test "a shadow is weaker on light, and never darker there than Rust's" {
     }
 }
 
-test "the outline goes once round the card, and out of it is out of the card on every side" {
-    let (w, h) = (276.0f32, 83.0f32)
-    let p = outline(w, h, 1.0)
-    let n = p.len()
-    for i in 0..n {
-        let next = p[(i + 1) % n]
-        assert p[i].x > -0.01 && p[i].x < w + 0.01 && p[i].y > -0.01 && p[i].y < h + 0.01 && (next.x != p[i].x || next.y != p[i].y)
-        let o = outward(p[(i + n - 1) % n], p[i], next, 0.5)
-        let (x, y) = (o.x - p[i].x, o.y - p[i].y)
-        assert (std.f32.sqrt(x * x + y * y) - 0.5).abs() < 0.001
-        // Away from the middle of the lower part, which is inside.
-        assert if p[i].y < 9.0 { y < 0.01 } else { x * (p[i].x - w / 2.0) + y * (p[i].y - h / 2.0) > 0.0 }
-    }
-}
-
 /// A pixel of the edge as it is seen, of 255: `line` covers `part` of it, over `ground`, both as on the screen.
 priv fn edge_seen(line: u8, ground: f32, part: f32, coats: u64) -> f32 {
     let open = 1.0 - part
@@ -118,13 +103,13 @@ priv fn edge_seen(line: u8, ground: f32, part: f32, coats: u64) -> f32 {
     ui.linear_to_srgb_u8(ui.srgb_u8_to_linear(line) * part).to_f32() + ground * open
 }
 
-test "the edge of what is in hand has no bright rim" {
-    // A light card's line over a light column with the shadow on it, and the same on dark.
-    for (line, ground) in [(229u8, 212.0f32), (33, 13.0)] {
+test "the edge of a column in hand has no bright rim" {
+    // A light column's line over another column with the shadow on it, and the same on dark.
+    for (line, ground) in [(222u8, 212.0f32), (33, 13.0)] {
         for part in [0.25f32, 0.5, 0.75] {
             let seen = edge_seen(line, ground, part, COATS)
             assert seen < line.to_f32() + 3.0 && seen > ground - 25.0
         }
     }
-    assert edge_seen(229, 212.0, 0.5, 0) > 255.0
+    assert edge_seen(222, 212.0, 0.5, 0) > 255.0
 }
