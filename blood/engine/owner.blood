@@ -392,7 +392,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
         .Settings => return .Settings(o.settings_page())
-        .Connections => return .Connections(o.services())
+        .Connections => return .Connections(data.Connections { rows: o.services() })
         .Health => {
             let troubles: Vec<data.Trouble> = []
             for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }

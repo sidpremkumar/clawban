@@ -94,8 +94,8 @@ test "only the user has Clawban set up outside, no rule is asked, and a key that
 test "the services are told from the settings alone until somebody asks them" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
-        let .Connections(first) = o.read(.Connections)? else { assert false; return }
-        assert first.map({ row => row.state }) == [.Unchecked, .Off, .Unchecked, .Off]
+        let .Connections(page) = o.read(.Connections)? else { assert false; return }
+        assert page.rows.map({ row => row.state }) == [.Unchecked, .Off, .Unchecked, .Off]
         let _ = o.act_all([setting("rex.enabled", "true"), setting("grafana.url", "\"https://grafana.example\"")], AT)
         let .Settings(page) = o.read(.Settings)? else { assert false; return }
         assert page.services.len() == 4 && page.services.all({ row => row.state == .Unchecked && row.says.is_empty() })

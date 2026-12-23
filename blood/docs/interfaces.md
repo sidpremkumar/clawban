@@ -458,8 +458,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - A dry run is one layer, `outside.DryRun`, over `Web`, `Sockets`, `Programs`, `Others`, `Secrets` and `Desktop`, so neither the engine nor any other
   caller checks for it. A `GET` passes, and so do loading a file and what says that it `reads`: a `Request`, a `Run`, a message to
   a socket. Everything else is held back, so what forgets to say it is too. It fails with `Fault.DryRun`: the caller tells it
-  from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate: `Secrets.may_set` is asked
-  before one is tried on its service.
+  from a real refusal by that, never by the text, and doesn't try again. Of our own folder only the keys are behind this gate:
+  `Secrets.may_set` is asked before one is tried on its service.
 - `work` sets `Run.reads` on every program that only looks, such as `git status`, and never on one that writes, such as `git fetch`.
 - `outside.Secret` can't be printed, compared or written as JSON. Only the line that fills a header calls `expose()`.
 

@@ -57,7 +57,7 @@ namespace data
     Boards(BoardsPage), Board(BoardPage), Card(CardPage), Inbox(Vec<InboxRow>), Missions(MissionsPage), Bridge(Vec<BridgeRow>)
     Pulls(Vec<PullRow>), Pull(PullPage), Canvas(CanvasPage), Chat(ChatPage), Search(SearchPage), Settings(SettingsPage), Query(Series)
     Health(Vec<Trouble>), Threads(Vec<Thread>), Issues(Vec<Issue>), Named(Vec<Named>), Everything(Workspace)
-    Pushes(Vec<base.Id<base.of.Card>>), Connections(Vec<ServiceRow>)
+    Pushes(Vec<base.Id<base.of.Card>>), Connections(Connections)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
 }
@@ -258,6 +258,9 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 
 /// `says` is one sentence for the user, never with a key or a part of one. `synced_at` is the end of Linear's last sync.
 @derive(std.Json, Eq) pub struct ServiceRow { pub service: Service, pub state: ServiceState, pub says: str = "", pub synced_at: Option<base.Moment> = .None }
+
+/// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
+@derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.
