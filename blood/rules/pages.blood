@@ -27,6 +27,10 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             }
             .None
         }
+        .Canvases { board } => {
+            let .Ok(b) = try board_at(boards, board) else { return .None }
+            .Some(.Canvases(canvases_page(boards, boards.boards[b].value)))
+        }
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
         _ => .None
     }
@@ -116,7 +120,7 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, known)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting }
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), seats: seat_rows(boards, board), starting, stuck: stuck_on(boards, board) }
 }
 
 /// Who has a seat. How their thread is and who is on the way only the engine sees, and it adds that.

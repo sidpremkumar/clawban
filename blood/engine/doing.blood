@@ -118,8 +118,9 @@ priv fn why_it_goes(agent: data.Agent, worktree: str, by_user: bool) -> outside.
     .Merged(if agent.branch is .Some(branch) { outside.GitHub.find(worktree, [branch.clone()])? } else { [] })
 }
 
-/// A worktree goes only once its agent is out of it, and nothing is closed when it can't go. The repository's own commands run
-/// only at the user's hand, and when they have approved them.
+/// A worktree goes only once its agent is out of it, and nothing is closed when it can't go. While Rex doesn't run, nobody knows
+/// whether the agent is out: then the worktree stays, and settling again takes it. Without one to remove the card is settled all
+/// the same. The repository's own commands run only at the user's hand, and when they have approved them.
 priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let (agent, place): (data.Agent, Option<data.RexWorkspace>) = match agent_of(card)? { .Ok(found) => found.clone(), .Err(why) => return .Err(why.clone()) }
     let worktree: Option<str> = if settled && remove_worktree { own_worktree(agent) } else { .None }
@@ -128,7 +129,10 @@ priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool
         going = match (try why_it_goes(agent, path, by_user)) { .Ok(why) => why.clone(), .Err(why) => return .Err(why.clone()) }
         if (try outside.Repos.can_remove(path, going)) is .Err(why) { return .Err(why.clone()) }
     }
-    if (try outside.Agents.act(agent.thread_id, .Settle(settled), by_user)) is .Err(why) { return .Err(why.clone()) }
+    if (try outside.Agents.act(agent.thread_id, .Settle(settled), by_user)) is .Err(why) {
+        if worktree.is_some() { return .Err(outside.Failed { fault: why.fault, why: "The worktree stays. ${why.why}", quoted: why.quoted.clone() }) }
+        if !(settled && agent.runs_in() == .Rex && why.fault == .Unreachable) { return .Err(why.clone()) }
+    }
     if settled { end_token(agent) }
     // A finished thread is looked at rarely, so it is noted here.
     agent.settled = .Some(settled)

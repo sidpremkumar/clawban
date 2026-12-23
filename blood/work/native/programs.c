@@ -389,3 +389,59 @@ int32_t work_list(const uint8_t *above, size_t above_length, const uint8_t *belo
     if (folder) closedir(folder);
     return error;
 }
+
+// Whether `name` in the folder is still what it was: missing without `is_there`, else a plain file of `user`'s with those bytes. 0, EEXIST
+// when it isn't, or why it can't be told: ELOOP for a link. `mode` is set to the file's.
+static int is_still(int folder, const char *name, uint32_t user, uint32_t is_there, const uint8_t *was, size_t length, mode_t *mode) {
+    int fd = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? (is_there ? EEXIST : 0) : errno;
+    struct stat file;
+    int error = fstat(fd, &file) ? errno : !S_ISREG(file.st_mode) || file.st_uid != user ? EPERM : !is_there || (uint64_t)file.st_size != length ? EEXIST : 0;
+    uint8_t part[16384];
+    for (size_t at = 0; !error && at < length;) {
+        ssize_t n = read(fd, part, length - at < sizeof part ? length - at : sizeof part);
+        if (n > 0 && !memcmp(part, was + at, (size_t)n)) at += (size_t)n;
+        else if (n >= 0) error = EEXIST;
+        else if (errno != EINTR) error = errno;
+    }
+    close(fd);
+    if (!error && is_there) *mode = file.st_mode & 0777;
+    return error;
+}
+
+// Puts `now` in the place of `name` in `folder`, whole or not at all, when it still is `was`, or missing without `is_there`. No link counts: on the way to the
+// folder the system refuses one, and from there on everything goes by the open folder, whatever takes its place. The texts end with
+// a NUL. Gives `errno`: EEXIST when somebody else changed it.
+int32_t work_save(const uint8_t *folder, size_t folder_length, const uint8_t *name, size_t name_length, const uint8_t *temp, size_t temp_length,
+                  uint32_t user, uint32_t is_there, const uint8_t *was, size_t was_length, const uint8_t *now, size_t length) {
+    if (!folder_length || !name_length || !temp_length) return EINVAL;
+    const char *to = (const char *)name, *beside = (const char *)temp;
+    int in = open((const char *)folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (in < 0) return errno;
+    mode_t mode = 0600;
+    int error = is_still(in, to, user, is_there, was, was_length, &mode);
+    int fd = error ? -1 : openat(in, beside, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        if (!error) error = errno == EEXIST ? EIO : errno;
+        close(in);
+        return error;
+    }
+    for (size_t at = 0; !error && at < length;) {
+        ssize_t n = write(fd, now + at, length - at);
+        if (n > 0) at += (size_t)n;
+        else if (n == 0) error = EIO;
+        else if (errno != EINTR) error = errno;
+    }
+    // What the user's settings take off the mode of new files isn't taken off one that is replaced.
+    if (!error && fchmod(fd, mode)) error = errno;
+    if (!error && fcntl(fd, F_FULLFSYNC) && fsync(fd)) error = errno;
+    if (close(fd) && !error) error = errno;
+    // Again, right before it: writing took a while.
+    if (!error) error = is_still(in, to, user, is_there, was, was_length, &mode);
+    // A rename replaces a link, and never what it leads to. A new file takes the place of nothing.
+    if (!error && renameatx_np(in, beside, in, to, is_there ? 0 : RENAME_EXCL)) error = errno;
+    if (error) unlinkat(in, beside, 0);
+    else fsync(in); // The content is whole either way, so a disk that can't do this is no failure.
+    close(in);
+    return error;
+}
