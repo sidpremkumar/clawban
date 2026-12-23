@@ -22,7 +22,7 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
         }
         _ => {}
     }
-    if !is_open(m.phase) { return out }
+    if !m.phase.is_open() { return out }
     if m.amendments.any({ a => a.value.status == .Pending }) { out.push(.ResolveAmendment) }
     out.push(.Cancel(touched_by_cancel(m, site).1))
     out

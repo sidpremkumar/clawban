@@ -242,7 +242,7 @@ priv fn draw_proposal(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.The
             } }
         }
         label(mut v, "how", "AUTONOMY", t)
-        kit.segmented(mut v, "autonomy", "Autonomy", AUTONOMIES, if s.autonomy(m) == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { mission: id, pick } })
+        kit.segmented(mut v, "autonomy", "Autonomy", [data.Autonomy.PauseEachStage.label(), data.Autonomy.RunToEnd.label()], if s.autonomy(m) == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { mission: id, pick } })
         small(mut v, "always", "Merging is always your call, whichever you pick.", .TextDim, t)
         draw_refused(mut v, s, id, t)
         v.row("acts", ui.Box { gap: 8.0 }) { mut v =>
