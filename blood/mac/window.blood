@@ -33,7 +33,7 @@ pub struct Window {
     /// How the services stand.
     services: data.Connections = data.Connections {}
     /// The pages on screen, as they were asked for last.
-    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections]
+    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings]
     stand: Stand = .Starting
     orders: Vec<ToLink> = []
     /// How many frames gave orders.
@@ -60,12 +60,13 @@ pub struct Window {
     saved: u64 = 0
     is_due: bool = false
     quick: Quick = Quick {}
+    timings: Timings = Timings {}
 }
 
 fn Window.new() -> Window {
     let at = ui.key("mac").child("screens")
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
-    Window { side: sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(panel.room_id().child("talk")), panel, orders: [.Show([.Boards, .Bridge, .Connections])] }
+    Window { side: sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above")), chats: Chats.new(panel.room_id().child("talk")), panel, orders: [.Show([.Boards, .Bridge, .Connections, .Settings])] }
 }
 
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
@@ -130,6 +131,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.panel.filled.retain { one => one.0 != page.thread.id }
                 if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
             }
+            .Settings(page) => w.timings.on = page.settings.app.value.perf_timings
             .Bridge(rows) => w.side.waiting = rows.len()
             _ => ()
         }
@@ -155,7 +157,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
 
 /// After each message and each frame: the engine's pages for what is on screen now.
 fn Window.read(mut w: Window) {
-    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections]
+    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings]
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     w.panel_comes(on)
     w.show_panel()
