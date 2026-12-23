@@ -4,6 +4,7 @@ namespace outside
 
 pub struct Known {
     pub hooks: Map<str, data.HookState> = Map.new()
+    pub said: Map<str, data.Said> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
     pub names: Vec<(data.Source, Vec<data.Named>)> = []
@@ -32,6 +33,8 @@ priv fn named(state: Shared<std.sync.Mutex<Known>>, who: str, what: data.Source)
     }
     []
 }
+
+priv fn each<T: Clone>(known: Map<str, T>, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<T>> { [known.lookup(id.text) for id in threads] }
 
 pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
     /// The line `agents.sees T-1` in `fails` makes only that thread `Unread`.
@@ -62,11 +65,12 @@ pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
         fail Failed { fault: .NotFound, why: "The fake has no such chat." }
     }
     fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed } {
-        let out: Vec<data.Thread> = []
-        for t in told(state, "agents.threads")?.threads { if project.is_none() || t.project == project { out.push(t.clone()) } }
-        out
+        [t.clone() for t in told(state, "agents.threads")?.threads if project.is_none() || t.project == project]
     }
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Said>> fails { Failed } { each(told(state, "agents.said ${std.json.encode(threads)}")?.said, threads) }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { Failed } { each(told(state, "agents.runs ${std.json.encode(threads)}")?.runs, threads) }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { Failed } { each(told(state, "agents.filled ${std.json.encode(threads)}")?.filled, threads) }
 }
 
 pub layer FakeRexHooks(state: Shared<std.sync.Mutex<Known>>): RexHooks {
@@ -101,9 +105,7 @@ pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
 /// `look` finds by address and `find` by branch; `search` gives all.
 pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed } {
-        let out: Vec<data.Pull> = []
-        for p in told(state, "github.look ${std.text.join(pulls, " ")}")?.pulls { if pulls.contains(p.pull.url) { out.push(p.pull.clone()) } }
-        out
+        [p.pull.clone() for p in told(state, "github.look ${std.text.join(pulls, " ")}")?.pulls if pulls.contains(p.pull.url)]
     }
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed } {
         let out: Vec<data.Pull> = []
@@ -113,9 +115,7 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
         out
     }
     fn search(query: str) -> Vec<data.Pull> fails { Failed } {
-        let out: Vec<data.Pull> = []
-        for p in told(state, "github.search $query")?.pulls { out.push(p.pull.clone()) }
-        out
+        [p.pull.clone() for p in told(state, "github.search $query")?.pulls]
     }
     fn open(pull: str) -> data.PullPage fails { Failed } {
         for page in told(state, "github.open $pull")?.pulls { if page.pull.url == pull { return page.clone() } }
