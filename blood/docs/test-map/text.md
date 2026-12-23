@@ -121,7 +121,7 @@ edit reached it is old", and "a new line in place of what is selected, and undo 
 The case `scripts/drive/cases/mac/write.txt` plays the box in a window that only believes it has the keyboard. It shows what
 the box does once a key has reached it, and that no key is lost when the focus moves into the box. It doesn't prove real focus,
 plain keys on their way through AppKit, or macOS's text input (dead keys, input methods). `accent.txt` and `accent-long.txt`
-beside it are for those, except for input methods. Neither has been played yet.
+beside it are for those, except for input methods. `accent-long` was played once and passed; `accent` has not been.
 
 `scripts/drive/box_tests.sh` runs the box (`shell/native/composer.m`) and the event queue (`shell/native/app.m`) without a
 window on the screen, with keys that wait together: Return, Shift-Return, Tab, pasting, and letters behind a press that moves
