@@ -19,7 +19,22 @@ void webt_trust(const uint8_t *sha256, size_t len) {
     pthread_mutex_unlock(&g_lock);
 }
 
-uint64_t webt_live(void) { return atomic_load(&g_live); }
+static dispatch_group_t exchanges(void) {
+    static dispatch_group_t all;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ all = dispatch_group_create(); });
+    return all;
+}
+
+static void testCounts(int by) {
+    if (by > 0) dispatch_group_enter(exchanges());
+    else dispatch_group_leave(exchanges());
+}
+
+/// Waits until every exchange is freed. 0 when some are left after `ms`.
+uint32_t webt_all_freed(uint64_t ms) {
+    return dispatch_group_wait(exchanges(), dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ms * NSEC_PER_MSEC))) == 0;
+}
 
 static BOOL testTrusts(SecTrustRef trust, uint32_t *why) {
     pthread_mutex_lock(&g_lock);

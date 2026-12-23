@@ -6,8 +6,6 @@ test "every tone has one row, and the drawn colour is the one written" {
     for n in rows { assert n == 1 }
     let drawn = rgb(92.0 / 255.0, 133.0 / 255.0, 1.0).color()
     assert ui.linear_to_srgb_u8(drawn.r) == 92 && ui.linear_to_srgb_u8(drawn.g) == 133 && ui.linear_to_srgb_u8(drawn.b) == 255
-    assert Theme.new(.Dark).color(.Hairline) == white(0.07).color()
-    assert Theme.new(.Light).color(.Hairline) == black(0.075).color()
 }
 
 test "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" {
@@ -61,8 +59,7 @@ test "surfaces differ and text is readable in both looks" {
         // The dark look's text is see-through white, so what counts is how it lands on a card.
         let card = t.shade(.Card)
         for (text, least) in [(Tone.Text, 6.9f64), (.TextDim, 4.4)] {
-            let c = t.shade(text)
-            assert card.blended(Srgb { a: 1.0, ..c }, c.a).contrast(card) >= least
+            assert t.shade(text).seen_over(card).contrast(card) >= least
         }
         assert t.shade(.Card).distance(t.shade(.Column)) >= 0.035
         assert t.shade(.Card).distance(t.shade(.CardHover)) >= 0.015
@@ -84,5 +81,79 @@ test "contrast is WCAG's, and a colour moves until it reads" {
     assert black(1.0).ensuring_contrast(white(1.0), 7.0, black(1.0)) == black(1.0)
     let amber = Theme.new(.Dark).shade(.Amber)
     assert amber.foreground().luminance() < 0.05 && amber.foreground().contrast(amber) >= 4.5
-    assert white(0.5).thinned(0.5).a == 0.25
+}
+
+/// How far a drawn colour is from what Rust shows over `ground`, in steps of the screen, of which there are 255.
+priv fn off(drawn: ui.Color, c: Srgb, ground: Srgb) -> i64 {
+    let (want, under) = (c.seen_over(ground).color(), ground.color())
+    let worst: i64 = 0
+    for (top, below, meant) in [(drawn.r, under.r, want.r), (drawn.g, under.g, want.g), (drawn.b, under.b, want.b)] {
+        let seen = ui.linear_to_srgb_u8(top * drawn.a + below * (1.0 - drawn.a)).to_i64()
+        let right = ui.linear_to_srgb_u8(meant).to_i64()
+        worst = std.num.max(worst, std.num.max(seen - right, right - seen))
+    }
+    worst
+}
+
+/// Dark, light, and one with the grounds of a dark blue theme, each with its grounds.
+priv fn themes() -> Vec<(Theme, Vec<Srgb>)> {
+    let blue = Theme.new(.Dark)
+    let grounds: Vec<Srgb> = [parse_hex(h) ?? white(1.0) for h in ["#14212B", "#1A2833", "#20303C", "#273846"]]
+    blue.over = Over.of(grounds)
+    let (dark, light) = (Theme.new(.Dark), Theme.new(.Light))
+    let (on_dark, on_light): (Vec<Srgb>, Vec<Srgb>) = ([dark.shade(g) for g in GROUNDS], [light.shade(g) for g in GROUNDS])
+    [(dark, on_dark), (light, on_light), (blue, grounds)]
+}
+
+/// How bright a drawn colour is over `ground`, as `Srgb.luminance` counts.
+priv fn light_of(drawn: ui.Color, ground: Srgb) -> f64 {
+    let (top, a) = (0.2126 * drawn.r.to_f64() + 0.7152 * drawn.g.to_f64() + 0.0722 * drawn.b.to_f64(), drawn.a.to_f64())
+    top * a + ground.luminance() * (1.0 - a)
+}
+
+priv fn contrast_of(a: f64, b: f64) -> f64 { (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05) }
+
+test "text has at least the contrast it has in Rust, over every ground, and is close to it" {
+    for (t, grounds) in themes() {
+        for tone in [Tone.Text, .TextDim, .TextFaint] { for by in [1.0f64, 0.85, 0.78] { for g in grounds {
+            let (c, drawn) = (t.shade(tone).faded(by), t.written(t.shade(tone), by))
+            assert contrast_of(light_of(drawn, g), g.luminance()) >= c.seen_over(g).contrast(g) - 0.005
+            assert off(drawn, c, g) <= 13
+        } } }
+    }
+    // The sidebar's also on the row that is selected, and what `color` gives is the same.
+    for t in [Theme.new(.Dark), Theme.new(.Light)] {
+        let side = t.shade(.Sidebar)
+        for tone in [Tone.SidebarText, .SidebarMuted] { for g in [side, t.shade(.SidebarRowSelected).seen_over(side)] {
+            assert contrast_of(light_of(t.color(tone), g), g.luminance()) >= t.shade(tone).seen_over(g).contrast(g) - 0.005
+        } }
+        assert t.color(.TextDim) == t.written(t.shade(.TextDim))
+    }
+}
+
+test "a see-through colour looks as in Rust over every ground of a theme, dark, light and coloured" {
+    for (t, grounds) in themes() {
+        // The tones that are see-through themselves, and black or white and every tint at any opacity. Nothing lays a surface
+        // over a surface.
+        let all: Vec<Srgb> = [t.shade(s.tone) for s in shades() if t.shade(s.tone).a < 1.0]
+        for by in [0.03f64, 0.05, 0.08, 0.14, 0.2, 0.3, 0.45, 0.65, 0.8, 0.9] {
+            all.push(Srgb { a: by, ..t.ink() })
+            for tone in [Tone.Accent, .Blue, .Indigo, .Amber, .Green, .Purple, .Red, .Cyan, .AmberText, .RedText, .Spark] { all.push(Srgb { a: by, ..t.shade(tone) }) }
+        }
+        for c in all { for g in grounds { assert off(t.laid(c), c, g) <= 6 } }
+        // Shadows, by the strengths the Rust app gives them.
+        for on_dark in [0.16f64, 0.25, 0.28, 0.35, 0.6] {
+            let c = black(if t.look is .Dark { on_dark } else { on_dark * 0.32 })
+            for g in grounds { assert off(t.shadow(on_dark), c, g) <= 6 }
+        }
+    }
+}
+
+test "a colour without opacity, and one nobody sees, are drawn as they are" {
+    for t in [Theme.new(.Dark), Theme.new(.Light)] {
+        for s in shades() {
+            let own = Srgb { a: 1.0, ..t.shade(s.tone) }
+            assert t.laid(own) == own.color() && t.laid(own, 0.0) == (Srgb { a: 0.0, ..own }).color()
+        }
+    }
 }

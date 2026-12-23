@@ -82,7 +82,9 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
     Delete { card: base.Id<base.of.Card> }
     /// Makes its issue in Linear.
     CreateTicket { card: base.Id<base.of.Card> }
-    LinkIssue { card: base.Id<base.of.Card>, issue: str, take_title: bool }
+    /// Ties a card to an issue, and with `board` moves it to that Linear board in the same step: a sync in between would make
+    /// a second issue.
+    LinkIssue { card: base.Id<base.of.Card>, issue: str, take_title: bool, board: Option<base.Id<base.of.Board>> }
     ImportIssue { board: base.Id<base.of.Board>, issue: str, column: Option<base.Id<base.of.Column>> }
     /// Puts an issue in Linear into the state that is named like the column, else the first for its role. Only a rule asks for
     /// it, in `Outcome.next`, when a card moved that refers to an issue but doesn't sync with it. Nothing is sent when the
@@ -142,14 +144,21 @@ pub struct CardDraft { pub title: str, pub column: Option<base.Id<base.of.Column
     Seat { board: base.Id<base.of.Board>, seat: Seat, thread: Option<base.TextId<base.of.Thread>> }
     /// A new thread takes over with the old one's handoff.
     Replace { board: base.Id<base.of.Board>, seat: Seat }
-    Tell { board: base.Id<base.of.Board>, seat: Seat, text: str }
+    /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
+    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str }
     /// Leaves a line on the board where the crew writes to each other.
     Post { board: base.Id<base.of.Board>, to: Option<str>, text: str }
     NotifyUser { board: base.Id<base.of.Board>, card: Option<base.Id<base.of.Card>>, title: str, text: str, action: Option<str> }
 }
 
+/// What whoever adds an item says of it. The rest of `InboxItem` is what happened to it since, and only the rules write that.
+@derive(std.Json, Eq) pub struct InboxDraft {
+    pub card: Option<base.Id<base.of.Card>> = .None, pub detail: str, pub html: Option<str> = .None, pub id: base.TextId<base.of.InboxItem>
+    pub kind: InboxKind, pub options: Vec<InboxOption> = [], pub pick: Option<u32> = .None, pub summary: str
+}
+
 @derive(std.Json, Eq) pub enum InboxCommand {
-    Add { board: base.Id<base.of.Board>, item: InboxItem }
+    Add { board: base.Id<base.of.Board>, item: InboxDraft }
     /// `on_own` is what an agent says of itself: that it decided, and doesn't pass on what the user told it. From the user it
     /// means nothing. Who sent it is `Ask.by` alone.
     Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str, on_own: bool }
