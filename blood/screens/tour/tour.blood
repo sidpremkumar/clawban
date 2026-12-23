@@ -135,7 +135,12 @@ priv fn draw_words(mut v: ui.View<In>, s: Tour, t: kit.Theme) {
                 v.scope("section", { move what: screens.settings.In => In.Set { what: move what } }) { mut v => v.col(section, ui.Box { w: .Fill, gap: 8.0 }) { mut v => screens.settings.draw_setup(mut v, s.setup, section, t) } }
             }
         }
-        if s.step is .Agents { v.row("more", ui.Box {}) { mut v => kit.button(mut v, "settings", "Agent Settings…", kit.ButtonLook {}, t, .Settings { section: "t3" }) } }
+        if section != "" {
+            v.row("more", ui.Box { gap: 8.0 }) { mut v =>
+                kit.button(mut v, "later", "Skip for Now", kit.ButtonLook {}, t, .Next)
+                if s.step is .Agents { kit.button(mut v, "settings", "Agent Settings…", kit.ButtonLook {}, t, .Settings { section: "t3" }) }
+            }
+        }
         if s.step is .Finish {
             v.row("then", ui.Box { gap: 8.0 }) { mut v =>
                 kit.button(mut v, "board", "Make My First Board", kit.ButtonLook { kind: .Primary }, t, .NewBoard)

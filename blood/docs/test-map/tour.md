@@ -1,0 +1,28 @@
+# Getting Started and Diagnostics
+
+Both are `screens.tour`. The watchdog and the timings, which write the two logs, come on their own.
+
+| Rust test | Blood |
+| --- | --- |
+| `mac/src/screens/tour/tests.rs` `every_step_has_a_title_and_short_plain_lines` | `screens/tour/tour_tests.blood` "every step has short words, and goes on and back" |
+| `mac/src/screens/tour/tests.rs` `the_steps_of_a_mission_are_the_missions_own` | `screens/tour/tour_tests.blood` "every step has short words, and goes on and back". The names are `data.Phase.label` |
+| `mac/src/screens/tour/tests.rs` `every_service_is_covered_or_left_to_settings` | not covered: `covering` matches every service, so a new one doesn't compile without an answer |
+| `mac/src/screens/tour/tests.rs` `it_greets_once_on_the_first_launch` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any step" |
+| `mac/src/screens/tour/tests.rs` `the_first_launch_opens_it_and_no_other_launch_a_demo_or_a_test` | later: step 8: the window opens it by `greets` |
+| `mac/src/screens/tour/tests.rs` `return_goes_through_every_step_and_done_closes_it_for_good` | `screens/tour/tour_tests.blood` "every step has short words, and goes on and back", "leaving says that it was seen, from any step" |
+| `mac/src/screens/tour/tests.rs` `arrows_and_dots_change_the_step_but_not_while_a_key_is_typed` | `screens/tour/tour_tests.blood` "every step has short words, and goes on and back", "what is set up in Settings is done here, and the rest is set up with its controls" |
+| `mac/src/screens/tour/tests.rs` `skip_and_escape_both_count_as_seen` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any step" |
+| `mac/src/screens/tour/tests.rs` `the_last_step_leads_to_settings_and_to_a_first_board` | `screens/tour/tour_tests.blood` "leaving says that it was seen, from any step" |
+| `mac/src/screens/tour/tests.rs` `before_there_are_boards_it_remembers_to_save_that_it_was_seen` | later: step 8: the window saves `Out.Seen` |
+| `mac/src/screens/tour/tests.rs` `it_comes_back_until_the_user_starts_and_never_after_that` | later: step 8: the window saves `Out.Seen` |
+| `mac/src/screens/tour/tests.rs` `every_control_has_a_name_and_is_reached_with_tab` | `screens/tour/tour_tests.blood` "what is set up in Settings is done here, and the rest is set up with its controls". They are pressed by the names a screen reader says |
+| `mac/src/screens/tour/tests.rs` `how_each_step_looks` | `screens/tour/tour_tests.blood` "the picture moves with the time, and holds still when nothing may move" |
+| `mac/src/screens/tour/tests.rs` `a_filmed_step_moves_and_a_held_one_stands_still` | `screens/tour/tour_tests.blood` "the picture moves with the time, and holds still when nothing may move" |
+| `mac/src/screens/tour/tests.rs` `the_script_films_every_step_for_one_loop` | later: step 12: the film for the README is made from this tour then |
+| `mac/src/screens/diagnostics/logs.rs` `a_line_has_only_labels_and_numbers` | later: step 8: whoever writes `logs/perf.log` |
+| `mac/src/screens/diagnostics/logs.rs` `a_log_makes_its_folder_and_stays_under_its_limit` | later: step 8: whoever writes `logs/perf.log` |
+| `mac/src/screens/diagnostics/logs.rs` `what_the_watchdog_wrote_is_read_back_newest_first` | `screens/tour/tour_tests.blood` "a log of hangs is read back as it was written, newest first" |
+| `mac/src/screens/diagnostics/mod.rs` `how_each_state_looks` | `screens/tour/tour_tests.blood` "Diagnostics says how it stands, and opens one stack at a time" |
+| `mac/src/screens/diagnostics/mod.rs` `every_control_has_a_name_and_is_reached_with_tab` | `screens/tour/tour_tests.blood` "Diagnostics says how it stands, and opens one stack at a time" |
+| `mac/src/screens/diagnostics/mod.rs` `the_page_reads_the_log_when_it_opens_and_when_asked_again` | `screens/tour/tour_tests.blood` "Diagnostics says how it stands, and opens one stack at a time" |
+| `mac/src/screens/diagnostics/mod.rs` `the_screen_says_which_build_it_is` | `screens/tour/tour_tests.blood` "Diagnostics says how it stands, and opens one stack at a time" |

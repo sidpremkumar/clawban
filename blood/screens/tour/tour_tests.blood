@@ -88,6 +88,16 @@ test "what is set up in Settings is done here, and the rest is set up with its c
     r.press("Connect Linear")
     r.press("Sign in with Linear")
     assert r.a.s.setup.outs == [screens.settings.Out.Do(.App(.SignIn))]
+    // An arrow key is for the text that is typed.
+    r = rig(data.Settings {}, [])
+    r.press("Connect Linear")
+    r.press("Use a personal API key")
+    r.press("Linear API key")
+    r.input(.Commit { text: "ab" })
+    r.input(.Key { key: .Left, mods: ui.Mods {} })
+    assert r.a.s.step is .Linear
+    r.press("Skip for Now")
+    assert r.a.s.step is .Agents
     r = rig(data.Settings {}, [data.LINEAR_SIGN_IN])
     r.press("Connect Linear")
     assert r.says().contains("Signed in with Linear")
@@ -137,4 +147,40 @@ test "a log of hangs is read back as it was written, newest first" {
     assert d.outs == [Asked.Read, .Copy { text: log }] && d.rows() == 3
     d.show("", "It is a folder.")
     assert d.found is .None && d.rows() == 1
+}
+
+priv fn draw_page(d: Diagnostics, mut v: ui.View<LookIn>) { draw_diagnostics(mut v, "page", d, base.Moment.parse("2026-12-17T11:11:12Z") ?? base.Moment { ms: 0 }, kit.Theme.new(.Dark)) }
+
+/// What a screen reader finds on the page.
+priv fn read_out(mut d: Diagnostics) -> str {
+    let w = ui.Scene.open<LookIn>(4096, 900.0, 900.0)
+    w.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    for _ in 0..4 {
+        w.invalidate()
+        let _ = w.step_with(d, mut shell, ui.OutlineText {}, draw_page)
+        if !d.measured(w) { break }
+    }
+    let out = ""
+    for n in w.a11y.curr.nodes { out.push(w.a11y.speak(n.id)); out.push("\n") }
+    out
+}
+
+test "Diagnostics says how it stands, and opens one stack at a time" {
+    let d = Diagnostics.new(ui.key("page"))
+    d.facts = facts(screens.settings.Around { version: "0.1.1001 (7)" }, "com.example.lab", false, true)
+    let says = read_out(mut d)
+    assert says.contains("0.1.1001 (7)") && says.contains("com.example.lab") && says.contains("This build doesn't update itself.") && says.contains("logs/perf.log") && says.contains("Reading the log")
+    d.show("", "It is a folder.")
+    assert read_out(mut d).contains("It is a folder.")
+    d.show("", "")
+    assert read_out(mut d).contains("No hangs")
+    d.show("2026-12-17T10:11:12Z [lab 1] Main thread blocked for 2.0 s\n  0  clawban\n2026-12-17T10:12:12Z [lab 1] Main thread blocked for 4.0 s\n  1  dyld\n", "")
+    let cmds = ui.Cmds.new<LookIn>()
+    for ix in [0u64, 1] { d.on(.Fold { ix }, mut cmds) }
+    says = read_out(mut d)
+    assert says.contains("blocked for 4.0 s") && says.contains("0  clawban") && !says.contains("1  dyld") && says.contains("Hide Stack")
+    d.outs = []
+    d.on(.Read, mut cmds)
+    assert d.outs == [Asked.Read]
 }
