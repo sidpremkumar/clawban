@@ -24,7 +24,6 @@ let a = CommandLine.arguments
 func fail(_ why: String) -> Never { FileHandle.standardError.write(Data("usage: \(why)\n".utf8)); exit(1) }
 func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 func pause(_ seconds: Double) { if seconds > 0 { usleep(UInt32(seconds * 1e6)) } }
-
 func allPids() -> [pid_t] {
     var pids = [pid_t](repeating: 0, count: 16384)
     let n = Int(proc_listallpids(&pids, Int32(pids.count * 4)))
@@ -49,6 +48,9 @@ func wholeMac() -> Double {
         $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) }
     }
     return Double(load.cpu_ticks.0 + load.cpu_ticks.1 + load.cpu_ticks.3) / Double(sysconf(_SC_CLK_TCK))
+}
+func everyone() -> [pid_t: Double] {
+    Dictionary(uniqueKeysWithValues: Set(allPids()).compactMap { pid in use(pid).map { (pid, $0.cpu) } })
 }
 if a.count > 1, a[1] == "check" {
     busy().sorted().forEach { print($0) }
@@ -88,7 +90,6 @@ func use(_ pid: pid_t) -> Use? {
     return Use(cpu: ticks * Double(base.numer) / Double(base.denom) / 1e9, memory: Double(info.ri_phys_footprint) / 1_048_576)
 }
 
-/// The app's window on screen: its number and frame, y down.
 func window(of pid: pid_t) -> (id: CGWindowID, frame: CGRect)? {
     let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]]
     for w in list where w["kCGWindowOwnerPID"] as? pid_t == pid {
@@ -98,11 +99,21 @@ func window(of pid: pid_t) -> (id: CGWindowID, frame: CGRect)? {
     return nil
 }
 
+/// Ends what the app started, then the app. By pid, and never after its pid was given back.
+func end(_ pid: pid_t) {
+    var children = [pid_t](repeating: 0, count: 256)
+    _ = proc_listchildpids(pid, &children, 1024)
+    for child in children where child > 1 { kill(child, SIGTERM) }
+    kill(pid, SIGTERM)
+    for _ in 0..<30 { if waitpid(pid, nil, WNOHANG) != 0 { return }; pause(0.1) }
+    kill(pid, SIGKILL)
+}
+
 func act(on pid: pid_t) {
     let name = action.prefix { $0 != ":" }, n = action.dropFirst(name.count + 1).split(separator: ",").map { Double($0) ?? 0 }
     if name == "none" { return }
     if name == "hide" { NSRunningApplication(processIdentifier: pid)?.hide(); return }
-    guard let (id, frame) = window(of: pid) else { fail("the window went away") }
+    guard let (id, frame) = window(of: pid) else { end(pid); fail("the window went away") }
     let post = { (e: CGEvent, x: Double, y: Double) in
         e.location = CGPoint(x: frame.minX + x, y: frame.minY + y)
         // The window the event is for; AppKit reads it from these.
@@ -134,19 +145,21 @@ func act(on pid: pid_t) {
     }
 }
 
+var spoiled = Set(busy().map { "\($0) ran" })
 let began = now(), pid = start()
 while window(of: pid) == nil {
-    if now() - began > 20 { kill(pid, SIGKILL); fail("no window in 20 s; see \(a[4])") }
+    if now() - began > 20 { end(pid); fail("no window in 20 s; see \(a[4])") }
     usleep(1000)
 }
 let took = (now() - began) * 1000
 pause(1)
 act(on: pid)
-pause(settle - 1)
+// A build in these seconds spoils the run too: it may end just before the first sample.
+for _ in 0..<Int(settle - 1) { spoiled.formUnion(busy().map { "\($0) ran" }); pause(1) }
 
-var spoiled = Set<String>(), names = Set<String>(), first: [pid_t: Double] = [:], last: [pid_t: Double] = [:]
+var names = Set<String>(), first: [pid_t: Double] = [:], last: [pid_t: Double] = [:]
 var samples: [(at: Double, cpu: Double, memory: Double, frames: UInt64)] = []
-let before = shared.pointee, macBefore = wholeMac(), from = now()
+let cpuBefore = everyone(), before = shared.pointee, macBefore = wholeMac(), from = now()
 for i in 0...seconds {
     pause(from + Double(i) - now())
     guard use(pid) != nil else { fail("the app ended early; see \(a[4])") }
@@ -160,11 +173,17 @@ for i in 0...seconds {
         memory += u.memory
     }
     samples.append((now(), last.reduce(0) { $0 + $1.value - first[$1.key]! }, memory, shared.pointee.frames))
-    busy().forEach { spoiled.insert("\($0) ran") }
+    spoiled.formUnion(busy().map { "\($0) ran" })
 }
 let after = shared.pointee
 let others = max(0, (wholeMac() - macBefore - samples.last!.cpu) / max(now() - from, 0.001) * 100)
 if seconds > 0 && others > 200 { spoiled.insert("a busy Mac") }
+if seconds > 0 {
+    for (each, cpu) in everyone() where last[each] == nil && each != getpid() {
+        let load = (cpu - (cpuBefore[each] ?? 0)) / (now() - from) * 100
+        if load > 80 { spoiled.insert(String(format: "%@ used %.0f%%", (path(each) as NSString).lastPathComponent, load)) }
+    }
+}
 if after.changes != before.changes { spoiled.insert("focus or cover changed") }
 if after.covered != 0 && action != "hide" { spoiled.insert("covered") }
 if after.active != (ProcessInfo.processInfo.environment["MEASURE_FOCUS"] == nil ? 0 : 1) && action != "hide" { spoiled.insert("wrong focus") }
@@ -174,9 +193,7 @@ if a[8] != "-" {
     let shot = try Process.run(URL(fileURLWithPath: a[0]).deletingLastPathComponent().appendingPathComponent("shot"), arguments: [String(pid), a[8]])
     shot.waitUntilExit()
 }
-kill(pid, SIGTERM)
-for _ in 0..<30 where waitpid(pid, nil, WNOHANG) == 0 { pause(0.1) }
-kill(pid, SIGKILL)
+end(pid)
 
 let steps = zip(samples, samples.dropFirst()).map { (($1.cpu - $0.cpu) / ($1.at - $0.at) * 100, $1.memory, $1.frames - $0.frames) }
 try steps.map { String(format: "%.3f\t%.1f\t%d", $0.0, $0.1, $0.2) }.joined(separator: "\n").write(toFile: a[3], atomically: true, encoding: .utf8)

@@ -68,6 +68,9 @@ __attribute__((constructor)) static void begin(void) {
         swap(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL f) {});
         swap(NSApplication.class, @selector(activate), ^(id app) {});
         swap(NSWindow.class, @selector(makeKeyWindow), ^(id w) {});
+        // Asked where the real pointer is, macOS says far away. The events usage.swift sends carry their own place.
+        swap(object_getClass(NSEvent.class), @selector(mouseLocation), ^(id c) { return NSMakePoint(-9000, -9000); });
+        swap(NSWindow.class, @selector(mouseLocationOutsideOfEventStream), ^(id w) { return NSMakePoint(-9000, -9000); });
     }
     Class center = NSClassFromString(@"UNUserNotificationCenter");
     swap(center, NSSelectorFromString(@"requestAuthorizationWithOptions:completionHandler:"),

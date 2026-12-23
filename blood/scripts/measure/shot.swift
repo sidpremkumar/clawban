@@ -5,9 +5,9 @@ import ScreenCaptureKit
 let args = CommandLine.arguments
 guard args.count == 3, let pid = Int32(args[1]) else { fatalError("usage: shot PID OUT.png") }
 _ = NSApplication.shared
-let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
 let mine = content.windows.filter { $0.owningApplication?.processID == pid }
-guard let window = mine.max(by: { $0.frame.width < $1.frame.width }) else { fatalError("no window") }
+guard let window = mine.max(by: { $0.frame.width < $1.frame.width }) else { print("no window to take a picture of"); exit(1) }
 let config = SCStreamConfiguration()
 config.width = Int(window.frame.width)
 config.height = Int(window.frame.height)

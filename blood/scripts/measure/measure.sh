@@ -21,7 +21,9 @@
 # Animation turns takes none, and what the window server does for it is in no figure.
 # Memory is phys_footprint, CPU user and system time, both of the app and every process it answers for.
 # It doesn't start while something compiles or uses over one core, and it records what the rest of the Mac used during each run.
-# A run is spoiled when something compiles, the rest of the Mac uses over 2 cores, the window is covered, or the focus changes; it is run again, once.
+# A run is spoiled when something compiles, another process uses over 80% of a core or
+# all of them over 2, the window is covered, or the focus changes. It is run again at the end, once. Stopped with kill, this ends
+# after the run it is in; --table then prints what there is.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -31,7 +33,7 @@ for each in "$@"; do
 done
 die() { echo "measure.sh: $*" >&2; exit 1; }
 
-app="" kind="" scenes="start,idle,hidden,spinner,scroll,drag,chat,chat-scroll" rounds=5 fixed="" out=/tmp/measure focus="" trying="" only_table=""
+app="" kind="" scenes="start,idle,hidden,spinner,scroll,drag,chat,chat-scroll" rounds=5 again=() fixed="" out=/tmp/measure focus="" trying="" only_table=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --help|-h) usage ;;
@@ -79,7 +81,6 @@ for each in "${list[@]}"; do
     if [ "$each" = start ]; then total=$((total + 9)); else total=$((total + ${fixed:-$seconds} + settle + 3)); fi
 done
 
-# One measurement at a time on this Mac.
 lock=/tmp/clawban-measure.lock
 if ! mkdir "$lock" 2>/dev/null; then
     held="$(cat "$lock/pid" 2>/dev/null || echo none)"
@@ -91,7 +92,15 @@ caffeinate -d -w $$ &
 trap 'rm -f "$lock/pid"; rmdir "$lock"; rm -rf "${place:?}"' EXIT
 trap 'exit 1' INT TERM
 
-# Looked at before this builds its own tools, which takes a few seconds the first time.
+# The build's own check for the Rust check and other measurements. A try would spoil them too.
+running="$(python3 "$here/../facts.py" busy)" || die "${running:-facts.py busy failed}"
+# Asked before each start of the whole app: 47822 is every development build's first choice, and the update lab is one.
+in_its_way() {
+    [ "$kind" = whole ] || return 1
+    lsof -nP -iTCP:47822 -sTCP:LISTEN >/dev/null || ps -axo command= | grep -qE '^([^ ]*/)?(ba|z)?sh ([^ ]*/)?update-lab\.sh( |$)|^[^ ]*/update-lab/'
+}
+if in_its_way; then die "something listens on 47822, or the update lab runs"; fi
+
 usage="$out/bin/usage" stamp="$(cat "$here"/{usage,shot}.swift "$here/probe.m" | shasum | cut -c1-12)"
 if [ "$(cat "$out/bin/stamp" 2>/dev/null)" != "$stamp" ]; then
     if pgrep -xq 'rustc|cargo|swift-frontend|clang|xcodebuild|usage' && [ -z "$trying" ]; then die "something compiles or measures; wait for it, or --try"; fi
@@ -101,7 +110,7 @@ if [ "$(cat "$out/bin/stamp" 2>/dev/null)" != "$stamp" ]; then
 fi
 [ -f "$out/data/chat.json" ] || python3 "$here/data.py" "$out/data"
 checked="$("$usage" check)" idle="${checked##*idle }" others="$(sed '/^idle/d' <<< "$checked" | paste -sd' ' -)"
-# Whatever else keeps the Mac busy: a leftover screen recorder, a search, macOS going through its photos. The window server always works.
+# Whatever else keeps the Mac busy, but for the window server: a leftover screen recorder, a search.
 others+="$(ps -Aceo pcpu=,comm= | awk '$1 > 100 && $2 != "WindowServer" || $1 > 20 && /replayd|shot$/ { load = $1; $1 = ""; printf "%s (%d%% of a core) ", $0, load }')"
 if [ -n "$others" ] && [ -z "$trying" ]; then die "$others runs; wait for it, or --try"; fi
 if [ -n "$focus" ]; then
@@ -122,6 +131,7 @@ one() {
         cp -R "$out/data/whole/$screen/" "$own/"
         with=(HOME="$own/home" CLAWBAN_HOME="$own/clawban")
     fi
+    if in_its_way; then echo "$1 round $2 not started: 47822 is taken, or the update lab runs" >&2; return 1; fi
     line="$(env "${with[@]}" MEASURE_SHARED="$own/shared" MEASURE_PROBE="$out/bin/probe.dylib" "$usage" "$([ -n "$trying" ] && echo try || echo run)" "$own/shared" \
         "$out/samples/$name.tsv" "$out/samples/$name.log" "$wait" "$seconds" "$action" "$picture" -- "${command[@]}")" || { echo "$1 round $2 failed; see $out/samples/$name.log" >&2; return 1; }
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F' '%T)" "$kind" "$source" "$1" "$2" "$seconds" "${focus:-0}" "$line" >> "$results"
@@ -136,9 +146,11 @@ for ((round = 1; round <= rounds; round++)); do
     for each in "${list[@]}"; do
         times=1
         [ "$each" != start ] || times=3
-        for ((i = 0; i < times; i++)); do
-            one "$each" "$round" || [ -n "$trying" ] || { echo "again:"; one "$each" "$round" || true; }
-        done
+        for ((i = 0; i < times; i++)); do one "$each" "$round" || again+=("$each $round"); done
     done
 done
+if [ ${#again[@]} -gt 0 ] && [ -z "$trying" ]; then
+    echo "${#again[@]} runs again, for the spoiled ones:"
+    for each in "${again[@]}"; do one ${each% *} ${each#* } || echo "spoiled twice: $each"; done
+fi
 python3 "$here/table.py" "$results"
