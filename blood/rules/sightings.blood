@@ -1,8 +1,6 @@
 /// What an agent on a card is after it was looked at. Its app says how it is now; what the app doesn't know stays as it was.
 namespace rules
 
-const NO_REASON: str = "The agent's run failed in T3 (no error details)."
-
 /// `.None` when its thread is gone, and the card has no agent any more. A pane that is gone leaves its branch, its worktree and
 /// its pull requests behind, so its agent stays.
 priv fn after_look(old: data.Agent, seen: Option<data.Agent>, at: base.Moment) -> Option<data.Agent> {
@@ -46,7 +44,7 @@ priv fn take_status(mut new: data.Agent, old: data.Agent, seen: data.Agent, at: 
     let is_rex: bool = old.runs_in() == .Rex
     let known: Option<str> = if is_rex { old.failure.clone() } else { .None }
     let why: Option<str> = if seen.failure.is_some() { seen.failure.clone() } else { known }
-    new.failure = .Some(if why is .Some(text) { text.clone() } else if is_rex { "Rex agent failed." } else { NO_REASON.clone() })
+    new.failure = .Some(if why is .Some(text) { text.clone() } else if is_rex { "Rex agent failed." } else { data.NO_DETAILS.clone() })
     new.failed_at = .Some(seen.failed_at ?? old.failed_at ?? seen.updated_at ?? at)
 }
 

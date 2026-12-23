@@ -46,7 +46,7 @@ impl App<Two, Told> for Pair {
         m.item("Close", .Close)
         m
     }
-    fn windows(a: Self) -> Vec<Spec<Two>> { [Spec { win, title: "", w: 100.0, h: 100.0 } for win in a.open] }
+    fn windows(a: Self) -> Vec<Spec<Two>> { [Spec { win, title: "", w: 100.0, h: 100.0, lights: if a.open.len() < 2 { .Some((14.0, 15.0)) } else { .None } } for win in a.open] }
     fn draw(_a: Self, _win: Two, mut _v: ui.View<Told>) {}
     fn update(mut a: Self, _msg: Told, mut _cmds: ui.Cmds<Told>) {
         a.open = a.left.clone()
@@ -86,7 +86,7 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
             assert live_frame<Pair, Two, Told>(0, close, place) == 1
             l = std.hot.box_into_inner<Loop<Pair, Two, Told>>(place)
             assert l.panes.len() == 2
-            assert l.panes[0].gone == !left.contains(.First) && l.panes[1].gone == !left.contains(.Second)
+            for p in l.panes { assert p.gone == !left.contains(p.win) && p.lights.is_some() == left.contains(p.win) }
             // Someone may still have the old menu bar open, so what they pick in it is looked up there.
             assert l.bar_old && sent_by(l.bar, 0) is .Some(.Close)
             l.do_asks()
