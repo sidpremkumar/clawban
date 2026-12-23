@@ -37,6 +37,10 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             check_start(.None, there, how)?
         }
+        .Canvas(.Delete { board, canvas, with_favorite }) => {
+            let there: view data.Board = boards.boards[board_at(boards, board)?].value
+            check_delete(boards.missions.lookup(board.text()) ?? [], there.canvases[canvas_at(there, canvas)?].value, with_favorite, by)?
+        }
         .Board(.Delete { board }) => {
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             if there.linear.is_some() { fail no_for("That board follows Linear, so only the user can delete it, in the app.", there.name) }
@@ -140,5 +144,5 @@ priv fn check_start(card: Option<data.Card>, board: data.Board, how: data.Start)
 /// Its agent is at work, or waits, on the user or on what it started.
 priv fn is_live(card: data.Card) -> bool {
     let .Some(agent) = card.agent.clone() else { return false }
-    is_active(agent.value.status) || agent.value.status == .Waiting || needs_input(agent.value)
+    agent.value.status.is_active() || agent.value.status == .Waiting || agent.value.needs_input()
 }

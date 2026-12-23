@@ -63,30 +63,30 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/acts.rs` `detaching_lets_go_of_a_pane_and_leaves_a_thread_be` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `a_dry_run_keeps_the_boards_current_and_reaches_no_agent` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/acts.rs` `an_agent_that_settles_a_thread_doesnt_connect_clawban_to_t3` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/lifecycle.rs` `closing_a_pane_by_hand_keeps_the_agent_and_a_deleted_thread_takes_it_away` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/lifecycle.rs` `how_a_pane_ended_outlives_its_closing_and_what_an_old_hook_says` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/lifecycle.rs` `closing_a_pane_by_hand_keeps_the_agent_and_a_deleted_thread_takes_it_away` | `rules/noticed_tests.blood` "a thread that is gone takes its agent away and nothing else, and a closed pane leaves its agent" |
+| `clawban-engine/src/monitor/tests/lifecycle.rs` `how_a_pane_ended_outlives_its_closing_and_what_an_old_hook_says` | later: step 6: how a pane's exit is said; what outlives it is in `rules/noticed_tests.blood` |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `a_settled_pane_is_never_looked_at_again` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `looks_go_one_at_a_time_and_one_from_before_a_message_is_thrown_away` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `a_look_that_comes_home_after_a_message_changes_nothing` | `monitor/watcher_tests.blood` "a look from before a message is thrown away and made again" |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `a_pane_stays_settled_and_one_in_a_shared_window_is_not_settled_by_itself` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `a_round_and_a_refresh_take_turns_and_an_old_panes_event_disturbs_neither` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/lifecycle.rs` `what_a_round_saw_counts_although_an_old_pane_closed_meanwhile` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/lifecycle.rs` `a_new_turn_begins_only_in_a_pane_whose_program_still_runs` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/lifecycle.rs` `no_step_leaves_fields_that_contradict_each_other` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_card_with_auto_move_off_stays_put` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_merge_moves_a_card_to_done` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_card_that_did_not_leave_done_by_hand_goes_back_there` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `an_auto_move_goes_to_the_top` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `finishing_without_a_pull_request_moves_to_review_only_where_wanted` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_hands_off_card_stays_put_and_the_log_says_what_did_not_happen` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_thread_unsettled_in_t3_puts_its_card_back_to_work` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `an_unsettled_thread_moves_its_card_back_from_review` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_card_in_progress_does_not_move_when_its_thread_is_unsettled` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `unsettling_reopens_a_card_with_auto_move_off` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_board_with_auto_move_off_keeps_its_cards_where_they_are` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_thread_that_was_never_settled_was_not_unsettled` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `settling_does_not_move_a_card` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_move_on_a_linear_board_is_pushed` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/lifecycle.rs` `a_new_turn_begins_only_in_a_pane_whose_program_still_runs` | later: step 6: `rex` says whether the program still runs; the next turn is in `rules/noticed_tests.blood` |
+| `clawban-engine/src/monitor/tests/lifecycle.rs` `no_step_leaves_fields_that_contradict_each_other` | `rules/noticed_tests.blood` "no look leaves things that contradict each other" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_card_with_auto_move_off_stays_put` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_merge_moves_a_card_to_done` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_card_that_did_not_leave_done_by_hand_goes_back_there` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
+| `clawban-engine/src/monitor/tests/moving.rs` `an_auto_move_goes_to_the_top` | `rules/noticed_tests.blood` "a moved card comes first in its column, and a board without that column leaves it" |
+| `clawban-engine/src/monitor/tests/moving.rs` `finishing_without_a_pull_request_moves_to_review_only_where_wanted` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work", `rules/noticed_tests.blood` "an agent that ends without a pull request goes to In Review only where that is wanted" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_hands_off_card_stays_put_and_the_log_says_what_did_not_happen` | `rules/noticed_tests.blood` "a hands-off card stays put, nothing is counted on it, and the log says what did not happen", `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_thread_unsettled_in_t3_puts_its_card_back_to_work` | later: step 6: that it is settled again in Done; the move is in `rules/noticed_tests.blood` |
+| `clawban-engine/src/monitor/tests/moving.rs` `an_unsettled_thread_moves_its_card_back_from_review` | `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_card_in_progress_does_not_move_when_its_thread_is_unsettled` | `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
+| `clawban-engine/src/monitor/tests/moving.rs` `unsettling_reopens_a_card_with_auto_move_off` | `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_board_with_auto_move_off_keeps_its_cards_where_they_are` | `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_thread_that_was_never_settled_was_not_unsettled` | `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
+| `clawban-engine/src/monitor/tests/moving.rs` `settling_does_not_move_a_card` | `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_move_on_a_linear_board_is_pushed` | `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
 | `clawban-engine/src/monitor/tests/moving.rs` `unsettling_from_clawban_moves_once_and_later_looks_leave_the_card_alone` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/moving.rs` `a_look_during_an_unsettling_of_clawbans_own_does_not_move_the_card` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/moving.rs` `unsettling_from_clawban_asks_the_board_and_not_the_card` | later: step 6: what follows from a look |
@@ -94,27 +94,27 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/moving.rs` `a_settled_card_whose_work_merged_is_looked_at_once_t3_shows_it_unsettled` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/moving.rs` `a_merged_card_is_looked_at_again_when_its_thread_ran_and_goes_back_to_review` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/moving.rs` `a_merged_card_is_looked_at_now_and_then_anyway` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_merged_card_with_auto_move_off_stays_in_done_with_its_new_pull_request` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_merged_card_with_auto_move_off_stays_in_done_with_its_new_pull_request` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
 | `clawban-engine/src/monitor/tests/moving.rs` `a_merged_thread_is_rechecked_after_a_launch_a_run_or_a_while` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_watched_pull_request_holds_the_card_until_the_watch_ends` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_waiting_thread_that_asks_nothing_moves_on_once_its_wait_ends` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_pull_request_opened_during_a_run_waits_for_its_end` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_card_in_review_stays_there_while_its_agent_watches` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_merge_during_background_work_moves_to_done_once_that_ends` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/moving.rs` `a_dismissed_turn_comes_back_once_the_agent_runs_again` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_watched_pull_request_holds_the_card_until_the_watch_ends` | `rules/noticed_tests.blood` "work in the background holds a card until it ends" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_waiting_thread_that_asks_nothing_moves_on_once_its_wait_ends` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work", `rules/noticed_tests.blood` "work in the background holds a card until it ends", `rules/noticed_tests.blood` "an agent that ends without a pull request goes to In Review only where that is wanted" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_pull_request_opened_during_a_run_waits_for_its_end` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_card_in_review_stays_there_while_its_agent_watches` | `rules/noticed_tests.blood` "work in the background holds a card until it ends" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_merge_during_background_work_moves_to_done_once_that_ends` | `rules/noticed_tests.blood` "work in the background holds a card until it ends" |
+| `clawban-engine/src/monitor/tests/moving.rs` `a_dismissed_turn_comes_back_once_the_agent_runs_again` | `rules/noticed_tests.blood` "a look keeps what the app doesn't know, and a moved update time alone is no news" |
 | `clawban-engine/src/monitor/tests/moving.rs` `a_card_moved_by_a_tool_that_unsettled_its_thread_says_so` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_failure_seen_again_counts_once` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `three_failures_pause_the_card_and_file_one_inbox_item` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `passing_checks_reset_the_guard_on_drafts_and_approved_ones_too` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `nothing_is_counted_on_a_hands_off_card` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_paused_card_taken_over_by_hand_is_freed_when_its_pull_request_recovers` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_failed_run_without_a_time_counts_once_and_later_ones_go_on_from_there` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_failure_seen_again_counts_once` | `rules/noticed_tests.blood` "three failures pause a card and tell the user once" |
+| `clawban-engine/src/monitor/tests/pulls.rs` `three_failures_pause_the_card_and_file_one_inbox_item` | `rules/noticed_tests.blood` "three failures pause a card and tell the user once" |
+| `clawban-engine/src/monitor/tests/pulls.rs` `passing_checks_reset_the_guard_on_drafts_and_approved_ones_too` | `rules/noticed_tests.blood` "passing checks free a card, unless another pull request of it fails" |
+| `clawban-engine/src/monitor/tests/pulls.rs` `nothing_is_counted_on_a_hands_off_card` | `rules/noticed_tests.blood` "a hands-off card stays put, nothing is counted on it, and the log says what did not happen" |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_paused_card_taken_over_by_hand_is_freed_when_its_pull_request_recovers` | `rules/noticed_tests.blood` "a hands-off card stays put, nothing is counted on it, and the log says what did not happen" |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_failed_run_without_a_time_counts_once_and_later_ones_go_on_from_there` | later: step 6: the user's reset; the counting is in `rules/noticed_tests.blood` |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_message_from_clawban_resets_the_guard` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_merge_on_github_moves_a_card_in_rex_to_done` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_merge_on_github_moves_a_card_in_rex_to_done` | `rules/noticed_tests.blood` "a pull request that merged on GitHub moves a card of Rex, and T3 speaks for its own" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_pull_request_on_the_branch_of_a_pane_is_found_read_and_labelled` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/pulls.rs` `open_pull_requests_are_read_first_and_each_once` | `monitor/watcher_tests.blood` "open pull requests are read first and each once" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_new_pull_request_is_labelled_once_and_a_board_again_on_request` | later: step 6: what follows from a look |
-| `clawban-engine/src/monitor/tests/pulls.rs` `a_deleted_thread_takes_nothing_else_with_it` | later: step 6: what follows from a look |
+| `clawban-engine/src/monitor/tests/pulls.rs` `a_deleted_thread_takes_nothing_else_with_it` | `rules/noticed_tests.blood` "a thread that is gone takes its agent away and nothing else, and a closed pane leaves its agent" |
 | `clawban-engine/src/monitor/tests/pulls.rs` `a_label_that_panics_failed_and_can_be_tried_again` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/real.rs` `threads_in_t3_are_read_as_they_are` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/real.rs` `an_unchanged_database_is_not_read_again_and_a_write_is_seen_at_once` | later: step 6: what follows from a look |
@@ -149,8 +149,8 @@ The Rust tests of `monitor`, `automation`, `notify`, `sync`, `crew`, `recycle` a
 | `clawban-engine/src/monitor/tests/tidy.rs` `a_label_that_failed_goes_with_its_card_and_one_under_way_when_it_ends` | later: step 6: what follows from a look |
 | `clawban-engine/src/monitor/tests/tidy.rs` `a_folder_is_known_until_it_may_be_searched_again` | later: step 6: what follows from a look |
 | `clawban-engine/src/automation/log.rs` `every_move_gets_a_line_in_the_data_folders_own_log` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `cards_only_go_forward` | later: step 6: the loop guard and labels |
-| `clawban-engine/src/automation/tests.rs` `a_board_without_a_column_for_it_leaves_the_card_where_it_is` | later: step 6: the loop guard and labels |
+| `clawban-engine/src/automation/tests.rs` `cards_only_go_forward` | `rules/noticed_tests.blood` "a card goes forward with its agent, and back only when there is more work" |
+| `clawban-engine/src/automation/tests.rs` `a_board_without_a_column_for_it_leaves_the_card_where_it_is` | `rules/noticed_tests.blood` "a moved card comes first in its column, and a board without that column leaves it", `rules/noticed_tests.blood` "a thread unsettled in T3 puts its card back to work, and then only the user puts it in Done" |
 | `clawban-engine/src/automation/tests.rs` `a_board_saved_before_the_setting_settles_threads` | later: step 6: the loop guard and labels |
 | `clawban-engine/src/automation/tests.rs` `three_failed_tries_are_enough` | later: step 6: the loop guard and labels |
 | `clawban-engine/src/automation/tests.rs` `a_missing_pane_is_not_settled` | later: step 6: the loop guard and labels |

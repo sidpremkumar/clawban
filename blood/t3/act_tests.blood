@@ -19,8 +19,8 @@ test "each act is the command T3 knows for it" {
             ("t", send("Stop", .Steer), "\"attachments\":[],\"createdBy\":\"agent\",\"creationSource\":\"mcp\",\"deliveryIntent\":\"steer\",\"dispatchMode\":{\"type\":\"queue_after_active\"},\"messageId\":\"ID\",\"text\":\"Stop\",\"threadId\":\"t\",\"type\":\"message.dispatch\""),
             ("t", .Stop, "\"holdQueue\":true,\"reason\":\"Stopped by the user\",\"runId\":\"r1\",\"threadId\":\"t\",\"type\":\"run.interrupt\""),
             ("t", .Unsend { message: "r3" }, "\"runId\":\"r3\",\"threadId\":\"t\",\"type\":\"queued-run.cancel\""),
-            ("thread-maps", .SetModel(data.T3Model { model: "claude-haiku-5-5", provider: "claudeAgent" }), "\"modelSelection\":{\"instanceId\":\"claudeAgent\",\"model\":\"claude-haiku-5-5\"},\"threadId\":\"thread-maps\",\"type\":\"thread.model-selection.set\""),
-            ("thread-maps", .SetModel(data.T3Model { model: "gpt-6", provider: "codex" }), "\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-6\"},\"threadId\":\"thread-maps\",\"type\":\"provider.switch\""),
+            ("thread-maps", .SetModel { model: data.T3Model { model: "claude-haiku-5-5", provider: "claudeAgent" } }, "\"modelSelection\":{\"instanceId\":\"claudeAgent\",\"model\":\"claude-haiku-5-5\"},\"threadId\":\"thread-maps\",\"type\":\"thread.model-selection.set\""),
+            ("thread-maps", .SetModel { model: data.T3Model { model: "gpt-6", provider: "codex" } }, "\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-6\"},\"threadId\":\"thread-maps\",\"type\":\"provider.switch\""),
             ("thread-maps", .Restart, "\"providerSessionId\":\"session-maps\",\"reason\":\"client-requested\",\"threadId\":\"thread-maps\",\"type\":\"provider-session.detach\""),
         ] {
             let it = went(World {}, BUSY, id, what)?
@@ -51,7 +51,7 @@ test "nothing gets past a dry run" {
     provide { std.sys.Host, Sqlite, Writer } {
         for (id, what) in [
             ("t", outside.AgentAct.Settle(false)), ("t", .Rename(.None)), ("t", .Stop), ("t", .Unsend { message: "r3" }), ("thread-maps", .Restart),
-            ("t", send("Hi", .Steer)), ("t", send("Hi", .AfterTurn)), ("t", send("Hi", .Interrupt)), ("t", .SetModel(data.T3Model { model: "m", provider: "p" })),
+            ("t", send("Hi", .Steer)), ("t", send("Hi", .AfterTurn)), ("t", send("Hi", .Interrupt)), ("t", .SetModel { model: data.T3Model { model: "m", provider: "p" } }),
             ("thread-cleanup", .Answer { request: "item-cleanup-1", picked: ["Decline"], text: .None }),
             ("thread-weather", .Answer { request: "item-weather-1", picked: [], text: .Some("s3cr3t") }),
         ] {

@@ -134,6 +134,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
 /// The board without what other pages have: inbox, canvases' pages, crew messages.
 @derive(std.Json, Eq) pub struct BoardPage {
     pub board: Board, pub cards: Vec<CardRow> = []
+    /// The board's own canvas: the first as they are listed that is no mission's plan.
+    pub main_canvas: Option<base.TextId<base.of.Canvas>> = .None
     /// Cards whose agent is being started.
     pub starting: Vec<base.Id<base.of.Card>> = []
 }
@@ -200,6 +202,8 @@ pub fn BridgeRow.waits(row: BridgeRow, at: base.Moment) -> bool { if row.what is
 
 @derive(std.Json, Eq) pub struct ChatPage {
     pub items: Vec<ChatItem> = []
+    /// What the agent has now, as far as its app says so.
+    pub model: Option<T3Model> = .None, pub options: Vec<ModelOption> = []
     /// Whether there are older ones.
     pub more: bool = false, pub requests: Vec<Request> = [], pub thread: Thread
     /// Messages that wait for the agent's turn to end.

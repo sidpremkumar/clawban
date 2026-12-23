@@ -56,22 +56,22 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/linear/tests.rs` `an_api_key_goes_bare_to_graphql` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `a_rejected_api_key_is_not_retried` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `an_api_key_goes_bare_to_graphql` | `linear/gql_tests.blood` "the key goes bare, only in its header; without one nothing is asked" |
+| `clawban-integrations/src/linear/tests.rs` `a_rejected_api_key_is_not_retried` | `linear/gql_tests.blood` "what goes wrong is told apart, and only Linear's own no is a refusal" |
 | `clawban-integrations/src/linear/tests.rs` `a_sign_in_wins_over_an_api_key` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `errors_are_told_apart` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `issues_are_read_page_by_page` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `a_list_cut_short_says_so` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `one_issue_comes_with_its_comments_when_asked` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `states_come_in_linears_order` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `a_mutation_that_did_not_work_is_a_refusal` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `update_set_sends_milestone_id` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `update_clear_sends_null` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `update_keep_omits_key` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `create_issue_milestone` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `list_milestones_decodes` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `create_and_update_milestone` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/tests.rs` `issues_query_decodes_project_milestone` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `errors_are_told_apart` | `linear/gql_tests.blood` "what goes wrong is told apart, and only Linear's own no is a refusal" |
+| `clawban-integrations/src/linear/tests.rs` `issues_are_read_page_by_page` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
+| `clawban-integrations/src/linear/tests.rs` `a_list_cut_short_says_so` | `linear/gql_tests.blood` "issues are read page by page, all of them or none". On purpose not as in Rust, which stopped at 2,000 issues and went on with a part: here up to 6,000 are read, and more fail with a text that says what to do |
+| `clawban-integrations/src/linear/tests.rs` `one_issue_comes_with_its_comments_when_asked` | `linear/gql_tests.blood` "one issue, a search, and what is due". They always come along; each is cut at 20,000 bytes, which Rust doesn't do |
+| `clawban-integrations/src/linear/tests.rs` `states_come_in_linears_order` | `linear/gql_tests.blood` "states come in Linear's order, and projects and milestones with what they say" |
+| `clawban-integrations/src/linear/tests.rs` `a_mutation_that_did_not_work_is_a_refusal` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `update_set_sends_milestone_id` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `update_clear_sends_null` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `update_keep_omits_key` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `create_issue_milestone` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `list_milestones_decodes` | `linear/gql_tests.blood` "states come in Linear's order, and projects and milestones with what they say" |
+| `clawban-integrations/src/linear/tests.rs` `create_and_update_milestone` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
+| `clawban-integrations/src/linear/tests.rs` `issues_query_decodes_project_milestone` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
 | `clawban-integrations/src/linear/tests.rs` `no_secret_is_ever_printed` | later: step 6: `linear`: asking Linear |
 | `clawban-integrations/src/linear/mcp_tests.rs` `a_sign_in_goes_to_the_mcp_server_as_bearer` | later: step 6: `linear`: asking Linear |
 | `clawban-integrations/src/linear/mcp_tests.rs` `a_rejected_token_is_refreshed_once_and_retried` | later: step 6: `linear`: asking Linear |
@@ -90,9 +90,9 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 | `clawban-integrations/src/linear/mcp_tests.rs` `issue_milestone_is_unreported_without_a_uuid` | later: step 6: `linear`: asking Linear |
 | `clawban-integrations/src/linear/mcp_tests.rs` `milestone_arguments` | later: step 6: `linear`: asking Linear |
 | `clawban-integrations/src/linear/mcp_tests.rs` `an_assignee_is_a_name_or_an_object` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/dates.rs` `a_day_is_the_users_in_any_zone` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/dates.rs` `noon_uses_the_offset_of_that_noon` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/dates.rs` `only_real_days_are_read` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/dates.rs` `a_day_is_the_users_in_any_zone` | `linear/sync_tests.blood` "a day is the one on this Mac, and taking it away is sent too" |
+| `clawban-integrations/src/linear/dates.rs` `noon_uses_the_offset_of_that_noon` | not covered: `data.Seen` has one offset, that of now, for both ways. When the clocks change in between, noon is an hour off and still the same day |
+| `clawban-integrations/src/linear/dates.rs` `only_real_days_are_read` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
 
 ## The sign-in
 
