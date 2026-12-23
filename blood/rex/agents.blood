@@ -221,7 +221,7 @@ priv fn clean_up(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.
 fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
     needs { outside.Programs, outside.Desktop, std.sys.Clock } fails { outside.Failed } {
     let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
-    if !base.is_session(session) || !base.is_block(block) { fail refused("That isn't a pane in Rex.") }
+    if !is_session(session) || !base.is_block(block) { fail refused("That isn't a pane in Rex.") }
     let trouble: Option<outside.Failed> = .None
     let app = client(read_rex(secrets, ["client", "ls", "--json"], std.sys.Clock.now() + LOOK_MS * MS) ?? "")
     if app is .Some(id) {

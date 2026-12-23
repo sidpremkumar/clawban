@@ -50,7 +50,7 @@ priv fn sight(
 /// The windows of a session; one that is gone has none. `whole` as in [[windows]].
 fn inspect(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, whole: bool, until: u64) -> Vec<Window> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     // Rex can't be asked about it, so nobody knows that it is gone.
-    if !base.is_session(session) { fail unreadable("the id of a session") }
+    if !is_session(session) { fail unreadable("the id of a session") }
     windows(read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until) catch { e => if e.fault == .NotFound { return [] } else { fail e } }, whole)?
 }
 
@@ -84,7 +84,7 @@ priv fn agent_in(
 /// What runs in a pane now.
 fn program_of(secrets: Shared<std.sync.Mutex<keys.Redactor>>, session: str, block: str, until: u64) -> Program
     needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    if !base.is_session(session) || !base.is_block(block) { fail outside.Failed { fault: .NotFound, why: "That isn't a pane in Rex." } }
+    if !is_session(session) || !base.is_block(block) { fail outside.Failed { fault: .NotFound, why: "That isn't a pane in Rex." } }
     program_in(read_rex(secrets, ["block", "call", "process", "-s", session.clone(), "-b", block.clone()], until)?)?
 }
 

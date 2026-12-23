@@ -34,7 +34,7 @@ Taking secrets out of texts (`redact.rs`) is in `keys.md`.
 | `clawban-rex-protocol/src/event.rs` `a_wrapped_event_is_unwrapped` | `rex/events_tests.blood` "every shape of an event is read, and nothing else is one" |
 | `clawban-rex-protocol/src/event.rs` `a_flat_event_is_read_as_well` | `rex/events_tests.blood` "every shape of an event is read, and nothing else is one" |
 | `clawban-rex-protocol/src/event.rs` `an_oversized_line_is_dropped` | `rex/events_tests.blood` "every shape of an event is read, and nothing else is one" |
-| `clawban-rex-protocol/src/id.rs` `only_the_exact_forms_pass` | `base/panes_tests.blood` "only the exact forms of ids pass" |
+| `clawban-rex-protocol/src/id.rs` `only_the_exact_forms_pass` | `base/pane_tests.blood` "only the exact forms of ids pass", `rex/ids_tests.blood` "a session and a window have a form of their own" |
 | `clawban-rex-protocol/src/state.rs` `a_record_is_sorted_compact_json` | `rex/hook/event_tests.blood` "the file is one line of JSON with its keys in order, and nothing for what wasn't said" |
 | `clawban-rex-protocol/src/state.rs` `long_text_is_cut` | `rex/hook/event_tests.blood` "a long message and a long name are cut, and what a reader sees as one character counts once" |
 | `clawban-rex-protocol/src/state.rs` `what_the_hook_writes_the_app_reads` | `rex/states_tests.blood` "the state file the Rust app's hook writes is read", `rex/states_tests.blood` "odd fields cost no more than themselves, and a secret in a message is masked" |
