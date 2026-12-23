@@ -101,7 +101,7 @@ test "the closing checks read the build first" {
     assert did.words().starts_with("Mission \"Beds\": every stage, PR, proof and decision for the closing checks. Run each sweep,") && did.asks.is_empty()
     assert did.at("stages.0.card_title") == "Mend the fence" && did.at("stages.0.prs.0.number") == "6" && did.at("stages.0.prs.1.state") == "merged"
     assert did.at("stages.1.prs") == "[]" && did.at("stages.1.card_title") == "" && did.at("stages.1.proof") == "missing" && did.at("stages.0.brief") == ""
-    assert did.at("sweeps.0.check") == "performance" && did.at("sweeps.0.means") == PERFORMANCE && did.at("sweeps.1.check") == "bugs" && did.at("sweeps.1.means") == BUGS
+    assert did.at("sweeps.0.check") == "performance" && did.at("sweeps.0.means") == data.CheckKind.Performance.means() && did.at("sweeps.1.check") == "bugs" && did.at("sweeps.1.means") == data.CheckKind.Bugs.means()
     p.before = [beds(.Build)]
     assert p.by(MINION, "check_result", "{}").why == "\"Beds\" isn't in Checks (phase: Build); the closing checks run once every stage is merged."
 }

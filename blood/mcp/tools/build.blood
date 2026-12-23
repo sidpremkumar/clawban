@@ -58,7 +58,6 @@ priv fn Call.passing(call: Call) -> Vec<data.PassingDraft> fails { data.Refused 
 @derive(std.Json) struct LensInfo { lens: data.Lens, verdict: data.Verdict }
 
 priv const VERDICTS: [data.Verdict; 3] = [.Pass, .NeedsWork, .Blocked]
-priv fn verdict_name(verdict: data.Verdict) -> str { match verdict { .Pass => "PASS", .NeedsWork => "NEEDS WORK", .Blocked => "BLOCKED" } }
 
 fn review_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let page: data.BoardPage = call.judges_on()?
@@ -76,7 +75,7 @@ fn review_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
     }
     for one in call.records("lenses")? ?? [] {
         review.lenses.push(data.LensVerdict {
-            lens: one.chosen("lens", [data.Lens.Product, .Architecture, .Design, .Devex, .Security])?, verdict: one.chosen("verdict", VERDICTS)?
+            lens: one.chosen("lens", data.LENSES)?, verdict: one.chosen("verdict", VERDICTS)?
             summary: one.or_blank("summary")?, findings: one.texts("findings")? ?? []
         })
     }
@@ -84,9 +83,9 @@ fn review_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
     let now: data.MissionRow = mission_row(page.board.id, row.mission.id)?
     let .Some(kept) = now.mission.review else { fail unexpected() }
     let (raw, counts): (data.Verdict, data.Verdict) = (kept.value.verdict, now.verdict ?? kept.value.verdict)
-    let rolled: str = if raw == counts { "" } else { " (rolled up from ${verdict_name(raw)} to ${verdict_name(counts)} by max lens severity)" }
+    let rolled: str = if raw == counts { "" } else { " (rolled up from ${raw.label()} to ${counts.label()} by max lens severity)" }
     let told: str = if call.told(now.mission, answer) is .Some(more) { " $more" } else { "" }
-    said("Recorded ${verdict_name(counts)}$rolled on \"$title\". The user sees it on the approve card.$told", VerdictInfo {
+    said("Recorded ${counts.label()}$rolled on \"$title\". The user sees it on the approve card.$told", VerdictInfo {
         mission: title, verdict: counts, raw_verdict: raw, plan_revision: kept.value.plan_revision, disagreements: kept.value.disagreements.clone()
         lenses: [LensInfo { lens: one.value.lens, verdict: one.value.verdict } for one in kept.value.lenses]
     })?
