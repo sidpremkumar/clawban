@@ -278,6 +278,24 @@ test "the inbox has open items by age, then the settled ones, the latest first" 
     }
 }
 
+test "an inbox row has the item's card, and whether the captain has yet to see it" {
+    let card: base.Id<base.of.Card> = n<base.of.Card>(1)
+    // The kind, whether there is a captain beside the minion, what happened to it, and what the row says.
+    let cases: Vec<(data.InboxKind, bool, str, bool, bool)> = [
+        (.Decision, true, "", true, false), (.Fyi, true, "", true, false), (.Decision, false, "", false, true), (.Fyi, false, "", false, false), (.Action, true, "reviewed", false, true)
+        (.Fyi, true, "reviewed", false, false), (.Decision, true, "notified", false, true), (.Decision, true, "held", false, false), (.Decision, true, "settled", false, false)
+    ]
+    for (kind, has_captain, what, in_review, needs_user) in cases {
+        let w: data.Workspace = staffed(has_captain, true)
+        let item: data.InboxItem = an_item("ib-1", kind)
+        item.detail = "See clawban://card/${card.text()}."
+        match what { "reviewed" => item.reviewed_at = .Some(NOW), "notified" => item.notified_at = .Some(NOW), "held" => item.discussed_at = .Some(NOW), "settled" => item.resolved_at = .Some(NOW), _ => {} }
+        w.boards[0].value.inbox = [json.keep(item.clone())]
+        let row: data.InboxRow = data.InboxRow { board: n<base.of.Board>(GARDEN), card: .Some(card), in_review, item, needs_user }
+        assert page_for(w, .Inbox(.None), now().seen) == .Some(data.Page.Inbox([row]))
+    }
+}
+
 test "a page says the same whatever the time is" {
     let w: data.Workspace = world()
     waiting_card(mut w, 1, GARDEN, "Water", .Completed, 0)

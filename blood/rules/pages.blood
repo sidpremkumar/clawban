@@ -272,7 +272,9 @@ priv fn inbox_rows(boards: data.Workspace, only: Option<base.Id<base.of.Board>>)
     for board in boards.boards {
         if only is .Some(id) { if board.value.id != id { continue } }
         for item in board.value.inbox {
-            let row: data.InboxRow = data.InboxRow { board: board.value.id, item: item.value.clone(), needs_user: asks_user(board.value, item.value) }
+            let row: data.InboxRow = data.InboxRow {
+                board: board.value.id, card: card_of(item.value), in_review: in_review(board.value, item.value), item: item.value.clone(), needs_user: asks_user(board.value, item.value)
+            }
             if item.value.resolved_at.is_none() { open.push(row) } else { settled.push(row) }
         }
     }

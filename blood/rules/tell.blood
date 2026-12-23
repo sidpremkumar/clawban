@@ -4,7 +4,7 @@ namespace rules
 /// How much an inbox item keeps of the message that settled it.
 const SETTLED_WITH: u64 = 160
 
-/// The message as whoever sits there reads it. The user's words are as they typed them. An agent's say who sends them, and
+/// The message as whoever sits there reads it. The user's words are as they typed them, and stay on the message board. An agent's say who sends them, and
 /// those of a card's agent, or of one on no board, are fenced: they may be anybody's.
 priv fn tell(
     mut boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, by: data.Caller, now: data.Now
@@ -20,7 +20,10 @@ priv fn tell(
     }
     if sits(boards, id, seat).is_none() { fail no_for("There is no ${seat_name(seat)} to tell.", if title.is_empty() { boards.boards[b].value.name } else { title }) }
     let said: str = words.clone()
-    if by != .User {
+    if by == .User {
+        let (to, about): (str, Option<base.Id<base.of.Mission>>) = match seat { .Captain => (CAPTAIN, .None), .Minion => ("minion", .None), .MissionMate(its) => ("mission mate: $title", .Some(its)) }
+        leave(mut boards.boards[b].value, "user", .Some(to), about, first_chars(words, NOTE_LIMIT), now)?
+    } else {
         match seat {
             .Minion => {
                 if by is .Minion { .. } { fail no("That is for the board's captain. The minion can't tell itself.") }
