@@ -191,7 +191,7 @@ where its packages' rows add up to more.
   - `Noticed.LookAtMissions` goes to a board whose missions have something to go on with, or a review or checks to ask for: at the start,
     once the board or its missions have news (at most every five seconds), and every five minutes for a message that was given up.
   - The watchers look at agents at work every 5 seconds while `Read.Looking` has a place, and every 20 while it has none: then the app
-    isn't in front.
+    isn't in front. A board that comes to the front is looked at right away, though not within ten seconds of the last.
   - `monitor/syncing.blood` reads Linear by `Passes` and says `Synced` once `Read.Pushes` is empty, asks for the board of the day (after
     20 seconds, then every ten minutes, if it is wanted or there) and says `Noticed.Suggested` when the user's projects are others. While
     nobody is signed in it has no timer and waits for another `SettingsPage.ready`.

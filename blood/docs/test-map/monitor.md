@@ -138,7 +138,7 @@ it is only noted, as it may be old. An answer to a question is told as one: T3 m
 | `clawban-engine/src/monitor/tests/rounds.rs` `anything_else_and_a_large_move_are_stored` | `monitor/watcher_tests.blood` "an update time that moved a little is not said, anything else is" |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_running_agent_is_looked_at_every_five_seconds_and_less_often_in_the_background` | `monitor/pace_tests.blood` "how long an agent isn't looked at hangs on what it does" |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_new_run_is_looked_at_at_once` | `monitor/watcher_tests.blood` "news of one thread has that one looked at, and not knowing since when has all looked at once" |
-| `clawban-engine/src/monitor/tests/rounds.rs` `a_board_that_comes_to_the_front_is_read_again_but_not_twice_in_a_row` | later: step 6: a board that comes to the front waits for its agents' next turn |
+| `clawban-engine/src/monitor/tests/rounds.rs` `a_board_that_comes_to_the_front_is_read_again_but_not_twice_in_a_row` | `monitor/watcher_tests.blood` "a board that comes to the front is looked at, but not twice in a row" |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_board_whose_reading_panics_is_read_again_later` | not covered: Blood can't catch a trap and go on: the whole engine starts again |
 | `clawban-engine/src/monitor/tests/rounds.rs` `a_round_with_nothing_new_changes_nothing` | `monitor/watcher_tests.blood` "wake-ups in an hour are counted, and never more than Rust's" |
 | `clawban-engine/src/monitor/tests/rounds.rs` `an_agents_fields_stand_for_one_state` | `monitor/pace_tests.blood` "an agent's fields stand for one state" |
