@@ -305,7 +305,7 @@ test "one engine and one app at a time, and the refused one learns who it is" {
             let other = std.sys.Fs.open("${place.path()}/store.lock", .ReadWrite)?
             defer std.sys.Fs.close_quiet(move other)
             std.sys.Fs.lock(other, .ExclusiveNonBlocking)?
-            let who = try { Held.take(place, .Engine)?.release(); "nobody" } catch { NotHeld.Busy { pid } => if pid.is_none() { "unknown" } else { "known" }, _ => "" }
+            let who = try { Held.take(place, .Engine)?.release(); "nobody" } catch { NotHeld.Busy { pid } => if pid.is_none() { "unknown" } else { "known" }, NotHeld.Boards(_) | NotHeld.Lock { .. } => "another reason" }
             assert who == "unknown"
         }
         assert opened(place) == "new"

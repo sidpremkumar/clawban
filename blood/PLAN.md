@@ -61,22 +61,23 @@ The last two columns are filled in as each step closes.
 | [2 Window](#2-window) | 15,000 | 5,000 | | |
 | [3 Board and chat](#3-board-and-chat) | 10,000 | 4,000 | | |
 | [4 Early proofs](#4-early-proofs) | 2,000 | 1,000 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,000 | 3,140 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 5,000 | 3,470 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 32,000 | 14,000 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 8,000 | 5,000 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 5,610 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 16,000 | 5,393 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 1,000 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 1,000 | 0 | | |
-| **Total** | **94,000** | **41,050** | | |
+| **Total** | **94,000** | **41,163** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
 on a busy Mac, the pictures an app holds and the verdict on memory. That is step 1's last increase. The verdict's lines aren't used yet: its
 script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
-Step 5 got 140 more from there, for a test of each thing an agent may not ask for.
+Step 5 got 140 more from there, for a test of each thing an agent may not ask for, and then 217. With 113 that came off what it may take
+of product, its tests have 3,470.
 
-The captain also agreed that step 5 may end at up to 5,282 lines of product. The PR that takes it over 5,000 adds the line to
+The captain also agreed that step 5 may end at up to 5,169 lines of product. The PR that takes it over 5,000 adds the line to
 `blood/scripts/budget.txt`; the plan's total stays.
 
 Step 4 went over its budget because it is three proofs instead of one app; step 12 removes them all, and the plan's total stays 94,000.
@@ -185,7 +186,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 5,000 lines, 3,140 of tests.*
+*Budget: 5,000 lines, 3,470 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -216,7 +217,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 16,000 lines, 5,610 of tests.*
+*Budget: 16,000 lines, 5,393 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 
