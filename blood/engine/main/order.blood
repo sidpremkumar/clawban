@@ -77,7 +77,7 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
 }
 
 /// What `run` does beside serving.
-pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs }
+pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others }
 
 /// For the watchers, on their own thread.
 pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
@@ -98,13 +98,13 @@ pub fn open_up(grafana: str) -> Opened needs { outside.Secrets } {
 }
 
 /// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
-/// With `home`, the user's, it keeps the MCP server running beside it.
-pub fn run(mut b: Begun, _first: Opened, home: Option<str> = .None) needs { Runs, std.tasks.Tasks, std.os.Libc } {
+/// `homes` is where the workers look for the user's skills. With `with_server` it keeps the MCP server running beside it.
+pub fn run(mut b: Begun, _first: Opened, homes: engine.Homes, with_server: bool = false) needs { Runs, std.tasks.Tasks, std.os.Libc } {
     let place: store.Place = b.place.clone()
     scope {
-        let server = fork { if home is .Some(user) { engine.keep_server(place, user) } }
+        let server = fork { if with_server { engine.keep_server(place, homes.home) } }
         let watchers = fork { monitor.watch() }
-        let workers = fork { engine.work_off() }
+        let workers = fork { engine.work_off(homes) }
         let crew = fork { tend() }
         b.server.run(mut b.hub, b.listener, b.desk)
         std.tasks.Task.join_ok(move server)

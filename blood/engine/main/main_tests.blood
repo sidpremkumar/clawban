@@ -55,3 +55,32 @@ test "a list of tokens that can't be read stops the start with a sentence, and s
         }
     }
 }
+
+/// Its folder takes settings, or doesn't.
+layer Saves(is_full: bool): engine.Keeper {
+    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {}
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { if is_full { fail data.Refused { why: "The disk is full." } } }
+    fn folder(home: str, which: engine.Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "None here." } }
+}
+
+test "Grafana's token goes to the saved address and only if it was entered for that server, also while another isn't saved" {
+    let (old, new): (str, str) = ("https://old.example", "https://new.example")
+    let settings: data.Settings = data.Settings {}
+    settings.grafana.value.url = new.clone()
+    // Whether the new address is saved, for which one the token was entered, and which one is asked, if any.
+    for (is_saved, noted, asks) in [(false, old.clone(), old.clone()), (false, new.clone(), ""), (true, old.clone(), ""), (true, new.clone(), new.clone())] {
+        let grafana: Shared<std.sync.Mutex<str>> = Shared.new_mutex<str>(old.clone())
+        defer Shared.release_mutex<str>(move grafana)
+        let secrets: Map<str, str> = Map.new()
+        for (name, text) in [(outside.GRAFANA_TOKEN, "made-up-token"), (outside.GRAFANA_ADDRESS, noted.clone())] { secrets.insert(name.clone(), text.clone()) }
+        let page: outside.Response = outside.Response { status: 200, headers: Map.new(), body: std.bytes.of_str("[]") }
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [page], secrets })
+        defer Shared.release_mutex<outside.System>(move system)
+        provide { std.sys.Clock.Test, outside.FakeSystem(system), Saves(!is_saved) } { provide { Follows(grafana), github.OwnGrafana(grafana) } {
+            assert (try engine.Keeper.save_settings("/data", json.keep(settings.clone()), base.Moment { ms: 0 })).is_ok() == is_saved
+            assert (try outside.Grafana.names(.GrafanaSources)).is_ok() == !asks.is_empty()
+        } }
+        let want: Vec<str> = if asks.is_empty() { [] } else { ["GET $asks/api/datasources"] }
+        assert outside.asked(system) == want
+    }
+}
