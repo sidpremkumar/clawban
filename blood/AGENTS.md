@@ -44,6 +44,8 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 - A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
 - **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
   package needs, and each function says what it uses with `needs`. `base` and `kit` have `caps: []`, so they can't.
+- A package that uses `shell` writes `caps: [.Fs, .Random]` on that line of its `package.blood`: pasted pictures are saved
+  through `files`. Without it `blood check` says that it "hands 'shell' the capability 'Fs' it may not reach".
 - **Nothing reads the time by itself.** Take a `base.Moment`, or a clock, as a parameter.
 - Missing things are Objective-C in `shell`, through `ffi`. Don't use Blood's `objc` package (it fails `blood check`), nor
   its crypto or TLS.

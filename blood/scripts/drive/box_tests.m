@@ -5,7 +5,7 @@
 #import "../../shell/native/shell.h"
 #import <objc/runtime.h>
 
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, PICTURE };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE };
 void shell_start(void), shell_watch(uint64_t), shell_listen(void);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
@@ -99,14 +99,19 @@ static void turn(bool sendable) {
     for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES]);) deliver(e);
     static NSString *text;
     static uint64_t from, to;
+    static int coming;
+    static bool waits;
     for (uint64_t what; (what = shell_composer_heard(1, 1));) {
         uint64_t end = [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
         if (what == TEXT) text = told(shell_composer_text), from = shell_composer_selected(1, 1) >> 32, to = (uint32_t)shell_composer_selected(1, 1);
-        if (what == RETURN && sendable) [g_sent appendFormat:@"[%@]", text], order(@"", 0, end);
+        if (what == COMING) coming++;
+        if (what == PICTURE) coming--, g_picture = picture(), [g_sent appendString:@"picture "];
+        if (what == RETURN && coming) waits = true;
+        else if (what == RETURN && sendable) [g_sent appendFormat:@"[%@]", text], order(@"", 0, end);
         if (what == STEER) [g_sent appendFormat:@"<%@>", text], order(@"", 0, end);
         if (what == LINE) order(@"\n", from, to);
         if (what == PASTE) order(told(shell_composer_pasted), from, to);
-        if (what == PICTURE) g_picture = picture(), [g_sent appendString:@"picture "];
+        if (what == PICTURE && waits && !coming) waits = false, [g_sent appendFormat:@"[%@]", text], order(@"", 0, [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
         // The list's card in the place of "@p".
         if (what == TAB) order(@"card ", to - 2, to);
     }

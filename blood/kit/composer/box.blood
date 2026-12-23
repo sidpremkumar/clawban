@@ -14,7 +14,9 @@ pub enum Heard {
     Steer
     NewLine
     Paste { text: str }
-    /// A picture was pasted, and is now a PNG file only this user can read. Without a path it couldn't be written.
+    /// A picture was pasted. `PastePicture` follows, for some a second or two later.
+    PictureComing
+    /// It is now a PNG file only this user can read. Without a path it couldn't be written.
     PastePicture { path: str }
     Up
     Down
@@ -67,6 +69,10 @@ pub struct Draft {
     pub links: Vec<str> = []
     /// The files of the pictures that were pasted. They go with `drop_picture` and `close`.
     pub pictures: Vec<str> = []
+    /// How many more were pasted and are still being made into files.
+    pub coming: u64 = 0
+    /// What Return asked for meanwhile. It is done once they are all here, and not at all when one can't be kept.
+    pub waiting: Option<Want> = .None
     pub from: u64 = 0
     pub to: u64 = 0
     pub focused: bool = false
@@ -87,7 +93,15 @@ pub fn Draft.new(markdown: str) -> Draft {
 /// What to do to the box since the last time this was asked.
 pub fn Draft.take_orders(mut d: Draft) -> Vec<Order> { std.mem.replace(mut d.orders, []) }
 
-pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() }
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() && d.pictures.is_empty() && d.coming == 0 }
+
+/// Send or steer: now, or once the pictures are here.
+priv fn Draft.go(mut d: Draft, want: Want, sendable: bool) -> Option<Want> {
+    if !sendable { return .None }
+    if d.coming == 0 { return .Some(want) }
+    d.waiting = .Some(want)
+    .None
+}
 
 priv fn pills_before(text: str, end: u64) -> u64 {
     let n: u64 = 0
@@ -250,8 +264,12 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
             if changed { d.look() }
             .Some(.Look)
         }
-        .Return => if d.list_open { .Some(.List { key: .Submit }) } else { if sendable { .Some(.Send) } else { .None } }
-        .Steer => if sendable { .Some(.Steer) } else { .None }
+        .Return => if d.list_open { .Some(.List { key: .Submit }) } else { d.go(.Send, sendable) }
+        .Steer => d.go(.Steer, sendable)
+        .PictureComing => {
+            d.coming += 1
+            .None
+        }
         .NewLine => {
             d.new_line()
             .Some(.Look)
@@ -261,9 +279,14 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
             .Some(.Look)
         }
         .PastePicture { path } => {
-            if path.is_empty() { return .Some(.NoPicture) }
+            d.coming -= 1
+            if path.is_empty() {
+                d.waiting = .None
+                return .Some(.NoPicture)
+            }
             d.pictures.push(move path)
-            .Some(.Picture)
+            if d.coming > 0 || d.waiting.is_none() { return .Some(.Picture) }
+            std.mem.replace(mut d.waiting, .None)
         }
         .Up => .Some(.List { key: .Up })
         .Down => .Some(.List { key: .Down })

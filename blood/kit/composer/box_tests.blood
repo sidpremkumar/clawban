@@ -196,7 +196,8 @@ test "signs that mean something to the box don't come in with what is pasted" {
 test "pasted pictures keep their files until they are taken off, forgotten or the box closes" {
     let d = Draft.new("look")
     let _ = d.take_orders()
-    for path in ["/p/1.png", "/p/2.png", "/p/3.png"] { assert d.hear(.PastePicture { path: path.clone() }, true) is .Some(.Picture) }
+    for path in ["/p/1.png", "/p/2.png", "/p/3.png"] { let _ = d.hear(.PictureComing, true); assert d.hear(.PastePicture { path: path.clone() }, true) is .Some(.Picture) }
+    let _ = d.hear(.PictureComing, true)
     assert d.hear(.PastePicture { path: "" }, true) is .Some(.NoPicture)
     d.drop_picture(1)
     d.drop_picture(9)
@@ -206,9 +207,31 @@ test "pasted pictures keep their files until they are taken off, forgotten or th
     d.set("")
     let _ = d.take_orders()
     d.forget(sent[0])
+    let _ = d.hear(.PictureComing, true)
     let _ = d.hear(.PastePicture { path: "/p/4.png" }, true)
     d.close()
     assert d.take_orders() == [.Forget { path: "/p/1.png" }, .Forget { path: "/p/4.png" }, .Close]
+}
+
+test "return waits for pictures that are coming, and nothing else does" {
+    let b = Box {}
+    for _ in 0..2 { b.press(.PictureComing) }
+    b.press(.Return)
+    b.write("one")
+    b.press(.NewLine)
+    b.write("two")
+    b.press(.PastePicture { path: "/p/1.png" })
+    assert b.did.len() == 0 && b.d.coming == 1
+    b.press(.PastePicture { path: "/p/2.png" })
+    assert b.did == ["send one\ntwo"] && b.d.take_pictures().len() == 2
+    // One that can't be kept leaves the message for the user to look at.
+    b.press(.PictureComing)
+    b.write("three")
+    b.press(.Steer)
+    b.press(.PastePicture { path: "" })
+    b.press(.PictureComing)
+    b.press(.PastePicture { path: "/p/3.png" })
+    assert b.did.len() == 1 && b.d.markdown() == "three"
 }
 
 test "another theme colours the letters that are there again" {

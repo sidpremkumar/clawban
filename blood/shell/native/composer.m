@@ -4,7 +4,7 @@
 #import "shell.h"
 
 // What happened in a box, numbered as composer.blood reads it, and the looks of kit/composer.
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, PICTURE };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE };
 enum { MARKER, CODE, BLOCK, FENCE, BOX };
 // Room round a code block's own box, which the view has more than the text on both sides: `BLOCK_ROOM` in kit/composer.
 static CGFloat const ROOM = 6;
@@ -45,6 +45,8 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 @interface Pasted : NSObject
 @property (atomic) NSData *png;
 @property (atomic) bool done;
+// Blood knows that it is coming.
+@property bool told;
 @end
 @implementation Pasted
 @end
@@ -52,7 +54,7 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
 @interface Composer : NSTextView
 @property NSMutableArray<NSNumber *> *events;
 @property NSString *pasted;
-// Pasted ones that weren't told yet, and the last that was.
+// Pasted ones that Blood doesn't have yet, and the last that it was told is there.
 @property NSMutableArray<Pasted *> *pictures;
 @property NSData *picture;
 @property bool listOpen;
@@ -150,7 +152,7 @@ static NSAttributedStringKey const LINK = @"ClawbanLink";
     Pasted *p = [Pasted new];
     p.png = png, p.done = png != nil;
     [self.pictures addObject:p];
-    [self tell:PICTURE];
+    [self tell:COMING];
     if (tiff) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool { p.png = [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}]; }
         p.done = true;
@@ -471,14 +473,16 @@ uint64_t shell_composer_slots(uint64_t host, uint8_t *out, size_t cap) {
 // The oldest thing that happened and wasn't told yet; 0 is nothing.
 uint64_t shell_composer_heard(uint64_t host, uint32_t slot) {
     Composer *c = box(host, slot);
+    Pasted *p = c.pictures.firstObject;
+    // One that is there already comes right behind its paste, so Return after that sends it. Nothing waits for another.
+    if (p.told && p.done) {
+        c.picture = p.png;
+        [c.pictures removeObjectAtIndex:0];
+        return PICTURE;
+    }
     if (!c.events.count) return 0;
     uint64_t what = c.events.firstObject.unsignedLongLongValue;
-    if (what == PICTURE) {
-        // What came after it waits too, so Return behind a paste sends the picture.
-        if (!c.pictures.firstObject.done) return 0;
-        c.picture = c.pictures.firstObject.png;
-        [c.pictures removeObjectAtIndex:0];
-    }
+    if (what == COMING) for (Pasted *one in c.pictures) if (!one.told) { one.told = true; break; }
     [c.events removeObjectAtIndex:0];
     // Many changes in a row are one: the text is read as it is now.
     if (what == TEXT && c.events.firstObject.intValue == TEXT) return shell_composer_heard(host, slot);
