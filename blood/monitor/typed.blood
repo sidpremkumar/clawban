@@ -1,9 +1,6 @@
 /// What the user typed to an agent in T3 themselves.
 namespace monitor
 
-/// This long after an agent's question was answered, a message is taken to be that answer.
-const ANSWER: base.Span = base.Span { ms: 120_000 }
-
 /// What the user typed since `before`, which is the last that T3 could say, `.None` if it never could. Then it may be old, so it is
 /// only to be remembered.
 pub fn newly_typed(before: Option<data.Typed>, now: Option<data.Typed>) -> Option<data.Said> {
@@ -13,9 +10,13 @@ pub fn newly_typed(before: Option<data.Typed>, now: Option<data.Typed>) -> Optio
     .None
 }
 
+/// Whether it is what the user answered to a question or an approval, which is told as an answer. T3 keeps some of them as a message
+/// too, and has this in its id. For the others there is no message at all, so whatever they type next is one of their own.
+fn is_answer(said: data.Said) -> bool { said.id.contains("async-answer") || said.id.contains("approval-feedback") }
+
 /// Asks what the user typed to the agents that were just looked at, and says what is new. T3 has news of a thread when they type, so
 /// this needs no time of its own.
-fn Watcher.hear_user(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) needs { data.Engine, outside.Agents } fails { data.Gone } {
+fn Watcher.hear_user(mut w: Watcher, agents: Vec<OnCard>) needs { data.Engine, outside.Agents } fails { data.Gone } {
     let due: Vec<OnCard> = [on.clone() for on in agents if w.owes(on)]
     if due.is_empty() { return }
     let threads: Vec<base.TextId<base.of.Thread>> = [on.agent.thread_id.clone() for on in due]
@@ -24,12 +25,11 @@ fn Watcher.hear_user(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) need
     for i in 0..std.num.min<u64>(due.len(), found.len()) {
         let news: Option<data.Said> = .None
         let _ = w.heard.modify(due[i].card.text(), { mut heard =>
-            let is_answer: bool = if heard.answered_at is .Some(at) { now.since(at).ms < ANSWER.ms } else { false }
-            if !is_answer { news = newly_typed(heard.last, found[i]) }
+            news = newly_typed(heard.last, found[i])
             if found[i].is_some() { heard.last = found[i].clone() }
             heard.owed = false
         })
-        if news is .Some(said) { let _ = w.say(.UserWrote { card: due[i].card, text: said.text.clone(), via: .T3 })? }
+        if news is .Some(said) && !is_answer(said) { let _ = w.say(.UserWrote { card: due[i].card, text: said.text.clone(), via: .T3 })? }
     }
 }
 

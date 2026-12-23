@@ -21,15 +21,20 @@ test "a message is news after none, and not when it may have been there before" 
     }
 }
 
-test "what the user types to an agent in T3 is said once, and an answer to its question isn't said again" {
+test "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is" {
     let (a, b): (data.Typed, data.Typed) = (.Last { said: data.Said { id: "m-1", text: "Water them." } }, .Last { said: data.Said { id: "m-2", text: "" } })
+    let answer: data.Typed = .Last { said: data.Said { id: "turn-item:message:async-answer:r-1", text: "Which bed?\nThe left one." } }
+    let feedback: data.Typed = .Last { said: data.Said { id: "turn-item:message:approval-feedback:r-2", text: "Not that one." } }
     // Round by round: when, whether its card says that it asks, what T3 says was typed, and what was said by then.
     let cases: Vec<Vec<(i64, bool, Option<data.Typed>, Vec<str>)>> = [
         // The second one is only a picture.
         [(100, false, .Some(.Nothing), []), (105, false, .Some(a.clone()), ["Water them."]), (110, false, .Some(a.clone()), ["Water them."]), (115, false, .Some(b.clone()), ["Water them.", ""])]
         // It was there before.
         [(100, false, .None, []), (105, false, .Some(a.clone()), []), (110, false, .Some(b.clone()), [""])]
-        [(100, false, .Some(.Nothing), []), (105, true, .Some(a.clone()), []), (224, false, .Some(a.clone()), []), (230, false, .Some(b.clone()), [""])]
+        // They answer, and write once more within seconds.
+        [(100, true, .Some(.Nothing), []), (105, false, .Some(answer), []), (110, false, .Some(b.clone()), [""]), (115, false, .Some(feedback), [""])]
+        // An answer with a button that T3 keeps no message of.
+        [(100, true, .Some(.Nothing), []), (105, false, .Some(.Nothing), []), (110, false, .Some(a.clone()), ["Water them."])]
     ]
     for rounds in cases {
         let runs: data.Agent = an_agent("t-1", .Running)
