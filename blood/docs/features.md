@@ -74,7 +74,7 @@ line here is open**, that is until every line says "merged".
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | in PR #610 | 234 / 152 |
 | Search and import | 8 | 6f | being built | 966 / 191 |
 | New Session: its window | 8 | 6a | not begun | 750 / 350 |
-| New Session: the form for a board | 8 | 6g | not begun | 240 / 90 |
+| New Session: the form for a board | 8 | 6g | being built | 334 / 163, without its agents |
 | Worktrees, with Sweep | 8 | 6g | not begun | 170 / 70 |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | being built | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
