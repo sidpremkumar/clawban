@@ -1,6 +1,8 @@
 /// Draws the sidebar, and what of it lies over the window: the question, and the name of what is dragged.
 namespace sidebar
 
+/// The room over the rows, as high as the bar beside it. No zoom changes it.
+pub const TOP: f32 = 44.0
 priv const SIDE: f32 = 8.0
 priv const GAP: f32 = 2.0
 /// The most room the pinned rows take before they scroll.
@@ -14,15 +16,15 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Sidebar, t: kit.Theme) {
         v.describe(0, "Sidebar")
         v.col("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Room at the left for the window's own three buttons.
-            v.row("top", ui.Box { h: kit.pt(t.bar(.Header)), align: .Center, justify: .End, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+            v.row("top", ui.Box { h: kit.pt(TOP), align: .Center, justify: .End, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
                 kit.icon_button(mut v, "new", "New", "plus", kit.ButtonLook { tip: "New board (⇧⌘N) or sidebar section" }, t, .Menu { of: .New, at: .None })
             }
             let look = kit.ScrollLook { bars: s.bars }
-            kit.scroll(mut v, "upper", "Boards", s.upper, look, t, { what => In.Upper { what } }) { mut v, i => draw_row(mut v, s, s.rows[i], i, t) }
+            kit.scroll(mut v, "upper", "Boards", s.upper, look, t, { what => In.Upper { what } }) { mut v, i => draw_row(mut v, s, s.rows[i], i, false, t) }
             if s.pinned.len() > 0 {
-                kit.rule(mut v, "line", t)
+                v.rect("line", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.color(.SidebarBorder)) }) })
                 v.col("pinned", ui.Box { h: kit.pt(std.num.min(s.lower.total(), PINNED)) }) { mut v =>
-                    kit.scroll(mut v, "lower", "Completed and suggested", s.lower, look, t, { what => In.Lower { what } }) { mut v, i => draw_row(mut v, s, s.pinned[i], i, t) }
+                    kit.scroll(mut v, "lower", "Completed and suggested", s.lower, look, t, { what => In.Lower { what } }) { mut v, i => draw_row(mut v, s, s.pinned[i], i, true, t) }
                 }
             }
         }
@@ -71,12 +73,12 @@ priv fn heard(s: Sidebar, what: Moving, e: ui.InputEvent) -> ui.Reply<In> {
 }
 
 /// A row in its box. The space between two rows belongs to the upper one, so a drag is always over one.
-priv fn draw_row(mut v: ui.View<In>, s: Sidebar, r: Row, i: u64, t: kit.Theme) {
+priv fn draw_row(mut v: ui.View<In>, s: Sidebar, r: Row, i: u64, pinned: bool, t: kit.Theme) {
     let title = r is .Boards | .Linear | .Reviews | .Section { .. }
-    let over: f32 = if i == 0 { 6.0 } else if title { if r is .Boards { 4.0 } else { 8.0 } } else { 0.0 }
+    let over: f32 = if i == 0 { if pinned { 4.0 } else { 6.0 } } else if title { if r is .Boards { 4.0 } else { 8.0 } } else { 0.0 }
     let aimed = if s.hold is .Dragging { target: .Some(to), .. } { r.target(s.page) == .Some(to) } else { false }
-    let last = i + 1 == (if r is .Fold { .. } | .Offer { .. } { s.pinned.len() } else { s.rows.len() })
-    v.col(r.key(s.page), ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, top: over, bottom: if last { 12.0 } else { GAP } } }) { mut v =>
+    let last = i + 1 == (if pinned { s.pinned.len() } else { s.rows.len() })
+    v.col(r.key(s.page), ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, top: over, bottom: if !last { GAP } else if pinned { 4.0 } else { 12.0 } } }) { mut v =>
         match r {
             .Bridge => draw_bridge(mut v, s, t)
             .Boards => draw_title(mut v, s, "Boards", .None, aimed, t)
@@ -170,15 +172,16 @@ priv fn draw_board(mut v: ui.View<In>, s: Sidebar, b: data.BoardRow, aimed: bool
         pressable(mut v, board_words(b, s.now), chosen, "", t, .Go(.Board(b.id)))
         v.on_input { move e => heard(s, .Board(b.id), e) }
         face(mut v, SIDE, 7.0) { mut v =>
-            kit.board_icon(mut v, "icon", icon_of(s, b), t.scaled(16.0), t.color(if chosen { .SidebarText } else { .SidebarMuted }))
+            kit.board_icon(mut v, "icon", s.icon_of(b), t.scaled(16.0), t.color(if chosen { .SidebarText } else { .SidebarMuted }))
             name(mut v, b.name, if b.completed { 0.6 } else { 1.0 }, if chosen { t.strong(mut v, .Body, .SidebarText) } else { t.words(mut v, .Body, .SidebarText) })
             v.spacer("room", kit.pt(t.icon_button()), .Fill)
         }
+        // The count ends where the counts of the other rows do; the pencil's button has room of its own around it.
         // The count gives way to the pencil while the pointer is on the row or the keyboard on the pencil.
         let pencil = v.scope_id().child("tools").child("rename").child("press")
         let here = s.focus == pencil
         let end = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, gap: 5.0, pad: ui.Insets { right: 5.0 } }
-        v.row("count", ui.Box { style: v.style(ui.Style { opacity: if here { 0.0 } else { 1.0 }, hover_opacity: .Some(0.0), inherit_hover: true }), ..end }) { mut v =>
+        v.row("count", ui.Box { style: v.style(ui.Style { opacity: if here { 0.0 } else { 1.0 }, hover_opacity: .Some(0.0), inherit_hover: true }), pad: ui.Insets { right: SIDE }, ..end }) { mut v =>
             v.decorative()
             if b.trouble is .Some(_) { kit.symbol(mut v, "trouble", "exclamationmark.triangle.fill", t.icon(.Micro), t.color(.AmberText)) }
             if waiting > 0 {
@@ -198,7 +201,7 @@ priv fn draw_board(mut v: ui.View<In>, s: Sidebar, b: data.BoardRow, aimed: bool
 /// Next to nothing: Tab passes by what can't be seen at all. A hundredth still shows on a dark sidebar, as opacity counts light.
 priv const UNSEEN: f32 = 0.0003
 
-priv fn icon_of(s: Sidebar, b: data.BoardRow) -> kit.BoardIcon {
+pub fn Sidebar.icon_of(s: Sidebar, b: data.BoardRow) -> kit.BoardIcon {
     if b.completed { return .Emoji { text: "✅" } }
     if b.icon is .Some(icon) {
         if icon.emoji is .Some(text) { return .Emoji { text: text.clone() } }

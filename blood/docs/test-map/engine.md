@@ -23,20 +23,20 @@ What the engine's own code did in Rust. A row that names another package is fill
 | Rust test | Blood |
 | --- | --- |
 | `clawban-engine/src/outbox/mail.rs` `a_question_nobody_waits_on_any_more_is_forgotten` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `it_comes_back_from_disk_as_it_was_in_a_file_only_the_user_can_read` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `a_file_that_cannot_be_read_is_an_error_and_never_replaced` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/tests.rs` `it_comes_back_from_disk_as_it_was_in_a_file_only_the_user_can_read` | `engine/outbox_tests.blood` "an engine that ends before, during or after a send loses no message and sends none twice" |
+| `clawban-engine/src/outbox/tests.rs` `a_file_that_cannot_be_read_is_an_error_and_never_replaced` | not covered: the messages are in `workspace.json`, and one rule in `store` refuses a file that can't be read |
 | `clawban-engine/src/outbox/tests.rs` `the_swift_apps_outbox_is_read` | not covered: the Swift app's data isn't taken over: one rule in `store` refuses it |
-| `clawban-engine/src/outbox/tests.rs` `the_wait_doubles_and_never_passes_five_minutes` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `a_threads_lines_go_together_and_a_send_that_works_empties_the_outbox` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `a_failed_send_waits_then_goes_again_with_new_lines_behind_it` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `the_fifth_failure_makes_a_dead_letter` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `dead_letters_go_again_ahead_of_newer_lines` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/tests.rs` `the_wait_doubles_and_never_passes_five_minutes` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
+| `clawban-engine/src/outbox/tests.rs` `a_threads_lines_go_together_and_a_send_that_works_empties_the_outbox` | `engine/outbox_tests.blood` "messages for one seat go in their order, and those that wait go together" |
+| `clawban-engine/src/outbox/tests.rs` `a_failed_send_waits_then_goes_again_with_new_lines_behind_it` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
+| `clawban-engine/src/outbox/tests.rs` `the_fifth_failure_makes_a_dead_letter` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
+| `clawban-engine/src/outbox/tests.rs` `dead_letters_go_again_ahead_of_newer_lines` | `engine/outbox_tests.blood` "a message that fails is tried five times, then the user hears of it and can send it again" |
 | `clawban-engine/src/outbox/tests.rs` `dropping_a_thread_forgets_its_batches_and_says_which_events_were_in_them` | later: step 6: `engine`: messages to coordinators that wait |
 | `clawban-engine/src/outbox/tests.rs` `events_belong_to_their_own_lines` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `a_batch_held_back_keeps_its_attempts` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `a_new_thread_takes_over_what_waits_for_the_old_one` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `only_the_newest_hundred_dead_letters_are_kept` | later: step 6: `engine`: messages to coordinators that wait |
-| `clawban-engine/src/outbox/tests.rs` `a_card_that_goes_hands_off_takes_back_only_its_own_lines` | later: step 6: `engine`: messages to coordinators that wait |
+| `clawban-engine/src/outbox/tests.rs` `a_batch_held_back_keeps_its_attempts` | `engine/outbox_tests.blood` "messages for one seat go in their order, and those that wait go together" |
+| `clawban-engine/src/outbox/tests.rs` `a_new_thread_takes_over_what_waits_for_the_old_one` | `engine/outbox_tests.blood` "a message goes to whoever has the seat then, and is given up when nobody has it" |
+| `clawban-engine/src/outbox/tests.rs` `only_the_newest_hundred_dead_letters_are_kept` | `engine/outbox_tests.blood` "the newest hundred that were given up are kept" |
+| `clawban-engine/src/outbox/tests.rs` `a_card_that_goes_hands_off_takes_back_only_its_own_lines` | `engine/outbox_tests.blood` "a card that goes hands-off takes back only its own lines, and not what is just being sent" |
 | `clawban-engine/src/outbox/tests.rs` `no_line_is_lost_or_overtaken` | later: step 6: `engine`: messages to coordinators that wait |
 
 ## The one way out
@@ -140,7 +140,7 @@ What the engine's own code did in Rust. A row that names another package is fill
 | `clawban-engine/src/services/tests.rs` `without_an_outside_there_is_nothing_to_act_with` | not covered: an engine in Blood always has an outside; its dry run is the gate's |
 | `clawban-engine/src/services/tests.rs` `rex_is_listened_to_while_it_is_turned_on` | later: step 6: `monitor`: when it listens to Rex |
 | `clawban-engine/src/services/tests.rs` `what_a_mission_leaves_to_do_is_done_by_itself` | later: step 6: `monitor`: a mission mate starts by itself |
-| `clawban-engine/src/services/tests.rs` `a_broken_outbox_is_among_the_troubles` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
+| `clawban-engine/src/services/tests.rs` `a_broken_outbox_is_among_the_troubles` | `engine/rusts_tests.blood` "a list that can't be read stays, and the user hears of it" |
 | `clawban-engine/src/services/tests.rs` `boards_whose_saving_panics_are_among_the_troubles_until_they_are_saved` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `keys_that_cant_be_read_are_among_the_troubles_and_stay_as_they_are` | later: step 6: `engine`: what `engine.main` starts, and its troubles |
 | `clawban-engine/src/services/tests.rs` `the_view_state_is_saved_a_moment_after_it_changed` | later: step 8: `mac`: `ui-state.json` is the app's |

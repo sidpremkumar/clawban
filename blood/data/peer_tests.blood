@@ -30,9 +30,9 @@ priv fn submit() -> Command {
 priv fn asks(by: Caller, command: Command) -> Call { .Act(Ask { change: "c", by, command: command.clone() }) }
 
 test "only the app speaks for the user, and only the MCP server for agents" {
-    let approve: Command = .Mission(.Approve { mission: mission(), skip_review: true })
+    let approve: Command = .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: true })
     let merge: Command = .Pull(.Act { pull: "p", act: .Merge { method: .Squash, as_admin: false } })
-    let watch: Command = .Pull(.Unwatch { board: board(), pull: "p" })
+    let watch: Command = .Pull(.Unwatch { board: board(), pull: "p", thread: .None })
     let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
     let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
     let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), sent: AgreedIssue { title: "Water" } }))
@@ -68,7 +68,7 @@ test "an agent gets only what a tool does" {
         .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
         .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
         .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Continue { mission: mission(), stage: .None }])),
-        submit(), amend(), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        .Mission(.Cards { mission: mission(), add: [card()], remove: [] }), submit(), amend(), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
         .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
         .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
     ]
@@ -78,9 +78,9 @@ test "an agent gets only what a tool does" {
     assert told.has_tool()
 
     let refused: Vec<Command> = [
-        .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), skip_review: true }])),
+        .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), plan_revision: .Some(1), skip_review: true }])),
         .Mission(.Together([.Together([])])),
-        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(.AllMerged) }),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", note: .Some(Owed { mission: mission(), note: .AllMerged }) }),
         .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
         due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
         .Board(.Complete { board: board(), done: true }),
@@ -124,12 +124,11 @@ test "an agent gets only what a tool does" {
         .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),
         .Crew(.Start { board: board(), seat: .MissionMate(mission()), how: start() }),
         .Crew(.Seat { board: board(), seat: .Minion, thread: .None }),
-        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }),
-        .Crew(.Replace { board: board(), seat: .Captain }),
+        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }), .Crew(.Replace { board: board(), seat: .Captain }), .Crew(.SendAgain { board: board() }),
         .Mission(.Plan { mission: mission(), autonomy: .RunToEnd }),
         .Mission(.ShowLive { board: board(), mission: .None }),
-        .Mission(.Approve { mission: mission(), skip_review: false }),
-        .Mission(.SendBack { mission: mission(), note: .None }),
+        .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: false }),
+        .Mission(.SendBack { mission: mission(), plan_revision: .None, note: .None }),
         .Mission(.ResolveAmendment { mission: mission(), seq: 1, approved: true }),
         .Mission(.Rerun { mission: mission() }),
         .Mission(.FinishAnyway { mission: mission() }),

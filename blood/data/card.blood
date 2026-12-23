@@ -174,3 +174,14 @@ pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.
 /// Where it runs. An older file says so only by the pane.
 pub fn Agent.runs_in(agent: Agent) -> Runtime { agent.runtime ?? (if agent.rex.is_some() { .Rex } else { .T3 }) }
 pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who.rex.is_some() { .Rex } else { .T3 }) }
+
+/// Whether both name one thread. T3's go by more than one name; Rex's ids are its own.
+pub fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.Thread>) -> bool {
+    one == other || (!one.text.starts_with("rex:") && !other.text.starts_with("rex:") && thread_key(one) == thread_key(other))
+}
+
+/// A T3 thread's id without what is before the last colon in some, and in lowercase.
+pub fn thread_key(id: base.TextId<base.of.Thread>) -> str {
+    let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
+    std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
+}
