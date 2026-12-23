@@ -2,7 +2,7 @@
 namespace scenes
 
 /// What the scene keeps of the boards that aren't on show. Only `home` has a captain at first.
-pub struct Both { home: base.Id<base.of.Board>, shown: Option<base.Id<base.of.Board>> = .None, bar: board.Toolbar, next: board.NextBar, places: sidebar.History<sidebar.On>
+pub struct Both { home: base.Id<base.of.Board>, shown: Option<base.Id<base.of.Board>> = .None, bar: board.Toolbar, next: board.NextBar, list: board.List, places: sidebar.History<sidebar.On>
     /// All cards of the board on show, while the filter leaves some out. What is moved meanwhile is lost here.
     whole: Option<Vec<board.Column>> = .None
     kept: Vec<(base.Id<base.of.Board>, Vec<board.Column>)> = []
@@ -11,7 +11,7 @@ pub struct Both { home: base.Id<base.of.Board>, shown: Option<base.Id<base.of.Bo
     crewed: Vec<base.Id<base.of.Board>> = []
 }
 
-pub fn Both.new() -> Both { Both { home: id(1), places: sidebar.History.new<sidebar.On>(), bar: board.Toolbar.new(screens_id().child("rest").child("top").child("tools").child("bar")), next: board.NextBar.new(middle_id().child("next").child("line")), panel: screens.captain.Panel { left: screens.captain.Left { open: true }, ..screens.captain.Panel.new(under_id().child("panel")) } } }
+pub fn Both.new() -> Both { Both { home: id(1), places: sidebar.History.new<sidebar.On>(), bar: board.Toolbar.new(screens_id().child("rest").child("top").child("tools").child("bar")), next: board.NextBar.new(middle_id().child("next").child("line")), list: board.List.new(all_id().child("lists").child("under")), panel: screens.captain.Panel { left: screens.captain.Left { open: true }, ..screens.captain.Panel.new(under_id().child("panel")) } } }
 
 priv fn all_id() -> ui.Id { ui.key("window").child("both") }
 priv fn screens_id() -> ui.Id { all_id().child("screens") }
@@ -111,6 +111,7 @@ priv fn Scenes.look_at(mut s: Scenes, at: Option<base.Id<base.of.Board>>) {
     s.filter("")
     if s.both.shown is .Some(was) { s.both.kept.push((was, s.board.cols.clone())) }
     s.both.shown = at
+    s.both.list.close()
     let .Some(now) = at else { return s.put_board([]) }
     if s.both.kept.view_of().find_index({ one => one.0 == now }) is .Some(ix) {
         if s.both.kept.try_remove(ix) is .Some((_, cols)) { return s.put_board(move cols) }
@@ -147,6 +148,7 @@ pub fn draw_both(s: Scenes, mut v: ui.View<Msg>) {
             }
         }
         v.scope("list", { move what: board.NextIn => Msg.Next { what: move what } }) { mut v => board.draw_next_over(mut v, "more", s.both.next, t) }
+        v.scope("lists", { move what: board.ListIn => Msg.List { what: move what } }) { mut v => board.draw_list(mut v, "under", s.both.list, t) }
         v.scope("over", { move what: sidebar.In => Msg.Sidebar { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", s.sidebar.s, t) }
     }
 }
@@ -154,7 +156,7 @@ pub fn draw_both(s: Scenes, mut v: ui.View<Msg>) {
 fn Scenes.on_show(s: Scenes) -> Option<data.BoardRow> { if s.both.shown is .Some(at) { s.sidebar.row(at) } else { .None } }
 
 /// What the two bars say of the board on show, which is worked out again after each message.
-fn Scenes.put_bars(mut s: Scenes) {
+fn Scenes.put_bars(mut s: Scenes, mut lists: ui.Cmds<board.ListIn>) {
     if !(s.scene is .Some(.Both)) { return }
     s.both.bar.sidebar_hidden = s.sidebar.s.hidden
     let row = s.on_show()
@@ -177,6 +179,7 @@ fn Scenes.put_bars(mut s: Scenes) {
             }
         }
     }
+    s.both.list.show(s.all_columns(), mut lists)
     s.both.next.waiting = move waiting
     s.both.next.working = working
     s.both.next.open = open
@@ -187,14 +190,36 @@ fn Scenes.put_bars(mut s: Scenes) {
     s.both.bar.tools = if row is .None { .None } else { .Some(board.Tools { pulls: if home { .Some(pulls) } else { .None }, captain_open: s.both.panel.left.open }) }
 }
 
-/// What the bars want done: a card shown, or a menu, whose entries do nothing here.
-fn Scenes.bar_outs(mut s: Scenes, mut cmds: ui.Cmds<board.In>) {
-    for out in std.mem.replace(mut s.both.next.outs, []) { if out is .Show { card } { s.show_card(card, mut cmds) } }
+/// The board's columns, whatever the filter leaves out.
+priv fn Scenes.all_columns(s: Scenes) -> Vec<board.Column> { if s.both.whole is .Some(all) { all.clone() } else { s.board.cols.clone() } }
+
+/// What the list wants done. Nothing here has an address, so that is all but showing a card.
+fn Scenes.list_outs(mut s: Scenes, mut cmds: ui.Cmds<board.In>) {
+    for out in std.mem.replace(mut s.both.list.outs, []) {
+        match out {
+            .Card { card } => s.show_card(card, mut cmds)
+            .Copy { text } => s.asks.push(.Copy { text: text.clone() })
+            .Menu { row, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: s.both.list.menu(row, { what => Msg.List { what: what.clone() } }) })
+            _ => {}
+        }
+    }
+}
+
+/// What the bars want done: a card shown, a list opened, or a menu, whose entries do nothing here.
+fn Scenes.bar_outs(mut s: Scenes, mut cmds: ui.Cmds<board.In>, mut lists: ui.Cmds<board.ListIn>) {
+    for out in std.mem.replace(mut s.both.next.outs, []) {
+        match out {
+            .Show { card } => s.show_card(card, mut cmds)
+            .Cards { of } => s.both.list.open_cards(of, s.both.next.mission, s.both.next.count_id(of), s.all_columns(), mut lists)
+            _ => {}
+        }
+    }
     for out in std.mem.replace(mut s.both.bar.outs, []) {
         match out {
             .Pressed { what: .Options, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: board.Options {}.menu({ _ => Msg.Nothing }) })
             .Pressed { what: .NewMore, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: board.new_menu(["T3"], { _ => Msg.Nothing }) })
             .Pressed { what: .Sidebar, .. } => s.sidebar.on(.Toggle, mut ui.Cmds.new<Msg>())
+            .Pressed { what: .Pulls, .. } => s.both.list.open_pulls(s.both.bar.pulls_id(), s.all_columns(), mut lists)
             .Pressed { what: .Captain, .. } => s.both.panel.toggle()
             .Filter { text } => s.filter(text)
             _ => {}

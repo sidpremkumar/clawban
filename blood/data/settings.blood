@@ -11,3 +11,9 @@ namespace data
 pub struct LocalRepo { pub default_branch: str, pub path: str, pub title: str, pub uses_clove: bool = false }
 
 fn no_models() -> json.Kept<ByRole<T3Model>> { json.keep(ByRole<T3Model> {}) }
+
+/// As many stages as a plan may have, and so as many as can build side by side.
+pub const MOST_STAGES: u64 = 12
+
+/// How many of a mission's stages may build side by side: the user's choice, `missions.maxParallelStages`, or two.
+pub fn stages_at_once(chosen: u32) -> u64 { if chosen == 0 { 2 } else { std.num.min(chosen.to_u64(), MOST_STAGES) } }

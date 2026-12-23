@@ -34,7 +34,7 @@ priv struct Pane<Win, Msg> {
     /// How many times in a row its newest frame didn't get on screen.
     misses: u64 = 0
     /// The web pages as `native/page.m` has them.
-    pages: Vec<Page> = []
+    pages: Vec<kit.WebPage> = []
 }
 
 pub struct Loop<A, Win, Msg> {
@@ -214,7 +214,7 @@ priv fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win
         let pages = App.pages(l.seat.app, p.win)
         for page in pages {
             let slot = page.slot
-            let was: Option<Page> = .None
+            let was: Option<kit.WebPage> = .None
             for old in p.pages { if old.slot == slot { was = .Some(old) } }
             if !(was is .Some(old) && old.version == page.version) {
                 let _ = Native.page_show(host, slot, std.bytes.of_str(kit.web_document(App.page_html(l.seat.app, p.win, slot))), if page.clear { 1 } else { 0 })
@@ -230,9 +230,7 @@ priv fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win
 /// Hands the app what its pages said.
 priv fn Loop.hear_pages<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     while next_page_event() is .Some(said) {
-        let host = said.host
-        let .Some(i) = l.panes.view_of().find_index({ p => p.shell.host_handle() == host }) else { continue }
-        let win = l.panes[i].win
+        let .Some(win) = l.win_of(said.host) else { continue }
         l.hear(.Page { win, slot: said.slot, it: said.it.clone() })
     }
 }
@@ -301,6 +299,12 @@ priv fn Loop.host_of<A, Win: std.Eq, Msg>(l: Loop<A, Win, Msg>, win: Win) -> Opt
     .Some(l.panes[i].shell.host_handle())
 }
 
+/// The window that something from `native` is for, unless it is going.
+priv fn Loop.win_of<A, Win: std.Copy, Msg>(l: Loop<A, Win, Msg>, host: u64) -> Option<Win> {
+    let i = l.panes.view_of().find_index({ p => p.shell.host_handle() == host && !p.gone })?
+    .Some(l.panes[i].win)
+}
+
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
 fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let asks = App.asks(mut l.seat.app)
@@ -322,6 +326,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             }
             .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
+            .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.folder_ask(host) } }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
@@ -336,10 +341,17 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
 priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
     let is: [u64; 5] = [0; 5]
     while Native.picture_next(mut is) == 1 {
-        let host = is[0]
-        let .Some(i) = l.panes.view_of().find_index({ p => p.shell.host_handle() == host }) else { continue }
-        l.hear(picture_of(l.panes[i].win, is))
+        if l.win_of(is[0]) is .Some(win) { l.hear(picture_of(win, is)) }
     }
+}
+
+/// Tells the app of the folder that was picked. The window may be gone since.
+fn Loop.hear_folder<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let is: [u64; 2] = [0; 2]
+    if Native.folder_next(mut is) == 0 { return }
+    let text = Vec.zeroed_u8(is[1])
+    Native.folder_take(mut text)
+    if l.win_of(is[0]) is .Some(win) { l.hear(.Folder { win, path: std.text.from_utf8_lossy(text) }) }
 }
 
 /// Reads what `shell_picture_next` in `native/picture.m` says.
@@ -485,6 +497,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
         l.answer(i, [], events[0..n])
     }
     l.hear_pictures()
+    l.hear_folder()
     loop {
         let line = Native.bar_picked()
         if line < 0 { break }

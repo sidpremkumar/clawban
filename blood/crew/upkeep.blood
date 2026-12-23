@@ -45,9 +45,7 @@ fn Desk.is_held(d: Desk, what: Try, now: base.Moment) -> bool {
 /// Somebody at work in a seat.
 struct Worker { board: base.Id<base.of.Board>, name: str, seat: data.Seat, who: data.Coordinator }
 
-/// A pane's id only as it stands.
-fn key_of(who: data.Coordinator) -> str { if who.runs_in() == .Rex { who.thread_id.text.clone() } else { data.thread_key(who.thread_id) } }
-fn Worker.key(w: Worker) -> str { key_of(w.who) }
+fn Worker.key(w: Worker) -> str { data.thread_key(w.who.thread_id) }
 fn Worker.sitter(w: Worker) -> Sitter { Sitter { board: w.board, seat: w.seat, thread: w.who.thread_id.clone() } }
 fn Worker.in_t3(w: Worker) -> bool { w.who.runs_in() == .T3 }
 
@@ -77,11 +75,7 @@ priv fn workers(boards: data.Workspace) -> Vec<Worker> {
     for kept in boards.boards {
         let board: view data.Board = kept.value
         if board.completed_at.is_some() { continue }
-        let seats: Vec<data.Seat> = [.Captain, .Minion]
-        for mission in missions_for(boards, board.id, .Captain) { seats.push(.MissionMate(mission.id)) }
-        for seat in seats {
-            if sitting(board, missions_for(boards, board.id, seat), seat) is .Some(who) { out.push(Worker { board: board.id, name: board.name.clone(), seat, who }) }
-        }
+        for (seat, who) in boards.seats_on(board.id) { out.push(Worker { board: board.id, name: board.name.clone(), seat, who: who.clone() }) }
     }
     out
 }
@@ -89,12 +83,12 @@ priv fn workers(boards: data.Workspace) -> Vec<Worker> {
 /// The mates of missions that are over, on finished boards too. One whose thread has other work stays.
 priv fn leaving(boards: data.Workspace, at_work: Vec<Worker>) -> Vec<(base.Id<base.of.Board>, data.Mission, data.Coordinator)> {
     let busy: Vec<str> = [one.key() for one in at_work]
-    for card in boards.cards { if card.value.agent is .Some(agent) { busy.push(if agent.value.runs_in() == .Rex { agent.value.thread_id.text.clone() } else { data.thread_key(agent.value.thread_id) }) } }
+    for card in boards.cards { if card.value.agent is .Some(agent) { busy.push(data.thread_key(agent.value.thread_id)) } }
     let out: Vec<(base.Id<base.of.Board>, data.Mission, data.Coordinator)> = []
     for board in boards.boards {
         for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
             let .Some(mate) = mission.value.mate else { continue }
-            if !(mission.value.phase is .Done | .Cancelled) || (mate.value.settled ?? false) || busy.contains(key_of(mate.value)) { continue }
+            if !(mission.value.phase is .Done | .Cancelled) || (mate.value.settled ?? false) || busy.contains(data.thread_key(mate.value.thread_id)) { continue }
             out.push((board.value.id, mission.value.clone(), mate.value.clone()))
         }
     }
@@ -121,7 +115,7 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
     let all: Vec<Worker> = workers(boards)
     let mates: Vec<(base.Id<base.of.Board>, data.Mission, data.Coordinator)> = leaving(boards, all)
     let keys: Vec<str> = [one.key() for one in all]
-    for (_, _, mate) in mates { keys.push(key_of(mate)) }
+    for (_, _, mate) in mates { keys.push(data.thread_key(mate.thread_id)) }
     u.desks.retain { key, _ => keys.contains(key) }
     for key in keys { let _ = u.desks.ensure(key.clone(), Desk {}) }
 
@@ -285,7 +279,7 @@ fn Upkeep.recover(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { out
 
 /// Lets a mate go once its mission has been over for a while. The captain hears of the mission from then on.
 fn Upkeep.let_go(mut u: Upkeep, board: base.Id<base.of.Board>, mission: data.Mission, mate: data.Coordinator, now: base.Moment) needs { data.Engine, Keeps } fails { data.Gone } {
-    let key: str = key_of(mate)
+    let key: str = data.thread_key(mate.thread_id)
     if now.since(mission.updated_at).ms < MATE_STAYS.ms || u.desk(key).is_held(.Go, now) { return }
     // After a time-out it may still be there, and doing it twice does no harm.
     let how: Went = try { Keeps.let_go(Sitter { board, seat: .MissionMate(mission.id), thread: mate.thread_id.clone() })?; .Done } catch { outside.Failed { fault, .. } => if fault == .TimedOut { .Later } else { went(fault) } }
@@ -314,7 +308,7 @@ fn Upkeep.report(mut u: Upkeep, all: Vec<Worker>) needs { Keeps } {
     for one in all {
         let desk: Desk = u.desk(one.key())
         if desk.filled.is_none() && desk.status.is_none() { continue }
-        found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, status: desk.status, needs_user: desk.needs_user, gone: desk.missed > 1 })
+        found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, status: desk.status, needs_user: desk.needs_user })
     }
     if found == u.found { return }
     Keeps.saw(found)

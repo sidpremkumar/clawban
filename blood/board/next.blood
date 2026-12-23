@@ -21,7 +21,7 @@ pub struct Waiter {
 
 /// The mission whose cards the board shows alone.
 @derive(Eq)
-pub struct MissionShown { pub title: str, pub cards: u64, pub done: u64 = 0 }
+pub struct MissionShown { pub id: str = "", pub title: str, pub cards: u64, pub done: u64 = 0 }
 
 @derive(Eq)
 pub enum LinearNote {
@@ -31,7 +31,7 @@ pub enum LinearNote {
 }
 
 /// Which cards a count is of.
-@derive(Copy, Eq, Show, std.arena.Ordinal)
+@derive(Copy, Eq, Show)
 pub enum Counted { Working, Open, Mission, MissionDone }
 
 @derive(Eq, Show)
@@ -39,8 +39,8 @@ pub enum NextOut {
     /// The card to go to, and to answer.
     Show { card: str }
     Inbox
-    /// The list of these cards, under a point of the window.
-    Cards { of: Counted, x: f32, y: f32 }
+    /// The list of these cards, under `NextBar.count_id`.
+    Cards { of: Counted }
     /// Every card again.
     ClearMission
     /// By its place among `canvases`.
@@ -69,13 +69,17 @@ pub struct NextBar {
     pub outs: Vec<NextOut> = []
     /// The list of the others, and the button it is under.
     more: Option<kit.Layer> = .None
-    /// Where the counts are, whose lists open under them.
-    counts: [Pt; 4] = [Pt {}; 4]
 }
 
 pub fn NextBar.new(at: ui.Id) -> NextBar { NextBar { at } }
 
-priv const COUNTED: [(Counted, str, str); 4] = [(.Working, "counts", "working"), (.Open, "counts", "open"), (.Mission, "mission", "cards"), (.MissionDone, "mission", "done")]
+/// Where a count is, whose list opens under it.
+pub fn NextBar.count_id(b: NextBar, of: Counted) -> ui.Id {
+    match of {
+        .Working => b.at.child("facts").child("counts").child("working"), .Open => b.at.child("facts").child("counts").child("open")
+        .Mission => b.at.child("lead").child("mission").child("cards"), .MissionDone => b.at.child("lead").child("mission").child("done")
+    }
+}
 
 priv fn NextBar.more_id(b: NextBar) -> ui.Id { b.at.child("lead").child("more").child("more") }
 
@@ -87,19 +91,13 @@ pub fn NextBar.on(mut b: NextBar, move what: NextIn, mut cmds: ui.Cmds<NextIn>) 
         }
         .Press { what: out } => {
             b.more = .None
-            if out is .Cards { of, .. } {
-                let at = b.counts[std.arena.Ordinal.index(of)]
-                b.outs.push(.Cards { of, x: at.x, y: at.y })
-            } else { b.outs.push(move out) }
+            b.outs.push(move out)
         }
     }
 }
 
-/// Notes where the counts are, and where the list of the others belongs. True draws it again. The list closes with the last of them.
+/// Notes where the list of the others belongs. True draws it again. The list closes with the last of them.
 pub fn NextBar.measured<Msg>(mut b: NextBar, w: ui.Scene<Msg>) -> bool {
-    for (of, part, name) in COUNTED {
-        if w.rect_of(b.at.child(if of is .Working | .Open { "facts" } else { "lead" }).child(part).child(name)) is .Some(r) { b.counts[std.arena.Ordinal.index(of)] = Pt { x: r.x, y: r.y + r.h } }
-    }
     let .Some(open) = b.more else { return false }
     let now: Option<kit.Layer> = if b.waiting.len() < 2 { .None } else if w.rect_of(open.from) is .Some(at) { .Some(kit.Layer { from: open.from, at }) } else { .None }
     let moved = now != b.more
@@ -180,17 +178,14 @@ priv fn NextBar.lead(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
         let pieces: Vec<Piece> = [
             Piece { key: "mark", icon: "line.3.horizontal.decrease", shape: .Mark, font: meta, ink: green }
             Piece { key: "name", text: "Mission: ${m.title}", font: bold, ink: green, most: t.scaled(220.0) }
-            Piece { key: "cards", text: kit.counted(m.cards, "card"), help: "Show this mission's cards", shape: link, font: mono, ink: green, press: .Some(count(.Mission)) }
+            Piece { key: "cards", text: kit.counted(m.cards, "card"), help: "Show this mission's cards", shape: link, font: mono, ink: green, press: .Some(.Cards { of: .Mission }) }
         ]
-        if m.done > 0 { pieces.push(Piece { key: "done", text: "${m.done} done", help: "Show this mission's done cards", shape: link, font: mono, ink: green, press: .Some(count(.MissionDone)) }) }
+        if m.done > 0 { pieces.push(Piece { key: "done", text: "${m.done} done", help: "Show this mission's done cards", shape: link, font: mono, ink: green, press: .Some(.Cards { of: .MissionDone }) }) }
         pieces.push(Piece { key: "clear", icon: "xmark", help: "Clear mission filter", shape: .Link { pad: 2.0 }, font: meta, ink: green, press: .Some(.ClearMission) })
         out.push(Group { key: "mission", gap: 4.0, chip: true, pieces: move pieces })
     }
     out
 }
-
-/// `on` puts the place in.
-priv fn count(of: Counted) -> NextOut { .Cards { of, x: 0.0, y: 0.0 } }
 
 /// How things stand, at the other end.
 priv fn NextBar.facts(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
@@ -198,11 +193,11 @@ priv fn NextBar.facts(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
     let counts: Vec<Piece> = []
     if b.working > 0 {
         let help = if b.working == 1 { "Show the working card" } else { "Show the ${b.working} working cards" }
-        counts.push(Piece { key: "working", text: "${b.working} working", help, shape: link, font: mono, ink: faint, press: .Some(count(.Working)) })
+        counts.push(Piece { key: "working", text: "${b.working} working", help, shape: link, font: mono, ink: faint, press: .Some(.Cards { of: .Working }) })
         counts.push(Piece { key: "dot", text: "·", font: mono, ink: faint })
     }
     let help = if b.open == 0 { "Show cards on this board" } else if b.open == 1 { "Show the open card" } else { "Show the ${b.open} open cards" }
-    counts.push(Piece { key: "open", text: "${b.open} open", help, shape: link, font: mono, ink: faint, press: .Some(count(.Open)) })
+    counts.push(Piece { key: "open", text: "${b.open} open", help, shape: link, font: mono, ink: faint, press: .Some(.Cards { of: .Open }) })
     let out: Vec<Group> = [Group { key: "counts", gap: 2.0, pieces: move counts }]
     if full && b.repo != "" { out.push(alone(Piece { key: "repo", text: b.repo.clone(), help: b.repo_help.clone(), font: mono, ink: faint })) }
     match b.linear {
