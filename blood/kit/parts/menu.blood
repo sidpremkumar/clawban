@@ -102,8 +102,15 @@ priv fn item<Msg>(mut v: ui.View<Msg>, it: MenuItem, t: Theme, move msg: Msg, mo
 @derive(Copy, Eq, Show)
 pub struct Pick { ix: u64, focus: Option<ui.Id> }
 
+/// How wide `segmented` is with enough room.
+pub fn segmented_width<Msg>(mut v: ui.View<Msg>, choices: [str], t: Theme) -> f32 {
+    let wide: f32 = t.touch()
+    for c in choices { wide = std.num.max(wide, v.measure_text(c, t.font(.Meta)) + 24.0) }
+    wide * choices.len().to_f32() + 6.0
+}
+
 /// One of a few choices. The arrow keys move between them. They are all as wide as the longest, but where that is more than `most`
-/// each has its own width and shares what is left, and at last the words get smaller.
+/// each has its own width and shares what is left, then the words get a little smaller, and at last each has a line of its own.
 pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str], chosen: u64, t: Theme, pick: |Pick| -> Msg from {}, most: f32 = 0.0, fill: bool = false) {
     let n = choices.len()
     let font = t.font(.Meta)
@@ -118,26 +125,29 @@ pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str],
     // What the words can have with two points beside each.
     let free = most - 6.0 - 4.0 * n.to_f32()
     let fit = if tight && own > free { free / own } else { 1.0 }
-    if fit < 1.0 { font = ui.Font.sized(font.effective_pt() * fit, font.face) }
+    let stacked = fit < 0.8
+    let small = if stacked { std.num.min((most - 14.0) / (wide - 24.0), 1.0) } else { fit }
+    if small < 1.0 { font = ui.Font.sized(font.effective_pt() * small, font.face) }
     let share = (most - 6.0 - own * fit) / n.to_f32()
     let h = std.num.max(t.scaled(28.0), t.touch() + 4.0)
     let track = ui.Style { bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: RADIUS_MD, pad: ui.Insets.all(2.0) }
-    v.row(key, ui.Box { w: .Hug, h: pt(h), style: v.style(track) }) { mut v =>
-        v.describe(0, label)
-        let row = v.scope_id()
-        for i in 0..n {
-            let on = i == chosen
-            let clear = ui.Color.clear()
-            let style = ui.Style {
-                font, text_align: .Some(.Center), text_trim: .Cap, pad: ui.Insets.zero(), radius: RADIUS_MD - 2.0, border_w: 1.0, focus_for: row.child(choices[i])
-                bg: .Some(if on { t.color(if t.look is .Dark { .SelectionFill } else { .Card }) } else { clear })
-                hover_bg: if on { .None } else { .Some(t.wash(0.05)) }
-                border: .Some(if on { t.color(.HairlineStrong) } else { clear }), color: .Some(t.color(if on { .Text } else { .TextDim }))
-            }
-            v.button_box(choices[i], choices[i], pt(if tight { v.measure_text(choices[i], font) + share } else { wide }), .Fill, v.style(style), pick(Pick { ix: i, focus: .None }))
-            v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), "")
-            if i + 1 < n { v.on_key(.Right, ui.Mods {}, pick(Pick { ix: i + 1, focus: .Some(row.child(choices[i + 1])) })) }
-            if i > 0 { v.on_key(.Left, ui.Mods {}, pick(Pick { ix: i - 1, focus: .Some(row.child(choices[i - 1])) })) }
+    let all = if stacked { v.open_col(key, ui.Box { w: .Fill, h: pt(h * n.to_f32()), style: v.style(track) }) } else { v.open_row(key, ui.Box { w: .Hug, h: pt(h), style: v.style(track) }) }
+    v.describe(0, label)
+    let row = v.scope_id()
+    for i in 0..n {
+        let on = i == chosen
+        let clear = ui.Color.clear()
+        let style = ui.Style {
+            font, text_align: .Some(.Center), text_trim: .Cap, pad: ui.Insets.zero(), radius: RADIUS_MD - 2.0, border_w: 1.0, focus_for: row.child(choices[i])
+            bg: .Some(if on { t.color(if t.look is .Dark { .SelectionFill } else { .Card }) } else { clear })
+            hover_bg: if on { .None } else { .Some(t.wash(0.05)) }
+            border: .Some(if on { t.color(.HairlineStrong) } else { clear }), color: .Some(t.color(if on { .Text } else { .TextDim }))
         }
+        let w: ui.Sizing = if stacked { .Fill } else { pt(if tight { v.measure_text(choices[i], font) + share } else { wide }) }
+        v.button_box(choices[i], choices[i], w, .Fill, v.style(style), pick(Pick { ix: i, focus: .None }))
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), "")
+        if i + 1 < n { v.on_key(if stacked { .Down } else { .Right }, ui.Mods {}, pick(Pick { ix: i + 1, focus: .Some(row.child(choices[i + 1])) })) }
+        if i > 0 { v.on_key(if stacked { .Up } else { .Left }, ui.Mods {}, pick(Pick { ix: i - 1, focus: .Some(row.child(choices[i - 1])) })) }
     }
+    v.end(move all)
 }

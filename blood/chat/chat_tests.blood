@@ -1085,3 +1085,19 @@ test "the bar makes room for the window's buttons only where they are over it" {
         assert at is .Some(q) && q.x == x
     }
 }
+
+test "the names of the conversations have their own width at the usual size, and stay in the bar in large text" {
+    let names = ["Captain", "HRB-12"]
+    let usual = 0.0f32
+    for (wide, device, text) in [(W, kit.Device.Mac, 1.0f32), (375.0f32, .IPhone, 1.0f32), (375.0f32, .IPhone, 3.1f32)] {
+        let (a, _) = staged([Talk.new("one", names[0], "The captain", []), Talk.new("two", names[1], "The agent", [])])
+        a.w = wide
+        a.t = kit.Theme.new(.Dark, device, kit.Zoom.of_phone(text))
+        let w = ui.Scene.open<In>(512, wide, H)
+        w.prefer(.Instant)
+        a.frame(mut w)
+        let at = w.rect_of(ui.Id.root().child("header").child("which")) ?? ui.Rect.zero()
+        assert at.w > 0.0 && at.x >= 0.0 && at.x + at.w <= wide - kit.SPACE_LG
+        if text == 1.0 { assert at.x == (if a.s.leftmost { kit.LIGHTS_ROOM } else { kit.SPACE_LG }) && (usual == 0.0 || at.w >= usual); usual = at.w }
+    }
+}

@@ -1,0 +1,42 @@
+/// A row whose parts go under each other where there is little room.
+namespace kit
+
+/// How many of `widths`, from `first` on, stand beside each other in `room`. At least one.
+fn fitting(widths: [f32], first: u64, room: f32, gap: f32) -> u64 {
+    let (n, used) = (0u64, 0.0f32)
+    for i in first..widths.len() {
+        used += widths[i] + (if n > 0 { gap } else { 0.0 })
+        if n > 0 && used > room { break }
+        n += 1
+    }
+    n
+}
+
+/// Draws `item` for each of `widths`, which is what it takes without breaking or cutting a word. Without a `room` yet all are in
+/// one row. They keep their names there; in more rows each is in one named by its number. With `apart` the last stands at the right
+/// end, unless it has a row alone.
+@inline
+pub fn flow<Msg>(mut v: ui.View<Msg>, key: str, room: f32, gap: f32, widths: [f32], item: |mut ui.View<Msg>, u64| -> (), apart: bool = false) {
+    let one = room <= 0.0 || fitting(widths, 0, room, gap) >= widths.len()
+    let all = if one { v.open_row(key, ui.Box { w: .Fill, align: .Center, gap }) } else { v.open_col(key, ui.Box { w: .Fill, gap: SPACE_XS }) }
+    let first = 0u64
+    while first < widths.len() {
+        let line: Option<ui.Group> = if one { .None } else { .Some(v.open_row_at("line", first, ui.Box { w: .Fill, align: .Center, gap })) }
+        let next = if one { widths.len() } else { first + fitting(widths, first, room, gap) }
+        for i in first..next {
+            if apart && i > first && i + 1 == widths.len() { v.space() }
+            item(mut v, i)
+        }
+        match move line { .Some(done) => v.end(move done), .None => () }
+        first = next
+    }
+    v.end(move all)
+}
+
+/// How wide a badge of the small kind is.
+pub fn badge_width<Msg>(mut v: ui.View<Msg>, text: str, t: Theme) -> f32 { v.measure_text(text, t.font(.Micro)) + 13.0 }
+
+/// How wide a button with these words is.
+pub fn button_width<Msg>(mut v: ui.View<Msg>, label: str, t: Theme, icon: bool = false) -> f32 {
+    std.num.max(v.measure_text(label, t.font_in(.Meta, ui.FACE_SEMIBOLD)) + 20.0 + (if icon { t.icon(.Meta) * 1.2 + 5.0 } else { 0.0 }), t.touch())
+}
