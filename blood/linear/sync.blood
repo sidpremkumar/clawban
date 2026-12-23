@@ -583,12 +583,13 @@ priv fn agree(mut agreed: Map<str, json.Kept<data.AgreedIssue>>, issue: str, fie
     agreed.insert(issue.clone(), kept)
 }
 
-/// Saves what was agreed on, without the issues no card here has any more, and with the notes of cards that wait for their issue.
+/// Saves what was agreed on, without the issues no card here has any more, and with the notes of cards that wait for their issue. A
+/// card elsewhere that was linked meanwhile waits no more; one here with an old link gets an issue like any other.
 priv fn keep_agreed(mut boards: data.Workspace, board: base.Id<base.of.Board>, agreed: Map<str, json.Kept<data.AgreedIssue>>) {
     let wanted: std.Set<str> = std.Set.new()
     let starts: Vec<str> = []
     for card in boards.cards {
-        if card.value.linear.is_none() && card.value.imported_from.is_none() { starts.push(data.issue_note(card.value.id)) } else if card.value.board_id == board {
+        if card.value.linear.is_none() && (card.value.imported_from.is_none() || card.value.board_id == board) { starts.push(data.issue_note(card.value.id)) } else if card.value.board_id == board {
             if card.value.linear is .Some(link) { let _ = wanted.insert(link.value.issue_id.text.clone()) }
         }
     }

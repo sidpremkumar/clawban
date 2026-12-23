@@ -61,6 +61,11 @@ test "what goes wrong is told apart, and only Linear's own no is a refusal" {
             // Nothing is tried again by itself.
             assert Shared.with_mutex(state) { mut s => s.said.len() } == 1
         }
+        // Done, with a complaint beside it: a refusal would undo what the user changed.
+        for (done, wanted) in [("true", "Unreadable"), ("false", "Refused")] {
+            set(state, 200, "{\"data\":{\"done\":{\"success\":$done}},\"errors\":[{\"message\":\"x\"}]}")
+            assert told_failure((try outside.Linear.archive(issue_id("i"))).error()?).starts_with(wanted)
+        }
         // The time it names, in the two ways it does. Nonsense is no more than a day.
         let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
         set(state, 429, "")

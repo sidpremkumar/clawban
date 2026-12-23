@@ -440,6 +440,19 @@ test "a card that moves on while its issue is being made gets no second one" {
     assert next.len() == 1 && next[0].issue.is_none() && next[0].change.id.is_some()
 }
 
+test "a card that keeps an old link on a synced board gets one issue, also when the answer is lost" {
+    let s: Side = synced([])
+    s.takes_ids = false
+    let _ = s.adds("Mine")
+    // As from an older build, or a board of the user's own that was linked to Linear later.
+    s.w.cards[0].value.imported_from = .Some(json.keep(data.IssueLink { identifier: "OPS-7", issue_id: issue_id("other"), url: "https://example.com/OPS-7" }))
+    s.mood = .Lost
+    let _ = s.pass()
+    s.mood = .Fine
+    for _ in 0..3 { let _ = s.pass() }
+    assert s.made == 1 && s.issues.len() == 1 && s.w.cards.len() == 1 && s.card(0).linear.is_some()
+}
+
 // Issues that leave, and cards that move
 
 test "an edit to an issue that left the board isn't lost, and a card at work stays" {

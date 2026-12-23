@@ -14,6 +14,7 @@ const PAGE: str = "pageInfo { hasNextPage endCursor }"
 /// Of a hundred each. A list that goes on after that is refused.
 const MOST_PAGES: u64 = 60
 const MOST_HITS: u64 = 25
+const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
 
 @derive(std.Json) struct Rows<T> { nodes: Vec<T> }
 @derive(std.Json) struct Ref { id: str }
@@ -69,6 +70,8 @@ priv fn ask(key: outside.Secret, query: str, variables: str, reads: bool) -> Ans
     if answer.status == 429 || codes.contains("RATELIMITED") { fail too_many(answer) }
     if answer.status == 401 || codes.contains("AUTHENTICATION_ERROR") { fail failed(.NotReady, "Linear rejected the API key.") }
     if answer.status >= 500 || codes.contains("INTERNAL_SERVER_ERROR") { fail unavailable(answer.status) }
+    // It was done all the same, and as a refusal it would undo what the user changed.
+    if !said.is_empty() && got is .Some(e) { if e.data is .Some(d) { if d.done is .Some(done) { if done.success { fail unreadable() } } } }
     if !said.is_empty() { fail refused_with(std.text.join(said, "; "), [key.expose()]) }
     let .Some(envelope) = got else { fail (if answer.status / 100 == 2 { unreadable() } else { unavailable(answer.status) }) }
     envelope.data.clone() ?? { fail unreadable() }
@@ -84,7 +87,7 @@ priv fn issue_pages(key: outside.Secret, filter: str) -> Vec<data.Issue> needs {
         if !page.page_info.has_next_page { return out }
         after = .Some(page.page_info.end_cursor.clone() ?? { fail unreadable() })
     }
-    fail failed(.Refused, "That is more than ${MOST_PAGES * 100} issues. Link the board to a project in Linear instead of the whole team.")
+    fail too_long()
 }
 
 priv fn moment(text: Option<str>) -> Option<base.Moment> { if text is .Some(t) { base.Moment.parse(t) } else { .None } }
@@ -136,7 +139,7 @@ priv fn gql_issues(key: outside.Secret, what: outside.IssueQuery) -> Vec<data.Is
         }
         .One(name) => {
             let got: Option<IssueRow> = ask(key, "query($$id: String!) { issue(id: $$id) { $ISSUE $COMMENTS } }", id_only(name), true)?.issue
-            let .Some(row) = got else { fail failed(.NotFound, "Linear has no issue $name.") }
+            let .Some(row) = got else { fail no_issue(name) }
             let issue: data.Issue = issue_of(row)
             if row.comments is .Some(said) { for c in said.nodes { issue.comments.push(comment_of(c)) } }
             [issue]
@@ -209,29 +212,32 @@ priv fn saved_of(row: SavedRow) -> data.SavedIssue {
     }
 }
 
-/// What a change says to Linear. A new issue leaves out what is empty; of another one, empty takes the thing away.
-priv fn input_of(change: data.IssueChange, is_new: bool) -> str {
-    let f: Fields = Fields { text: "" }
-    if is_new { f.say("id", change.id.clone().map({ move i => i.text })) }
-    f.say("teamId", change.team.clone().map({ move i => i.text }))
+/// What a change says to Linear. A new issue leaves out what is empty; of another one, empty takes the thing away. `names` are what
+/// the team, the state, the project and the milestone are called there.
+priv fn input_of(change: data.IssueChange, is_new: bool, names: [str; 4], mut f: Fields) -> str {
+    f.say(names[0], change.team.clone().map({ move i => i.text }))
     f.say("title", change.title)
     if is_new { f.say_kept(is_new, "description", change.description) } else { f.say("description", change.description) }
     if change.priority is .Some(p) { f.put("priority", "$p") }
-    f.say("stateId", change.state.clone().map({ move i => i.text }))
+    f.say(names[1], change.state.clone().map({ move i => i.text }))
     f.say_kept(is_new, "dueDate", change.due)
-    f.say_kept(is_new, "projectId", change.project.clone().map({ move i => i.text }))
-    f.say_kept(is_new, "projectMilestoneId", change.milestone.clone().map({ move i => i.text }))
+    f.say_kept(is_new, names[2], change.project.clone().map({ move i => i.text }))
+    f.say_kept(is_new, names[3], change.milestone.clone().map({ move i => i.text }))
     f.object()
 }
 
 priv fn gql_save(key: outside.Secret, issue: Option<str>, what: data.IssueChange) -> data.SavedIssue needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
     if issue is .Some(id) {
+        let change_of: Fields = Fields { text: "" }
         let query: str = "mutation($$id: String!, $$input: IssueUpdateInput!) { done: issueUpdate(id: $$id, input: $$input) { $SAVED } }"
-        let done: Written = change(key, query, "{\"id\":${quote(id)},\"input\":${input_of(what, false)}}", "update the issue")?
+        let done: Written = change(key, query, "{\"id\":${quote(id)},\"input\":${input_of(what, false, INPUT, mut change_of)}}", "update the issue")?
         return saved_of(done.issue ?? { fail unreadable() })
     }
+    let input: Fields = Fields { text: "" }
+    // Ours, so that a second try finds it taken.
+    input.say("id", what.id.clone().map({ move i => i.text }))
     let query: str = "mutation($$input: IssueCreateInput!) { done: issueCreate(input: $$input) { $SAVED } }"
-    let done: Written = change(key, query, "{\"input\":${input_of(what, true)}}", "create the issue") catch { why => {
+    let done: Written = change(key, query, "{\"input\":${input_of(what, true, INPUT, mut input)}}", "create the issue") catch { why => {
         let .Some(id) = what.id.clone() else { fail why }
         if why.fault != .Refused { fail why }
         // Perhaps it was made by an earlier try whose answer got lost: then the id is taken, by this very issue.

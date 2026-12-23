@@ -58,7 +58,7 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 | --- | --- |
 | `clawban-integrations/src/linear/tests.rs` `an_api_key_goes_bare_to_graphql` | `linear/gql_tests.blood` "the key goes bare, only in its header; without one nothing is asked" |
 | `clawban-integrations/src/linear/tests.rs` `a_rejected_api_key_is_not_retried` | `linear/gql_tests.blood` "what goes wrong is told apart, and only Linear's own no is a refusal" |
-| `clawban-integrations/src/linear/tests.rs` `a_sign_in_wins_over_an_api_key` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `a_sign_in_wins_over_an_api_key` | `linear/sign_in_tests.blood` "a sign-in goes before a key, as bearer; one that can't be read isn't one" |
 | `clawban-integrations/src/linear/tests.rs` `errors_are_told_apart` | `linear/gql_tests.blood` "what goes wrong is told apart, and only Linear's own no is a refusal" |
 | `clawban-integrations/src/linear/tests.rs` `issues_are_read_page_by_page` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
 | `clawban-integrations/src/linear/tests.rs` `a_list_cut_short_says_so` | `linear/gql_tests.blood` "issues are read page by page, all of them or none". On purpose not as in Rust, which stopped at 2,000 issues and went on with a part: here up to 6,000 are read, and more fail with a text that says what to do |
@@ -72,24 +72,24 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 | `clawban-integrations/src/linear/tests.rs` `list_milestones_decodes` | `linear/gql_tests.blood` "states come in Linear's order, and projects and milestones with what they say" |
 | `clawban-integrations/src/linear/tests.rs` `create_and_update_milestone` | `linear/gql_tests.blood` "a change says only what changes, and empty takes a thing away" |
 | `clawban-integrations/src/linear/tests.rs` `issues_query_decodes_project_milestone` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
-| `clawban-integrations/src/linear/tests.rs` `no_secret_is_ever_printed` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `a_sign_in_goes_to_the_mcp_server_as_bearer` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `a_rejected_token_is_refreshed_once_and_retried` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `states_follow_linears_type_order` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `issues_are_mapped_and_limited_to_the_team` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `a_reply_that_cant_be_read_is_never_an_empty_board` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `my_projects_are_active_ones_with_a_known_team` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `tool_errors_come_back_as_linear_errors` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `reads_plain_json_and_event_stream_replies` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `due_issues_are_filtered_by_day` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `deleting_moves_the_issue_to_canceled` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `a_save_that_leaves_something_out_is_read_back` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `a_new_project_named_only_by_its_slug_is_looked_up` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `parses_bare_list_and_object` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `parses_single_milestone_wrapped` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `issue_milestone_is_unreported_without_a_uuid` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `milestone_arguments` | later: step 6: `linear`: asking Linear |
-| `clawban-integrations/src/linear/mcp_tests.rs` `an_assignee_is_a_name_or_an_object` | later: step 6: `linear`: asking Linear |
+| `clawban-integrations/src/linear/tests.rs` `no_secret_is_ever_printed` | `linear/sign_in_tests.blood` "a server that won't register Clawban or trade the code says why, and nothing secret with it", `linear/gql_tests.blood` "a server that repeats all it hears gets no key into what goes wrong" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_sign_in_goes_to_the_mcp_server_as_bearer` | `linear/sign_in_tests.blood` "a sign-in goes before a key, as bearer; one that can't be read isn't one" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_rejected_token_is_refreshed_once_and_retried` | `linear/sign_in_tests.blood` "an old token is refreshed first and saved, and one that is turned down once", `linear/sign_in_tests.blood` "a refused refresh asks to sign in again, and a broken server doesn't" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `states_follow_linears_type_order` | `linear/mcp_tests.blood` "by the tools: states go by their type, and projects are the running ones with a team the user sees" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `issues_are_mapped_and_limited_to_the_team` | `linear/mcp_tests.blood` "by the tools: a board's issues are the team's own, all of them or a failure" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_reply_that_cant_be_read_is_never_an_empty_board` | `linear/mcp_tests.blood` "by the tools: a board's issues are the team's own, all of them or a failure" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `my_projects_are_active_ones_with_a_known_team` | `linear/mcp_tests.blood` "by the tools: states go by their type, and projects are the running ones with a team the user sees" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `tool_errors_come_back_as_linear_errors` | `linear/mcp_tests.blood` "by the tools: what goes wrong is told apart, and nothing is sent twice", `linear/mcp_tests.blood` "by the tools: one issue with its comments, a search, and what is due" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `reads_plain_json_and_event_stream_replies` | `linear/mcp_tests.blood` "by the tools: what goes wrong is told apart, and nothing is sent twice" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `due_issues_are_filtered_by_day` | `linear/mcp_tests.blood` "by the tools: one issue with its comments, a search, and what is due" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `deleting_moves_the_issue_to_canceled` | `linear/mcp_tests.blood` "by the tools: a change says only what changes, and is read back when the answer leaves something out" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_save_that_leaves_something_out_is_read_back` | `linear/mcp_tests.blood` "by the tools: a change says only what changes, and is read back when the answer leaves something out" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `a_new_project_named_only_by_its_slug_is_looked_up` | `linear/mcp_tests.blood` "by the tools: milestones and new projects, bare or wrapped, and looked up when the answer says too little" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `parses_bare_list_and_object` | `linear/mcp_tests.blood` "by the tools: milestones and new projects, bare or wrapped, and looked up when the answer says too little" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `parses_single_milestone_wrapped` | `linear/mcp_tests.blood` "by the tools: milestones and new projects, bare or wrapped, and looked up when the answer says too little" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `issue_milestone_is_unreported_without_a_uuid` | `linear/mcp_tests.blood` "by the tools: who has an issue and its milestone are read in every way they come" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `milestone_arguments` | `linear/mcp_tests.blood` "by the tools: a change says only what changes, and is read back when the answer leaves something out" |
+| `clawban-integrations/src/linear/mcp_tests.rs` `an_assignee_is_a_name_or_an_object` | `linear/mcp_tests.blood` "by the tools: who has an issue and its milestone are read in every way they come" |
 | `clawban-integrations/src/linear/dates.rs` `a_day_is_the_users_in_any_zone` | `linear/sync_tests.blood` "a day is the one on this Mac, and taking it away is sent too" |
 | `clawban-integrations/src/linear/dates.rs` `noon_uses_the_offset_of_that_noon` | not covered: `data.Seen` has one offset, that of now, for both ways. When the clocks change in between, noon is an hour off and still the same day |
 | `clawban-integrations/src/linear/dates.rs` `only_real_days_are_read` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
@@ -98,18 +98,31 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-integrations/src/linear/oauth_tests.rs` `signing_in_trades_the_browsers_code_for_tokens` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/oauth_tests.rs` `a_server_that_wont_register_clawban_says_why` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/oauth_tests.rs` `an_expired_token_is_refreshed_and_saved` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/oauth_tests.rs` `a_token_rejected_twice_at_once_is_refreshed_once` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/oauth_tests.rs` `a_refused_refresh_asks_to_sign_in_again_but_a_broken_server_does_not` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/oauth_tests.rs` `tokens_round_trip_as_json` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/loopback_tests.rs` `it_reads_the_redirect_on_a_port_of_this_machine_only` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/loopback_tests.rs` `a_wrong_state_is_rejected` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/loopback_tests.rs` `a_second_request_is_refused` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/loopback_tests.rs` `a_redirect_after_the_timeout_is_refused` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/loopback_tests.rs` `a_connection_that_says_nothing_is_not_the_request` | later: step 6: `linear`: the sign-in |
-| `clawban-integrations/src/linear/loopback_tests.rs` `the_users_no_is_passed_on` | later: step 6: `linear`: the sign-in |
+| `clawban-integrations/src/linear/oauth_tests.rs` `signing_in_trades_the_browsers_code_for_tokens` | `linear/sign_in_tests.blood` "signing in trades the browser's code for tokens, and only the one who opened the page can bring it" |
+| `clawban-integrations/src/linear/oauth_tests.rs` `a_server_that_wont_register_clawban_says_why` | `linear/sign_in_tests.blood` "a server that won't register Clawban or trade the code says why, and nothing secret with it" |
+| `clawban-integrations/src/linear/oauth_tests.rs` `an_expired_token_is_refreshed_and_saved` | `linear/sign_in_tests.blood` "an old token is refreshed first and saved, and one that is turned down once" |
+| `clawban-integrations/src/linear/oauth_tests.rs` `a_token_rejected_twice_at_once_is_refreshed_once` | `linear/sign_in_tests.blood` "many who ask at once share one refresh" |
+| `clawban-integrations/src/linear/oauth_tests.rs` `a_refused_refresh_asks_to_sign_in_again_but_a_broken_server_does_not` | `linear/sign_in_tests.blood` "a refused refresh asks to sign in again, and a broken server doesn't" |
+| `clawban-integrations/src/linear/oauth_tests.rs` `tokens_round_trip_as_json` | `linear/sign_in_tests.blood` "a sign-in goes before a key, as bearer; one that can't be read isn't one", `linear/sign_in_tests.blood` "an old token is refreshed first and saved, and one that is turned down once" |
+| `clawban-integrations/src/linear/loopback_tests.rs` `it_reads_the_redirect_on_a_port_of_this_machine_only` | `linear/sign_in_tests.blood` "only a request with the right check value ends the wait, and the page repeats nothing of it" |
+| `clawban-integrations/src/linear/loopback_tests.rs` `a_wrong_state_is_rejected` | `linear/sign_in_tests.blood` "only a request with the right check value ends the wait, and the page repeats nothing of it" |
+| `clawban-integrations/src/linear/loopback_tests.rs` `a_second_request_is_refused` | `linear/sign_in_tests.blood` "only a request with the right check value ends the wait, and the page repeats nothing of it" |
+| `clawban-integrations/src/linear/loopback_tests.rs` `a_redirect_after_the_timeout_is_refused` | `linear/sign_in_tests.blood` "a slow, silent or endless request holds up nobody, and the wait has an end" |
+| `clawban-integrations/src/linear/loopback_tests.rs` `a_connection_that_says_nothing_is_not_the_request` | `linear/sign_in_tests.blood` "a slow, silent or endless request holds up nobody, and the wait has an end" |
+| `clawban-integrations/src/linear/loopback_tests.rs` `the_users_no_is_passed_on` | `linear/sign_in_tests.blood` "only a request with the right check value ends the wait, and the page repeats nothing of it" |
+
+### Wanted differences
+
+- A request without the right check value gets a short no and the wait goes on; in Rust the first request ends the sign-in, so any
+  page in the browser could break it off. A connection has ten seconds for its request.
+- A dry run doesn't renew a sign-in whose token has run out, since a refresh token works once. It says `DryRun` and that the sign-in
+  would have to be renewed. Rust renews it.
+- A refresh doesn't write back a sign-in that was taken away while it ran.
+- By the tools, a list with a row that can't be read is a failure, as by the key; Rust shows the rest and removes no card. A list may
+  have 6,000 issues either way, where Rust stops at 2,000 by the tools.
+- When Linear saved a change but can't be asked what became of it, that counts as "nobody knows" and never as "not sent". In Rust a
+  new issue could be made twice there.
+- An empty list of milestones by the tools is a failure of its own (`NotFound`), as it may be a reply that wasn't understood.
 
 ## Links and Donzo
 
