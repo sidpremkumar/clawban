@@ -127,7 +127,8 @@ for part in "$out"/launch-*.txt; do
     [ -z "$updater" ] || wait "$updater" || code=1
     # 101 is Blood's code for a trap.
     if [ "$next" = again ]; then case $code in 101) code=0 ;; 0) code=1; echo "play: part $n should have trapped" >&2 ;; esac; fi
-    while [ -n "$(ours)" ] && [ $((SECONDS - began)) -lt "$LIMIT" ]; do sleep 0.1; done
+    # Two looks: one can miss a copy that opens just as the one before it goes.
+    while [ -n "$(ours; sleep 0.3; ours)" ] && [ $((SECONDS - began)) -lt "$LIMIT" ]; do sleep 0.1; done
     if [ -n "$(ours)" ]; then echo "play: there is still a copy of the app" >&2; code=142; fi
     end_ours
     cat "$log"
