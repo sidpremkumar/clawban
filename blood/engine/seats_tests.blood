@@ -196,5 +196,12 @@ test "a pane whose captain is taken off the board goes on without Clawban, and i
             assert done.answers[0].is_ok() && o.boards.value.boards[0].value.captain.is_none() && done.after.len() == (if in_rex { 1 } else { 0 })
             if in_rex { assert does(done.after, true, outside.Known {})?.asked == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] }
         }
+        // One who was refused the seat doesn't end the trouble with the last start, and one who sits down does.
+        o.start_ended(HOME, .Captain, .Some("It is down."), AT)
+        let sits: Vec<(Option<base.TextId<base.of.Thread>>, u64)> = [(.Some(text_id("nobody's")), 1), (.None, 0)]
+        for (thread, left) in sits {
+            let sat: Done = o.act_all([data.Ask { change: "sit $left", by: .User, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: thread.clone() }) }], AT)
+            assert sat.answers[0].is_ok() == (left == 0) && o.starts.len() == left
+        }
     }
 }
