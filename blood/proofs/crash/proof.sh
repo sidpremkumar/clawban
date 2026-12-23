@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.blood/bin:$PATH"
 [[ "$(blood --version)" == "blood 0.0.19 "* ]] || { echo "This needs blood 0.0.19" >&2; exit 1; }
+why=$(../../scripts/facts.py busy) || { echo "proof: $why" >&2; exit 1; }
 work=$(mktemp -d) sim=""
 # Ends what is left of our own apps, by process id: only programs inside our temporary folder, and each guard before its app.
 end_ours() {
