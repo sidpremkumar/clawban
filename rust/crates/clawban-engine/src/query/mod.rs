@@ -12,6 +12,7 @@ mod indexes;
 mod missions;
 mod pages;
 mod panel;
+pub mod scans;
 #[cfg(test)]
 mod tests;
 
@@ -148,6 +149,7 @@ impl View {
 
     /// What a board's rules ask about its missions.
     pub fn facts(&self, board: &Board, seen: Seen<'_>) -> Vec<MissionFacts> {
+        scans::board();
         facts(&self.work, board, seen)
     }
 

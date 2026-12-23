@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use clawban_domain::board::Board;
 use clawban_domain::board::link::DeepLink;
+use clawban_domain::bridge::Item;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::time::Timestamp;
 use clawban_engine::command::Command as EngineCommand;
@@ -30,7 +31,7 @@ use super::command::Command;
 use super::dialogs::Dialog;
 use super::history::{CaptainSpot, NavStack, Place};
 use super::integrations::Looked;
-use super::kept::{Kept, Made};
+use super::kept::{AsOf, Kept, Made};
 use super::origin::{Landing, Spotlight};
 use super::popover::QuickAdd;
 use super::route::{Over, Route, Sheet};
@@ -129,6 +130,8 @@ pub struct AppState {
     pub(super) opening: HashSet<CardId>,
     pub(super) sending: HashSet<Sending>,
     look: Kept<Look, Theme>,
+    /// What the Bridge has on every board.
+    pub(super) waits: Kept<AsOf, Vec<Item>>,
     /// As the last frame found the Mac.
     system_dark: Cell<bool>,
 }
@@ -170,6 +173,7 @@ impl AppState {
             opening: HashSet::new(),
             sending: HashSet::new(),
             look: Kept::default(),
+            waits: Kept::default(),
             system_dark: Cell::new(false),
         };
         state.enter(phase);
@@ -287,6 +291,14 @@ impl AppState {
     pub fn waiting(&self) -> usize {
         let view = self.view();
         view.map_or(0, |view| view.waiting_count(self.seen()).total())
+    }
+
+    /// What the Bridge has: everything that waits on the user, from every board. Looked for again when a board changed, and
+    /// once a minute.
+    pub fn on_the_bridge(&self) -> Option<Made<Vec<Item>>> {
+        let (view, seen) = (self.view()?, self.seen());
+        let from = AsOf::of(&view, seen.now);
+        Some(self.waits.get(from, |_| view.bridge(seen)))
     }
 
     /// Changes something and settles what follows from it. A refusal is told to the user.
