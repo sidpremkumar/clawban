@@ -193,7 +193,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) -> str {
                 let .Some(at) = w.chats.screen.talk_of(key) else { continue }
                 if w.chats.thread == .Some(thread_of(key)) { w.chats.before = w.chats.screen.talks[at].oldest() }
             }
-            .Open { .. } => later = "Opening a link"
+            .Open { url } => if !w.follow(url) { later = "Opening a link" }
             .File { path } => w.chats.asks.push(.OpenMedia { path })
             .Copy { text } => w.chats.asks.push(.Copy { text })
             .Say { text, urgent } => w.chats.asks.push(.Say { text, urgent })

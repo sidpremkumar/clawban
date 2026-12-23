@@ -1,0 +1,62 @@
+/// Where the user goes by a `clawban://` link, and back and forward through where they were.
+namespace mac
+
+/// Where a link leads. A card's page names the board it is on.
+@derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission }
+
+/// The scheme of a build that isn't made to ship, so that it doesn't take the installed app's links.
+priv const DEV: str = "clawban-runelab://"
+
+/// A link as a chat, a notification or macOS has it.
+fn read_link(url: str) -> Option<kit.text.AppLink> {
+    let text = url.trim()
+    let start = text.floor_char_boundary(std.num.min(DEV.len(), text.len()))
+    kit.text.AppLink.parse(if std.text.eq_ignore_ascii_case(text[..start], DEV) { "clawban://${text[start..]}" } else { text })
+}
+
+/// False for what is no link to a place in Clawban.
+fn Window.follow(mut w: Window, url: str) -> bool {
+    let .Some(link) = read_link(url) else { return false }
+    let goal: Option<Goal> = match link.place {
+        // A board's captain and inbox open with it.
+        .Board | .Captain | .Inbox => base.Id.parse<base.of.Board>(link.id).map({ move id => Goal.Board(id) })
+        .Card | .AgentChat => base.Id.parse<base.of.Card>(link.id).map({ move id => Goal.Card(id) })
+        .Mission => .Some(.Mission)
+    }
+    w.goal = goal
+    goal is .Some(_)
+}
+
+/// The same for a place that a notification has.
+fn Window.go(mut w: Window, to: Opens) {
+    w.goal = match to { Opens { at: .Some(.Board(id) | .Inbox(id)), .. } | Opens { board: .Some(id), .. } => .Some(.Board(id)), Opens { at: .Some(.Card(id)), .. } => .Some(.Card(id)), _ => .None }
+}
+
+/// After each message. Goes where a link leads once that is known, and stays where it is when that is gone, with a word about it. Then the
+/// place on show is the one that Back comes back to.
+fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
+    let says: Option<kit.Toast> = .None
+    if w.goal is .Some(.Mission) {
+        w.goal = .None
+        says = .Some(kit.Toast { mood: .Info, title: "Opening a mission isn't in this version yet.", key: "later" })
+    }
+    // Before the first page nobody knows which boards there are.
+    if w.goal is .Some(.Board(id)) && w.revision > 0 {
+        w.goal = .None
+        if w.has(id) { w.side.on = .Board(id) } else { says = .Some(kit.Toast { mood: .Info, title: "That is gone.", key: "link" }) }
+    }
+    if !(w.side.on is .Nothing) { w.been.visit(w.side.on) }
+    w.side.can_back = w.been.can_back()
+    w.side.can_forward = w.been.can_forward()
+    says
+}
+
+priv fn Window.has(w: Window, id: base.Id<base.of.Board>) -> bool { w.boards.boards.view_of().any({ b => b.id == id }) }
+
+/// Back or Forward, past boards that are gone.
+fn Window.step(mut w: Window, back: bool) {
+    w.goal = .None
+    let boards = w.boards.boards.clone()
+    let to = w.been.step(back, { on => if on is .Board(id) && !boards.view_of().any({ b => b.id == id }) { .None } else { .Some(on) } })
+    if to is .Some(on) { w.side.on = on }
+}

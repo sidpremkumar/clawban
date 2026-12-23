@@ -45,7 +45,7 @@ test "each act is sent once with its words as input, and in a dry run not at all
         } }
         let runs = d.runs()
         assert steps(d) == [line.clone()] && runs[0].tool == "gh" && !runs[0].reads && runs[0].env.contains(("GH_PROMPT_DISABLED", "1")) && runs[0].timeout_ms == (if act is .Labels { .. } { 30_000 } else { 90_000 })
-        if input.is_empty() { assert runs[0].input.is_empty() } else { assert std.json.encode<std.json.Value>(parsed(runs[0].input)) == std.json.encode<std.json.Value>(parsed(input)) }
+        if input.is_empty() { assert runs[0].input.is_empty() } else { assert std.json.encode<std.json.Value>(json.parsed(runs[0].input)) == std.json.encode<std.json.Value>(json.parsed(input)) }
     }
 }
 
@@ -100,7 +100,7 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
 priv fn reference(name: str) -> str { "\"$${CLAWBAN_$name}\"" }
 
 test "each placeholder becomes a reference that suits the quotes around it" {
-    let all = std.text.join([reference(p.1) for p in PLACES], " ")
+    let all = std.text.join([reference(p.1) for p in data.COMMAND_PLACES], " ")
     for template in ["{url} {number} {repo} {owner} {name} {head} {base} {title}", "$$PR_URL $$PR_NUMBER $$REPO $$OWNER $$REPO_NAME $$HEAD_BRANCH $$BASE_BRANCH $$PR_TITLE", "$${PR_URL} $${PR_NUMBER} $${REPO} $${OWNER} $${REPO_NAME} $${HEAD_BRANCH} $${BASE_BRANCH} $${PR_TITLE}"] { assert expand(template) == all }
     for (template, want) in [
         (r#"echo "$PR_TITLE""#, r#"echo "${CLAWBAN_PR_TITLE}""#), (r#"echo "title: {title}!""#, r#"echo "title: ${CLAWBAN_PR_TITLE}!""#), ("echo '{title}'", r#"echo ''"${CLAWBAN_PR_TITLE}"''"#)

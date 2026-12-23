@@ -176,7 +176,7 @@ test "a window that closes and opens again has the draft in its box, and a messa
     assert seen.any({ ask => ask is .Picture { id: 1, path: "/tmp/pier.png", .. } }) && shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .Some(_)
     r.hear(.Closed)
     assert shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .None
-    r.hear(.Reopened { at: Opens {} })
+    r.hear(.Reopened)
     let again = shell.App.asks(mut r.a)
     assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: 2, path: "/tmp/pier.png", .. } })
 }

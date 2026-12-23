@@ -155,7 +155,7 @@ fn reminders_for(missions: Vec<json.Kept<data.Mission>>, site: Site, seat: data.
         .Captain => "${all_questions(missions)}${continues(missions, site)}"
         .Minion => ""
         .MissionMate(id) => {
-            let own: Vec<json.Kept<data.Mission>> = missions.filter { m => m.value.id == id }
+            let own: Vec<json.Kept<data.Mission>> = missions.filter { m => m.value.id == id && is_open(m.value.phase) && has_mate(m.value) }
             if own.is_empty() { "" } else { "${own_questions(own[0].value)}${continues(own, site)}" }
         }
     }

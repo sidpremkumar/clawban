@@ -33,6 +33,7 @@ struct program {
     uint8_t *typed; // What its input still gets.
     size_t length, at;
     int is_leaving, exited, told;
+    int errors_next; // Whose turn it is to be read first.
 };
 
 static pthread_mutex_t list_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -229,9 +230,15 @@ int32_t work_take(uint64_t id, uint8_t *buffer, size_t size, uint64_t *length, i
     int found = NOTHING;
     if (!p->exited) p->exited = has_exited(p->pid, p->is_leaving, number);
     if (p->exited && !p->told) p->told = 1, found = EXITED;
-    else if ((*length = (uint64_t)some(&p->out, buffer, size))) found = OUTPUT;
-    else if ((*length = (uint64_t)some(&p->errors, buffer, size))) found = ERRORS;
-    else if (p->out < 0 && p->errors < 0) found = CLOSED;
+    else {
+        // In turn: somebody who never stops talking on one stream would keep the other from being read.
+        int first = p->errors_next;
+        for (int i = 0; i < 2 && !found; i++) {
+            int is_errors = first ^ i;
+            if ((*length = (uint64_t)some(is_errors ? &p->errors : &p->out, buffer, size))) found = is_errors ? ERRORS : OUTPUT, p->errors_next = !is_errors;
+        }
+    }
+    if (!found && p->out < 0 && p->errors < 0) found = CLOSED;
     pthread_mutex_unlock(&p->lock);
     leave(p);
     return found;

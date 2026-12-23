@@ -137,8 +137,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/goldens.rs` `a_column_held_past_the_next` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `an_empty_column` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_board_still_loading` | later: step 8: the states of a board that is being read |
-| `mac/src/screens/board/goldens.rs` `a_board_linear_isnt_connected_for` | later: step 8: the banner over the board |
-| `mac/src/screens/board/goldens.rs` `a_board_that_failed_to_sync` | later: step 8: the banner over the board |
+| `mac/src/screens/board/goldens.rs` `a_board_linear_isnt_connected_for` | `mac/banners_tests.blood` "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" |
+| `mac/src/screens/board/goldens.rs` `a_board_that_failed_to_sync` | `mac/banners_tests.blood` "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" |
 | `mac/src/screens/board/goldens.rs` `a_card_whose_thread_is_missing` | not covered: it is the failed state of an agent, which `scripts/drive/cases/board/drag.txt` shows |
 | `mac/src/screens/board/goldens.rs` `an_agent_being_started` | `scripts/drive/cases/board/drag.txt` |
 | `mac/src/screens/board/goldens.rs` `a_columns_color` | not covered: the colours are entries of the column's menu, `board/board_tests.blood` "a card's menu and a column's do what they say, and only what they can" |
@@ -202,8 +202,8 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/tool_tests.rs` `the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `a_linked_canvas_opens_in_the_browser_from_the_bar` | later: step 8: the board's tools in the title bar |
 | `mac/src/screens/board/tool_tests.rs` `a_popover_is_closed_with_its_board_and_with_what_it_is_about` | later: step 8: the board's tools in the title bar |
-| `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
-| `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
+| `mac/src/screens/board/words.rs` `a_due_date_is_named_after_the_users_day` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
+| `mac/src/screens/board/words.rs` `a_card_is_late_from_the_day_after` | `base/time_tests.blood` "a date is named after the user's day, and is late from the day after" |
 | `mac/src/screens/board/words.rs` `how_long_ago_in_words` | later: step 6: the words for a day and how long ago, which the board gets ready-made |
 | `mac/src/screens/board/link/tests.rs` `a_canvas_is_linked_with_return_and_unlinked_again` | `screens/canvases/canvases_tests.blood` "a page elsewhere is linked, renamed and unlinked" |
 | `mac/src/screens/board/link/tests.rs` `the_link_canvas_sheet_looks_like_its_pictures` | later: step 8: `screens.canvases`: its pictures |
