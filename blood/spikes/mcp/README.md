@@ -104,7 +104,7 @@ the Rust demo has the whole engine in it.
 
 ## Tests
 
-22 tests, 8 for the bridge and what both share, 14 for the server. They pass plain and with `--asan`, `--ubsan` and `--tsan`. `compare` and `bad` also
+24 tests, 9 for the bridge and what both share, 15 for the server. They pass plain and with `--asan`, `--ubsan` and `--tsan`. `compare` and `bad` also
 pass with both programs built with each of the three. There was no false race from issue 407: nothing here uses
 `Shared` or a second thread, so `--tsan` had little to find.
 
@@ -126,6 +126,9 @@ pass with both programs built with each of the three. There was no false race fr
   round, done here: 13 lines in `tools.blood`.
 - **The `jsonrpc` package is stricter than our bridge**: it refuses a message without `jsonrpc` and an empty batch, which
   the Rust bridge takes. Way round, done here: `std.json` alone.
+- **Three pieces are copies.** Dates and the installed-app check come from the storage trial, and the reader of HTTP answers is a
+  second one beside the HTTPS trial's. Trials don't depend on each other, and those packages bring SQLite and Apple's
+  frameworks along. For the port: small packages of plain Blood for time, the data folder and HTTP.
 - **A wrong C declaration isn't noticed.** I first had the two pointers of `timingsafe_bcmp` in the wrong order. It passed
   `blood check` and crashed at the first request, as it would in any language. Way round: a test for each C function, which there is now.
 
@@ -149,8 +152,8 @@ pass with both programs built with each of the three. There was no false race fr
 
 ## Size and time
 
-3,530 lines of Blood: 749 for the bridge and what both share, 2,633 for the server, 95 of the tools' definitions as text and 53
-that keep both away from the installed app's folder. 266 more of tests. 0 lines of C or Objective-C; one line declares macOS's
+3,568 lines of Blood: 752 for the bridge and what both share, 2,668 for the server, 95 of the tools' definitions as text and 53
+that keep both away from the installed app's folder. 303 more of tests. 0 lines of C or Objective-C; one line declares macOS's
 `timingsafe_bcmp`. Beside them the 702 lines of Python in `trial.py`, for this trial only.
 
 It took an agent about an hour, 20 minutes of it waiting so that other trials could measure.

@@ -20,6 +20,19 @@ test "protocol errors have their codes, and a notification has no answer" {
     }
 }
 
+priv fn reply(text: str) -> str {
+    let got: std.bytes.Bytes = std.bytes.Bytes.new()
+    got.push_str(text)
+    try { if whole(got)? is .Some(r) { std.text.from_utf8_lossy(r.body) } else { "more" } } catch { Unreached { why, .. } => why }
+}
+
+test "an answer counts once all of it is there, and only if it says how long it is" {
+    assert reply("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{") == "more"
+    assert reply("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}") == "{}"
+    assert reply("HTTP/1.1 200 OK\r\n\r\n{}") == "the answer doesn't say how long it is"
+    assert reply("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n") == "the answer doesn't say how long it is"
+}
+
 test "without the app a tool's error says what to do" {
     provide { std.sys.Host } {
         let answer: str = answered(nobody(), "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"clawban_list_boards\"}}")?

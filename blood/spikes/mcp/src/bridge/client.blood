@@ -83,7 +83,7 @@ priv fn exchange_with(fd: std.os.Fd, mut poll: std.sys.Poller, head: str, body: 
             }
         }
         loop {
-            if whole(got) is .Some(reply) { return reply }
+            if whole(got)? is .Some(reply) { return reply }
             if got.len() > MOST_ANSWER { fail Unreached { why: "the answer is too large", was_sent: true } }
             wait(fd, mut poll, .Readable, ends)?
             let read: std.Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut got, READ_AT_ONCE)
@@ -116,21 +116,24 @@ priv fn wait(fd: std.os.Fd, mut poll: std.sys.Poller, what: std.sys.InterestFlag
     }
 }
 
-/// The reply, once all of it is there.
-priv fn whole(got: std.bytes.Bytes) -> Option<Reply> {
+/// The reply, once all of it is there. The app always says how long it is: without that, half an answer would pass for all.
+pub fn whole(got: std.bytes.Bytes) -> Option<Reply> fails { Unreached } {
     let bytes: [u8] = got
     let .Some(end) = mcp.head_end(bytes, 0) else { return .None }
     let head: str = std.text.from_utf8_lossy(bytes[0..end])
     let lines: Vec<str> = head.split("\r\n")
     let words: Vec<str> = lines[0].split(" ")
     let status: u64 = std.num.parse_u64(words.get_cloned(1) ?? "") ?? 0
-    let length: u64 = 0
+    let given: Option<u64> = .None
     for i in 1..lines.len() {
         let parts: std.text.Pair = lines[i].split_once(":") catch { std.NotFound { .. } => continue }
         if std.text.eq_ignore_ascii_case(parts.before.trim(), "content-length") {
-            length = std.num.parse_u64(parts.after.trim()) ?? 0
+            given = try { .Some(std.num.parse_u64(parts.after.trim())?) } catch {
+                std.Malformed { .. } => .None, std.Overflow { .. } => .None,
+            }
         }
     }
+    let .Some(length) = given else { fail Unreached { why: "the answer doesn't say how long it is", was_sent: true } }
     let from: u64 = end + 4
     if bytes.len() - from < length { return .None }
     let body: Vec<u8> = []

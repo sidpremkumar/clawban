@@ -24,6 +24,30 @@ priv fn announces(folder: Folder) -> bool needs { std.sys.Fs, std.sys.Random } f
     is_private && text.contains("\"port\": 1234") && !std.sys.Fs.exists(folder.config_file())?
 }
 
+/// What the Rust app would sweep up is swept up here too, and only that.
+test "a crash's leftovers go, and a link isn't read" {
+    provide { std.sys.Host } {
+        let dir: std.r#test.TempDir = std.r#test.TempDir.new()?
+        defer { let _ = try dir.close() }
+        let path: str = dir.path().clone()
+        let left: str = std.path.join(path, ".workspace.json.0011aabb.clawban-tmp")
+        let other: str = std.path.join(path, "notes.clawban-tmp")
+        std.sys.Fs.write_atomic(left, "half")?
+        std.sys.Fs.write_atomic(other, "mine")?
+        std.sys.Fs.write_atomic(std.path.join(path, "real.json"), "{\"boards\":[]}")?
+        std.sys.Fs.symlink(std.path.join(path, "real.json"), std.path.join(path, "workspace.json"))?
+        let folder: Folder = Folder.open(path)?
+        let is_refused: bool = try {
+            let _ = folder.boards()?
+            false
+        } catch { NoStart { .. } => true }
+        let note: str = std.text.from_utf8_lossy(std.sys.Fs.read(std.path.join(path, "store.lock")) ?? [])
+        folder.close()
+        assert is_refused && note == "${std.os.current_pid()}"
+        assert !std.sys.Fs.exists(left)? && std.sys.Fs.exists(other)?
+    }
+}
+
 test "one server a folder, whose files only the user can read" {
     provide { std.sys.Host } {
         let dir: std.r#test.TempDir = std.r#test.TempDir.new()?
